@@ -27,8 +27,8 @@ const store = {
 
 const byService = { label: "Service", alias: "svc", column: "svc", args: [] };
 
-const query = (alias: string, breakdown: any[] = []) => ({
-  query: "SELECT 1",
+const query = (alias: string, breakdown: any[] = [], sql = "SELECT 1") => ({
+  query: sql,
   customQuery: false,
   fields: {
     stream: "default",
@@ -47,12 +47,13 @@ const run = async (
   data: any[][],
   periods: string[] = ["", ""],
   breakdown: any[] = [],
+  sqls: string[] = ["SELECT 1", "SELECT 1"],
 ) => {
   const panel = {
     id: "p",
     type,
     queryType: "sql",
-    queries: [query("v1", breakdown), query("v2", breakdown)],
+    queries: [query("v1", breakdown, sqls[0]), query("v2", breakdown, sqls[1])],
     config: {},
   };
   const result: any = await convertMultiSQLData(
@@ -64,7 +65,7 @@ const run = async (
     { value: [[], []] },
     {
       queries: periods.map((periodAsStr, i) => ({
-        query: "SELECT 1",
+        query: sqls[i],
         startTime: 1704067200000000,
         endTime: 1704068400000000,
         timeRangeGap: { seconds: 0, periodAsStr },
@@ -85,6 +86,8 @@ const run = async (
     options,
   };
 };
+
+const ORDERED = ['SELECT cat, count(*) AS v1 FROM "t" GROUP BY cat ORDER BY v1 DESC', "SELECT 1"];
 
 const twoQueries = () => [
   [
@@ -193,12 +196,108 @@ describe("multi-query category merge", () => {
     expect(html).toContain("<strong>Total (Query 2) : 30.00</strong>");
   });
 
-  it("bar: keeps the alphabetical category order", async () => {
-    expect(await run("bar", twoQueries())).toMatchObject({
-      categories: ["a", "b", "c"],
+  it("bar: keeps query 1's ORDER BY order and appends query 2's new categories", async () => {
+    expect(await run("bar", twoQueries(), ["", ""], [], ORDERED)).toMatchObject({
+      categories: ["b", "a", "c"],
       data: [
-        [1, 2, null],
-        [10, null, 30],
+        [2, 1, null],
+        [null, 10, 30],
+      ],
+    });
+  });
+
+  it("bar: without an ORDER BY, text categories sort as before", async () => {
+    expect((await run("bar", twoQueries())).categories).toEqual(["a", "b", "c"]);
+  });
+
+  it("bar: numeric-looking categories keep the query's ORDER BY, not text order", async () => {
+    const ordered = [
+      [
+        { cat: "9", v1: 1 },
+        { cat: "2", v1: 2 },
+        { cat: "10", v1: 3 },
+        { cat: "100", v1: 4 },
+      ],
+      [
+        { cat: "10", v2: 30 },
+        { cat: "2", v2: 20 },
+      ],
+    ];
+    expect(await run("bar", ordered, ["", ""], [], ORDERED)).toMatchObject({
+      categories: ["9", "2", "10", "100"],
+      data: [
+        [1, 2, 3, 4],
+        [null, 20, 30, null],
+      ],
+    });
+  });
+
+  const rows = (key: string, cats: unknown[]) => cats.map((cat, i) => ({ cat, [key]: i + 1 }));
+
+  it("bar: without an ORDER BY, query 2's categories sort into place", async () => {
+    const { categories } = await run("bar", [rows("v1", [200, 500]), rows("v2", [404])]);
+    expect(categories.map(String)).toEqual(["200", "404", "500"]);
+  });
+
+  it("bar: with an ORDER BY, query 1's order stays even when it looks sorted", async () => {
+    const { categories } = await run(
+      "bar",
+      [rows("v1", [200, 404]), rows("v2", [301])],
+      ["", ""],
+      [],
+      ORDERED,
+    );
+    expect(categories.map(String)).toEqual(["200", "404", "301"]);
+  });
+
+  it("bar on time buckets: merges both queries chronologically", async () => {
+    const timeRows = [
+      [
+        { cat: "2024-01-01T01:00:00", v1: 1 },
+        { cat: "2024-01-01T03:00:00", v1: 3 },
+      ],
+      [
+        { cat: "2024-01-01T00:00:00", v2: 10 },
+        { cat: "2024-01-01T02:00:00", v2: 20 },
+      ],
+    ];
+    expect(await run("bar", timeRows)).toMatchObject({
+      categories: [
+        "2024-01-01T00:00:00",
+        "2024-01-01T01:00:00",
+        "2024-01-01T02:00:00",
+        "2024-01-01T03:00:00",
+      ],
+      data: [
+        [null, 1, null, 3],
+        [10, null, 20, null],
+      ],
+    });
+  });
+
+  it("bar on time buckets with an empty bucket: still merges chronologically, empty last", async () => {
+    const timeRows = [
+      [
+        { cat: "2024-01-01T01:00:00", v1: 1 },
+        { cat: "2024-01-01T03:00:00", v1: 3 },
+      ],
+      [
+        { cat: "2024-01-01T00:00:00", v2: 10 },
+        { cat: "", v2: 5 },
+        { cat: "2024-01-01T02:00:00", v2: 20 },
+      ],
+    ];
+    expect(await run("bar", timeRows)).toMatchObject({
+      categories: [
+        "2024-01-01T00:00:00",
+        "2024-01-01T01:00:00",
+        "2024-01-01T02:00:00",
+        "2024-01-01T03:00:00",
+        "(empty)",
+      ],
+      data: [
+        [null, 1, null, 3, null],
+        [10, null, 20, null, 5],
       ],
     });
   });

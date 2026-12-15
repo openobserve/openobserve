@@ -829,6 +829,8 @@ export interface IncidentCorrelatedStreams {
   metricStreams: StreamInfo[];
   traceStreams: StreamInfo[];
   correlationData: CorrelationResponse | null;
+  /** The window the request asked the metric streams' `has_data` over. */
+  servedTimeRange?: { startTime: number; endTime: number };
   /** Set when the incident and its firings carry nothing correlation can locate it by. */
   emptyReason?: "no_service_dimensions";
 }
@@ -1178,8 +1180,8 @@ const incidents = {
       correlationData: null,
       ...(emptyReason && { emptyReason }),
     });
-    // Correlate finds nothing without a location, so the drawer says why instead of asking.
-    if (!Object.keys(location).length) return uncorrelated("no_service_dimensions");
+    // Without a location only the incident's alert streams can come back; none says why.
+    const located = Object.keys(location).length > 0;
 
     const request: CorrelationRequest = {
       source_stream: "",
@@ -1190,16 +1192,17 @@ const incidents = {
       start_time: firings.window.startTime,
       end_time: Math.min(firings.window.endTime, Date.now() * 1000),
       check_data: true,
+      incident_id: incident.id,
     };
 
     const response = await serviceStreamsApi.correlate(org_identifier, request);
     const correlationData = response.data;
 
     // Handle null response when no service is found
-    if (!correlationData) return uncorrelated();
+    if (!correlationData) return uncorrelated(located ? undefined : "no_service_dimensions");
 
     return {
-      serviceName: correlationData.service_name,
+      serviceName: correlationData.service_name || t("traces.unknownService"),
       ...correlationDisplayProps(correlationData),
       matchedDimensions: correlationData.matched_dimensions || {},
       additionalDimensions: correlationData.additional_dimensions || {},
@@ -1207,6 +1210,7 @@ const incidents = {
       metricStreams: correlationData.related_streams.metrics || [],
       traceStreams: correlationData.related_streams.traces || [],
       correlationData,
+      servedTimeRange: { ...firings.window },
     };
   },
 

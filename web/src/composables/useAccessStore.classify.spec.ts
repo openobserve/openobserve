@@ -1099,7 +1099,6 @@ describe("access store lifecycle", () => {
   it.each([
     "/api/acme/_search_stream?type=logs&search_type=ui&use_cache=true",
     "/api/acme/_search_multi_stream?type=logs",
-    "/api/acme/_search_partition?type=logs",
     "/api/acme/service_streams/_correlate",
     "/api/acme/web_logs/_values_stream?fields=level&type=logs",
     "/api/acme/prometheus/api/v1/query_range?use_streaming=true",

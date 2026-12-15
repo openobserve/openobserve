@@ -418,8 +418,24 @@ describe("service_streams service", () => {
           k8s_cluster: "K8s Cluster dev",
         },
       },
-    ])("$name", ({ groups, matched, extra, logsFirst, expected }) => {
+      {
+        name: "an alert stream's own scope stays out of the chips",
+        groups: [...sharedGroups, { id: "state", display: "State", fields: ["state"] }],
+        matched: { "k8s-namespace": "test" },
+        extra: {},
+        logsFirst: true,
+        alerted: { state: "idle", k8s_cluster: "dev" },
+        expected: { namespace: "K8s Namespace test", k8s_cluster: "K8s Cluster dev" },
+      },
+    ])("$name", ({ groups, matched, extra, logsFirst, alerted, expected }) => {
       const metrics = [{ ...metricStream }] as any[];
+      if (alerted)
+        metrics.unshift({
+          stream_name: "cpu",
+          stream_type: "metrics",
+          filters: alerted,
+          alerts: [{ id: "a", name: "cpu", query_type: "promql" }],
+        });
       const logs = [
         { stream_name: "l", stream_type: "logs", filters: { ...logFilters, ...extra } },
       ] as any[];

@@ -137,27 +137,6 @@ const stream = {
     }).get(url);
   },
 
-  // Thia API is just used for service_name and operation_name fields
-  tracesFieldValues: ({
-    org_identifier,
-    stream_name,
-    fields,
-    size,
-    start_time,
-    end_time,
-    filter,
-    type,
-    keyword,
-  }: any) => {
-    const fieldsString = fields.join(",");
-    let url = `/api/${segment(org_identifier)}/${segment(stream_name)}/_values?fields=${fieldsString}&size=${size}&start_time=${start_time}&end_time=${end_time}`;
-    if (filter) url = url + `&filter=${filter}`;
-    if (type) url += "&type=" + type;
-    if (keyword) url += "&keyword=" + keyword;
-
-    return http().get(url);
-  },
-
   labelValues: ({ org_identifier, stream_name, start_time, end_time, label }: any) => {
     const url = `/api/${segment(org_identifier)}/prometheus/api/v1/label/${segment(label)}/values?&match[]=${stream_name}&start=${start_time}&end=${end_time}`;
     return http().get(url);

@@ -858,6 +858,20 @@ describe("AssistantLauncher", () => {
     expect(ask().attributes("aria-disabled")).toBeUndefined();
   });
 
+  it("picks the agent named in `agent=` once the roster can answer, then drops the key", async () => {
+    const { wrapper, router } = setupOn({});
+    await router.replace({ name: "home", query: { period: "7d", agent: "sre" } });
+    await flushPromises();
+    expect(router.currentRoute.value.query).toHaveProperty("agent", "sre");
+    fake.current.capability.value = { ...fake.current.capability.value, agents: ROSTER };
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-launcher-agent"]').attributes("data-agent")).toBe(
+      "sre",
+    );
+    expect(router.currentRoute.value).toMatchObject({ name: "home", query: { period: "7d" } });
+    expect(router.currentRoute.value.query).not.toHaveProperty("agent");
+  });
+
   it("does nothing on an empty Enter on Home but say why, and keeps Home's URL", async () => {
     const { wrapper, router } = setupOn({});
     await router.replace({ name: "home", query: { period: "7d" } });

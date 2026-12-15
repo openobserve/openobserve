@@ -47,10 +47,11 @@ export interface K8sUrlState {
   fill: MapFill;
   group: MapGroup;
   filter: string[];
-  // Dependencies: draw system namespaces, node-to-node traffic, and connections below the low-traffic threshold.
+  // Dependencies: draw system namespaces, node-to-node traffic, low-traffic connections, and failed connections.
   system: boolean;
   nodeTraffic: boolean;
   lowTraffic: boolean;
+  failed: boolean;
   details: DetailsRef | null;
 }
 
@@ -72,6 +73,7 @@ const PAGE_PARAMS = [
   "system",
   "nodeTraffic",
   "lowTraffic",
+  "failed",
   "details",
   "kind",
   "name",
@@ -175,6 +177,7 @@ export const parseUrlState = (query: Query): K8sUrlState => {
     system: view === "dependencies" && first(query.system) === "true",
     nodeTraffic: view === "dependencies" && first(query.nodeTraffic) === "true",
     lowTraffic: view === "dependencies" && first(query.lowTraffic) === "true",
+    failed: view === "dependencies" && first(query.failed) !== "false",
     details,
   };
 };
@@ -206,6 +209,7 @@ export const toQuery = (state: K8sUrlState, base: Query): LocationQueryRaw => {
     if (state.system) out.system = "true";
     if (state.nodeTraffic) out.nodeTraffic = "true";
     if (state.lowTraffic) out.lowTraffic = "true";
+    if (!state.failed) out.failed = "false";
   }
   if (state.details) out.details = encodeDetails(state.details);
   return out;
@@ -231,6 +235,7 @@ export const withView = (state: K8sUrlState, view: View): K8sUrlState => ({
   system: false,
   nodeTraffic: false,
   lowTraffic: false,
+  failed: true,
   details: null,
 });
 

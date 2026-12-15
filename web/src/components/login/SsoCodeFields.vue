@@ -48,11 +48,11 @@ const boxClass = (index: number) => {
   if (props.code.phase === "wrong") {
     return [
       "border-input-border-error bg-input-bg text-input-text",
-      active ? "ring-input-border-error/30 ring-[0.125rem]" : "",
+      active ? "ring-input-border-error ring-[0.0625rem]" : "",
     ];
   }
   return active
-    ? "border-input-border-focus ring-focus-ring-accent bg-input-bg text-input-text ring-[0.125rem]"
+    ? "border-input-border-focus ring-focus-ring-accent bg-input-bg text-input-text ring-[0.0625rem]"
     : "border-input-border bg-input-bg text-input-text";
 };
 

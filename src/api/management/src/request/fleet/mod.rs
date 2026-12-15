@@ -1759,7 +1759,7 @@ pub async fn get_pipelines(
     #[cfg(feature = "enterprise")]
     {
         // Fleet routes are outside the gated group, so this PromQL search checks the licence here.
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e);
         }
         let user_id = &user_email.user_id;
@@ -3267,7 +3267,7 @@ mod tests {
         .await
         .unwrap();
         let gate = close_search_gate_for_tests().await;
-        let refusal = search_service::check_search_allowed(&org, None)
+        let refusal = search_service::gate::check_search_allowed(&org, None)
             .expect_err("the org's own searches are blocked")
             .to_string();
         let res = list_audit(Path(org.clone()), Query(AuditQuery::default()), root()).await;

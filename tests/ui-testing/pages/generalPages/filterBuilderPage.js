@@ -247,10 +247,11 @@ class FilterBuilderDriver {
 
   /** Clicks the "Use <typed>" row when the typed text is not a listed value or field. */
   async pickTyped(text) {
-    const exact = this.suggestion(text);
-    const custom = this.page.locator(`[data-test^="${this.dataTest}-suggest-item-"][data-test$="custom"]`).first();
-    if (await exact.isVisible().catch(() => false)) await exact.click();
-    else if (await custom.isVisible().catch(() => false)) await custom.click();
+    const exact = this.page.locator(this.id(`suggest-item-${text}`));
+    const custom = this.page.locator(`[data-test^="${this.dataTest}-suggest-item-"][data-test$="custom"]`);
+    // Values landing mid-click swap the "Use <typed>" row for the listed one; both pick the same text.
+    const row = exact.or(custom).first();
+    if (await row.isVisible()) await row.click();
     else await this.page.keyboard.press("Enter");
     await this.page.waitForTimeout(250);
   }

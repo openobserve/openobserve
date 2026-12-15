@@ -63,6 +63,7 @@ import { activePermalink, columnsFromUrl } from "@/composables/useLogs/useLogPer
 import { resolveCalendarPeriod } from "@/utils/dashboard/calendarPeriods";
 import { columnName } from "@/components/common/fieldPanel/activeFilterValues";
 import { copyAnomalyLinkParams } from "@/utils/alerts/anomalyLinkParams";
+import { LOGS_FIELD_COL_MAX_WIDTH } from "@/utils/logs/logsTableLayout";
 
 interface SQLColumn {
   expr?: {
@@ -477,7 +478,7 @@ export const logsUtils = () => {
 
     max += 24; // 24px padding
 
-    if (max > 800) return 800;
+    if (max > LOGS_FIELD_COL_MAX_WIDTH) return LOGS_FIELD_COL_MAX_WIDTH;
 
     if (max < 150) return 150;
 

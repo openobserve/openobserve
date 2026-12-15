@@ -29,7 +29,7 @@ use {
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
             get_or_create_trace_id, get_search_event_context_from_request,
-            get_stream_type_from_request, get_use_cache_from_request,
+            get_stream_type_from_request,
         },
     },
     crate::search::{
@@ -48,7 +48,6 @@ use {
     hashbrown::HashMap,
     infra::table::entity::search_jobs::Model as JobModel,
     search_service::search_jobs::get_result,
-    tracing::Span,
 };
 
 #[cfg(feature = "enterprise")]
@@ -104,11 +103,8 @@ pub async fn submit_job(
     {
         let cfg = get_config();
 
-        let http_span = if cfg.common.should_create_span() {
-            tracing::info_span!("/api/{org_id}/_search", org_id = org_id.clone())
-        } else {
-            Span::none()
-        };
+        let http_span =
+            super::context::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
 
         let trace_id = get_or_create_trace_id(&headers, &http_span);
         let user_id = _user_email.user_id;
@@ -146,10 +142,6 @@ pub async fn submit_job(
         if let Err(e) = req.decode() {
             return MetaHttpResponse::bad_request(e);
         }
-
-        req.use_cache = get_use_cache_from_request(&query);
-        // search jobs never refresh the shared result cache
-        req.clear_cache = false;
 
         // update timeout
         if req.timeout == 0 {

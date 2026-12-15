@@ -11,6 +11,7 @@ import {
   transformFEToBE,
 } from "./alertDataTransforms";
 import { hasDeliveryTarget } from "./deliveryTarget";
+import { trimRunbookUrl } from "@/components/alerts/AddAlert.schema";
 import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
@@ -76,6 +77,8 @@ export interface PayloadFormData {
   tags?: string[];
   /** On-call team this alert pages, overriding ownership discovery. */
   oncall_team?: string | null;
+  /** Where the fix is written down; blank means none. */
+  runbook_url?: string | null;
   uuid?: string;
   updatedAt?: string;
   createdAt?: string;
@@ -385,6 +388,10 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   if (typeof payload.oncall_team !== "string" || payload.oncall_team.trim() === "") {
     delete (payload as any).oncall_team;
   }
+  // An update replaces the whole alert, so an absent key is how a cleared runbook is removed.
+  const runbook = trimRunbookUrl(payload.runbook_url);
+  if (runbook) payload.runbook_url = runbook;
+  else delete payload.runbook_url;
   const titleTemplate = payload.creates_incident ? payload.incident_title_template?.trim() : "";
   if (titleTemplate) payload.incident_title_template = titleTemplate;
   else delete payload.incident_title_template;

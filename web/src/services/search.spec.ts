@@ -418,7 +418,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -446,7 +445,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
         signal: controller.signal,
@@ -456,30 +454,6 @@ describe("Search Service", () => {
         "/api/test-org/logs/_around?key=key123&size=10&sql=SELECT * FROM logs&type=logs",
         { filter: "test" },
         { signal: controller.signal },
-      );
-    });
-
-    it("should use multistream endpoint when is_multistream is true", async () => {
-      const params = {
-        org_identifier: "test-org",
-        index: "logs",
-        key: "key123",
-        size: "10",
-        query_context: "SELECT * FROM logs",
-        query_fn: "",
-        stream_type: "logs",
-        regions: "",
-        clusters: "",
-        is_multistream: true,
-        traceparent: "trace-123",
-        body: { filter: "test" },
-      };
-
-      await search.search_around(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/logs/_around_multi?key=key123&size=10&sql=SELECT * FROM logs&type=logs",
-        params.body,
       );
     });
 
@@ -494,7 +468,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -518,7 +491,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "us-east-1",
         clusters: "cluster1",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -809,45 +781,6 @@ describe("Search Service", () => {
       });
 
       expect(mockHttp.get).toHaveBeenCalledWith("/api/test-org/traces/traces/t1/details");
-    });
-  });
-
-  describe("partition", () => {
-    it("should build correct URL for partition search", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { sql: "SELECT * FROM logs" },
-        page_type: "logs",
-        traceparent: "trace-123",
-        enable_align_histogram: true,
-      };
-
-      await search.partition(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_partition?type=logs&enable_align_histogram=true",
-        params.query,
-      );
-      expect(http).toHaveBeenCalledWith({
-        headers: { traceparent: "trace-123" },
-      });
-    });
-
-    it("should use multi endpoint when query.sql is not a string", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { sql: ["SELECT * FROM logs1", "SELECT * FROM logs2"] },
-        page_type: "logs",
-        traceparent: "trace-123",
-        enable_align_histogram: false,
-      };
-
-      await search.partition(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_partition_multi?type=logs&enable_align_histogram=true",
-        params.query,
-      );
     });
   });
 

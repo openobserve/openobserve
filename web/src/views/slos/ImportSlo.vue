@@ -65,9 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <template #output-content>
-      <div
-        class="border-border-default flex h-full w-full min-w-100 flex-col border-s max-md:min-w-0"
-      >
+      <div class="border-border-default flex h-full w-full flex-col border-s">
         <div class="text-text-heading shrink-0 py-3 text-center text-sm font-semibold">
           {{ t("slos.import.results") }}
         </div>

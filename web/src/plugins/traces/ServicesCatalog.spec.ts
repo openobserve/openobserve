@@ -229,6 +229,7 @@ vi.mock("vue-router", async () => {
 import ServicesCatalog from "./ServicesCatalog.vue";
 import config from "@/aws-exports";
 import serviceVersionsService from "@/services/service_versions";
+import { NO_ENV } from "@/services/service_versions.envs";
 import { catalogFilterEmptyText, healthWithheld } from "./servicesCatalogVersions";
 import { serviceKeySql } from "@/utils/serviceCount";
 import { gt } from "@/types/i18n";
@@ -433,7 +434,14 @@ function mountServicesCatalog(
         },
         ServiceGraphNodeSidePanel: {
           template: '<div data-test="services-catalog-node-side-panel" />',
-          props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
+          props: [
+            "selectedNode",
+            "graphData",
+            "timeRange",
+            "visible",
+            "streamFilter",
+            "catalogEnv",
+          ],
           emits: ["close", "view-traces"],
         },
         OIcon: false,
@@ -2460,6 +2468,36 @@ describe("ServicesCatalog", () => {
       expect(selectItem(sql, "max_duration_ns")).toMatch(/^\s*MAX\(CASE WHEN/);
     });
 
+    it("keeps unweighted SQL when the stream has no sampling adjusted count", async () => {
+      const sql = await loadWithSchema(schemaWith("reference_parent_span_id"));
+      expect(sql).not.toContain("o2_sampling_adjusted_count");
+      expect(sql).not.toContain("approx_percentile_cont_with_weight");
+    });
+
+    it("weights requests, errors, mean and percentiles by the sampling adjusted count", async () => {
+      const sql = await loadWithSchema(
+        schemaWith("reference_parent_span_id", "o2_sampling_adjusted_count"),
+      );
+      const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+      const requests = selectItem(sql, "total_requests");
+      expect(requests).toContain(`COALESCE(SUM(${weight}) FILTER (WHERE`);
+      expect(requests).toContain(KIND_PRED);
+      expect(requests).toMatch(/^\s*CAST\(ROUND\(/);
+      expect(requests).not.toContain("COUNT(*)");
+      const errors = selectItem(sql, "error_count");
+      expect(errors).toContain(`SUM(${weight}) FILTER (WHERE`);
+      expect(errors).toContain("span_status = 'ERROR'");
+      expect(selectItem(sql, "avg_duration_ns")).toContain(
+        `SUM(CAST(duration AS DOUBLE) * ${weight})`,
+      );
+      for (const alias of ["p50_latency_ns", "p95_latency_ns", "p99_latency_ns"]) {
+        expect(selectItem(sql, alias)).toContain(`approx_percentile_cont_with_weight(CASE WHEN`);
+        expect(selectItem(sql, alias)).toContain(`THEN duration END, ${weight},`);
+      }
+      expect(selectItem(sql, "max_duration_ns")).toMatch(/^\s*MAX\(CASE WHEN/);
+      expect(sql.replace(/FILTER \(WHERE/g, "")).not.toContain("WHERE");
+    });
+
     it("still renders a service with zero request spans, at 0 requests and 0% errors", async () => {
       mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
         callbacks.data(null, {
@@ -4279,6 +4317,80 @@ describe("ServicesCatalog Health of the version serving now", () => {
     await flushPromises();
     const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
     expect(panel.props("selectedNode").health_status).toBe("healthy");
+  });
+
+  it.each([
+    { versions: "true", env: "prod", passed: "prod", scope: {} },
+    { versions: "true", env: NO_ENV, passed: NO_ENV, scope: { env: "", no_env: true } },
+    { versions: "true", env: "", passed: "", scope: {} },
+    { versions: "false", env: "prod", passed: "", scope: {} },
+  ])(
+    "gives the panel the env pick $env as $passed when versions are $versions",
+    async ({ versions, env, passed, scope }) => {
+      config.isEnterprise = versions;
+      vi.spyOn(serviceVersionsService, "services").mockResolvedValue({
+        data: {
+          services: [{ ...rollback, ...scope }],
+          envs: [],
+          verdict_status: "ok",
+          registry_status: "ok",
+        },
+      } as any);
+      view = mountServicesCatalog();
+      await flushPromises();
+      await flushPromises();
+      (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+      (view.vm as any).versionEnv = env;
+      await flushPromises();
+      const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+      expect(panel.props("catalogEnv")).toBe(passed);
+    },
+  );
+
+  it("gives the panel no env for a row without a registry scope, even under No env", async () => {
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = {
+      ...(view.vm as any).services[0],
+      id: "unscoped",
+      versionScope: undefined,
+    };
+    (view.vm as any).versionEnv = NO_ENV;
+    await flushPromises();
+    const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel.props("catalogEnv")).toBe("");
+  });
+
+  it("drops the env from the panel when a registry reread fails, though the rows keep their scopes", async () => {
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+    (view.vm as any).versionEnv = "prod";
+    await flushPromises();
+    const panel = () => view!.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel().props("catalogEnv")).toBe("prod");
+    vi.spyOn(serviceVersionsService, "services").mockRejectedValue(new Error("registry down"));
+    await (view.vm as any).registry.refetch();
+    await flushPromises();
+    expect((view.vm as any).registryState).toBe("error");
+    expect(panel().props("catalogEnv")).toBe("");
+  });
+
+  it.each([
+    ["loading", () => new Promise(() => {})],
+    ["failed", () => Promise.reject(new Error("registry down"))],
+  ])("gives the panel no env while the registry is %s", async (_state, read) => {
+    vi.spyOn(serviceVersionsService, "services").mockImplementation(read as never);
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+    (view.vm as any).versionEnv = "prod";
+    await flushPromises();
+    const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel.props("catalogEnv")).toBe("");
   });
 
   it.each([

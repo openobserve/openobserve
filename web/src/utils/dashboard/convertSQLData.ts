@@ -49,10 +49,12 @@ import {
 } from "./heatmapDefaults";
 import { sharedHeatmapTimeAxis } from "./heatmapTimeAxis";
 import { applyPieDonutLegendLayout } from "./legendConfiguration";
-import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
+import { isTimeSeries, isTimeStamp, sharedBucketFormat } from "./dateTimeUtils";
+import type { BucketLabel } from "./sqlTimeSeriesConverter";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
-import { breakdownValueLabel } from "./sqlProcessData";
+import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
+import { hasTopLevelOrderBy } from "./sqlOrderBy";
 import { createDistinctSeriesColor, getAreaStyleOverride } from "./colorPalette";
 import {
   TRELLIS_VALUE_LABEL_ROW_PX,
@@ -359,6 +361,7 @@ export const convertMultiSQLData = async (
   loading?: any,
   // Metric sparkline: per-query histogram hits (aligned with searchQueryData).
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   if (!Array.isArray(searchQueryData) || searchQueryData.length === 0) {
     // this sets a blank object until it loads
@@ -414,12 +417,20 @@ export const convertMultiSQLData = async (
         annotations,
         loading,
         Array.isArray(sparklineData) ? sparklineData[i] : undefined,
+        autoTooltipTimeFormat,
       ),
     );
     // A bar gauge labels and orders each bar by the query it came from, after the dials are merged.
     if (panelSchema.type === "gauge") {
       options.at(-1)?.options?.series?.forEach((gauge: { _queryIndex?: number }) => {
         gauge._queryIndex = panelQueryIndex;
+      });
+    }
+    // The tagging after the merge never reaches a metric cell: several results return from the metric
+    // merge first, and a lone result's cell has no series name, so it reads as an annotation.
+    if (panelSchema.type === "metric") {
+      options.at(-1)?.options?.series?.forEach((cell: { _queryIndex?: number }) => {
+        cell._queryIndex = i;
       });
     }
   }
@@ -738,6 +749,15 @@ export const convertMultiSQLData = async (
   if (mergedSeriesLimit && options[0]) {
     options[0].extras = { ...options[0].extras, ...mergedSeriesLimit };
   }
+  // The frame's tooltip names every query's points, so it shortens a time only as far as all of them allow.
+  const frameLabel = options.length > 1 ? options[0]?.extras?.bucketLabel : undefined;
+  if (frameLabel) {
+    frameLabel.format = sharedBucketFormat(
+      options.flatMap(
+        (opt: { extras?: { bucketLabel?: BucketLabel } }) => opt?.extras?.bucketLabel?.format ?? [],
+      ),
+    );
+  }
 
   // C3: X-axis merge + reindex for time-series charts
   const isHorizontal = chartType === "h-bar" || chartType === "h-stacked";
@@ -766,12 +786,35 @@ export const convertMultiSQLData = async (
       xData.forEach((v: any) => mergedXAxisSet.add(v));
     });
 
-    // Horizontal charts keep query 1's row order, which can be its ORDER BY stack-total order.
-    const mergedXAxis = isHorizontal
-      ? Array.from(mergedXAxisSet)
-      : Array.from(mergedXAxisSet).sort((a: any, b: any) =>
-          typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
-        );
+    // Categories keep query 1's ORDER BY order; without one they sort, and time buckets always sort.
+    const unionXAxis = Array.from(mergedXAxisSet);
+    const firstQuerySql =
+      metadata?.queries?.[0]?.query ??
+      panelSchema.queries?.[metadata?.queries?.[0]?.panelQueryIndex ?? 0]?.query;
+    // A NULL or "" bucket must not hide that the rest of the axis is time.
+    const emptyBucketLabels = [categoryAxisLabel(null), categoryAxisLabel("")];
+    const isEmptyBucket = (v: unknown) =>
+      v === null || v === undefined || v === "" || emptyBucketLabels.includes(v as string);
+    const filledXAxis = unionXAxis.filter((v: unknown) => !isEmptyBucket(v));
+    const isTimeAxis =
+      !isHorizontal &&
+      filledXAxis.length > 0 &&
+      (isTimeSeries(filledXAxis) || isTimeStamp(filledXAxis, null));
+    const mergedXAxis = isTimeAxis
+      ? [
+          ...filledXAxis.sort((a: any, b: any) =>
+            typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
+          ),
+          ...unionXAxis.filter(isEmptyBucket),
+        ]
+      : isHorizontal || hasTopLevelOrderBy(String(firstQuerySql ?? ""))
+        ? unionXAxis
+        : [
+            ...filledXAxis.sort((a: any, b: any) =>
+              typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
+            ),
+            ...unionXAxis.filter(isEmptyBucket),
+          ];
 
     // Optimization: skip reindexing if merged === original Q1 xAxis
     const q1Unchanged =
@@ -1009,6 +1052,7 @@ export const convertSQLData = async (
   loading?: any,
   // Metric sparkline: histogram hits for this query (fed to the sparkline trend).
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   return convertSQLChartData(
     panelSchema,
@@ -1022,5 +1066,6 @@ export const convertSQLData = async (
     annotations,
     loading,
     sparklineData,
+    autoTooltipTimeFormat,
   );
 };

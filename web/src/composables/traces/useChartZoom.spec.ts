@@ -38,6 +38,22 @@ const fakeChart = (initialZoom?: number) => {
 };
 
 describe("useChartZoom", () => {
+  it("reads the zoom from the series model without copying the whole option", () => {
+    const getOption = vi.fn();
+    const setOption = vi.fn();
+    const chart = {
+      getModel: () => ({ getSeriesByIndex: () => ({ option: { zoom: 2 } }) }),
+      getOption,
+      setOption,
+    };
+    const { zoomIn } = useChartZoom(() => chart);
+
+    zoomIn();
+
+    expect(getOption).not.toHaveBeenCalled();
+    expect(setOption.mock.calls[0][0].series[0].zoom).toBe(2 * CHART_ZOOM_STEP);
+  });
+
   it("steps the series zoom by 1.25 from the chart's live level", () => {
     const { chart, calls } = fakeChart(2);
     const { zoomIn, zoomOut } = useChartZoom(() => chart);

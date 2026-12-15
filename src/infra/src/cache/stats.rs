@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::LazyLock as Lazy;
+use std::sync::{
+    LazyLock as Lazy,
+    atomic::{AtomicBool, Ordering},
+};
 
 use config::{
     RwHashMap,
@@ -22,6 +25,16 @@ use config::{
 };
 
 static STATS: Lazy<RwHashMap<String, StreamStats>> = Lazy::new(Default::default);
+static LOADED: AtomicBool = AtomicBool::new(false);
+
+/// Until the first full load after start, a stream missing here may still have stats.
+pub fn is_loaded() -> bool {
+    LOADED.load(Ordering::Acquire)
+}
+
+pub fn mark_loaded() {
+    LOADED.store(true, Ordering::Release);
+}
 
 #[inline]
 pub fn get_stats() -> RwHashMap<String, StreamStats> {

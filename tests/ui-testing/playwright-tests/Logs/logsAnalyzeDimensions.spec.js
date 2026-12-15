@@ -6,6 +6,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const logData = require('../../fixtures/log.json');
+const { ingestCustomData, waitForStreamData } = require('../utils/data-ingestion.js');
 
 test.describe("Logs Analyze Dimensions testcases", () => {
   let pm;
@@ -29,8 +30,8 @@ test.describe("Logs Analyze Dimensions testcases", () => {
   });
 
   // Helper: select stream, run search, wait for results, and assert analyze button visible
-  async function searchAndOpenAnalyzeButton(page) {
-    await pm.logsPage.selectStream(logData.Stream);
+  async function searchAndOpenAnalyzeButton(page, stream = logData.Stream) {
+    await pm.logsPage.selectStream(stream);
     await pm.logsPage.setDateTimeTo15Minutes();
     await pm.logsPage.clickRefresh();
     await pm.logsPage.waitForSearchResultsToLoad();
@@ -196,8 +197,25 @@ test.describe("Logs Analyze Dimensions testcases", () => {
 
   test("P1: Recent preset compares the halves of the range and rides in the URL", {
     tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
-  }, async ({ page }) => {
-    await searchAndOpenAnalyzeButton(page);
+  }, async ({ page }, testInfo) => {
+    // Recent splits the 15m range at its midpoint and shows cards only when both halves hold rows;
+    // the shared stream's rows carry their ingest time, so either half can be empty.
+    const now = Date.now();
+    const stream = `e2e_drilldown_recent_${now}_${testInfo.workerIndex}`;
+    const half = (minutesAgo, level, service) =>
+      Array.from({ length: 30 }, (_, i) => ({
+        _timestamp: (now - minutesAgo * 60 * 1000 + i) * 1000,
+        level,
+        service,
+        region: `r${i % 3}`,
+      }));
+    const rows = [...half(9, 'info', 'checkout'), ...half(1, 'error', 'payments')];
+    const ingested = await ingestCustomData(page, stream, rows);
+    const ingestBody = JSON.stringify(ingested.data);
+    expect(ingested.status, ingestBody).toBe(200);
+    expect(await waitForStreamData(page, stream, rows.length, 60000), `${stream} never returned all ${rows.length} rows; ingest said ${ingestBody}`).toBe(true);
+
+    await searchAndOpenAnalyzeButton(page, stream);
 
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();

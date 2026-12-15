@@ -21,13 +21,16 @@ export class QueryManagementPage {
     // Query Management rail tab — filtered out on OSS (SectionRail drops `visible !== false` items), so count 0 rather than merely hidden.
     this.queryManagementTab = page.locator('[data-test="query-management-tab"]');
     this.enterpriseLockedPage = page.locator('[data-test="enterprise-feature-locked"]');
+    this.notFoundPage = page.locator('[data-test="error-404-go-home-btn"]');
     this.queryListButton = page.locator('[data-test="queryList-btn"]');
     this.queryDetailsTable = page.locator('[data-test="queryList-table"]');
     this.tooltipBubble = page.locator('[data-test="o-tooltip-content"]');
     this.queryTypeTabs = page.locator('[data-test="running-queries-query-type-tabs"]');
     this.summaryList = page.locator('[data-test="running-queries-summary-list"]');
     this.allQueriesList = page.locator('[data-test="running-queries-all-queries-list"]');
-    this.searchTypeFilter = this.allQueriesList.locator('[data-otoggle-value="dashboards"]');
+    this.userQueriesTable = this.summaryList.locator(
+      '[data-test="running-queries-user-queries-table"]',
+    );
     // Cancel-flow controls: the confirm dialog and its primary/secondary actions.
     this.confirmDialog = page.locator('[data-test="confirm-dialog"]');
     this.confirmDialogPrimary = page.locator(
@@ -46,8 +49,12 @@ export class QueryManagementPage {
     await expect(this.queryDetailsTable).toBeVisible({ timeout: 15000 });
   }
 
-  sqlValueCell(sqlPrefix) {
-    return this.queryDetailsTable.getByText(sqlPrefix).first();
+  // Truncated cells of the All Queries table show their full text in a tooltip.
+  // The cell, not its text: the inline text box runs on under the next columns, so its centre is not in this cell.
+  allQueriesCell(textPrefix) {
+    return this.allQueriesList
+      .locator('[data-test="o2-table-cell-source_detail"]', { hasText: textPrefix })
+      .first();
   }
 
   async hoverUntilTooltipShown(cell) {
@@ -105,18 +112,17 @@ export class QueryManagementPage {
     await expect(this.queryManagementTab).toHaveCount(0);
   }
 
-  async expectEnterpriseLockedPage() {
-    await expect(this.enterpriseLockedPage).toBeVisible({ timeout: 15000 });
-    await expect(this.page).toHaveURL(/enterprise-locked\?feature=queryManagement/);
+  async expectNotFoundPage() {
+    await expect(this.notFoundPage).toBeVisible({ timeout: 15000 });
+    await expect(this.enterpriseLockedPage).toHaveCount(0);
   }
 
   async stubRunningQueries(org, queries) {
     await this.page.route(`**/api/${org}/query_manager/status`, (route) =>
-      route.fulfill({ json: { status: queries } })
+      route.fulfill({ json: { status: queries } }),
     );
   }
 
-  // Rows use search_type 'dashboards' (the All Queries default) so they stay visible.
   runningQuery(traceId, orgId, userId) {
     const now = Date.now() * 1000;
     return {
@@ -130,7 +136,12 @@ export class QueryManagementPage {
       work_group: 'default',
       stream_type: 'logs',
       query: { start_time: now - 60000000, end_time: now, sql: 'SELECT 1' },
-      scan_stats: { files: 1, records: 1, original_size: 1, compressed_size: 1 },
+      scan_stats: {
+        files: 1,
+        records: 1,
+        original_size: 1,
+        compressed_size: 1,
+      },
       search_event_context: { folder_name: 'f', dashboard_name: 'd' },
     };
   }
@@ -151,16 +162,21 @@ export class QueryManagementPage {
     await expect(tab).toHaveAttribute('data-state', 'on', { timeout: 10000 });
   }
 
-  async drillIntoUser(email) {
+  // The page opens on All Queries, so switch to the By user view first.
+  async toggleUserQueries(email) {
+    await this.selectQueryTypeTab('summary');
     await this.summaryList.getByText(email, { exact: true }).first().click();
   }
 
-  async expectAllQueriesViewFor(email) {
-    await expect(this.queryTypeTab('all')).toHaveAttribute('data-state', 'on');
-    await expect(this.allQueriesList).toBeVisible();
-    await expect(this.summaryList).toBeHidden();
-    await expect(this.searchTypeFilter).toBeVisible();
-    await expect(this.allQueriesList.getByText(email).first()).toBeVisible();
+  async expectUserQueriesExpanded(queryCount) {
+    await expect(this.queryTypeTab('summary')).toHaveAttribute('data-state', 'on');
+    await expect(this.userQueriesTable).toBeVisible();
+    await expect(this.userQueriesTable.locator('tbody tr')).toHaveCount(queryCount);
+  }
+
+  async expectUserQueriesCollapsed() {
+    await expect(this.queryTypeTab('summary')).toHaveAttribute('data-state', 'on');
+    await expect(this.userQueriesTable).toHaveCount(0);
   }
 
   // Stubs the cancel route so a cancel resolves without hitting a live server.
@@ -203,6 +219,7 @@ export class QueryManagementPage {
 
   // Summary tab: cancel the summary row whose user_id cell matches `email`.
   async cancelSummaryRow(email) {
+    await this.selectQueryTypeTab('summary');
     const row = this.summaryList.locator('tr', { hasText: email }).first();
     await expect(row).toBeVisible({ timeout: 15000 });
     await row.locator('[data-test="cancelQuery-btn"]').first().click();

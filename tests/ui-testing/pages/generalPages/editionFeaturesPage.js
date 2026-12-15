@@ -23,7 +23,7 @@ export const ENTERPRISE_FEATURES = [
   // sre_agent: o2.ws redirect resolves to /docs/administration/deployment/sre-agent-setup-guide/
   // but that page issues a client-side redirect to /docs/enterprise-setup/sre-agent/ — assert
   // the final user-visible URL.
-  { name: BRAND.autoInvestigate, slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
+  { name: `${BRAND.autoInvestigate} (${BRAND.aiSre})`, slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
   { name: BRAND.autobot, slug: 'ai_assistant', beta: true, ha: true, expectedPath: '/docs/' },
   { name: 'Anomaly Detection', slug: 'anomaly_detect', beta: true, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/anomaly-detection/' },
   { name: 'Metrics Auto Downsampling', slug: 'metrics_downsample', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/metrics/downsampling-metrics/' },
@@ -81,24 +81,20 @@ export class EditionFeaturesPage {
     this.featureItems = this.dialog.locator('[data-test="enterprise-upgrade-feature-item"]');
 
     this.aiButton = page.locator('[data-test="menu-link-ai-item"]');
-    this.tooltip = page.locator('[role="tooltip"]');
   }
 
-  /** The header AI button names its lock in its accessible name and explains it in its hover tooltip. */
-  async expectAiButtonExplains(name, tooltip) {
-    await expect(this.aiButton).toHaveAttribute('aria-label', name, { timeout: 15000 });
-    await this.aiButton.hover();
-    await expect(this.tooltip.filter({ hasText: tooltip })).toBeVisible({ timeout: 10000 });
+  /** An OSS build has no AI button at all, locked or not. */
+  async expectAiButtonAbsent() {
+    await expect(this.editionButton).toBeVisible({ timeout: 15000 });
+    await expect(this.aiButton).toHaveCount(0);
   }
 
-  /** An edition-locked left-nav row carries its lock reason for screen readers and on hover. */
-  async expectLockedNavRowExplains(group, item, text) {
+  /** An OSS build renders no left-nav row for an Enterprise-only item, neither live nor locked. */
+  async expectNavRowAbsent(group, item, siblingItem) {
     await this.page.locator(`[data-test="nav-group-${group}"]`).hover();
-    const row = this.page.locator(`[data-test="nav-group-item-${item}-locked"]`).first();
-    await expect(row).toBeVisible({ timeout: 10000 });
-    await expect(row).toHaveAccessibleName(new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    await row.hover();
-    await expect(this.tooltip.filter({ hasText: text })).toBeVisible({ timeout: 10000 });
+    // The open flyout proves the absence below is real, not a flyout that never rendered.
+    await expect(this.page.locator(`[data-test="nav-group-item-${siblingItem}"]`)).toBeVisible();
+    await expect(this.page.locator(`[data-test^="nav-group-item-${item}"]`)).toHaveCount(0);
   }
 
   getFeatureItem(name, cloudLayout = false) {

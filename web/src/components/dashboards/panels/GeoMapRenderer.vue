@@ -15,7 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="h-full w-full p-1.25" data-test="dashboard-geomap-renderer">
+  <div class="isolate h-full w-full p-1.25" data-test="dashboard-geomap-renderer">
+    <!-- isolate contains Leaflet's pane z-indexes (200–1000) so the panel's Data view overlay can cover the map. -->
     <div
       class="h-full w-full"
       :class="{ 'chart-canvas-pixelated': fractionalPixelRatio }"

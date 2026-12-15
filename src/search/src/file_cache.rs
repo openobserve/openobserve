@@ -20,9 +20,10 @@ use infra::cache::{file_data, file_downloader};
 
 /// Linear interpolation: cached_ratio=0 -> query_thread_num, cached_ratio=1 -> cpu_num.
 pub fn calc_target_partitions(cpu_num: usize, query_thread_num: usize, cached_ratio: f64) -> usize {
+    // Leader and follower plans both assume at least two partitions.
     (cpu_num as i64
         + ((query_thread_num as i64 - cpu_num as i64) as f64 * (1.0 - cached_ratio)) as i64)
-        as usize
+        .max(2) as usize
 }
 
 #[tracing::instrument(name = "service:search:grpc:storage:cache_files", skip_all)]
@@ -242,6 +243,12 @@ mod tests {
         assert_eq!(calc_target_partitions(8, 32, 0.0), 32);
         assert_eq!(calc_target_partitions(8, 32, 0.5), 20);
         assert_eq!(calc_target_partitions(8, 32, 1.0), 8);
+    }
+
+    #[test]
+    fn target_partitions_is_at_least_two() {
+        assert_eq!(calc_target_partitions(1, 1, 0.0), 2);
+        assert_eq!(calc_target_partitions(4, 0, 0.0), 2);
     }
 
     #[test]

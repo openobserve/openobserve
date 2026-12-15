@@ -35,6 +35,7 @@ vi.mock("@/services/users", async (importOriginal) => {
     default: {
       verifyUser: vi.fn(),
       addNewUser: vi.fn(),
+      getPendingInvites: vi.fn(),
     },
   });
 });
@@ -80,6 +81,20 @@ import organizationsService from "@/services/organizations";
 import * as zincutils from "@/utils/zincutils";
 import config from "@/aws-exports";
 import { expireSession } from "@/utils/sessionServices";
+
+const invitationListLoaded = vi.hoisted(() => vi.fn());
+
+vi.mock("@/components/iam/users/InvitationList.vue", async () => {
+  invitationListLoaded();
+  const { h } = await import("vue");
+  return {
+    __esModule: true,
+    default: {
+      name: "InvitationList",
+      render: () => h("div", { "data-test": "invitation-list" }),
+    },
+  };
+});
 
 // Mock Toast
 const mockNotify = vi.fn(() => vi.fn());
@@ -1272,6 +1287,39 @@ describe("Login.vue", () => {
       session.set(PREFILL, JSON.stringify({ utm_content: "otel" }));
       mountWith({}, "https://dex.example/auth/callback");
       expect(JSON.parse(session.get(PREFILL)!)).toEqual({ utm_content: "otel" });
+    });
+  });
+
+  describe("pending invitations", () => {
+    beforeEach(() => {
+      config.isCloud = "true";
+      (organizationsService.list as any).mockResolvedValue({ data: { data: [] } });
+    });
+
+    afterEach(() => {
+      config.isCloud = "false";
+    });
+
+    it("does not show the invitation list when none are pending", async () => {
+      (usersService.getPendingInvites as any).mockResolvedValue({ data: { data: [] } });
+      wrapper = mount(LoginPage, { global: { plugins: [store, router] } });
+      await wrapper.vm.getDefaultOrganization();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="invitation-list"]').exists()).toBe(false);
+      expect(invitationListLoaded).not.toHaveBeenCalled();
+    });
+
+    it("loads and shows the invitation list for a user with no organizations", async () => {
+      (usersService.getPendingInvites as any).mockResolvedValue({ data: { data: [{ id: "1" }] } });
+      wrapper = mount(LoginPage, { global: { plugins: [store, router] } });
+      await wrapper.vm.getDefaultOrganization();
+
+      // The list is an async component, so it renders once its chunk resolves.
+      await vi.waitFor(() =>
+        expect(wrapper.find('[data-test="invitation-list"]').exists()).toBe(true),
+      );
+      expect(invitationListLoaded).toHaveBeenCalledTimes(1);
     });
   });
 });

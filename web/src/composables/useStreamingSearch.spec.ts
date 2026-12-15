@@ -710,6 +710,97 @@ describe("useHttpStreaming", () => {
     });
   });
 
+  describe("a dashboard panel stream that ends with or without [[DONE]]", () => {
+    const hitsEvent =
+      'event: search_response_hits\ndata: {"results":{"hits":[{"a":1}]},"time_offset":{}}\n\n';
+
+    const runPanelStream = async (body: string) => {
+      // The worker module binds to `self`; the Worker URL is resolved against `self.location`.
+      const workerSelf: { onmessage: ((e: { data: unknown }) => void) | null } & Record<
+        string,
+        unknown
+      > = { onmessage: null, location: window.location };
+      workerSelf.postMessage = (msg: unknown) => mockWorker.onmessage?.({ data: msg });
+      vi.stubGlobal("self", workerSelf);
+      await import("@/workers/streamWorker.js");
+      vi.stubGlobal("Worker", function () {
+        return mockWorker;
+      });
+      vi.mocked(mockWorker.postMessage).mockImplementation((msg: unknown) =>
+        workerSelf.onmessage?.({ data: msg }),
+      );
+
+      const { usePanelSearchHandlers } = await import("./dashboard/usePanelSearchHandlers");
+      const state = {
+        data: [] as unknown[],
+        resultMetaData: [] as unknown[],
+        loading: true,
+        loadingTotal: 0,
+        loadingCompleted: 0,
+        loadingProgressPercentage: 0,
+        isPartialData: false,
+        isOperationCancelled: false,
+        errorDetail: { message: "", code: "" },
+        metadata: { queries: [] },
+      };
+      const saveCurrentStateToCache = vi.fn();
+      const panel = usePanelSearchHandlers({
+        state,
+        processApiError: vi.fn(),
+        saveCurrentStateToCache,
+        loadData: vi.fn(),
+        removeTraceId: vi.fn(),
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        body: new MockReadableStream([new TextEncoder().encode(body)]) as any,
+      });
+      await httpStreaming.fetchQueryDataWithHttpStream(
+        {
+          queryReq: { query: { sql: 'SELECT a FROM "default"', start_time: 1, end_time: 2 } },
+          type: "search",
+          traceId: "trace-panel",
+          org_id: "test-org",
+          searchType: "dashboards",
+          pageType: "logs",
+          meta: { currentQueryIndex: 0 },
+        },
+        {
+          data: panel.handleSearchResponse,
+          error: panel.handleSearchError,
+          complete: panel.handleSearchClose,
+        },
+      );
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { state, saveCurrentStateToCache };
+    };
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it("keeps the panel partial and uncached when the body ends before [[DONE]]", async () => {
+      const { state, saveCurrentStateToCache } = await runPanelStream(hitsEvent);
+
+      expect(state.data[0]).toEqual([{ a: 1 }]);
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(true);
+      expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+      expect(httpStreaming.traceMap.value["trace-panel"]).toBeUndefined();
+    });
+
+    it("completes and caches the panel when the body carries [[DONE]]", async () => {
+      const { state, saveCurrentStateToCache } = await runPanelStream(
+        `${hitsEvent}data: [[DONE]]\n\n`,
+      );
+
+      expect(state.data[0]).toEqual([{ a: 1 }]);
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(false);
+      expect(saveCurrentStateToCache).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("mid-stream network failure", () => {
     const handlers = { data: vi.fn(), error: vi.fn(), complete: vi.fn(), reset: vi.fn() };
     const request: any = {

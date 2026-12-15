@@ -68,12 +68,11 @@ export const shouldShowStreamNameColumn = (
 export const formatStreamName = (stream: string): string => stream;
 
 // Closable, so the cell gets its actions; include/exclude filter on the raw value.
-export const buildStreamNameColumn = () => ({
-  name: STREAM_NAME_FIELD,
-  id: STREAM_NAME_FIELD,
-  accessorFn: (row: any) =>
-    row?.[STREAM_NAME_FIELD] == null ? "" : formatStreamName(String(row[STREAM_NAME_FIELD])),
-  header: raw(STREAM_NAME_FIELD),
+export const buildStreamNameColumn = (field: string = STREAM_NAME_FIELD) => ({
+  name: field,
+  id: field,
+  accessorFn: (row: any) => (row?.[field] == null ? "" : formatStreamName(String(row[field]))),
+  header: raw(field),
   sortable: false,
   enableResizing: true,
   meta: {

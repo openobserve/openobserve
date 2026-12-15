@@ -175,9 +175,10 @@ vi.mock("@/composables/useLogs/logsAutoRun", () => ({
   }),
 }));
 
+const mockShowErrorNotification = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/useNotifications", () => ({
   default: vi.fn(() => ({
-    showErrorNotification: vi.fn(),
+    showErrorNotification: mockShowErrorNotification,
   })),
 }));
 
@@ -367,6 +368,58 @@ describe("VisualizeLogsQuery Component", () => {
 
       expect(wrapper.vm.showAddToDashboardDialog).toBe(false);
       expect(wrapper.props("errorData").errors).toEqual(["Validation error"]);
+    });
+  });
+
+  describe("addToDashboard with a histogram chart", () => {
+    afterEach(() => {
+      mockDashboardPanelData.data.queries[0].query = "SELECT * FROM logs";
+    });
+
+    it("saves the server's histogram query when the logs search provided one", async () => {
+      mockValidatePanel.mockImplementation(() => {});
+      await wrapper.setProps({
+        is_ui_histogram: true,
+        histogramQuery: "SELECT histogram(_timestamp) AS x, count(*) AS y FROM logs GROUP BY x",
+      });
+
+      wrapper.vm.addToDashboard();
+
+      expect(mockDashboardPanelData.data.queries[0].query).toBe(
+        "SELECT histogram(_timestamp) AS x, count(*) AS y FROM logs GROUP BY x",
+      );
+      expect(wrapper.vm.showAddToDashboardDialog).toBe(true);
+    });
+
+    it("saves the chart's own histogram query when Visualize was opened from a link", async () => {
+      mockValidatePanel.mockImplementation(() => {});
+      await wrapper.setProps({ is_ui_histogram: true, histogramQuery: "", searchResponse: {} });
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      expect(renderer.exists()).toBe(true);
+      renderer.vm.$emit("result-metadata-update", [
+        [{ converted_histogram_query: "SELECT histogram(_timestamp) AS x FROM logs GROUP BY x" }],
+      ]);
+
+      wrapper.vm.addToDashboard();
+
+      expect(mockShowErrorNotification).not.toHaveBeenCalled();
+      expect(mockDashboardPanelData.data.queries[0].query).toBe(
+        "SELECT histogram(_timestamp) AS x FROM logs GROUP BY x",
+      );
+      expect(wrapper.vm.showAddToDashboardDialog).toBe(true);
+    });
+
+    it("blocks with a message instead of saving the raw query before the chart has loaded", async () => {
+      mockValidatePanel.mockImplementation(() => {});
+      await wrapper.setProps({ is_ui_histogram: true, histogramQuery: "", searchResponse: {} });
+
+      wrapper.vm.addToDashboard();
+
+      expect(mockShowErrorNotification).toHaveBeenCalledWith(
+        "This chart can't be added yet. Switch to Logs, run the search, then add it from Visualize.",
+      );
+      expect(wrapper.vm.showAddToDashboardDialog).toBe(false);
+      expect(mockDashboardPanelData.data.queries[0].query).toBe("SELECT * FROM logs");
     });
   });
 

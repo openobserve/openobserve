@@ -1155,6 +1155,35 @@ describe("AlertDetail — Acknowledge and Mute in the header (MK-1, MK-2)", () =
   });
 });
 
+describe("AlertDetail — runbook link in the header", () => {
+  let wrapper: VueWrapper;
+  const runbook = () => wrapper.find('[data-test="alerts-alertdetail-runbook"]');
+
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    wrapper?.unmount();
+  });
+
+  it("opens the alert's runbook in a new tab", async () => {
+    const url = "https://wiki.example.com/runbooks/cpu";
+    wrapper = await mountView({ alert: { ...makeSimpleAlert(), runbook_url: url } });
+    expect(runbook().attributes()).toMatchObject({
+      href: url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    expect(runbook().text()).toContain("Runbook");
+  });
+
+  it.each([
+    ["no runbook", undefined],
+    ["a link that is not a web address", "javascript:alert(1)"],
+  ])("shows nothing with %s", async (_case, url) => {
+    wrapper = await mountView({ alert: { ...makeSimpleAlert(), runbook_url: url } });
+    expect(runbook().exists()).toBe(false);
+  });
+});
+
 describe("AlertDetail — first paint", () => {
   let wrapper: VueWrapper;
 

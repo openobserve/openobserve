@@ -329,4 +329,17 @@ describe("Logs Index — opening a line link (4c C5)", { timeout: 30000 }, () =>
     expect(permalinkBanner.value).toBeNull();
     expect(sharedLineRecord.value).toBeNull();
   });
+
+  it("the drawer's Include joins the field's picked values", async () => {
+    await land({ stream: "k8s_json", stream_type: "logs", period: "15m" });
+    wrapper.vm.searchObj.meta.sqlMode = false;
+    wrapper.vm.searchObj.data.query = "level = 'info'";
+
+    wrapper.vm.onPermalinkAddSearchTerm("level", "error", "include");
+
+    expect(wrapper.vm.searchObj.data.stream.addToFilterMode).toBe("replace");
+    expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(
+      "(level = 'info' OR level = 'error')",
+    );
+  });
 });

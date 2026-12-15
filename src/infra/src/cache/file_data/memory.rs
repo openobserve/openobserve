@@ -657,38 +657,29 @@ mod tests {
 
     #[tokio::test]
     async fn test_stats_with_different_sized_data() {
-        // Test that stats correctly accounts for different sized data
+        // The global buckets get no quota in tests, so a set there evicts whatever shares the
+        // bucket; an own FileData with room for both entries keeps this deterministic.
+        let mut file_data = FileData::with_cache_strategy_and_max_size("lru", 1024 * 1024);
         let test_id = config::utils::time::now_micros();
 
-        // Get initial stats
-        let (_, initial_used, initial_len) = stats().await;
-
-        // Add small data
-        let small_key = format!("files/test/{}_small.parquet", test_id);
+        let small_key = format!("files/test/{test_id}_small.parquet");
         let small_content = Bytes::from("Small");
-        let bucket_id = key_sum64(&small_key);
-        let bucket_id = (bucket_id as usize) % FILES.len();
-        let mut file_data = FILES[bucket_id].write().await;
-        let _ = file_data.set(&small_key, small_content.clone()).await;
-        drop(file_data);
+        file_data
+            .set(&small_key, small_content.clone())
+            .await
+            .unwrap();
 
-        // Add large data
-        let large_key = format!("files/test/{}_large.parquet", test_id);
+        let large_key = format!("files/test/{test_id}_large.parquet");
         let large_content = Bytes::from(vec![0u8; 1000]);
-        let bucket_id = key_sum64(&large_key);
-        let bucket_id = (bucket_id as usize) % FILES.len();
-        let mut file_data = FILES[bucket_id].write().await;
-        let _ = file_data.set(&large_key, large_content.clone()).await;
-        drop(file_data);
+        file_data
+            .set(&large_key, large_content.clone())
+            .await
+            .unwrap();
 
-        // Get stats after adding both small and large data
-        let (_, after_used, after_len) = stats().await;
-
-        // Verify that stats increased by at least the size of the data
-        let min_expected_increase =
+        let expected_size =
             small_key.len() + small_content.len() + large_key.len() + large_content.len();
-        assert!(after_used >= initial_used + min_expected_increase);
-        assert!(after_len >= initial_len + 2); // Added 2 items
+        assert_eq!(file_data.size(), expected_size);
+        assert_eq!(file_data.len(), 2);
     }
 
     #[test]

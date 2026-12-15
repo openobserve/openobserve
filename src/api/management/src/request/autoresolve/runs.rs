@@ -51,7 +51,7 @@ const MAX_PAGE_SIZE: u64 = 100;
 const DEFAULT_WINDOW_US: i64 = 7 * 24 * 3600 * 1_000_000;
 const RUN_NOT_FOUND: &str = "Run not found.";
 const NO_CONNECTIONS_MESSAGE: &str =
-    "No MCP is registered. Add one in AI Toolsets, then start the run again.";
+    "No MCP is registered. Add one in Autobot Toolsets, then start the run again.";
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

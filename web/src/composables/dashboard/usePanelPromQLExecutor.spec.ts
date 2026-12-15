@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { ref } from "vue";
 import { usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
+import { HOSTMAP_MAX_POINTS } from "@/utils/dashboard/convertHostmapData";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
 
 // ─── module mocks ─────────────────────────────────────────────────────────────
@@ -479,6 +480,55 @@ describe("the heatmap column cap", () => {
   });
 });
 
+describe("the host map sample cap", () => {
+  const requestFor = async (
+    rangeUs: number,
+    config: Record<string, string> = {},
+    reduction: string | null = "avg",
+  ) => {
+    const panelSchema = makePanelSchema();
+    Object.assign(panelSchema.value, {
+      type: "hostmap",
+      config: { step_value: "", ...(reduction === null ? {} : { hostmap_reduction: reduction }) },
+    });
+    panelSchema.value.queries[0].config = config;
+    const { ctx, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+    const { executePromQL } = usePanelPromQLExecutor(ctx as any);
+    await executePromQL(1_700_000_000_000_000, 1_700_000_000_000_000 + rangeUs, null);
+    return fetchQueryDataWithHttpStream.mock.calls[0][0].queryReq;
+  };
+
+  it.each(["avg", "min", "max"])(
+    "keeps a %s host map on a range query of at most HOSTMAP_MAX_POINTS samples",
+    async (reduction) => {
+      for (const rangeUs of [900_000_000, 86_400_000_000, 604_800_000_000]) {
+        const { step, query_type } = await requestFor(rangeUs, {}, reduction);
+        const stepSeconds = Number(String(step).replace(/s$/, ""));
+        expect(query_type).toBe("range");
+        expect(stepSeconds).toBeGreaterThan(0);
+        expect(rangeUs / 1_000_000 / stepSeconds).toBeLessThanOrEqual(HOSTMAP_MAX_POINTS);
+      }
+    },
+  );
+
+  it("sends a 15s step for the reported 15m window instead of the server's 3s default", async () => {
+    expect((await requestFor(900_000_000)).step).toBe("15s");
+  });
+
+  it("an explicit step_value still wins", async () => {
+    expect((await requestFor(900_000_000, { step_value: "60s" })).step).toBe("60s");
+  });
+
+  it.each([["last"], [null]])(
+    "reads a %s-reduction host map with an instant query so the newest sample is current",
+    async (reduction) => {
+      const { query_type, step } = await requestFor(86_400_000_000, {}, reduction);
+      expect(query_type).toBe("instant");
+      expect(step).toBe("0");
+    },
+  );
+});
+
 describe("streaming PromQL errors reach the user as sentences", () => {
   /**
    * The backend returns its internal envelope rather than a sentence. The axios
@@ -515,6 +565,37 @@ describe("streaming PromQL errors reach the user as sentences", () => {
     });
     expect(detail.message).toBe("stream not found");
     expect(detail.code).toBe(404);
+  });
+
+  it("shows error_detail instead of the generic server message", async () => {
+    const cause =
+      "Error, encoded message length too large: found 19015707 bytes, the limit is: 16777216 bytes";
+    const detail = await errorFrom({
+      content: { code: 500, message: "Server Internal Error", error_detail: cause },
+    });
+    expect(detail.message).toBe(cause);
+    expect(detail.code).toBe(500);
+  });
+
+  it("keeps a specific message over error_detail", async () => {
+    const detail = await errorFrom({
+      content: { message: ENVELOPE, error_detail: "grpc load task timeout" },
+    });
+    expect(detail.message).toBe("Search query timed out");
+  });
+
+  it("unwraps an ErrorCode envelope inside error_detail", async () => {
+    const detail = await errorFrom({
+      content: { code: 500, message: "Server Internal Error", error_detail: ENVELOPE },
+    });
+    expect(detail.message).toBe("Search query timed out");
+  });
+
+  it("truncates a long error_detail", async () => {
+    const detail = await errorFrom({
+      content: { code: 500, message: "Server Internal Error", error_detail: "x".repeat(400) },
+    });
+    expect(detail.message).toBe(`${"x".repeat(300)} …`);
   });
 });
 
@@ -584,7 +665,7 @@ describe("a superseded run cannot write over the newer one (#14350)", () => {
       handlers = h;
     });
 
-    const { executePromQL } = usePanelPromQLExecutor(ctx as any);
+    const { executePromQL } = usePanelPromQLExecutor(ctx);
     await executePromQL(0, 300_000_000, abortController);
 
     handlers.data({}, { type: "event_progress", content: { percent: 40 } });
@@ -952,5 +1033,85 @@ describe("formulas and hidden queries", () => {
     ]);
 
     expect(payloads.map((p: any) => p.queryReq.query)).toEqual(["y"]);
+  });
+});
+
+describe("a PromQL stream cut short before [[DONE]]", () => {
+  const end = (partial: boolean) => ({ type: "end", traceId: "mock-trace-id", partial });
+  const run = async (queries: { query: string; config: object }[]) => {
+    const { ctx, state, panelSchema, fetchQueryDataWithHttpStream, saveCurrentStateToCache } =
+      makeCtx();
+    panelSchema.value.queries = queries;
+    type StreamHandlers = {
+      complete: (payload: unknown, end: unknown) => void;
+      error: (payload: unknown, error: unknown) => void;
+    };
+    const streams: StreamHandlers[] = [];
+    fetchQueryDataWithHttpStream.mockImplementation(
+      (_payload: unknown, handlers: StreamHandlers) => {
+        streams.push(handlers);
+      },
+    );
+    await usePanelPromQLExecutor(ctx).executePromQL(0, 300_000_000, null);
+    return { state, streams, saveCurrentStateToCache };
+  };
+
+  it.each([
+    { partial: true, saves: 0 },
+    { partial: false, saves: 1 },
+  ])("single query: partial=$partial", async ({ partial, saves }) => {
+    const { state, streams, saveCurrentStateToCache } = await run([{ query: "up", config: {} }]);
+
+    streams[0].complete({}, end(partial));
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(partial);
+    expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
+  });
+
+  it.each([
+    { name: "the first cut, the last complete", cut: [true, false], saves: 0 },
+    { name: "the first complete, the last cut", cut: [false, true], saves: 0 },
+    { name: "both complete", cut: [false, false], saves: 1 },
+  ])("two queries: $name", async ({ cut, saves }) => {
+    const { state, streams, saveCurrentStateToCache } = await run([
+      { query: "up", config: {} },
+      { query: "down", config: {} },
+    ]);
+
+    streams[0].complete({}, end(cut[0]));
+    expect(state.loading).toBe(true);
+    streams[1].complete({}, end(cut[1]));
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(cut.includes(true));
+    expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
+  });
+
+  it("skips the cache when one stream failed and the last one completes", async () => {
+    const { state, streams, saveCurrentStateToCache } = await run([
+      { query: "up", config: {} },
+      { query: "down", config: {} },
+    ]);
+
+    streams[0].error({}, { content: { message: "boom" } });
+    streams[1].complete({}, end(false));
+
+    expect(state.loading).toBe(false);
+    expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+
+  it("keeps the panel partial when the last stream errors after another was cut", async () => {
+    const { state, streams, saveCurrentStateToCache } = await run([
+      { query: "up", config: {} },
+      { query: "down", config: {} },
+    ]);
+
+    streams[0].complete({}, end(true));
+    streams[1].error({}, { content: { message: "boom" } });
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(true);
+    expect(saveCurrentStateToCache).not.toHaveBeenCalled();
   });
 });

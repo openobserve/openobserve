@@ -73,7 +73,6 @@ static PRODUCTION_CHECKER: LazyLock<Arc<dyn StreamAccessChecker>> =
 #[cfg(all(feature = "enterprise", feature = "test-utils"))]
 static TEST_CHECKER: RwLock<Option<Arc<dyn StreamAccessChecker>>> = RwLock::new(None);
 
-#[cfg(feature = "enterprise")]
 #[derive(Clone, Copy)]
 pub enum StreamPermissionResourceType {
     Search,

@@ -7,7 +7,12 @@
 
 import { describe, it, expect } from "vitest";
 import i18n from "@/locales";
-import { makeAddAlertSchema, defaultAddAlertMeta } from "./AddAlert.schema";
+import {
+  makeAddAlertSchema,
+  defaultAddAlertMeta,
+  runbookUrlError,
+  trimRunbookUrl,
+} from "./AddAlert.schema";
 
 // Messages are i18n-driven now — resolve through the real locale so assertions
 // verify the exact English (parity) AND that the keys exist.
@@ -274,5 +279,43 @@ describe("addAlertSchema (composed orchestrator schema)", () => {
       is_real_time: "anomaly",
     });
     expect(addAlertSchema.safeParse(base).success).toBe(true);
+  });
+});
+
+// Mirrors `normalize_runbook_url` in src/config/src/meta/alerts/alert.rs, case for case.
+describe("runbook URL", () => {
+  it.each([
+    ["", null],
+    ["   ", null],
+    [null, null],
+    ["https://wiki.example.com/runbooks/checkout", null],
+    ["http://wiki.example.com/runbooks/checkout", null],
+    ["HTTPS://wiki.example.com/x", null],
+    ["  https://wiki.example.com/x  ", null],
+    ["https://wiki.example.com/x?step=2#rollback", null],
+    ["wiki/runbooks/checkout", "alerts.validation.runbookUrlScheme"],
+    ["file:///etc/passwd", "alerts.validation.runbookUrlScheme"],
+    ["javascript://alert(1)", "alerts.validation.runbookUrlScheme"],
+    ["ftp://files.example.com/rb", "alerts.validation.runbookUrlScheme"],
+    ["https://", "alerts.validation.runbookUrlHost"],
+    ["https:///runbooks", "alerts.validation.runbookUrlHost"],
+    ["https://wiki.example.com/run book", "alerts.validation.runbookUrlWhitespace"],
+    ["https://wiki.example.com/run\u00a0book", "alerts.validation.runbookUrlWhitespace"],
+    [`https://x/${"a".repeat(3000)}`, "alerts.validation.runbookUrlTooLong"],
+  ])("%j", (value, key) => {
+    expect(runbookUrlError(value, t)).toBe(key ? t(key) : null);
+  });
+
+  it("trims the way the server does, including a no-break space", () => {
+    expect(trimRunbookUrl("\u00a0 https://wiki.example.com/x \u2003")).toBe(
+      "https://wiki.example.com/x",
+    );
+  });
+
+  it("refuses the save at the field, and accepts a blank one", () => {
+    expect(issuesByPath(validScheduled({ runbook_url: "wiki/runbooks" })).runbook_url).toEqual([
+      t("alerts.validation.runbookUrlScheme"),
+    ]);
+    expect(issuesByPath(validScheduled({ runbook_url: "" })).runbook_url).toBeUndefined();
   });
 });

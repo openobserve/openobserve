@@ -61,6 +61,7 @@ prometheus.workspace = true
 proto.workspace = true
 psl.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
 regex.workspace = true
 rand.workspace = true
 sea-orm.workspace = true

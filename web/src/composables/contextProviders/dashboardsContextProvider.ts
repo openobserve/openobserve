@@ -76,7 +76,8 @@ export const createDashboardsContextProvider = (
       if (timeRange) context.timeRange = timeRange;
 
       // Determine user intent based on route and context
-      if (route?.query?.panelId) {
+      // Only the panel editor passes dashboardPanelData; on the view, panelId is a linked View Panel.
+      if (dashboardPanelData && route?.query?.panelId) {
         // Editing specific panel
         context.panelId = route.query.panelId;
         context.user_intent = "edit existing panel";

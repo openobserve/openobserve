@@ -328,6 +328,8 @@ mod m20261231_000006_move_system_templates_to_meta;
 mod m20261231_000007_create_advisor_tables;
 mod m20261231_000008_drop_old_secret_store;
 mod m20261231_000009_create_org_secrets;
+mod m20261231_000010_add_secret_backend_external_id;
+mod m20261231_000011_unique_realtime_pipeline_source;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -587,8 +589,12 @@ pub(crate) async fn create_ai_memory_tables(db: &sea_orm::DatabaseConnection) ->
 pub async fn create_secret_store_tables_for_test(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
     m20261231_000009_create_org_secrets::Migration
-        .up(&SchemaManager::new(db))
+        .up(&manager)
+        .await?;
+    m20261231_000010_add_secret_backend_external_id::Migration
+        .up(&manager)
         .await
 }
 
@@ -1111,6 +1117,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000007_create_advisor_tables::Migration),
             Box::new(m20261231_000008_drop_old_secret_store::Migration),
             Box::new(m20261231_000009_create_org_secrets::Migration),
+            Box::new(m20261231_000010_add_secret_backend_external_id::Migration),
+            Box::new(m20261231_000011_unique_realtime_pipeline_source::Migration),
         ]
     }
 }
@@ -1291,6 +1299,8 @@ mod tests {
         (192, "m20261231_000007_create_advisor_tables"),
         (193, "m20261231_000008_drop_old_secret_store"),
         (194, "m20261231_000009_create_org_secrets"),
+        (195, "m20261231_000010_add_secret_backend_external_id"),
+        (196, "m20261231_000011_unique_realtime_pipeline_source"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1412,6 +1422,14 @@ mod tests {
             (
                 "m20261231_000008_drop_old_secret_store",
                 "m20261231_000009_create_org_secrets",
+            ),
+            (
+                "m20261231_000009_create_org_secrets",
+                "m20261231_000010_add_secret_backend_external_id",
+            ),
+            (
+                "m20260604_000001_add_kind_to_pipeline",
+                "m20261231_000011_unique_realtime_pipeline_source",
             ),
             (
                 "m20261224_000001_delete_cli_ai_toolsets",

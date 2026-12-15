@@ -18,25 +18,10 @@
 //! Supports flexible JSON formats including pyWhat, custom patterns, and minimal formats.
 //! Only requires 'name' and 'pattern' (or 'regex') fields, all others are optional.
 
-use std::sync::LazyLock;
-
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::github::types::GitHubError;
-
-/// The pattern library as of [`SEED_REGEX_PATTERNS_DATE`], compiled in for jobs and offline
-/// installs. Same file as the default `ZO_REGEX_PATTERNS_SOURCE_URL` (`regex.json`), minus the
-/// `Examples` samples: they are secret-shaped, so GitHub push protection rejects them.
-pub const SEED_REGEX_PATTERNS_JSON: &str = include_str!("regex_patterns_seed.json");
-
-/// Date (UTC) of the openobserve/sdr_patterns commit that [`SEED_REGEX_PATTERNS_JSON`] copies.
-pub const SEED_REGEX_PATTERNS_DATE: &str = "2026-11-18";
-
-static EMBEDDED_PATTERNS: LazyLock<Vec<BuiltInPatternResponse>> = LazyLock::new(|| {
-    PyWhatAdapter::parse_patterns(SEED_REGEX_PATTERNS_JSON.as_bytes())
-        .expect("the compiled-in regex pattern seed is valid JSON")
-});
 
 /// Generic pattern format - supports multiple field name variations
 /// This makes the system flexible to work with different JSON sources
@@ -143,11 +128,6 @@ impl PyWhatAdapter {
         let patterns = Self::parse_patterns(&data)?;
         log::info!("Successfully fetched {} patterns", patterns.len());
         Ok(patterns)
-    }
-
-    /// The compiled-in library; needs no network, so a background job can call it.
-    pub fn embedded_built_in_patterns() -> &'static [BuiltInPatternResponse] {
-        &EMBEDDED_PATTERNS
     }
 
     pub fn parse_patterns(data: &[u8]) -> Result<Vec<BuiltInPatternResponse>, GitHubError> {
@@ -345,18 +325,6 @@ mod tests {
         assert!(response.description.is_empty());
         assert!(response.examples.valid.is_empty());
         assert!(response.examples.invalid.is_empty());
-    }
-
-    #[test]
-    fn test_embedded_patterns_parse_without_network() {
-        let patterns = PyWhatAdapter::embedded_built_in_patterns();
-        assert_eq!(patterns.len(), 147);
-        assert!(
-            patterns
-                .iter()
-                .all(|p| !p.name.is_empty() && !p.pattern.is_empty())
-        );
-        assert!(patterns.iter().any(|p| p.name == "Email Address"));
     }
 
     #[test]

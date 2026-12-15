@@ -1700,7 +1700,7 @@ pub async fn correlate_alert_to_incident(
             .flatten();
         let named: Vec<&cases::Entity> = entity.iter().collect();
         record_entity_evaluations(alert, &named, triggered_at).await;
-        return retry_resolved_join(siem, || {
+        let correlated = retry_resolved_join(siem, || {
             correlate_rows(
                 alert,
                 result_row,
@@ -1714,7 +1714,9 @@ pub async fn correlate_alert_to_incident(
                 &scan,
             )
         })
-        .await;
+        .await?;
+        record_correlation(alert, correlated.as_ref());
+        return Ok(correlated);
     }
     let group_window = db::organization::read_org_setting(&alert.org_id, |s| s.security_cases)
         .await
@@ -1750,9 +1752,29 @@ pub async fn correlate_alert_to_incident(
             )
         })
         .await?;
+        record_correlation(alert, correlated.as_ref());
         merged = merge_correlations(merged, correlated);
     }
     Ok(merged)
+}
+
+/// The change row of a firing that opened an incident, joined one as a new alert or raised it.
+fn record_correlation(alert: &Alert, correlated: Option<&CorrelatedIncident>) {
+    use config::meta::audit::ObjectType;
+    let Some((correlated, (action, reason))) =
+        correlated.and_then(|c| Some((c, c.outcome.change(&alert.name)?)))
+    else {
+        return;
+    };
+    audit::record_change(audit::Change {
+        reason: Some(reason),
+        ..audit::Change::new(
+            &alert.org_id,
+            ObjectType::Incident,
+            correlated.outcome.incident_id(),
+            action,
+        )
+    });
 }
 
 /// Runs `correlate` again, once, when a sweep or a person resolved the security case it chose
@@ -2982,10 +3004,11 @@ pub async fn recover_muted_resolves(org_id: &str, alert_id: &str) -> Result<(), 
 /// other `External`-kind alert already linked to that incident is also resolved
 /// in `external_alerts` — a single source clearing shouldn't close an incident
 /// that other still-firing sources are correlated into.
+/// Returns the id of the incident it resolved, if it resolved one.
 pub async fn try_auto_resolve_incident_for_external_alert(
     org_id: &str,
     external_alert_id: &str,
-) -> Result<(), anyhow::Error> {
+) -> Result<Option<String>, anyhow::Error> {
     let Some(incident) = infra::table::alert_incidents::find_open_incident_containing_alert(
         org_id,
         external_alert_id,
@@ -2993,7 +3016,7 @@ pub async fn try_auto_resolve_incident_for_external_alert(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
 
     let links = infra::table::alert_incidents::get_incident_alerts(&incident.id).await?;
@@ -3004,22 +3027,20 @@ pub async fn try_auto_resolve_incident_for_external_alert(
         .collect();
 
     if external_alert_ids.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
 
     let records = infra::table::external_alerts::get_by_ids(org_id, &external_alert_ids).await?;
-    let all_resolved = records.iter().all(|r| r.state == "resolved");
-
-    if all_resolved {
-        update_status(org_id, &incident.id, "resolved", "system@openobserve.ai").await?;
-        log::info!(
-            "[incidents] Auto-resolved incident {} — all {} contributing external alert(s) resolved",
-            incident.id,
-            external_alert_ids.len()
-        );
+    if !records.iter().all(|r| r.state == "resolved") {
+        return Ok(None);
     }
-
-    Ok(())
+    update_status(org_id, &incident.id, "resolved", "system@openobserve.ai").await?;
+    log::info!(
+        "[incidents] Auto-resolved incident {} — all {} contributing external alert(s) resolved",
+        incident.id,
+        external_alert_ids.len()
+    );
+    Ok(Some(incident.id))
 }
 
 /// The lock stripe for one org's security case on `group_values`.
@@ -3504,6 +3525,15 @@ async fn recur_or_reopen(
             ..Default::default()
         });
     };
+    audit::record_change(audit::Change {
+        reason: Some("reopened: its detection fired again".to_string()),
+        ..audit::Change::new(
+            org_id,
+            config::meta::audit::ObjectType::Incident,
+            &reopened.id,
+            config::meta::audit::ChangeAction::Update,
+        )
+    });
     let event = IncidentEvent::reopened(SYSTEM_USER_EMAIL, FIRED_AGAIN_REASON);
     if let Err(e) = crate::incidents::append_event(org_id, &reopened.id, event).await {
         log::error!(
@@ -6840,6 +6870,24 @@ pub async fn get_incident_with_triggers(
     incident_with_alerts(org_id, incident_id, false, |_, _| std::future::ready(true)).await
 }
 
+/// [get_incident_with_alerts] without the RCA runs and related cases: the same alerts the user
+/// may read, for a reader of its firings and alerts only.
+pub async fn get_incident_for_reader(
+    org_id: &str,
+    incident_id: &str,
+    user_id: &str,
+) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
+    incident_with_alerts(
+        org_id,
+        incident_id,
+        false,
+        |alert_id: String, folder_id: String| async move {
+            can_read_alert(org_id, user_id, &alert_id, &folder_id).await
+        },
+    )
+    .await
+}
+
 /// Whether `user_id` may GET the alert, checked as the `GET /v2/{org}/alerts/{id}` route checks it.
 #[cfg(feature = "enterprise")]
 async fn can_read_alert(org_id: &str, user_id: &str, alert_id: &str, folder_id: &str) -> bool {
@@ -7019,20 +7067,16 @@ where
         }
     }
 
-    // Get unique alert names from triggers
-    let unique_alert_names: std::collections::HashSet<String> = incident_alerts
+    // A name repeats across streams, so each alert that fired is loaded by its own id.
+    let unique_alert_ids: std::collections::BTreeSet<&str> = incident_alerts
         .iter()
-        .map(|a| a.alert_name.clone())
+        .map(|a| a.alert_id.as_str())
         .collect();
 
-    // Fetch full alert details for each unique alert name
     let mut alerts = Vec::new();
     let mut composite_alerts = Vec::new();
-    for alert_name in unique_alert_names {
-        // We need to fetch by name, but we don't have stream_type and stream_name
-        // We'll need to get these from the alert record itself
-        // For now, let's try to get the alert by ID from the first matching trigger
-        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_name == alert_name) {
+    for alert_id in unique_alert_ids {
+        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_id == alert_id) {
             // Parse alert_id as Ksuid
             if let Ok(alert_ksuid) = trigger.alert_id.parse() {
                 match super::alert::get_by_id(
@@ -12478,7 +12522,7 @@ mod tests {
             crate::common::infra::config::ALERTS
                 .write()
                 .await
-                .extend([(key, (Default::default(), alert))]);
+                .extend([(key, (Default::default(), std::sync::Arc::new(alert)))]);
         }
 
         #[test]
@@ -13211,7 +13255,10 @@ mod tests {
                 let mut alert = alert.clone();
                 alert.context_attributes =
                     detection.then(|| [(SIEM_ATTRIBUTE.into(), "true".into())].into());
-                let entry = (key.clone(), (Default::default(), alert.clone()));
+                let entry = (
+                    key.clone(),
+                    (Default::default(), std::sync::Arc::new(alert.clone())),
+                );
                 async move {
                     let mut alerts = common::infra::config::ALERTS.write().await;
                     alerts.extend([entry]);
@@ -13590,7 +13637,7 @@ mod tests {
             let mut definition = Alert::default();
             definition.destinations = vec![format!("{alert}-dest")];
             let key = db::alerts::alert::cache_alert_key(&org, alert);
-            let entry = (key, (Default::default(), definition));
+            let entry = (key, (Default::default(), std::sync::Arc::new(definition)));
             common::infra::config::ALERTS.write().await.extend([entry]);
         }
         // Until the verdict the joined alert is an ordinary member.
@@ -15820,6 +15867,7 @@ mod tests {
         let week = o2_enterprise::enterprise::security::cases::CaseOptions::default().span_micros();
         let mut cases = Vec::new();
         let mut outcomes = Vec::new();
+        let capture = audit::capture_changes();
         // The production gap: same alert and address, 145 minutes after the case's last event.
         for at in [
             10 * HOUR,
@@ -15836,6 +15884,21 @@ mod tests {
             outcomes.push(correlated.outcome);
         }
         assert_eq!(cases[0], cases[1], "the repeat 145 minutes later joins");
+        let opened = format!("alert {} fired", alert.name);
+        let changes: Vec<_> = capture
+            .take()
+            .into_iter()
+            .map(|row| (row.v2.object_id, row.v2.action, row.v2.reason))
+            .collect();
+        let created = |id: &String| {
+            let action = Some(config::meta::audit::ChangeAction::Create);
+            (Some(id.clone()), action, Some(opened.clone()))
+        };
+        assert_eq!(
+            changes,
+            [created(&cases[0]), created(&cases[2])],
+            "a repeat records nothing"
+        );
         assert!(
             matches!(
                 outcomes[1],
@@ -15896,6 +15959,7 @@ mod tests {
             };
             let alert = siem_alert(&org, "Kerberoasting", "high", attrs);
             let mut fired: Vec<(String, IncidentCorrelationOutcome)> = Vec::new();
+            let capture = audit::capture_changes();
             for (at, history_before) in [(10 * HOUR, None), (second_at, history_before)] {
                 if let Some((first, _)) = fired.first() {
                     infra::table::alert_incidents::update_status(&org, first, "resolved")
@@ -15922,6 +15986,25 @@ mod tests {
                 ));
             }
             let ((first, _), (second, outcome)) = (&fired[0], &fired[1]);
+            let changes: Vec<_> = capture
+                .take()
+                .into_iter()
+                .map(|row| (row.v2.object_id.unwrap_or_default(), row.v2.reason))
+                .collect();
+            let fired_row = format!("alert {} fired", alert.name);
+            let second_change = if live && reopen {
+                "reopened: its detection fired again"
+            } else {
+                fired_row.as_str()
+            };
+            assert_eq!(
+                changes,
+                [
+                    (first.clone(), Some(fired_row.clone())),
+                    (second.clone(), Some(second_change.to_string())),
+                ],
+                "reopen {reopen}, second at {second_at}"
+            );
             let org_id = org.as_str();
             let events = |id: String| async move {
                 infra::table::incident_events::get(org_id, &id)
@@ -16108,7 +16191,7 @@ mod tests {
         }
         common::infra::config::ALERTS.write().await.insert(
             crate::db::alerts::alert::cache_alert_key(&org, &alert.get_unique_key()),
-            (Default::default(), alert.clone()),
+            (Default::default(), std::sync::Arc::new(alert.clone())),
         );
         let now = config::utils::time::now_micros();
         let pending = |case: String| {
@@ -16315,7 +16398,7 @@ mod tests {
             );
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, &early.get_unique_key()),
-                (Default::default(), early.clone()),
+                (Default::default(), std::sync::Arc::new(early.clone())),
             );
             let mut landed = Vec::new();
             for i in 0..6 {
@@ -16568,7 +16651,7 @@ mod tests {
             let alert = alert.clone();
             async move {
                 let mut cache = common::infra::config::ALERTS.write().await;
-                cache.insert(key, (Default::default(), alert));
+                cache.insert(key, (Default::default(), std::sync::Arc::new(alert)));
             }
         };
         let per_entity = [("siem_case_grouping", "entity")];

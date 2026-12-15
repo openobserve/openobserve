@@ -47,6 +47,10 @@ export interface MapEdge {
   target: string;
   directed: boolean;
   total: number;
+  // Failed connection attempts over the window; any draws the edge dashed in the negative colour.
+  failed: number;
+  // The pill text, where the rate is not what the edge shows.
+  label?: string;
   // Where the edge passes the columns between its ends, from the layout.
   waypoints: { x: number; y: number }[];
 }
@@ -54,6 +58,7 @@ export interface MapEdge {
 export interface MapLegendItem {
   label: string;
   color: string;
+  dashed?: boolean;
 }
 </script>
 
@@ -155,6 +160,7 @@ function zoomBy(inward: boolean) {
 }
 
 const UNDIRECTED = "var(--color-grey-500)";
+const FAILED = "var(--color-status-negative)";
 
 // Exactly the size the layout routes edges around, whatever the root font size.
 const CARD_SIZE = { width: `${CARD_W}px`, height: `${CARD_H}px` };
@@ -295,6 +301,8 @@ const flowEdges = computed<Edge[]>(() => {
     const width = 1.5 + 5 * Math.sqrt(e.total / max);
     // Rounded, so edges share a handful of marker definitions.
     const arrow = 20 + 4 * Math.round(width);
+    const failed = e.failed > 0;
+    const color = failed ? FAILED : e.directed ? from.color : UNDIRECTED;
     return {
       id: e.id,
       type: "flow",
@@ -305,17 +313,18 @@ const flowEdges = computed<Edge[]>(() => {
       markerEnd: e.directed
         ? {
             type: MarkerType.ArrowClosed,
-            color: from.color,
+            color,
             width: arrow,
             height: arrow,
             markerUnits: "userSpaceOnUse",
           }
         : undefined,
       data: {
-        color: e.directed ? from.color : UNDIRECTED,
+        color,
         width,
         directed: e.directed,
-        rate: formatRate(e.total),
+        failed,
+        rate: e.label ?? formatRate(e.total),
         route: routeEdge(from.position, to.position, e.waypoints, ports.value.get(e.id)),
       },
     };
@@ -339,6 +348,7 @@ function strokeOf(edge: EdgeProps) {
   return {
     stroke: edge.data.color,
     strokeWidth: edge.data.width + (selected ? 1.5 : 0),
+    strokeDasharray: edge.data.failed ? "0.375rem 0.25rem" : undefined,
     // An undirected edge is a quiet line, lit like the rest when its card or itself is hovered.
     opacity: faded ? (hovered.value ? 0.15 : 0.2) : lit ? 1 : edge.data.directed ? 0.65 : 0.4,
     filter: selected ? `drop-shadow(0 0 0.25rem ${edge.data.color})` : undefined,
@@ -374,15 +384,15 @@ const placed = computed(() => {
 // Where each pill is drawn and how big, in the label layer above every edge. A resting pill the hovered edge's
 // pill would cover is left out while it is hovered.
 const pills = computed(() => {
-  const out = new Map<string, { text: string; x: number; y: number }>();
+  const out = new Map<string, { text: string; failed: boolean; x: number; y: number }>();
   const hover = hoveredLabel.value;
   const hoverBox = hover ? labelBox(hover.text, hover.at) : null;
   for (const [id, at] of placed.value) {
-    const text = routes.value.get(id)!.rate;
+    const { rate: text, failed } = routes.value.get(id)!;
     if (hover && id !== hover.id && overlaps(labelBox(text, at), hoverBox!)) continue;
-    out.set(id, { text, ...at });
+    out.set(id, { text, failed, ...at });
   }
-  if (hover) out.set(hover.id, { text: hover.text, ...hover.at });
+  if (hover) out.set(hover.id, { text: hover.text, failed: hover.failed, ...hover.at });
   return out;
 });
 
@@ -402,7 +412,7 @@ const hoveredLabel = computed(() => {
   const route = id ? routes.value.get(id) : undefined;
   if (!id || !route) return null;
   const at = placed.value.get(id) ?? route.route.spots[0];
-  return { id, text: route.rate, at };
+  return { id, text: route.rate, failed: route.failed, at };
 });
 
 // A resize refits, a moment after it settles, unless the user has moved the map since the last fit.
@@ -560,11 +570,16 @@ function onKeydown(event: KeyboardEvent) {
           <div
             v-for="[id, pill] in pills"
             :key="id"
-            class="bg-surface-base border-border-strong text-text-body pointer-events-auto absolute top-0 left-0 flex [transform:var(--dep-label,none)] cursor-pointer items-center justify-center rounded-full border font-medium whitespace-nowrap tabular-nums"
+            class="bg-surface-base border-border-strong pointer-events-auto absolute top-0 left-0 flex [transform:var(--dep-label,none)] cursor-pointer items-center justify-center rounded-full border font-medium whitespace-nowrap tabular-nums"
+            :class="pill.failed ? 'text-status-negative' : 'text-text-body'"
             :style="pillStyle(pill)"
             :data-edge="id"
             :data-test="
-              id === hoveredLabel?.id ? 'dependency-map-hovered-label' : 'dependency-map-label'
+              id === hoveredLabel?.id
+                ? 'dependency-map-hovered-label'
+                : pill.failed
+                  ? 'dependency-map-pill-failed'
+                  : 'dependency-map-label'
             "
             @click.stop="emit('select', id)"
             @mouseenter="hoveredEdge = id"
@@ -640,7 +655,12 @@ function onKeydown(event: KeyboardEvent) {
         :key="item.label"
         class="text-text-secondary flex items-center gap-1.5 text-xs"
       >
+        <span v-if="item.dashed" class="flex flex-col gap-0.5" aria-hidden="true">
+          <span class="h-1 w-1 rounded-full" :style="{ backgroundColor: item.color }" />
+          <span class="h-1 w-1 rounded-full" :style="{ backgroundColor: item.color }" />
+        </span>
         <span
+          v-else
           class="h-3 w-1 rounded-full"
           :style="{ backgroundColor: item.color }"
           aria-hidden="true"

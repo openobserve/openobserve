@@ -21,6 +21,7 @@ const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 
 import i18n from "@/locales";
+import en from "@/locales/languages/en-US.json";
 import store from "@/test/unit/helpers/store";
 import RcaBlindSpots from "./RcaBlindSpots.vue";
 import type { RcaBlindSpot } from "@/services/incidents";
@@ -73,7 +74,7 @@ describe("RcaBlindSpots (03 VE8, VE34, VE37)", () => {
     const wrapper = mountSpots(rcaRunSummary().blind_spots);
 
     expect(spots(wrapper)).toEqual([
-      ["Feature-flag history", "Connect AI Toolset"],
+      ["Feature-flag history", `Connect ${en.brand.autobot} Toolset`],
       ["payments-worker logs are sampled", "Open pipeline"],
     ]);
     // The button sits beside the row's toggle, not inside it.
@@ -91,7 +92,7 @@ describe("RcaBlindSpots (03 VE8, VE34, VE37)", () => {
   });
 
   it.each([
-    ["connect_toolset", "Connect AI Toolset", "aiToolsets"],
+    ["connect_toolset", `Connect ${en.brand.autobot} Toolset`, "aiToolsets"],
     ["ingest_data", "Ingest data", "ingestion"],
     ["open_pipeline", "Open pipeline", "pipelines"],
     ["sampling_rules", "Sampling rules", "pipelines"],

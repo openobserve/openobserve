@@ -605,6 +605,8 @@ jobs:
           INTEG: ${{ needs.api_integration_tests.result }}
           AGENT: ${{ needs.api_query_agent_tests.result }}
           PEND: ${{ needs.api_alerts_pending_tests.result }}
+          REPORT_BRANCH: ${{ github.head_ref || github.ref_name }}
+          REPORT_PR: ${{ github.event.pull_request.number }}
         run: |
           if [ "$INTEG" = "skipped" ] && [ "$AGENT" = "skipped" ] && [ "$PEND" = "skipped" ]; then
             echo "::notice::no API tests ran (no relevant changes) — skipping metrics"; exit 0
@@ -631,3 +633,20 @@ jobs:
             fi
           fi
           bash .github/scripts/o2-run-report.sh
+          # One row per failed/errored test -> ci_test_results, same fields as the UI rows.
+          if [ -d junit-xml ]; then
+            if FAILED=$(python3 .github/scripts/parse-api-junit.py junit-xml --failed) \
+              && printf '%s' "$FAILED" | jq -c --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" --arg repo "$GITHUB_REPOSITORY" \
+                --arg branch "${REPORT_BRANCH:-}" --arg pr "${REPORT_PR:-}" \
+                '[.[] | {run_id:$run_id, run_attempt:($run_attempt|tonumber), repo:$repo, suite:"api", workflow:"test", ingest_source:"live", status:.status, module:.module, test_title:.title, test_file:.file, branch:(if $branch=="" then null else $branch end), pr_number:(if $pr=="" then null else ($pr|tonumber) end)}]' \
+                > api_failed_rows.json; then
+              echo "API failed tests: $(jq 'length' api_failed_rows.json)"
+              if [ "$(jq 'length' api_failed_rows.json)" -gt 0 ]; then
+                bash .github/scripts/o2-report.sh ci_test_results api_failed_rows.json
+              fi
+            else
+              echo "::warning::could not build per-test API failure rows; ci_test_results not updated for this run"
+            fi
+          else
+            echo "::warning::no API junit downloaded; ci_test_results not updated for this run"
+          fi

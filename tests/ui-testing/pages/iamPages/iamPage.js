@@ -117,6 +117,13 @@ export class IamPage {
         this.systemRowCheckbox = this.systemRowSelectCell.locator('button[role="checkbox"]');
     }
 
+    // The unauthenticated /config is what the store's zoConfig.build_type is loaded from.
+    async detectBuildType() {
+        const base = (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
+        const response = await this.page.request.get(`${base}/config`);
+        return (await response.json()).build_type;
+    }
+
     async gotoIamPage() {
         await openNavFlyoutChild(this.page, 'iam');
         // An org switch issued before this navigation commits reuses the old path and cancels it.
@@ -518,7 +525,7 @@ export class IamPage {
      * Returns true when the SRE Agent system-account row is present in the
      * service accounts table. The SRE Agent row is identified by the
      * static `service-accounts-system-account-label` data-test (added on the
-     * "AI SRE Agent" label inside the email cell when row.is_system is true).
+     * system-account label inside the email cell when row.is_system is true).
      */
     async sreAgentSystemAccountExists() {
         return (await this.systemAccountLabel.count()) > 0;

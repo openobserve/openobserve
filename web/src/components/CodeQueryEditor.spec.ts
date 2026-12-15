@@ -299,6 +299,29 @@ describe("CodeQueryEditor", () => {
     });
   });
 
+  describe("readOnlyMessage", () => {
+    it("hands the host's read-only message to Monaco instead of its generic one", async () => {
+      attachEditorHost();
+      const monacoApi: any = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ readOnly: true, readOnlyMessage: "Switch to Custom" });
+      await vi.waitFor(() => expect(monacoApi.editor.create).toHaveBeenCalled());
+
+      const options = monacoApi.editor.create.mock.calls.at(-1)[1];
+      expect(options.readOnlyMessage).toEqual({ value: "Switch to Custom" });
+      wrapper.unmount();
+    });
+
+    it("keeps Monaco's default message when the host gives none", async () => {
+      attachEditorHost();
+      const monacoApi: any = await import("monaco-editor/esm/vs/editor/editor.api");
+      const wrapper = createWrapper({ readOnly: true });
+      await vi.waitFor(() => expect(monacoApi.editor.create).toHaveBeenCalled());
+
+      expect(monacoApi.editor.create.mock.calls.at(-1)[1].readOnlyMessage).toBeUndefined();
+      wrapper.unmount();
+    });
+  });
+
   describe("insertAtCursor", () => {
     it("inserts at the live selection, the start of the line included, and leaves the caret after the text", async () => {
       attachEditorHost();

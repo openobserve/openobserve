@@ -87,7 +87,7 @@ describe("recent searches for a nested editor", () => {
     expect(recent().open.value).toBe(true);
     expect(recent().anchor.value).toBe(box);
     expect(api.list).toHaveBeenCalledWith("default", { source: "metrics", status: "ok", limit: 8 });
-    seen.host!.onEdit(false, true);
+    seen.host!.onEdit(false, false);
     expect(recent().open.value).toBe(false);
   });
 
@@ -106,23 +106,32 @@ describe("recent searches for a nested editor", () => {
     expect(escape.defaultPrevented).toBe(false);
   });
 
-  it("does not open when an edit empties the editor, and closes an open list on the next character", async () => {
+  it("opens on any edit that leaves the editor empty, and closes on the next character", async () => {
     const { seen, recent } = mountHost({ value: false });
     seen.host!.onFocus(document.createElement("div"));
     await flushPromises();
     expect(recent().open.value).toBe(false);
 
     seen.host!.onEdit(true, false);
-    expect(recent().open.value).toBe(false);
-    seen.host!.onEdit(false, true);
-    seen.host!.onEdit(true, false);
-    expect(recent().open.value).toBe(false);
-
-    recent().open.value = true;
-    seen.host!.onEdit(true, true);
     expect(recent().open.value).toBe(true);
     seen.host!.onEdit(false, true);
     expect(recent().open.value).toBe(false);
+  });
+
+  it("stays closed on clearing after Escape, and the next edit clears the dismissal", async () => {
+    const { seen, recent } = mountHost({ value: true });
+    seen.host!.onFocus(document.createElement("div"));
+    await flushPromises();
+    const monaco = document.createElement("div");
+    monaco.className = "monaco-editor";
+    monaco.addEventListener("keydown", (e) => seen.host!.onKeydown(e));
+    monaco.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(recent().open.value).toBe(false);
+    seen.host!.onEdit(true, false);
+    expect(recent().open.value).toBe(false);
+    seen.host!.onEdit(false, true);
+    seen.host!.onEdit(true, false);
+    expect(recent().open.value).toBe(true);
   });
 
   it("stays closed after a dismissal when a later edit empties the editor", async () => {
@@ -130,7 +139,10 @@ describe("recent searches for a nested editor", () => {
     seen.host!.onFocus(document.createElement("div"));
     await flushPromises();
     expect(recent().open.value).toBe(true);
-    recent().open.value = false;
+    const monaco = document.createElement("div");
+    monaco.className = "monaco-editor";
+    monaco.addEventListener("keydown", (e) => seen.host!.onKeydown(e));
+    monaco.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
 
     seen.host!.onEdit(true, false);
     expect(recent().open.value).toBe(false);

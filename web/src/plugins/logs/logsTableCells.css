@@ -1,0 +1,43 @@
+/* Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/* keep(lib-override:logs-cell-font): OTableBodyCell renders the cells, hence :deep();
+   data cells only, so the expanded row keeps its own typography. */
+.logs-results-otable :deep(td[data-test^="o2-table-cell-"]) {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  /* Cap the line box so a single log line can't grow the row height. */
+  line-height: 1.125rem;
+}
+
+/* The default expand button floors every row height regardless of :row-height;
+   it fills its cell rather than the glyph so the whole cell stays clickable. */
+.logs-results-otable :deep([data-test^="o2-table-expand-"]) {
+  height: 1.25rem !important;
+  /* Definite width, not 100%: a percent width inside the auto-layout table is
+     circular and Chromium inflates the table to its cap, pushing data off-screen. */
+  width: 1rem !important;
+  min-height: 0 !important;
+}
+.logs-results-otable :deep([data-test^="o2-table-expand-"] svg) {
+  width: 0.875rem !important;
+  height: 0.875rem !important;
+}
+
+/* The shared expanded-row fill reads as a grey slab against dense log rows. */
+.logs-results-otable :deep([data-test^="o2-table-expanded-row-"]) {
+  background-color: var(--color-table-cell-bg);
+}

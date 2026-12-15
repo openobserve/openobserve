@@ -965,6 +965,103 @@ describe("Index.vue (Main Traces Page)", () => {
     });
   });
 
+  describe("search bar while the org has no trace stream", () => {
+    const mountIndex = () =>
+      mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+    // SearchBar is an async component, so its stub declares no props and the values land as attributes.
+    const noStreams = () =>
+      wrapper.findComponent({ name: "search-bar" }).attributes("no-streams-in-org");
+    // This suite's searchObj is a plain object, so the slot that renders the bar is re-run by hand.
+    const rerender = async () => {
+      wrapper.findComponent({ name: "search-bar" }).vm.$parent?.$forceUpdate();
+      await flushPromises();
+    };
+
+    it("tells the search bar once the stream list has loaded empty", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(false);
+      expect(noStreams()).toBe("true");
+    });
+
+    it("leaves the search bar enabled while the stream list is still loading", async () => {
+      mockGetStreams.mockReturnValue(new Promise(() => {}));
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(true);
+      expect(noStreams()).toBe("false");
+    });
+
+    it("leaves the search bar enabled when the stream list fails to load", async () => {
+      mockGetStreams.mockRejectedValue(new Error("stream list unavailable"));
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(false);
+      expect(mockSearchObj.data.stream.streamLists).toEqual([]);
+      expect(noStreams()).toBe("false");
+    });
+
+    it("enables the search bar again as soon as a trace stream appears", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+      expect(noStreams()).toBe("true");
+
+      mockSearchObj.data.stream.streamLists = [{ label: "default", value: "default" }];
+      await rerender();
+
+      expect(noStreams()).toBe("false");
+    });
+
+    // Traces picks a stream whenever one exists, so the field panel's card has nothing to offer as a pick.
+    it("shows the Logs stream card, without quick picks, in the field panel of an org with no trace stream", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: { template: "<div><slot name='no-stream' /></div>" },
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await flushPromises();
+
+      const card = wrapper.find('[data-test="traces-search-no-stream-selected"]');
+      expect(card.exists()).toBe(true);
+      expect(card.text()).toContain("Select a stream to get started");
+      expect(wrapper.find('[data-test="logs-search-stream-quick-pick"]').exists()).toBe(false);
+    });
+  });
+
   describe("Auto Run off (#14760)", () => {
     const mountTraces = () =>
       mount(Index, {
@@ -6231,6 +6328,45 @@ describe("Index.vue (Main Traces Page)", () => {
       localStorage.removeItem("oo_toggle_auto_run");
     });
 
+    it("leaves SQL mode for a stream picked in Command K, whose link brings no SQL", async () => {
+      const appRouter = makeRouter();
+      await mountOn(appRouter);
+      await appRouter.replace({ path: "/traces", query: { tab: "spans", stream: "default" } });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      mockSearchObj.meta.sqlMode = true;
+      mockSearchObj.data.editorValue = `SELECT * FROM "default"`;
+      await flushPromises();
+
+      await appRouter.push({ name: "traces", query: { stream: "test-stream" } });
+      await flushPromises();
+
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("test-stream");
+      expect(mockSearchObj.meta.sqlMode).toBe(false);
+      expect(mockSearchObj.data.editorValue).toBe("");
+    });
+
+    it.each([
+      ["runs the new stream's search when auto-run applies", undefined, true],
+      ["leaves the new stream for Run when auto-run is off", "false", false],
+    ])("a Command K stream pick %s", async (_case, autoRun, runs) => {
+      store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: true };
+      if (autoRun) localStorage.setItem("oo_toggle_auto_run", autoRun);
+      const appRouter = makeRouter();
+      await mountOn(appRouter);
+      await appRouter.replace({ path: "/traces", query: { tab: "spans", stream: "default" } });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      mockFetchQueryDataWithHttpStream.mockClear();
+
+      await appRouter.push({ name: "traces", query: { stream: "test-stream" } });
+      await flushPromises();
+
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("test-stream");
+      expect(mockFetchQueryDataWithHttpStream.mock.calls.length > 0).toBe(runs);
+      delete store.state.zoConfig.auto_query_enabled;
+      localStorage.removeItem("oo_toggle_auto_run");
+    });
+
     it("does not strip run-query over a pending navigation", async () => {
       const appRouter = makeRouter();
       mockGetStreams.mockClear();
@@ -6910,6 +7046,28 @@ describe("Index.vue (Main Traces Page)", () => {
           expect.objectContaining({ trace_id: tracesRequest.traceId }),
         );
         expect(mockSearchObj.loading).toBe(false);
+      });
+
+      it.each([
+        ["Open in Spans view", () => wrapper.vm.onOpenStatementInSpans()],
+        ["a Spans click", () => wrapper.vm.onSearchModeChange("spans")],
+      ])("%s hands the stored SQL a typed SELECT replaced to the Undo offer", async (_n, open) => {
+        await leaveForTraces(grouped);
+        const owned = { service_name: { text: "service_name = 'api'", values: ["api"] } };
+        mockSearchObj.data.stream.sqlFieldConditions = owned;
+        const typed = `SELECT * FROM "default" WHERE service_name = 'frontend'`;
+        mockSearchObj.data.editorValue = typed;
+        const offerSqlBack = vi.fn();
+        wrapper.vm.searchBarRef = { offerSqlBack, setEditorValue: vi.fn() };
+        open();
+        await redraw();
+        expect(mockSearchObj.meta.sqlMode).toBe(true);
+        expect(mockSearchObj.data.editorValue).toBe(typed);
+        expect(offerSqlBack).toHaveBeenCalledWith(
+          expect.objectContaining({ sql: grouped, conditions: owned }),
+        );
+        expect(mockSearchObj.data.stream.sqlFieldConditions).toEqual({});
+        expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
       });
 
       it("the SQL switch opens Spans with SQL on and the stored text, and runs nothing until Run", async () => {

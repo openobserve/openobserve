@@ -14,15 +14,23 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { markRaw } from "vue";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { generateTraceContext } from "@/utils/zincutils";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
 import { computeStepSeconds } from "@/utils/metrics/metricDefaults";
 import { promqlSeriesCap } from "@/utils/dashboard/convertStateTimelineData";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
-import { parseSearchError } from "@/utils/query/searchError";
-import { gt } from "@/types/i18n";
+import { HOSTMAP_MAX_POINTS, hostmapReductionOf } from "@/utils/dashboard/convertHostmapData";
+import {
+  parseSearchError,
+  truncate,
+  unwrapErrorCode,
+  type SearchError,
+} from "@/utils/query/searchError";
+import { gt, raw, type I18nText } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
+import { firedMatcher } from "@/plugins/correlation/alertSignal";
 import {
   formulaInputs,
   isFormulaQuery,
@@ -44,6 +52,15 @@ const fixedTimeRangeGap = (offSet: string, endTime: number) => {
   const ms = (FIXED_OFFSET_MS[offSet?.slice(-1)] ?? 0) * parseInt(offSet?.slice(0, -1));
   if (!(ms > 0)) return null;
   return { seconds: ms, periodAsStr: convertOffsetToSeconds(offSet, endTime).periodAsStr };
+};
+
+const GENERIC_SERVER_ERROR = /^(server internal error|internal server error)\.?$/i;
+
+// A generic "Server Internal Error" hides the cause (e.g. the response size limit), which `error_detail` carries.
+const promqlErrorMessage = (parsed: SearchError, fallback: I18nText): I18nText => {
+  const generic = parsed.message === fallback || GENERIC_SERVER_ERROR.test(parsed.message.trim());
+  if (!generic || !parsed.detail) return parsed.message;
+  return raw(truncate(unwrapErrorCode(parsed.detail)?.message || parsed.detail));
 };
 
 type QueryPlan = { query: string; skip: boolean; error?: string };
@@ -153,6 +170,10 @@ export const usePanelPromQLExecutor = (ctx: {
       const queryResults: any[] = [];
       const queryMetadata: any[] = [];
       const completedQueries = new Set<number>(); // Track completed streams
+      // One stream cut before `[[DONE]]` leaves the panel incomplete, whatever the other streams did.
+      let anyStreamCutShort = false;
+      // A failed stream leaves its series out, so the panel must not be cached as whole.
+      let anyStreamFailed = false;
       const streamProgress: number[] = [];
       // Merged across streams so a later stream cannot hide an earlier one's truncation.
       const streamStats: {
@@ -251,9 +272,20 @@ export const usePanelPromQLExecutor = (ctx: {
             // ECharts fall over. So a heatmap without an explicit step gets one
             // that bounds the columns (applies to EVERY heatmap). An explicit
             // `step_value` still wins.
-            const isHeatmap = panelSchema.value?.type === "heatmap";
-            const heatmapStepValue =
-              isHeatmap && !queryStepValue && !panelStepValue
+            // A host map keeps one value per series; thousands of series at ~300 points overrun the server's response size limit.
+            const maxPointsByType: Record<string, number> = {
+              heatmap: HEATMAP_MAX_COLUMNS,
+              hostmap: HOSTMAP_MAX_POINTS,
+            };
+            // A last-value host map reads the newest sample, which a coarse range step can leave a whole step before the end.
+            const isInstantHostmap =
+              panelSchema.value?.type === "hostmap" &&
+              hostmapReductionOf(panelSchema.value?.config) === "last";
+            const maxPoints = isInstantHostmap
+              ? undefined
+              : maxPointsByType[panelSchema.value?.type];
+            const boundedStepValue =
+              maxPoints && !queryStepValue && !panelStepValue
                 ? `${computeStepSeconds(
                     // MICROSECONDS. `selectedTimeObj` carries Dates built from the
                     // microsecond epoch the pickers emit, so the `.getTime()` values
@@ -261,7 +293,7 @@ export const usePanelPromQLExecutor = (ctx: {
                     // matching `__range_seconds` conversion in
                     // usePanelVariableSubstitution. Divide by 1e6 to get seconds.
                     (endISOTimestamp - startISOTimestamp) / 1_000_000,
-                    HEATMAP_MAX_COLUMNS,
+                    maxPoints,
                   )}s`
                 : undefined;
 
@@ -308,11 +340,13 @@ export const usePanelPromQLExecutor = (ctx: {
                     ? queryStepValue
                     : panelStepValue
                       ? panelStepValue
-                      : (heatmapStepValue ?? "0"),
+                      : (boundedStepValue ?? "0"),
                   // A state timeline needs samples over time, so it ignores a stored instant setting.
                   query_type: isRowTimeline(panelSchema.value?.type)
                     ? "range"
-                    : it.config.query_type || "range",
+                    : isInstantHostmap
+                      ? "instant"
+                      : it.config.query_type || "range",
                 },
                 type: "promql" as const,
                 traceId: traceId,
@@ -332,6 +366,8 @@ export const usePanelPromQLExecutor = (ctx: {
 
               // Get series limit from config
               const maxSeries = promqlSeriesCap(panelSchema.value?.type, store.state?.zoConfig);
+              const firedSeries: Record<string, string>[] | undefined =
+                panelSchema.value?.config?.fired_series;
 
               const isShifted = queryIndex !== panelQueryIndex;
               // Create chunk processor for efficient metric merging
@@ -341,6 +377,7 @@ export const usePanelPromQLExecutor = (ctx: {
                 keepFirst: isShifted
                   ? () => (queryResults[panelQueryIndex]?.result ?? []).map((m: any) => m?.metric)
                   : undefined,
+                prefer: firedSeries ? firedMatcher(firedSeries) : undefined,
               });
               chunkProcessors[queryIndex] = chunkProcessor;
 
@@ -387,6 +424,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   removeTraceId(traceId);
                   return;
                 }
+                anyStreamFailed = true;
                 // Mark this query as completed (even with error)
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);
@@ -394,10 +432,11 @@ export const usePanelPromQLExecutor = (ctx: {
                 // parseSearchError unwraps the backend's internal error envelope
                 // ("Error during planning: ErrorCode# {...}") into a readable
                 // sentence; the raw `content.message` would show the envelope.
-                const parsed = parseSearchError(err, gt("search.unknownError"));
+                const fallback = gt("search.unknownError");
+                const parsed = parseSearchError(err, fallback);
 
                 state.errorDetail = {
-                  message: parsed.message,
+                  message: promqlErrorMessage(parsed, fallback),
                   code: parsed.code ?? "",
                 };
 
@@ -407,15 +446,16 @@ export const usePanelPromQLExecutor = (ctx: {
                 if (completedQueries.size === totalStreams) {
                   state.loading = false;
                   state.isOperationCancelled = false;
-                  state.isPartialData = false;
+                  state.isPartialData = anyStreamCutShort;
                 }
               };
 
-              const handlePromQLComplete = () => {
+              const handlePromQLComplete = (_payload: unknown, end?: StreamEnd) => {
                 if (isSuperseded()) {
                   removeTraceId(traceId);
                   return;
                 }
+                if (end?.partial === true) anyStreamCutShort = true;
                 // Mark this query as completed
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);
@@ -462,10 +502,9 @@ export const usePanelPromQLExecutor = (ctx: {
                 if (completedQueries.size === totalStreams) {
                   state.loading = false;
                   state.isOperationCancelled = false;
-                  state.isPartialData = false;
+                  state.isPartialData = anyStreamCutShort;
 
-                  // Save to cache after all queries complete
-                  saveCurrentStateToCache();
+                  if (!anyStreamCutShort && !anyStreamFailed) saveCurrentStateToCache();
                 }
               };
 

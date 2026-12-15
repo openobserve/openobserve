@@ -43,7 +43,6 @@ use tokio_rustls::{
     LazyConfigAcceptor, StartHandshake,
     rustls::{
         ServerConfig,
-        crypto::ring,
         server::{Acceptor, ClientHello, NoServerSessionStorage, ResolvesServerCert},
         sign::CertifiedKey,
     },
@@ -750,13 +749,16 @@ impl ResolvesServerCert for ByHostname {
     }
 }
 
-/// The ring provider explicitly; resumption is off so a released hostname cannot resume.
+/// The aws-lc-rs provider for the configured key-exchange mode; resumption is off so a released
+/// hostname cannot resume.
 fn tls_config(resolver: Arc<dyn ResolvesServerCert>, alpn: Vec<Vec<u8>>) -> Arc<ServerConfig> {
-    let mut config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("the ring provider supports the default protocol versions")
-        .with_no_client_auth()
-        .with_cert_resolver(resolver);
+    let post_quantum = config::get_config().common.tls_post_quantum_enabled;
+    let mut config =
+        ServerConfig::builder_with_provider(openobserve_tls::crypto_provider(post_quantum))
+            .with_safe_default_protocol_versions()
+            .expect("the aws-lc-rs provider supports the default protocol versions")
+            .with_no_client_auth()
+            .with_cert_resolver(resolver);
     config.alpn_protocols = alpn;
     config.session_storage = Arc::new(NoServerSessionStorage {});
     config.send_tls13_tickets = 0;
@@ -811,7 +813,7 @@ mod tests {
             proxy_protocol::Trusted,
             testkit::{
                 Fake, HOST, ManualClock, Port, SLUG, body, client_config, connect, elapsed_until,
-                get, handshake, is_closed, near, proxied,
+                get, handshake, is_closed, near, proxied, raise_open_file_limit,
             },
         },
         *,
@@ -1377,6 +1379,7 @@ mod tests {
 
     #[tokio::test]
     async fn many_addresses_hit_the_whole_listener_limit_at_the_401st_handshake() {
+        raise_open_file_limit();
         let fake = served();
         fake.challenge_for(HOST);
         let (acceptor, clock) = on_manual_clock(&fake, trusted());
@@ -1444,6 +1447,7 @@ mod tests {
 
     #[tokio::test]
     async fn with_the_pre_handshake_pool_full_further_connections_are_closed_and_none_waits() {
+        raise_open_file_limit();
         let port = Port::open(served(), trusted()).await;
         let mut held = Vec::new();
         for pool_slot in 0..PRE_HANDSHAKE_POOL {

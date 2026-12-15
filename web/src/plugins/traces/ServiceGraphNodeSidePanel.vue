@@ -80,8 +80,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="service-graph-node-panel-view-related-logs-btn"
             >{{ t("traces.serviceGraphNodeSidePanel.logs") }}</ODropdownItem
           >
+          <!-- Held while the schema decides the place and env scope, so the handoff never drops them. -->
           <ODropdownItem
-            :disabled="tracesLocked"
+            :disabled="tracesLocked || panelScopePending"
             :focusable-unavailable="tracesLocked"
             :icon-left="tracesLocked ? 'lock' : undefined"
             :description="tracesLocked ? tracesLockedReason : null"
@@ -414,9 +415,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >{{ dependencies.length }}</OTag
               ></OTab
             >
-            <!-- Agent behavior (loops/failures) — only for agent nodes;
-                   locked without an Enterprise/Cloud edition. See Agent
-                   Signals design §4b. -->
+            <!-- An OSS build omits this tab; Cloud/RBAC-off may still show it locked. -->
             <OTab
               v-if="isAgentBehaviorContext"
               name="behavior"
@@ -1094,6 +1093,13 @@ import { requestLogsReapply } from "@/utils/queryHistory/logs";
 import OAgentBadges from "@/components/shared/OAgentBadges.vue";
 import { serviceHealthFromErrorRate, serviceNodeErrorRate } from "@/utils/traces/serviceHealth";
 import { getIntlLocale } from "@/locales";
+import {
+  SAMPLING_WEIGHT_COLUMN,
+  samplingWeight,
+  weightedCount,
+  weightedPercentile,
+  weightedTotal,
+} from "@/utils/traces/samplingWeight";
 import DeployedCode from "@/components/icons/DeployedCode.vue";
 import { gt, useI18nTyped, raw, type I18nText, type I18nKey } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -1104,6 +1110,7 @@ import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import ServiceCatalogBarCell from "./components/ServiceCatalogBarCell.vue";
+import { serviceEnvSql } from "./viewTracesHandoff";
 
 const TelemetryCorrelationDashboard = defineAsyncComponent(
   () => import("@/plugins/correlation/TelemetryCorrelationDashboard.vue"),
@@ -1463,6 +1470,11 @@ export default defineComponent({
         version: string | null;
       } | null>,
       default: null,
+    },
+    /** The catalog's Env pick (NO_ENV for "No env"); "" leaves the panel on every env. */
+    catalogEnv: {
+      type: String,
+      default: "",
     },
   },
   emits: ["close", "view-traces"],
@@ -1900,6 +1912,7 @@ export default defineComponent({
     // and inferredTabConfigs. Declared here (ahead of serviceNameField) so the
     // computed can read it without a temporal-dead-zone error at mount.
     const streamFieldSet = ref<Set<string>>(new Set());
+    const sampledStream = computed(() => streamFieldSet.value.has(SAMPLING_WEIGHT_COLUMN));
     const schemaResolved = ref(false);
     const schemaFailed = ref(false);
     // Bumped on every schema reset so a read that settles after a stream, node or org change is dropped.
@@ -1993,18 +2006,36 @@ export default defineComponent({
       if (routeOwnsNode.value) return versionPanel.state.value.where;
       return props.selectedNode?.service_type ? "" : props.selectedNode?.where_key || "";
     });
+    // A blank or "all" stream never reads a schema, so it carries no place or env and holds nothing.
+    const streamUnread = computed(() => !props.streamFilter || props.streamFilter === "all");
     // null holds source queries until the schema settles; an unread schema drops the where, since an absent column 400s.
     const panelWhereKey = computed<string | null>(() => {
       const where = selectedPanelWhere.value;
-      if (!where) return "";
+      if (!where || streamUnread.value) return "";
       if (schemaResolved.value) return streamFieldSet.value.has("o2_service_where") ? where : "";
       return schemaFailed.value ? "" : null;
     });
+    // The env follows the place's rules: none for inferred nodes, dropped without the column, null until the schema settles.
+    const panelEnvKey = computed<string | null>(() => {
+      const env = props.selectedNode?.service_type ? "" : props.catalogEnv;
+      if (!env || streamUnread.value) return "";
+      if (schemaResolved.value) return streamFieldSet.value.has("o2_service_env") ? env : "";
+      return schemaFailed.value ? "" : null;
+    });
+    // Source queries and the Traces handoff wait while either scope is unresolved.
+    const panelScopePending = computed(
+      () => panelWhereKey.value === null || panelEnvKey.value === null,
+    );
     // The read context (org, stream, range, scope) whose operations came back empty.
     const opsEmptyFor = ref<string | null>(null);
     // A registry place can have no spans in this stream; saying so beats charts that look broken, and the header claims nothing.
+    // Under an env filter the empty answer may be the env's, not the place's, so the claim is not made.
     const placeWithoutSpans = computed(
-      () => pickedPlace.value && Boolean(panelWhereKey.value) && opsEmptyFor.value === opsContext(),
+      () =>
+        pickedPlace.value &&
+        Boolean(panelWhereKey.value) &&
+        !panelEnvKey.value &&
+        opsEmptyFor.value === opsContext(),
     );
     const placeNoSpansText = computed(() =>
       whereSentence(
@@ -2037,6 +2068,7 @@ export default defineComponent({
       let filter = serviceNamesSql(identityField(alias), spanServiceNames());
       if (panelWhereKey.value)
         filter += ` AND ${alias}o2_service_where = '${escapeSingleQuotes(panelWhereKey.value)}'`;
+      if (panelEnvKey.value) filter += ` AND ${serviceEnvSql(panelEnvKey.value, alias)}`;
       if (!hasCatalogServiceIdentity.value) return filter;
 
       filter += ` AND ${alias}infer_service_type = '${escapeSingleQuotes(props.selectedNode.service_type)}'`;
@@ -2079,6 +2111,7 @@ export default defineComponent({
       const convertedDashboard = convertDashboardSchemaVersion(deepCopy(metrics));
       const catalogServiceFilter = serviceFilter();
       const interval = chartInterval(props.timeRange.startTime, props.timeRange.endTime);
+      const weight = sampledStream.value ? samplingWeight() : undefined;
       const redPanels = convertedDashboard.tabs[0].panels;
       redPanels.push(durationP95Panel(redPanels[0], t("serviceVersions.panel.durationP95")));
 
@@ -2105,13 +2138,16 @@ export default defineComponent({
           panel.config.decimals = 1;
         }
 
-        // Use count(*) instead of approx_distinct(trace_id)
+        // Count spans, not traces, weighted like the operations table so the charts agree with it.
         query = query
           .replace(
             /approx_distinct\(trace_id\)\s+filter\s*\(where\s+span_status\s*=\s*'ERROR'\)/gi,
-            "count(*) FILTER (WHERE span_status = 'ERROR')",
+            () => weightedCount("span_status = 'ERROR'", weight),
           )
-          .replace(/approx_distinct\(trace_id\)/gi, "count(*)");
+          .replace(/approx_distinct\(trace_id\)/gi, () => weightedTotal(weight))
+          .replace("approx_percentile_cont(duration, 0.95)", () =>
+            weightedPercentile("duration", 0.95, weight),
+          );
 
         convertedDashboard.tabs[0].panels[index]["queries"][0].query = query;
       });
@@ -2408,10 +2444,12 @@ export default defineComponent({
           props.visible,
           serviceNameField.value,
           panelWhereKey.value,
+          panelEnvKey.value,
+          sampledStream.value,
         ] as const,
-      ([, , , visible, , whereKey]) => {
+      ([, , , visible]) => {
         if (visible && props.selectedNode) {
-          if (whereKey === null) dashboardData.value = {};
+          if (panelScopePending.value) dashboardData.value = {};
           else loadDashboard();
         } else if (!visible) {
           dashboardData.value = {};
@@ -2517,17 +2555,16 @@ export default defineComponent({
       () => props.selectedNode?.name || props.selectedNode?.label || props.selectedNode?.id || "",
     );
 
-    // The Behavior tab (loop/failure signals) is relevant only for agent
-    // nodes, and only when a concrete stream is selected (the signals stream
-    // is per-source-stream) — independent of edition, so it drives the tab's
-    // VISIBILITY. Actually unlocking it is a separate, edition-gated check.
+    const agentBehaviorAccess = useLockedAffordance("agentBehavior");
+    // The Behavior tab (loop/failure signals) is for agent nodes on a concrete
+    // stream (the signals stream is per-source-stream), in editions that offer it.
     const isAgentBehaviorContext = computed(
       () =>
+        agentBehaviorAccess.value.visible &&
         props.selectedNode?.service_type === "agent" &&
         props.streamFilter !== "all" &&
         !!props.streamFilter,
     );
-    const agentBehaviorAccess = useLockedAffordance("agentBehavior");
     // The AgentNodeBehaviorTab itself degrades gracefully to a "feature off"
     // hint if the rollup is disabled, so the panel only needs to mount once
     // both the context is right AND the edition allows it.
@@ -2998,6 +3035,20 @@ export default defineComponent({
       },
     ]);
 
+    // Weighted like the catalog row this panel opens from, so the two show the same counts.
+    const spanMetrics = (alias = "") => {
+      const weight = sampledStream.value ? samplingWeight(alias) : undefined;
+      const percentile = (p: number) => weightedPercentile(`${alias}duration`, p, weight);
+      return [
+        `${weightedTotal(weight)} as request_count`,
+        `${weightedCount(`${alias}span_status = 'ERROR'`, weight)} as error_count`,
+        `${percentile(0.5)} as p50_latency`,
+        `${percentile(0.75)} as p75_latency`,
+        `${percentile(0.95)} as p95_latency`,
+        `${percentile(0.99)} as p99_latency`,
+      ].join(", ");
+    };
+
     // Fetch aggregated operations (grouped by operation_name with percentiles).
     // For inferred services we also GROUP BY service_name so the caller is visible.
     const fetchAggregatedOperations = async () => {
@@ -3018,7 +3069,7 @@ export default defineComponent({
         const isGenAiChild = st === "tool" || st === "model";
         const isInf = isInferred.value;
 
-        const metrics = `count(*) as request_count, count(*) FILTER (WHERE ${isGenAiChild ? "c." : ""}span_status = 'ERROR') as error_count, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.50) as p50_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.75) as p75_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.95) as p95_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.99) as p99_latency`;
+        const metrics = spanMetrics(isGenAiChild ? "c." : "");
 
         let sql: string;
         if (isGenAiChild) {
@@ -3076,11 +3127,14 @@ export default defineComponent({
         // wrong column and returns "No operations found".
         serviceNameField.value,
         panelWhereKey.value,
+        panelEnvKey.value,
+        // The schema read settles after the first fetch and may add the sampling weight.
+        sampledStream.value,
       ],
       () => {
         if (!props.visible || !props.selectedNode || props.streamFilter === "all") return;
         // The schema read decides the scope, so the table shows its loading state, not "No operations", meanwhile.
-        if (panelWhereKey.value === null) {
+        if (panelScopePending.value) {
           loadingOperations.value = true;
           recentOperations.value = [];
           return;
@@ -3114,7 +3168,7 @@ export default defineComponent({
           ? `(${buildNullCheck(config.fields)})`
           : `${groupField} IS NOT NULL`;
 
-        const sql = `SELECT ${groupField} as ${alias}, count(*) as request_count, count(*) FILTER (WHERE span_status = 'ERROR') as error_count, approx_percentile_cont(duration, 0.50) as p50_latency, approx_percentile_cont(duration, 0.75) as p75_latency, approx_percentile_cont(duration, 0.95) as p95_latency, approx_percentile_cont(duration, 0.99) as p99_latency FROM "${streamName}" WHERE ${serviceFilter()} AND ${nullClause} GROUP BY ${alias} ORDER BY request_count DESC`;
+        const sql = `SELECT ${groupField} as ${alias}, ${spanMetrics()} FROM "${streamName}" WHERE ${serviceFilter()} AND ${nullClause} GROUP BY ${alias} ORDER BY request_count DESC`;
 
         const hits = await streamTraceRows<any>({
           org: store.state.selectedOrganization.identifier,
@@ -3176,9 +3230,14 @@ export default defineComponent({
       try {
         const org = store.state.selectedOrganization.identifier;
 
-        // Fetch semantic groups and build a reverse lookup map (field → alias)
-        const semanticGroupsResponse = await getSemanticGroups(org);
+        // Both are org-wide and independent, so they are read together.
+        const [semanticGroupsResponse, analyticsResp] = await Promise.all([
+          getSemanticGroups(org),
+          getDimensionAnalytics(org),
+        ]);
         if (!isCurrent()) return;
+
+        // Build a reverse lookup map (field → alias) from the semantic groups
         const fieldToAliasMap = new Map<string, FieldAlias>();
         for (const alias of semanticGroupsResponse.data) {
           for (const field of alias.fields) {
@@ -3199,9 +3258,7 @@ export default defineComponent({
         }
         resolvedWorkloadFields.value = matched;
 
-        // Fetch org-wide dimension analytics to discover all available resource groups
-        const analyticsResp = await getDimensionAnalytics(org);
-        if (!isCurrent()) return;
+        // Org-wide dimension analytics list every available resource group
         const allGroups: FoundGroup[] = analyticsResp.data?.available_groups ?? [];
 
         // Filter to groups whose traces (or spans) alias exists in this stream's schema
@@ -3310,7 +3367,7 @@ export default defineComponent({
           !props.visible ||
           !props.selectedNode ||
           props.streamFilter === "all" ||
-          panelWhereKey.value === null
+          panelScopePending.value
         )
           return;
         const config = activeResourceTabConfigs.value.find((c) => c.id === activeTab.value);
@@ -3443,6 +3500,9 @@ export default defineComponent({
           : {}),
         operationName: params.operationName,
         callerService: params.callerService,
+        // Same place scope the panel's own queries used; "" or null (schema loading) sends none.
+        ...(panelWhereKey.value ? { serviceWhere: panelWhereKey.value } : {}),
+        ...(panelEnvKey.value ? { serviceEnv: panelEnvKey.value } : {}),
         nodeName: params.nodeName,
         podName: params.podName,
         resourceFilter: params.resourceFilter,
@@ -3647,6 +3707,7 @@ export default defineComponent({
     }
 
     return {
+      panelScopePending,
       serviceDoor,
       mdUp,
       dependencies,

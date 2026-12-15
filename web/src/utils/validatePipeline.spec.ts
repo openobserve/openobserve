@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
-import { validatePipeline } from "./validatePipeline";
+import { normalizeNodeTypes, validatePipeline } from "./validatePipeline";
 
 describe("Pipeline Validation", () => {
   const validPipeline = {
@@ -1440,5 +1440,17 @@ describe("Pipeline Validation", () => {
       expect(result.isValid).toBe(false); // Will fail on edge constraints but not context validation
       expect(result.errors).not.toContain("Must be one of the available functions");
     });
+  });
+});
+
+describe("normalizeNodeTypes", () => {
+  it("maps an unknown io_type to default so the canvas can render the node", () => {
+    const nodes: any[] = [{ io_type: "input" }, { io_type: "intermediate" }, { io_type: "output" }];
+    normalizeNodeTypes(nodes);
+    expect(nodes.map((n) => [n.io_type, n.type])).toEqual([
+      ["input", "input"],
+      ["default", "default"],
+      ["output", "output"],
+    ]);
   });
 });

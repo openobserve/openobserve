@@ -346,6 +346,11 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       const pm = new PageManager(page);
       const logs = pm.logsPage;
       const searches = await openResults(page);
+      // With the histogram off the first count covers only the time range page 1 scanned, so page 3 is listed once page 2 loads.
+      await page.locator(`${pager} button`, { hasText: /^2$/ }).click();
+      await expect(logs.logResultsRow(0)).toContainText("jk-79", {
+        timeout: 30000,
+      });
       await page.locator(`${pager} button`, { hasText: /^3$/ }).click();
       await expect(logs.logResultsRow(29)).toBeAttached({ timeout: 30000 });
       await expect(logs.logResultsRow(30)).toHaveCount(0);
@@ -537,7 +542,7 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await page.locator(editor).first().click();
       await page.keyboard.type("jk");
       await expect(page.locator(logs.logDetailDialog)).toBeHidden();
-      await page.keyboard.press("Control+a");
+      await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.press("Backspace");
 
       const before = searches.hits().length;

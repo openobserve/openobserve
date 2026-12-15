@@ -573,7 +573,9 @@ test("the review runs on the anthropic-review provider, the only one the policie
   assert.doesNotMatch(workflow, /model_variant/, "the effort variable is the only source of the variant");
   assert.match(workflow, /REVIEW_MODEL_VARIANT: \$\{\{ vars\.AI_REVIEW_EFFORT \|\| 'high' \}\}/);
   assert.match(workflow, /REVIEW_COORDINATOR_VARIANT: \$\{\{ vars\.AI_REVIEW_COORDINATOR_EFFORT \|\| vars\.AI_REVIEW_EFFORT \|\| 'high' \}\}/);
-  assert.match(workflow, /ANTHROPIC_REVIEW_API_KEY: \$\{\{ secrets\.USAGE_CREDIT_API_KEY \}\}/);
+  assert.match(workflow, /HARSH_ANT_REVIEW_KEY: \$\{\{ secrets\.HARSH_ANT_REVIEW_KEY \}\}\n(\s+\w+_ANT_REVIEW_KEY: .*\n)*\s+ANT_PROBE_MODEL: \$\{\{ matrix\.provider\.model_id \}\}\n\s+run: node engine\/scripts\/ai-review\/select-key\.mjs\n/);
+  assert.doesNotMatch(workflow, /toJSON\(secrets\)/, "no step may take every secret");
+  assert.doesNotMatch(workflow, /ANTHROPIC_REVIEW_API_KEY: \$\{\{/, "the key arrives only through the select step");
 });
 
 test("SSE parser handles split frames, CRLF and multi-line data", () => {

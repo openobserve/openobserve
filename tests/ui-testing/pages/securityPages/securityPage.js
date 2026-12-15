@@ -95,8 +95,7 @@ class SecurityPage {
     await expect(lines).toContainText('title:', { timeout: PAGE_TIMEOUT_MS });
     await expect(async () => {
       await editor.click();
-      // The run's device profile reports a non-Mac user agent, so the editor binds select-all to Control on every host.
-      await this.page.keyboard.press('Control+A');
+      await this.page.keyboard.press('ControlOrMeta+A');
       await this.page.keyboard.press('Delete');
       await expect(lines).toHaveText('', { timeout: 2000 });
     }).toPass({ timeout: PAGE_TIMEOUT_MS });

@@ -158,6 +158,7 @@ mod tests {
                     filter_spellings: HashMap::new(),
                     filter_aliases: HashMap::new(),
                     has_data: None,
+                    alerts: vec![],
                 }]),
                 ..Default::default()
             },

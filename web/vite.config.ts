@@ -45,6 +45,7 @@ import dotenv from "dotenv";
 import fs from "fs-extra";
 import { visualizer } from "rollup-plugin-visualizer";
 import "dotenv/config";
+import { entryReportPlugin } from "./scripts/entryReportPlugin";
 
 import istanbul from "vite-plugin-istanbul";
 import monacoEditorPlugin from "vite-plugin-monaco-editor";
@@ -230,6 +231,7 @@ export default defineConfig(({ mode }) => {
       vue(),
       localeBlocksPlugin,
       fontLicensePlugin,
+      process.env.ENTRY_REPORT === "true" && entryReportPlugin(__dirname),
       debugFilterPlugin,
       process.env.VITE_COVERAGE === "true" &&
         istanbul({
@@ -262,6 +264,8 @@ export default defineConfig(({ mode }) => {
       alias: {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
         "@enterprise": fileURLToPath(new URL("./src/enterprise", import.meta.url)),
+        // cron-parser's require("luxon") would resolve to the Node build and ship a second copy.
+        luxon: fileURLToPath(new URL("./node_modules/luxon/build/es6/luxon.mjs", import.meta.url)),
         stream: "rollup-plugin-node-polyfills/polyfills/stream",
         events: "rollup-plugin-node-polyfills/polyfills/events",
         assert: "assert",
@@ -329,6 +333,9 @@ export default defineConfig(({ mode }) => {
               // null and Ctrl+Space does nothing. Keeping every monaco module in
               // one chunk keeps its own import order intact.
               if (id.includes("node_modules/monaco-editor/")) return "monaco-editor";
+
+              // Left ungrouped the preload helper lands in the RUM chunk, and every dynamic import then makes the entry load it.
+              if (id.includes("vite/preload-helper")) return "o2cs-vite-helpers";
 
               for (const [chunk, packages] of Object.entries(byPackage)) {
                 if (packages.some((pkg) => id.includes(`node_modules/${pkg}/`))) {

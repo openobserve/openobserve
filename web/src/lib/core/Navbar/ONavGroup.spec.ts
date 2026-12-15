@@ -40,9 +40,8 @@ vi.mock("@/composables/useTrialPaywall", () => ({
   }),
 }));
 
-// OSS by default — exercises the locked-not-hidden path for FeatureKey-gated
-// children (e.g. `gate: "enterprise"` on Service Graph). None of the other
-// tests in this file use a FeatureKey gate, so this has no effect on them.
+// OSS by default: a FeatureKey-gated child (e.g. `gate: "enterprise"` on Service Graph)
+// is hidden here. The locked path is exercised on a Cloud build below.
 vi.mock("@/aws-exports", () => ({ default: { isEnterprise: "false", isCloud: "false" } }));
 
 // Hover debounce delays — keep in sync with OPEN_DELAY / CLOSE_DELAY in
@@ -89,6 +88,7 @@ const i18n = createI18n({
         serviceGraph: "Service Graph",
         onCall: "On-Call",
         pages: "Pages",
+        databases: "Databases",
       },
       featureLock: {
         availableInEnterprise: "{feature} is available in OpenObserve Enterprise",
@@ -1349,21 +1349,26 @@ describe("ONavGroup", () => {
     });
   });
 
-  describe("locked FeatureKey-gated child (e.g. Service Graph in OSS)", () => {
-    // Mirrors the real traces children, with `gate: "enterprise"` on Service
-    // Graph — the actual shape from navGroups.ts, unlike `tracesChildren`
-    // above which has no gate and so never exercises the locked path.
+  describe("locked FeatureKey-gated child (a Cloud build, where Enterprise-only Deadlocks is offered locked)", () => {
+    // `dbmInsights` is the one gate Cloud shows locked rather than hiding or allowing.
     const lockedTracesChildren: SubnavChild[] = [
       { titleKey: "traces.spansTab", icon: "layers", name: "traces", tab: "spans" },
       {
-        titleKey: "menu.serviceGraph",
+        titleKey: "menu.databases",
         icon: "share",
         name: "traces",
-        tab: "service-graph",
-        gate: "enterprise",
+        tab: "deadlocks",
+        gate: "dbmInsights",
       },
-      { titleKey: "menu.pages", icon: "bell", name: "traces", tab: "pages", gate: "oncall" },
+      { titleKey: "menu.pages", icon: "bell", name: "traces", tab: "pages", gate: "dbmInsights" },
     ];
+
+    beforeEach(() => {
+      buildConfig.isCloud = "true";
+    });
+    afterEach(() => {
+      buildConfig.isCloud = "false";
+    });
 
     async function mountLocked(path: string) {
       const router = createRouter({
@@ -1401,7 +1406,7 @@ describe("ONavGroup", () => {
 
     it("renders the locked child as a non-navigating element, not a router-link", async () => {
       const { wrapper: w } = await mountLocked("/traces");
-      const el = w.get('[data-test="nav-group-item-traces-service-graph-locked"]');
+      const el = w.get('[data-test="nav-group-item-traces-deadlocks-locked"]');
       expect(el.element.tagName).toBe("DIV");
       expect(el.attributes("href")).toBeUndefined();
       wrapper = w;
@@ -1409,11 +1414,11 @@ describe("ONavGroup", () => {
 
     it("explains the edition lock with a tooltip on the locked child", async () => {
       const { wrapper: w } = await mountLocked("/traces");
-      const row = w.get('[data-test="nav-group-item-traces-service-graph-locked"]');
+      const row = w.get('[data-test="nav-group-item-traces-deadlocks-locked"]');
       const tooltip = row.findComponent({ name: "OTooltip" });
       expect(tooltip.exists()).toBe(true);
       expect(String(tooltip.props("content"))).toBe(
-        "Service Graph is available in OpenObserve Enterprise",
+        "Databases is available in OpenObserve Enterprise",
       );
       wrapper = w;
     });
@@ -1422,9 +1427,9 @@ describe("ONavGroup", () => {
       const { wrapper: w } = await mountLocked("/traces");
       const row = w.get('[data-test="nav-group-item-traces-pages-locked"]');
       expect(String(row.findComponent({ name: "OTooltip" }).props("content"))).toBe(
-        "On-Call is available in OpenObserve Enterprise",
+        "Databases is available in OpenObserve Enterprise",
       );
-      expect(row.text()).toContain("On-Call is available in OpenObserve Enterprise");
+      expect(row.text()).toContain("Databases is available in OpenObserve Enterprise");
       wrapper = w;
     });
 
@@ -1433,20 +1438,19 @@ describe("ONavGroup", () => {
       const { wrapper: w } = await mountLocked("/traces");
       await w.get('[data-test="tile"]').trigger("click");
       await flushPromises();
-      const row = w.get('[data-test="nav-group-item-traces-service-graph-locked"]');
+      const row = w.get('[data-test="nav-group-item-traces-deadlocks-locked"]');
       expect(String(row.findComponent({ name: "OTooltip" }).props("content"))).toBe(
-        "Service Graph is available in OpenObserve Enterprise",
+        "Databases is available in OpenObserve Enterprise",
       );
       wrapper = w;
     });
 
-    // Clicking a locked item must never navigate to its real destination
-    // (Service Graph) — it redirects to the Enterprise Features page instead.
+    // A locked item never navigates to its real destination; it redirects to the Enterprise Features page.
     it("redirects to the Enterprise Features page, not the real destination, when the locked child is clicked", async () => {
       const { wrapper: w, router } = await mountLocked("/");
       expect(router.currentRoute.value.fullPath).toBe("/");
 
-      await w.get('[data-test="nav-group-item-traces-service-graph-locked"]').trigger("click");
+      await w.get('[data-test="nav-group-item-traces-deadlocks-locked"]').trigger("click");
       await flushPromises();
 
       expect(router.currentRoute.value.name).toBe("enterpriseFeatures");
@@ -1457,7 +1461,7 @@ describe("ONavGroup", () => {
       const { wrapper: w } = await mountLocked("/");
       wrapper = w;
       const flyoutEl = () => w.find('[data-test="nav-group-flyout-traces"]');
-      await w.get('[data-test="nav-group-item-traces-service-graph-locked"]').trigger("keydown", {
+      await w.get('[data-test="nav-group-item-traces-deadlocks-locked"]').trigger("keydown", {
         key: "Enter",
       });
       await w.trigger("mouseleave");
@@ -1601,6 +1605,14 @@ describe("ONavGroup", () => {
   // `requires` only tracks its PARENT. Matching custom_hide_menus against the
   // child's own route name is what makes those hideable at all.
   describe("custom_hide_menus names a child directly", () => {
+    // Investigate is Enterprise-only, so an OSS build never lists it whatever the flag says.
+    beforeEach(() => {
+      buildConfig.isEnterprise = "true";
+    });
+    afterEach(() => {
+      buildConfig.isEnterprise = "false";
+    });
+
     const investigate = NAV_GROUPS.find((group) => group.key === "reliability")!.children.find(
       (child) => child.name === "autoInvestigate",
     )!;
@@ -1674,6 +1686,60 @@ describe("ONavGroup", () => {
       const panel = await openFlyout();
       expect(panel.find('[data-test="nav-group-item-logstreams"]').exists()).toBe(true);
       expect(panel.find('[data-test="nav-group-item-pipelines"]').exists()).toBe(true);
+    });
+  });
+
+  describe("Enterprise-only children on an OSS build", () => {
+    const ossChildren: SubnavChild[] = [
+      { titleKey: "traces.spansTab", icon: "layers", name: "traces", tab: "spans" },
+      { titleKey: "traces.tracesTab", icon: "layers", name: "traces", tab: "traces" },
+      {
+        titleKey: "menu.serviceGraph",
+        icon: "share",
+        name: "traces",
+        tab: "service-graph",
+        gate: "enterprise",
+      },
+      { titleKey: "menu.pages", icon: "bell", name: "traces", tab: "pages", gate: "oncall" },
+      {
+        titleKey: "menu.databases",
+        icon: "x",
+        name: "traces",
+        tab: "deadlocks",
+        gate: "dbmInsights",
+      },
+    ];
+
+    it("renders none of them, locked or not, and leaves no lock markup", async () => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/traces", name: "traces", component: { template: "<div />" } }],
+      });
+      router.push("/traces");
+      await router.isReady();
+      wrapper = mount(ONavGroup, {
+        props: {
+          groupKey: "traces",
+          title: "Traces",
+          icon: "account-tree",
+          children: ossChildren,
+          parentItem: { link: "/traces", title: "Traces", icon: "account-tree", name: "traces" },
+        },
+        global: {
+          plugins: [router, store, i18n],
+          stubs: { MenuLink: menuLinkStub, OIcon: oIconStub, teleport: true },
+        },
+      });
+      await hoverOpen();
+      const tracesFlyout = () => wrapper.find('[data-test="nav-group-flyout-traces"]');
+      const html = tracesFlyout().html();
+      expect(tracesFlyout().find('[data-test="nav-group-item-traces-spans"]').exists()).toBe(true);
+      for (const tab of ["service-graph", "pages", "deadlocks"]) {
+        expect(tracesFlyout().find(`[data-test^="nav-group-item-traces-${tab}"]`).exists()).toBe(
+          false,
+        );
+      }
+      expect(html).not.toContain("-lock");
     });
   });
 

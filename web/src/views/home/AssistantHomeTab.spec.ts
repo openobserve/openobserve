@@ -63,6 +63,7 @@ vi.mock("@/composables/useBreakpoint", async () => {
   return { default: () => ({ lgUp: computed(() => lg.value) }) };
 });
 vi.mock("@/composables/assistant", () => ({
+  byteSize: (text: string) => text.length,
   useAssistantRuns: () => {
     mocks.runtimeRead();
     return { rows: { value: [] }, active: { value: 0 }, cap: { value: 3 } };
@@ -84,7 +85,7 @@ vi.mock("@/components/starterPacks/StarterPackOffer.vue", () => ({
   default: {
     name: "StarterPackOffer",
     props: ["org", "variant"],
-    emits: ["ask"],
+    emits: ["ask", "digest"],
     template:
       "<button data-test=\"pack-offer-stub\" :data-variant=\"variant\" @click=\"$emit('ask', 'Which packs?', { id: 'starter-pack-digest' })\" />",
   },
@@ -187,7 +188,7 @@ describe("AssistantHomeTab", () => {
       note.element,
     );
     expect(note.element.nextElementSibling).toBe(
-      wrapper.get('[data-test="assistant-capability-cards"]').element,
+      wrapper.get('[data-test="assistant-capability-cards"]').element.parentElement,
     );
     expect(note.classes()).toEqual(expect.arrayContaining(["mx-auto", "w-full", "max-w-174"]));
     expect(note.text()).toContain("No data yet");
@@ -217,24 +218,22 @@ describe("AssistantHomeTab", () => {
     }
   });
 
-  it("puts the capability cards, then recent chats or the first-chat starter under the Ask box, with no chat search dialog", async () => {
+  it("puts the capability cards, then the first-chat starter under the Ask box, with no chat search dialog", async () => {
     const wrapper = mountTab();
     await flushPromises();
     const below = wrapper.getComponent({ name: "AssistantNewChatBelow" });
     expect(below.classes()).toEqual(expect.arrayContaining(["mx-auto", "max-w-174"]));
-    const cards = wrapper.get('[data-test="assistant-capability-cards"]');
-    expect(wrapper.get('[data-test="launcher-stub"]').element.nextElementSibling).toBe(
-      cards.element,
-    );
-    expect(cards.element.nextElementSibling).toBe(below.element);
+    // The cards share a cell with the hidden other set, so the cell is what sits in the column.
+    const cell = wrapper.get('[data-test="assistant-capability-cards"]').element.parentElement;
+    expect(wrapper.get('[data-test="launcher-stub"]').element.nextElementSibling).toBe(cell);
+    expect(cell?.nextElementSibling).toBe(below.element);
+    const reserve = wrapper.get('[data-test="assistant-capability-cards-reserve"]');
+    expect(reserve.classes()).toContain("invisible");
+    expect(reserve.attributes("aria-hidden")).toBe("true");
     expect(wrapper.findComponent({ name: "AssistantChatSearch" }).exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-home-examples"]').exists()).toBe(false);
     below.vm.$emit("ask", "What can you do?");
     expect(mocks.send).toHaveBeenCalledWith("What can you do?");
-    below.vm.$emit("open-chat", "s-1");
-    expect(mocks.push).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "assistant", params: { chatId: "s-1" } }),
-    );
   });
 
   it("offers nothing under the box while the gate loads or when the agent cannot answer", async () => {
@@ -418,7 +417,9 @@ describe("AssistantHomeTab", () => {
   it("offers four capability cards that fill the Ask box with their prompt and agent, and no dashboards section", async () => {
     const wrapper = mountTab();
     await flushPromises();
-    const cards = wrapper.findAll('[data-test^="assistant-capability-"][type="button"]');
+    const cards = wrapper.findAll(
+      '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+    );
     expect(cards.map((card) => card.attributes("data-test"))).toEqual([
       "assistant-capability-query",
       "assistant-capability-incident",
@@ -439,11 +440,22 @@ describe("AssistantHomeTab", () => {
     await flushPromises();
     const ids = () =>
       wrapper
-        .findAll('[data-test^="assistant-capability-"][type="button"]')
+        .findAll(
+          '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+        )
         .map((card) => card.attributes("data-test"));
+    const hint = () => wrapper.get('[data-test="launcher-stub"]').attributes("data-placeholder");
     expect(ids()).toEqual(INVESTIGATE_CARDS.map((card) => `assistant-capability-${card.id}`));
+    const tagline = () => wrapper.get('[data-test="assistant-home-tagline"]').text();
+    const greeting = () => wrapper.get('[data-test="agent-home-greeting"]').text();
+    const homeGreeting = greeting();
+    expect(hint()).toBeTruthy();
+    expect(tagline()).toContain(`I'm ${enUS.brand.autoInvestigate}. I can trace an alert`);
     await wrapper.getComponent({ name: "AssistantLauncher" }).setData({ agent: "o2-ai" });
     expect(ids()).toEqual(CAPABILITY_CARDS.map((card) => `assistant-capability-${card.id}`));
+    expect(hint()).toBeUndefined();
+    expect(tagline()).toContain("I can write your");
+    expect(greeting()).toBe(homeGreeting);
   });
 
   it("in investigate mode fixes the agent, lists investigations, shows investigate cards and no packs or recent chats", async () => {
@@ -470,7 +482,9 @@ describe("AssistantHomeTab", () => {
     expect(launcher.attributes("data-agent")).toBe("sre");
     expect(launcher.attributes("data-placeholder")).toBe(enUS.autoInvestigate.placeholder);
     const ids = wrapper
-      .findAll('[data-test^="assistant-capability-"][type="button"]')
+      .findAll(
+        '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+      )
       .map((card) => card.attributes("data-test"));
     expect(ids).toEqual(INVESTIGATE_CARDS.map((card) => `assistant-capability-${card.id}`));
     expect(wrapper.find('[data-test="pack-offer-stub"]').exists()).toBe(false);
@@ -523,6 +537,42 @@ describe("AssistantHomeTab", () => {
     host.vm.shown = true;
     await nextTick();
     expect(greeting().join(" ")).not.toContain("animate-");
+  });
+
+  it("swaps the investigate card for the starter packs card while packs are offered", async () => {
+    packs.enabled = true;
+    try {
+      const wrapper = mountTab();
+      await flushPromises();
+      const ids = () =>
+        wrapper
+          .findAll(
+            '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+          )
+          .map((card) => card.attributes("data-test"));
+      const offer = wrapper.getComponent({ name: "StarterPackOffer" });
+      offer.vm.$emit("digest", "Starter packs for your data: Hosts");
+      await nextTick();
+      expect(ids()).toEqual(
+        ["starter", "query", "dashboard", "alert"].map((id) => `assistant-capability-${id}`),
+      );
+      await wrapper.get('[data-test="assistant-capability-starter"]').trigger("click");
+      expect(mocks.fill).toHaveBeenLastCalledWith(
+        "Which starter packs fit my data, and what will each one create?",
+        undefined,
+        [
+          expect.objectContaining({
+            id: "starter-pack-digest",
+            data: "Starter packs for your data: Hosts",
+          }),
+        ],
+      );
+      offer.vm.$emit("digest", null);
+      await nextTick();
+      expect(ids()).toEqual(CAPABILITY_CARDS.map((card) => `assistant-capability-${card.id}`));
+    } finally {
+      packs.enabled = false;
+    }
   });
 
   it("hands the pack question and its digest chip to the Ask box", async () => {

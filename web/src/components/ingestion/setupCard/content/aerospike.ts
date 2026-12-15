@@ -21,6 +21,7 @@ import { raw, type TranslateFn } from "@/types/i18n";
 
 import { getImageURL } from "@/utils/zincutils";
 import type { CardSubstitutions, RichCardContent } from "../types";
+import { dbCardCoverage } from "./dbmCard";
 import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 
 const CONFIG_YAML = `receivers:
@@ -50,6 +51,11 @@ export default function aerospikeCard(subs: CardSubstitutions, t: TranslateFn): 
       tone: "#C22127",
       metaBadges: [t("common.metrics")],
     },
+    coverage: dbCardCoverage(t, {
+      engine: raw("Aerospike"),
+      metrics: { state: "yes", whyKey: "dbmSources.aerospike.whyMetrics" },
+      appQueries: false,
+    }),
     steps: [
       collectorInstallStep(t),
       {

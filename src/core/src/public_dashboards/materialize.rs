@@ -1402,9 +1402,29 @@ pub(super) mod tests {
         pub(in super::super) authz_calls: AtomicUsize,
         pub(in super::super) delay_ms: AtomicU64,
         panic: AtomicBool,
+        /// Signalled once a build has captured its inputs and begun.
+        started: tokio::sync::Notify,
+        /// Each hold its own gate, so a release no build took cannot open a later hold.
+        gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     }
 
     impl Fake {
+        pub(in super::super) async fn build_started(&self) {
+            tokio::time::timeout(Duration::from_secs(60), self.started.notified())
+                .await
+                .expect("no build started within 60s");
+        }
+
+        pub(in super::super) fn hold_builds(&self) {
+            *self.gate.lock().unwrap() = Some(Arc::new(tokio::sync::Semaphore::new(0)));
+        }
+
+        pub(in super::super) fn release_builds(&self) {
+            if let Some(gate) = self.gate.lock().unwrap().take() {
+                gate.add_permits(1);
+            }
+        }
+
         fn refused_to(&self, user: &str) -> BTreeSet<String> {
             let mut out = self.denied.lock().unwrap().clone();
             if let Some(own) = self.denied_to.lock().unwrap().get(user) {
@@ -1439,8 +1459,15 @@ pub(super) mod tests {
             let n = self.builds.fetch_add(1, Ordering::SeqCst) + 1;
             let by = cap.link.published_by.clone();
             self.built_as.lock().unwrap().push(by.clone());
+            let gate = self.gate.lock().unwrap().clone();
+            self.started.notify_one();
             let delay = self.delay_ms.load(Ordering::SeqCst);
-            if delay > 0 {
+            if let Some(gate) = gate {
+                let released = tokio::time::timeout(Duration::from_secs(60), gate.acquire())
+                    .await
+                    .expect("the gated build was not released within 60s");
+                released.expect("the release gate closed").forget();
+            } else if delay > 0 {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
             }
             assert!(!self.panic.load(Ordering::SeqCst), "the fake build panics");
@@ -1680,6 +1707,8 @@ pub(super) mod tests {
             authz_calls: AtomicUsize::new(0),
             delay_ms: AtomicU64::new(0),
             panic: AtomicBool::new(false),
+            started: tokio::sync::Notify::new(),
+            gate: Mutex::new(None),
         }))
     }
 
@@ -1694,6 +1723,17 @@ pub(super) mod tests {
 
     pub(in super::super) fn flights(max: u32, per_org: u32) -> &'static Flights {
         Box::leak(Box::new(Flights::new(max, per_org)))
+    }
+
+    /// Waits until a follower waits on `key`'s flight; the leader counts as one waiter.
+    pub(in super::super) async fn wait_for_follower(flights: &Flights, key: &str) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while flights.get(key).is_none_or(|f| f.waiters() < 2) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("no follower joined the flight within 60s");
     }
 
     pub(in super::super) fn rel(secs: i64) -> TimeRange {
@@ -2203,7 +2243,7 @@ pub(super) mod tests {
     async fn a_reader_that_joins_a_build_started_before_a_settings_change_gets_no_data() {
         let (link, dash) = (abs_link(), dashboard(&[("p1", "s1")]));
         let engine = fake(&link, &dash);
-        engine.delay_ms.store(300, Ordering::SeqCst);
+        engine.hold_builds();
         let flights = flights(8, 1);
         let now = now_micros();
         let first = {
@@ -2213,9 +2253,18 @@ pub(super) mod tests {
             )
         };
         // The leader captured the old rev; a redaction change lands while it runs.
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        engine.build_started().await;
         engine.settings_rev.store(now + 1, Ordering::SeqCst);
-        let joined = read_at(engine, flights, &link, &dash, abs_range(), now).await;
+        let joined = {
+            let (link, dash) = (link.clone(), dash.clone());
+            tokio::spawn(
+                async move { read_at(engine, flights, &link, &dash, abs_range(), now).await },
+            )
+        };
+        let key = store::key(&link.org_id, &link.id, &abs_range().key());
+        wait_for_follower(flights, &key).await;
+        engine.release_builds();
+        let joined = joined.await.unwrap();
         assert!(!matches!(joined, Served::Data { .. }), "{joined:?}");
         assert_eq!(engine.builds.load(Ordering::SeqCst), 1);
         first.await.unwrap();
@@ -2590,16 +2639,20 @@ pub(super) mod tests {
                 ("p1".to_string(), Class::Transient),
                 ("p2".to_string(), Class::Transient),
             ]);
+            // Held so a refresh cannot replace the file before the read loads the body.
+            engine.hold_builds();
             let first = read_at(engine, flights, &link, &edited, range, now + SECOND).await;
             assert!(
                 data(&first).refreshing,
                 "the edit itself bypasses the backoff"
             );
+            engine.release_builds();
             settle(flights).await;
             let h = header(&link, &range).await;
             assert_eq!((h.fail_streak, h.has_body()), (1, true));
             assert!(h.next_retry_at.unwrap() > now + 2 * SECOND);
             assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+            engine.hold_builds();
             let next = read_at(engine, flights, &link, &edited, range, now + 2 * SECOND).await;
             let next = data(&next).clone();
             let shown = next
@@ -2614,6 +2667,7 @@ pub(super) mod tests {
                 .count();
             assert_eq!(shown, usize::from(!rebuilds), "{edit:?}");
             assert_eq!(next.refreshing, rebuilds, "{edit:?}");
+            engine.release_builds();
             settle(flights).await;
             let builds = if rebuilds { 3 } else { 2 };
             assert_eq!(engine.builds.load(Ordering::SeqCst), builds, "{edit:?}");

@@ -21,6 +21,7 @@ import {
   onUnmounted,
   onBeforeMount,
   nextTick,
+  toRef,
   type Ref,
 } from "vue";
 import { useI18nTyped, raw } from "@/types/i18n";
@@ -238,6 +239,8 @@ export const defaultAlertValue: any = () => {
     // Empty means "route from the identity dimensions"; the payload layer
     // drops the key so alerts that never set a team serialize unchanged.
     oncall_team: "",
+    // Empty means no runbook; the payload layer drops the key.
+    runbook_url: "",
   };
 };
 
@@ -3182,6 +3185,17 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
               },
             });
           }
+          // The row renders only while Creates Incident is on, so it is looked up at focus time.
+          focusManager.registerField("incident_title_template", {
+            ref: toRef(
+              () =>
+                (step4Ref.value as { incidentTitleFieldRef?: HTMLElement | null } | null)
+                  ?.incidentTitleFieldRef,
+            ),
+            onBeforeFocus: () => {
+              activeTab.value = "condition";
+            },
+          });
         });
       }
     },

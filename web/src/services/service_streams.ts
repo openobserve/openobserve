@@ -66,6 +66,25 @@ export interface StreamInfo {
   dropped_dimensions?: string[];
   /** Set only when the request asked `check_data`; absent means unknown, not empty. */
   has_data?: boolean;
+  /** The incident's alerts that watch this stream; only an incident's answer sets it. */
+  alerts?: AlertRef[];
+  /** Set by the incident page, never the server: the WHERE the stream's alerts count rows by. */
+  alert_condition?: string;
+}
+
+/** An incident alert as the correlate answer describes it. */
+export interface AlertRef {
+  id: string;
+  name: string;
+  /** `promql`, `sql` or `custom`. */
+  query_type: string;
+  /** The PromQL or SQL the alert runs; absent once the alert is deleted. */
+  query?: string;
+  threshold?: number;
+  operator?: string;
+  period_secs?: number;
+  /** Last edit, in microseconds. */
+  updated_at?: number;
 }
 
 export interface RelatedStreams {
@@ -90,6 +109,8 @@ export interface CorrelationRequest {
   check_data?: boolean;
   /** With `check_data`, only these metric streams are checked; every one when absent. */
   check_streams?: string[];
+  /** The incident whose alerts' streams the answer lists first. */
+  incident_id?: string;
 }
 
 export interface CorrelationResponse extends ServiceDisplayFields {
@@ -149,7 +170,10 @@ function chipFields(
     ...correlationResponse.related_streams.traces,
     ...correlationResponse.related_streams.metrics,
     ...correlationResponse.related_streams.profiles,
-  ].filter((s) => s.filters && Object.keys(s.filters).length > 0);
+  ]
+    // An alert stream's filters are its alert's own scope, not what the record correlated by.
+    .filter((s) => !s.alerts?.length)
+    .filter((s) => s.filters && Object.keys(s.filters).length > 0);
 
   if (allStreams.length === 0) {
     return { dimensions: { ...correlationResponse.matched_dimensions }, groups: {} };

@@ -135,7 +135,7 @@ test.describe('nav rail geometry and screenshots', () => {
           await rail.resetPointer();
 
           // Flyout open (an overlay: nothing in the rail moves).
-          await rail.restOn(rail.groupTile('reliability'));
+          await rail.restOn(rail.groupTile('reliability'), 'reliability');
           expect(await rail.openFlyoutKeys()).toEqual(['reliability']);
           compareFrame(await measure(page), expected, `${key} flyout`, growth);
           await shot(page, `rail-flyout-${key}`);
@@ -190,7 +190,7 @@ test.describe('nav rail geometry and screenshots', () => {
         // A truncated group tile shows its full title in the flyout header.
         const group = truncatedDe.find((dt) => dt === 'menu-link-/alerts-item');
         if (group) {
-          await rail.restOn(rail.groupTile('reliability'));
+          await rail.restOn(rail.groupTile('reliability'), 'reliability');
           await expect(rail.flyout('reliability')).toContainText('Zuverlässigkeit');
           await shot(page, `rail-ellipsis-de-flyout-${w}x${h}-${theme}`);
           await rail.resetPointer();

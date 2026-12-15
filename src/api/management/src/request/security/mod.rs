@@ -46,6 +46,7 @@ use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::UserEmail;
 use serde::Serialize;
+#[cfg(feature = "enterprise")]
 use utoipa::ToSchema;
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -58,7 +59,7 @@ pub struct OcsfPacksResponse {
 }
 
 /// The caller's own Security (SIEM) grants in an org.
-#[derive(Debug, Default, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Default, PartialEq, Serialize)]
 pub struct SecurityAccessResponse {
     pub read: bool,
     pub triage: bool,
@@ -509,29 +510,6 @@ pub async fn visible_composites(
     composites
 }
 
-/// GetSecurityAccess
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/access",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetSecurityAccess",
-    summary = "The caller's Security (SIEM) access",
-    description = "Whether the caller may read, triage, author detections in and administer Security in this org; answers every member, so the UI can hide what they cannot use",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SecurityAccessResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_security_access(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -752,7 +730,7 @@ pub(crate) mod tests {
             );
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(org, &id.to_string()),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
             id.to_string()
         }
@@ -959,7 +937,7 @@ pub(crate) mod tests {
             let id = alert.id.unwrap().to_string();
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(org, &id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
             id
         }

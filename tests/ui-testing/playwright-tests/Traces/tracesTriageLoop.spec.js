@@ -112,7 +112,9 @@ test.describe('Traces triage loop', () => {
 
       // Step 6: include the top value and restore the range; live mode searches, manual mode waits for Run.
       const beforeApply = queries.length;
-      const top = (await pm.tracesPage.getComparisonCards())[0];
+      // A numeric panel's menu offers ranges, not Include.
+      const top = (await pm.tracesPage.getComparisonCards()).find((card) => card.kind === 'categorical');
+      expect(top, 'Drill down must rank a categorical field').toBeTruthy();
       await pm.tracesPage.includeFirstComparisonValue(top.name);
       await expect.poll(() => pm.tracesPage.getQueryEditorContent(), { timeout: 15000 }).toContain(top.name);
       const applied = (await pm.tracesPage.getQueryEditorContent()).trim();

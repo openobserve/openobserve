@@ -88,7 +88,7 @@ pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
             continue;
         }
         registered_schemas.insert(stream_type.clone());
-        let schema_provider = StreamTypeProvider::create(&stream_type).await?;
+        let schema_provider = StreamTypeProvider::create().await?;
         let _ = ctx
             .catalog("datafusion")
             .unwrap()

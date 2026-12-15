@@ -886,6 +886,52 @@ describe("TableRenderer", () => {
       expect(capturedCsv.split("\n").slice(1)).toEqual(['"(null)"', '"(empty)"', '"alpha"']);
     });
 
+    it("guards formula cells and keeps numbers and missing-cell labels as they are", () => {
+      const format = (v: unknown) => (v === null ? "(null)" : v === "" ? "(empty)" : v);
+      const data = {
+        columns: [{ name: "k", label: "K", field: "k", format }],
+        rows: [{ k: "=SUM(1)" }, { k: -5 }, { k: "-5" }, { k: null }, { k: "" }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n").slice(1)).toEqual([
+        `"'=SUM(1)"`,
+        '"-5"',
+        '"-5"',
+        '"(null)"',
+        '"(empty)"',
+      ]);
+    });
+
+    it("guards an array cell whose text is a formula", () => {
+      const data = {
+        columns: [{ name: "links", label: "Links", field: "links" }],
+        rows: [{ links: ['=HYPERLINK("http://x")'] }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n")[1]).toBe('"\'=HYPERLINK(""http://x"")"');
+    });
+
+    it("guards a column header a spreadsheet would run as a formula", () => {
+      const data = {
+        columns: [
+          { name: "link", label: '=HYPERLINK("http://x","y")', field: "link" },
+          { name: "count", label: "Count", field: "count" },
+        ],
+        rows: [{ link: "a", count: 1 }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n")[0]).toBe('"\'=HYPERLINK(""http://x"",""y"")",Count');
+    });
+
     it("should fall back to name when field is not defined", () => {
       const data = {
         columns: [

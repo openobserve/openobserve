@@ -1331,7 +1331,7 @@ mod tests {
             }
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
 

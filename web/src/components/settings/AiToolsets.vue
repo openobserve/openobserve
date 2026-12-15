@@ -70,9 +70,10 @@ const toolsetForm = computed(() => {
   // A locked page never mounts the form, so its header and back action must not appear either.
   if (locked.value) return null;
   const action = router.currentRoute.value.query.action;
-  return action === "add" || action === "edit" ? action : null;
+  return action === "add" || action === "edit" || action === "view" ? action : null;
 });
 const pageTitle = computed(() => {
+  if (toolsetForm.value === "view") return t("assistant.toolsets.form.viewTitle");
   if (toolsetForm.value === "edit") return t("assistant.toolsets.form.editTitle");
   if (toolsetForm.value === "add") return t("assistant.toolsets.form.newTitle");
   return t("aiToolset.header");
