@@ -308,6 +308,10 @@ export function useWorkflowHttpEndpoint(args: UseWorkflowHttpEndpointArgs) {
       // Lets the mutation options pick up the id the editor assigned while saving the draft.
       await nextTick();
       if (!workflowId.value) return;
+      // The PUT's invalidation reuses a first read still in flight, so its pre-create answer would stick.
+      await queryClient.cancelQueries({
+        queryKey: workflowHttpTriggerQuery(orgId.value, id.value).queryKey,
+      });
     }
     const existing = config.value;
     try {

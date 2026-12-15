@@ -321,6 +321,34 @@ describe("useWorkflowHttpEndpoint", () => {
       expect(endpoint.revealedSecret.value).toBe(TOKEN);
     });
 
+    it("a read started before the create PUT does not leave the panel off", async () => {
+      let resolveFirstRead!: (value: HttpTriggerAbsent) => void;
+      api.getHttpTrigger.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstRead = resolve;
+          }),
+      );
+      api.putHttpTrigger.mockResolvedValue({ ...config(), secret: TOKEN });
+      const { endpoint } = await mountEndpoint({
+        id: null,
+        beforeCreate: async (id) => {
+          id.value = "wf9";
+          return true;
+        },
+      });
+
+      await endpoint.turnOn();
+      resolveFirstRead(absent());
+      await flushPromises();
+      endpoint.endReveal();
+      await flushPromises();
+
+      expect(api.getHttpTrigger.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(endpoint.phase.value).toBe("steady");
+      expect(endpoint.config.value?.enabled).toBe(true);
+    });
+
     it("a false beforeCreate creates nothing", async () => {
       const { endpoint } = await mountEndpoint({ id: null, beforeCreate: async () => false });
 
@@ -349,6 +377,7 @@ describe("useWorkflowHttpEndpoint", () => {
     });
 
     it("a 403 on create after the draft save keeps the draft and names the reason", async () => {
+      api.getHttpTrigger.mockResolvedValue(absent());
       api.putHttpTrigger.mockRejectedValue({
         response: { status: 403, data: { message: "Admin or Root role required to create" } },
       });
