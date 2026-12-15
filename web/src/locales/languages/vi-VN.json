@@ -26473,7 +26473,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Tìm kiếm múi giờ...",
-      "noTimezonesFound": "Không tìm thấy múi giờ"
+      "noTimezonesFound": "Không tìm thấy múi giờ",
+      "previousYear": "Năm trước",
+      "nextYear": "Năm sau"
     },
     "pagination": {
       "pagination": "Phân trang",
