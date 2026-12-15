@@ -30,6 +30,8 @@ const ROUTE_TAB_MAPS: Record<string, Record<string, string>> = {
     sqlserver: "sqlserver",
     postgres: "postgres",
     mongodb: "mongodb",
+    documentdb: "documentdb",
+    clickhouse: "clickhouse",
     redis: "redis",
     mysql: "mysql",
     oracle: "oracle",

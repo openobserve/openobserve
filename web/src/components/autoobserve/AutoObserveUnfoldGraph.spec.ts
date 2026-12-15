@@ -331,7 +331,7 @@ describe("AutoObserveUnfoldGraph options for incidents", () => {
             at: "20:45",
             until: "21:35",
             count: 3,
-            tag: "alerts.incidents.unfold.firstToFire",
+            tag: "alerts.incidents.unfold.disabled",
             live: { firing: true, label: raw("Firing now"), tone: "warning" },
           }),
           card({
@@ -343,7 +343,7 @@ describe("AutoObserveUnfoldGraph options for incidents", () => {
         ],
       });
       expect(cardEl(wrapper, "a").text()).toMatch(
-        /^a\s*20:45 → 21:35\s*First to fire\s*×3\s*Firing now$/,
+        /^a\s*20:45 → 21:35\s*Disabled\s*×3\s*Firing now$/,
       );
       expect(cardEl(wrapper, "b").text()).toMatch(/^b\s*14:00\s*Fired once\s*Quiet now$/);
       wrapper.unmount();

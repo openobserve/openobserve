@@ -262,7 +262,7 @@ pub async fn get_latest_traces(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
@@ -305,6 +305,7 @@ pub async fn get_latest_traces(
         stream_name,
         user_id.to_string(),
         trace_id.clone(),
+        plan.options.cache,
     );
     let result = match list::run(&context, &plan).instrument(http_span).await {
         Ok(result) => result,
@@ -379,7 +380,7 @@ pub async fn get_latest_traces_stream(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
@@ -416,7 +417,13 @@ pub async fn get_latest_traces_stream(
         Ok(plan) => plan,
         Err(response) => return response,
     };
-    let context = list::TraceSearchContext::new(org_id, stream_name, user_id.to_string(), trace_id);
+    let context = list::TraceSearchContext::new(
+        org_id,
+        stream_name,
+        user_id.to_string(),
+        trace_id,
+        plan.options.cache,
+    );
     list::stream_response(context, plan, http_span)
 }
 
@@ -485,7 +492,7 @@ mod tests {
                 call.contains(sql),
                 "{handler} must authorize the SQL it runs"
             );
-            if let Some(search) = body.find("collect::search(") {
+            if let Some(search) = body.find("search_service::search(") {
                 assert!(check < search, "{handler} must authorize before searching");
             }
         }

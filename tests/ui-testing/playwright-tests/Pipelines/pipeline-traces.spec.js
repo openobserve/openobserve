@@ -16,6 +16,7 @@ import { test, expect } from "../baseFixtures.js";
 import logData from "../../fixtures/log.json";
 import PageManager from "../../pages/page-manager.js";
 const testLogger = require('../utils/test-logger.js');
+const PipelineSeedApi = require('../../pages/pipelinesPages/pipelineSeedApi.js');
 const path = require('path');
 
 // Parallel-safe: each test uses a unique per-test source stream
@@ -342,32 +343,27 @@ test.describe("Traces Pipeline Tests", { tag: ['@all', '@pipelines', '@traces', 
 
     testLogger.info(`Function node created: ${funcName}`);
 
-    // Add destination node using helper
-    await pageManager.pipelinesPage.addDestinationStreamNode('traces', 'function_test_dest');
+    const destination = `${TRACES_STREAM}_fn_dst`;
+    await pageManager.pipelinesPage.addDestinationStreamNode('traces', destination);
 
     // Connect nodes via function and save pipeline
     await pageManager.pipelinesPage.connectNodesViaMiddleNode();
     const pipelineName = await pageManager.pipelinesPage.savePipelineWithName('vrl-traces-pipeline');
-
-    // Verify pipeline was created on pipeline page
-    await pageManager.pipelinesPage.openPipelineMenu();
-    await page.waitForTimeout(1000);
-    const pipelineExists = await pageManager.pipelinesPage.verifyPipelineExists(pipelineName);
-    expect(pipelineExists).toBe(true);
-    testLogger.info('Pipeline creation verified', { exists: pipelineExists });
-
-    // Ingest data through the source stream to trigger the pipeline
-    testLogger.info('Ingesting data through source stream to trigger pipeline');
-    await pageManager.pipelinesPage.ingestTracesData(TRACES_SERVICE_NAME, 5, TRACES_STREAM);
-    await page.waitForTimeout(5000); // Wait for data to flow through pipeline
-
-    // Verify destination stream was created on streams page
-    const destStreamExists = await pageManager.pipelinesPage.verifyTracesDestinationStreamExists("function_test_dest");
-    expect(destStreamExists).toBe(true);
-    testLogger.info('Destination stream verification completed', { exists: destStreamExists });
-
-    // Cleanup
-    await pageManager.pipelinesPage.cleanupPipelineByName(pipelineName);
+    const seed = new PipelineSeedApi(pageManager.apiCleanup);
+    const made = { pipelines: [], functions: [funcName], streams: [{ name: destination, type: 'traces' }] };
+    try {
+      made.pipelines.push(await seed.pipelineIdByName(pipelineName));
+      // Spans from beforeEach predate the pipeline, so every destination row came through the function.
+      let hits = [];
+      await expect.poll(async () => {
+        await pageManager.pipelinesPage.ingestTracesData(TRACES_SERVICE_NAME, 3, TRACES_STREAM);
+        hits = await seed.search(`SELECT trace_processed FROM "${destination}"`, 'traces');
+        return hits.length;
+      }, { timeout: 120000, intervals: [5000] }).toBeGreaterThan(0);
+      expect(hits.map((h) => h.trace_processed)).toEqual(hits.map(() => true));
+    } finally {
+      await seed.cleanup(made);
+    }
 
     testLogger.info('Test completed: Pipeline with function node');
   });

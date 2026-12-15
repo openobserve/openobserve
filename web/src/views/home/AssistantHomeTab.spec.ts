@@ -63,6 +63,7 @@ vi.mock("@/composables/useBreakpoint", async () => {
   return { default: () => ({ lgUp: computed(() => lg.value) }) };
 });
 vi.mock("@/composables/assistant", () => ({
+  byteSize: (text: string) => text.length,
   useAssistantRuns: () => {
     mocks.runtimeRead();
     return { rows: { value: [] }, active: { value: 0 }, cap: { value: 3 } };
@@ -84,7 +85,7 @@ vi.mock("@/components/starterPacks/StarterPackOffer.vue", () => ({
   default: {
     name: "StarterPackOffer",
     props: ["org", "variant"],
-    emits: ["ask"],
+    emits: ["ask", "digest"],
     template:
       "<button data-test=\"pack-offer-stub\" :data-variant=\"variant\" @click=\"$emit('ask', 'Which packs?', { id: 'starter-pack-digest' })\" />",
   },
@@ -536,6 +537,42 @@ describe("AssistantHomeTab", () => {
     host.vm.shown = true;
     await nextTick();
     expect(greeting().join(" ")).not.toContain("animate-");
+  });
+
+  it("swaps the investigate card for the starter packs card while packs are offered", async () => {
+    packs.enabled = true;
+    try {
+      const wrapper = mountTab();
+      await flushPromises();
+      const ids = () =>
+        wrapper
+          .findAll(
+            '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+          )
+          .map((card) => card.attributes("data-test"));
+      const offer = wrapper.getComponent({ name: "StarterPackOffer" });
+      offer.vm.$emit("digest", "Starter packs for your data: Hosts");
+      await nextTick();
+      expect(ids()).toEqual(
+        ["starter", "query", "dashboard", "alert"].map((id) => `assistant-capability-${id}`),
+      );
+      await wrapper.get('[data-test="assistant-capability-starter"]').trigger("click");
+      expect(mocks.fill).toHaveBeenLastCalledWith(
+        "Which starter packs fit my data, and what will each one create?",
+        undefined,
+        [
+          expect.objectContaining({
+            id: "starter-pack-digest",
+            data: "Starter packs for your data: Hosts",
+          }),
+        ],
+      );
+      offer.vm.$emit("digest", null);
+      await nextTick();
+      expect(ids()).toEqual(CAPABILITY_CARDS.map((card) => `assistant-capability-${card.id}`));
+    } finally {
+      packs.enabled = false;
+    }
   });
 
   it("hands the pack question and its digest chip to the Ask box", async () => {

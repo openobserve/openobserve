@@ -43,7 +43,11 @@ vi.mock("@/composables/starterPacks/useStarterPackMatcher", () => ({
     fake.matchers[pack.id],
 }));
 vi.mock("@/composables/useOrgHasUserData", () => ({
-  useOrgHasUserData: () => ({ hasUserData: fake.hasUserData, isFetching: ref(false) }),
+  useOrgHasUserData: () => ({
+    hasUserData: fake.hasUserData,
+    hasUserStream: fake.hasUserData,
+    isFetching: ref(false),
+  }),
 }));
 vi.mock("@/composables/useOrgResources", () => ({
   useOrgHasNoResources: () => ({ noResources: fake.noResources }),

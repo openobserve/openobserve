@@ -900,7 +900,7 @@ async function onSaved() {
             <OButton
               variant="outline"
               size="sm"
-              icon-left="upload"
+              icon-left="file-import"
               icon-right="expand-more"
               :disabled="!canAuthor"
               data-test="security-intel-import"
@@ -910,7 +910,7 @@ async function onSaved() {
             </OButton>
           </template>
           <ODropdownItem
-            icon-left="upload-file"
+            icon-left="file-import"
             data-test="security-intel-import-file-item"
             @select="importMode = 'file'"
           >

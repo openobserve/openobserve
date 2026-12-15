@@ -291,6 +291,10 @@ export function seedOwnsChartType(
   if (!text || !metric) return false;
   if (text === `${metric}{}`) return false;
 
+  // A type no variant renders (hostmap, state-timeline) falls back to the default variant's query, so only a type the free seed itself picks can be ours.
+  const free = buildPromqlSeed(metric, streams, { ...opts, allowChartTypeChange: true });
+  if (free.chartType !== opts.chartType) return false;
+
   return text === seedQueryFor(metric, streams, { ...opts, allowChartTypeChange: false });
 }
 

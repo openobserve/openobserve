@@ -97,6 +97,8 @@ describe("onboardingChoices", () => {
       sqlserver: "sqlServer",
       oracle: "oracle",
       mariadb: "mariaDB",
+      clickhouse: "clickHouse",
+      documentdb: "documentDB",
       cassandra: "cassandra",
       dynamodb: "dynamoDB",
       snowflake: "snowflake",

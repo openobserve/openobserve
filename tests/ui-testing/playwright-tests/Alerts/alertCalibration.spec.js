@@ -17,12 +17,12 @@ test.describe("Alert Calibration testcases", () => {
   });
 
   test(
-    "should show the upgrade screen for the alert calibration route on an OSS build",
+    "should show the 404 page for the alert calibration route on an OSS build",
     { tag: ["@alert-calibration", "@oss", "@P0", "@all"] },
     async () => {
       const buildType = await pm.alertCalibrationPage.detectBuildType();
       test.skip(buildType !== "opensource", `Runs only on an OSS backend (build: ${buildType})`);
-      await pm.alertCalibrationPage.openRunsExpectingUpgradeScreen();
+      await pm.alertCalibrationPage.openRunsExpectingNotFound();
     },
   );
 });

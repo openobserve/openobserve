@@ -332,6 +332,22 @@ describe("SearchResult Component", () => {
       expect(wrapper.emitted()["expandlog"]).toEqual([[3]]);
     });
 
+    it("merges the (empty) breakdown row into the field's picked values as the blank row", () => {
+      wrapper.vm.pinnedTooltip = { ...wrapper.vm.pinnedTooltip, field: "level" };
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "level", dataType: "Utf8" }];
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+
+      wrapper.vm.applyPinnedFilter("", "include");
+
+      expect(wrapper.vm.searchObj.data.stream.addToFilterMode).toBe("replace");
+      expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(
+        "(level = 'info' OR level is null OR level = '')",
+      );
+      wrapper.vm.searchObj.data.query = "";
+    });
+
     it("filters the (empty) breakdown row by NULL only for a numeric field", () => {
       wrapper.vm.pinnedTooltip = { ...wrapper.vm.pinnedTooltip, field: "status" };
       wrapper.vm.searchObj.data.stream.selectedStreamFields = [
@@ -370,6 +386,40 @@ describe("SearchResult Component", () => {
       wrapper.vm.addSearchTerm("k", wrapper.vm.toSearchTermValue(cellValue), "include");
 
       expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(expression);
+    });
+
+    it("joins a row Include to the field's picked values", () => {
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+      wrapper.vm.searchObj.data.streamResults.list = [
+        { name: "logs", schema: [{ name: "level", type: "Utf8" }] },
+      ];
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+
+      wrapper.vm.addSearchTerm("level", "error", "include");
+
+      expect(wrapper.vm.searchObj.data.stream.addToFilterMode).toBe("replace");
+      expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(
+        "(level = 'info' OR level = 'error')",
+      );
+      wrapper.vm.searchObj.data.query = "";
+    });
+
+    it("joins a null cell's Include to the field's picked values as null alone", () => {
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+      wrapper.vm.searchObj.data.streamResults.list = [
+        { name: "logs", schema: [{ name: "level", type: "Utf8" }] },
+      ];
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+
+      wrapper.vm.addSearchTerm("level", wrapper.vm.toSearchTermValue(null), "include");
+
+      expect(wrapper.vm.searchObj.data.stream.addToFilterMode).toBe("replace");
+      expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(
+        "(level = 'info' OR level is null)",
+      );
+      wrapper.vm.searchObj.data.query = "";
     });
 
     it("should toggle error details", async () => {
@@ -954,6 +1004,72 @@ describe("SearchResult Component", () => {
       await wrapper.vm.handleColumnOrderUpdate(newOrder, columns);
 
       expect(wrapper.vm.searchObj.data.stream.selectedFields).toEqual(["field1"]);
+    });
+  });
+
+  describe("Column filler and removal (o2-enterprise #4049)", () => {
+    const setupColumns = (fields: string[]) => {
+      const { data, meta } = wrapper.vm.searchObj;
+      meta.sqlMode = false;
+      meta.isFtsDefaultColumn = false;
+      data.stream.selectedStream = ["app"];
+      data.resultGrid.colOrder = {};
+      data.resultGrid.colSizes = {};
+      data.queryResults = {
+        hits: [{ _timestamp: 1, severity: "", service_name: "api", host: "h1" }],
+      };
+      data.stream.selectedFields = [...fields];
+      wrapper.vm.updateGridColumns();
+    };
+    const columnIds = () => wrapper.vm.searchObj.data.resultGrid.columns.map((c: any) => c.id);
+    const fillerIds = () =>
+      wrapper.vm.searchObj.data.resultGrid.columns
+        .filter((c: any) => c.meta?.fillRemaining)
+        .map((c: any) => c.id);
+
+    it("moves the filler to the new last column after a drag", () => {
+      setupColumns(["severity", "host"]);
+      expect(fillerIds()).toEqual(["host"]);
+
+      wrapper.vm.handleColumnOrderUpdate(["_timestamp", "host", "severity"]);
+
+      expect(columnIds()).toEqual(["_timestamp", "host", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("keeps a closed stream-name column closed after a drag", () => {
+      setupColumns(["severity", "host"]);
+      const { data } = wrapper.vm.searchObj;
+      data.stream.selectedStream = ["app", "web"];
+      data.queryResults.hits = [
+        { _timestamp: 1, severity: "", host: "h1", _stream_name: "app" },
+        { _timestamp: 2, severity: "", host: "h2", _stream_name: "web" },
+      ];
+      wrapper.vm.updateGridColumns();
+      expect(columnIds()).toContain("_stream_name");
+      wrapper.vm.closeColumn({ id: "_stream_name" });
+
+      wrapper.vm.handleColumnOrderUpdate(["_timestamp", "host", "severity"]);
+
+      expect(columnIds()).toEqual(["_timestamp", "host", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("goes straight to the final columns when the last column is removed", () => {
+      setupColumns(["severity", "service_name"]);
+
+      wrapper.vm.closeColumn({ id: "service_name" });
+
+      expect(columnIds()).toEqual(["_timestamp", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("shows source at once when the only added column is removed", () => {
+      setupColumns(["severity"]);
+
+      wrapper.vm.closeColumn({ id: "severity" });
+
+      expect(columnIds()).toEqual(["_timestamp", "source"]);
     });
   });
 

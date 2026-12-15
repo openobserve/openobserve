@@ -168,7 +168,14 @@ pub async fn create_incident(
         {
             Ok((id, created)) => {
                 use axum::response::IntoResponse;
-                (
+                let change = config::meta::audit::AuditChange {
+                    action: (!created).then_some(config::meta::audit::ChangeAction::Update),
+                    ..config::meta::audit::AuditChange::created(
+                        config::meta::audit::ObjectType::Incident,
+                        &id,
+                    )
+                };
+                let response = (
                     if created {
                         axum::http::StatusCode::CREATED
                     } else {
@@ -176,7 +183,8 @@ pub async fn create_incident(
                     },
                     Json(serde_json::json!({"incident_id":id,"created":created})),
                 )
-                    .into_response()
+                    .into_response();
+                change.attach(response)
             }
             Err(error) => MetaHttpResponse::internal_error(error),
         }
@@ -254,7 +262,11 @@ pub async fn list_incidents(
     tag = "Incidents",
     operation_id = "GetIncident",
     summary = "Get incident details",
-    description = "Retrieves detailed information about a specific incident including all correlated alerts.",
+    description = "Retrieves detailed information about a specific incident including all correlated alerts. \
+                   `links` lists this incident's links to other incidents, keeping those whose trace \
+                   streams the viewer can read. \
+                   It is omitted when the viewer may not list incidents, when their readable trace streams \
+                   cannot be resolved, or when the links cannot be read.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -280,7 +292,7 @@ pub async fn get_incident(
     )
     .await
     {
-        Ok(Some(incident)) => {
+        Ok(Some(mut incident)) => {
             let touches_siem = incident
                 .alerts
                 .iter()
@@ -291,10 +303,40 @@ pub async fn get_incident(
             {
                 return resp;
             }
+            incident.links = linked_incidents(&org_id, &user_email.user_id, &incident_id).await;
             MetaHttpResponse::json(incident)
         }
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
         Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
+/// The incident's links, for a viewer who may list incidents and only those whose trace
+/// streams they can read; none when they may not, or when their streams cannot be told.
+#[cfg(feature = "enterprise")]
+async fn linked_incidents(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Option<Vec<config::meta::alerts::incident_links::DetailLink>> {
+    use openobserve_core::{alerts::incident_links::detail_links, traces::service_graph::api};
+
+    if !security::incidents_allowed(org_id, user_id, "LIST").await {
+        return None;
+    }
+    let readable = match api::viewer_trace_streams(org_id, user_id).await {
+        Ok(readable) => readable,
+        Err(e) => {
+            log::warn!("[INCIDENTS] links of {incident_id} left out, streams unreadable: {e:?}");
+            return None;
+        }
+    };
+    match detail_links(org_id, incident_id, readable.as_deref()).await {
+        Ok(links) => Some(links),
+        Err(e) => {
+            log::warn!("[INCIDENTS] links of {incident_id} unreadable: {e}");
+            None
+        }
     }
 }
 
@@ -435,7 +477,12 @@ pub async fn update_incident(
             {
                 return crate::request::alerts::ack::error_response(e);
             }
-            match openobserve_core::alerts::incidents::update_status(
+            let change = config::meta::audit::AuditChange::acted(
+                config::meta::audit::ObjectType::Incident,
+                &incident_id,
+                status_action(status),
+            );
+            let response = match openobserve_core::alerts::incidents::update_status(
                 &org_id,
                 &incident_id,
                 status.as_str(),
@@ -468,8 +515,20 @@ pub async fn update_incident(
                         MetaHttpResponse::internal_error(e)
                     }
                 }
-            }
+            };
+            change.attach(response)
         }
+    }
+}
+
+/// The change a status update makes: a resolve, an ack, or a reopen as an update.
+#[cfg(feature = "enterprise")]
+fn status_action(status: IncidentStatus) -> config::meta::audit::ChangeAction {
+    use config::meta::audit::ChangeAction;
+    match status {
+        IncidentStatus::Resolved => ChangeAction::Resolve,
+        IncidentStatus::Acknowledged => ChangeAction::Ack,
+        IncidentStatus::Open => ChangeAction::Update,
     }
 }
 
@@ -2582,6 +2641,22 @@ mod tests {
         assert_eq!(query.limit, 50);
         assert_eq!(query.offset, 0);
         assert!(query.status.is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_links_are_sent_only_to_a_viewer_who_may_list_incidents() {
+        crate::request::security::tests::meta_store().await;
+        openobserve_core::authz::fake_checker();
+        let viewers: [(&str, &[&'static str], bool); 2] = [
+            ("links-get-viewer", &["incidents:GET"], false),
+            ("links-list-viewer", &["incidents:LIST"], true),
+        ];
+        for (viewer, grants, linked) in viewers {
+            crate::request::security::tests::grant(viewer, grants);
+            let links = linked_incidents("links-org", viewer, "inc").await;
+            assert_eq!(links.is_some(), linked, "{viewer}");
+        }
     }
 
     #[test]

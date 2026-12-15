@@ -19,12 +19,15 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import CredentialCodeBlock from "@/components/ingestion/CredentialCodeBlock.vue";
 import useIngestion from "@/composables/useIngestion";
 import { basicIngestToken } from "@/composables/useCredentialSnippet";
+import { useOrgCredential } from "@/composables/useOrgCredential";
+import type { IngestTokenState } from "@/components/ingestion/setupCard/types";
 import { aiCategories } from "./data";
 import type { AICategory, AIIntegration } from "./data";
-import { getAICardRaw } from "./content";
+import { aiCardContentReady, getAICardRaw, loadAICardContent } from "./content";
 import { safeHttpUrl, type CardSubstitutions } from "./content/renderMarkdown";
 import { getRichCardContent } from "./content/richCard/registry";
 import AIIntegrationCard from "./content/AIIntegrationCard.vue";
@@ -39,6 +42,13 @@ const props = defineProps<{
   categorySlug: string;
   integrationSlug: string;
 }>();
+
+// On a failed load, settle on the legacy snippet instead of a skeleton that never clears.
+const contentFailed = ref(false);
+const contentSettled = computed(() => aiCardContentReady.value || contentFailed.value);
+loadAICardContent().catch(() => {
+  contentFailed.value = true;
+});
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -73,6 +83,14 @@ const subs = computed<CardSubstitutions>(() => {
     org: store.state.selectedOrganization?.identifier ?? "",
     token: basicIngestToken(email, passcode),
   };
+});
+
+const credential = useOrgCredential();
+
+// a settled read can still carry no token, so readiness alone does not make the commands usable
+const tokenState = computed<IngestTokenState>(() => {
+  if (!credential.ready.value) return "loading";
+  return store.state.organizationData?.organizationPasscode ? "ready" : "unavailable";
 });
 
 const passcodeForbidden = computed(
@@ -139,7 +157,7 @@ const agentGuideName = computed(
       />
     </OTabs>
     <CodingAgentSetup
-      v-if="activeTab === CODING_AGENT_TAB"
+      v-if="contentSettled && activeTab === CODING_AGENT_TAB"
       :key="`agent-${integrationSlug}`"
       :subs="subs"
       :default-stream="agentDefaultStream"
@@ -147,6 +165,7 @@ const agentGuideName = computed(
       :guide-name="agentGuideName"
       :doc-url="richContent?.docUrl ?? docURL"
       :passcode-forbidden="passcodeForbidden"
+      :token-state="tokenState"
     />
     <OBanner
       v-else-if="passcodeForbidden && richContent && richContentNeedsPasscode"
@@ -154,15 +173,28 @@ const agentGuideName = computed(
       data-test="ai-integration-detail-passcode-forbidden"
       :content="t('ingestion.passcodeForbiddenMessage')"
     />
-    <AIRichSetupCard
-      v-else-if="richContent"
-      :key="integrationSlug"
-      :content="richContent"
-      :subs="subs"
-      :logo-url="integration.logo"
-      :logo-url-dark="integration.logoDark"
-    />
+    <template v-else-if="richContent">
+      <OBanner
+        v-if="tokenState === 'unavailable' && richContentNeedsPasscode"
+        variant="warning"
+        class="mb-2"
+        data-test="ai-integration-detail-passcode-unavailable"
+        :content="t('ingestion.passcodeUnavailableMessage')"
+      />
+      <AIRichSetupCard
+        :key="integrationSlug"
+        :content="richContent"
+        :subs="subs"
+        :token-state="tokenState"
+        :logo-url="integration.logo"
+        :logo-url-dark="integration.logoDark"
+      />
+    </template>
     <AIIntegrationCard v-else-if="cardContent" :content="raw(cardContent)" :doc-url="docURL" />
+    <div v-else-if="!contentSettled" data-test="ai-integration-detail-skeleton">
+      <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+      <OSkeleton type="rect" class="my-3 h-60 w-full" aria-hidden="true" />
+    </div>
     <div v-else class="text-base">
       <CredentialCodeBlock slug="ai-integration" :content="aiContent" />
       <div class="pt-6 pb-2 font-bold">

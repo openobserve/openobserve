@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{autoresolve_error, disabled, failed, parse_body, refusal, status_of};
+use super::{CallerAlerts, autoresolve_error, disabled, failed, parse_body, refusal, status_of};
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::auth::UserEmail};
 
 const DEFAULT_PAGE_SIZE: u64 = 25;
@@ -71,6 +71,8 @@ pub struct RunsQuery {
     pub q: Option<String>,
     /// Only the runs of this saved AutoResolve.
     pub autoresolve_id: Option<String>,
+    /// Only the runs this alert started.
+    pub alert_id: Option<String>,
     /// 1-based; 1 when absent.
     pub page: Option<u64>,
     /// 1 to 100; 25 when absent.
@@ -196,11 +198,15 @@ pub async fn get_summary(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn get_incident(Path((org_id, incident_id)): Path<(String, String)>) -> Response {
+pub async fn get_incident(
+    Path((org_id, incident_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id).await {
+    let reader = CallerAlerts(&user.user_id);
+    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id, &reader).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => autoresolve_error("incident", e),
     }
@@ -475,8 +481,8 @@ pub async fn approve_run(
     context_path = "/api",
     tag = "AutoResolve",
     operation_id = "AutoResolveDeclineRun",
-    summary = "Decline a run's plan",
-    description = "Ends a run waiting for approval without running anything. The requester or anyone who may approve on one of its connections can decline.",
+    summary = "Decline a run",
+    description = "Ends a run waiting for approval, or one waiting for its incident analysis, without running anything. The requester or anyone who may approve on one of its connections can decline.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -488,7 +494,7 @@ pub async fn approve_run(
         (status = 400, description = "The body is not valid", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not decide; `approvers` lists who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "The run is not waiting for a decision, or the plan changed", content_type = "application/json", body = Object),
+        (status = 409, description = "The run is not waiting for a decision or for its analysis, or the plan changed", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -689,6 +695,7 @@ fn run_filter(query: RunsQuery, now_us: i64) -> Result<(RunFilter, u64, u64), Re
         requester: query.requester.filter(|r| !r.trim().is_empty()),
         connection_id: query.connection.filter(|c| !c.trim().is_empty()),
         autoresolve_id: query.autoresolve_id.filter(|a| !a.trim().is_empty()),
+        alert_id: query.alert_id.filter(|a| !a.trim().is_empty()),
         from_us,
         to_us: query.to_us,
         q: query.q.filter(|q| !q.trim().is_empty()),

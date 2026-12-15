@@ -7,6 +7,25 @@ import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceH
 import { gt } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
+import type { DrawnIncidentLink, NodeBadge } from "@/utils/incidents/incidentMap";
+import { FOLD_TIERS, type FoldTier, type FoldTooltip } from "@/utils/incidents/incidentFold";
+
+/** Node marks of the incident overlay, baked into the symbol. */
+export interface NodeSymbolMarks {
+  badge?: NodeBadge | null;
+}
+
+/** What the incident overlay adds to graph view; Traces passes none. */
+export interface NetworkOverlay {
+  badges?: Map<string, NodeBadge>;
+  incidentLinks?: DrawnIncidentLink[];
+}
+
+/** The tree view's comfortable node size; the graph view draws its nodes at it too. */
+export const TREE_NODE_SYMBOL_SIZE = 30;
+/** The tree view's comfortable label size; the graph view's labels match it. */
+export const TREE_LABEL_FONT_SIZE = 12;
+
 export const convertTraceData = (props: any, timezone: string) => {
   const options: any = {
     backgroundColor: "transparent",
@@ -316,7 +335,7 @@ export const convertServiceGraphToTree = (
   // Two-line label total height ≈ nameFont*1.35 + reqFont*1.35, with req ≈ 0.83×
   // name. So total ≈ nameFont * 1.35 * 1.83 ≈ nameFont * 2.47. Invert to get the
   // name font that fits `avail`, capped at the comfortable 12px, floored at 7px.
-  const labelFontSize = Math.max(7, Math.min(12, Math.floor(avail / 2.47)));
+  const labelFontSize = Math.max(7, Math.min(TREE_LABEL_FONT_SIZE, Math.floor(avail / 2.47)));
   const reqFontSize = Math.max(6, Math.round(labelFontSize * 0.83));
   const nameLineHeight = Math.round(labelFontSize * 1.35);
   const reqLineHeight = Math.round(reqFontSize * 1.35);
@@ -327,35 +346,36 @@ export const convertServiceGraphToTree = (
   const showReqLine = nameLineHeight + reqLineHeight <= avail;
   // Node symbol fits the pitch too (a 30px dot overlaps a 24px pitch regardless
   // of font). Comfortable 30px, shrunk toward 8px as rows tighten.
-  const nodeSymbolSize = Math.max(8, Math.min(30, Math.round(avail)));
+  const nodeSymbolSize = Math.max(8, Math.min(TREE_NODE_SYMBOL_SIZE, Math.round(avail)));
   // Tighten the label offset from the node as things shrink.
   const labelDistance = Math.max(3, Math.round(labelFontSize / 2));
 
   // Track all visited nodes across all trees to find orphaned components
   const globalVisited = new Set<string>();
+  // First node wins on duplicate ids, matching the Array.find it replaces.
+  const nodeById = new Map<string, any>();
+  graphData.nodes.forEach((n: any) => {
+    if (!nodeById.has(n.id)) nodeById.set(n.id, n);
+  });
+  const borderColorFor = borderColorResolver(isDarkMode);
+  const noTierRing = cssToken("--color-border-strong", "#9ca3af");
 
   // Helper to build tree recursively
   // incomingEdge: the edge that led to this node (for direction-aware metrics)
-  const buildTree = (
-    nodeId: string,
-    visited = new Set<string>(),
-    incomingEdge: any = null,
-  ): any => {
-    if (visited.has(nodeId)) return null; // Prevent cycles within this path
+  const buildTree = (nodeId: string, incomingEdge: any = null): any => {
     // The service graph is a DAG, not a tree: a node shared by multiple parents
     // (e.g. `cart` called from many services) would otherwise be re-expanded
     // under each parent, exploding the tree. Render each node exactly once at
-    // its first-encountered position (DAG → spanning tree).
+    // its first-encountered position (DAG → spanning tree). This also breaks cycles.
     if (globalVisited.has(nodeId)) return null;
-    visited.add(nodeId);
     globalVisited.add(nodeId);
 
-    const node = graphData.nodes.find((n: any) => n.id === nodeId);
+    const node = nodeById.get(nodeId);
     if (!node) return null;
 
     const outgoingEdges = edgesMap.get(nodeId) || [];
     const children = outgoingEdges
-      .map((edge: any) => buildTree(edge.to, new Set(visited), edge))
+      .map((edge: any) => buildTree(edge.to, edge))
       .filter((child: any) => child !== null);
 
     // The node's own request count, as the graph view shows it; edge traffic stays on the edges.
@@ -375,7 +395,9 @@ export const convertServiceGraphToTree = (
     // Node border: colored by this node's error rate relative to baseline
     const nodeErrorRate =
       node.error_rate ?? (node.requests > 0 ? (node.errors / node.requests) * 100 : 0);
-    const borderColor = nodeBorderColor(serviceHealthFromErrorRate(nodeErrorRate), isDarkMode);
+    const borderColor = node.no_traffic
+      ? noTierRing
+      : borderColorFor(serviceHealthFromErrorRate(nodeErrorRate));
 
     // Tree edges are always neutral gray — color belongs on node borders only
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
@@ -622,6 +644,125 @@ export const convertServiceGraphToTree = (
   return { options, positions: null };
 };
 
+interface ForceSim {
+  n: number;
+  ne: number;
+  nodeSlot: Int32Array;
+  px: Float64Array;
+  py: Float64Array;
+  eu: number[];
+  ev: number[];
+  dispX: Float64Array;
+  dispY: Float64Array;
+  k: number;
+  edgeRepelDist: number;
+  reach: number;
+  W: number;
+  H: number;
+  cellStart: Int32Array;
+  cellNodes: Int32Array;
+  cellOf: Int32Array;
+}
+
+const MAX_FORCE_GRID_CELLS = 1 << 20;
+
+// The force one edge pushes onto one node; maths and order match the original per-node loop.
+const repelNodeFromEdge = (sim: ForceSim, s: number, e: number): void => {
+  const { px, py, eu, ev, edgeRepelDist, k } = sim;
+  if (s === eu[e] || s === ev[e]) return;
+  const ax = px[eu[e]];
+  const ay = py[eu[e]];
+  const ex = px[ev[e]] - ax,
+    ey = py[ev[e]] - ay;
+  const len2 = ex * ex + ey * ey;
+  if (len2 < 1) return;
+  const pxs = px[s];
+  const pys = py[s];
+  const t = Math.max(0, Math.min(1, ((pxs - ax) * ex + (pys - ay) * ey) / len2));
+  const cx = ax + t * ex,
+    cy = ay + t * ey;
+  const dx = pxs - cx,
+    dy = pys - cy;
+  const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+  if (dist < edgeRepelDist) {
+    const force = ((edgeRepelDist - dist) / dist) * k * 0.8;
+    sim.dispX[s] += (dx / dist) * force;
+    sim.dispY[s] += (dy / dist) * force;
+  }
+};
+
+const edgeRepulsionByNode = (sim: ForceSim): void => {
+  for (let i = 0; i < sim.n; i++) {
+    const s = sim.nodeSlot[i];
+    for (let e = 0; e < sim.ne; e++) repelNodeFromEdge(sim, s, e);
+  }
+};
+
+// Buckets nodes into reach-sized cells; false when a position falls outside [0,W]×[0,H].
+const bucketNodes = (sim: ForceSim, cols: number, rows: number): boolean => {
+  const { n, px, py, reach, W, H, cellOf, cellNodes } = sim;
+  if (sim.cellStart.length !== cols * rows + 1) sim.cellStart = new Int32Array(cols * rows + 1);
+  const cellStart = sim.cellStart;
+  cellStart.fill(0);
+  for (let s = 0; s < n; s++) {
+    const x = px[s];
+    const y = py[s];
+    if (!(x >= 0 && x <= W && y >= 0 && y <= H)) return false;
+    const c = Math.floor(y / reach) * cols + Math.floor(x / reach);
+    cellOf[s] = c;
+    cellStart[c + 1]++;
+  }
+  for (let c = 0; c < cols * rows; c++) cellStart[c + 1] += cellStart[c];
+  const fill = cellStart.slice(0, cols * rows);
+  for (let s = 0; s < n; s++) cellNodes[fill[cellOf[s]]++] = s;
+  return true;
+};
+
+/**
+ * Edge-major edge repulsion over a uniform grid: each edge visits only cells within
+ * `reach` of it. Every node closer than edgeRepelDist is still visited, in edge order.
+ */
+const edgeRepulsionByGrid = (sim: ForceSim): boolean => {
+  const { px, py, eu, ev, reach, W, H } = sim;
+  const cols = Math.floor(W / reach) + 1;
+  const rows = Math.floor(H / reach) + 1;
+  if (cols * rows > MAX_FORCE_GRID_CELLS || !bucketNodes(sim, cols, rows)) return false;
+  const { cellStart, cellNodes } = sim;
+  const clampCol = (v: number) => Math.max(0, Math.min(cols - 1, Math.floor(v / reach)));
+  const clampRow = (v: number) => Math.max(0, Math.min(rows - 1, Math.floor(v / reach)));
+  for (let e = 0; e < sim.ne; e++) {
+    const ax = px[eu[e]];
+    const ay = py[eu[e]];
+    const ex = px[ev[e]] - ax;
+    const ey = py[ev[e]] - ay;
+    if (ex * ex + ey * ey < 1) continue;
+    const c0 = clampCol(Math.min(ax, ax + ex) - reach);
+    const c1 = clampCol(Math.max(ax, ax + ex) + reach);
+    for (let c = c0; c <= c1; c++) {
+      // Segment part whose x lies within reach of this column bounds the rows to scan.
+      let t0 = 0;
+      let t1 = 1;
+      if (ex !== 0) {
+        const ta = (c * reach - reach - ax) / ex;
+        const tb = ((c + 1) * reach + reach - ax) / ex;
+        t0 = Math.max(0, Math.min(ta, tb));
+        t1 = Math.min(1, Math.max(ta, tb));
+        if (t0 > t1) continue;
+      }
+      const y0 = ay + t0 * ey;
+      const y1 = ay + t1 * ey;
+      const r0 = clampRow(Math.min(y0, y1) - reach);
+      const r1 = clampRow(Math.max(y0, y1) + reach);
+      for (let r = r0; r <= r1; r++) {
+        const cell = r * cols + c;
+        for (let q = cellStart[cell]; q < cellStart[cell + 1]; q++)
+          repelNodeFromEdge(sim, cellNodes[q], e);
+      }
+    }
+  }
+  return true;
+};
+
 /**
  * Fruchterman-Reingold force-directed layout.
  *
@@ -634,7 +775,7 @@ export const convertServiceGraphToTree = (
  *  3. Clamp each step by a temperature that cools each iteration.
  *  4. Normalise final bounding box → canvas with padding.
  */
-const computeForceLayout = (
+export const computeForceLayout = (
   nodes: any[],
   edges: any[],
   width: number,
@@ -654,121 +795,134 @@ const computeForceLayout = (
   // Optimal spring length: scales with canvas area / node count
   const k = Math.sqrt((W * H) / n) * 1.0;
 
+  // Duplicate ids share one position slot, so they move as one node.
+  const slotOf = new Map<string, number>();
+  const slotIds: string[] = [];
+  const nodeSlot = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const id = nodes[i].id;
+    let s = slotOf.get(id);
+    if (s === undefined) {
+      s = slotIds.length;
+      slotOf.set(id, s);
+      slotIds.push(id);
+    }
+    nodeSlot[i] = s;
+  }
+  const m = slotIds.length;
+
   // ── 1. Initialise on a circle to avoid singularities ─────────────────────
-  const pos = new Map<string, { x: number; y: number }>();
-  nodes.forEach((node, i) => {
+  const px = new Float64Array(m);
+  const py = new Float64Array(m);
+  const r = Math.min(W, H) * 0.32;
+  for (let i = 0; i < n; i++) {
     const angle = (2 * Math.PI * i) / n;
-    const r = Math.min(W, H) * 0.32;
-    pos.set(node.id, {
-      x: W / 2 + r * Math.cos(angle),
-      y: H / 2 + r * Math.sin(angle),
-    });
-  });
+    px[nodeSlot[i]] = W / 2 + r * Math.cos(angle);
+    py[nodeSlot[i]] = H / 2 + r * Math.sin(angle);
+  }
 
   // Deduplicate edges (undirected for layout purposes). Only keep edges whose
-  // BOTH endpoints have a position — a dangling endpoint (e.g. an edge left
-  // pointing at a node removed by collapse/filtering) would otherwise crash the
-  // force loops below at `pos.get(endpoint).x`. Filtering here fixes it once for
-  // every loop (repulsion, edge-repulsion, attraction).
+  // BOTH endpoints have a position — a dangling endpoint would crash the loops.
   const seen = new Set<string>();
-  const layoutEdges: { u: string; v: string }[] = [];
+  const eu: number[] = [];
+  const ev: number[] = [];
   edges.forEach((e: any) => {
-    if (!pos.has(e.from) || !pos.has(e.to)) return;
+    const su = slotOf.get(e.from);
+    const sv = slotOf.get(e.to);
+    if (su === undefined || sv === undefined) return;
     const key = [e.from, e.to].sort().join("→");
     if (!seen.has(key)) {
       seen.add(key);
-      layoutEdges.push({ u: e.from, v: e.to });
+      eu.push(su);
+      ev.push(sv);
     }
   });
-
-  const ids = nodes.map((nd: any) => nd.id);
+  const ne = eu.length;
 
   // ── 2. Simulation ─────────────────────────────────────────────────────────
   const ITERATIONS = 350;
   let temp = Math.min(W, H) * 0.3; // initial max displacement
   const cooling = temp / (ITERATIONS + 1);
+  const edgeRepelDist = k * 1.2; // min clearance between a node and a passing edge
+  // Bbox skip uses one extra pixel of slack so float rounding can never skip a node within reach.
+  const reach = edgeRepelDist + 1;
+  const dispX = new Float64Array(m);
+  const dispY = new Float64Array(m);
+  const sim: ForceSim = {
+    n,
+    ne,
+    nodeSlot,
+    px,
+    py,
+    eu,
+    ev,
+    dispX,
+    dispY,
+    k,
+    edgeRepelDist,
+    reach,
+    W,
+    H,
+    cellStart: new Int32Array(0),
+    cellNodes: new Int32Array(n),
+    cellOf: new Int32Array(n),
+  };
+  // The grid adds a node's edge forces in the same edge order, which only holds when ids are unique.
+  const useGrid = m === n && reach > 0 && Number.isFinite(reach) && W > 0 && H > 0;
 
   for (let iter = 0; iter < ITERATIONS; iter++) {
-    const disp = new Map<string, { x: number; y: number }>();
-    ids.forEach((id: string) => disp.set(id, { x: 0, y: 0 }));
+    dispX.fill(0);
+    dispY.fill(0);
 
-    // Repulsive forces — O(n²), fast enough for typical service graphs (<200 nodes)
-    for (let i = 0; i < ids.length; i++) {
-      for (let j = i + 1; j < ids.length; j++) {
-        const u = ids[i],
-          v = ids[j];
-        const pu = pos.get(u)!,
-          pv = pos.get(v)!;
-        const dx = pu.x - pv.x;
-        const dy = pu.y - pv.y;
+    // Repulsive forces — all pairs, in the original i<j order
+    for (let i = 0; i < n; i++) {
+      const su = nodeSlot[i];
+      const ux = px[su];
+      const uy = py[su];
+      for (let j = i + 1; j < n; j++) {
+        const sv = nodeSlot[j];
+        const dx = ux - px[sv];
+        const dy = uy - py[sv];
         const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
         const fr = (k * k) / dist;
         const nx = (dx / dist) * fr;
         const ny = (dy / dist) * fr;
-        const du = disp.get(u)!;
-        du.x += nx;
-        du.y += ny;
-        const dv = disp.get(v)!;
-        dv.x -= nx;
-        dv.y -= ny;
+        dispX[su] += nx;
+        dispY[su] += ny;
+        dispX[sv] -= nx;
+        dispY[sv] -= ny;
       }
     }
 
     // Node-on-edge repulsion: push nodes away from edges they are not endpoints of
-    const edgeRepelDist = k * 1.2; // min clearance between a node and a passing edge
-    ids.forEach((id: string) => {
-      const p = pos.get(id)!;
-      layoutEdges.forEach(({ u, v }) => {
-        if (id === u || id === v) return;
-        const pu = pos.get(u)!,
-          pv = pos.get(v)!;
-        const ex = pv.x - pu.x,
-          ey = pv.y - pu.y;
-        const len2 = ex * ex + ey * ey;
-        if (len2 < 1) return;
-        const t = Math.max(0, Math.min(1, ((p.x - pu.x) * ex + (p.y - pu.y) * ey) / len2));
-        const cx = pu.x + t * ex,
-          cy = pu.y + t * ey;
-        const dx = p.x - cx,
-          dy = p.y - cy;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        if (dist < edgeRepelDist) {
-          const force = ((edgeRepelDist - dist) / dist) * k * 0.8;
-          const d = disp.get(id)!;
-          d.x += (dx / dist) * force;
-          d.y += (dy / dist) * force;
-        }
-      });
-    });
+    if (!(useGrid && edgeRepulsionByGrid(sim))) edgeRepulsionByNode(sim);
 
     // Attractive forces — along edges only
-    layoutEdges.forEach(({ u, v }) => {
-      if (!pos.has(u) || !pos.has(v)) return;
-      const pu = pos.get(u)!,
-        pv = pos.get(v)!;
-      const dx = pu.x - pv.x;
-      const dy = pu.y - pv.y;
+    for (let e = 0; e < ne; e++) {
+      const su = eu[e];
+      const sv = ev[e];
+      const dx = px[su] - px[sv];
+      const dy = py[su] - py[sv];
       const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
       const fa = (dist * dist) / k;
       const nx = (dx / dist) * fa;
       const ny = (dy / dist) * fa;
-      const du = disp.get(u)!;
-      du.x -= nx;
-      du.y -= ny;
-      const dv = disp.get(v)!;
-      dv.x += nx;
-      dv.y += ny;
-    });
+      dispX[su] -= nx;
+      dispY[su] -= ny;
+      dispX[sv] += nx;
+      dispY[sv] += ny;
+    }
 
     // Apply displacements clamped by temperature, keep within working area
-    ids.forEach((id: string) => {
-      const p = pos.get(id)!;
-      const d = disp.get(id)!;
-      const dlen = Math.sqrt(d.x * d.x + d.y * d.y) || 0.01;
+    for (let i = 0; i < n; i++) {
+      const s = nodeSlot[i];
+      const ddx = dispX[s];
+      const ddy = dispY[s];
+      const dlen = Math.sqrt(ddx * ddx + ddy * ddy) || 0.01;
       const scale = Math.min(dlen, temp) / dlen;
-      p.x = Math.max(0, Math.min(W, p.x + d.x * scale));
-      p.y = Math.max(0, Math.min(H, p.y + d.y * scale));
-    });
+      px[s] = Math.max(0, Math.min(W, px[s] + ddx * scale));
+      py[s] = Math.max(0, Math.min(H, py[s] + ddy * scale));
+    }
 
     temp = Math.max(0, temp - cooling);
   }
@@ -778,12 +932,12 @@ const computeForceLayout = (
     maxX = -Infinity,
     minY = Infinity,
     maxY = -Infinity;
-  pos.forEach((p) => {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  });
+  for (let s = 0; s < m; s++) {
+    if (px[s] < minX) minX = px[s];
+    if (px[s] > maxX) maxX = px[s];
+    if (py[s] < minY) minY = py[s];
+    if (py[s] > maxY) maxY = py[s];
+  }
   const rangeX = maxX - minX || 1;
   const rangeY = maxY - minY || 1;
 
@@ -793,13 +947,46 @@ const computeForceLayout = (
   const offsetY = PAD_TOP + (H - rangeY * scale) / 2;
 
   const result = new Map<string, { x: number; y: number }>();
-  pos.forEach((p, id) => {
-    result.set(id, {
-      x: offsetX + (p.x - minX) * scale,
-      y: offsetY + (p.y - minY) * scale,
+  for (let s = 0; s < m; s++) {
+    result.set(slotIds[s], {
+      x: offsetX + (px[s] - minX) * scale,
+      y: offsetY + (py[s] - minY) * scale,
     });
-  });
+  }
   return result;
+};
+
+const FORCE_LAYOUT_CACHE_SIZE = 4;
+const forceLayoutCache: { key: string; positions: Map<string, { x: number; y: number }> }[] = [];
+
+/**
+ * computeForceLayout memoized on what positions depend on: node id order, the
+ * edges between known nodes, and the canvas size. Returns a fresh copy per call.
+ */
+export const computeForceLayoutMemo = (
+  nodes: any[],
+  edges: any[],
+  width: number,
+  height: number,
+): Map<string, { x: number; y: number }> => {
+  const ids = nodes.map((node: any) => node.id);
+  const known = new Set(ids);
+  const pairs: unknown[] = [];
+  edges.forEach((e: any) => {
+    if (known.has(e.from) && known.has(e.to)) pairs.push(e.from, e.to);
+  });
+  const key = JSON.stringify([ids, pairs, String(width), String(height)]);
+  const hit = forceLayoutCache.findIndex((entry) => entry.key === key);
+  let positions: Map<string, { x: number; y: number }>;
+  if (hit >= 0) {
+    positions = forceLayoutCache[hit].positions;
+    forceLayoutCache.splice(hit, 1);
+  } else {
+    positions = computeForceLayout(nodes, edges, width, height);
+  }
+  forceLayoutCache.unshift({ key, positions });
+  forceLayoutCache.length = Math.min(forceLayoutCache.length, FORCE_LAYOUT_CACHE_SIZE);
+  return new Map(Array.from(positions, ([id, p]) => [id, { x: p.x, y: p.y }]));
 };
 
 // ── Service-type icon helper ──────────────────────────────────────────────────
@@ -1078,6 +1265,28 @@ const SERVICE_ICON_RULES: { regex: RegExp; svg: string }[] = [
   },
 ];
 
+const ICON_CACHE_LIMIT = 2048;
+const BADGE_VIEW_BOX = "-14 -14 84 84";
+const INCIDENT_BADGE_CAP = 99;
+/** "Possibly related" links are dashed without an arrowhead; the flow animation skips this dash. */
+export const INCIDENT_RELATED_DASH = [6, 5];
+/** Marks an edge that must not animate: zrender rescales a dash with the view, but never a line cap. */
+export const STILL_EDGE_CAP = "round";
+/** A badged symbol's box is 84 units wide against 56, so its size grows by this to keep the disc. */
+const BADGE_SYMBOL_SCALE = 84 / 56;
+const nameIconCache = new Map<string, string>();
+const iconDataUrlCache = new Map<string, string>();
+const modelLogoDataUrlCache = new Map<string, string>();
+
+const cacheSet = (cache: Map<string, string>, key: string, value: string): string => {
+  if (cache.size >= ICON_CACHE_LIMIT) cache.clear();
+  cache.set(key, value);
+  return value;
+};
+
+const svgToDataUrl = (svg: string): string =>
+  `data:image/svg+xml;base64,${btoa(encodeURIComponent(svg).replace(/%([0-9A-F]{2})/g, (_, p1) => String.fromCharCode(parseInt(p1, 16))))}`;
+
 // Server SVG — used as fallback when no rule matches
 const SERVER_ICON_SVG =
   `<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>` +
@@ -1095,6 +1304,7 @@ export function getServiceIconDataUrl(
   borderColor: string,
   serviceType?: string | null,
   dashedRing = false,
+  marks: NodeSymbolMarks = {},
 ): string {
   // Agents are the SUBJECT of the agent graph, so they get an accent treatment
   // that makes them the primary read WITHOUT touching the health border
@@ -1106,9 +1316,11 @@ export function getServiceIconDataUrl(
   // Agent accent = indigo design tokens (deliberately outside the health
   // palette). Resolved from the token layer at runtime because the value is
   // baked into an SVG data-URI where `var(--…)` can't be used.
-  const AGENT_ACCENT = isDark
-    ? cssToken("--color-indigo-300", "#a5b4fc")
-    : cssToken("--color-indigo-500", "#6366f1");
+  const AGENT_ACCENT = isAgent
+    ? isDark
+      ? cssToken("--color-indigo-300", "#a5b4fc")
+      : cssToken("--color-indigo-500", "#6366f1")
+    : "";
   const iconColor = isAgent ? AGENT_ACCENT : isDark ? "#e4e7eb" : "#374151";
   const bgColor = isAgent
     ? isDark
@@ -1118,15 +1330,15 @@ export function getServiceIconDataUrl(
       ? "#1a1f2e"
       : "#ffffff";
 
-  // Normalize: lowercase and collapse hyphens/underscores to spaces so
-  // "load-generator" and "load_generator" both match /load/ or /generator/.
-  const n = (name || "").toLowerCase().replace(/[-_]/g, " ");
-
   // Authoritative kind (from backend service_type) wins; else fall back to
   // name-regex matching.
-  const authoritative = iconSvgForType(serviceType);
-  const matched = SERVICE_ICON_RULES.find(({ regex }) => regex.test(n));
-  const icon = authoritative ?? (matched ? matched.svg : SERVER_ICON_SVG);
+  const icon = iconSvgForType(serviceType) ?? iconSvgForName(name);
+  // Template interpolation (not join) so undefined keys the same text it renders.
+  const badge = isAgent ? null : (marks.badge ?? null);
+  const badgeKey = badge ? `${badge.count}${badge.severity}` : "";
+  const cacheKey = `${isAgent}\u0000${iconColor}\u0000${bgColor}\u0000${borderColor}\u0000${!!dashedRing}\u0000${badgeKey}\u0000${icon}`;
+  const cached = iconDataUrlCache.get(cacheKey);
+  if (cached !== undefined) return cached;
 
   // Agent nodes get an animated "radar ping" halo: concentric rings that expand
   // out from the disc and fade — the "getting encircled" effect that makes
@@ -1143,7 +1355,8 @@ export function getServiceIconDataUrl(
   // call sites so the disc renders at the same pixel size as its neighbours.
   const cx = isAgent ? 52 : 28;
   const cy = isAgent ? 52 : 28;
-  const viewBox = isAgent ? "0 0 104 104" : "0 0 56 56";
+  // A badge needs room past the disc's top-right edge; the padding keeps the disc centred on the node.
+  const viewBox = isAgent ? "0 0 104 104" : badge ? BADGE_VIEW_BOX : "0 0 56 56";
   const iconTx = isAgent ? 40 : 16; // icon 24×24 top-left so it centres on disc
 
   // Two staggered rings → a continuous ripple rather than a single strobe.
@@ -1174,9 +1387,22 @@ export function getServiceIconDataUrl(
     `<circle cx="${cx}" cy="${cy}" r="24" fill="${bgColor}" stroke="${borderColor}" stroke-width="4"${dashedRing ? ' stroke-dasharray="6 4" pathLength="150"' : ""}/>` +
     `<g transform="translate(${iconTx},${iconTx})" fill="none" stroke="${iconColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">` +
     icon +
-    `</g></svg>`;
+    `</g>` +
+    (badge ? incidentBadgeSvg(badge, bgColor, iconColor) : "") +
+    `</svg>`;
 
-  return `data:image/svg+xml;base64,${btoa(encodeURIComponent(svg).replace(/%([0-9A-F]{2})/g, (_, p1) => String.fromCharCode(parseInt(p1, 16))))}`;
+  return cacheSet(iconDataUrlCache, cacheKey, svgToDataUrl(svg));
+}
+
+// Name-regex icon match, memoized because the rule scan runs per node per render.
+function iconSvgForName(name: string): string {
+  // Normalize: lowercase and collapse hyphens/underscores to spaces so
+  // "load-generator" and "load_generator" both match /load/ or /generator/.
+  const n = (name || "").toLowerCase().replace(/[-_]/g, " ");
+  const cached = nameIconCache.get(n);
+  if (cached !== undefined) return cached;
+  const matched = SERVICE_ICON_RULES.find(({ regex }) => regex.test(n));
+  return cacheSet(nameIconCache, n, matched ? matched.svg : SERVER_ICON_SVG);
 }
 
 /**
@@ -1187,7 +1413,16 @@ export function getServiceIconDataUrl(
  * look oversized next to its neighbours. The logo is embedded via <image> in the
  * same 24×24 inset region as the icons, preserveAspectRatio-contained.
  */
-function getModelLogoDataUrl(logoUrl: string, borderColor: string): string {
+function getModelLogoDataUrl(
+  logoUrl: string,
+  borderColor: string,
+  marks: NodeSymbolMarks = {},
+): string {
+  // The disc is always white and the glyph colours match the chip icons' light variant.
+  const badge = marks.badge ? incidentBadgeSvg(marks.badge, "#ffffff", "#374151") : "";
+  const cacheKey = `${logoUrl}\u0000${borderColor}\u0000${badge}`;
+  const cached = modelLogoDataUrlCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   // Brand marks are drawn on a WHITE inner disc regardless of theme: vendor
   // logos are authored for a light ground (many are a dark/mono mark on
   // transparent), so on a dark node background they'd vanish. The white disc
@@ -1196,13 +1431,14 @@ function getModelLogoDataUrl(logoUrl: string, borderColor: string): string {
   // small next to the stroked chip icons), clipped to the disc so square PNGs
   // don't spill past the circle.
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${marks.badge ? BADGE_VIEW_BOX : "0 0 56 56"}">` +
     `<defs><clipPath id="c"><circle cx="28" cy="28" r="22"/></clipPath></defs>` +
     `<circle cx="28" cy="28" r="24" fill="#ffffff" stroke="${borderColor}" stroke-width="4"/>` +
     `<image href="${logoUrl}" x="11" y="11" width="34" height="34" ` +
     `preserveAspectRatio="xMidYMid meet" clip-path="url(#c)"/>` +
+    badge +
     `</svg>`;
-  return `data:image/svg+xml;base64,${btoa(encodeURIComponent(svg).replace(/%([0-9A-F]{2})/g, (_, p1) => String.fromCharCode(parseInt(p1, 16))))}`;
+  return cacheSet(modelLogoDataUrlCache, cacheKey, svgToDataUrl(svg));
 }
 
 function getServiceIconSvg(
@@ -1210,6 +1446,7 @@ function getServiceIconSvg(
   isDark: boolean,
   borderColor: string,
   serviceType?: string | null,
+  marks: NodeSymbolMarks = {},
 ): string {
   // Model nodes: prefer the provider's brand logo (OpenAI / Anthropic / Gemini
   // …) so the provider mix reads at a glance, composed into the same frame as
@@ -1220,15 +1457,83 @@ function getServiceIconSvg(
     // the correct one regardless of the app theme.
     const vendorLogo = resolveModelVendorLogo(name, false);
     if (vendorLogo) {
-      return `image://${getModelLogoDataUrl(vendorLogo, borderColor)}`;
+      return `image://${getModelLogoDataUrl(vendorLogo, borderColor, marks)}`;
     }
   }
   const t = serviceType ?? "";
   // Graph nodes carry no real-service flag: an empty type or "service" (a collapsed service group) is instrumented.
   const kind = classifyEntity(t === "" || t === "service", t);
   const isInferredDependency = ["datastore", "queue", "external", "rpc"].includes(kind);
-  return `image://${getServiceIconDataUrl(name, isDark, borderColor, serviceType, isInferredDependency)}`;
+  return `image://${getServiceIconDataUrl(name, isDark, borderColor, serviceType, isInferredDependency, marks)}`;
 }
+
+// The count and highest severity of a node's incidents, as a pill over the disc's top-right edge.
+function incidentBadgeSvg(badge: NodeBadge, bgColor: string, textColor: string): string {
+  const fill = cssToken(`--color-priority-${badge.severity.toLowerCase()}`, "#dc2626");
+  const onFill = cssToken("--color-text-inverse", "#ffffff");
+  const font = `font-family="sans-serif" font-weight="700" text-anchor="middle"`;
+  // A count past the cap reads as a cap marker, never as a smaller number.
+  const capped = badge.count > INCIDENT_BADGE_CAP;
+  const count = capped ? `${INCIDENT_BADGE_CAP}+` : String(badge.count);
+  return (
+    `<rect x="24" y="-12" width="32" height="20" rx="10" fill="${fill}" stroke="${bgColor}" stroke-width="2"/>` +
+    `<text x="37.5" y="2.5" font-size="12" ${font} fill="${onFill}">${badge.severity}</text>` +
+    `<circle cx="60" cy="-4" r="8.5" fill="${textColor}" stroke="${bgColor}" stroke-width="2"/>` +
+    `<text x="60" y="${capped ? 2 : -0.3}" font-size="${capped ? 8 : 10.5}" ${font} fill="${bgColor}">${count}</text>`
+  );
+}
+
+const round2 = (value: number) => Math.round(value * 100) / 100 || 0;
+
+// A fold's members as one ring split into an arc per ring tier, with their count in the middle.
+function foldSymbolDataUrl(
+  health: Record<FoldTier, number>,
+  count: number,
+  isDark: boolean,
+  colorOf: (tier: FoldTier) => string,
+): string {
+  const bg = isDark ? "#1a1f2e" : "#ffffff";
+  const ink = isDark ? "#e4e7eb" : "#374151";
+  const tiers = FOLD_TIERS.filter((tier) => health[tier] > 0);
+  const colors = tiers.map(colorOf);
+  const text = count > INCIDENT_BADGE_CAP ? `${INCIDENT_BADGE_CAP}+` : String(count);
+  const cacheKey = `fold\u0000${isDark}\u0000${tiers.map((tier, i) => `${tier}:${health[tier]}:${colors[i]}`)}\u0000${text}`;
+  const cached = iconDataUrlCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const total = tiers.reduce((sum, tier) => sum + health[tier], 0) || 1;
+  // Arcs run clockwise from the top on a 100-unit path, a short gap apart when there are several.
+  const gap = tiers.length > 1 ? 4 : 0;
+  let start = 0;
+  const arcs = tiers
+    .map((tier, i) => {
+      const share = (health[tier] / total) * 100;
+      const dash = round2(Math.max(share - gap, 1));
+      const arc =
+        `<circle cx="28" cy="28" r="24" fill="none" stroke="${colors[i]}" stroke-width="4" ` +
+        `pathLength="100" stroke-dasharray="${dash} ${round2(100 - dash)}" ` +
+        `stroke-dashoffset="${round2(-start)}" transform="rotate(-90 28 28)"/>`;
+      start += share;
+      return arc;
+    })
+    .join("");
+  const long = text.length > 2;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">` +
+    `<circle cx="28" cy="28" r="24" fill="${bg}"/>` +
+    arcs +
+    `<text x="28" y="${long ? 33 : 35}" font-size="${long ? 15 : 20}" font-family="sans-serif" ` +
+    `font-weight="700" text-anchor="middle" fill="${ink}">${text}</text>` +
+    `</svg>`;
+  return cacheSet(iconDataUrlCache, cacheKey, svgToDataUrl(svg));
+}
+
+const foldTooltipHtml = (tip: FoldTooltip): string =>
+  [
+    `<strong>${escapeHtml(tip.title)}</strong>`,
+    tip.tiers.map(escapeHtml).join(" · "),
+    escapeHtml(tip.connects),
+    escapeHtml(tip.hint),
+  ].join("<br/>");
 
 /**
  * Returns a `data:image/svg+xml;base64,...` URL for a span's technology icon
@@ -1254,7 +1559,32 @@ export function getSpanTechIconDataUrl(name: string, isDark: boolean): string | 
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const MAX_NETWORK_NODE_SYMBOL_SIZE = 110;
+/** The largest node a graph draws without a badge or an agent halo. */
+export const MAX_NETWORK_NODE_SYMBOL_SIZE = TREE_NODE_SYMBOL_SIZE;
+/** A badged node's disc; at the plain size the badge text drops below legibility. */
+const BADGED_NODE_SYMBOL_SIZE = 48;
+/** Call edges stay a thin line beside a tree-sized node, as in the tree view. */
+export const NETWORK_EDGE_WIDTH = 2;
+/** Call edges away from every incident fade in incident views; incident edges keep full weight. */
+export const QUIET_EDGE_OPACITY = 0.25;
+export const restingEdgeOpacity = (
+  badges: ReadonlyMap<string, unknown> | undefined,
+  from: string | null,
+  to: string,
+) =>
+  badges?.size && !(from != null && badges.has(from)) && !badges.has(to) ? QUIET_EDGE_OPACITY : 0.6;
+// A label below its node takes its offset and one line; the gap before the next row is the tree view's.
+const NETWORK_LABEL_DISTANCE = 6;
+const NETWORK_LABEL_LINE = Math.round(TREE_LABEL_FONT_SIZE * 1.35);
+const NETWORK_ROW_GAP = 6;
+// Clear space between a layered label and the next column; a label beside its node keeps a few letters.
+const LABEL_COLUMN_GAP = 8;
+const MIN_LABEL_WIDTH = 24;
+// The tree view's floors: below them a node or its name stops reading at all.
+const MIN_NETWORK_NODE_SYMBOL_SIZE = 8;
+const MIN_NETWORK_LABEL_FONT_SIZE = 7;
+/** A highlighted agent's disc against its neighbours'. */
+const AGENT_DISC_SCALE = 1.3;
 
 /**
  * Convert service graph data to ECharts Graph format (force-directed network)
@@ -1270,6 +1600,9 @@ export const convertServiceGraphToNetwork = (
   // Agent accent treatment (tint/size/ping) — Agent Graph page only. See
   // convertServiceGraphToTree for the rationale.
   agentHighlight: boolean = false,
+  overlay: NetworkOverlay = {},
+  // Wider than the canvas when the layout takes only the chart's left part, beside a side panel.
+  chartWidth: number = canvasWidth,
 ) => {
   // Graph view supports 'force' (organic) and 'layered' (directed left→right,
   // dependencies pinned as terminal leaves). Tree layouts ('horizontal',
@@ -1319,6 +1652,8 @@ export const convertServiceGraphToNetwork = (
   // Layered ranks: rank 0 = no inbound edge; rank = 1 + max(pred ranks).
   // The `seen` guard breaks cycles.
   const rank = new Map<string, number>();
+  // Pinning below only assigns the current max, so this column count stays valid.
+  let layeredMaxRank = 1;
   if (normalizedLayoutType === "layered") {
     const preds = new Map<string, string[]>();
     validNodes.forEach((n: any) => preds.set(n.id, []));
@@ -1351,6 +1686,7 @@ export const convertServiceGraphToNetwork = (
       if (e.from != null) hasOutgoing.add(e.from);
     });
     const maxRank = Math.max(0, ...Array.from(rank.values()));
+    layeredMaxRank = Math.max(1, maxRank);
     validNodes.forEach((n: any) => {
       if (n.service_type && !hasOutgoing.has(n.id)) {
         rank.set(n.id, maxRank); // terminal (leaf) inferred dependency
@@ -1362,11 +1698,19 @@ export const convertServiceGraphToNetwork = (
   // stack. rankMembers[rank] = ordered node ids; ySlot maps id → index.
   const ySlot = new Map<string, number>();
   const rankSize = new Map<number, number>();
+  // The layered graph is drawn 1:1, so a column's row gap is its pixel pitch; when the tallest
+  // packs rows tighter than a node, its label and a gap, nodes and labels shrink to fit.
+  let rowFit = 1;
+  let tightRow = { pitch: Infinity, symbol: 1 };
   if (normalizedLayoutType === "layered") {
     const counter = new Map<number, number>();
+    const rowSymbol = new Map<number, number>();
     validNodes.forEach((n: any) => {
       const r = rank.get(n.id) ?? 0;
       rankSize.set(r, (rankSize.get(r) ?? 0) + 1);
+      const agent = n.service_type === "agent" && agentHighlight;
+      const size = networkSymbolSize(!!overlay.badges?.has(n.id), agent, 1);
+      rowSymbol.set(r, Math.max(rowSymbol.get(r) ?? 0, size));
     });
     validNodes.forEach((n: any) => {
       const r = rank.get(n.id) ?? 0;
@@ -1374,8 +1718,31 @@ export const convertServiceGraphToNetwork = (
       ySlot.set(n.id, idx);
       counter.set(r, idx + 1);
     });
+    rankSize.forEach((count, r) => {
+      if (count < 2) return;
+      const need =
+        (rowSymbol.get(r) ?? 0) + NETWORK_LABEL_DISTANCE + NETWORK_LABEL_LINE + NETWORK_ROW_GAP;
+      const pitch = canvasHeight / (count + 1);
+      if (pitch / need < rowFit) {
+        rowFit = pitch / need;
+        tightRow = { pitch, symbol: rowSymbol.get(r) ?? 1 };
+      }
+    });
   }
 
+  const labelFontSize = Math.max(
+    MIN_NETWORK_LABEL_FONT_SIZE,
+    Math.floor(TREE_LABEL_FONT_SIZE * rowFit),
+  );
+  // A fitted label keeps its size on hover, where the larger font would reach the next row.
+  const emphasisFontSize = rowFit < 1 ? labelFontSize : 13;
+  const labelDistance = Math.max(3, Math.floor(NETWORK_LABEL_DISTANCE * rowFit));
+  // The label's floors can outgrow its share of a tight row, so the node takes what they leave.
+  const labelBelow = labelDistance + Math.ceil(labelFontSize * 1.35) + NETWORK_ROW_GAP * rowFit;
+  const symbolFit = Math.min(rowFit, (tightRow.pitch - labelBelow) / tightRow.symbol);
+
+  const borderColorFor = borderColorResolver(isDarkMode);
+  const noTierRing = cssToken("--color-border-strong", "#9ca3af");
   const nodes = validNodes.map((node: any) => {
     const metrics = nodeMetrics.get(node.id) || {
       requests: 0,
@@ -1384,13 +1751,20 @@ export const convertServiceGraphToNetwork = (
     };
     const errorRate = metrics.requests > 0 ? (metrics.errors / metrics.requests) * 100 : 0;
 
-    const borderColor = nodeBorderColor(serviceHealthFromErrorRate(errorRate), isDarkMode);
+    const borderColor = node.no_traffic
+      ? noTierRing
+      : borderColorFor(serviceHealthFromErrorRate(errorRate));
+    const badge = overlay.badges?.get(node.id) ?? null;
+    const badgeNote = badge
+      ? `<br/>${gt("alerts.incidents.map.badgeTooltip", { count: badge.count, severity: badge.severity }, badge.count)}`
+      : "";
+    // A no-traffic node's numbers are zero placeholders, so only the reason shows.
+    const metricLines = node.no_traffic
+      ? gt("serviceVersions.catalog.healthNoTraffic")
+      : `${gt("traces.graphTooltip.requests", { value: formatNumber(metrics.requests) })}<br/>
+          ${gt("traces.graphTooltip.errors", { value: formatNumber(metrics.errors) })}<br/>
+          ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}`;
 
-    // Node size: scales with request volume (70–110 px range)
-    const baseSymbolSize = Math.max(
-      70,
-      Math.min(MAX_NETWORK_NODE_SYMBOL_SIZE, Math.log10(metrics.requests + 1) * 28),
-    );
     // Agent accent treatment (tint/size/ping) applies only when the Agent
     // Graph page asks for it; elsewhere an un-highlighted agent renders like any
     // other node — downgrade its kind to null so the icon builder skips the
@@ -1399,14 +1773,17 @@ export const convertServiceGraphToNetwork = (
     const iconServiceType =
       node.service_type === "agent" && !agentHighlight ? null : node.service_type;
 
-    // Highlighted agents render ~30% larger so they read as the primary
-    // entities. The 104/56 factor compensates for the agent symbol's padded
-    // viewBox (see getServiceIconDataUrl) so the disc stays ≈1.3× a neighbour
-    // while its radar-ping halo has room to expand.
-    const symbolSize = isAgentNode ? Math.round(baseSymbolSize * 1.3 * (104 / 56)) : baseSymbolSize;
+    const symbolSize = networkSymbolSize(!!badge, isAgentNode, symbolFit);
 
     // SVG symbol: circle with health-colored border + service-type icon
-    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType);
+    const iconDataUrl = node.member_health
+      ? `image://${foldSymbolDataUrl(
+          node.member_health,
+          node.member_count ?? 0,
+          isDarkMode,
+          (tier) => (tier === "no_traffic" ? noTierRing : borderColorFor(tier)),
+        )}`
+      : getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType, { badge });
 
     // Use cached position if available
     const cachedPos = cachedPositions?.get(node.id);
@@ -1431,7 +1808,7 @@ export const convertServiceGraphToNetwork = (
         label: {
           show: true,
           fontWeight: "bold",
-          fontSize: 13,
+          fontSize: emphasisFontSize,
         },
       },
       select: {
@@ -1441,11 +1818,11 @@ export const convertServiceGraphToNetwork = (
         },
       },
       tooltip: {
-        formatter: `
+        formatter: node.fold_tooltip
+          ? foldTooltipHtml(node.fold_tooltip)
+          : `
           <strong>${escapeHtml(node.label || node.id)}</strong><br/>
-          ${gt("traces.graphTooltip.requests", { value: formatNumber(metrics.requests) })}<br/>
-          ${gt("traces.graphTooltip.errors", { value: formatNumber(metrics.errors) })}<br/>
-          ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}
+          ${metricLines}${badgeNote}
         `,
       },
     };
@@ -1459,8 +1836,7 @@ export const convertServiceGraphToNetwork = (
       // Layered: x from rank column (left→right); dependencies pinned right.
       // y spreads same-rank nodes evenly down the column.
       const r = rank.get(node.id) ?? 0;
-      const maxRank = Math.max(1, ...Array.from(rank.values()));
-      const colGap = canvasWidth / (maxRank + 1);
+      const colGap = canvasWidth / (layeredMaxRank + 1);
       nodeData.x = colGap * (r + 0.5);
       const count = rankSize.get(r) ?? 1;
       const rowGap = canvasHeight / (count + 1);
@@ -1483,7 +1859,9 @@ export const convertServiceGraphToNetwork = (
   graphData.edges.forEach((edge: any) => {
     // Validate edge structure and node references
     if (!edge || !edge.from || !edge.to) {
-      console.warn("[convertServiceGraphToNetwork] Skipping edge with missing from/to:", edge);
+      // Entry edges (from == null) are expected on every load; only warn for malformed ones.
+      if (!edge || edge.from != null || !edge.to)
+        console.warn("[convertServiceGraphToNetwork] Skipping edge with missing from/to:", edge);
       return;
     }
 
@@ -1555,11 +1933,11 @@ export const convertServiceGraphToNetwork = (
       symbol: ["none", "arrow"],
       symbolSize: [0, 10],
       lineStyle: {
-        width: 4,
+        width: NETWORK_EDGE_WIDTH,
         color: edgeColor,
         curveness: curveness,
         type: "solid", // solid by default — no animation at rest
-        opacity: 0.6,
+        opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
       },
       label: {
         show: false,
@@ -1567,13 +1945,14 @@ export const convertServiceGraphToNetwork = (
       emphasis: {
         lineStyle: {
           type: "solid",
-          width: 4,
+          width: NETWORK_EDGE_WIDTH,
           opacity: 1,
           color: edgeColor,
         },
       },
     };
   });
+  const links = [...edges, ...incidentLinkOptions(overlay.incidentLinks ?? [], validNodeIds)];
 
   // Determine if we should use force layout or fixed positions
   const hasPositions = cachedPositions && cachedPositions.size > 0;
@@ -1582,7 +1961,7 @@ export const convertServiceGraphToNetwork = (
   // Columns = call depth from root services; rows = nodes within each column.
   // Positions are mapped directly to canvas pixels so nodes fill the full space.
   if (normalizedLayoutType === "force" && !hasPositions) {
-    const positions = computeForceLayout(nodes, graphData.edges, canvasWidth, canvasHeight);
+    const positions = computeForceLayoutMemo(nodes, graphData.edges, canvasWidth, canvasHeight);
     nodes.forEach((node: any) => {
       const pos = positions.get(node.id);
       if (pos) {
@@ -1597,11 +1976,17 @@ export const convertServiceGraphToNetwork = (
   // Must include all styling props since per-node label does not fully inherit series-level label.
   const bottomThreshold = canvasHeight * 0.7;
   const rightThreshold = canvasWidth * 0.72;
+  const columnWidth = canvasWidth / (layeredMaxRank + 1);
+  const columnSymbol = new Map<number, number>();
+  nodes.forEach((node: any) => {
+    const r = rank.get(node.id) ?? 0;
+    columnSymbol.set(r, Math.max(columnSymbol.get(r) ?? 0, node.symbolSize));
+  });
   const baseLabelStyle = {
     show: true,
-    distance: 8,
-    fontSize: 12,
-    fontWeight: 500,
+    distance: labelDistance,
+    fontSize: labelFontSize,
+    fontWeight: 600,
     color: isDarkMode ? "#e4e7eb" : "#374151",
     textBorderColor: isDarkMode ? "rgba(0,0,0,0.85)" : "rgba(255,255,255,0.95)",
     textBorderWidth: 3,
@@ -1620,6 +2005,16 @@ export const convertServiceGraphToNetwork = (
       position = "right";
     }
     node.label = { ...baseLabelStyle, position };
+    if (normalizedLayoutType === "layered") {
+      // A narrow canvas, such as a focus view beside its panel, runs long names into the next column:
+      // a label beside its node stops short of that column's largest disc, or moves below its node.
+      const next = (columnSymbol.get((rank.get(node.id) ?? 0) + 1) ?? 0) / 2;
+      const beside = columnWidth - node.symbolSize / 2 - baseLabelStyle.distance - next;
+      if (beside - LABEL_COLUMN_GAP < MIN_LABEL_WIDTH) node.label.position = "bottom";
+      const room = node.label.position === "right" ? beside : columnWidth;
+      node.label.width = Math.max(MIN_LABEL_WIDTH, room - LABEL_COLUMN_GAP);
+      node.label.overflow = "truncate";
+    }
   });
 
   // Use "none" layout when we have fixed positions (D3-force computed or cached)
@@ -1646,8 +2041,9 @@ export const convertServiceGraphToNetwork = (
       {
         type: "graph",
         layout: layoutMode,
+        ...(normalizedLayoutType === "layered" ? oneToOneBox(nodes, chartWidth, canvasHeight) : {}),
         data: nodes,
-        links: edges,
+        links,
         // Pan + bounded wheel-zoom (scaleLimit below tames the extremes).
         roam: true,
         // Nodes + labels scale 1:1 with zoom (default 0.6 makes them grow
@@ -1695,6 +2091,66 @@ export const convertServiceGraphToNetwork = (
   return { options };
 };
 
+// A badge or an agent's halo pads the disc's symbol box, to 84/56 and 104/56 of the disc.
+const networkSymbolSize = (badged: boolean, agent: boolean, fit: number): number => {
+  const disc = (size: number) => Math.max(MIN_NETWORK_NODE_SYMBOL_SIZE, Math.floor(size * fit));
+  if (agent) return Math.round(disc(TREE_NODE_SYMBOL_SIZE * AGENT_DISC_SCALE) * (104 / 56));
+  if (badged) return Math.round(disc(BADGED_NODE_SYMBOL_SIZE) * BADGE_SYMBOL_SCALE);
+  return disc(TREE_NODE_SYMBOL_SIZE);
+};
+
+// ECharts fits the nodes into 80% of the chart; a box on the layout's own extent draws it 1:1 where
+// it was laid out, and keeps its aspect on resize. A flat extent widens to two units, as ECharts does.
+const oneToOneBox = (nodes: any[], width: number, height: number) => {
+  const placed = nodes.filter((n) => typeof n.x === "number" && typeof n.y === "number");
+  if (!placed.length) return {};
+  const extent = (axis: "x" | "y") => {
+    const lo = Math.min(...placed.map((n) => n[axis]));
+    const hi = Math.max(...placed.map((n) => n[axis]));
+    return lo === hi ? [lo - 1, hi + 1] : [lo, hi];
+  };
+  const [left, right] = extent("x");
+  const [top, bottom] = extent("y");
+  const pct = (value: number, of: number) => `${(value / of) * 100}%`;
+  return {
+    left: pct(left, width),
+    right: pct(width - right, width),
+    top: pct(top, height),
+    bottom: pct(height - bottom, height),
+    preserveAspect: true,
+  };
+};
+
+// Links between incidents ride beside the call edges as their own curves, cause to effect.
+const incidentLinkOptions = (links: DrawnIncidentLink[], nodeIds: Set<string>) => {
+  const color = cssToken("--color-incident-link", "#9333ea");
+  return links
+    .filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target))
+    .map((l) => {
+      const likely = l.kind === "likely_cause";
+      const lineStyle = {
+        color,
+        width: 2.5,
+        type: likely ? "solid" : INCIDENT_RELATED_DASH,
+        curveness: 0.35,
+        opacity: 0.95,
+        cap: STILL_EDGE_CAP,
+      };
+      return {
+        source: l.source,
+        target: l.target,
+        value: 0,
+        is_incident_link: true,
+        tooltip: { show: false },
+        symbol: likely ? ["none", "arrow"] : ["none", "none"],
+        symbolSize: [0, 12],
+        lineStyle,
+        label: { show: false },
+        emphasis: { lineStyle: { ...lineStyle, width: 3.5 } },
+      };
+    });
+};
+
 // Dark-mode red/orange/yellow come from tokens; the greens and light-mode values are the legacy palette with no exact token.
 const nodeBorderColor = (health: ServiceHealthStatus, isDarkMode: boolean): string => {
   if (health === "critical")
@@ -1704,6 +2160,19 @@ const nodeBorderColor = (health: ServiceHealthStatus, isDarkMode: boolean): stri
   if (health === "degraded")
     return isDarkMode ? cssToken("--color-amber-400", "#fbbf24") : "#faad14";
   return isDarkMode ? "#10b981" : "#52c41a";
+};
+
+// Resolves each health colour once per convert call; token reads force a style lookup.
+const borderColorResolver = (isDarkMode: boolean) => {
+  const memo = new Map<ServiceHealthStatus, string>();
+  return (health: ServiceHealthStatus): string => {
+    let color = memo.get(health);
+    if (color === undefined) {
+      color = nodeBorderColor(health, isDarkMode);
+      memo.set(health, color);
+    }
+    return color;
+  };
 };
 
 const formatNumber = (num: number) => {

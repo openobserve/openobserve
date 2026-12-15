@@ -20,6 +20,7 @@ import { getManager } from "@/lib/vue-shortcut-manager";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import appStore from "@/stores";
 import config from "@/aws-exports";
 import router from "@/test/unit/helpers/router";
 import { http, HttpResponse } from "msw";
@@ -845,22 +846,62 @@ describe("TraceDetails", () => {
       );
     });
 
-    it("turns the lanes on for an LLM trace and shows them locked without a license", async () => {
+    it("offers no lanes switch and no locked row for an LLM trace on OSS", async () => {
       await mountSpans(supportBot);
-      expect(lanesToggle().attributes("aria-checked")).toBe("true");
-      // The lanes component loads lazily.
-      await vi.waitFor(async () => {
-        await flushPromises();
-        expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(true);
-      });
+      expect(lanesToggle().exists()).toBe(false);
+      await flushPromises();
+      expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="trace-details-tree"]').exists()).toBe(true);
     });
 
+    it("shows Annotate and Dataset only where the edition offers them", async () => {
+      const ANNOTATE = '[data-test="trace-details-annotate-trace-btn"]';
+      const DATASET = '[data-test="trace-details-dataset-trace-btn"]';
+      const previous = config.isEnterprise;
+      const mountStandalone = async () => {
+        wrapper.unmount();
+        wrapper = mount(TraceDetails, {
+          ...mountOptions,
+          props: {
+            mode: "standalone",
+            traceIdProp: "timeline-trace-id",
+            streamNameProp: "test-stream",
+            spanListProp: supportBot,
+          },
+        });
+        await flushPromises();
+      };
+      try {
+        await mountStandalone();
+        expect(wrapper.find(ANNOTATE).exists()).toBe(false);
+        expect(wrapper.find(DATASET).exists()).toBe(false);
+
+        config.isEnterprise = "true";
+        await mountStandalone();
+        await vi.waitFor(async () => {
+          await flushPromises();
+          expect(wrapper.find(ANNOTATE).exists()).toBe(true);
+        });
+        expect(wrapper.find(DATASET).exists()).toBe(true);
+      } finally {
+        config.isEnterprise = previous;
+      }
+    });
+
     it("keeps the lanes off and names nothing for a plain trace", async () => {
-      wrapper.vm.activeTab = "waterfall";
-      await flushPromises();
-      expect(lanesToggle().attributes("aria-checked")).toBe("false");
-      expect(wrapper.find('[data-test="trace-details-time-headline"]').exists()).toBe(false);
+      const previous = config.isEnterprise;
+      config.isEnterprise = "true";
+      try {
+        wrapper.unmount();
+        wrapper = mount(TraceDetails, mountOptions);
+        await flushPromises();
+        wrapper.vm.activeTab = "waterfall";
+        await flushPromises();
+        expect(lanesToggle().attributes("aria-checked")).toBe("false");
+        expect(wrapper.find('[data-test="trace-details-time-headline"]').exists()).toBe(false);
+      } finally {
+        config.isEnterprise = previous;
+      }
     });
   });
 
@@ -1048,7 +1089,7 @@ describe("TraceDetails", () => {
       await mountMap();
       await graphBtn().trigger("click");
       await flushPromises();
-      expect(series()).toMatchObject({ top: 55, bottom: 79, left: 64, right: 175 });
+      expect(series()).toMatchObject({ top: 15, bottom: 39, left: 64, right: 135 });
     });
 
     it("caps the graph label insets in a narrow chart", async () => {
@@ -1063,7 +1104,7 @@ describe("TraceDetails", () => {
       Object.defineProperty(el, "clientWidth", { configurable: true, value: 200 });
       wrapper.vm.traceGraphSearch = " ";
       await flushPromises();
-      expect(series()).toMatchObject({ left: 55, right: 55 });
+      expect(series()).toMatchObject({ left: 50, right: 50 });
     });
 
     it("zooms both views from the chart's live level and fit recreates the chart", async () => {
@@ -3436,6 +3477,19 @@ describe("TraceDetails", () => {
       expect(pushedQueryText()).toBe(
         "duration > 100 and service_name = 'frontend-app' and operation_name = 'create order'",
       );
+    });
+
+    it("quotes a field name that is an SQL word or not a plain name", () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        wrapper.vm.addFilterFromSidebar({ field: "order", value: "o2", operator: "=" });
+        expect(wrapper.vm.localEditorValue).toBe(`"order" = 'o2'`);
+        apply("9abc", "x");
+        expect(pushedQueryText()).toBe(`"order" = 'o2' and "9abc" = 'x'`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
     });
 
     it("carries a pending sidebar filter into the query instead of dropping it", () => {

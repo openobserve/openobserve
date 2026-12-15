@@ -255,7 +255,7 @@ const hasInsideLabel = computed(
             hasError
               ? 'border-input-border-error'
               : 'border-input-border hover:border-input-border-hover',
-            'focus:border-input-border-focus focus:ring-input-focus-ring focus:ring-2',
+            'focus:border-input-border-focus focus:ring-input-focus-ring focus:ring-[0.0625rem]',
             'disabled:bg-input-disabled-bg disabled:text-input-disabled-text disabled:cursor-not-allowed',
             heightClass,
           ]"

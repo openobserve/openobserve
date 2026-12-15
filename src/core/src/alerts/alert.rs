@@ -392,6 +392,28 @@ pub enum AlertError {
     FieldNotFound { field: String, stream_name: String },
     #[error("{reason}")]
     JiraDestinationNotSupported { destination: String, reason: String },
+    /// A real-time alert starts no AutoResolve, so the edit waits until its links are removed.
+    #[error(
+        "A real-time alert cannot start an AutoResolve. Remove its AutoResolves first: {names}."
+    )]
+    RealtimeAlertStartsAutoResolves { names: String },
+    /// An incident takes one run, so an alert that opens incidents starts one AutoResolve.
+    #[error(
+        "{names} already start when this alert fires. An alert that opens incidents can start only one AutoResolve."
+    )]
+    IncidentAlertStartsAutoResolves { names: String },
+}
+
+impl AlertError {
+    /// A name for the refusal that stays the same when its sentence is reworded, so a client can
+    /// branch on it; the same words a refused AutoResolve link answers with.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::RealtimeAlertStartsAutoResolves { .. } => Some("realtime_alert"),
+            Self::IncidentAlertStartsAutoResolves { .. } => Some("second_automatic"),
+            _ => None,
+        }
+    }
 }
 
 /// What a manual trigger did: sent, with its messages, or held by an active downtime.
@@ -580,7 +602,7 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
     }
 
     // A recovery message goes only to these when set, so a missing one sends it nowhere.
-    validate_template_and_destinations(org_id, None, &alert.recovery_destinations).await?;
+    validate_template_and_destinations(org_id, None, None, &alert.recovery_destinations).await?;
 
     // A resolve carries the key of the trigger that opened the ticket, so it can only be sent where
     // the firing went; a platform here would be selected and then never used.
@@ -653,9 +675,11 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
 }
 
 /// The template and destinations a firing needs; a missing one fails every firing later.
+/// `saved_template` is the override already stored, which keeps its binding when unchanged.
 pub(crate) async fn validate_template_and_destinations(
     org_id: &str,
     template: Option<&str>,
+    saved_template: Option<&str>,
     destinations: &[String],
 ) -> Result<(), AlertError> {
     if let Some(template_name) = template.filter(|name| !name.is_empty()) {
@@ -664,7 +688,10 @@ pub(crate) async fn validate_template_and_destinations(
             .map_err(|_| AlertError::AlertTemplateNotFound {
                 template: template_name.to_string(),
             })?;
-        check_alert_template(template_name, &template)?;
+        // A template narrowed after it was bound must not block other edits of the alert.
+        if saved_template != Some(template_name) {
+            check_alert_template(template_name, &template)?;
+        }
     }
 
     for dest in destinations {
@@ -905,6 +932,29 @@ mod check_alert_template_tests {
         let t = tpl("prebuilt_default", vec![NotificationKind::Anomaly]);
         assert!(check_alert_template("prebuilt_default", &t).is_ok());
     }
+
+    #[tokio::test]
+    async fn a_narrowed_override_already_saved_does_not_block_an_edit() {
+        use super::validate_template_and_destinations;
+
+        let org = "org_4006_narrowed_override";
+        let name = "narrowed-card";
+        common::infra::config::ALERTS_TEMPLATES.insert(
+            format!("{org}/{name}"),
+            tpl(name, vec![NotificationKind::Anomaly]),
+        );
+        let kept = validate_template_and_destinations(org, Some(name), Some(name), &[]).await;
+        assert!(kept.is_ok(), "{kept:?}");
+        for saved in [None, Some("other-card")] {
+            let err = validate_template_and_destinations(org, Some(name), saved, &[])
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AlertError::AlertTemplateNotForAlert { .. }),
+                "{err:?}"
+            );
+        }
+    }
 }
 
 fn prepared_alert_name(route_name: &str, body_name: &str) -> String {
@@ -1041,11 +1091,17 @@ async fn prepare_alert(
         }
     }
 
-    validate_template_and_destinations(org_id, alert.template.as_deref(), &alert.destinations)
-        .await?;
+    let saved_template = old_alert.as_ref().and_then(|old| old.template.as_deref());
+    validate_template_and_destinations(
+        org_id,
+        alert.template.as_deref(),
+        saved_template,
+        &alert.destinations,
+    )
+    .await?;
 
     // A warning destination that does not exist would fail every warning send; catch it at save.
-    validate_template_and_destinations(org_id, None, &alert.warning_destinations).await?;
+    validate_template_and_destinations(org_id, None, None, &alert.warning_destinations).await?;
 
     #[cfg(feature = "enterprise")]
     for workflow in alert.workflows.iter() {
@@ -1694,13 +1750,13 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
 
     let slo_effect =
         prepare_alert(org_id, &stream_name, &alert_name, &mut alert, false, false).await?;
-    let was_enabled = match alert.id {
-        Some(id) => get_by_id(conn, org_id, id)
-            .await
-            .ok()
-            .map(|(_, a)| a.enabled),
+    let stored = match alert.id {
+        Some(id) => get_by_id(conn, org_id, id).await.ok().map(|(_, a)| a),
         None => None,
     };
+    #[cfg(feature = "enterprise")]
+    crate::autoresolve::alert_edit::check(conn, org_id, stored.as_ref(), &alert).await?;
+    let was_enabled = stored.map(|a| a.enabled);
     // Checked before the side effects below too, so a lost save changes nothing.
     if let (Some(id), Some(expected)) = (alert.id, unchanged.as_ref())
         && edit_version(conn, org_id, id).await? != expected.written_us
@@ -2030,6 +2086,8 @@ async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
     if let Err(e) = infra::table::alert_acks::delete_by_alert(org_id, &alert_id_str).await {
         log::warn!("failed to delete alert acks for {alert_id_str}: {e}");
     }
+    #[cfg(feature = "enterprise")]
+    crate::autoresolve::analysis_wait::on_alert_stopped(org_id, &alert_id_str, true);
     let cleared = crate::alerts::lifecycle::deleted_clears(
         &firing,
         config::utils::time::now_micros(),
@@ -2730,7 +2788,8 @@ pub async fn enable_by_id<C: ConnectionTrait + TransactionTrait>(
     alert_id: Ksuid,
     should_enable: bool,
 ) -> Result<(), AlertError> {
-    let Some((_, mut alert)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
+    // The row, not the cache: a cache behind a just-made change would write its old fields back.
+    let Some((_, mut alert)) = table::alerts::get_by_id(conn, org_id, alert_id).await? else {
         return Err(AlertError::AlertNotFound);
     };
     alert.enabled = should_enable;

@@ -10,6 +10,7 @@ const PageManager = require('../../pages/page-manager.js');
 const {
   generateFullTopology,
   generateAllEdgeCases,
+  generateErrorFlow,
   ingestTraces,
   waitForServiceGraphData,
   countTopologyNodes,
@@ -61,6 +62,12 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
 
       // Ingest all traces
       await ingestTraces(page, allTraces, { delayMs: 50 });
+      // The random error stage leaves user-service with no failed GetProfile in most ingestions;
+      // this forced failure keeps its error rate at 25% or more, so it must be accepted.
+      const [forced] = (await ingestTraces(page, [generateErrorFlow({ errorStage: 1 })], { delayMs: 0 })).results;
+      if (forced.status !== 200 || forced.data?.partial_success?.rejected_spans > 0) {
+        throw new Error(`The forced user-service error trace was not accepted: ${JSON.stringify(forced)}`);
+      }
       testLogger.info('Trace ingestion complete');
 
       testLogger.info('Waiting for service graph daemon to process data...');
@@ -232,14 +239,17 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying user-service health status ===');
 
-    // Step 1: API validation
-    const node = await pm.serviceGraphPage.findNodeByLabel('user-service');
-    expect(node).toBeTruthy();
+    // Step 1: API validation, on the rollup the UI reads: the default stream over the past 6 h.
+    let node;
+    await expect.poll(async () => {
+      const endTime = Date.now() * 1000;
+      node = await pm.serviceGraphPage.findNodeByLabel('user-service', { stream_name: 'default', start_time: endTime - 6 * 3600 * 1e6, end_time: endTime });
+      return node?.error_rate || 0;
+    }, { message: 'user-service error rate in the default stream', timeout: 60000, intervals: [5000] }).toBeGreaterThan(5);
     testLogger.info(`user-service node: ${JSON.stringify(node)}`);
 
-    const apiErrorRate = node.error_rate || 0;
+    const apiErrorRate = node.error_rate;
     testLogger.info(`user-service error_rate: ${apiErrorRate}`);
-    expect(apiErrorRate).toBeGreaterThan(5);
 
     // Step 2: UI validation — click node and check health badge
     await pm.serviceGraphPage.navigateToServiceGraphUrl();
@@ -460,8 +470,6 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
     await pm.serviceGraphPage.expectOperationsSectionVisible();
     testLogger.info('Operations section is visible');
 
-    // The operations rows load after the section shows, so poll instead of counting once.
-    await expect.poll(() => pm.serviceGraphPage.getOperationsTableRowCount(), { timeout: 15000 }).toBeGreaterThan(0);
     const rowCount = await pm.serviceGraphPage.getOperationsTableRowCount();
     testLogger.info(`Operations table row count: ${rowCount}`);
     expect(rowCount).toBeGreaterThan(0);

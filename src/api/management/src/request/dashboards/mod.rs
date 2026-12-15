@@ -101,8 +101,19 @@ pub async fn create_dashboard(
         Ok(saved) => saved,
         Err(err) => return err.into(),
     };
+    let id = saved
+        .dashboard_id()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
     let resp_body: DashboardResponseBody = saved.into();
-    MetaHttpResponse::json(resp_body)
+    let response = MetaHttpResponse::json(resp_body);
+    match id {
+        Some(id) => {
+            let object_type = config::meta::audit::ObjectType::Dashboard;
+            config::meta::audit::AuditChange::created(object_type, id).attach(response)
+        }
+        None => response,
+    }
 }
 
 /// UpdateDashboard

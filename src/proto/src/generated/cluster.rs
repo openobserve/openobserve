@@ -1117,6 +1117,13 @@ pub struct SearchRequest {
     pub request: ::prost::alloc::vec::Vec<u8>,
     #[prost(string, repeated, tag = "6")]
     pub raw_streams: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// run the partitioned search on the receiving querier
+    #[prost(bool, tag = "7")]
+    pub use_partition: bool,
+    #[prost(bool, tag = "8")]
+    pub use_cache: bool,
+    #[prost(bool, tag = "9")]
+    pub clear_cache: bool,
 }
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1163,8 +1170,6 @@ pub struct SearchQuery {
     pub end_time: i64,
     #[prost(bool, tag = "9")]
     pub track_total_hits: bool,
-    #[prost(bool, tag = "12")]
-    pub uses_zo_fn: bool,
     #[prost(string, tag = "13")]
     pub query_fn: ::prost::alloc::string::String,
     #[prost(int64, tag = "16")]

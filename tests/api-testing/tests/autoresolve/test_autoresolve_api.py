@@ -8,6 +8,10 @@ deterministic: it plans two options (a dry run, a change), runs the approved ste
 - End states: Decline, Lapsed (needs O2_AUTORESOLVE_APPROVAL_WAIT_MINUTES=1 on the server), Step failed, Worse.
 - A refused decision answers 403 with the people who may decide (`approvers`), or 409 when it is out of date.
 - The routes o2-ai reports through refuse a person, whatever the person's rights.
+- A link to an alert needs no Slack channel: a run an alert starts then waits for approval on its page, where the
+  approve route decides it. A refusal carries `reason`, a word that stays when its sentence is reworded.
+- The firing path: a scheduled alert is switched on and fires within its first minute; a firing that opens an incident
+  waits for the analysis helpers/o2ai_mock.py serves behind the agent mock (`analysis` fixture).
 
 All artifacts are namespaced `ar-api-*`; toolsets, saved AutoResolves, users and roles are deleted on teardown, and a run
 still waiting for approval is declined.
@@ -16,16 +20,36 @@ still waiting for approval is declined.
 import os
 import time
 
+import pytest
+import requests
+
 from helpers.autoresolve_agent_mock import STEP_FAILURE
 from support.sse import read_sse_frames
 from support.wait import wait_until
 
-from .conftest import WAITING, change_option, skip_or_fail, unique
+from .conftest import MOCK_URL, RUN_TIMEOUT, WAITING, change_option, skip_or_fail, unique
 
 ROOT_EMAIL = os.environ.get("ZO_ROOT_USER_EMAIL", "").lower()
 # The server's sweep job runs every 30 s; a lapsed run is found by the next sweep after its deadline.
 LAPSE_TIMEOUT = 150
 MAX_DEADLINE_AHEAD_US = 2 * 60 * 1_000_000
+# An alert is first evaluated within a scheduler pass of being switched on; the slack covers a slow runner.
+FIRING_TIMEOUT = 180
+# Long enough to read the run while it still waits for the analysis.
+ANALYSIS_HOLD_SECS = 10
+# Long enough to switch the alert off while the run still waits; the sweep or the end of the analysis then ends the run.
+OVERTAKEN_HOLD_SECS = 20
+# The sweep that ends a waiting run nobody wants any more runs every 30 s.
+SWEEP_TIMEOUT = 90
+ONE_AUTOMATIC = "{} already starts when this alert fires. An alert that opens incidents can start only one AutoResolve."
+REAL_TIME_LINKED = "A real-time alert cannot start an AutoResolve. Remove its AutoResolves first: {}."
+TWO_AUTOMATIC = "{} already start when this alert fires. An alert that opens incidents can start only one AutoResolve."
+# How a run that waits for its analysis is ended, and the state and reason it ends with.
+WAIT_ENDED_BY = {
+    "a person cancels it": ("declined", "Cancelled by {who} while it waited for the incident analysis"),
+    "its link is paused": ("failed", "Its alert link was paused before this run started."),
+    "its link is removed": ("failed", "Its alert link was removed before this run started."),
+}
 
 
 def _now_us():
@@ -159,6 +183,7 @@ def test_summary_lists_the_toolset_and_whether_the_caller_may_approve_through_it
     assert [(c["name"], c["can_approve"]) for c in mine] == [(toolset["name"], True)]
     assert isinstance(summary["max_connections"], int)
     assert summary["max_connections"] >= 1
+    assert isinstance(summary["has_slack_channel"], bool)
 
 
 def test_runs_are_listed_filtered_by_state_and_text(api, new_run):
@@ -250,13 +275,13 @@ def test_a_connection_the_run_already_has_cannot_be_added_again(api, new_run, to
 
 def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolset, saved_ids):
     name = unique("ar-api-saved")
-    body = {"name": name, "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]], "trigger_kind": "person"}
+    body = {"name": name, "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
 
     resp = api.post("saved", body)
     assert resp.status_code == 201, resp.text
     saved = resp.json()
     saved_ids.append(saved["id"])
-    assert (saved["name"], saved["trigger"]["kind"]) == (name, "person")
+    assert (saved["name"], saved["triggers"]) == (name, [])
     assert [c["id"] for c in saved["connections"]] == [toolset["id"]]
     assert api.post("saved", body).status_code == 409
 
@@ -265,12 +290,14 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     assert got.json()["goal"] == body["goal"]
     assert {"kind": "org_admins", "name": "Org admins"} in got.json()["approvers"]
     assert saved["id"] in [s["id"] for s in api.get("saved").json()["autoresolve"]]
+    # No AutoResolve starts from this alert, so the filter leaves the person's one out.
+    of_alert = api.get("saved", params={"alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz"})
+    assert of_alert.status_code == 200, of_alert.text
+    assert of_alert.json()["autoresolve"] == []
 
     changed = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
     assert changed.status_code == 200, changed.text
     assert changed.json()["goal"] == "Keep the checkout latency down"
-    # A person's AutoResolve has no trigger to turn on.
-    assert api.post(f"saved/{saved['id']}/trigger", {"enabled": True}).status_code == 400
     corrections = api.get(f"saved/{saved['id']}/corrections")
     assert corrections.status_code == 200
     assert (corrections.json()["corrections"], corrections.json()["total"]) == ([], 0)
@@ -288,6 +315,450 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     assert api.delete(f"saved/{saved['id']}").status_code == 204
     assert api.get(f"saved/{saved['id']}").status_code == 404
     assert api.delete(f"saved/{saved['id']}").status_code == 404
+
+
+def _person_saved(api, toolset, saved_ids):
+    body = {"name": unique("ar-api-saved"), "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
+    resp = api.post("saved", body)
+    assert resp.status_code == 201, resp.text
+    saved_ids.append(resp.json()["id"])
+    return resp.json(), body
+
+
+def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(api, toolset, saved_ids, alert):
+    saved, body = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": alert["id"], "kind": "alert"}
+
+    added = api.post(f"saved/{saved['id']}/triggers", link)
+    assert added.status_code == 200, added.text
+    [trigger] = added.json()["triggers"]
+    assert (trigger["alert_id"], trigger["alert_name"], trigger["kind"]) == (alert["id"], alert["name"], "alert")
+    assert (trigger["enabled"], trigger["alert_enabled"], trigger["approved_by"]) == (True, False, ROOT_EMAIL)
+    assert trigger["last_run"] is None
+    twice = api.post(f"saved/{saved['id']}/triggers", link)
+    assert (twice.status_code, twice.json()["reason"]) == (409, "already_linked"), twice.text
+    of_alert = api.get("saved", params={"alert_id": alert["id"]}).json()["autoresolve"]
+    assert [s["id"] for s in of_alert] == [saved["id"]]
+
+    path = f"saved/{saved['id']}/triggers/{trigger['id']}"
+    paused = api.put(path, {"enabled": False})
+    assert paused.status_code == 200, paused.text
+    assert [(t["enabled"], t["approved_by"]) for t in paused.json()["triggers"]] == [(False, ROOT_EMAIL)]
+    resumed = api.put(path, {"enabled": True})
+    assert resumed.status_code == 200, resumed.text
+    assert [t["enabled"] for t in resumed.json()["triggers"]] == [True]
+
+    # An edit reaches the alert at once: its link stays on, with the approver it had.
+    edited = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["goal"] == "Keep the checkout latency down"
+    assert [(t["enabled"], t["approved_by"]) for t in edited.json()["triggers"]] == [(True, ROOT_EMAIL)]
+    removed = api.delete(path)
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["triggers"] == []
+    assert api.delete(path).status_code == 404
+
+
+def test_a_link_to_an_alert_that_is_gone_is_refused_and_an_unknown_link_is_a_404(api, toolset, saved_ids):
+    saved, body = _person_saved(api, toolset, saved_ids)
+    gone = {"alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz", "kind": "alert"}
+
+    resp = api.post(f"saved/{saved['id']}/triggers", gone)
+    assert resp.status_code == 400, resp.text
+    assert (resp.json()["message"], resp.json()["reason"]) == ("The chosen alert no longer exists.", "alert_gone")
+    inline = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [gone]})
+    assert inline.status_code == 400, inline.text
+    too_many = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [gone] * 11})
+    assert too_many.status_code == 400, too_many.text
+    assert "at most 10 alerts" in too_many.json()["message"]
+    assert api.put(f"saved/{saved['id']}/triggers/nope", {"enabled": False}).status_code == 404
+    assert api.delete(f"saved/{saved['id']}/triggers/nope").status_code == 404
+
+
+def test_a_user_who_may_not_update_the_alert_cannot_attach_pause_resume_or_remove_its_link(api, toolset, saved_ids, alert, alert_stranger):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": alert["id"], "kind": "alert"}
+    stranger = api.as_user(alert_stranger)
+
+    resp = stranger.post(f"saved/{saved['id']}/triggers", link)
+
+    assert resp.status_code == 403, resp.text
+    assert (resp.json()["message"], resp.json()["reason"]) == ("You cannot update this alert.", "no_alert_rights")
+    assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
+    [trigger] = api.post(f"saved/{saved['id']}/triggers", link).json()["triggers"]
+    path = f"saved/{saved['id']}/triggers/{trigger['id']}"
+    for refused in (stranger.put(path, {"enabled": False}), stranger.put(path, {"enabled": True}), stranger.delete(path)):
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["message"] == "You cannot update this alert."
+    assert [t["enabled"] for t in api.get(f"saved/{saved['id']}").json()["triggers"]] == [True]
+
+
+def test_a_linked_alert_the_caller_may_not_read_is_kept_but_hidden(api, toolset, saved_ids, alert, alert_stranger):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    added = api.post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+    assert added.status_code == 200, added.text
+    [mine] = added.json()["triggers"]
+    assert (mine["alert_hidden"], mine["alert_name"], mine["alert_enabled"]) == (False, alert["name"], False)
+    stranger = api.as_user(alert_stranger)
+    path = f"saved/{saved['id']}"
+    # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the route.
+    wait_until(lambda: stranger.get(path).status_code == 200, timeout=60, msg="the module grant never reached the user")
+
+    [theirs] = stranger.get(path).json()["triggers"]
+
+    assert (theirs["id"], theirs["alert_id"], theirs["kind"], theirs["enabled"]) == (mine["id"], alert["id"], "alert", True)
+    assert (theirs["alert_hidden"], theirs["alert_name"], theirs["alert_enabled"], theirs["last_run"]) == (True, None, None, None)
+
+
+def test_a_user_who_may_not_edit_autoresolve_cannot_attach_one_as_it_is_created(api, toolset, alert, autoresolve_creator):
+    creator = api.as_user(autoresolve_creator)
+    body = {"name": unique("ar-api-saved"), "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
+    # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the route.
+    wait_until(lambda: creator.get("saved").status_code == 200, timeout=60, msg="the module grant never reached the user")
+
+    resp = creator.post("saved", {**body, "triggers": [{"alert_id": alert["id"], "kind": "alert"}]})
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["message"] == "Only someone who may edit AutoResolve can attach it to an alert."
+    assert resp.json()["reason"] == "cannot_attach"
+    assert body["name"] not in [s["name"] for s in api.get("saved").json()["autoresolve"]]
+
+
+def test_a_paused_link_names_who_paused_it_until_it_is_resumed(api, toolset, saved_ids, alert):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    added = api.post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+    assert added.status_code == 200, added.text
+    [trigger] = added.json()["triggers"]
+    assert (trigger["paused_by"], trigger["paused_at_us"]) == (None, None)
+    path = f"saved/{saved['id']}/triggers/{trigger['id']}"
+
+    [paused] = api.put(path, {"enabled": False}).json()["triggers"]
+
+    assert (paused["enabled"], paused["paused_by"]) == (False, ROOT_EMAIL)
+    assert abs(paused["paused_at_us"] - _now_us()) < 60 * 1_000_000
+    # Switching it off again is not a second pause: the first person and time stay.
+    [again] = api.put(path, {"enabled": False}).json()["triggers"]
+    assert (again["paused_by"], again["paused_at_us"]) == (ROOT_EMAIL, paused["paused_at_us"])
+    [of_alert] = api.get("saved", params={"alert_id": alert["id"]}).json()["autoresolve"]
+    assert [t["paused_by"] for t in of_alert["triggers"]] == [ROOT_EMAIL]
+    [resumed] = api.put(path, {"enabled": True}).json()["triggers"]
+    assert (resumed["enabled"], resumed["paused_by"], resumed["paused_at_us"]) == (True, None, None)
+
+
+def test_an_approved_link_is_not_resumed_once_its_mcp_was_deleted(api, new_toolset, saved_ids, alert):
+    gone = new_toolset()
+    saved, _ = _person_saved(api, gone, saved_ids)
+    added = api.post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+    assert added.status_code == 200, added.text
+    path = f"saved/{saved['id']}/triggers/{added.json()['triggers'][0]['id']}"
+    assert api.put(path, {"enabled": False}).status_code == 200
+    assert gone["delete"]().status_code == 200
+
+    resumed = api.put(path, {"enabled": True})
+
+    assert resumed.status_code == 400, resumed.text
+    assert resumed.json()["reason"] == "invalid_mcps"
+    assert gone["name"] in resumed.json()["message"]
+    assert [t["enabled"] for t in api.get(f"saved/{saved['id']}").json()["triggers"]] == [False]
+
+
+def test_an_alert_that_opens_incidents_starts_only_one_autoresolve(api, toolset, saved_ids, new_alert):
+    opens_incidents = new_alert(creates_incident=True)
+    first, _ = _person_saved(api, toolset, saved_ids)
+    second, body = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": opens_incidents["id"], "kind": "alert"}
+    added = api.post(f"saved/{first['id']}/triggers", link)
+    assert added.status_code == 200, added.text
+    [trigger] = added.json()["triggers"]
+
+    attached = api.post(f"saved/{second['id']}/triggers", link)
+    inline = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [link]})
+
+    for refused in (attached, inline):
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["message"] == ONE_AUTOMATIC.format(first["name"])
+        assert refused.json()["reason"] == "second_automatic"
+    assert api.get(f"saved/{second['id']}").json()["triggers"] == []
+    # A paused link starts nothing, so the alert takes another; the first one then cannot be switched back on.
+    path = f"saved/{first['id']}/triggers/{trigger['id']}"
+    assert api.put(path, {"enabled": False}).status_code == 200
+    assert api.post(f"saved/{second['id']}/triggers", link).status_code == 200
+    resumed = api.put(path, {"enabled": True})
+    assert resumed.status_code == 409, resumed.text
+    assert resumed.json()["message"] == ONE_AUTOMATIC.format(second["name"])
+
+
+def test_a_real_time_alert_cannot_start_an_autoresolve(api, toolset, saved_ids, new_alert):
+    real_time = new_alert(is_real_time=True)
+    saved, body = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": real_time["id"], "kind": "alert"}
+
+    attached = api.post(f"saved/{saved['id']}/triggers", link)
+    inline = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [link]})
+
+    for refused in (attached, inline):
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["message"] == "A real-time alert cannot start an AutoResolve."
+        assert refused.json()["reason"] == "realtime_alert"
+    assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
+
+
+def test_an_alert_edit_that_its_autoresolves_cannot_live_with_is_refused(api, toolset, saved_ids, new_alert):
+    alert = new_alert()
+    first, _ = _person_saved(api, toolset, saved_ids)
+    second, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": alert["id"], "kind": "alert"}
+    for saved in (first, second):
+        assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 200
+    names = f"{first['name']}, {second['name']}"
+
+    real_time = alert["edit"](is_real_time=True)
+    opens_incidents = alert["edit"](creates_incident=True)
+
+    assert real_time.status_code == 400, real_time.text
+    assert real_time.json()["reason"] == "realtime_alert"
+    assert real_time.json()["message"] == REAL_TIME_LINKED.format(names)
+    assert opens_incidents.status_code == 409, opens_incidents.text
+    assert opens_incidents.json()["reason"] == "second_automatic"
+    assert opens_incidents.json()["message"] == TWO_AUTOMATIC.format(names)
+    # Neither refused edit was saved, and an edit that switches neither on still is.
+    assert alert["edit"](description="Checkout errors").status_code == 200
+    stored = alert["read"]()
+    assert (stored["is_real_time"], stored["creates_incident"], stored["description"]) == (False, False, "Checkout errors")
+    # With one link left the alert may open incidents; a real-time alert takes none.
+    [trigger] = api.get(f"saved/{second['id']}").json()["triggers"]
+    assert api.delete(f"saved/{second['id']}/triggers/{trigger['id']}").status_code == 200
+    assert alert["edit"](creates_incident=True).status_code == 200
+    refused = alert["edit"](creates_incident=True, is_real_time=True)
+    assert (refused.status_code, refused.json()["message"]) == (400, REAL_TIME_LINKED.format(first["name"]))
+
+
+# ---------------------------------------------------------------------------
+# The firing path
+# ---------------------------------------------------------------------------
+
+
+def _run_started_by_a_firing(api, saved_id):
+    """The id of the run a firing started for the saved AutoResolve; teardown declines it if it still waits."""
+    runs = wait_until(lambda: api.runs_of(saved_id), timeout=FIRING_TIMEOUT, interval=1, msg=f"no firing started a run of {saved_id}")
+    api.started.append(runs[-1]["id"])
+    return runs[-1]["id"]
+
+
+def _replanned(api, run, correction):
+    """Sends `correction` on the waiting `run` and returns the run once it waits again, on its new plan."""
+    sent = api.post(f"runs/{run['id']}/replan", correction)
+    assert sent.status_code == 204, sent.text
+    old = run["plan"]["fingerprint"]
+
+    def again():
+        new = api.run(run["id"])
+        return new if new["state"] == WAITING and new["plan"]["fingerprint"] != old else None
+
+    return wait_until(again, timeout=RUN_TIMEOUT, msg=f"no new plan after the correction on run {run['id']}")
+
+
+def test_a_firing_starts_a_run_of_a_linked_autoresolve_and_none_of_a_paused_one(api, toolset, saved_ids, new_alert):
+    fires = new_alert(fires=True)
+    on, body = _person_saved(api, toolset, saved_ids)
+    paused, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": fires["id"], "kind": "alert"}
+    assert api.post(f"saved/{on['id']}/triggers", link).status_code == 200
+    added = api.post(f"saved/{paused['id']}/triggers", link)
+    assert added.status_code == 200, added.text
+    [off] = added.json()["triggers"]
+    assert api.put(f"saved/{paused['id']}/triggers/{off['id']}", {"enabled": False}).status_code == 200
+
+    fires["turn_on"]()
+    run = api.waiting(_run_started_by_a_firing(api, on["id"]))
+
+    assert (run["autoresolve"]["id"], run["goal"]) == (on["id"], body["goal"])
+    trigger = run["trigger"]
+    assert (trigger["kind"], trigger["alert_id"]) == ("alert", fires["id"])
+    assert trigger["label"] == f"Started by the alert {fires['name']}"
+    # One firing reaches every link of the alert, and the run above has planned since: the paused link started none.
+    assert api.runs_of(paused["id"]) == []
+
+
+def test_a_run_an_alert_starts_without_a_slack_channel_is_approved_on_its_page(api, toolset, saved_ids, new_alert):
+    if api.get("summary").json()["has_slack_channel"]:
+        skip_or_fail("This org has a Slack channel for approvals: the server must run with Slack approval off.")
+    fires = new_alert(fires=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    idle, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": fires["id"], "kind": "alert"}
+    assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 200
+    assert api.post(f"saved/{idle['id']}/triggers", {**link, "kind": "incident"}).status_code == 200
+
+    fires["turn_on"]()
+    run = api.waiting(_run_started_by_a_firing(api, saved["id"]))
+    # One run is enough: a later firing would start the next one once this run ends.
+    fires["turn_off"]()
+
+    assert run["can_approve"] is True
+    resp = api.approve(run, change_option(run))
+    assert resp.status_code == 204, resp.text
+    ended = api.wait_for(run["id"], ("worked",))
+    assert ended["approved_by"].lower() == ROOT_EMAIL
+    # The run is the alert's own: the list narrows to it, and the link shows it as its last run.
+    of_alert = api.get("runs", params={"alert_id": fires["id"]}).json()["runs"]
+    assert [r["id"] for r in of_alert] == [run["id"]]
+    assert api.get("runs", params={"alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz"}).json()["runs"] == []
+    [shown] = api.get(f"saved/{saved['id']}").json()["triggers"]
+    last = shown["last_run"]
+    assert (last["id"], last["state"], last["created_at_us"]) == (run["id"], "worked", of_alert[0]["created_at_us"])
+    assert last["ended_at_us"] >= last["created_at_us"]
+    # The other AutoResolve only proposes on this alert's incidents, so the alert started no run of it.
+    assert [t["last_run"] for t in api.get(f"saved/{idle['id']}").json()["triggers"]] == [None]
+
+
+def test_a_correction_remembered_on_an_alerts_run_names_that_alert(api, toolset, saved_ids, new_alert):
+    fires = new_alert(fires=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    assert api.post(f"saved/{saved['id']}/triggers", {"alert_id": fires["id"], "kind": "alert"}).status_code == 200
+    fires["turn_on"]()
+    by_alert = api.waiting(_run_started_by_a_firing(api, saved["id"]))
+    fires["turn_off"]()
+    note = {"kind": "wrong_fix", "remember": True}
+
+    by_alert = _replanned(api, by_alert, {**note, "note": "Add replicas instead of restarting."})
+    # The alert's run still waits for approval: a person's run of the same AutoResolve starts beside it.
+    started = api.post(f"saved/{saved['id']}/run")
+    assert started.status_code == 201, started.text
+    api.started.append(started.json()["run_id"])
+    by_person = _replanned(api, api.waiting(started.json()["run_id"]), {**note, "note": "Check the deploy first."})
+
+    listed = api.get(f"saved/{saved['id']}/corrections").json()
+    assert listed["total"] == 2
+    by_note = {c["note"]: (c["run_id"], c["alert_id"], c["alert_name"]) for c in listed["corrections"]}
+    assert by_note == {
+        "Add replicas instead of restarting.": (by_alert["id"], fires["id"], fires["name"]),
+        "Check the deploy first.": (by_person["id"], None, None),
+    }
+
+
+def test_a_firing_that_opens_an_incident_starts_its_run_after_the_analysis_with_its_cause(
+    api, toolset, saved_ids, new_alert, analysis
+):
+    cause = f"checkout ran out of memory ({unique('cause')})"
+    analysis(cause, hold_secs=ANALYSIS_HOLD_SECS)
+    opens_incidents = new_alert(fires=True, creates_incident=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": opens_incidents["id"], "kind": "alert"}
+    assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 200
+
+    opens_incidents["turn_on"]()
+    run_id = _run_started_by_a_firing(api, saved["id"])
+    held = api.run(run_id)
+    run = api.wait_for(run_id, (WAITING,), timeout=ANALYSIS_HOLD_SECS + RUN_TIMEOUT)
+
+    assert held["state"] == "waiting_analysis", f"the run did not wait for the analysis: {held['state']}"
+    assert (run["trigger"]["kind"], run["trigger"]["alert_id"]) == ("alert", opens_incidents["id"])
+    turns = requests.get(f"{MOCK_URL}/_mock/requests", timeout=10).json()["turns"]
+    [plan] = [t for t in turns if t["run_id"] == run_id and t["phase"] == "plan"]
+    assert plan["trigger"]["context"]["analysis"]["probable_cause"] == cause
+
+
+def test_a_run_waiting_for_its_analysis_ends_when_its_alert_is_switched_off(api, toolset, saved_ids, new_alert, analysis):
+    analysis("checkout ran out of memory", hold_secs=OVERTAKEN_HOLD_SECS)
+    opens_incidents = new_alert(fires=True, creates_incident=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": opens_incidents["id"], "kind": "alert"}
+    assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 200
+    opens_incidents["turn_on"]()
+    run_id = _run_started_by_a_firing(api, saved["id"])
+    held = api.run(run_id)
+
+    opens_incidents["turn_off"]()
+
+    assert held["state"] == "waiting_analysis", f"the run did not wait for the analysis: {held['state']}"
+    ended = api.wait_for(run_id, ("failed",), timeout=OVERTAKEN_HOLD_SECS + SWEEP_TIMEOUT)
+    assert ended["outcome"]["error"] == "Its alert was switched off before this run started."
+    turns = requests.get(f"{MOCK_URL}/_mock/requests", timeout=10).json()["turns"]
+    assert [t for t in turns if t["run_id"] == run_id] == [], "the run was ended before any planning turn"
+
+
+def test_two_alerts_each_start_their_own_run_of_one_autoresolve(api, toolset, saved_ids, new_alert):
+    first, second = new_alert(fires=True), new_alert(fires=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    for alert in (first, second):
+        assert api.post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"}).status_code == 200
+
+    first["turn_on"]()
+    second["turn_on"]()
+
+    def both_started():
+        runs = api.runs_of(saved["id"])
+        return runs if len(runs) >= 2 else None
+
+    runs = wait_until(both_started, timeout=FIRING_TIMEOUT, interval=1, msg="the two alerts did not each start a run")
+    api.started.extend(r["id"] for r in runs)
+    first["turn_off"]()
+    second["turn_off"]()
+    # Neither waited for the other to end: both runs are live at once, one per alert.
+    assert {r["trigger"]["alert_id"] for r in runs} == {first["id"], second["id"]}
+    assert len(runs) == 2, [r["trigger"] for r in runs]
+    assert all(api.waiting(r["id"])["state"] == WAITING for r in runs)
+    shown = api.get(f"saved/{saved['id']}").json()["triggers"]
+    assert {t["alert_id"]: t["last_run"]["id"] for t in shown} == {r["trigger"]["alert_id"]: r["id"] for r in runs}
+    # A person's run takes the one place no alert holds; a second person's run is refused.
+    by_person = api.post(f"saved/{saved['id']}/run")
+    assert by_person.status_code == 201, by_person.text
+    api.started.append(by_person.json()["run_id"])
+    again = api.post(f"saved/{saved['id']}/run")
+    assert (again.status_code, again.json()["reason"]) == (409, "run_in_progress"), again.text
+
+
+@pytest.mark.parametrize("how", WAIT_ENDED_BY)
+def test_a_run_waiting_for_its_analysis_ends_at_once(api, toolset, saved_ids, new_alert, analysis, how):
+    analysis("checkout ran out of memory", hold_secs=OVERTAKEN_HOLD_SECS)
+    opens_incidents = new_alert(fires=True, creates_incident=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    added = api.post(f"saved/{saved['id']}/triggers", {"alert_id": opens_incidents["id"], "kind": "alert"})
+    assert added.status_code == 200, added.text
+    link = f"saved/{saved['id']}/triggers/{added.json()['triggers'][0]['id']}"
+    opens_incidents["turn_on"]()
+    run_id = _run_started_by_a_firing(api, saved["id"])
+    held = api.run(run_id)
+
+    ending = {
+        "a person cancels it": lambda: api.post(f"runs/{run_id}/decline"),
+        "its link is paused": lambda: api.put(link, {"enabled": False}),
+        "its link is removed": lambda: api.delete(link),
+    }[how]()
+
+    assert held["state"] == "waiting_analysis", f"the run did not wait for the analysis: {held['state']}"
+    assert ending.status_code in (200, 204), ending.text
+    state, reason = WAIT_ENDED_BY[how]
+    ended = api.run(run_id)
+    assert ended["state"] == state, f"{how}: {ended['state']} {ended.get('outcome')}"
+    assert ended["outcome"]["error"].lower() == reason.format(who=ROOT_EMAIL).lower()
+    if state == "declined":
+        assert ended["declined_by"].lower() == ROOT_EMAIL
+    turns = requests.get(f"{MOCK_URL}/_mock/requests", timeout=10).json()["turns"]
+    assert [t for t in turns if t["run_id"] == run_id] == [], "the run was ended before any planning turn"
+
+
+def test_a_user_who_may_not_approve_cannot_cancel_a_run_that_waits_for_its_analysis(
+    api, toolset, saved_ids, new_alert, analysis, rbac
+):
+    analysis("checkout ran out of memory", hold_secs=OVERTAKEN_HOLD_SECS)
+    opens_incidents = new_alert(fires=True, creates_incident=True)
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    link = {"alert_id": opens_incidents["id"], "kind": "alert"}
+    assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 200
+    user = api.as_user(rbac["session"])
+    # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the routes.
+    wait_until(lambda: user.get("summary").status_code == 200, timeout=60, msg="the module grant never reached the user")
+    opens_incidents["turn_on"]()
+    run_id = _run_started_by_a_firing(api, saved["id"])
+
+    refused = user.post(f"runs/{run_id}/decline")
+    after = api.run(run_id)
+
+    assert refused.status_code == 403, refused.text
+    assert {"kind": "org_admins", "name": "Org admins"} in refused.json()["approvers"]
+    assert after["state"] == "waiting_analysis", f"a refused cancel ended the run: {after['state']}"
 
 
 def test_the_routes_o2_ai_reports_through_refuse_a_person(api, new_run):

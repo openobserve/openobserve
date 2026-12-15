@@ -1933,6 +1933,8 @@ mod tests {
             "_o2_service_verdicts",
             "_o2_service_requests_total",
             "_o2_sessionreplay_resources",
+            config::meta::telemetry_advisor::FACTS_STREAM,
+            config::meta::telemetry_advisor::FINDINGS_STREAM,
         ] {
             let err = handle_request(
                 0,

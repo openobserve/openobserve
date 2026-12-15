@@ -185,6 +185,31 @@ vi.mock("@/services/online-evals.service", async (importOriginal) => {
     },
   });
 });
+vi.mock("@/services/secrets", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock((await importOriginal()) as any, {
+    default: {
+      list: vi.fn(async () => ({
+        data: {
+          secrets: [
+            {
+              id: "2abcKsuid",
+              name: "slack_token",
+              source: "local",
+              allowed_hosts: ["hooks.slack.com"],
+            },
+            {
+              id: "2defKsuid",
+              name: "pd_key",
+              source: "pointer",
+              allowed_hosts: ["*.pagerduty.com"],
+            },
+          ],
+        },
+      })),
+    },
+  });
+});
 vi.mock("@/services/llm-queues.service", () => ({
   default: { list: vi.fn(async () => [{ id: "review-queue", name: "Review Queue" }]) },
 }));
@@ -214,6 +239,7 @@ import pipelineService from "@/services/pipelines";
 import RePatternsService from "@/services/regex_pattern";
 import reportService from "@/services/reports";
 import savedviewsService from "@/services/saved_views";
+import secretsService from "@/services/secrets";
 import serviceAccountService from "@/services/service_accounts";
 import syntheticsService from "@/services/synthetics";
 import downtimesService from "@/services/downtimes";
@@ -940,6 +966,27 @@ describe("useRoleEntityLoaders - flat resource loaders", () => {
       folder,
       ["entityId"],
       [{ entityId: "welcome", name: "Welcome" }],
+      false,
+      "name",
+    );
+  });
+});
+
+describe("useRoleEntityLoaders - secrets", () => {
+  it("lists secrets by id, labelled by name, with no children", async () => {
+    const { getResourceEntities, updateResourceEntities } = setup();
+    const resource = row({ resourceName: "secrets" });
+
+    await expect(getResourceEntities(resource as any)).resolves.toBe(true);
+
+    expect(secretsService.list).toHaveBeenCalledWith(ORG);
+    expect(updateResourceEntities).toHaveBeenCalledWith(
+      "secrets",
+      ["id"],
+      [
+        { id: "2abcKsuid", name: "slack_token" },
+        { id: "2defKsuid", name: "pd_key" },
+      ],
       false,
       "name",
     );

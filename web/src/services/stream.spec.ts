@@ -397,23 +397,6 @@ describe("stream service", () => {
         "/api/default/streams/job:http_requests:rate5m?type=metrics&delete_all=true",
       );
     });
-
-    it("encodes the stream name for trace field values", async () => {
-      mockHttpInstance.get.mockResolvedValue({ data: {} });
-
-      await stream.tracesFieldValues({
-        org_identifier: "default",
-        stream_name: hostile,
-        fields: ["a"],
-        size: 10,
-        start_time: 1,
-        end_time: 2,
-      });
-
-      expect(mockHttpInstance.get.mock.calls[0][0]).toMatch(
-        /^\/api\/default\/\.\.%2F\.\.%2F\.\.%2Fconfig%2Flogout%3F\/_values\?/,
-      );
-    });
   });
 
   describe("updateSettings", () => {
@@ -592,49 +575,6 @@ describe("stream service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/${params.stream_name}/_values?fields=field1&size=${params.size}&start_time=${params.start_time}&end_time=${params.end_time}`,
-      );
-    });
-  });
-
-  describe("tracesFieldValues", () => {
-    it("should make GET request with basic parameters", async () => {
-      const params = {
-        org_identifier: "org123",
-        stream_name: "traces",
-        fields: ["service_name", "operation_name"],
-        size: 100,
-        start_time: 1640995200,
-        end_time: 1641081600,
-      };
-
-      mockHttpInstance.get.mockResolvedValue({ data: [] });
-
-      await stream.tracesFieldValues(params);
-
-      expect(mockHttpInstance.get).toHaveBeenCalledWith(
-        `/api/${params.org_identifier}/${params.stream_name}/_values?fields=service_name,operation_name&size=${params.size}&start_time=${params.start_time}&end_time=${params.end_time}`,
-      );
-    });
-
-    it("should make GET request with all parameters", async () => {
-      const params = {
-        org_identifier: "org123",
-        stream_name: "traces",
-        fields: ["service_name"],
-        size: 50,
-        start_time: 1640995200,
-        end_time: 1641081600,
-        filter: "status_code=200",
-        type: "traces",
-        keyword: "user",
-      };
-
-      mockHttpInstance.get.mockResolvedValue({ data: [] });
-
-      await stream.tracesFieldValues(params);
-
-      expect(mockHttpInstance.get).toHaveBeenCalledWith(
-        `/api/${params.org_identifier}/${params.stream_name}/_values?fields=service_name&size=${params.size}&start_time=${params.start_time}&end_time=${params.end_time}&filter=${params.filter}&type=${params.type}&keyword=${params.keyword}`,
       );
     });
   });

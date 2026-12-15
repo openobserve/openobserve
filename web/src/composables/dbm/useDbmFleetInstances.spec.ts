@@ -124,4 +124,21 @@ describe("loadDbmFleetInstances", () => {
     await flushPromises();
     expect(service.getInstances).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps the newer window's fleet when the older window's answer lands last", async () => {
+    let releaseOld: (value: unknown) => void = () => {};
+    service.getInstances
+      .mockImplementationOnce(() => new Promise((resolve) => (releaseOld = resolve)) as any)
+      .mockResolvedValueOnce({
+        data: { hits: [{ db_system: "mssql", db_instance: "sql-new" }] },
+      } as any);
+    const picker = useDbmFleetInstances();
+
+    const older = picker.load({ org: "race", startTime: START, endTime: END });
+    await picker.load({ org: "race", startTime: START + 600_000_000, endTime: END + 600_000_000 });
+    releaseOld({ data: { hits: [{ db_system: "mysql", db_instance: "my-old" }] } });
+    await older;
+
+    expect(picker.hits.value).toEqual([{ db_system: "mssql", db_instance: "sql-new" }]);
+  });
 });

@@ -20,6 +20,14 @@
     regions that start together can both claim it, so do not use it as a lock.
   - A job gated only on `LOCAL_NODE.is_scheduler()` runs in every region. If it must run in one
     region, it must read the election claim.
+- A querier always leads a search. Code already on a querier calls the local
+  `SearchService::search*`; code on any other node (scheduler jobs included) searches through
+  `grpc_search` / `grpc_search_multi` in `src/search_service/src/grpc_search.rs`, which always pick
+  a Background querier.
+  - An HTTP handler that runs a search needs its route in `QUERIER_ROUTES`
+    (`src/config/src/router.rs`); the router sends any other route to an ingester. Add the route
+    instead of calling `grpc_search` from the handler.
+  - A job or `AgentSearchMode::Partition` request runs by partitions.
 - Search plans on leaders and followers never run with `target_partitions = 1` (the floor is 2),
   so do not design for it or flag it in review.
 
@@ -131,6 +139,12 @@ Applies to every NEW table and column (SQLite and PostgreSQL alike):
   `memory_budget().quota(..)`. Reject it in review otherwise.
 - Never size memory from `cfg.limit.mem_total` or `sysinfo::get_memory_limit`.
   clippy `disallowed-methods` blocks `get_memory_limit`; review blocks `mem_total` readers.
+
+## Generated SQL
+
+- Use `approx_distinct(x)`, not `count(DISTINCT x)`, which keeps a hash set per group
+  and can OOM a high-cardinality `GROUP BY` (#17803). Use `count(*)` when rows are
+  already distinct; keep `count(DISTINCT)` only where an exact number is required.
 
 ## Feature-owned internal streams
 

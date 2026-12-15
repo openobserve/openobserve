@@ -18,14 +18,14 @@ use std::time::Duration;
 use config::{
     TIMESTAMP_COL_NAME,
     meta::{
-        search::{Query, Request, Response as SearchResponse, SearchEventType, default_use_cache},
+        search::{Request, Response as SearchResponse, SearchEventType, default_use_cache},
         stream::StreamType,
         traces::session::{key_in_predicate, quote_identifier},
     },
     utils::json,
 };
 use infra::errors::{Error, ErrorCodes};
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::{CacheMode, SearchInput};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -98,19 +98,10 @@ impl RumQuery {
 
     /// Asks for one row past the limit to detect truncation.
     fn request(self, sql: String, range: (i64, i64), budget: Duration) -> Request {
-        Request {
-            query: Query {
-                sql,
-                size: self.limit() as i64 + 1,
-                start_time: range.0,
-                end_time: range.1,
-                ..Default::default()
-            },
-            timeout: budget.as_millis().div_ceil(1000) as i64,
-            search_type: Some(SearchEventType::RUM),
-            use_cache: default_use_cache(),
-            ..Default::default()
-        }
+        Request::new(sql, range.0, range.1)
+            .with_size(self.limit() as i64 + 1)
+            .with_timeout(budget.as_millis().div_ceil(1000) as i64)
+            .with_search_type(SearchEventType::RUM)
     }
 }
 
@@ -248,8 +239,9 @@ impl LookupContext {
 
         let sql = query.sql(&self.trace_columns, &self.result_columns, ids);
         let request = query.request(sql, range, remaining);
-        let search = collect::search(
+        let search = search_service::search(
             SearchInput::new(&trace_id, &self.org_id, StreamType::Logs, request)
+                .with_cache(CacheMode::from_flags(default_use_cache(), false))
                 .with_user_id(Some(self.user_id.as_str())),
         );
 
@@ -301,7 +293,9 @@ impl LookupContext {
         {
             let org_id = self.org_id.clone();
             tokio::spawn(async move {
-                if let Err(e) = search_service::cancel_query(&org_id, &trace_id).await {
+                if let Err(e) =
+                    search_service::query_manager::cancel_query(&org_id, &trace_id).await
+                {
                     log::warn!(
                         "[trace_id {trace_id}] rum lookup could not cancel a timed-out query: {e}"
                     );

@@ -98,7 +98,7 @@ describe("logs recent-searches focus dropdown and the editor's Escape", () => {
     expect(wrapper.find(".query-editor-placeholder-overlay").exists()).toBe(true);
   });
 
-  it("does not open when an edit clears the focused editor, and closes an open list on the next character", async () => {
+  it("opens on any edit that leaves the editor empty, and closes on the next character", async () => {
     store.state.zoConfig.query_history_enabled = true;
     wrapper = mount(SearchBar, {
       attachTo: document.body,
@@ -117,19 +117,48 @@ describe("logs recent-searches focus dropdown and the editor's Escape", () => {
     expect(vm.recentFocusOpen).toBe(false);
 
     vm.onEditorUserEdit(true, false);
-    expect(vm.recentFocusOpen).toBe(false);
+    expect(vm.recentFocusOpen).toBe(true);
     vm.onEditorUserEdit(false, true);
     expect(vm.recentFocusOpen).toBe(false);
+    delete store.state.zoConfig.query_history_enabled;
+  });
 
+  it("stays closed on clearing after Escape, and the next edit clears the dismissal", async () => {
+    store.state.zoConfig.query_history_enabled = true;
+    wrapper = mount(SearchBar, {
+      attachTo: document.body,
+      global: {
+        provide: { store },
+        plugins: [i18n, router],
+        stubs: { QueryEditor: true, RecentSearchesFocusDropdown: true },
+      },
+    });
+    const vm = wrapper.vm as unknown as FocusDropdownVm & {
+      onEditorUserEdit: (isBlank: boolean, wasBlank: boolean) => void;
+      onRecentEditorKeydown: (event: KeyboardEvent) => void;
+      searchObj: { data: { editorValue: string; query: string } };
+    };
     vm.searchObj.data.editorValue = "";
     vm.onQueryEditorFocus();
     expect(vm.recentFocusOpen).toBe(true);
-    vm.onEditorUserEdit(true, true);
-    expect(vm.recentFocusOpen).toBe(true);
-    vm.onEditorUserEdit(false, true);
+
+    const monaco = document.createElement("div");
+    monaco.className = "monaco-editor";
+    document.body.appendChild(monaco);
+    const key = (k: string) => {
+      const event = new KeyboardEvent("keydown", { key: k, cancelable: true, bubbles: true });
+      Object.defineProperty(event, "target", { value: monaco });
+      vm.onRecentEditorKeydown(event);
+      return event;
+    };
+    key("Escape");
     expect(vm.recentFocusOpen).toBe(false);
     vm.onEditorUserEdit(true, false);
     expect(vm.recentFocusOpen).toBe(false);
+    vm.onEditorUserEdit(false, true);
+    vm.onEditorUserEdit(true, false);
+    expect(vm.recentFocusOpen).toBe(true);
+    monaco.remove();
     delete store.state.zoConfig.query_history_enabled;
   });
 
@@ -175,7 +204,6 @@ describe("logs recent-searches focus dropdown and the editor's Escape", () => {
     vm.recentFocusOpen = false;
 
     dropdown.vm.$emit("dismiss");
-    vm.onEditorUserEdit(false, true);
     vm.onEditorUserEdit(true, false);
     expect(vm.recentFocusOpen).toBe(false);
     delete store.state.zoConfig.query_history_enabled;

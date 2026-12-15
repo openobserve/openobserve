@@ -46,10 +46,9 @@ use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{AuthExtractor, UserEmail, ai_caller, is_ofga_object_visible},
-    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections},
+    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
 };
 use serde::Serialize;
-use utoipa::ToSchema;
 
 use super::error::{self, AiErrorCode, AiErrorEnvelope};
 
@@ -77,7 +76,7 @@ static REFRESHING: AtomicBool = AtomicBool::new(false);
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 
 /// `GET /api/{org_id}/ai/capabilities`; every field is optional to the client, absent is unknown.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Capabilities {
     pub health: Health,
     /// The configured model alias o2-ai reports, never a provider id under redaction.
@@ -204,13 +203,13 @@ impl Capabilities {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gate {
     OffForOrg,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Health {
     pub status: HealthStatus,
     /// RFC 3339 time of the check this status comes from.
@@ -221,7 +220,7 @@ pub struct Health {
     pub approvals_enforced: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthStatus {
     Ok,
@@ -230,14 +229,14 @@ pub enum HealthStatus {
 }
 
 /// The latest failure; `message` is a fixed server sentence, never upstream text.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LastError {
     pub message: String,
     pub at: String,
 }
 
 /// One agent as this user sees it in the picker.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AgentRow {
     pub id: String,
     pub name: String,
@@ -250,7 +249,7 @@ pub struct AgentRow {
 }
 
 /// Why an agent is listed but cannot be sent to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentBlock {
     Role,
@@ -259,13 +258,13 @@ pub enum AgentBlock {
 }
 
 /// Extensions one approval card allows, per budget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ExtendBudgets {
     pub user: u32,
     pub background: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolsetSummary {
     pub id: String,
     pub name: String,
@@ -273,7 +272,7 @@ pub struct ToolsetSummary {
 }
 
 /// `POST /api/{org_id}/ai/capabilities/test`.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TestResult {
     pub ok: bool,
     pub duration_ms: u64,
@@ -281,7 +280,7 @@ pub struct TestResult {
     pub error: Option<TestError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TestError {
     pub code: String,
     pub message: String,
@@ -595,27 +594,6 @@ impl Settings {
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/capabilities",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetAiCapabilities",
-    summary = "What the caller may do with Autobot",
-    description = "Every org member may read it. `can_*` are the caller's permissions on the \
-                   routes they describe (chat, approve an action, share, read a share), \
-                   evaluated by the same permission check those routes use. `health` comes \
-                   from a per-node cache; after 30 s it is refreshed in the background while \
-                   the previous result is served. `last_error.message` is a fixed sentence. \
-                   No internal URL or secret is returned.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Capabilities", body = Capabilities),
-        (status = 403, description = "Not a member of the organization", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn get_capabilities(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -662,26 +640,6 @@ pub async fn get_capabilities(
     Json(capabilities).into_response()
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/capabilities/test",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "TestAiCapabilities",
-    summary = "Check that Autobot answers",
-    description = "Org admins and root only. Runs o2-ai's health check and one discovery round \
-                   trip, bypassing the health cache and refreshing it. Creates no chat and \
-                   spends no credit. At most one test per organization and one per user every \
-                   10 s on a node.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Test result", body = TestResult),
-        (status = 403, description = "Not an organization admin", body = Object),
-        (status = 429, description = "A test of this organization or by this user ran less than 10 s ago (`rate_limited`)", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn test_capabilities(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -791,6 +749,18 @@ pub(crate) async fn is_org_admin(org_id: &str, user_id: &str) -> bool {
         || openobserve_core::users::get_user(Some(org_id), user_id)
             .await
             .is_some_and(|user| matches!(user.role, UserRole::Admin | UserRole::Root))
+}
+
+/// Whether the caller may use the Autobot toolset and shared-memory APIs at all.
+pub(crate) async fn may_manage_autobot(org_id: &str, user_id: &str) -> bool {
+    let rbac = rbac_on();
+    may_manage(rbac, !rbac && is_org_admin(org_id, user_id).await)
+}
+
+/// With RBAC on, the route's own check is the gate; without it nothing else limits who reaches
+/// toolset credentials or shared memory, so only org admins and root may.
+pub(crate) fn may_manage(rbac_on: bool, is_org_admin: bool) -> bool {
+    rbac_on || is_org_admin
 }
 
 async fn evaluate<F, Fut>(org_id: &str, allowed: F) -> Permissions

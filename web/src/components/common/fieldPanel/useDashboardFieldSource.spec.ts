@@ -1271,6 +1271,22 @@ describe("values", () => {
     expect(sentSql()).toBe('SELECT * FROM "app_logs" WHERE (status = 200)');
   });
 
+  it("asks a joined stream of another type for its values with that type (#9945)", () => {
+    query().joins = [{ stream: "cpu", streamAlias: "stream_0", streamType: "metrics" }];
+    withGroups(appGroup(), {
+      name: "cpu",
+      stream_alias: "stream_0",
+      schema: [{ name: "host", type: "Utf8" }],
+      settings: {},
+    });
+    const source = mountSource()();
+    source.openField(rowNamed(source, "host"));
+    expect(valuesMock.fetchFieldValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fields: ["host"], stream_name: "cpu", stream_type: "metrics" }),
+      expect.anything(),
+    );
+  });
+
   it("ignores the builder filter once the query joins another stream", () => {
     fields().filter = {
       filterType: "group",
@@ -1855,6 +1871,50 @@ describe("values", () => {
       row._uid,
     );
     expect(source.valuesRequest(row)).toMatchObject(window);
+  });
+
+  it("reads a joined enrichment table's values around its documents (#9945)", () => {
+    const stats = { doc_time_min: 10_000_000_000, doc_time_max: 20_000_000_000 };
+    query().joins = [{ stream: "geo", streamAlias: "stream_0", streamType: "enrichment_tables" }];
+    withGroups(appGroup(), {
+      name: "geo",
+      stream_alias: "stream_0",
+      schema: [{ name: "country", type: "Utf8" }],
+      settings: {},
+      stats,
+    });
+    const source = mountSource()();
+    const row = rowNamed(source, "country");
+    source.openField(row);
+    const window = enrichmentValuesRange(stats);
+    expect(valuesMock.fetchFieldValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        stream_name: "geo",
+        stream_type: "enrichment_tables",
+        start_time: window.startTime,
+        end_time: window.endTime,
+      }),
+      row._uid,
+    );
+    expect(source.valuesRequest(row)).toMatchObject({
+      streamType: "enrichment_tables",
+      ...window,
+    });
+  });
+
+  it("describes a joined stream's values request with its own type (#9945)", () => {
+    query().joins = [{ stream: "cpu", streamAlias: "stream_0", streamType: "metrics" }];
+    withGroups(appGroup(), {
+      name: "cpu",
+      stream_alias: "stream_0",
+      schema: [{ name: "host", type: "Utf8" }],
+      settings: {},
+    });
+    const source = mountSource()();
+    expect(source.valuesRequest(rowNamed(source, "host"))).toMatchObject({
+      streamName: "cpu",
+      streamType: "metrics",
+    });
   });
 
   it("closes an open field whose row left the list", async () => {

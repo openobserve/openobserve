@@ -328,7 +328,7 @@ export class PipelinesPage {
           '[data-test-message="Please connect all nodes before saving"]'
         ).first();
         this.logsOptionRole = page.getByRole("option", { name: "logs" });
-        this.fileInput = page.locator('input[type="file"]');
+        this.fileInput = page.locator('[data-test="add-enrichment-table-file-field"]');
 
         // Scheduled Pipeline Validation locators (Issue #9901 regression tests)
         this.validateAndCloseBtn = page.locator('[data-test="stream-routing-query-save-btn"]');
@@ -1102,7 +1102,7 @@ export class PipelinesPage {
 
     async uploadEnrichmentTable(fileName, fileContentPath) {
         // Set the file to be uploaded
-        const inputFile = await this.page.locator('input[type="file"]');
+        const inputFile = this.fileInput;
         await inputFile.setInputFiles(fileContentPath);
 
         // Enter the file name
@@ -4372,9 +4372,13 @@ export class PipelinesPage {
         return this.page.locator('[data-test="pipeline-history-details-dialog"]');
     }
 
+    get historyTableRows() {
+        return this.page.locator('[data-test="pipeline-history-table"] tbody:not([data-test="o2-table-skeleton-body"]):not([data-test-stale]) tr');
+    }
+
     /** History rows of one pipeline; rows carry no per-row test id, so they are matched by name. */
     historyRowsFor(pipelineName) {
-        return this.page.locator('[data-test="pipeline-history-table"] tbody tr').filter({ hasText: pipelineName });
+        return this.historyTableRows.filter({ hasText: pipelineName });
     }
 
     historyRowWithStatus(pipelineName, status) {
@@ -4394,7 +4398,15 @@ export class PipelinesPage {
         const select = this.page.locator('[data-test="pipeline-history-search-select"]');
         await select.click();
         await this.page.keyboard.type(pipelineName);
+        const filteredHistory = this.page.waitForResponse((r) => {
+            const url = new URL(r.url());
+            return url.pathname.endsWith('/pipelines/history') && url.searchParams.has('pipeline_id') && r.request().method() === 'GET';
+        }, { timeout: 20000 });
         await this.page.getByRole('option', { name: pipelineName, exact: true }).click();
+        expect((await filteredHistory).ok()).toBe(true);
+        // The table keeps the old rows until the fetch settles; matching earlier would click a row that then moves.
+        await expect(this.page.locator('[data-test="pipeline-history-table"] [data-test="o2-table"]')).toHaveAttribute('data-test-loading', 'false', { timeout: 15000 });
+        await expect(this.historyTableRows.filter({ hasNotText: pipelineName })).toHaveCount(0, { timeout: 15000 });
     }
 
     // ========== Pipeline JSON editor ==========
@@ -4483,7 +4495,9 @@ export class PipelinesPage {
     }
 
     async selectListRow(pipelineName) {
-        await this.pipelineListRow(pipelineName).locator('[data-test="o2-table-select-cell"]').getByRole('checkbox').click();
+        const checkbox = this.pipelineListRow(pipelineName).locator('[data-test="o2-table-select-cell"]').getByRole('checkbox');
+        await checkbox.click();
+        await expect(checkbox).toBeChecked();
     }
 
     /** @param {'pause'|'resume'|'delete'} action - delete is confirmed in its dialog */
@@ -4496,4 +4510,75 @@ export class PipelinesPage {
         }
     }
 
+    paletteNode(subtype, ioType) {
+        return this.page.locator(`[data-test="pipeline-node-sidebar-${subtype}-${ioType}-btn"]`);
+    }
+
+    get pipelineNodeInputStreamNode() {
+        return this.page.locator('[data-test="pipeline-node-input-stream-node"]');
+    }
+
+    get draftRestoreDialog() {
+        return this.page.locator('[data-test="editor-draft-restore-dialog"]');
+    }
+
+    draftDot(pipelineName) {
+        return this.page.locator(`[data-test="pipeline-list-${pipelineName}-draft-dot"]`);
+    }
+
+    async getBuildType() {
+        const baseUrl = (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(/\/+$/, "");
+        const response = await this.page.request.get(`${baseUrl}/api/${process.env["ORGNAME"]}/config`);
+        expect(response.ok(), 'the /config call succeeds').toBe(true);
+        return (await response.json()).build_type;
+    }
+
+    async cancelEditorKeepingDraft() {
+        await this.cancelPipelineBtn.click();
+        await this.keepDraftOnLeave();
+    }
+
+    async cancelEditorDiscardingDraft() {
+        await this.cancelPipelineBtn.click();
+        await this.discardDraftOnLeave();
+    }
+
+    async keepDraftOnLeave() {
+        await expect(this.draftLeaveDialog).toBeVisible({ timeout: 10000 });
+        await this.draftLeaveDialog.locator('[data-test="o-dialog-secondary-btn"]').click();
+        await expect(this.draftLeaveDialog).toBeHidden({ timeout: 10000 });
+    }
+
+    async discardDraftOnLeave() {
+        await expect(this.draftLeaveDialog).toBeVisible({ timeout: 10000 });
+        await this.draftLeaveDiscardBtn.click();
+        await expect(this.draftLeaveDialog).toBeHidden({ timeout: 10000 });
+    }
+
+    async continueDraft() {
+        await expect(this.draftRestoreDialog).toBeVisible({ timeout: 15000 });
+        await this.page.locator('[data-test="editor-draft-continue"]').click();
+        await expect(this.draftRestoreDialog).toBeHidden({ timeout: 10000 });
+    }
+
+    async refreshList() {
+        await this.page.locator('[data-test="pipeline-list-refresh-btn"]').click();
+    }
+
+    /** Sets the description through the JSON editor, saves, and returns the pipeline PUT response. */
+    async saveDescriptionViaJsonEditor(description) {
+        await this.openPipelineJsonEditor();
+        const json = await this.readPipelineJson();
+        json.description = description;
+        await this.writePipelineJson(json);
+        const [update] = await Promise.all([
+            this.page.waitForResponse((r) => /\/api\/[^/]+\/pipelines$/.test(r.url()) && r.request().method() === 'PUT'),
+            this.saveFromJsonEditor(),
+        ]);
+        return update;
+    }
+
+    errorToast(text) {
+        return this.page.locator('[data-test^="o-toast-"][data-test-variant="error"]').filter({ hasText: text });
+    }
 }

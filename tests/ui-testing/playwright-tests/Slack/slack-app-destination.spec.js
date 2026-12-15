@@ -1,4 +1,5 @@
 // Copyright 2026 OpenObserve Inc.
+const crypto = require('crypto');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { SlackPages, api } = require('../../pages/slackPages/index.js');
@@ -46,6 +47,7 @@ test.describe('Slack app destinations (C4)', { tag: ['@slack', '@alerts'] }, () 
   let org;
   let install;
   let teamId;
+  let teamMember;
   let ready = false;
   let buildType;
   let emptyOrg;
@@ -186,7 +188,12 @@ test.describe('Slack app destinations (C4)', { tag: ['@slack', '@alerts'] }, () 
     await webhook(names.w1, CH.alerts);
     await webhook(names.w2, CH.sre);
     await webhook(names.room, CH.oncall);
-    const team = await api.ok(apiContext, 'post', `/api/${org}/oncall/teams`, { name: `pw-payments-${u}`, timezone: 'UTC' });
+    // A team needs a member, and ROOT must join late (see MK-6b), so a member of its own goes first.
+    teamMember = `pw-oncall-${u}@acme.test`;
+    await api.ok(apiContext, 'post', `/api/${org}/users`, {
+      email: teamMember, password: `Pw${crypto.randomBytes(12).toString('hex')}#Complex1`, first_name: 'On', last_name: 'Call', role: 'admin', organization: org,
+    });
+    const team = await api.ok(apiContext, 'post', `/api/${org}/oncall/teams`, { name: `pw-payments-${u}`, timezone: 'UTC', members: [teamMember] });
     teamId = team.id;
     await api.ok(apiContext, 'put', `/api/${org}/oncall/teams/${teamId}/channel`, { destinations: [names.room] });
     ready = true;
@@ -206,6 +213,7 @@ test.describe('Slack app destinations (C4)', { tag: ['@slack', '@alerts'] }, () 
     };
     if (org) {
       if (teamId) await remove(`/api/${org}/oncall/teams/${teamId}`);
+      if (teamMember) await remove(`/api/${org}/users/${encodeURIComponent(teamMember)}`, { missingOk: true });
       for (const name of Object.values(names)) {
         // Not every test creates every name, so an absent one is fine.
         await remove(`/api/${org}/alerts/destinations/${encodeURIComponent(name)}`, { missingOk: true });

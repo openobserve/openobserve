@@ -21,20 +21,16 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    meta::{search, sql::resolve_stream_names},
-    utils::{base64, json},
+    meta::search::{self, SearchEventType},
+    utils::json,
 };
 use futures::FutureExt;
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService,
     input::SearchInput,
-    streaming::{
-        collect::{self, FailOn},
-        stream_multi_search,
-    },
+    streaming::{collect::FailOn, stream_multi_search},
 };
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
@@ -44,13 +40,7 @@ use utoipa::openapi::{
 };
 
 use crate::{
-    common::{
-        meta::http::HttpResponse as MetaHttpResponse,
-        utils::http::{
-            client_search_type, get_clear_cache_from_request,
-            get_search_event_context_from_request, get_search_type_from_request,
-        },
-    },
+    common::utils::http::client_search_type,
     search::{
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
@@ -181,16 +171,17 @@ pub async fn search_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
+    let ctx = SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await;
+    let mut ctx = match ctx {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
 
-    let res = match prepare_multi(&ctx, multi_req).await {
+    let res = match prepare_multi(&mut ctx, multi_req).await {
         Ok(multi) => {
             let (inputs, per_query, post_vrl) =
                 (multi.inputs, multi.per_query_response, multi.post_vrl);
-            let search = collect::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
+            let search = search_service::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
             match search.instrument(http_span).await {
                 Ok(res) => Json(res).into_response(),
                 Err(e) => {
@@ -215,271 +206,6 @@ pub async fn search_multi(
         "",
     );
     res
-}
-
-#[utoipa::path(
-    post,
-    path = "/{org_id}/_search_partition_multi",
-    context_path = "/api",
-    tag = "Search",
-    operation_id = "SearchPartitionMulti",
-    summary = "Search partition data across multiple streams",
-    description = "Executes search queries across partitioned data in multiple log streams",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(
-        content = inline(search::MultiSearchPartitionRequest),
-        description = "Search query",
-        content_type = "application/json",
-        example = json!({
-        "sql": "select * from k8s ",
-        "start_time": 1675182660872049i64,
-        "end_time": 1675185660872049i64
-    })
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (
-            status = 200,
-            description = "Success",
-            content_type = "application/json",
-            body = config::meta::search::SearchPartitionResponse,
-            example = json!({
-            "took": 155,
-            "file_num": 10,
-            "original_size": 10240,
-            "compressed_size": 1024,
-            "partitions": [
-                [1674213225158000i64, 1674213225158000i64],
-                [1674213225158000i64, 1674213225158000i64],
-            ]
-        }),
-        ),
-        (
-            status = 400,
-            description = "Failure",
-            content_type = "application/json",
-            body = (),
-        ),
-        (
-            status = 500,
-            description = "Failure",
-            content_type = "application/json",
-            body = (),
-        )
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Search", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
-pub async fn _search_partition_multi(
-    Path(org_id): Path<String>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-    Headers(user_email): Headers<UserEmail>,
-    Json(mut req): Json<search::MultiSearchPartitionRequest>,
-) -> Response {
-    let start = std::time::Instant::now();
-    let http_span = context::http_span!(
-        "/api/{org_id}/_search_partition_multi",
-        org_id = org_id.clone()
-    );
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
-    let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
-    let stream_type = ctx.stream_type;
-
-    if let Err(e) = req.decode() {
-        return MetaHttpResponse::bad_request(e);
-    }
-
-    let query_fn = req.query_fn.as_deref();
-    for sql in &req.sql {
-        let resource = StreamPermissionResourceType::Search;
-        if let Err(refusal) =
-            context::authorize(&ctx, resource, sql, query_fn.as_slice(), None).await
-        {
-            return refusal.response;
-        }
-    }
-
-    let search_res =
-        SearchService::search_partition_multi(trace_id, org_id, user_id, stream_type, &req)
-            .instrument(http_span)
-            .await;
-
-    let res = match search_res {
-        Ok(res) => Json(res).into_response(),
-        Err(err) => {
-            log::error!("search error: {err:?}");
-            map_error_to_http_response(&err, Some(trace_id.clone()))
-        }
-    };
-
-    http_report_metrics(
-        start,
-        org_id,
-        stream_type,
-        res.status().as_str(),
-        "_search_partition_multi",
-        "",
-        "",
-    );
-    res
-}
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/{stream_names}/_around_multi",
-    context_path = "/api",
-    tag = "Search",
-    operation_id = "SearchAroundMulti",
-    summary = "Search around specific record across multiple streams",
-    description = "Searches for log entries around a specific record across multiple data streams",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_names" = String, Path, description = "base64 encoded comma separated stream names"),
-        ("key" = Option<i64>, Query, description = "around key; defaults to 0"),
-        ("size" = Option<i64>, Query, description = "around size; defaults to 10"),
-        ("sql" = Option<String>, Query, description = "comma separated base64 url encoded SQL, one per stream"),
-        ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::search::Response, example = json!({
-            "took": 155,
-            "hits": [
-                {
-                    "_p": "F",
-                    "_timestamp": 1674213225158000i64,
-                    "kubernetes": {
-                        "container_hash": "dkr.ecr.us-west-2.amazonaws.com/openobserve@sha256:3dbbb0dc1eab2d5a3b3e4a75fd87d194e8095c92d7b2b62e7cdbd07020f54589",
-                        "container_image": "dkr.ecr.us-west-2.amazonaws.com/openobserve:v0.0.3",
-                        "container_name": "openobserve",
-                        "docker_id": "eb0983bdb9ff9360d227e6a0b268fe3b24a0868c2c2d725a1516c11e88bf5789",
-                        "host": "ip.us-east-2.compute.internal",
-                        "namespace_name": "openobserve",
-                        "pod_id": "35a0421f-9203-4d73-9663-9ff0ce26d409",
-                        "pod_name": "openobserve-ingester-0"
-                    },
-                    "log": "[2023-01-20T11:13:45Z INFO  actix_web::middleware::logger] 10.2.80.192 \"POST /api/demo/_bulk HTTP/1.1\" 200 68",
-                    "stream": "stderr"
-                }
-            ],
-            "total": 10,
-            "from": 0,
-            "size": 10,
-            "scan_size": 28943
-        })),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Search", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
-pub async fn around_multi(
-    Path(path): Path<(String, String)>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    let start = std::time::Instant::now();
-    let (org_id, stream_names) = path;
-    let http_span = context::http_span!(
-        "/api/{org_id}/{stream_names}/_around_multi",
-        org_id = org_id.clone(),
-        stream_names = stream_names.clone()
-    );
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
-    let (org_id, trace_id, query) = (&ctx.org_id, &ctx.trace_id, &ctx.url_query);
-    let stream_type = ctx.stream_type;
-
-    let stream_names = match base64::decode_url(&stream_names) {
-        Ok(decoded) => decoded,
-        Err(e) => {
-            return MetaHttpResponse::bad_request(format!("Failed to decode stream names: {}", e));
-        }
-    };
-    let stream_names = stream_names.split(',').collect::<Vec<&str>>();
-    let around_sqls = match around_multi_sqls(&stream_names, query.get("sql").map(String::as_str)) {
-        Ok(sqls) => sqls,
-        Err(e) => return MetaHttpResponse::bad_request(e),
-    };
-
-    let around_size = query
-        .get("size")
-        .map_or(10, |v| v.parse::<i64>().unwrap_or(10));
-
-    let mut resolved_streams = Vec::with_capacity(stream_names.len());
-    for (stream_name, sql) in stream_names.iter().zip(&around_sqls) {
-        let stream_name = super::around::resolve_around_stream(stream_name, Some(sql), query);
-        #[cfg(feature = "enterprise")]
-        if let Some(res) = crate::search::utils::check_stream_permissions(
-            &stream_name,
-            org_id,
-            &ctx.user_id,
-            &stream_type,
-            StreamPermissionResourceType::Search,
-        )
-        .await
-        {
-            return res;
-        }
-        resolved_streams.push(stream_name);
-    }
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = super::check_query_fn_permissions(
-        org_id,
-        &ctx.user_id,
-        query.get("query_fn").map(String::as_str).as_slice(),
-    )
-    .await
-    {
-        return res;
-    }
-
-    let mut multi_resp = search::Response {
-        size: around_size,
-        ..Default::default()
-    };
-    for (i, stream_name) in resolved_streams.iter().enumerate() {
-        let trace_id = format!("{trace_id}-{i}");
-        let search_res =
-            super::around::around(&ctx, &trace_id, http_span.clone(), stream_name, None).await;
-        let resp = match search_res {
-            Ok(res) => res,
-            Err(err) => {
-                http_report_metrics(start, org_id, stream_type, "500", "_around_multi", "", "");
-                log::error!("multi search around error: {err:?}");
-                return map_error_to_http_response(&err, Some(trace_id.clone()));
-            }
-        };
-
-        multi_resp.hits.extend(resp.hits);
-        multi_resp.total += resp.total;
-        multi_resp.scan_size += resp.scan_size;
-        multi_resp.took += resp.took;
-        multi_resp.took_detail.add(&resp.took_detail);
-        multi_resp.cached_ratio += resp.cached_ratio;
-    }
-
-    multi_resp.hits.sort_by(|a, b| {
-        let a_ts = a.get("_timestamp").unwrap().as_i64().unwrap();
-        let b_ts = b.get("_timestamp").unwrap().as_i64().unwrap();
-        b_ts.cmp(&a_ts)
-    });
-    Json(multi_resp).into_response()
 }
 
 /// Parse simple multi-stream request format and convert to MultiStreamRequest
@@ -536,7 +262,6 @@ fn parse_simple_multi_stream_request(
         end_time: simple_req.query.end_time,
         quick_mode: simple_req.query.quick_mode,
         track_total_hits: simple_req.query.track_total_hits,
-        uses_zo_fn: simple_req.query.query_fn.is_some(),
         query_fn: simple_req.query.query_fn,
         use_index: simple_req.use_index,
         regions: vec![],
@@ -549,34 +274,6 @@ fn parse_simple_multi_stream_request(
 
 const fn default_size() -> i64 {
     10
-}
-
-/// One SQL per stream: the caller's base64 entry where given, else a plain select of the stream.
-fn around_multi_sqls(
-    stream_names: &[&str],
-    sql_param: Option<&str>,
-) -> Result<Vec<String>, String> {
-    let mut sqls = stream_names
-        .iter()
-        .map(|name| super::around::around_base_sql(name))
-        .collect::<Vec<String>>();
-    let Some(sql_param) = sql_param else {
-        return Ok(sqls);
-    };
-    let given = sql_param.split(',').collect::<Vec<&str>>();
-    if given.len() > sqls.len() {
-        return Err(format!(
-            "sql has more entries ({}) than streams ({})",
-            given.len(),
-            sqls.len()
-        ));
-    }
-    for (slot, sql) in sqls.iter_mut().zip(given) {
-        if let Ok(sql) = base64::decode_url(sql) {
-            *slot = sql;
-        }
-    }
-    Ok(sqls)
 }
 
 #[utoipa::path(
@@ -601,9 +298,7 @@ fn around_multi_sqls(
             "end_time": 1759297197133000i64,
             "from": 0,
             "size": 50,
-            "quick_mode": true,
-            "streaming_output": false,
-            "streaming_id": null
+            "quick_mode": true
         })
     ),
     responses(
@@ -624,12 +319,13 @@ pub async fn search_multi_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_search_multi_stream");
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
+    let ctx = SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await;
+    let mut ctx = match ctx {
         Ok(ctx) => ctx.with_audit("_search_multi_stream", &body),
         Err(refusal) => return refusal.response,
     };
     log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {}] Received HTTP/2 multi-stream request for org_id: {}",
+        "[SEARCH_STREAM_MULTI trace_id {}] Received multi-stream request for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );
@@ -637,7 +333,7 @@ pub async fn search_multi_stream(
     let multi_req = json::from_slice::<search::MultiStreamRequest>(&body)
         .or_else(|_| parse_simple_multi_stream_request(&body));
     let prepared = match multi_req {
-        Ok(multi_req) => prepare_multi(&ctx, multi_req).await,
+        Ok(multi_req) => prepare_multi(&mut ctx, multi_req).await,
         Err(e) => Err(Refusal::error(e, &ctx.trace_id)),
     };
     let MultiSearch {
@@ -650,24 +346,16 @@ pub async fn search_multi_stream(
     // Only a run that reached every query's end is audited, as a success. The SSE guard cancels
     // by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
     let run = |tx| stream_multi_search(inputs, tx, post_vrl).map(|end| end.map(|_| Ok(())));
-    serve_stream_search(ctx, run, http_span, |_| {})
+    serve_stream_search(ctx, ("_search_multi_stream", None), run, http_span, |_| {})
 }
 
-/// Splits a multi search into its queries and decodes and authorizes every one before any runs.
+/// Splits a multi search into its queries and checks every one before any runs.
 async fn prepare_multi(
-    ctx: &SearchCtx,
+    ctx: &mut SearchCtx,
     multi_req: search::MultiStreamRequest,
 ) -> Result<MultiSearch, Refusal> {
-    let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
-    // A multi search sets the URL's search type and event context on every query.
-    let search_type =
-        get_search_type_from_request(url_query).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    let search_event_context = search_type
-        .as_ref()
-        .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
-    // Per-query stream tasks expect a search type, like the single-stream handler.
-    let search_type = search_type.or(Some(search::SearchEventType::Other));
-    let validate = super::utils::get_bool_from_request(&ctx.url_query, "validate");
+    // `check` converts a UI histogram for one query only; a multi search runs its SQL as sent.
+    ctx.url_query.remove("is_ui_histogram");
 
     if let Some(Err(e)) = multi_req.search_type.map(client_search_type) {
         return Err(Refusal::bad_request(&e.to_string()));
@@ -677,55 +365,41 @@ async fn prepare_multi(
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
 
-    let clear_cache = get_clear_cache_from_request(&ctx.url_query);
+    // A digest query is refused before another query's permission check answers instead.
     for req in queries.iter_mut() {
-        // Multi-stream search never reads the aggregation cache (#9249); `clear_cache` still
-        // refreshes it.
-        req.use_cache = false;
-        req.clear_cache = clear_cache;
-        req.search_type = search_type;
-        req.search_event_context = search_event_context.clone();
         req.decode()
-            .map_err(|e| Refusal::error(e.into(), trace_id))?;
-        // A digest query is refused before another query's permission check answers instead.
+            .map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
         if let Some(refusal) =
-            super::digest_query_refusal(&req.query.sql, ctx.stream_type, trace_id)
+            super::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
         {
             return Err(refusal);
         }
     }
 
-    for req in &queries {
-        let stream_names =
-            resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
-        let query_fns = multi_req
-            .query_fn
-            .as_deref()
-            .into_iter()
-            .chain(req.query.query_fn.as_deref())
-            .collect::<Vec<_>>();
-        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
-        let resource = StreamPermissionResourceType::Search;
-        context::authorize(ctx, resource, &req.query.sql, &query_fns, clear_cache).await?;
+    // The post VRL runs on every query's rows but sits in none of them, so `check` never sees it.
+    #[cfg(feature = "enterprise")]
+    if let Some(vrl) = post_vrl.as_deref()
+        && let Some(res) =
+            super::check_query_fn_permissions(&ctx.org_id, &ctx.user_id, &[vrl]).await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
 
-        if validate {
-            let stream_name = stream_names.first().map(String::as_str).unwrap_or_default();
-            super::utils::validate_query_fields(
-                &ctx.org_id,
-                stream_name,
-                ctx.stream_type,
-                &req.query.sql,
-            )
-            .await
-            .map_err(|e| Refusal::error(e, trace_id))?;
-        }
+    let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
+    let mut inputs = Vec::with_capacity(queries.len());
+    for mut req in queries {
+        // A multi search takes its search type and event context from the URL alone.
+        req.search_type = None;
+        req.search_event_context = None;
+        let (mut input, ..) = ctx.check(req, resource).await?;
+
+        // Per-query stream tasks expect a search type, like the single-stream handler.
+        input.req.search_type.get_or_insert(SearchEventType::Other);
+        inputs.push(input);
     }
 
     Ok(MultiSearch {
-        inputs: queries
-            .into_iter()
-            .map(|req| ctx.search_input(req))
-            .collect(),
+        inputs,
         post_vrl,
         per_query_response: multi_req.per_query_response,
     })
@@ -734,21 +408,16 @@ async fn prepare_multi(
 #[cfg(test)]
 mod tests {
 
-    use arrow_schema::{DataType, Field, Schema};
     use axum::{
         extract::{Path, Query},
         http::{HeaderMap, StatusCode},
     };
-    use chrono::Utc;
-    use config::{
-        meta::search::{MultiSearchPartitionRequest, MultiStreamRequest},
-        utils::base64,
-    };
+    use config::{meta::search::MultiStreamRequest, utils::base64};
     use hashbrown::HashMap;
     use openobserve_api_common::extractors::Headers;
     use openobserve_core::auth::UserEmail;
 
-    use super::{around_multi, parse_simple_multi_stream_request};
+    use super::parse_simple_multi_stream_request;
 
     #[test]
     fn test_parse_simple_multi_stream_request_use_index() {
@@ -775,276 +444,37 @@ mod tests {
         let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("handler end")];
         let decode = body.find("req.decode()").expect("decode");
-        let check = body.find("context::authorize(").expect("permission check");
+        let check = body.find(".check(req,").expect("permission check");
         assert!(
             decode < check,
             "base64 SQL must be decoded before it is parsed for permissions"
         );
-        assert!(body[check..].contains("&req.query.sql"));
     }
 
-    #[test]
-    fn test_multi_stream_request_structure() {
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(Utc::now().timestamp_micros() - 3_600_000_000),
-                end_time: Some(Utc::now().timestamp_micros()),
-                query_fn: None,
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: false,
+    // Enterprise authorizes the user's streams in the org, which this test sets up no grant for.
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn multi_search_runs_its_sql_as_sent_under_the_ui_histogram_flag() {
+        use super::SearchCtx;
+
+        let sql = r#"SELECT * FROM "default" WHERE level = 'error'"#;
+        let body = serde_json::json!({"sql": [sql], "start_time": 1, "end_time": 2});
+        let multi_req: MultiStreamRequest = serde_json::from_value(body).unwrap();
+        let url = HashMap::from([("is_ui_histogram".to_string(), "true".to_string())]);
+        let user = UserEmail {
+            user_id: "user@example.com".to_string(),
         };
+        let span = tracing::Span::none();
+        let mut ctx = SearchCtx::from_request("org".into(), user, &HeaderMap::new(), &span, url)
+            .await
+            .unwrap_or_else(|_| panic!("context"));
 
-        assert!(!request.sql.is_empty());
-        assert_eq!(request.size, 10);
-        assert_eq!(request.from, 0);
+        let multi = super::prepare_multi(&mut ctx, multi_req)
+            .await
+            .unwrap_or_else(|_| panic!("refused"));
+
+        assert_eq!(multi.inputs[0].req.query.sql, sql);
     }
-
-    #[test]
-    fn test_multi_search_partition_request_structure() {
-        let request = MultiSearchPartitionRequest {
-            sql: vec!["SELECT * FROM logs".to_string()],
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            encoding: config::meta::search::RequestEncoding::Empty,
-            regions: vec![],
-            clusters: vec![],
-            query_fn: None,
-            streaming_output: false,
-            histogram_interval: 0,
-        };
-
-        assert!(!request.sql.is_empty());
-        assert_eq!(request.sql[0], "SELECT * FROM logs");
-    }
-
-    #[test]
-    fn test_search_multi_invalid_time_range() {
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(Utc::now().timestamp_micros()),
-                end_time: Some(Utc::now().timestamp_micros() - 3_600_000_000),
-                query_fn: None,
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: Utc::now().timestamp_micros(),
-            end_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: false,
-        };
-
-        // Test that invalid time range is detected
-        assert!(request.start_time > request.end_time);
-    }
-
-    #[test]
-    fn test_search_multi_empty_queries() {
-        let request = MultiStreamRequest {
-            sql: vec![],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: false,
-        };
-
-        assert!(request.sql.is_empty());
-    }
-
-    #[test]
-    fn test_search_multi_with_vrl_function() {
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(Utc::now().timestamp_micros() - 3_600_000_000),
-                end_time: Some(Utc::now().timestamp_micros()),
-                query_fn: Some("base64_encoded_vrl_function".to_string()),
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: Some("base64_encoded_vrl_function".to_string()),
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: false,
-        };
-
-        assert!(request.query_fn.is_some());
-        assert!(request.sql[0].query_fn.is_some());
-    }
-
-    #[test]
-    fn test_search_multi_per_query_response() {
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(Utc::now().timestamp_micros() - 3_600_000_000),
-                end_time: Some(Utc::now().timestamp_micros()),
-                query_fn: None,
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: true,
-        };
-
-        assert!(request.per_query_response);
-    }
-
-    #[test]
-    fn test_search_multi_with_multiple_queries() {
-        let request = MultiStreamRequest {
-            sql: vec![
-                config::meta::search::SqlQuery {
-                    sql: "SELECT * FROM logs".to_string(),
-                    start_time: Some(Utc::now().timestamp_micros() - 3_600_000_000),
-                    end_time: Some(Utc::now().timestamp_micros()),
-                    query_fn: None,
-                    is_old_format: false,
-                },
-                config::meta::search::SqlQuery {
-                    sql: "SELECT * FROM metrics".to_string(),
-                    start_time: Some(Utc::now().timestamp_micros() - 3_600_000_000),
-                    end_time: Some(Utc::now().timestamp_micros()),
-                    query_fn: None,
-                    is_old_format: false,
-                },
-            ],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: false,
-        };
-
-        assert_eq!(request.sql.len(), 2);
-        assert_eq!(request.sql[0].sql, "SELECT * FROM logs");
-        assert_eq!(request.sql[1].sql, "SELECT * FROM metrics");
-    }
-
-    #[test]
-    fn test_search_multi_large_size() {
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(Utc::now().timestamp_micros() - 3_600_000_000),
-                end_time: Some(Utc::now().timestamp_micros()),
-                query_fn: None,
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10000,
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: false,
-        };
-
-        assert_eq!(request.size, 10000);
-    }
-
-    #[test]
-    fn test_base64_decode_url() {
-        let encoded = "dGVzdF9zdHJlYW0="; // "test_stream" in base64
-        let decoded = config::utils::base64::decode_url(encoded);
-        assert!(decoded.is_ok());
-        assert_eq!(decoded.unwrap(), "test_stream");
-    }
-
-    #[test]
-    fn test_invalid_base64_decode_url() {
-        let invalid = "invalid_base64!@#";
-        let decoded = config::utils::base64::decode_url(invalid);
-        assert!(decoded.is_err());
-    }
-
-    // Tests for VRL propagation logic in search_multi_stream handler.
-    // These test that to_query_req() + handler-level logic correctly determines
-    // how query_fn is propagated to individual requests.
 
     /// When per_query_response=false and query_fn is at the top level only (new format
     /// queries with query_fn=null), to_query_req() loses the top-level query_fn.
@@ -1078,7 +508,6 @@ mod tests {
             end_time: 4000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl" base64
             use_index: true,
             regions: vec![],
@@ -1117,7 +546,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl"
             use_index: true,
             regions: vec![],
@@ -1136,323 +564,6 @@ mod tests {
             queries[0].query.query_fn.as_deref().unwrap(),
             "top_level_vrl"
         );
-    }
-
-    /// Verify RESULT_ARRAY detection works on decoded VRL strings.
-    /// This is the check the handler uses to decide between buffered and per-query VRL.
-    #[test]
-    fn test_result_array_detection() {
-        use config::meta::function::RESULT_ARRAY;
-
-        // #ResultArray# prefix should match
-        assert!(RESULT_ARRAY.is_match("#ResultArray# \nsome_vrl_code\n."));
-        assert!(RESULT_ARRAY.is_match("# Result Array # \nsome_vrl_code\n."));
-
-        // Without prefix should not match
-        assert!(!RESULT_ARRAY.is_match("some_vrl_code\n."));
-        assert!(!RESULT_ARRAY.is_match(".foo = .bar\n."));
-    }
-
-    /// When per_query_response=true and VRL is a #ResultArray# type, needs_post_vrl
-    /// should be true (handler clears query_fn from individual requests).
-    #[test]
-    fn test_needs_post_vrl_result_array_with_per_query_response() {
-        use config::{meta::function::RESULT_ARRAY, utils::base64};
-
-        let vrl_code = "#ResultArray# \nresult = array!(.)\n. = result\n.";
-        let encoded = config::utils::base64::encode_url(vrl_code);
-
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(1000),
-                end_time: Some(2000),
-                query_fn: None,
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: 1000,
-            end_time: 2000,
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: Some(encoded),
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: true,
-        };
-
-        // Simulate handler logic: decode query_fn and check RESULT_ARRAY
-        let top_level_query_fn = request
-            .query_fn
-            .as_ref()
-            .and_then(|v| base64::decode_url(v).ok());
-
-        let is_result_array_vrl = top_level_query_fn
-            .as_ref()
-            .is_some_and(|v| RESULT_ARRAY.is_match(v));
-
-        let needs_post_vrl = request.per_query_response && is_result_array_vrl;
-
-        assert!(
-            needs_post_vrl,
-            "ResultArray VRL + per_query_response should need post-hoc VRL"
-        );
-
-        // When needs_post_vrl, individual requests should NOT have query_fn
-        let mut queries = request.to_query_req();
-        for req in queries.iter_mut() {
-            if needs_post_vrl {
-                req.query.query_fn = None;
-            }
-        }
-        assert!(queries[0].query.query_fn.is_none());
-    }
-
-    /// When per_query_response=true but VRL is NOT a #ResultArray# type, needs_post_vrl
-    /// should be false — VRL should be set on individual requests instead.
-    #[test]
-    fn test_needs_post_vrl_non_result_array_with_per_query_response() {
-        use config::meta::function::RESULT_ARRAY;
-
-        // A per-hit VRL function (no #ResultArray# prefix)
-        let vrl_code = ".new_field = .old_field\n.";
-        let encoded = config::utils::base64::encode_url(vrl_code);
-
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(1000),
-                end_time: Some(2000),
-                query_fn: None,
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: 1000,
-            end_time: 2000,
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: Some(encoded),
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: true,
-        };
-
-        // Simulate handler logic
-        let top_level_query_fn = request
-            .query_fn
-            .as_deref()
-            .and_then(config::meta::function::decode_query_fn);
-
-        let is_result_array_vrl = top_level_query_fn
-            .as_ref()
-            .is_some_and(|v| RESULT_ARRAY.is_match(v));
-
-        let needs_post_vrl = request.per_query_response && is_result_array_vrl;
-
-        assert!(
-            !needs_post_vrl,
-            "Non-ResultArray VRL should NOT need post-hoc VRL even with per_query_response"
-        );
-
-        // When !needs_post_vrl, individual requests should get the query_fn
-        let mut queries = request.to_query_req();
-        for req in queries.iter_mut() {
-            if !needs_post_vrl && req.query.query_fn.is_none() && top_level_query_fn.is_some() {
-                req.query.query_fn = top_level_query_fn.clone();
-            }
-        }
-        assert!(
-            queries[0].query.query_fn.is_some(),
-            "Non-ResultArray VRL should be set on individual requests"
-        );
-    }
-
-    /// When per_query_response=false, VRL should always be set on individual requests
-    /// regardless of whether it's a #ResultArray# type.
-    #[test]
-    fn test_per_query_response_false_always_sets_query_fn() {
-        let vrl_code = "#ResultArray# \nresult = array!(.)\n. = result\n.";
-        let encoded = config::utils::base64::encode_url(vrl_code);
-
-        let request = MultiStreamRequest {
-            sql: vec![config::meta::search::SqlQuery {
-                sql: "SELECT * FROM logs".to_string(),
-                start_time: Some(1000),
-                end_time: Some(2000),
-                query_fn: None,
-                is_old_format: false,
-            }],
-            encoding: config::meta::search::RequestEncoding::Empty,
-            timeout: 0,
-            from: 0,
-            size: 10,
-            start_time: 1000,
-            end_time: 2000,
-            quick_mode: false,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: Some(encoded),
-            use_index: true,
-            regions: vec![],
-            clusters: vec![],
-            search_type: None,
-            search_event_context: None,
-            per_query_response: false, // false
-        };
-
-        let top_level_query_fn = request
-            .query_fn
-            .as_deref()
-            .and_then(config::meta::function::decode_query_fn);
-
-        let is_result_array_vrl = top_level_query_fn
-            .as_ref()
-            .is_some_and(|v| config::meta::function::RESULT_ARRAY.is_match(v));
-
-        // per_query_response=false, so needs_post_vrl is always false
-        let needs_post_vrl = request.per_query_response && is_result_array_vrl;
-        assert!(!needs_post_vrl);
-
-        // VRL should be propagated to individual requests
-        let mut queries = request.to_query_req();
-        for req in queries.iter_mut() {
-            if !needs_post_vrl && req.query.query_fn.is_none() && top_level_query_fn.is_some() {
-                req.query.query_fn = top_level_query_fn.clone();
-            }
-        }
-        assert!(
-            queries[0].query.query_fn.is_some(),
-            "per_query_response=false should always set query_fn on requests"
-        );
-    }
-
-    async fn partition_multi_partitions(
-        sql: String,
-        encoding: config::meta::search::RequestEncoding,
-        end_time: i64,
-    ) -> Vec<[i64; 2]> {
-        use axum::{
-            extract::{Path, Query},
-            http::{HeaderMap, StatusCode},
-        };
-        use hashbrown::HashMap;
-        use openobserve_api_common::extractors::Headers;
-        use openobserve_core::auth::UserEmail;
-
-        let caller = "partition-multi@example.com";
-        join_default_org_as_admin(caller);
-        let resp = super::_search_partition_multi(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            Query(HashMap::new()),
-            Headers(UserEmail {
-                user_id: caller.to_string(),
-            }),
-            axum::Json(MultiSearchPartitionRequest {
-                sql: vec![sql],
-                start_time: end_time - 3_600_000_000,
-                end_time,
-                encoding,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-            }),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        serde_json::from_slice::<config::meta::search::SearchPartitionResponse>(&body)
-            .unwrap()
-            .partitions
-    }
-
-    // Enterprise denies a caller that is not an org member before it authorizes the stream.
-    fn join_default_org_as_admin(email: &str) {
-        common::infra::config::USERS.insert(
-            email.to_string(),
-            infra::table::users::UserRecord {
-                email: email.to_string(),
-                first_name: "F".to_string(),
-                last_name: "L".to_string(),
-                password: "hash".to_string(),
-                salt: "salt".to_string(),
-                is_root: false,
-                password_ext: None,
-                user_type: config::meta::user::UserType::Internal,
-                created_at: 0,
-                updated_at: 0,
-                must_reset_password: false,
-                password_reset_reason: None,
-                flagged_at: None,
-                password_updated_at: None,
-            },
-        );
-        common::infra::config::ORG_USERS.insert(
-            format!("default/{email}"),
-            infra::table::org_users::OrgUserRecord {
-                role: config::meta::user::UserRole::Admin,
-                token: "token".to_string(),
-                rum_token: None,
-                org_id: "default".to_string(),
-                email: email.to_string(),
-                created_at: 0,
-                allow_static_token: true,
-            },
-        );
-    }
-
-    #[tokio::test]
-    async fn test_search_partition_multi_decodes_base64_sql() {
-        use config::{meta::search::RequestEncoding, utils::base64};
-
-        let sql = "SELECT * FROM \"partition_multi_b64\"";
-        infra::file_list::create_table().await.unwrap();
-        infra::cluster::add_node_to_cache(config::meta::cluster::Node {
-            uuid: "partition-multi-querier".to_string(),
-            role: vec![config::meta::cluster::Role::Querier],
-            cpu_num: 1,
-            status: config::meta::cluster::NodeStatus::Online,
-            ..Default::default()
-        })
-        .await;
-        {
-            use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
-
-            let schema = Schema::new(vec![
-                Field::new(config::TIMESTAMP_COL_NAME, DataType::Int64, false),
-                Field::new("level", DataType::Utf8, true),
-            ]);
-            STREAM_SCHEMAS_LATEST.write().await.insert(
-                "default/logs/partition_multi_b64".to_string(),
-                SchemaCache::new(schema),
-            );
-        }
-        let end_time = Utc::now().timestamp_micros();
-        let plain =
-            partition_multi_partitions(sql.to_string(), RequestEncoding::Empty, end_time).await;
-        assert!(!plain.is_empty());
-        let encoded =
-            partition_multi_partitions(base64::encode_url(sql), RequestEncoding::Base64, end_time)
-                .await;
-        assert_eq!(encoded, plain);
     }
 
     // The cloud build checks the org's trial period first, which can answer 403 before this guard.
@@ -1481,96 +592,6 @@ mod tests {
             .await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
         }
-    }
-
-    #[tokio::test]
-    async fn around_multi_refuses_more_sql_entries_than_streams_instead_of_panicking() {
-        let sql = base64::encode_url(r#"SELECT * FROM "default""#);
-        let mut query = HashMap::new();
-        query.insert("sql".to_string(), format!("{sql},{sql}"));
-        let resp = around_multi(
-            Path(("default".to_string(), base64::encode_url("default"))),
-            HeaderMap::new(),
-            Query(query),
-            Headers(UserEmail {
-                user_id: "user@example.com".to_string(),
-            }),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[cfg(feature = "enterprise")]
-    async fn assert_unauthorized(resp: axum::response::Response) {
-        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body = String::from_utf8_lossy(&body);
-        assert!(body.contains("Unauthorized Access"), "{body}");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn test_around_multi_refuses_a_caller_outside_the_org() {
-        use axum::{
-            extract::{Path, Query},
-            http::HeaderMap,
-        };
-        use config::utils::base64;
-        use hashbrown::HashMap;
-        use openobserve_api_common::extractors::Headers;
-        use openobserve_core::auth::UserEmail;
-
-        let query = HashMap::from([(
-            "sql".to_string(),
-            base64::encode_url("SELECT * FROM \"victim\""),
-        )]);
-        let resp = super::around_multi(
-            Path(("default".to_string(), base64::encode_url("allowed"))),
-            HeaderMap::new(),
-            Query(query),
-            Headers(UserEmail {
-                user_id: "outsider@example.com".to_string(),
-            }),
-        )
-        .await;
-        assert_unauthorized(resp).await;
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn test_search_partition_multi_refuses_a_caller_outside_the_org() {
-        use axum::{
-            extract::{Path, Query},
-            http::HeaderMap,
-        };
-        use config::{meta::search::RequestEncoding, utils::base64};
-        use hashbrown::HashMap;
-        use openobserve_api_common::extractors::Headers;
-        use openobserve_core::auth::UserEmail;
-
-        let resp = super::_search_partition_multi(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            Query(HashMap::new()),
-            Headers(UserEmail {
-                user_id: "outsider@example.com".to_string(),
-            }),
-            axum::Json(MultiSearchPartitionRequest {
-                sql: vec![base64::encode_url("SELECT * FROM \"victim\"")],
-                start_time: 0,
-                end_time: 1,
-                encoding: RequestEncoding::Base64,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-            }),
-        )
-        .await;
-        assert_unauthorized(resp).await;
     }
 
     async fn assert_protected(resp: axum::response::Response) {
@@ -1640,31 +661,5 @@ mod tests {
             .await;
             assert_protected(resp).await;
         }
-    }
-
-    #[cfg(not(any(feature = "cloud", feature = "enterprise")))]
-    #[tokio::test]
-    async fn search_partition_multi_refuses_a_digest_query_with_403() {
-        let resp = super::_search_partition_multi(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            Query(HashMap::new()),
-            Headers(UserEmail {
-                user_id: "user@example.com".to_string(),
-            }),
-            axum::Json(MultiSearchPartitionRequest {
-                sql: vec![DIGEST_SQL.to_string()],
-                start_time: 1,
-                end_time: 2,
-                encoding: config::meta::search::RequestEncoding::Empty,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-            }),
-        )
-        .await;
-        assert_protected(resp).await;
     }
 }

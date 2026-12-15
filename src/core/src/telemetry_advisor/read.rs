@@ -15,13 +15,16 @@
 
 //! What the Advisor's pages read: the last run's rows, kept to the streams the caller can read.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 
 use config::meta::{
     stream::StreamType,
     telemetry_advisor::{
-        ANALYSED_STREAM_TYPES, Finding, FindingKind, ObjectRef, RefRole, RowHead, StreamVolume,
-        finding_key, is_product_owned_stream,
+        ANALYSED_STREAM_TYPES, FieldStats, Finding, FindingKind, ObjectRef, RefRole, RowHead,
+        SensitiveHits, StreamSample, StreamVolume, finding_key, is_product_owned_stream,
     },
 };
 use infra::table::entity::advisor_ignores::Model as Ignore;
@@ -41,6 +44,14 @@ pub type StreamSet = HashSet<(StreamType, String)>;
 pub struct PageParams {
     pub page: Option<usize>,
     pub page_size: Option<usize>,
+}
+
+/// A list's direction; without one, names sort ascending and figures descending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    Asc,
+    Desc,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
@@ -63,6 +74,15 @@ pub struct LastRun {
     pub duration_ms: i64,
     #[serde(default)]
     pub error: Option<String>,
+    /// Streams of the scheduled draw done, failed and left after this run, when it sampled.
+    #[serde(default)]
+    pub draw_sampled: Option<u64>,
+    #[serde(default)]
+    pub draw_failed: Option<u64>,
+    #[serde(default)]
+    pub draw_left: Option<u64>,
+    #[serde(default)]
+    pub pattern_days: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
@@ -104,13 +124,43 @@ pub enum IgnoreState {
     All,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingGroup {
+    IndexAdvice,
+    StreamSummary,
+}
+
+impl FindingGroup {
+    pub(super) fn kinds(self) -> &'static [FindingKind] {
+        match self {
+            Self::IndexAdvice => &[
+                FindingKind::IndexAdd,
+                FindingKind::IndexRemove,
+                FindingKind::IndexAddFullText,
+                FindingKind::QueryUseMatchAll,
+                FindingKind::QueryUseStrMatch,
+            ],
+            Self::StreamSummary => &[FindingKind::UnusedStream, FindingKind::FieldCount],
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
 #[serde(default)]
 pub struct FindingParams {
     pub kind: Option<FindingKind>,
+    #[param(inline)]
+    pub group: Option<FindingGroup>,
     pub stream_type: Option<StreamType>,
+    /// One stream's judgments, for its detail page.
+    pub stream_name: Option<String>,
     #[param(inline)]
     pub state: IgnoreState,
+    #[param(inline)]
+    pub sort: FindingSort,
+    #[param(inline)]
+    pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
 }
@@ -124,6 +174,15 @@ impl FindingParams {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingSort {
+    Kind,
+    Stream,
+    #[default]
+    Volume,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct StreamView {
     pub stream_type: StreamType,
@@ -131,6 +190,8 @@ pub struct StreamView {
     #[serde(flatten)]
     pub volume: StreamVolume,
     pub open_findings: usize,
+    /// Open judgments by kind, so a list can say what its count is made of.
+    pub open_by_kind: BTreeMap<String, usize>,
     pub unused: bool,
 }
 
@@ -141,6 +202,10 @@ pub struct StreamParams {
     /// Part of the stream name.
     pub q: Option<String>,
     pub unused: Option<bool>,
+    #[param(inline)]
+    pub sort: StreamSort,
+    #[param(inline)]
+    pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
 }
@@ -152,6 +217,19 @@ impl StreamParams {
             page_size: self.page_size,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamSort {
+    Name,
+    #[default]
+    Volume,
+    Rows,
+    LastQueried,
+    Queries,
+    Objects,
+    Open,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
@@ -172,7 +250,8 @@ pub struct UsageView {
     pub not_checked: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+/// A field's use over the window and, once the stream is sampled, what the sample measured.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct FieldView {
     pub name: String,
     pub data_type: String,
@@ -180,14 +259,68 @@ pub struct FieldView {
     pub filtered: u64,
     pub grouped: u64,
     pub selected: u64,
+    /// Estimates from the sampled files; absent until sampled or when sizes are not available.
+    pub compressed_bytes: Option<u64>,
+    pub share: Option<f64>,
+    /// Sampled rows where the field is null, missing or empty.
+    pub empty_ratio: Option<f64>,
+    pub avg_value_bytes: Option<f64>,
+    pub distinct_in_sample: Option<u64>,
+    /// The last run judged it unused or sensitive, and nobody ignored that.
+    pub unused: bool,
+    pub sensitive: bool,
+    /// Patterns its sampled values matched often enough to count.
+    pub patterns: Vec<SensitiveHits>,
 }
 
-/// No sample is taken yet, so a field has its use but no size.
+/// The field table; the sample's figures come from the stream's latest sample, if any.
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct FieldsView {
     pub sampled: bool,
+    pub sample: Option<StreamSample>,
     pub window_days: i32,
+    /// The run whose judgments set `unused` and `sensitive`; a newer sample waits for the next.
+    pub judged_at: Option<i64>,
     pub fields: Page<FieldView>,
+}
+
+/// Fields with few values in the latest sample, the candidates for the value distribution.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct ValueFieldsView {
+    pub sampled: bool,
+    pub sample: Option<StreamSample>,
+    pub fields: Vec<FieldStats>,
+}
+
+/// An Analyse request that was accepted; the sample is written when it finishes.
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct AnalyseView {
+    pub status: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldFlag {
+    #[default]
+    All,
+    Unused,
+    Sensitive,
+}
+
+/// Size first once sampled; until then, how often searches use the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldSort {
+    Size,
+    Name,
+    Queries,
+    Type,
+    Empty,
+    AvgValue,
+    Distinct,
+    Filtered,
+    Grouped,
+    Selected,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -195,6 +328,12 @@ pub struct FieldsView {
 pub struct FieldParams {
     /// Part of the field name.
     pub q: Option<String>,
+    #[param(inline)]
+    pub flag: FieldFlag,
+    #[param(inline)]
+    pub sort: Option<FieldSort>,
+    #[param(inline)]
+    pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
 }
@@ -208,6 +347,68 @@ impl FieldParams {
     }
 }
 
+/// One stream's latest sample, as its rows read back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LatestSample {
+    pub sample: StreamSample,
+    pub fields: HashMap<String, FieldStats>,
+    pub hits: Vec<SensitiveHits>,
+}
+
+impl LatestSample {
+    /// `None` when the rows hold no sample row, so a stream is never shown as sampled by mistake.
+    pub fn from_rows(rows: &[Value]) -> Option<Self> {
+        let mut latest = Self::default();
+        let mut found = false;
+        for row in rows {
+            match row["kind"].as_str() {
+                Some("stream_sample") => {
+                    latest.sample = serde_json::from_value(row.clone()).ok()?;
+                    found = true;
+                }
+                Some("field_stats") => {
+                    if let Ok(stats) = serde_json::from_value::<FieldStats>(row.clone()) {
+                        latest.fields.insert(stats.field.clone(), stats);
+                    }
+                }
+                Some("sensitive_hits") => {
+                    latest
+                        .hits
+                        .extend(serde_json::from_value::<SensitiveHits>(row.clone()));
+                }
+                _ => {}
+            }
+        }
+        found.then_some(latest)
+    }
+}
+
+/// The open `unused_field` and `sensitive_field` judgments of one stream.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FieldFlags {
+    pub unused: HashSet<String>,
+    pub sensitive: HashSet<String>,
+}
+
+impl FieldFlags {
+    pub fn from_findings(views: &[FindingView]) -> Self {
+        let mut flags = Self::default();
+        for view in views.iter().filter(|v| v.ignore.is_none()) {
+            let field = view.finding.field.clone();
+            match view.finding.kind {
+                FindingKind::UnusedField => {
+                    flags.unused.insert(field);
+                }
+                FindingKind::SensitiveField => {
+                    flags.sensitive.insert(field);
+                }
+                _ => {}
+            }
+        }
+        flags
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct SummaryView {
     pub last_run: Option<LastRun>,
@@ -216,8 +417,8 @@ pub struct SummaryView {
     pub history_from: Option<i64>,
     pub history_to: Option<i64>,
     pub open_by_kind: BTreeMap<String, usize>,
-    /// Sampling comes later, so no stream is sampled yet.
-    pub streams_sampled: u64,
+    /// Streams with a sample from the last 7 days, by stream type.
+    pub streams_sampled: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
@@ -241,6 +442,9 @@ pub enum ReadError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// The caller lacks the permission of the feature the Advisor would write to.
+    #[error("{0}")]
+    Forbidden(String),
     #[cfg(feature = "enterprise")]
     #[error(transparent)]
     Authz(#[from] crate::authz::list::AuthzUnavailable),
@@ -262,9 +466,10 @@ pub fn validate_ignore(org: &str, request: &IgnoreRequest) -> Result<(), ReadErr
     {
         return invalid("the Advisor does not judge this stream");
     }
-    let wants_field = request.kind == FindingKind::IndexRemove;
-    if wants_field == request.field.is_empty() {
-        return invalid("index_remove names a field; the other judgments name none");
+    if request.kind.names_field() == request.field.is_empty() {
+        return invalid(
+            "unused_stream and field_count name no field; the other judgments name one",
+        );
     }
     if request
         .reason
@@ -338,16 +543,43 @@ pub fn finding_views(
 }
 
 pub fn select_findings(views: Vec<FindingView>, params: &FindingParams) -> Vec<FindingView> {
-    views
+    let mut views: Vec<FindingView> = views
         .into_iter()
         .filter(|view| params.kind.is_none_or(|kind| view.finding.kind == kind))
+        .filter(|view| {
+            params
+                .group
+                .is_none_or(|group| group.kinds().contains(&view.finding.kind))
+        })
         .filter(|view| params.stream_type.is_none_or(|t| view.stream_type == t))
+        .filter(|view| {
+            params
+                .stream_name
+                .as_deref()
+                .is_none_or(|name| view.stream_name == name)
+        })
         .filter(|view| match params.state {
             IgnoreState::Open => view.ignore.is_none(),
             IgnoreState::Ignored => view.ignore.is_some(),
             IgnoreState::All => true,
         })
-        .collect()
+        .collect();
+    let named = matches!(params.sort, FindingSort::Kind | FindingSort::Stream);
+    views.sort_by(|a, b| {
+        let first = match params.sort {
+            FindingSort::Kind => a.finding.kind.as_str().cmp(b.finding.kind.as_str()),
+            FindingSort::Stream => {
+                (&a.stream_name, &a.finding.field).cmp(&(&b.stream_name, &b.finding.field))
+            }
+            FindingSort::Volume => a
+                .finding
+                .est_bytes_per_day
+                .total_cmp(&b.finding.est_bytes_per_day),
+        };
+        directed(first, params.order, named)
+            .then_with(|| a.finding.finding_key.cmp(&b.finding.finding_key))
+    });
+    views
 }
 
 /// Open judgments by kind, which is what an ignore takes out of the counts.
@@ -367,13 +599,13 @@ pub fn stream_views(
     readable: &Option<StreamSet>,
     params: &StreamParams,
 ) -> Vec<StreamView> {
-    let mut findings: HashMap<(StreamType, &str), (usize, bool)> = HashMap::new();
+    let mut findings: HashMap<(StreamType, &str), BTreeMap<String, usize>> = HashMap::new();
     for view in open {
-        let entry = findings
+        *findings
             .entry((view.stream_type, view.stream_name.as_str()))
-            .or_default();
-        entry.0 += 1;
-        entry.1 |= view.finding.kind == FindingKind::UnusedStream;
+            .or_default()
+            .entry(view.finding.kind.as_str().to_string())
+            .or_default() += 1;
     }
     let needle = params.q.as_deref().map(str::to_lowercase);
     let mut views: Vec<StreamView> = rows
@@ -381,16 +613,17 @@ pub fn stream_views(
         .filter_map(|row| {
             let head: RowHead = serde_json::from_value(row.clone()).ok()?;
             let volume: StreamVolume = serde_json::from_value(row.clone()).ok()?;
-            let (open_findings, unused) = findings
+            let open_by_kind = findings
                 .get(&(head.stream_type, head.stream_name.as_str()))
-                .copied()
+                .cloned()
                 .unwrap_or_default();
             Some(StreamView {
                 stream_type: head.stream_type,
                 stream_name: head.stream_name,
                 volume,
-                open_findings,
-                unused,
+                open_findings: open_by_kind.values().sum(),
+                unused: open_by_kind.contains_key(FindingKind::UnusedStream.as_str()),
+                open_by_kind,
             })
         })
         .filter(|view| can_read(readable, view.stream_type, &view.stream_name))
@@ -403,9 +636,17 @@ pub fn stream_views(
         })
         .collect();
     views.sort_by(|a, b| {
-        b.volume
-            .bytes_per_day
-            .total_cmp(&a.volume.bytes_per_day)
+        let (x, y) = (&a.volume, &b.volume);
+        let first = match params.sort {
+            StreamSort::Name => a.stream_name.cmp(&b.stream_name),
+            StreamSort::Volume => x.bytes_per_day.total_cmp(&y.bytes_per_day),
+            StreamSort::Rows => x.rows_per_day.total_cmp(&y.rows_per_day),
+            StreamSort::LastQueried => x.last_queried_at.cmp(&y.last_queried_at),
+            StreamSort::Queries => x.query_count.cmp(&y.query_count),
+            StreamSort::Objects => x.object_refs.cmp(&y.object_refs),
+            StreamSort::Open => a.open_findings.cmp(&b.open_findings),
+        };
+        directed(first, params.order, params.sort == StreamSort::Name)
             .then_with(|| a.stream_name.cmp(&b.stream_name))
     });
     views
@@ -436,11 +677,13 @@ pub fn visible_objects(
     (shown, hidden)
 }
 
-/// Sums per field the window's searches, the internal columns left out.
+/// Sums per field the window's searches and adds the sample's figures; internal columns left out.
 pub fn field_views(
     fields: &[(String, String)],
     index_kinds: &HashMap<String, Vec<String>>,
     refs: &[(String, RefRole, i64, u64)],
+    sample: Option<&LatestSample>,
+    flags: &FieldFlags,
     params: &FieldParams,
 ) -> Page<FieldView> {
     let mut by_field: HashMap<&str, [u64; 3]> = HashMap::new();
@@ -465,6 +708,7 @@ pub fn field_views(
         .map(|(name, data_type)| {
             let [filtered, grouped, selected] =
                 by_field.get(name.as_str()).copied().unwrap_or_default();
+            let stats = sample.and_then(|s| s.fields.get(name));
             FieldView {
                 name: name.clone(),
                 data_type: data_type.clone(),
@@ -472,15 +716,83 @@ pub fn field_views(
                 filtered,
                 grouped,
                 selected,
+                compressed_bytes: stats.and_then(|s| s.column_bytes),
+                share: stats.and_then(|s| s.share),
+                empty_ratio: stats.map(|s| s.null_ratio),
+                avg_value_bytes: stats.map(|s| s.avg_value_bytes),
+                distinct_in_sample: stats.map(|s| s.distinct_in_sample),
+                unused: flags.unused.contains(name),
+                sensitive: flags.sensitive.contains(name),
+                patterns: sample
+                    .map(|s| {
+                        s.hits
+                            .iter()
+                            .filter(|h| h.field == *name && h.is_finding())
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             }
         })
+        .filter(|view| match params.flag {
+            FieldFlag::All => true,
+            FieldFlag::Unused => view.unused,
+            FieldFlag::Sensitive => view.sensitive,
+        })
         .collect();
+    let queries = |v: &FieldView| v.filtered + v.grouped + v.selected;
+    let sort = params.sort.unwrap_or(if sample.is_some() {
+        FieldSort::Size
+    } else {
+        FieldSort::Queries
+    });
+    let figure = |v: Option<f64>| v.unwrap_or(-1.0);
     views.sort_by(|a, b| {
-        (b.filtered + b.grouped + b.selected)
-            .cmp(&(a.filtered + a.grouped + a.selected))
-            .then_with(|| a.name.cmp(&b.name))
+        let first = match sort {
+            FieldSort::Size => a.compressed_bytes.cmp(&b.compressed_bytes),
+            FieldSort::Queries => queries(a).cmp(&queries(b)),
+            FieldSort::Name => a.name.cmp(&b.name),
+            FieldSort::Type => a.data_type.cmp(&b.data_type),
+            FieldSort::Empty => figure(a.empty_ratio).total_cmp(&figure(b.empty_ratio)),
+            FieldSort::AvgValue => figure(a.avg_value_bytes).total_cmp(&figure(b.avg_value_bytes)),
+            FieldSort::Distinct => a.distinct_in_sample.cmp(&b.distinct_in_sample),
+            FieldSort::Filtered => a.filtered.cmp(&b.filtered),
+            FieldSort::Grouped => a.grouped.cmp(&b.grouped),
+            FieldSort::Selected => a.selected.cmp(&b.selected),
+        };
+        let named = matches!(sort, FieldSort::Name | FieldSort::Type);
+        directed(first, params.order, named).then_with(|| a.name.cmp(&b.name))
     });
     paged(views, &params.paging())
+}
+
+/// The fields with few values, by name.
+pub fn value_fields(sample: &LatestSample) -> Vec<FieldStats> {
+    let mut fields: Vec<FieldStats> = sample
+        .fields
+        .values()
+        .filter(|f| f.low_cardinality)
+        .cloned()
+        .collect();
+    fields.sort_by(|a, b| a.field.cmp(&b.field));
+    fields
+}
+
+/// `match_all()` rows as filters on the stream's full-text fields as they are now; history rows
+/// cannot name them, since a run may not have read the stream's settings.
+pub fn expand_match_all(
+    refs: Vec<(String, RefRole, i64, u64)>,
+    full_text: &[String],
+) -> Vec<(String, RefRole, i64, u64)> {
+    refs.into_iter()
+        .flat_map(|(field, role, day, queries)| match role {
+            RefRole::MatchAll => full_text
+                .iter()
+                .map(|f| (f.clone(), RefRole::Filter, day, queries))
+                .collect::<Vec<_>>(),
+            _ => vec![(field, role, day, queries)],
+        })
+        .collect()
 }
 
 /// Searches per day, and those whose text did not parse.
@@ -513,6 +825,12 @@ fn ignore_key(ignore: &Ignore) -> String {
     }
 }
 
+/// Applies the asked direction to an ascending comparison, or the column's natural one.
+fn directed(ascending: Ordering, order: Option<SortOrder>, named: bool) -> Ordering {
+    let asc = order.map_or(named, |o| o == SortOrder::Asc);
+    if asc { ascending } else { ascending.reverse() }
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::telemetry_advisor::{FactKind, stored_row};
@@ -543,6 +861,9 @@ mod tests {
             not_checked: "anomaly_detection".into(),
             unparsed_objects: 0,
             measured_at: 1,
+            pattern_name: String::new(),
+            pattern_id: String::new(),
+            pattern_regex: String::new(),
         };
         stored_row(&head(stream), None, &body)
     }
@@ -607,7 +928,73 @@ mod tests {
             state: IgnoreState::Ignored,
             ..Default::default()
         };
-        assert_eq!(select_findings(views, &ignored).len(), 1);
+        assert_eq!(select_findings(views.clone(), &ignored).len(), 1);
+        let one_stream = FindingParams {
+            stream_name: Some("app".to_string()),
+            state: IgnoreState::All,
+            ..Default::default()
+        };
+        let by_stream = FindingParams {
+            sort: FindingSort::Stream,
+            state: IgnoreState::All,
+            ..Default::default()
+        };
+        let order: Vec<(String, String)> = select_findings(views.clone(), &by_stream)
+            .into_iter()
+            .map(|v| (v.stream_name, v.finding.field))
+            .collect();
+        let expected = [("app", ""), ("app", "host"), ("big", "")];
+        assert_eq!(order, expected.map(|(s, f)| (s.to_string(), f.to_string())));
+        let streams: HashSet<_> = select_findings(views, &one_stream)
+            .into_iter()
+            .map(|v| v.stream_name)
+            .collect();
+        assert_eq!(streams, HashSet::from(["app".to_string()]));
+    }
+
+    #[test]
+    fn finding_groups_filter_before_paging_and_keep_banner_ignore_state() {
+        let rows = (0..500)
+            .map(|i| finding(FindingKind::IndexAddFullText, "app", &format!("f{i}"), 0.0))
+            .chain([
+                finding(FindingKind::QueryUseMatchAll, "app", "message", 0.0),
+                finding(FindingKind::FieldCount, "app", "", 1.0),
+                finding(FindingKind::SensitiveField, "app", "password", 2.0),
+                finding(FindingKind::IndexRemove, "app", "old_field", 3.0),
+                finding(FindingKind::IndexAdd, "other", "unrelated", 4.0),
+            ])
+            .collect::<Vec<_>>();
+        let ignores = [
+            ignore("index_remove", "app", "old_field"),
+            ignore("field_count", "app", ""),
+        ];
+        let views = finding_views(&rows, &ignores, &None);
+        let advice: FindingParams = serde_json::from_value(json!({
+            "group": "index_advice",
+            "stream_type": "logs",
+            "stream_name": "app",
+            "page": 2,
+            "page_size": 500,
+        }))
+        .unwrap();
+        let page = paged(select_findings(views.clone(), &advice), &advice.paging());
+        assert_eq!(page.total, 501);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].finding.kind, FindingKind::QueryUseMatchAll);
+        assert_eq!(page.items[0].finding.field, "message");
+
+        let summary: FindingParams = serde_json::from_value(json!({
+            "group": "stream_summary",
+            "stream_type": "logs",
+            "stream_name": "app",
+            "state": "all",
+            "page_size": 2,
+        }))
+        .unwrap();
+        let page = paged(select_findings(views, &summary), &summary.paging());
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].finding.kind, FindingKind::FieldCount);
+        assert!(page.items[0].ignore.is_some());
     }
 
     #[test]
@@ -634,6 +1021,10 @@ mod tests {
         let names: Vec<&str> = views.iter().map(|v| v.stream_name.as_str()).collect();
         assert_eq!(names, vec!["web", "app"]);
         assert!(views[1].unused && views[1].open_findings == 1);
+        assert_eq!(
+            views[1].open_by_kind,
+            BTreeMap::from([("unused_stream".to_string(), 1)])
+        );
         let unused = StreamParams {
             unused: Some(true),
             ..Default::default()
@@ -646,6 +1037,22 @@ mod tests {
         assert_eq!(
             stream_views(&rows, &open, &None, &search)[0].stream_name,
             "web"
+        );
+        let smallest = StreamParams {
+            order: Some(SortOrder::Asc),
+            ..Default::default()
+        };
+        assert_eq!(
+            stream_views(&rows, &open, &None, &smallest)[0].stream_name,
+            "app"
+        );
+        let by_name = StreamParams {
+            sort: StreamSort::Name,
+            ..Default::default()
+        };
+        assert_eq!(
+            stream_views(&rows, &open, &None, &by_name)[0].stream_name,
+            "app"
         );
         let page = paged(
             views,
@@ -683,8 +1090,12 @@ mod tests {
         };
         assert!(validate_ignore("acme", &request(FindingKind::IndexRemove, "app", "host")).is_ok());
         assert!(validate_ignore("acme", &request(FindingKind::UnusedStream, "app", "")).is_ok());
+        assert!(
+            validate_ignore("acme", &request(FindingKind::SensitiveField, "app", "msg")).is_ok()
+        );
         for bad in [
             request(FindingKind::IndexRemove, "app", ""),
+            request(FindingKind::UnusedField, "app", ""),
             request(FindingKind::FieldCount, "app", "host"),
             request(FindingKind::UnusedStream, "_o2_advisor_facts", ""),
             request(FindingKind::UnusedStream, "", ""),
@@ -719,8 +1130,16 @@ mod tests {
             (String::new(), RefRole::Stream, 1, 9),
             (String::new(), RefRole::Unparsed, 2, 2),
         ];
-        let page = field_views(&fields, &kinds, &refs, &FieldParams::default());
+        let page = field_views(
+            &fields,
+            &kinds,
+            &refs,
+            None,
+            &FieldFlags::default(),
+            &FieldParams::default(),
+        );
         assert_eq!(page.total, 2);
+        assert!(page.items.iter().all(|f| f.share.is_none()));
         assert_eq!(
             (page.items[0].name.as_str(), page.items[0].filtered),
             ("level", 7)
@@ -729,5 +1148,139 @@ mod tests {
         let (days, unparsed) = day_queries(&refs);
         assert_eq!(days, vec![DayQueries { day: 1, queries: 9 }]);
         assert_eq!(unparsed, 2);
+    }
+
+    #[test]
+    fn a_match_all_row_counts_as_a_filter_on_each_full_text_field() {
+        let refs = vec![
+            (String::new(), RefRole::MatchAll, 1, 5),
+            ("log".to_string(), RefRole::Filter, 1, 2),
+            (String::new(), RefRole::Stream, 1, 5),
+        ];
+        let full_text = ["log".to_string(), "message".to_string()];
+        let mut expanded = expand_match_all(refs, &full_text);
+        expanded.sort();
+        assert_eq!(
+            expanded,
+            vec![
+                ("".to_string(), RefRole::Stream, 1, 5),
+                ("log".to_string(), RefRole::Filter, 1, 2),
+                ("log".to_string(), RefRole::Filter, 1, 5),
+                ("message".to_string(), RefRole::Filter, 1, 5),
+            ]
+        );
+        assert!(expand_match_all(vec![(String::new(), RefRole::MatchAll, 1, 5)], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_sampled_stream_shows_sizes_sorts_by_them_and_filters_by_flag() {
+        let head = head("app");
+        let sample = StreamSample {
+            measured_at: 5,
+            files_sampled: 28,
+            rows_sampled: 28_000,
+            sizes_available: true,
+            ..Default::default()
+        };
+        let stats = |field: &str, bytes: u64, distinct: u64| FieldStats {
+            field: field.into(),
+            field_type: "Utf8".into(),
+            column_bytes: Some(bytes),
+            share: Some(bytes as f64 / 100.0),
+            null_ratio: 0.1,
+            avg_value_bytes: 9.0,
+            distinct_in_sample: distinct,
+            low_cardinality: distinct <= 50,
+        };
+        let hit = SensitiveHits {
+            field: "msg".into(),
+            pattern_name: "Email Address".into(),
+            sampled: 100,
+            hits: 40,
+            ..Default::default()
+        };
+        let rows = vec![
+            stored_row(&head, Some(FactKind::StreamSample), &sample),
+            stored_row(&head, Some(FactKind::FieldStats), &stats("level", 5, 3)),
+            stored_row(&head, Some(FactKind::FieldStats), &stats("msg", 60, 900)),
+            stored_row(&head, Some(FactKind::SensitiveHits), &hit),
+        ];
+        let latest = LatestSample::from_rows(&rows).unwrap();
+        assert_eq!(latest.sample, sample);
+        assert!(LatestSample::from_rows(&rows[1..]).is_none());
+        let fields = vec![
+            ("level".to_string(), "Utf8".to_string()),
+            ("msg".to_string(), "Utf8".to_string()),
+            ("new".to_string(), "Utf8".to_string()),
+        ];
+        let refs = vec![("level".to_string(), RefRole::Filter, 1, 9)];
+        let flags = FieldFlags {
+            sensitive: HashSet::from(["msg".to_string()]),
+            ..Default::default()
+        };
+        let all = FieldParams::default();
+        let page = field_views(&fields, &HashMap::new(), &refs, Some(&latest), &flags, &all);
+        let names: Vec<&str> = page.items.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["msg", "level", "new"]);
+        let msg = &page.items[0];
+        assert_eq!(
+            (msg.share, msg.distinct_in_sample, msg.sensitive),
+            (Some(0.6), Some(900), true)
+        );
+        assert_eq!(msg.patterns.len(), 1);
+        assert_eq!(page.items[2].compressed_bytes, None);
+        let sensitive = FieldParams {
+            flag: FieldFlag::Sensitive,
+            ..Default::default()
+        };
+        assert_eq!(
+            field_views(
+                &fields,
+                &HashMap::new(),
+                &refs,
+                Some(&latest),
+                &flags,
+                &sensitive
+            )
+            .total,
+            1
+        );
+        let by_queries = FieldParams {
+            sort: Some(FieldSort::Queries),
+            ..Default::default()
+        };
+        assert_eq!(
+            field_views(
+                &fields,
+                &HashMap::new(),
+                &refs,
+                Some(&latest),
+                &flags,
+                &by_queries
+            )
+            .items[0]
+                .name,
+            "level"
+        );
+        let names_desc = FieldParams {
+            sort: Some(FieldSort::Name),
+            order: Some(SortOrder::Desc),
+            ..Default::default()
+        };
+        let names: Vec<String> = field_views(
+            &fields,
+            &HashMap::new(),
+            &refs,
+            Some(&latest),
+            &flags,
+            &names_desc,
+        )
+        .items
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+        assert_eq!(names, vec!["new", "msg", "level"]);
+        let few: Vec<String> = value_fields(&latest).into_iter().map(|f| f.field).collect();
+        assert_eq!(few, vec!["level"]);
     }
 }

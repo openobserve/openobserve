@@ -114,7 +114,7 @@ impl Drop for AbortQueries {
 
 /// Runs a request's queries concurrently and streams their chunks and errors by query index.
 /// Returns None if the client left, else the failures it reported only in post-VRL pages.
-#[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
+#[tracing::instrument(name = "service:search:stream_multi_search", skip_all)]
 pub async fn stream_multi_search(
     inputs: Vec<SearchInput>,
     sender: mpsc::Sender<Result<StreamResponses, QueryError>>,
@@ -137,7 +137,7 @@ pub async fn stream_multi_search(
 
     let total_queries = inputs.len();
     log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Processing {total_queries} queries for org_id: {org_id}, post VRL: {}",
+        "[SEARCH_STREAM_MULTI trace_id {trace_id}] Processing {total_queries} queries for org_id: {org_id}, post VRL: {}",
         post_vrl.is_some()
     );
 
@@ -165,13 +165,13 @@ pub async fn stream_multi_search(
     let mut held = Vec::new();
     for (query_index, task) in query_tasks.into_iter().enumerate() {
         if emit.is_closed() {
-            log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
+            log::warn!("[SEARCH_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
             return None;
         }
 
         // A panicked query sent no error of its own, so the client hears it here.
         let result = task.await.unwrap_or_else(|e| {
-            log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
+            log::error!("[SEARCH_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
             Err(infra::errors::Error::Message(format!(
                 "query task failed: {e}"
             )))
@@ -205,7 +205,7 @@ pub async fn stream_multi_search(
         }
     }
 
-    log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
+    log::info!("[SEARCH_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
     emit.done().await;
     Some(held)
 }
@@ -221,7 +221,7 @@ async fn run_query(
 ) -> Result<Option<Response>, infra::errors::Error> {
     let trace_id = input.trace_id.clone();
     log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
+        "[SEARCH_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
         input.req.query.sql
     );
 
@@ -258,7 +258,7 @@ async fn run_query(
                 Ok(StreamResponses::Done) => continue,
                 Ok(other) => buffer || emit.send(Ok(other)).await,
                 Err(error) => {
-                    log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {error}");
+                    log::error!("[SEARCH_STREAM_MULTI trace_id {trace_id}] Query error: {error}");
                     if buffer {
                         failure = Some(error);
                     } else {
@@ -277,7 +277,7 @@ async fn run_query(
 
     let (_, buffered) = futures::join!(stream_search(input, tx), relay);
     log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
+        "[SEARCH_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
         buffered
             .as_ref()
             .map_or(0, |res| res.as_ref().map_or(0, |r| r.hits.len()))
@@ -333,7 +333,7 @@ fn run_post_vrl(
         .collect();
 
     let input_fn = input_fn.trim();
-    let resolver = match super::vrl::compile(input_fn, org_id) {
+    let resolver = match crate::vrl::compile(input_fn, org_id) {
         Ok(resolver) => resolver,
         Err(err) => {
             log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
@@ -397,26 +397,15 @@ fn post_vrl_result_array(
     let query_num = queries.len();
     let rows = queries.iter().map(Vec::len).sum();
     let all = queries.iter().cloned().map(json::Value::Array).collect();
-
-    let mut runtime = transform::init_vrl_runtime();
-    let (ret, err) = transform::apply_vrl_fn_checked(
-        &mut runtime,
-        resolver,
-        json::Value::Array(all),
-        org_id,
-        &[String::new()],
-    );
-    let mut errors = transform::VrlRunErrors::default();
-    errors.record_rows(rows, err);
+    let (ret, error) = crate::vrl::apply_array(resolver, json::Value::Array(all), rows, org_id, "");
 
     let Some(per_query) = ret
         .as_array()
         .filter(|q| q.iter().all(json::Value::is_array))
     else {
-        let message = errors.message();
         return (
             None,
-            message.or_else(|| Some("the function must return one array per query".to_string())),
+            error.or_else(|| Some("the function must return one array per query".to_string())),
         );
     };
     let transformed = (0..query_num.max(per_query.len()))
@@ -432,7 +421,7 @@ fn post_vrl_result_array(
                 .collect()
         })
         .collect();
-    (Some(transformed), errors.message())
+    (Some(transformed), error)
 }
 
 /// A row VRL: each query's rows one by one, keeping the rows that stay objects.
@@ -441,35 +430,10 @@ fn post_vrl_rows(
     resolver: &VRLResultResolver,
     queries: Vec<Vec<json::Value>>,
 ) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
-    let mut runtime = transform::init_vrl_runtime();
-    let mut errors = Vec::with_capacity(queries.len());
-
-    let transformed = queries
+    queries
         .into_iter()
-        .map(|hits| {
-            let mut query_errors = transform::VrlRunErrors::default();
-            let rows = hits
-                .into_iter()
-                .filter_map(|hit| {
-                    let (ret, err) = transform::apply_vrl_row_checked(
-                        &mut runtime,
-                        resolver,
-                        hit,
-                        org_id,
-                        &[String::new()],
-                    );
-                    query_errors.record(err);
-                    ret.is_object()
-                        .then(|| flatten::flatten(ret).ok())
-                        .flatten()
-                })
-                .collect();
-            errors.push(query_errors.message());
-            rows
-        })
-        .collect();
-
-    (transformed, errors)
+        .map(|hits| crate::vrl::apply_rows(resolver, hits, org_id, &[String::new()]))
+        .unzip()
 }
 
 /// Writes the usage row of a post-search VRL, which runs once over every query's rows.

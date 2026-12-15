@@ -28,6 +28,7 @@ use config::{
                 LeaseKind, LeaseSpec, LeaseState, LeaseView, check_window,
             },
         },
+        audit::ChangeAction,
         triggers::{TriggerModule, TriggerStatus},
     },
     utils::time::now_micros,
@@ -46,6 +47,8 @@ use crate::alerts::alert::{self, AlertError};
 /// Rows one sweep pass claims; the pass repeats every minute.
 const SWEEP_BATCH: u64 = 100;
 const LIST_LIMIT: u64 = 500;
+const UNDONE_CREATE: &str = "temporary alert removed: the request that created it never finished";
+const UNDONE_HOLD: &str = "creates_incident hold undone: the request that set it never finished";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LeaseError {
@@ -218,9 +221,7 @@ pub async fn set_creates_incident(
         origin_ref: req.origin_ref.clone(),
     };
     let conn = get_orm_client_rw().await;
-    // Read before the alert, so a save after it moves the column and the guard refuses.
-    let written = infra::table::alerts::last_written_us(conn, org_id, alert_id).await?;
-    let mut current = load(org_id, alert_id).await?;
+    let (mut current, written) = load_versioned(org_id, alert_id).await?;
     if let Some(expected) = req.expected_version
         && Some(expected) != written
     {
@@ -381,6 +382,32 @@ pub async fn sweep(now_us: i64) -> Result<SweepCount, LeaseError> {
     Ok(count)
 }
 
+/// The change row of a lease's end: a temporary alert pauses, a held `creates_incident` reverts.
+fn record_lease_end(lease: &AlertLease) {
+    match lease.kind {
+        LeaseKind::Created => {
+            record_lease_change(lease, ChangeAction::Pause, "temporary alert window ended")
+        }
+        LeaseKind::CreatesIncident => {
+            record_lease_change(lease, ChangeAction::Update, "creates_incident hold ended")
+        }
+    }
+}
+
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+fn record_lease_change(lease: &AlertLease, action: ChangeAction, reason: &str) {
+    #[cfg(feature = "enterprise")]
+    audit::record_change(audit::Change {
+        reason: Some(reason.to_string()),
+        ..audit::Change::new(
+            &lease.org_id,
+            config::meta::audit::ObjectType::Alert,
+            &lease.alert_id,
+            action,
+        )
+    });
+}
+
 /// Ends, purges or undoes one claimed lease.
 async fn finish_claimed(lease: &AlertLease, now_us: i64) -> Result<Finished, LeaseError> {
     if lease.state == LeaseState::Pending {
@@ -446,6 +473,7 @@ async fn end(
                 alert.last_edited_by = Some(lease.set_by.clone());
                 let written = Some(lease.alert_version_us);
                 if guarded_write(&lease.org_id, alert, written, end_version, disables).await? {
+                    record_lease_end(lease);
                     return Ok((LeaseState::Ended, None));
                 }
             }
@@ -454,6 +482,7 @@ async fn end(
                 let disables = lease.kind == LeaseKind::Created;
                 let written = Some(end_version);
                 if guarded_write(&lease.org_id, alert, written, end_version, disables).await? {
+                    record_lease_end(lease);
                     return Ok((LeaseState::Ended, None));
                 }
             }
@@ -491,7 +520,10 @@ async fn purge(
     }
     let conn = get_orm_client_rw().await;
     match alert::delete_by_id_user_where(conn, &lease.org_id, id, end_version).await {
-        Ok(true) => Ok((LeaseState::Removed, None)),
+        Ok(true) => {
+            record_lease_change(lease, ChangeAction::Delete, "temporary alert window ended");
+            Ok((LeaseState::Removed, None))
+        }
         Ok(false) => Ok(edited(None)),
         Err(e @ AlertError::InfraError(_)) => Err(e.into()),
         Err(e) => Ok((
@@ -594,17 +626,22 @@ async fn undo_unfinished(lease: &AlertLease, end_version: i64) -> Result<(), Lea
             {
                 Err(e @ AlertError::InfraError(_)) => return Err(e.into()),
                 Err(e) => log::warn!("[ALERT LEASE] alert {id} kept, it is in use: {e}"),
-                Ok(_) => {}
+                Ok(true) => record_lease_change(lease, ChangeAction::Delete, UNDONE_CREATE),
+                Ok(false) => {}
             }
         }
         (LeaseKind::CreatesIncident, Step::Write) => {
             alert.creates_incident = lease.prior_creates_incident.unwrap_or(!lease.set_value);
             let written = Some(lease.alert_version_us);
-            guarded_write(&lease.org_id, alert, written, end_version, false).await?;
+            if guarded_write(&lease.org_id, alert, written, end_version, false).await? {
+                record_lease_change(lease, ChangeAction::Update, UNDONE_HOLD);
+            }
         }
         (LeaseKind::CreatesIncident, Step::Done) => {
             let written = Some(end_version);
-            guarded_write(&lease.org_id, alert, written, end_version, false).await?;
+            if guarded_write(&lease.org_id, alert, written, end_version, false).await? {
+                record_lease_change(lease, ChangeAction::Update, UNDONE_HOLD);
+            }
         }
         // Never landed, or a person saved since: left as it is.
         _ => {}
@@ -692,12 +729,9 @@ async fn step_now(
     expected: i64,
     own_end: i64,
 ) -> Result<(Step, Option<Alert>, Option<i64>), LeaseError> {
-    let conn = get_orm_client_rw().await;
-    let written =
-        infra::table::alerts::last_written_us(conn, &lease.org_id, &lease.alert_id).await?;
-    let alert = match load(&lease.org_id, &lease.alert_id).await {
-        Ok(alert) => Some(alert),
-        Err(LeaseError::NotFound(_)) => None,
+    let (alert, written) = match load_versioned(&lease.org_id, &lease.alert_id).await {
+        Ok((alert, written)) => (Some(alert), written),
+        Err(LeaseError::NotFound(_)) => (None, None),
         Err(e) => return Err(e),
     };
     let current = alert.as_ref().map(|_| written);
@@ -766,11 +800,18 @@ async fn evaluate_now(org_id: &str, alert_id: &str, now_us: i64) {
 }
 
 async fn load(org_id: &str, alert_id: &str) -> Result<Alert, LeaseError> {
+    load_versioned(org_id, alert_id)
+        .await
+        .map(|(alert, _)| alert)
+}
+
+async fn load_versioned(org_id: &str, alert_id: &str) -> Result<(Alert, Option<i64>), LeaseError> {
     let not_found = || LeaseError::NotFound(format!("Alert {alert_id} not found"));
     let id = Ksuid::from_str(alert_id).map_err(|_| not_found())?;
     let conn = get_orm_client_rw().await;
-    match db::alerts::alert::get_by_id(conn, org_id, id).await? {
-        Some((_, alert)) => Ok(alert),
+    // One row read, not the cache: a body older than its version written back undoes a save.
+    match infra::table::alerts::get_versioned_by_id(conn, org_id, id).await? {
+        Some((_, alert, version)) => Ok((alert, version)),
         None => Err(not_found()),
     }
 }
@@ -931,6 +972,13 @@ mod tests {
             .unwrap()
     }
 
+    /// The actions of the change rows `org`'s leases recorded since the last take.
+    #[cfg(feature = "enterprise")]
+    fn changes_in(capture: &audit::ChangeCapture, org: &str) -> Vec<ChangeAction> {
+        let rows = capture.take().into_iter().filter(|row| row.org_id == org);
+        rows.filter_map(|row| row.v2.action).collect()
+    }
+
     async fn db_create(org: &str, alert: Alert, stamp: CreateStamp) -> Result<Alert, AlertError> {
         let conn = get_orm_client_rw().await;
         Ok(
@@ -1047,10 +1095,14 @@ mod tests {
                 "ends only at its end"
             );
 
+            #[cfg(feature = "enterprise")]
+            let capture = audit::capture_changes();
             sweep(ends).await.unwrap();
             let ended = lease_of(&org, &lease.id).await.unwrap();
             assert_eq!(ended.state, LeaseState::Ended);
             assert!(!stored(&org, &alert).await.unwrap().enabled);
+            #[cfg(feature = "enterprise")]
+            assert_eq!(changes_in(&capture, &org), [ChangeAction::Pause]);
 
             let ended_at = ended.ended_at_us.unwrap();
             sweep(ended_at + config::meta::alerts::lease::PURGE_AFTER_US - 1)
@@ -1066,6 +1118,8 @@ mod tests {
             let removed = lease_of(&org, &lease.id).await.unwrap();
             assert_eq!(removed.state, LeaseState::Removed);
             assert!(stored(&org, &alert).await.is_none());
+            #[cfg(feature = "enterprise")]
+            assert_eq!(changes_in(&capture, &org), [ChangeAction::Delete]);
         });
     }
 

@@ -47,7 +47,7 @@ use search::{
     },
     file_cache::{cache_files, calc_target_partitions, inspect_file_cache},
 };
-use search_service::match_source;
+use search_service::file_match::match_source;
 
 #[derive(Debug)]
 pub(super) struct SourcePreference<'a> {

@@ -13,6 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use config::{
     ALL_VALUES_COL_NAME, ID_COL_NAME, INDEX_FIELD_NAME_FOR_ALL, ORIGINAL_DATA_COL_NAME,
     TIMESTAMP_COL_NAME,
@@ -183,6 +188,8 @@ pub struct SearchStreamGuard {
     org_id: String,
     trace_id: String,
     finished: bool,
+    /// Set when the stream drops before a terminal event, so the request is reported as a 499.
+    client_left: Arc<AtomicBool>,
 }
 
 impl SearchStreamGuard {
@@ -191,7 +198,17 @@ impl SearchStreamGuard {
             org_id,
             trace_id,
             finished: false,
+            client_left: Arc::default(),
         }
+    }
+
+    pub fn trace_id(&self) -> &str {
+        &self.trace_id
+    }
+
+    /// The flag `Drop` sets once the client has left.
+    pub fn client_left(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.client_left)
     }
 
     /// Mark the search as completed so `Drop` does not cancel it.
@@ -205,6 +222,7 @@ impl Drop for SearchStreamGuard {
         if self.finished {
             return;
         }
+        self.client_left.store(true, Ordering::Release);
         // The response stream was dropped before a terminal event was produced:
         // the client is gone. Cancel the still-running query so we stop burning
         // resources on results nobody will read.
@@ -239,14 +257,20 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn test_search_stream_guard_mark_finished() {
+    // An unfinished guard spawns its cancel on drop in enterprise builds, so it needs a runtime.
+    #[tokio::test]
+    async fn test_search_stream_guard_mark_finished() {
         let mut guard = SearchStreamGuard::new("org".to_string(), "trace".to_string());
         assert!(!guard.finished);
         guard.mark_finished();
         assert!(guard.finished);
         // A finished guard must not attempt cancellation when dropped.
+        let left = guard.client_left();
         drop(guard);
+        assert!(!left.load(std::sync::atomic::Ordering::Relaxed));
+
+        let left = SearchStreamGuard::new("org".to_string(), "trace".to_string()).client_left();
+        assert!(left.load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[test]

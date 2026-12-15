@@ -153,7 +153,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ connectionsSentence(item.connections, t) }}
               </p>
             </div>
-            <OTooltip :content="lockedReason" :disabled="!live" side="left">
+            <OTooltip
+              v-if="linkedAlertState(item) !== 'hidden'"
+              :content="lockedReason"
+              :disabled="!live"
+              side="left"
+            >
               <span class="inline-flex shrink-0">
                 <OButton
                   variant="outline"
@@ -236,6 +241,7 @@ import {
 } from "@/services/autoresolve.queries";
 import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import productAnalytics from "@/services/product_analytics";
+import { linkedAlertState } from "@/utils/autoresolve/alertAutoResolve";
 import { connectionsSentence } from "@/utils/autoresolve/autoresolveText";
 
 const props = defineProps<{ orgId: string; incidentId: string }>();
@@ -268,9 +274,18 @@ const lockedReason = computed(() =>
 );
 
 const kindLabel = (item: AutoResolveIncidentRelated): I18nText => {
+  const hidden = linkedAlertState(item) === "hidden";
   const alert = raw(item.alert_name ?? item.alert_id);
-  if (item.trigger_kind === "incident") return t("autoresolve.incident.suggestedFor", { alert });
-  if (item.trigger_kind === "alert") return t("autoresolve.incident.startsOn", { alert });
+  if (item.trigger_kind === "incident") {
+    return hidden
+      ? t("autoresolve.incident.suggestedForHidden")
+      : t("autoresolve.incident.suggestedFor", { alert });
+  }
+  if (item.trigger_kind === "alert") {
+    return hidden
+      ? t("autoresolve.incident.startsOnHidden")
+      : t("autoresolve.incident.startsOn", { alert });
+  }
   return t("autoresolve.saved.kind.person");
 };
 

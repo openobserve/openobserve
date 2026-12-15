@@ -30,9 +30,12 @@ describe("SearchBar — the query editor placeholder", () => {
   let wrapper: VueWrapper<any> | undefined;
 
   const overlay = () => wrapper!.find(".query-editor-placeholder-overlay");
+  // Synchronous on purpose: the async form yields a real event-loop turn and a re-render per timer,
+  // and over the ~800 typing timers of a run that alone neared the 5 s test timeout on loaded runners.
   const settle = async (ms: number) => {
     await nextTick();
-    await vi.advanceTimersByTimeAsync(ms);
+    vi.advanceTimersByTime(ms);
+    await nextTick();
   };
 
   beforeEach(() => {

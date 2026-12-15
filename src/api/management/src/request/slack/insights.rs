@@ -27,27 +27,6 @@ use openobserve_core::auth::UserEmail;
 
 use super::{caller, parse, slack_error};
 
-/// SlackGetInsightsSettings
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/insights-settings",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackGetInsightsSettings",
-    summary = "Get the AutoObserve insights settings",
-    description = "The channel the AutoObserve digest and urgent outages post to, the digest time and zone, whether trial findings post as they happen, whether changes from Slack are allowed, the newest digest, and whether the caller may save. Any member of the organization may read it.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "`{\"channel\", \"digest_time\", \"digest_time_zone\", \"post_trial_findings\", \"allow_changes_from_slack\", \"revision\", \"last_digest\", \"can_edit\"}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not a member of the organization", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack insights are not enabled", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_insights_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -56,29 +35,6 @@ pub async fn get_insights_settings(
     answer(settings::get(&caller).await)
 }
 
-/// SlackPutInsightsSettings
-#[utoipa::path(
-    put,
-    path = "/{org_id}/slack/insights-settings",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackPutInsightsSettings",
-    summary = "Set the AutoObserve insights settings",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = Object, description = "`{\"channel\": {\"installation_id\", \"channel_id\", \"channel_name\"} | null, \"digest_time\": \"HH:MM\", \"digest_time_zone\", \"post_trial_findings\", \"allow_changes_from_slack\", \"revision\"}`", content_type = "application/json"),
-    responses(
-        (status = 200, description = "The saved settings, as GET answers them", content_type = "application/json", body = Object),
-        (status = 400, description = "A malformed time or zone, or `code: \"not_in_channel\"` for a channel the OpenObserve app is not in", content_type = "application/json", body = ()),
-        (status = 403, description = "Not allowed to manage Slack for this organization", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack insights are not enabled", content_type = "application/json", body = ()),
-        (status = 409, description = "`code: \"revision_mismatch\"`: someone else saved first", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn put_insights_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

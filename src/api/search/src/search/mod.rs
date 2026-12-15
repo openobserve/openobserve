@@ -27,10 +27,9 @@ use config::{
     META_ORG_ID, TIMESTAMP_COL_NAME, get_config,
     meta::{
         agent_format,
-        function::decode_query_fn,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
-            SearchHistoryHitResponse, SearchHistoryRequest, SearchPartitionRequest, ValuesRequest,
+            SearchHistoryHitResponse, SearchHistoryRequest, ValuesRequest, default_use_cache,
         },
         self_reporting::usage::{RequestStats, USAGE_STREAM, UsageType},
         sql::extract_where,
@@ -39,7 +38,7 @@ use config::{
     },
     utils::{base64, json, query_range::clamp_start_time, time::now_micros},
 };
-use context::{Prepared, Refusal, SearchCtx};
+use context::{Refusal, SearchCtx};
 use db::enrichment_table;
 #[cfg(feature = "enterprise")]
 use error_utils::map_error_to_http_response;
@@ -51,14 +50,12 @@ use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where,
 };
-use search_service as SearchService;
 use search_service::{
-    input::SearchInput,
+    input::{CacheMode, SearchInput},
     query_range::get_max_query_range,
-    streaming::{collect, collect::search_by_partitions},
+    search_by_partitions,
 };
 use tracing::{Instrument, Span};
-use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 #[cfg(feature = "enterprise")]
 use utils::check_stream_permissions;
@@ -102,6 +99,8 @@ pub mod utils;
         ("org_id" = String, Path, description = "Organization name"),
         ("type" = Option<String>, Query, description = "Stream type. one of: logs, metrics, traces. Defaults to logs."),
         ("is_ui_histogram" = Option<bool>, Query, description = "Whether to return histogram data for UI (default: false)"),
+        ("use_cache" = Option<bool>, Query, description = "Read and write the search caches (default: true)"),
+        ("clear_cache" = Option<bool>, Query, description = "Drop the cached results of this query and search again (default: false)"),
         ("validate" = Option<bool>, Query, description = "Validate query fields against stream schema and User-Defined Schema (UDS). When enabled, returns error if queried fields are not in schema or not allowed by UDS (default: false)"),
     ),
     request_body(content = inline(Request), description = "Search query", content_type = "application/json", example = json!({
@@ -176,11 +175,8 @@ pub async fn search(
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
-    let Prepared {
-        input,
-        shape,
-        stream_names,
-    } = match context::prepare_search(&ctx, req, |_| StreamPermissionResourceType::Search).await {
+    let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
+    let (input, shape, stream_names) = match ctx.check(req, resource).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -189,12 +185,22 @@ pub async fn search(
     let res = if use_partition_mode {
         search_by_partitions(input).instrument(http_span).await
     } else {
-        collect::search(input).instrument(http_span).await
+        search_service::search(input).instrument(http_span).await
     };
 
     match res {
         Ok(mut res) => {
             res.set_took(start.elapsed().as_millis() as usize);
+            let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
+            http_report_metrics(
+                start,
+                org_id,
+                stream_type,
+                "200",
+                "_search",
+                &search_type.map(|t| t.to_string()).unwrap_or_default(),
+                &work_group,
+            );
             shape.apply(&mut res);
             if let Some(output_format) = output_format {
                 agent_format::apply_output_format(&mut res, output_format);
@@ -440,14 +446,16 @@ pub async fn values(
 
     let mut resp = config::meta::search::Response::default();
     let mut work_group_set = Vec::with_capacity(field_reqs.len());
-    let (mut size, mut range, mut sql, mut num_fn) = (0, (0, 0), String::new(), 0);
+    let (mut size, mut range, mut sql) = (0, (0, 0), String::new());
     for (input, field) in field_reqs {
         let query = &input.req.query;
         (size, range) = (query.size, (query.start_time, query.end_time));
-        num_fn = query.query_fn.is_some() as u16;
         sql = query.sql.clone();
 
-        let ret = match collect::search(input).instrument(http_span.clone()).await {
+        let ret = match search_service::search(input)
+            .instrument(http_span.clone())
+            .await
+        {
             Ok(res) => res,
             Err(err) => {
                 http_report_metrics(start, org_id, stream_type, "500", "_values/v1", "", "");
@@ -468,7 +476,10 @@ pub async fn values(
         // fields run one after another, so their took details add up
         resp.took_detail.add(&ret.took_detail);
         resp.is_partial |= ret.is_partial;
-        search_service::merge_function_errors(&mut resp.function_error, ret.function_error);
+        search_service::streaming::collect::merge_function_errors(
+            &mut resp.function_error,
+            ret.function_error,
+        );
         if resp.new_start_time.is_none() {
             (resp.new_start_time, resp.new_end_time) = (ret.new_start_time, ret.new_end_time);
         }
@@ -505,7 +516,7 @@ pub async fn values(
         &stream_name,
         stream_type,
         UsageType::SearchTopNValues,
-        num_fn,
+        0,
         started_at,
     )
     .await;
@@ -549,14 +560,13 @@ async fn build_search_request_per_field(
     };
 
     let decoded_sql = base64::decode_url(&req.sql).unwrap_or_default();
-    let mut query = config::meta::search::Query {
+    let query = config::meta::search::Query {
         sql: decoded_sql.clone(),
         size: req
             .size
             .unwrap_or(get_config().limit.query_values_default_num),
         start_time,
         end_time,
-        query_fn: req.vrl_fn.as_deref().and_then(decode_query_fn),
         ..Default::default()
     };
 
@@ -567,16 +577,10 @@ async fn build_search_request_per_field(
             format!("WHERE {predicate}")
         }
         None if decoded_sql.is_empty() => String::new(),
-        None => {
-            query.uses_zo_fn = functions::get_all_transform_keys(org_id)
-                .await
-                .iter()
-                .any(|fn_name| decoded_sql.contains(&format!("{fn_name}(")));
-            match pickup_where(&decoded_sql).map_err(Error::other)? {
-                Some(v) => format!("WHERE {v}"),
-                None => String::new(),
-            }
-        }
+        None => match pickup_where(&decoded_sql).map_err(Error::other)? {
+            Some(v) => format!("WHERE {v}"),
+            None => String::new(),
+        },
     };
 
     let req = config::meta::search::Request {
@@ -585,9 +589,6 @@ async fn build_search_request_per_field(
         clusters: req.clusters.clone(),
         timeout: req.timeout.unwrap_or(0),
         search_type: Some(SearchEventType::Values),
-        use_cache: req.use_cache,
-        use_index: true,
-        clear_cache: req.clear_cache,
         ..Default::default()
     };
 
@@ -622,13 +623,17 @@ async fn build_search_request_per_field(
 /// rows `from` skips at the front of each field's result.
 pub(crate) async fn prepare_values(
     ctx: &SearchCtx,
-    mut values_req: ValuesRequest,
+    values_req: ValuesRequest,
 ) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
     }
 
-    values_req.use_cache = get_use_cache_from_request(&ctx.url_query);
+    // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
+    let cache = CacheMode::from_flags(
+        get_use_cache_from_request(&ctx.url_query),
+        values_req.clear_cache,
+    );
     let keyword = match values_req.keyword.trim() {
         "" => ctx.url_query.get("keyword").map_or("", |v| v.trim()),
         keyword => keyword,
@@ -641,19 +646,10 @@ pub(crate) async fn prepare_values(
             .map_err(|e| Refusal::bad_request(&e.to_string()))?;
 
     // Checked on the fields' shared FROM and WHERE, also when the stream has none of the fields.
-    let clear_cache = base
-        .clear_cache
-        .then_some(std::slice::from_ref(&values_req.stream_name));
-    let query_fn = values_req.vrl_fn.as_deref();
+    let clear_cache =
+        (cache == CacheMode::Refresh).then_some(std::slice::from_ref(&values_req.stream_name));
     let resource = StreamPermissionResourceType::Search;
-    context::authorize(
-        ctx,
-        resource,
-        &base.query.sql,
-        query_fn.as_slice(),
-        clear_cache,
-    )
-    .await?;
+    context::authorize(ctx, resource, &base.query.sql, &[], clear_cache).await?;
 
     if base.query.start_time == 0 {
         return Err(Refusal::bad_request("start_time is empty"));
@@ -664,7 +660,7 @@ pub(crate) async fn prepare_values(
 
     let searches = reqs
         .into_iter()
-        .map(|(req, field)| (ctx.search_input(req), field))
+        .map(|(req, field)| (ctx.search_input(req, cache), field))
         .collect();
     Ok((searches, from as usize))
 }
@@ -708,12 +704,10 @@ fn values_request_from_url(
             .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
         regions: get_list_from_request(query, "regions"),
         clusters: get_list_from_request(query, "clusters"),
-        vrl_fn: query.get("query_fn").cloned(),
         start_time: int("start_time"),
         end_time: int("end_time"),
         filter: query.get("filter").filter(|v| !v.is_empty()).cloned(),
         timeout: int("timeout"),
-        use_cache: false,
         clear_cache: get_clear_cache_from_request(query),
         stream_name: stream_name.to_string(),
         stream_type,
@@ -735,7 +729,7 @@ async fn around_inner(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(MetaHttpResponse::error(
@@ -843,9 +837,9 @@ fn search_license_refusal(org_id: &str, sql: &str, stream_type: StreamType) -> O
     // an unparsed query is checked as the whole org, so a parse gap never opens the gate
     let refused = match resolve_typed_stream_names(sql, stream_type) {
         Ok(streams) => streams.iter().find_map(|(stream, stream_type)| {
-            search_service::check_search_allowed(org_id, Some((stream, *stream_type))).err()
+            search_service::gate::check_search_allowed(org_id, Some((stream, *stream_type))).err()
         }),
-        Err(_) => search_service::check_search_allowed(org_id, None).err(),
+        Err(_) => search_service::gate::check_search_allowed(org_id, None).err(),
     };
     refused.map(|e| {
         (
@@ -1040,105 +1034,6 @@ pub(crate) async fn security_scope_admits(
 
 #[utoipa::path(
     post,
-    path = "/{org_id}/_search_partition",
-    context_path = "/api",
-    tag = "Search",
-    operation_id = "SearchPartition",
-    summary = "Search partition data",
-    description = "Executes search queries on partitioned log data with specified parameters",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("type" = Option<String>, Query, description = "Stream type. Must be one of: logs, metrics, traces. Defaults to logs if not specified."),
-    ),
-    request_body(content = inline(config::meta::search::SearchPartitionRequest), description = "Search query", content_type = "application/json", example = json!({
-        "sql": "select * from k8s ",
-        "start_time": 1675182660872049i64,
-        "end_time": 1675185660872049i64
-    })),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::search::SearchPartitionResponse, example = json!({
-            "took": 155,
-            "file_num": 10,
-            "original_size": 10240,
-            "compressed_size": 1024,
-            "partitions": [
-                [1674213225158000i64, 1674213225158000i64],
-                [1674213225158000i64, 1674213225158000i64],
-            ]
-        })),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search partitions then you can call _search api by partitions to give the result looks faster", "category": "search"}))
-    )
-)]
-pub async fn search_partition(
-    Path(org_id): Path<String>,
-    headers: HeaderMap,
-    Headers(user_email): Headers<UserEmail>,
-    Query(url_query): Query<HashMap<String, String>>,
-    Json(mut req): Json<SearchPartitionRequest>,
-) -> Response {
-    let start = std::time::Instant::now();
-    let http_span = context::http_span!("/api/{org_id}/_search_partition", org_id = org_id.clone());
-    let ctx =
-        match SearchCtx::from_request(org_id, user_email, &headers, &http_span, url_query).await {
-            Ok(ctx) => ctx,
-            Err(refusal) => return refusal.response,
-        };
-    let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
-    let stream_type = ctx.stream_type;
-
-    if let Err(e) = req.decode() {
-        return MetaHttpResponse::bad_request(e);
-    }
-
-    let query_fn = req.query_fn.as_deref();
-    let resource = StreamPermissionResourceType::Search;
-    if let Err(refusal) =
-        context::authorize(&ctx, resource, &req.sql, query_fn.as_slice(), None).await
-    {
-        return refusal.response;
-    }
-
-    let search_res = SearchService::search_partition(
-        trace_id,
-        org_id,
-        Some(user_id),
-        stream_type,
-        &req,
-        true, // allow streamings aggs cache for http search partition handler
-    )
-    .instrument(http_span)
-    .await;
-
-    let res = match search_res {
-        Ok(res) => Json(res).into_response(),
-        Err(err) => {
-            log::error!("search error: {err:?}");
-            error_utils::map_error_to_http_response(&err, Some(trace_id.clone()))
-        }
-    };
-
-    http_report_metrics(
-        start,
-        org_id,
-        stream_type,
-        res.status().as_str(),
-        "_search_partition",
-        "",
-        "",
-    );
-    res
-}
-
-#[utoipa::path(
-    post,
     path = "/{org_id}/_search_history",
     context_path = "/api",
     tag = "Search",
@@ -1235,15 +1130,15 @@ pub async fn search_history(
 
     let history_org_id = META_ORG_ID;
     let stream_type = StreamType::Logs;
-    let search_res = SearchService::search(
+    let input = SearchInput::internal(
         &trace_id,
         history_org_id,
         stream_type,
-        user_id.clone(),
-        &search_query_req,
+        search_query_req.clone(),
     )
-    .instrument(http_span)
-    .await;
+    .with_cache(CacheMode::from_flags(default_use_cache(), false))
+    .with_user_id(user_id.as_deref());
+    let search_res = search_service::search(input).instrument(http_span).await;
 
     let mut search_res = match search_res {
         Ok(res) => res,
@@ -1387,12 +1282,12 @@ pub async fn result_schema(
         .and_then(|v| v.to_lowercase().parse::<bool>().ok())
         .unwrap_or_default();
 
-    let stream_names = match context::prepare(&ctx, &mut req) {
+    let stream_names = match ctx.read_request(&mut req) {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
 
-    let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+    let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
     let query_fn = req.query.query_fn.as_deref();
     let resource = StreamPermissionResourceType::Search;
     if let Err(refusal) = context::authorize(
@@ -1654,12 +1549,7 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn prepare_search(",
-            ),
-            (
-                "mod.rs",
-                include_str!("mod.rs"),
-                "pub async fn search_partition(",
+                "    pub(crate) async fn check(",
             ),
             (
                 "mod.rs",
@@ -1674,11 +1564,6 @@ mod tests {
             (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
-                "pub async fn _search_partition_multi(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
                 "async fn prepare_multi(",
             ),
         ];
@@ -1687,9 +1572,9 @@ mod tests {
                 .find(signature)
                 .unwrap_or_else(|| panic!("{file}: {signature} not found"));
             let body = &text[start..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
-                body.contains("authorize("),
+                body.contains("authorize(") || body.contains(".check(req,"),
                 "{file}: {signature} must authorize, which refuses the digest in every build"
             );
         }
@@ -1708,12 +1593,12 @@ mod tests {
             (
                 include_str!("mod.rs"),
                 "pub async fn search(",
-                "prepare_search(",
+                ".check(req,",
             ),
             (
                 include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
-                "prepare_search(",
+                "pub async fn search_stream(",
+                ".check(req,",
             ),
             (
                 include_str!("multi_streams.rs"),
@@ -1732,12 +1617,12 @@ mod tests {
             ),
             (
                 include_str!("search_stream.rs"),
-                "pub async fn values_http2_stream(",
+                "pub async fn values_stream(",
                 "prepare_values(",
             ),
         ] {
             let body = &text[text.find(signature).expect("handler")..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(body.contains(prepare), "{signature}");
         }
     }
@@ -1767,12 +1652,7 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn prepare_search(",
-            ),
-            (
-                "mod.rs",
-                include_str!("mod.rs"),
-                "pub async fn search_partition(",
+                "    pub(crate) async fn check(",
             ),
             (
                 "mod.rs",
@@ -1800,11 +1680,6 @@ mod tests {
                 "pub async fn extract_patterns(",
             ),
             (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn _search_partition_multi(",
-            ),
-            (
                 "context.rs",
                 include_str!("context.rs"),
                 "#[cfg(feature = \"enterprise\")]\npub(crate) async fn authorize(",
@@ -1820,9 +1695,11 @@ mod tests {
                 .find(signature)
                 .unwrap_or_else(|| panic!("{file}: {signature} not found"));
             let body = &text[start..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
-                body.contains("check_sql_stream_permissions(") || body.contains("authorize("),
+                body.contains("check_sql_stream_permissions(")
+                    || body.contains("authorize(")
+                    || body.contains(".check(req,"),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
             );
         }
@@ -1835,18 +1712,13 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn prepare_search(",
+                "    pub(crate) async fn check(",
             ),
             ("mod.rs", include_str!("mod.rs"), "async fn around_inner("),
             (
                 "mod.rs",
                 include_str!("mod.rs"),
                 "pub(crate) async fn prepare_values(",
-            ),
-            (
-                "mod.rs",
-                include_str!("mod.rs"),
-                "pub async fn search_partition(",
             ),
             (
                 "mod.rs",
@@ -1869,16 +1741,6 @@ mod tests {
                 "pub async fn extract_patterns(",
             ),
             (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn _search_partition_multi(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn around_multi(",
-            ),
-            (
                 "context.rs",
                 include_str!("context.rs"),
                 "#[cfg(feature = \"enterprise\")]\npub(crate) async fn authorize(",
@@ -1894,9 +1756,11 @@ mod tests {
                 .find(signature)
                 .unwrap_or_else(|| panic!("{file}: {signature} not found"));
             let body = &text[start..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
-                body.contains("check_query_fn_permissions(") || body.contains("authorize("),
+                body.contains("check_query_fn_permissions(")
+                    || body.contains("authorize(")
+                    || body.contains(".check(req,"),
                 "{file}: {signature} must check the enrichment tables its query_fn reads"
             );
         }
@@ -1960,7 +1824,7 @@ mod tests {
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
         use super::*;
-        use crate::search::{multi_streams, search_stream, search_stream::values_http2_stream};
+        use crate::search::{multi_streams, search_stream};
 
         const ORG: &str = "qf2_org";
         // 58 bytes, so its base64 ends in padding and the handler adds no trailing ` .`
@@ -2059,44 +1923,13 @@ mod tests {
         #[tokio::test]
         async fn a_twice_encoded_url_query_fn_is_checked_as_run() {
             let email = caller().await;
-            let url = |extra: &[(&str, &str)]| {
-                let mut query: HashMap<String, String> = extra
-                    .iter()
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect();
-                query.insert("query_fn".to_string(), twice(VRL));
-                Query(query)
-            };
-            let path = || Path((ORG.to_string(), "qf2_logs".to_string()));
-            let resp = values(
-                path(),
-                HeaderMap::new(),
-                user(&email),
-                url(&[("fields", "k")]),
-            )
-            .await;
-            assert_refused(resp, "_values").await;
-            let resp =
-                around_v1(path(), HeaderMap::new(), user(&email), url(&[("key", "1")])).await;
+            let query = HashMap::from([
+                ("key".to_string(), "1".to_string()),
+                ("query_fn".to_string(), twice(VRL)),
+            ]);
+            let path = Path((ORG.to_string(), "qf2_logs".to_string()));
+            let resp = around_v1(path, HeaderMap::new(), user(&email), Query(query)).await;
             assert_refused(resp, "_around").await;
-        }
-
-        #[tokio::test]
-        async fn a_twice_encoded_values_stream_vrl_is_checked_as_run() {
-            let email = caller().await;
-            let body = serde_json::json!({
-                "fields": ["k"], "no_count": false, "vrl_fn": twice(VRL), "start_time": 1,
-                "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
-            });
-            let resp = values_http2_stream(
-                Path(ORG.to_string()),
-                Query(HashMap::new()),
-                user(&email),
-                HeaderMap::new(),
-                body.to_string().into(),
-            )
-            .await;
-            assert_refused(resp, "_values_stream").await;
         }
 
         async fn search_body(email: &str, vrl: &str) -> Response {
@@ -2144,7 +1977,7 @@ mod tests {
                     "agent_options": agent_options
                 })
             };
-            let resp = search_stream::search_http2_stream(
+            let resp = search_stream::search_stream(
                 Path(ORG.to_string()),
                 Query(HashMap::new()),
                 user(&email),
@@ -2164,24 +1997,6 @@ mod tests {
             )
             .await;
             assert_refused(resp, "_search agent_options.mode=partition").await;
-        }
-
-        #[tokio::test]
-        async fn a_triple_encoded_values_stream_vrl_is_checked() {
-            let email = caller().await;
-            let body = serde_json::json!({
-                "fields": ["k"], "no_count": false, "vrl_fn": thrice(VRL), "start_time": 1,
-                "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
-            });
-            let resp = values_http2_stream(
-                Path(ORG.to_string()),
-                Query(HashMap::new()),
-                user(&email),
-                HeaderMap::new(),
-                body.to_string().into(),
-            )
-            .await;
-            assert_refused(resp, "_values_stream thrice").await;
         }
 
         #[tokio::test]
@@ -2252,14 +2067,21 @@ mod tests {
             "security scope must check with the caller's resource type"
         );
         let stream = include_str!("search_stream.rs");
-        let call = &stream[stream
-            .find("context::prepare_search(")
-            .expect("search_stream prepares")..];
+        let call = &stream[stream.find("ctx.check(").expect("search_stream checks")..];
         let call = &call[..call.find(".await").expect("call end")];
         assert!(
             call.contains("stream_resource_type"),
             "an Insights search must not fall back to the Search permission"
         );
+    }
+
+    /// Where the fn at `signature` ends: a method closes at its own indent, not the file's.
+    fn fn_end(signature: &str) -> &'static str {
+        if signature.starts_with("    ") {
+            "\n    }\n"
+        } else {
+            "\n}\n"
+        }
     }
 
     fn schema() -> Schema {
@@ -2351,33 +2173,6 @@ mod tests {
             non_member(),
             query(),
             axum::body::Bytes::new(),
-        )
-        .await;
-        assert_unauthorized(resp).await;
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn test_search_partition_refuses_a_caller_outside_the_org() {
-        let resp = search_partition(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            non_member(),
-            Query(HashMap::new()),
-            Json(SearchPartitionRequest {
-                sql: "SELECT * FROM \"victim\"".to_string(),
-                start_time: 0,
-                end_time: 1,
-                encoding: config::meta::search::RequestEncoding::Empty,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-                search_type: None,
-                timezone: None,
-                raw_streams: None,
-            }),
         )
         .await;
         assert_unauthorized(resp).await;
