@@ -5,7 +5,7 @@ declare const __COMMIT_HASH__: string;
 declare const __BUILD_TIME__: number;
 
 // en-US.json minus the lazily loaded blocks, and each such block (locale-blocks plugin in vite.config.ts).
-declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation,telemetryAdvisor,secrets" {
+declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation,telemetryAdvisor,secrets,alerts,alertStarter,aiDraft" {
   const messages: Omit<
     typeof import("./src/locales/languages/en-US.json"),
     | "serviceVersions"
@@ -22,6 +22,9 @@ declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiT
     | "correlation"
     | "telemetryAdvisor"
     | "secrets"
+    | "alerts"
+    | "alertStarter"
+    | "aiDraft"
   >;
   export default messages;
 }
@@ -79,6 +82,18 @@ declare module "*en-US.json?block=telemetryAdvisor" {
 }
 declare module "*en-US.json?block=secrets" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["secrets"];
+  export default block;
+}
+declare module "*en-US.json?block=alerts" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["alerts"];
+  export default block;
+}
+declare module "*en-US.json?block=alertStarter" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["alertStarter"];
+  export default block;
+}
+declare module "*en-US.json?block=aiDraft" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["aiDraft"];
   export default block;
 }
 
