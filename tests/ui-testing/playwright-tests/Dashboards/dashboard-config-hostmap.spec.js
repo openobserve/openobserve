@@ -20,6 +20,11 @@ const BY_NAME = ["hm-host-1", "hm-host-2", "hm-host-10", "hm-host-3", "hm-host-4
 const BY_VALUE = ["hm-host-3", "hm-host-4", "hm-host-10", "hm-host-1", "hm-host-2"];
 const PEAK_CPU = Object.fromEntries(HOSTMAP_HOSTS.map(({ host, cpu }) => [host, cpu]));
 const RACK_OF = Object.fromEntries(HOSTMAP_HOSTS.map(({ host, rack }) => [host, rack]));
+const HOTTEST_HOST = "hm-host-3";
+const COOLEST_HOST = "hm-host-4";
+// HOSTMAP_DEFAULT_COLOR's "red" and "green" stops, as ECharts resolves them.
+const SCALE_HOT_FILL = "rgb(255, 0, 0)";
+const SCALE_COOL_FILL = "rgb(0, 128, 0)";
 
 test.describe.configure({ mode: "parallel" });
 
@@ -46,8 +51,10 @@ test.describe("ConfigPanel — Host Map", () => {
       expect(cell.shape).toBe("rect");
       expect(cell.label).toBeNull();
     }
-    const fillOf = (host) => cells.find((cell) => cell.name === host).fill;
-    expect(fillOf("hm-host-3")).not.toBe(fillOf("hm-host-4"));
+    // The default scale runs green to red across the panel's values, so its ends land on the coolest and hottest hosts.
+    const fills = Object.fromEntries(cells.map((cell) => [cell.name, cell.fill]));
+    expect(fills[HOTTEST_HOST]).toBe(SCALE_HOT_FILL);
+    expect(fills[COOLEST_HOST]).toBe(SCALE_COOL_FILL);
 
     await configs.expectHostmapOption("reduction", "last");
     await configs.expectHostmapOption("groupSort", "name");
@@ -120,8 +127,12 @@ test.describe("ConfigPanel — Host Map", () => {
     await configs.selectHostmapOption("cellLabel", "Value", "value");
     await actions.applyAndGetHostmapCells(CELL_COUNT);
     const valued = await actions.waitForHostmapCellsMatching(
-      (cells) => cells.every((cell) => String(cell.label ?? "").includes(String(PEAK_CPU[cell.name]))),
-      "cells never drew their value labels",
+      (cells) => cells.every((cell, index) => Boolean(cell.label) && cell.label !== named[index].label),
+      "cells never swapped their name labels for value labels",
+    );
+    // Value labels use the panel's default of 2 decimals.
+    expect(valued.map((cell) => [cell.name, cell.label])).toEqual(
+      named.map((cell) => [cell.name, PEAK_CPU[cell.name].toFixed(2)]),
     );
     expect(valued.map((cell) => cell.shape)).toEqual(Array(CELL_COUNT).fill("polygon"));
     await actions.savePanel();
@@ -148,7 +159,8 @@ test.describe("ConfigPanel — Host Map", () => {
     const dashboardName = generateDashboardName();
 
     await setupHostmapPanelWithConfig(page, pm, dashboardName);
-    await expect(await pm.chartTypeSelector.revealFieldAxisButton("zone", "b")).not.toHaveAttribute("aria-disabled", "true");
+    // The same field is checked on both sides, so only the second level filling Breakdown can disable it.
+    await expect(await pm.chartTypeSelector.revealFieldAxisButton("host", "b")).not.toHaveAttribute("aria-disabled", "true");
     await pm.chartTypeSelector.clearFieldSearch();
     await pm.chartTypeSelector.searchAndAddField("zone", "b");
 
