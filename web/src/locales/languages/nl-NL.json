@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "Nog geen opgeslagen AutoResolves",
-      "description": "Open een afgeronde uitvoering en kies Opslaan als AutoResolve om het doel opnieuw uit te voeren, of om deze te starten wanneer een alarm afgaat."
+      "description": "Sla een doel op om het opnieuw uit te voeren, of om het te starten wanneer een alarm afgaat.",
+      "action": "Nieuwe AutoResolve"
     }
   },
   "accessBoundary": {
@@ -13176,6 +13177,84 @@
       "destination": "Bestemming",
       "alert": "Alarm"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve wordt gestart vanuit geplande alarmen.",
+      "chip": "{count} AutoResolve wordt gestart vanuit dit alarm: {names} | {count} AutoResolves worden gestart vanuit dit alarm: {names}",
+      "deleteWarning": "{count} AutoResolve wordt gestart vanuit dit alarm: {names}. Deze blijft opgeslagen en behoudt de overige alarmen. Niets start deze opnieuw vanuit dit alarm. | {count} AutoResolves worden gestart vanuit dit alarm: {names}. Ze blijven opgeslagen en behouden hun overige alarmen. Niets start ze opnieuw vanuit dit alarm.",
+      "cloneNote": "AutoResolves worden niet gekopieerd. De kloon start zonder. Koppel er een nadat deze is opgeslagen.",
+      "saveFirst": "Sla het alarm eerst op en koppel daarna een AutoResolve hier of vanuit de alarmenlijst.",
+      "drawer": {
+        "title": "AutoResolve voor {alert}",
+        "subtitle": "Wijzigingen hier worden direct opgeslagen",
+        "forAlert": "voor {alert}",
+        "swapTitle": "Wissel {name}",
+        "editTitle": "Bewerk {name}",
+        "editSubtitle": "Wordt gestart vanuit {count} alarm | Wordt gestart vanuit {count} alarmen",
+        "editStartsFromHint": "Voeg alarmen toe of verwijder ze op de AutoResolve-pagina."
+      },
+      "block": {
+        "attached": "Gekoppeld · {count}",
+        "addAnother": "Nog een toevoegen",
+        "loadFailed": "De AutoResolves van dit alarm konden niet worden geladen.",
+        "notAttached": "Niet gekoppeld"
+      },
+      "row": {
+        "switch": "Start {name} vanuit dit alarm",
+        "pausedHere": "Gepauzeerd op dit alarm",
+        "notHere": "Draait hier niet",
+        "whenFires": "Start wanneer dit alarm afgaat",
+        "afterAnalysis": "Start na de incidentanalyse",
+        "attachedBy": "Gekoppeld door {name} op {time}",
+        "openRun": "Uitvoering openen",
+        "alsoStartsFrom": "Start ook vanuit {alerts}",
+        "editName": "Bewerk {name}",
+        "removeName": "Verwijder {name} van dit alarm",
+        "menu": "Meer acties voor {name}",
+        "swap": "Wisselen…",
+        "openInAutoResolve": "Openen in AutoResolve"
+      },
+      "add": {
+        "lead": "Het zoekt de oorzaak wanneer het alarm afgaat. Het vraagt eerst toestemming voordat het iets wijzigt.",
+        "leadSlack": "Het zoekt de oorzaak wanneer het alarm afgaat. Het vraagt eerst toestemming in Slack voordat het iets wijzigt.",
+        "goalLabel": "Hoe dit op te lossen",
+        "placeholder": "Beschrijf hoe je het oplost, bijvoorbeeld: herstart de deployment payments-api als de pods in een crash-loop zitten",
+        "try": "Probeer",
+        "suggestion": {
+          "cause": "Zoek uit waarom dit alarm afging en los het op",
+          "rollback": "Draai de laatste deployment terug als dit daarna is begonnen",
+          "restart": "Herstart wat faalt en controleer of het herstelt"
+        },
+        "useSaved": "Gebruik een opgeslagen AutoResolve",
+        "line": "Toevoegen maakt {name} {rename} aan en koppelt deze. Deze wordt uitgevoerd telkens wanneer dit alarm afgaat.",
+        "lineIncident": "Toevoegen maakt {name} {rename} aan en koppelt deze. Dit alarm opent incidenten, dus deze wordt uitgevoerd na de analyse van elk incident.",
+        "rename": "Naam wijzigen",
+        "nameLabel": "Naam van de nieuwe AutoResolve",
+        "nameTaken": "Er bestaat al een AutoResolve met deze naam.",
+        "onlyOne": "Dit alarm opent incidenten en {name} wordt al uitgevoerd na elke incidentanalyse. Elk incident krijgt één uitvoering, dus dit alarm kan slechts één AutoResolve uitvoeren.",
+        "swapInstead": "In plaats daarvan wisselen"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly Een realtime-, anomalie- of samengesteld alarm kan er geen starten.",
+        "region": "Deze regio voert geen alarmen en incidenten uit, dus AutoResolves die hier zijn gekoppeld, worden niet uitgevoerd. AutoResolves worden per regio opgeslagen: open dit alarm in de regio die alarmen uitvoert om degene die daar worden uitgevoerd te bekijken of te koppelen."
+      },
+      "picker": {
+        "count": "Opgeslagen AutoResolves · {count}",
+        "alsoStartsFrom": "Starten ook vanuit {alerts}. Koppelen voegt dit alarm eraan toe.",
+        "attaching": "Koppelen voert het uit telkens wanneer {alert} afgaat. Wanneer een afgaand alarm een incident opent, werkt de run aan dat incident.",
+        "attachingIncident": "{alert} opent incidenten. Koppelen voert het uit na de analyse van elk nieuw incident, met het analyseresultaat.",
+        "swapRemoves": "Verwijdert {name} van dit alarm. Het behoudt zijn andere alarmen.",
+        "swapAttaches": "Koppelt {name}. Het wordt uitgevoerd telkens wanneer dit alarm afgaat.",
+        "attach": "Koppelen",
+        "swap": "Wisselen",
+        "noneTitle": "Nog geen opgeslagen AutoResolves",
+        "noneHint": "Typ in het formulier hoe je het moet oplossen. Met Opslaan maak je de eerste aan.",
+        "back": "Terug naar het tekstvak",
+        "noneAttachable": "Je kunt geen van de opgeslagen AutoResolves koppelen.",
+        "noMatch": "Geen enkele opgeslagen AutoResolve komt overeen met de zoekopdracht.",
+        "loadFailed": "Opgeslagen AutoResolves konden niet worden geladen."
+      }
+    },
     "rowAction": {
       "leftFilter": "Komt niet meer overeen met het filter",
       "pausedLeftFilter": "{name} is gepauzeerd. Komt niet meer overeen met het filter | {count} alarmen gepauzeerd. Komen niet meer overeen met het filter",
@@ -23975,6 +24054,42 @@
       "loadingResults": "Resultaten laden…",
       "previousLog": "Vorige log",
       "nextLog": "Volgende log"
+    },
+    "fieldFirst": {
+      "title": "Kies de velden die je kent. Alleen streams met alle velden worden doorzocht.",
+      "fieldPlaceholder": "Kies een veld",
+      "searchPlaceholder": "Typ een veldnaam",
+      "valuePlaceholder": "Elke waarde",
+      "streamCount": "in {count} stream | in {count} streams",
+      "mixedTypes": "{field} heeft verschillende typen in deze streams, dus een waarde kan maar in sommige overeenkomen.",
+      "noFields": "Geen velden gevonden in de streams die je kunt lezen",
+      "loadFailed": "Velden laden mislukt. Sluit de lijst en open hem opnieuw om het nog eens te proberen.",
+      "loadingValues": "Waarden laden…",
+      "removeField": "Voorwaarde verwijderen",
+      "addField": "Voorwaarde toevoegen",
+      "noCommonStream": "Geen enkele stream heeft al deze velden. Verwijder een voorwaarde om de zoekopdracht te verruimen.",
+      "dialogTitle": "Zoeken op veld",
+      "cardLabel": "Zoeken op veld",
+      "cardSublabel": "Je kent een veld maar niet de stream",
+      "conditions": "Voorwaarden",
+      "and": "en",
+      "operator": "Operator",
+      "opEq": "is",
+      "opNeq": "is niet",
+      "opContains": "bevat",
+      "opExists": "bestaat",
+      "opMissing": "ontbreekt",
+      "noValueNeeded": "Geen waarde nodig",
+      "matchingStreams": "Overeenkomende streams",
+      "selectedOf": "{selected} van {total} geselecteerd",
+      "selectAll": "Alles selecteren",
+      "clear": "Wissen",
+      "pickFieldFirst": "Kies een veld om te zien welke streams het hebben.",
+      "searchStreams": "{count} stream doorzoeken | {count} streams doorzoeken",
+      "sqlQuery": "SQL-query",
+      "sqlEmpty": "Kies een veld en minstens één stream om de query te zien.",
+      "viewBuilder": "Builder",
+      "viewSql": "SQL"
     }
   },
   "queryError": {
@@ -37035,6 +37150,7 @@
       "outcome": "Uitkomst"
     },
     "state": {
+      "waitingAnalysis": "Wacht op de incidentanalyse",
       "investigating": "Bezig met onderzoeken",
       "waitingApproval": "Wacht op goedkeuring",
       "proceeding": "Wordt voortgezet",
@@ -37071,7 +37187,9 @@
         "payment": "Welke recente wijzigingen hebben de paymentservice geraakt?",
         "ingestion": "Waarom is de ingestievertraging het afgelopen uur toegenomen?"
       },
-      "startFailed": "De uitvoering kon niet starten. Probeer het opnieuw."
+      "startFailed": "De uitvoering kon niet starten. Probeer het opnieuw.",
+      "savedNotStarted": "De AutoResolve is opgeslagen, maar niet gestart. {reason}",
+      "savedNotStartedRetry": "De AutoResolve is opgeslagen, maar niet gestart. Probeer het opnieuw."
     },
     "goalBox": {
       "heading": "Wat moet er gebeuren?",
@@ -37079,6 +37197,9 @@
       "productData": "{product}-gegevens",
       "canUse": "{mcps} en {data} | {mcps}, en {data}",
       "start": "Start",
+      "save": "Opslaan",
+      "saveAndRun": "Opslaan en uitvoeren",
+      "saveCannotApprove": "Je kunt wijzigingen niet goedkeuren via {mcps}, dus je kunt dit doel niet opslaan.",
       "asksFirst": "Het kan vrij rondkijken. Het vraagt je om toestemming voordat het iets wijzigt.",
       "addConnection": "Een MCP toevoegen",
       "connectionsLabel": "MCP's die deze uitvoering kan gebruiken"
@@ -37139,6 +37260,8 @@
     "run": {
       "reconnecting": "Opnieuw verbinden…",
       "working": "Bezig…",
+      "waitingAnalysis": "Deze run start wanneer de analyse van het incident eindigt.",
+      "cancel": "Annuleren",
       "investigating": "Wordt onderzocht",
       "investigatingNote": "Aanroepen die alleen lezen, gaan direct door. De uitvoering vraagt je vóór de eerste wijziging om goedkeuring.",
       "investigated": "Onderzocht",
@@ -37165,6 +37288,7 @@
       "planChanged": "Het plan is gewijzigd; bekijk het opnieuw",
       "approveFailed": "De goedkeuring kon niet worden opgeslagen. Probeer het opnieuw.",
       "declineFailed": "Het verzoek kon niet worden geweigerd. Probeer het opnieuw.",
+      "cancelFailed": "De run kon niet worden geannuleerd. Probeer het opnieuw.",
       "replanFailed": "Er kon geen nieuw plan worden aangevraagd. Probeer het opnieuw.",
       "notice": {
         "stepFailed": "Stap {step} is mislukt. Uitgevoerd: {ran}. Niet uitgevoerd: {notRun}.",
@@ -37217,6 +37341,7 @@
         "planningAgain": "Opnieuw aan het plannen",
         "markedFixed": "Gemarkeerd als opgelost door {name}",
         "declined": "Afgewezen door {name}",
+        "cancelled": "Geannuleerd door {name}",
         "replanned": "{name} heeft om een ander plan gevraagd"
       },
       "facts": {
@@ -37228,6 +37353,7 @@
         "option": "Optie",
         "approval": "Goedkeuring",
         "declinedBy": "Afgewezen door",
+        "cancelledBy": "Geannuleerd door",
         "check": "Controle",
         "outcome": "Resultaat",
         "notChosen": "Nog niet gekozen",
@@ -37267,6 +37393,7 @@
       "changesProduction": "Wijzigt productie: {tools} via {mcps}",
       "aiWritten": "Geschreven door AI. Controleer het bewijs en de exacte aanroep voordat je goedkeurt.",
       "canApprove": "Kan goedkeuren: {names}",
+      "onRunPage": "Goedkeuringen verschijnen op de runpagina in OpenObserve. Stel Slack in om ze ook in Slack te ontvangen.",
       "lapsesAt": "Vervalt om {time}",
       "lapsesOn": "Vervalt op {time}",
       "decline": "Afwijzen",
@@ -37318,7 +37445,9 @@
     "saved": {
       "back": "Opgeslagen AutoResolves",
       "newTitle": "Opslaan als AutoResolve",
+      "newBlankTitle": "Nieuwe AutoResolve",
       "saveAsAutoResolve": "Opslaan als AutoResolve",
+      "newAutoResolve": "Nieuwe AutoResolve",
       "runNow": "Nu uitvoeren",
       "deleteTitle": "Deze AutoResolve verwijderen?",
       "deleteMessage": "De trigger stopt en het kan niet meer worden uitgevoerd. Eerdere uitvoeringen blijven behouden.",
@@ -37331,38 +37460,50 @@
       "field": {
         "goal": "Doel",
         "connections": "MCP's",
-        "runsWhen": "Wordt uitgevoerd wanneer",
-        "trigger": "Trigger",
+        "startsFrom": "Start vanuit",
         "approval": "Goedkeuring",
         "savedBy": "Opgeslagen door"
       },
       "kind": {
-        "person": "Een persoon start het",
-        "alert": "Een alarm gaat af",
-        "incident": "Een incident wordt geopend"
+        "person": "Een persoon start het"
       },
       "runsWhenAlert": "Een alarm gaat af: {alert}",
+      "runsWhenAlerts": "Alarmen gaan af: {alerts}",
       "runsWhenIncident": "Een incident wordt geopend vanuit {alert}",
       "runsWhenAlertGone": "Een alarm gaat af, maar het bijbehorende alarm is verwijderd",
       "runsWhenIncidentGone": "Een incident wordt geopend, maar het bijbehorende alarm is verwijderd",
-      "triggerSwitch": "Start uitvoeringen vanuit deze trigger",
-      "triggerApproved": "Goedgekeurd door {name} op {time}",
-      "paused": "Gepauzeerd tot opnieuw goedgekeurd: een bewerking heeft deze trigger uitgeschakeld. Als je hem inschakelt, keur je hem goed als jezelf.",
+      "runsWhenAlertHidden": "Een alarm dat je niet kunt zien, gaat af | {count} alarmen die je niet kunt zien, gaan af",
+      "runsWhenIncidentHidden": "Een incident opent vanuit een alarm dat je niet kunt zien | Een incident opent vanuit {count} alarmen die je niet kunt zien",
+      "startsFrom": {
+        "alertDeleted": "Alarm verwijderd",
+        "alertHidden": "Een alarm dat je niet kunt zien",
+        "alertsHidden": "{count} alarm dat je niet kunt zien | {count} alarmen die je niet kunt zien",
+        "paused": "Gepauzeerd",
+        "pausedBy": "Gepauzeerd door {name}, {time}",
+        "thenAttachedBy": "gekoppeld door {name} op {time}",
+        "whenFires": "Wanneer het afgaat",
+        "whenFiresBy": "Wanneer het afgaat · Gekoppeld door {name} op {time}",
+        "suggested": "Voorgesteld in Slack",
+        "suggestedBy": "Voorgesteld in Slack · Gekoppeld door {name} op {time}",
+        "switch": "Runs starten vanuit {alert}",
+        "removeAlert": "{alert} verwijderen",
+        "add": "Een alarm toevoegen"
+      },
+      "removeLink": {
+        "title": "{name} van dit alarm verwijderen?",
+        "stops": "Het stopt met starten vanuit {alert}.",
+        "still": "Het start nog steeds vanuit {alerts}.",
+        "deleted": "Het alarm is verwijderd.",
+        "stays": "Het blijft opgeslagen en zijn eerdere runs blijven behouden."
+      },
       "approval": "Vraagt om goedkeuringen in het {slack}-kanaal.",
       "savedBy": "{name} op {time}",
       "openSourceRun": "Open de uitvoering waaruit het is opgeslagen",
-      "regionNotice": "Deze regio voert geen alarmen en incidenten uit, dus deze trigger gaat hier niet af.",
+      "regionNotice": "Deze regio voert geen alarmen en incidenten uit, dus alarmen starten deze AutoResolve hier niet.",
       "connectionsRemoved": "{mcps} is verwijderd. Haal het uit deze AutoResolve of voeg het opnieuw toe. | {mcps} zijn verwijderd. Haal ze uit deze AutoResolve of voeg ze opnieuw toe.",
-      "slackUnavailable": "Slack-goedkeuring is niet beschikbaar op deze deployment, dus triggers voor alarmen en incidenten kunnen niet worden ingeschakeld.",
-      "slackUnavailableOn": "Slack-goedkeuring is niet beschikbaar op deze deployment, dus de uitvoeringen van deze trigger kunnen niet in Slack worden goedgekeurd. Schakel hem uit of keur ze op het scherm goed.",
       "lastRuns": "Recente uitvoeringen",
       "lastRunsMore": "Toont de {shown} nieuwste van {total} uitvoeringen.",
       "lastRunsEmpty": "Uitvoeringen van deze AutoResolve verschijnen hier, ongeacht of een persoon of de trigger ze heeft gestart.",
-      "triggerState": {
-        "on": "Aan",
-        "off": "Uit",
-        "paused": "Gepauzeerd tot opnieuw goedgekeurd"
-      },
       "form": {
         "name": "Naam",
         "goal": "Doel",
@@ -37370,30 +37511,38 @@
         "connectionsHelp": "De uitvoeringen kunnen alleen deze MCP's gebruiken.",
         "connectionsPlaceholder": "MCP's toevoegen",
         "connectionsNotFilled": "Deze uitvoering gebruikte {mcps}, die is verwijderd, dus het is niet ingevuld. | Deze uitvoering gebruikte {mcps}, die zijn verwijderd, dus ze zijn niet ingevuld.",
-        "runsWhen": "Wordt uitgevoerd wanneer",
         "alert": "Alarm",
-        "incidentAlert": "Alarm dat het incident opent",
         "alertPlaceholder": "Kies een alarm",
-        "alertGone": "Verwijderd alarm",
         "alertsForbidden": "Je hebt geen toegang tot alarmen, dus hier kunnen er geen worden getoond.",
         "alertsFailed": "Alarmen konden niet worden geladen. Open dit formulier opnieuw om het nog eens te proberen.",
         "connectionsFailed": "MCP's konden niet worden geladen. Open dit formulier opnieuw om het nog eens te proberen.",
         "alertsNone": "Deze organisatie heeft nog geen alarmen. Maak er eerst een aan in Alarmen.",
-        "createTriggerHelp": "Opslaan schakelt deze trigger in. Elke uitvoering vraagt om goedkeuring in het {slack}-kanaal voor goedkeuringen.",
-        "editPausesHelp": "Als je het doel, de MCP's of de trigger wijzigt, wordt de trigger uitgeschakeld tot iemand die kan goedkeuren hem weer inschakelt.",
         "nameRequired": "Voer een naam in.",
         "goalRequired": "Voer een doel in.",
         "tooLong": "Gebruik maximaal {max} tekens.",
-        "alertRequired": "Kies een alarm.",
         "save": "AutoResolve opslaan",
         "saveChanges": "Wijzigingen opslaan"
+      },
+      "impact": {
+        "label": "Impact.",
+        "sentence": "Bij opslaan: {changes} op {alerts}. {next} {effects}.",
+        "list": "{head} en {last}",
+        "changesName": "wijzigt de naam",
+        "changesGoal": "wijzigt het doel",
+        "adds": "voegt {mcps} toe",
+        "removes": "verwijdert {mcps}",
+        "alerts": "{count} alarm: {names} | {count} alarmen: {names}",
+        "nextRuns": "Zijn volgende uitvoeringen | Hun volgende uitvoeringen",
+        "showName": "tonen de nieuwe naam",
+        "useGoal": "gebruiken het nieuwe doel",
+        "canUse": "kunnen vragen om wijzigingen aan te brengen via {mcps}",
+        "cannotUse": "kunnen {mcps} niet meer gebruiken"
       },
       "list": {
         "search": "Opgeslagen AutoResolves zoeken",
         "column": {
           "name": "Naam",
           "runsWhen": "Wordt uitgevoerd wanneer",
-          "trigger": "Trigger",
           "connections": "MCP's",
           "savedBy": "Opgeslagen door",
           "updated": "Bijgewerkt"
@@ -37444,7 +37593,6 @@
       "cannotAdd": "Alleen mensen die wijzigingen via {mcp} kunnen goedkeuren, kunnen deze toevoegen.",
       "dialogAutoResolve": "AutoResolve",
       "dialogConnection": "MCP om toe te voegen",
-      "dialogTriggerOff": "Als je een MCP toevoegt, wordt de alarmtrigger van AutoResolve uitgeschakeld tot iemand deze opnieuw goedkeurt.",
       "dialogThen": "Deze run plant dan opnieuw met {mcp}. Er verandert niets tot iemand het nieuwe plan goedkeurt.",
       "dialogConfirm": "Toevoegen en opnieuw plannen",
       "addFailed": "Toevoegen van {mcp} is mislukt. Probeer het opnieuw.",
@@ -37484,6 +37632,8 @@
       "related": "Opgeslagen AutoResolves voor de alarmen van dit incident",
       "suggestedFor": "Aanbevolen voor incidenten van {alert}",
       "startsOn": "Start bij {alert}",
+      "suggestedForHidden": "Voorgesteld voor incidenten van een alarm dat je niet kunt zien",
+      "startsOnHidden": "Start op een alarm dat je niet kunt zien",
       "run": "Run",
       "runLocked": "{run} is de live run van dit incident. Een nieuwe run kan beginnen wanneer deze eindigt.",
       "empty": "Er is nog geen AutoResolve uitgevoerd op dit incident en er is geen opgeslagen voor de bijbehorende alarmen."
