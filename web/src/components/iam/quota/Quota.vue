@@ -1300,25 +1300,8 @@ export default defineComponent({
       apiLimitsRows.value = [];
       roleLevelModuleRows.value = [];
       filteredRoleLevelModuleRows.value = [];
-      const org = selectedOrganization.value?.value;
-      if (!org) return;
-      const role = activeTab.value === "role-limits" ? expandedRow.value : null;
-      if (activeTab.value === "role-limits" && !role) return;
-      const cached = role
-        ? store.state.allRoleLimitsByOrgIdByRole[org]?.[`${role}_${newTimeUnit}`]
-        : store.state.allApiLimitsByOrgId[`${org}_${newTimeUnit}`];
-      if (!cached) {
-        await loadLimits();
-        return;
-      }
-      latestRead++;
-      if (role) {
-        roleLevelModuleRows.value = cached;
-        filterModulesBasedOnCategory();
-      } else {
-        apiLimitsRows.value = cached;
-      }
-      if (activeType.value === "json") jsonStrToDisplay.value = currentJson.value;
+      // A save can finish after its originating view is gone, leaving earlier interval values stale.
+      await loadLimits();
     };
 
     return {

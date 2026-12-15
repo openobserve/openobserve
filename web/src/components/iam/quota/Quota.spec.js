@@ -296,6 +296,51 @@ describe("Quota targets", () => {
     current.unmount();
   });
 
+  it.each(["module", "role"])(
+    "reloads %s limits when returning to an interval saved while away",
+    async (scope) => {
+      const openTarget = async () => {
+        const wrapper = await mountQuota({ quota_org: "OrgX" });
+        await flushPromises();
+        if (scope === "role") {
+          wrapper.vm.updateActiveTab("role-limits");
+          await flushPromises();
+          await wrapper.vm.triggerExpand(wrapper.vm.rolesLimitRows[0]);
+        }
+        return wrapper;
+      };
+      const read =
+        scope === "role"
+          ? useRateLimiter().getRoleLimitsByOrganization
+          : useRateLimiter().getApiLimitsByOrganization;
+      const old = [{ module_name: "module_1", list: 7, get: 2 }];
+      const first = await openTarget();
+      read.mockResolvedValueOnce(old);
+      await first.vm.updateTimeUnit("minute");
+      if (scope === "role") store.state.allRoleLimitsByOrgIdByRole.OrgX = { reader_minute: old };
+      else store.state.allApiLimitsByOrgId.OrgX_minute = old;
+      const pending = Promise.withResolvers();
+      rateSvc.update_batch.mockReturnValueOnce(pending.promise);
+      first.vm.changedValues = { module_1: { list: 41 } };
+      const saving = first.vm.saveChanges();
+      first.unmount();
+      pending.resolve({ status: 200, data: { message: "Saved" } });
+      await saving;
+      const current = await openTarget();
+      read.mockClear();
+      read.mockResolvedValueOnce([{ module_name: "module_1", list: 41, get: 2 }]);
+      await current.vm.updateTimeUnit("minute");
+      current.vm.updateActiveType("json");
+      expect(read).toHaveBeenCalledWith(
+        ...(scope === "role" ? ["OrgX", "reader", "minute"] : ["OrgX", "minute"]),
+      );
+      expect(JSON.parse(current.vm.jsonStrToDisplay).module_1.list).toBe(41);
+      current.unmount();
+      store.state.allApiLimitsByOrgId = {};
+      store.state.allRoleLimitsByOrgIdByRole = {};
+    },
+  );
+
   it("does not fall back to memberships or a URL target on directory denial", async () => {
     orgSvc.get_admin_org.mockRejectedValueOnce({ response: { status: 403 } });
     const wrapper = await mountQuota({ quota_org: "OrgX" });
