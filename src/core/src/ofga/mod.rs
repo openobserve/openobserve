@@ -163,6 +163,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     {
         log::info!("[OFGA:Local] model already exists & no changes required");
         sweep_environment_grants(&meta.version, &existing_model.store_id);
+        sweep_default_folders();
         if !init_tuples.is_empty() {
             match update_tuples(init_tuples, vec![]).await {
                 Ok(_) => {
@@ -286,6 +287,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                 log::error!("[OFGA:Local] OFGA store id is empty");
             }
             o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.clone());
+            sweep_default_folders();
 
             if get_o2_config().super_cluster.enabled {
                 // Set the model version in the super cluster, only version and store_id is
@@ -429,6 +431,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     }
                     if pending.profiles {
                         get_parent_tuple(
+                            org_name,
                             &format!("_all_{org_name}"),
                             "stream",
                             &format!("profiles:_all_{org_name}"),
@@ -713,6 +716,29 @@ fn sweep_environment_grants(latest: &str, store_id: &str) {
     tokio::spawn(async {
         if let Err(e) = migrations::migrate_synthetic_environment_ids().await {
             log::warn!("[OFGA:Local] synthetics environment grant sweep failed: {e}");
+        }
+    });
+}
+
+/// Best effort on every start: moves each org's default folders off the shared `{type}:default`
+/// names, including links an older node wrote during the rollout. Other nodes skip a running pass.
+fn sweep_default_folders() {
+    tokio::spawn(async {
+        let locker = match dist_lock::try_lock("/ofga/default_folders/").await {
+            Ok(dist_lock::TryLock::Acquired(locker)) => locker,
+            Ok(dist_lock::TryLock::Held) => return,
+            Err(e) => {
+                log::warn!("[OFGA:Local] default folder sweep skipped, lock failed: {e}");
+                return;
+            }
+        };
+        match o2_openfga::authorizer::authz::move_default_folders().await {
+            Ok(0) => {}
+            Ok(moved) => log::info!("[OFGA:Local] moved {moved} tuples to org default folders"),
+            Err(e) => log::warn!("[OFGA:Local] default folder sweep failed: {e}"),
+        }
+        if let Err(e) = dist_lock::unlock(&locker).await {
+            log::warn!("[OFGA:Local] default folder sweep unlock failed: {e}");
         }
     });
 }
