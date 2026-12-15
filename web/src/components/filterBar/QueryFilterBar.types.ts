@@ -34,12 +34,13 @@ import type {
 
 export type FilterBarExtraRow = Omit<ChipInputSuggestion, "section" | "selected">;
 
-/** A stored value's display name; the value itself is still what is saved and shown in the chip. */
+/** A host's own words for the two buttons that add a line. */
 export interface FilterAddLabels {
   add: I18nText;
   addBelow: I18nText;
 }
 
+/** A stored value's display name; the value itself is still what is saved and shown in the chip. */
 export interface FilterValueLabel {
   label: string;
   /** Secondary text on the value row's end edge. */

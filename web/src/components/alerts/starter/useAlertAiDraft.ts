@@ -16,14 +16,13 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { useStore } from "vuex";
-import { useAiDraft, type AiDraft } from "@/composables/alerts/useAiDraft";
+import { useAiDraft, type AiConfirmAnswer, type AiDraft } from "@/composables/alerts/useAiDraft";
 import { createAlertTestRun, type AlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import type { AiDraftIssue } from "@/components/ai-draft/aiDraftEvents";
 import { destinationsQuery } from "@/services/alert_destination.queries";
 import { alertKeys } from "@/services/alerts.querykeys";
 import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import { getIntlLocale } from "@/locales";
-import type { AiConfirmAnswer } from "@/composables/useAiChat";
 import { raw, useI18nTyped, type I18nText, type TranslateFn } from "@/types/i18n";
 import { dayVerdict, type DayVerdict } from "@/utils/alerts/alertTestRun";
 import type { EvaluateAlertBody } from "@/utils/alerts/alertEvaluate.types";

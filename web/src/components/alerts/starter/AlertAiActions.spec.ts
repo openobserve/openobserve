@@ -21,7 +21,7 @@ import { VueQueryPlugin } from "@tanstack/vue-query";
 
 const mocks = vi.hoisted(() => ({
   fetchAiChat: vi.fn(),
-  confirmAiTool: vi.fn(),
+  confirm: vi.fn(),
   evaluate: vi.fn(),
   push: vi.fn(),
 }));
@@ -33,11 +33,12 @@ vi.mock("@/stores", () => ({
 vi.mock("@/composables/useAiChat", () => ({
   default: () => ({
     fetchAiChat: mocks.fetchAiChat,
-    confirmAiTool: mocks.confirmAiTool,
-    cancelAiChat: vi.fn(() => Promise.resolve()),
     getStructuredContext: async () => ({}),
     chatHistoryServer: () => ({ enabled: () => false }),
   }),
+}));
+vi.mock("@/services/assistant", () => ({
+  default: { confirm: mocks.confirm, cancelTurn: vi.fn(() => Promise.resolve()) },
 }));
 vi.mock("@/composables/useChatHistory", () => ({
   useChatHistory: () => ({ adoptServerChat: vi.fn() }),
@@ -126,9 +127,9 @@ describe("AlertAiActions", () => {
     vi.clearAllMocks();
     sessionStorage.clear();
     mocks.fetchAiChat.mockResolvedValue(pausedTurn());
-    mocks.confirmAiTool.mockImplementation(async (_o, _s, approved: boolean) => {
-      setTimeout(() => release(approved));
-      return { ok: true, status: 200, body: {} };
+    mocks.confirm.mockImplementation(async (_o, _s, body: { approved: boolean }) => {
+      setTimeout(() => release(body.approved));
+      return {};
     });
     mocks.evaluate.mockResolvedValue({
       data: { end: 0, is_real_time: false, summary: { checks: 0, errors: 0 }, checks: [] },
@@ -153,7 +154,7 @@ describe("AlertAiActions", () => {
 
       expect({
         evaluated: mocks.evaluate.mock.calls[0]?.[1]?.alert?.query_condition?.sql,
-        sent: mocks.confirmAiTool.mock.calls.map((call) => call.slice(2)),
+        sent: mocks.confirm.mock.calls.map((call) => call[2]),
         created: w.findComponent(AlertAiActions).emitted("created")?.length,
         listRefreshed: invalidate.mock.calls.some(
           ([filters]) =>
@@ -162,7 +163,7 @@ describe("AlertAiActions", () => {
         ),
       }).toEqual({
         evaluated: SQL,
-        sent: [[true, { destinations: c.who }]],
+        sent: [{ approved: true, destinations: c.who }],
         created: 1,
         listRefreshed: true,
       });
@@ -210,7 +211,7 @@ describe("AlertAiActions", () => {
     },
   ])("a refused Create on $name", async (c) => {
     const { w, controller } = await mountReady();
-    mocks.confirmAiTool.mockResolvedValueOnce({ ok: false, status: c.status, body: c.body });
+    mocks.confirm.mockRejectedValueOnce({ response: { status: c.status, data: c.body } });
     await w.find("[data-test=alert-starter-ai-create]").trigger("click");
     await flushPromises();
 
@@ -231,7 +232,7 @@ describe("AlertAiActions", () => {
     await w.find("[data-test=alert-starter-ai-edit-in-form]").trigger("click");
     await flushPromises();
     expect({
-      answers: mocks.confirmAiTool.mock.calls.map((c) => c[2]),
+      answers: mocks.confirm.mock.calls.map((c) => c[2].approved),
       create: w.find("[data-test=alert-starter-ai-create]").exists(),
       opened: w.findComponent(AlertAiActions).emitted("opened"),
     }).toEqual({ answers: [], create: true, opened: undefined });
@@ -245,7 +246,7 @@ describe("AlertAiActions", () => {
 
     const prefill = readAlertPrefill();
     expect({
-      answers: mocks.confirmAiTool.mock.calls.map((c) => c[2]),
+      answers: mocks.confirm.mock.calls.map((c) => c[2].approved),
       route: mocks.push.mock.calls[0]?.[0].query.prefill,
       source: prefill?.source,
       stream: prefill?.streamName,

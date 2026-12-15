@@ -20,12 +20,15 @@ import { z } from "zod";
 
 const chat = vi.hoisted(() => ({
   fetchAiChat: vi.fn(),
-  cancelAiChat: vi.fn(() => Promise.resolve()),
-  confirmAiTool: vi.fn(),
   getStructuredContext: vi.fn(),
+}));
+const server = vi.hoisted(() => ({
+  cancelTurn: vi.fn(() => Promise.resolve()),
+  confirm: vi.fn(),
 }));
 
 vi.mock("@/composables/useAiChat", () => ({ default: () => chat }));
+vi.mock("@/services/assistant", () => ({ default: server }));
 vi.mock("@/stores", () => ({
   default: { state: { selectedOrganization: { identifier: "org1" } } },
 }));
@@ -111,7 +114,7 @@ const run = (host: Partial<AiDraftHost<Args>> = {}) => {
 
 const sent = (call: number) => chat.fetchAiChat.mock.calls[call];
 const lastMessage = (call: number) => sent(call)[0][sent(call)[0].length - 1];
-const answers = () => chat.confirmAiTool.mock.calls.map((c) => c[2]);
+const answers = () => server.confirm.mock.calls.map((c) => c[2].approved);
 
 describe("useAiDraft", () => {
   beforeEach(() => {
@@ -119,9 +122,9 @@ describe("useAiDraft", () => {
     chat.fetchAiChat.mockReset();
     answered = null;
     waiter = null;
-    chat.confirmAiTool.mockImplementation(async (_org, _session, approved: boolean) => {
-      answer(approved);
-      return { ok: true, status: 200, body: {} };
+    server.confirm.mockImplementation(async (_org, _session, body: { approved: boolean }) => {
+      answer(body.approved);
+      return {};
     });
     chat.getStructuredContext.mockResolvedValue({ currentPage: "alerts", incident_id: "inc-1" });
   });
@@ -228,17 +231,43 @@ describe("useAiDraft", () => {
     { name: "any other failure", reason: null, phase: "failed" },
   ])("a refused approval: $name", async (c) => {
     chat.fetchAiChat.mockResolvedValueOnce(stream(proposal("nginx_5xx"), afterAnswer));
-    const ai = run({ readRefusal: () => c.reason as I18nText | null });
+    const readRefusal = vi.fn(() => c.reason as I18nText | null);
+    const ai = run({ readRefusal });
     void ai.start("nginx 5xx above 5%");
     await flushPromises();
-    chat.confirmAiTool.mockResolvedValueOnce({ ok: false, status: 422, body: {} });
+    server.confirm.mockRejectedValueOnce({ response: { status: 422, data: { detail: "x" } } });
 
     await expect(ai.approve({ destinations: ["x"] })).rejects.toThrow();
     expect({
       phase: ai.phase.value,
       refused: ai.refused.value,
-      sent: chat.confirmAiTool.mock.calls[0].slice(2),
-    }).toEqual({ phase: c.phase, refused: c.reason, sent: [true, { destinations: ["x"] }] });
+      sent: server.confirm.mock.calls[0][2],
+    }).toEqual({
+      phase: c.phase,
+      refused: c.reason,
+      sent: { approved: true, destinations: ["x"] },
+    });
+    expect(readRefusal).toHaveBeenCalledWith({ ok: false, status: 422, body: { detail: "x" } });
+  });
+
+  it("an approval whose answer never arrives fails instead of waiting for ever", async () => {
+    chat.fetchAiChat.mockResolvedValueOnce(stream(proposal("nginx_5xx"), afterAnswer));
+    const ai = run();
+    void ai.start("nginx 5xx above 5%");
+    await flushPromises();
+    server.confirm.mockRejectedValueOnce(new Error("timeout of 65000ms exceeded"));
+
+    await expect(ai.approve()).rejects.toThrow();
+    expect([ai.phase.value, ai.failure.value?.kind]).toEqual(["failed", "expired"]);
+  });
+
+  it("declining still ends the draft when the server cannot be told", async () => {
+    chat.fetchAiChat.mockResolvedValueOnce(stream(proposal("nginx_5xx"), afterAnswer));
+    const ai = run();
+    void ai.start("nginx 5xx above 5%");
+    await flushPromises();
+    server.confirm.mockRejectedValueOnce(new Error("Network Error"));
+    await expect(ai.decline()).resolves.toBeUndefined();
   });
 
   it("declining stops the turn and answers no", async () => {
@@ -338,7 +367,7 @@ describe("useAiDraft", () => {
     await started;
 
     expect([signal.aborted, ai.phase.value]).toEqual([true, "idle"]);
-    expect(chat.cancelAiChat).toHaveBeenCalledWith("org1", ai.sessionId.value);
+    expect(server.cancelTurn).toHaveBeenCalledWith("org1", ai.sessionId.value);
   });
 
   it("unmounting the owner aborts the stream and stops the server's turn", async () => {
@@ -367,6 +396,6 @@ describe("useAiDraft", () => {
     await started;
 
     expect(signal.aborted).toBe(true);
-    expect(chat.cancelAiChat).toHaveBeenCalledWith("org1", expect.any(String));
+    expect(server.cancelTurn).toHaveBeenCalledWith("org1", expect.any(String));
   });
 });

@@ -16,7 +16,8 @@
 import { getCurrentScope, onScopeDispose, ref, shallowRef, type Ref, type ShallowRef } from "vue";
 import type { ZodType } from "zod";
 import store from "@/stores";
-import useAiChat, { type AiConfirmAnswer } from "@/composables/useAiChat";
+import useAiChat from "@/composables/useAiChat";
+import assistant, { type ConfirmBody } from "@/services/assistant";
 import {
   buildNavigationRoute as buildLinkTarget,
   extractFrames,
@@ -69,6 +70,17 @@ export interface AiDraftResult<T> {
   args: Record<string, unknown>;
 }
 
+/** The server's answer to a confirm call; `status` 0 means none arrived, or none in time. */
+export interface AiConfirmAnswer {
+  ok: boolean;
+  status: number;
+  /** The response body, or null when there was none. */
+  body: unknown;
+}
+
+/** What an approval may change in the proposal. */
+export type AiApprovalEdits = Pick<ConfirmBody, "destinations">;
+
 /** What a form hands the drafting loop: the tool whose call it approves, its schema and a server check. */
 export interface AiDraftHost<T> {
   /** The agent tool that carries the proposal, e.g. `CreateAlert`. */
@@ -98,7 +110,7 @@ export interface AiDraft<T> {
   /** Answers the assistant's question with the next message of the same session. */
   reply: (value: string) => Promise<void>;
   /** Approves the waiting proposal with `extra` beside `approved`; resolves once the agent reports it created. */
-  approve: (extra?: Record<string, unknown>) => Promise<void>;
+  approve: (extra?: AiApprovalEdits) => Promise<void>;
   /** Declines the waiting proposal and stops reading the turn. */
   decline: () => Promise<void>;
   retry: () => Promise<void>;
@@ -139,10 +151,26 @@ const CONTEXT_KEYS_DROPPED = ["incident_id", "agent_type"];
 // How long the agent holds a proposal for the user's answer before it gives up.
 const CONFIRM_TIMEOUT_SECS = 600;
 
+// A refusal is an answer the draft acts on, so it never throws.
+const confirmTool = async (
+  org: string,
+  sessionId: string,
+  approved: boolean,
+  extra: AiApprovalEdits = {},
+): Promise<AiConfirmAnswer> => {
+  try {
+    const body = await assistant.confirm(org, sessionId, { ...extra, approved });
+    return { ok: true, status: 200, body };
+  } catch (error) {
+    const response = (error as { response?: { status?: number; data?: unknown } })?.response;
+    return { ok: false, status: response?.status ?? 0, body: response?.data ?? null };
+  }
+};
+
 /** Drafts a `T` over the chat stream: the agent proposes its create call, the user approves or declines it here. */
 export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
   const { t } = useI18nTyped();
-  const { fetchAiChat, cancelAiChat, confirmAiTool, getStructuredContext } = useAiChat();
+  const { fetchAiChat, getStructuredContext } = useAiChat();
   const { promptForConsent } = usePaidOverageConsent();
 
   const phase = ref<AiDraftPhase>("idle");
@@ -263,7 +291,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
     }
     rejected += 1;
     turn.declinedIssues = found;
-    await confirmAiTool(org(), sessionId.value ?? "", false);
+    await confirmTool(org(), sessionId.value ?? "", false);
   };
 
   const onEvent = async (event: AiDraftEvent, turn: TurnState, signal: AbortSignal) => {
@@ -279,7 +307,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
     } else if (event.kind === "confirm") {
       // The pane approves only its own tool; anything else the agent wants to run is declined.
       if (event.tool === host.tool) await onProposal(event.args, turn, signal);
-      else await confirmAiTool(org(), sessionId.value ?? "", false);
+      else await confirmTool(org(), sessionId.value ?? "", false);
     } else if (event.kind === "navigation") {
       turn.navigation = buildNavigationRoute(event.action, org());
     } else if (event.kind === "toolResult" && event.tool === host.tool) {
@@ -446,7 +474,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
     controller = null;
   };
 
-  const approve = async (extra: Record<string, unknown> = {}) => {
+  const approve = async (extra: AiApprovalEdits = {}) => {
     if (phase.value !== "ready" || !sessionId.value) return;
     const done = new Promise<void>((resolve, reject) => {
       approval = { resolve, reject };
@@ -455,7 +483,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
     awaitingAnswer = false;
     refused.value = null;
     phase.value = "approving";
-    const answer = await confirmAiTool(org(), sessionId.value, true, extra);
+    const answer = await confirmTool(org(), sessionId.value, true, extra);
     if (!answer.ok) {
       approved = false;
       const reason = host.readRefusal?.(answer) ?? null;
@@ -475,7 +503,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
   const decline = async () => {
     if (awaitingAnswer && sessionId.value) {
       awaitingAnswer = false;
-      await confirmAiTool(org(), sessionId.value, false);
+      await confirmTool(org(), sessionId.value, false);
     }
     stopReading();
   };
@@ -483,11 +511,11 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
   const cancel = () => {
     const running = phase.value === "drafting" || phase.value === "ready";
     const id = sessionId.value;
-    if (awaitingAnswer && id) void confirmAiTool(org(), id, false);
+    if (awaitingAnswer && id) void confirmTool(org(), id, false);
     awaitingAnswer = false;
     stopReading();
     // The server keeps a turn running after the browser stops reading, so it is told too.
-    if (running && id) void cancelAiChat(org(), id).catch(() => undefined);
+    if (running && id) void assistant.cancelTurn(org(), id).catch(() => undefined);
     if (running || phase.value === "reply") phase.value = "idle";
   };
 

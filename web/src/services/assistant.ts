@@ -97,6 +97,8 @@ export interface ConfirmBody {
   reply?: string;
   /** Answers the question card `id`, with a choice's id or the user's own text. */
   answer?: string;
+  /** Replaces who an approved alert notifies. */
+  destinations?: string[];
   /** Asks for more time on the card `id` instead of deciding. */
   id?: string;
   extend?: boolean;

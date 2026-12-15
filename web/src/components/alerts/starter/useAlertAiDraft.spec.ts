@@ -28,11 +28,12 @@ vi.mock("@/stores", () => ({
 vi.mock("@/composables/useAiChat", () => ({
   default: () => ({
     fetchAiChat: mocks.fetchAiChat,
-    confirmAiTool: vi.fn(),
-    cancelAiChat: vi.fn(() => Promise.resolve()),
     getStructuredContext: async () => ({}),
     chatHistoryServer: () => ({ enabled: () => false }),
   }),
+}));
+vi.mock("@/services/assistant", () => ({
+  default: { confirm: vi.fn(async () => ({})), cancelTurn: vi.fn(() => Promise.resolve()) },
 }));
 vi.mock("@/composables/useChatHistory", () => ({
   useChatHistory: () => ({ adoptServerChat: vi.fn() }),
