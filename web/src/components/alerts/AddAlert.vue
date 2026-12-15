@@ -1714,11 +1714,8 @@ export default defineComponent({
     onMounted(async () => {
       await alertForm.formReady;
       const opened = alertForm.router.currentRoute.value.query;
-      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) {
-        activeSection.value = "condition";
-        snapScrollRef.value?.scrollToSection("condition");
-        return;
-      }
+      // An edit opens at the top, where its stream, starter and limit are.
+      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
       // On a phone a focused field scrolls the page past the alert type and opens the keyboard.
       if (opened.prefill || !lgUp.value) return;
       await nextTick();

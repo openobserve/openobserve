@@ -137,247 +137,251 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template v-else>
             <div class="flex w-full min-w-0 flex-col gap-1.5" data-test="add-alert-query-row">
               <div class="flex w-full flex-col gap-2 overflow-hidden">
-                <!-- Editor area — position:relative shell owns the size; inner absolute never leaks -->
-                <!-- isolate keeps the editor's own z-index (its AI button) under the sticky section heading. -->
-                <div
-                  ref="sqlPromqlPreviewRef"
-                  class="relative isolate motion-safe:transition-[height]"
-                  :class="editorShellClass"
-                >
-                  <div class="absolute inset-0 flex overflow-hidden">
-                    <!-- SQL/PromQL pane — with its own header -->
-                    <div
-                      class="flex shrink-0 flex-col overflow-hidden"
-                      :class="showVrl && localTab === 'sql' ? 'w-1/2' : 'w-full'"
-                    >
+                <!-- One frame holds the editor and its status bar, so the two never part. -->
+                <div class="border-border-default rounded-default overflow-hidden border">
+                  <!-- Editor area — position:relative shell owns the size; inner absolute never leaks -->
+                  <!-- isolate keeps the editor's own z-index (its AI button) under the sticky section heading. -->
+                  <div
+                    ref="sqlPromqlPreviewRef"
+                    class="relative isolate motion-safe:transition-[height]"
+                    :class="editorShellClass"
+                  >
+                    <div class="absolute inset-0 flex overflow-hidden">
+                      <!-- SQL/PromQL pane — with its own header -->
                       <div
-                        class="flex h-9 shrink-0 items-center justify-between px-2.5"
-                        :class="'bg-surface-subtle border-border-default border-b'"
+                        class="flex shrink-0 flex-col overflow-hidden"
+                        :class="showVrl && localTab === 'sql' ? 'w-1/2' : 'w-full'"
                       >
-                        <div class="flex items-center gap-2">
-                          <span class="text-xs font-semibold">{{
-                            localTab === "sql"
-                              ? t("alerts.form.editor.sql")
-                              : isForecastMode
-                                ? t("alerts.forecast.expression")
-                                : t("alerts.form.editor.promql")
-                          }}</span>
-                        </div>
-                        <div class="flex min-w-0 items-center gap-3">
-                          <span
-                            v-if="inlineEditorFocused"
-                            aria-hidden="true"
-                            class="text-text-secondary text-xs whitespace-nowrap max-md:hidden"
-                            data-test="alert-query-editor-tab-out-hint"
-                            >{{ t("alerts.form.editor.tabOutHint") }}</span
-                          >
-                          <OSwitch
-                            v-if="localTab === 'sql' && !showVrl"
-                            :model-value="false"
-                            :label="t('alerts.queryConfig.vrlToggle')"
-                            label-position="left"
-                            off-tone="neutral"
-                            :aria-label="t('alerts.queryConfig.showVrlEditor')"
-                            data-test="alert-vrl-toggle"
-                            @update:model-value="onVrlSwitch"
-                          >
-                            <template #tooltip>
-                              <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
-                            </template>
-                          </OSwitch>
-                        </div>
-                      </div>
-                      <div class="relative min-h-0 flex-1">
-                        <div class="absolute inset-0">
-                          <UnifiedQueryEditor
-                            ref="inlineQueryEditorRef"
-                            data-test-prefix="alert-inline-sql"
-                            reserve-ai-button
-                            :languages="localTab === 'promql' ? ['promql'] : ['sql']"
-                            :default-language="localTab === 'promql' ? 'promql' : 'sql'"
-                            :query="localTab === 'sql' ? localSqlQuery : editorPromqlQuery"
-                            editor-height="100%"
-                            escape-then-tab
-                            :disable-ai="!streamName"
-                            :keywords="effectiveKeywords"
-                            :suggestions="effectiveSuggestions"
-                            :field-value-resolver="resolveFieldValues"
-                            @focus="onQueryEditorFocus"
-                            @blur="onBlurInlineSqlEditor"
-                            @update:query="handleInlineQueryUpdate"
-                          />
-                        </div>
                         <div
-                          v-if="
-                            (localTab === 'sql' ? !localSqlQuery : !editorPromqlQuery) &&
-                            queryEditorPlaceholderFlag
-                          "
-                          class="query-editor-placeholder-overlay pointer-events-none absolute inset-0 z-1 flex items-start ps-[2.15rem] pe-2 pt-0.75 select-none"
-                          data-test="alert-query-editor-placeholder"
+                          class="flex h-9 shrink-0 items-center justify-between px-2.5"
+                          :class="'bg-surface-subtle border-border-default border-b'"
                         >
-                          <span class="query-editor-placeholder-typewriter">{{
-                            inlineEditorPlaceholder
-                          }}</span>
+                          <div class="flex items-center gap-2">
+                            <span class="text-xs font-semibold">{{
+                              localTab === "sql"
+                                ? t("alerts.form.editor.sql")
+                                : isForecastMode
+                                  ? t("alerts.forecast.expression")
+                                  : t("alerts.form.editor.promql")
+                            }}</span>
+                          </div>
+                          <div class="flex min-w-0 items-center gap-3">
+                            <span
+                              v-if="inlineEditorFocused"
+                              aria-hidden="true"
+                              class="text-text-secondary text-xs whitespace-nowrap max-md:hidden"
+                              data-test="alert-query-editor-tab-out-hint"
+                              >{{ t("alerts.form.editor.tabOutHint") }}</span
+                            >
+                            <OSwitch
+                              v-if="localTab === 'sql' && !showVrl"
+                              :model-value="false"
+                              :label="t('alerts.queryConfig.vrlToggle')"
+                              label-position="left"
+                              off-tone="neutral"
+                              :aria-label="t('alerts.queryConfig.showVrlEditor')"
+                              data-test="alert-vrl-toggle"
+                              @update:model-value="onVrlSwitch"
+                            >
+                              <template #tooltip>
+                                <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
+                              </template>
+                            </OSwitch>
+                          </div>
                         </div>
-                        <div
-                          v-if="editorFolded"
-                          class="from-surface-base pointer-events-none absolute inset-x-0 bottom-0 z-2 flex h-12 items-end justify-end bg-linear-to-t from-40% to-transparent pe-2 pb-1.5"
-                        >
-                          <OButton
-                            variant="outline"
-                            size="xs"
-                            class="pointer-events-auto"
-                            data-test="add-alert-editor-fold"
-                            @click="unfoldEditor"
-                          >
-                            {{ t("alerts.form.editor.showAll", { count: foldedLines }) }}
-                          </OButton>
-                        </div>
-                      </div>
-
-                      <!-- Prewritten PromQL samples (metrics rule catalogue).
-                         Chips INSERT into an empty editor only; with content
-                         present they disable rather than silently replace. -->
-                      <div
-                        v-if="localTab === 'promql' && promqlSamples.length"
-                        class="border-border-default bg-surface-subtle flex shrink-0 flex-wrap items-center gap-1.5 border-t px-2.5 py-1.5"
-                        data-test="alert-promql-samples"
-                      >
-                        <span
-                          class="text-text-secondary text-2xs font-semibold whitespace-nowrap"
-                          >{{ t("alerts.promqlExamples") }}</span
-                        >
-                        <button
-                          v-for="sample in promqlSamples"
-                          :key="sample.id"
-                          type="button"
-                          class="disabled:opacity-45"
-                          :disabled="!canInsertPromqlSample"
-                          :data-test="`alert-promql-sample-${sample.id}`"
-                          @click="insertPromqlSample(sample)"
-                        >
-                          <OTag type="exampleChip" value="dim" :label="raw(sample.label)" />
-                          <OTooltip
-                            :content="
-                              canInsertPromqlSample
-                                ? raw(sample.query)
-                                : t('alerts.promqlSampleDisabled')
-                            "
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    <!-- VRL pane — with its own header, beside or under the SQL pane -->
-                    <div
-                      class="border-border-default flex w-1/2 shrink-0 flex-col overflow-hidden border-s"
-                      v-if="showVrl && localTab === 'sql'"
-                      data-test="add-alert-vrl-pane"
-                    >
-                      <div
-                        class="flex h-9 shrink-0 items-center justify-between px-2.5"
-                        :class="'bg-surface-subtle border-border-default border-b'"
-                      >
-                        <div class="flex items-center gap-2">
-                          <span class="text-xs font-semibold">{{
-                            t("alerts.form.editor.vrl")
-                          }}</span>
-                        </div>
-                        <div class="flex items-center gap-1">
-                          <OSelect
-                            class="w-36!"
-                            size="xs"
-                            v-model="selectedSavedFunctionName"
-                            :aria-label="t('alerts.form.editor.savedFunction')"
-                            :options="functionsList"
-                            labelKey="name"
-                            valueKey="name"
-                            clearable
-                            :placeholder="t('alerts.form.editor.savedFunction')"
-                            @update:model-value="
-                              (name: any) => {
-                                const fn = functionsList.find((f: any) => f.name === name);
-                                if (fn) vrlFunctionContent = fn.function || fn.body || '';
-                              }
-                            "
-                          >
-                            <template #empty>
-                              <span>{{ t("alerts.queryConfig.noFunctions") }}</span>
-                            </template>
-                          </OSelect>
-                          <OSwitch
-                            :model-value="showVrl"
-                            :label="t('alerts.queryConfig.vrlToggle')"
-                            label-position="left"
-                            off-tone="neutral"
-                            :aria-label="t('alerts.queryConfig.hideVrlEditor')"
-                            data-test="alert-vrl-toggle"
-                            @update:model-value="onVrlSwitch"
-                          >
-                            <template #tooltip>
-                              <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
-                            </template>
-                          </OSwitch>
-                        </div>
-                      </div>
-                      <div class="relative min-h-0 flex-1">
-                        <div class="absolute inset-0">
-                          <UnifiedQueryEditor
-                            data-test-prefix="alert-inline-vrl"
-                            :languages="['vrl']"
-                            default-language="vrl"
-                            :query="vrlFunctionContent"
-                            editor-height="100%"
-                            :disable-ai="false"
-                            :hide-nl-toggle="false"
-                            @focus="vrlEditorPlaceholderFlag = false"
-                            @blur="onBlurInlineVrlEditor"
-                            @update:query="
-                              (v) => {
-                                vrlFunctionContent = v;
-                                handleVrlFunctionUpdate(v);
-                              }
-                            "
-                          />
+                        <div class="relative min-h-0 flex-1">
+                          <div class="absolute inset-0">
+                            <UnifiedQueryEditor
+                              ref="inlineQueryEditorRef"
+                              data-test-prefix="alert-inline-sql"
+                              reserve-ai-button
+                              :languages="localTab === 'promql' ? ['promql'] : ['sql']"
+                              :default-language="localTab === 'promql' ? 'promql' : 'sql'"
+                              :query="localTab === 'sql' ? localSqlQuery : editorPromqlQuery"
+                              editor-height="100%"
+                              escape-then-tab
+                              :disable-ai="!streamName"
+                              :keywords="effectiveKeywords"
+                              :suggestions="effectiveSuggestions"
+                              :field-value-resolver="resolveFieldValues"
+                              @focus="onQueryEditorFocus"
+                              @blur="onBlurInlineSqlEditor"
+                              @update:query="handleInlineQueryUpdate"
+                            />
+                          </div>
                           <div
-                            v-if="!vrlFunctionContent && vrlEditorPlaceholderFlag"
-                            class="query-editor-placeholder-overlay pointer-events-none absolute inset-0 z-1 flex items-start ps-[2.15rem] pe-2 pt-0.75 select-none"
+                            v-if="
+                              (localTab === 'sql' ? !localSqlQuery : !editorPromqlQuery) &&
+                              queryEditorPlaceholderFlag
+                            "
+                            class="query-editor-placeholder-overlay pointer-events-none absolute inset-0 z-1 flex items-start ps-[2.15rem] pe-10 pt-0.75 select-none"
+                            data-test="alert-query-editor-placeholder"
                           >
                             <span class="query-editor-placeholder-typewriter">{{
-                              vrlPlaceholder
+                              inlineEditorPlaceholder
                             }}</span>
+                          </div>
+                          <div
+                            v-if="editorFolded"
+                            class="from-surface-base pointer-events-none absolute inset-x-0 bottom-0 z-2 flex h-12 items-end justify-end bg-linear-to-t from-40% to-transparent pe-2 pb-1.5"
+                          >
+                            <OButton
+                              variant="outline"
+                              size="xs"
+                              class="pointer-events-auto"
+                              data-test="add-alert-editor-fold"
+                              @click="unfoldEditor"
+                            >
+                              {{ t("alerts.form.editor.showAll", { count: foldedLines }) }}
+                            </OButton>
+                          </div>
+                        </div>
+
+                        <!-- Prewritten PromQL samples (metrics rule catalogue).
+                         Chips INSERT into an empty editor only; with content
+                         present they disable rather than silently replace. -->
+                        <div
+                          v-if="localTab === 'promql' && promqlSamples.length"
+                          class="border-border-default bg-surface-subtle flex shrink-0 flex-wrap items-center gap-1.5 border-t px-2.5 py-1.5"
+                          data-test="alert-promql-samples"
+                        >
+                          <span
+                            class="text-text-secondary text-2xs font-semibold whitespace-nowrap"
+                            >{{ t("alerts.promqlExamples") }}</span
+                          >
+                          <button
+                            v-for="sample in promqlSamples"
+                            :key="sample.id"
+                            type="button"
+                            class="disabled:opacity-45"
+                            :disabled="!canInsertPromqlSample"
+                            :data-test="`alert-promql-sample-${sample.id}`"
+                            @click="insertPromqlSample(sample)"
+                          >
+                            <OTag type="exampleChip" value="dim" :label="raw(sample.label)" />
+                            <OTooltip
+                              :content="
+                                canInsertPromqlSample
+                                  ? raw(sample.query)
+                                  : t('alerts.promqlSampleDisabled')
+                              "
+                            />
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- VRL pane — with its own header, beside or under the SQL pane -->
+                      <div
+                        class="border-border-default flex w-1/2 shrink-0 flex-col overflow-hidden border-s"
+                        v-if="showVrl && localTab === 'sql'"
+                        data-test="add-alert-vrl-pane"
+                      >
+                        <div
+                          class="flex h-9 shrink-0 items-center justify-between px-2.5"
+                          :class="'bg-surface-subtle border-border-default border-b'"
+                        >
+                          <div class="flex items-center gap-2">
+                            <span class="text-xs font-semibold">{{
+                              t("alerts.form.editor.vrl")
+                            }}</span>
+                          </div>
+                          <div class="flex items-center gap-1">
+                            <OSelect
+                              class="w-36!"
+                              size="xs"
+                              v-model="selectedSavedFunctionName"
+                              :aria-label="t('alerts.form.editor.savedFunction')"
+                              :options="functionsList"
+                              labelKey="name"
+                              valueKey="name"
+                              clearable
+                              :placeholder="t('alerts.form.editor.savedFunction')"
+                              @update:model-value="
+                                (name: any) => {
+                                  const fn = functionsList.find((f: any) => f.name === name);
+                                  if (fn) vrlFunctionContent = fn.function || fn.body || '';
+                                }
+                              "
+                            >
+                              <template #empty>
+                                <span>{{ t("alerts.queryConfig.noFunctions") }}</span>
+                              </template>
+                            </OSelect>
+                            <OSwitch
+                              :model-value="showVrl"
+                              :label="t('alerts.queryConfig.vrlToggle')"
+                              label-position="left"
+                              off-tone="neutral"
+                              :aria-label="t('alerts.queryConfig.hideVrlEditor')"
+                              data-test="alert-vrl-toggle"
+                              @update:model-value="onVrlSwitch"
+                            >
+                              <template #tooltip>
+                                <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
+                              </template>
+                            </OSwitch>
+                          </div>
+                        </div>
+                        <div class="relative min-h-0 flex-1">
+                          <div class="absolute inset-0">
+                            <UnifiedQueryEditor
+                              data-test-prefix="alert-inline-vrl"
+                              reserve-ai-button
+                              :languages="['vrl']"
+                              default-language="vrl"
+                              :query="vrlFunctionContent"
+                              editor-height="100%"
+                              :disable-ai="false"
+                              :hide-nl-toggle="false"
+                              @focus="vrlEditorPlaceholderFlag = false"
+                              @blur="onBlurInlineVrlEditor"
+                              @update:query="
+                                (v) => {
+                                  vrlFunctionContent = v;
+                                  handleVrlFunctionUpdate(v);
+                                }
+                              "
+                            />
+                            <div
+                              v-if="!vrlFunctionContent && vrlEditorPlaceholderFlag"
+                              class="query-editor-placeholder-overlay pointer-events-none absolute inset-0 z-1 flex items-start ps-[2.15rem] pe-10 pt-0.75 select-none"
+                            >
+                              <span class="query-editor-placeholder-typewriter">{{
+                                vrlPlaceholder
+                              }}</span>
+                            </div>
                           </div>
                         </div>
                       </div>
                     </div>
                   </div>
-                </div>
 
-                <!-- Status bar — outside overflow:hidden so borders render correctly -->
-                <div
-                  v-if="localTab !== 'promql'"
-                  class="text-compact border-border-default rounded-b-default relative h-5.5 shrink-0 border-x border-b font-medium"
-                  :class="inlineStatusBarClass"
-                >
-                  <div class="absolute inset-0 flex items-center gap-1.25 overflow-hidden px-2.5">
-                    <span
-                      v-if="queryRequiredError"
-                      role="alert"
-                      tabindex="-1"
-                      class="text-status-error-text flex min-w-0 items-center gap-1.25 outline-none"
-                      data-test="add-alert-query-required-error"
-                    >
-                      <OIcon class="shrink-0" name="error-outline" size="xs" />
-                      <span>{{ queryRequiredError }}</span>
-                    </span>
-                    <template v-else-if="inlineStatusState === 'sql-status-bar--hint'">
-                      <OIcon class="shrink-0 opacity-60" name="edit" size="xs" />
-                      <span>{{ t("alerts.queryConfig.writeQueryHint") }}</span>
-                    </template>
-                    <template v-else-if="inlineStatusState === 'sql-status-bar--idle'">
-                      <OIcon class="shrink-0 opacity-70" name="check-circle-outline" size="xs" />
-                      <span>{{ t("alerts.queryConfig.sqlEditorHint") }}</span>
-                    </template>
+                  <div
+                    v-if="localTab !== 'promql'"
+                    class="text-compact border-border-default relative h-5.5 shrink-0 border-t font-medium"
+                    data-test="add-alert-editor-status"
+                    :class="inlineStatusBarClass"
+                  >
+                    <div class="absolute inset-0 flex items-center gap-1.25 overflow-hidden px-2.5">
+                      <span
+                        v-if="queryRequiredError"
+                        role="alert"
+                        tabindex="-1"
+                        class="text-status-error-text flex min-w-0 items-center gap-1.25 outline-none"
+                        data-test="add-alert-query-required-error"
+                      >
+                        <OIcon class="shrink-0" name="error-outline" size="xs" />
+                        <span>{{ queryRequiredError }}</span>
+                      </span>
+                      <template v-else-if="inlineStatusState === 'sql-status-bar--hint'">
+                        <OIcon class="shrink-0 opacity-60" name="edit" size="xs" />
+                        <span>{{ t("alerts.queryConfig.writeQueryHint") }}</span>
+                      </template>
+                      <template v-else-if="inlineStatusState === 'sql-status-bar--idle'">
+                        <OIcon class="shrink-0 opacity-70" name="check-circle-outline" size="xs" />
+                        <span>{{ t("alerts.queryConfig.sqlEditorHint") }}</span>
+                      </template>
+                    </div>
                   </div>
                 </div>
 
@@ -2377,19 +2381,14 @@ export default defineComponent({
     );
     const editorUnfolded = ref(false);
     const editorFolded = computed(
-      () =>
-        foldedLines.value > EDITOR_FOLD_LINES &&
-        !editorUnfolded.value &&
-        !(showVrl.value && localTab.value === "sql"),
+      () => foldedLines.value > EDITOR_FOLD_LINES && !editorUnfolded.value,
     );
     const unfoldEditor = () => {
       editorUnfolded.value = true;
     };
     const editorShellClass = computed(() => {
-      const tall =
-        (showVrl.value && localTab.value === "sql") ||
-        (foldedLines.value > EDITOR_FOLD_LINES && !editorFolded.value);
-      if (tall) return "h-80";
+      // Only a long query makes it taller; Function shares the height, so its switch never moves the form.
+      if (foldedLines.value > EDITOR_FOLD_LINES && !editorFolded.value) return "h-80";
       return localTab.value === "promql" && promqlSamples.value.length ? "h-46" : "h-36";
     });
     const onEditorPromqlUpdate = (query: string) => {

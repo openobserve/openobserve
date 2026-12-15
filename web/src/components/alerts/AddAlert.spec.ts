@@ -2890,7 +2890,7 @@ describe("AddAlert (OForm owner)", () => {
   });
 
   describe("section 1 stays on screen", () => {
-    it("edit opens on section 2 and keeps section 1 on screen and locked, however the view moves", async () => {
+    it("edit opens at the top, with section 1 on screen and locked however the view moves", async () => {
       const rects = vi
         .spyOn(Element.prototype, "getClientRects")
         .mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
@@ -2902,8 +2902,7 @@ describe("AddAlert (OForm owner)", () => {
       const scrollToSection = vi.fn();
       wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
       await flushPromises();
-      expect(wrapper.vm.activeSection).toBe("condition");
-      expect(scrollToSection.mock.calls).toEqual([["condition"]]);
+      expect(scrollToSection).not.toHaveBeenCalled();
       const watch = () => wrapper.find('[data-test="add-alert-section-watch"]');
       expect(watch().exists()).toBe(true);
       expect(watch().find('[data-test="add-alert-watch-locked"]').exists()).toBe(true);
@@ -2911,9 +2910,9 @@ describe("AddAlert (OForm owner)", () => {
       expect(trigger.attributes()).toHaveProperty("disabled");
       expect(wrapper.find('[data-test="add-alert-watch-summary"]').exists()).toBe(false);
 
-      wrapper.vm.activeSection = "watch";
-      await flushPromises();
       wrapper.vm.activeSection = "condition";
+      await flushPromises();
+      wrapper.vm.activeSection = "watch";
       await flushPromises();
       expect(watch().exists()).toBe(true);
     });

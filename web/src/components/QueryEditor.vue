@@ -81,9 +81,16 @@
     </div>
 
     <!-- Code Editor with relative positioning for floating button -->
+    <!-- monaco-component hands the editor's own colours to the button's column, so it reads as one surface. -->
     <div
       class="relative min-h-0 flex-1 overflow-hidden"
-      :class="reserveAiButton && aiFeatureVisible && !hideNlToggle && !isAIMode && 'pe-9'"
+      :class="
+        reserveAiButton &&
+        aiFeatureVisible &&
+        !hideNlToggle &&
+        !isAIMode &&
+        'monaco-component bg-(--vscode-editor-background) pe-9'
+      "
     >
       <div
         v-if="placeholder && !query && !editorFocused"

@@ -2498,6 +2498,18 @@ describe("QueryConfig.vue", () => {
       expect(wrapper.vm.editorFolded).toBe(false);
     });
 
+    it("turning Function on keeps the editor's height, and its status bar shares one frame with it", async () => {
+      remount({ ...sectioned, tab: "sql", sqlQuery: "SELECT 1" });
+      const height = wrapper.vm.editorShellClass;
+      wrapper.vm.onVrlSwitch(true);
+      await flushPromises();
+      expect(host.find('[data-test="add-alert-vrl-pane"]').exists()).toBe(true);
+      expect(wrapper.vm.editorShellClass).toBe(height);
+      const status = host.get('[data-test="add-alert-editor-status"]').element;
+      const pane = host.get('[data-test="add-alert-vrl-pane"]').element;
+      expect(status.previousElementSibling?.contains(pane)).toBe(true);
+    });
+
     const tiersFor = (showAll: boolean) => ({
       [ALERT_SETTING_TIERS_KEY as symbol]: useAlertSettingTiers({
         available: () => true,
