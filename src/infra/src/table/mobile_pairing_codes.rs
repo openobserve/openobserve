@@ -212,22 +212,21 @@ async fn spend_into_session_in<C: TransactionTrait>(
     now: i64,
 ) -> Result<Option<String>, errors::Error> {
     let txn = db.begin().await?;
-    // A repeat pick-up re-issues only while the code's session lives, so it cannot undo a sign-out.
     let earlier = Entity::find_by_id(code_id)
         .one(&txn)
         .await?
         .and_then(|code| code.spent_by_session);
-    if let Some(earlier) = earlier {
-        let live = super::entity::mobile_sessions::Entity::find_by_id(earlier)
-            .one(&txn)
-            .await?
-            .is_some_and(|s| s.revoked_at.is_none());
-        if !live {
-            return Ok(None);
-        }
-    }
     super::mobile_sessions::purge_ended_in(&txn, &session.user_email, now).await?;
-    let session_id = super::mobile_sessions::upsert_in(&txn, session).await?;
+    let session_id = match earlier {
+        // A repeat pick-up re-issues only into its live session, so it cannot undo a sign-out.
+        Some(earlier) => {
+            if !super::mobile_sessions::reissue_live_in(&txn, &earlier, session).await? {
+                return Ok(None);
+            }
+            earlier
+        }
+        None => super::mobile_sessions::upsert_in(&txn, session).await?,
+    };
     let spent = Entity::update_many()
         .col_expr(Column::SpentAt, Expr::value(Some(now)))
         .col_expr(

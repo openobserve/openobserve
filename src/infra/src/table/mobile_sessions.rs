@@ -17,6 +17,8 @@
 
 use config::meta::oncall::pairing::{ENDED_SESSION_KEPT_MICROS, MobileSession, reminder_due};
 use sea_orm::{
+    ActiveModelTrait,
+    ActiveValue::NotSet,
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, Iterable, QueryFilter, QueryOrder,
     TransactionTrait,
     sea_query::{Expr, OnConflict},
@@ -101,6 +103,26 @@ pub async fn claim_reminder(
     now: i64,
 ) -> Result<Option<String>, errors::Error> {
     claim_reminder_in(get_orm_client_rw().await, session, reminded_for, now).await
+}
+
+/// Re-issues `session` into the live row `id`; `false` if it is gone or revoked. Never unrevokes.
+pub(crate) async fn reissue_live_in<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+    session: &MobileSession,
+) -> Result<bool, errors::Error> {
+    let mut row = mobile_sessions::ActiveModel::from(to_model(session)).reset_all();
+    row.id = NotSet;
+    row.revoked_at = NotSet;
+    // One conditional write, so a revoke that lands first is never overwritten.
+    let reissued = Entity::update_many()
+        .set(row)
+        .filter(Column::Id.eq(id))
+        .filter(Column::RevokedAt.is_null())
+        .exec(conn)
+        .await?
+        .rows_affected;
+    Ok(reissued == 1)
 }
 
 /// Inserts the session, or replaces the (person, install) one under its old id; returns the id.
