@@ -72,22 +72,15 @@ import useBreakpoint from "@/composables/useBreakpoint";
 import type { SectionHubGroup, SectionHubItem } from "@/components/common/SectionHub.vue";
 import { navSection } from "./navSection";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import {
-  buildFeatureGateContext,
-  checkFeatureAccess,
-  type FeatureKey,
-} from "@/utils/enterpriseFeatures";
+import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import {
   AI_OBSERVABILITY_SECTIONS,
   AI_OBSERVABILITY_TABBED_ITEMS,
-  ONLINE_EVAL_FEATURE_KEYS,
+  aiSectionAccess,
   type AiObservabilityGroup,
   type AiObservabilityTabbedItemKey,
 } from "@/composables/shared/useAIObservabilityRoutes";
-import {
-  hidesOnlineEvalEntries,
-  useOnlineEvalsRouteOff,
-} from "@/composables/shared/useOnlineEvalsGate";
+import { useOnlineEvalsRouteOff } from "@/composables/shared/useOnlineEvalsGate";
 import OnlineEvalsDisabled from "@/components/OnlineEvalsDisabled.vue";
 import { AI_SECTION_TABS } from "@/enterprise/components/AIObservability/aiSectionTabs";
 
@@ -166,49 +159,28 @@ type SectionEntry = Omit<SectionHubItem, "icon" | "dataTest"> & {
 // Derived from AI_OBSERVABILITY_SECTIONS, the list the routers use, so nav keys can't drift from routes.
 const sectionEntries = computed<SectionEntry[]>(() => {
   const featureGateCtx = buildFeatureGateContext(store.state.zoConfig);
-  // With online evaluations off the server serves no evaluation sections, so drop them.
-  const hideEvalSections = hidesOnlineEvalEntries(store.state.zoConfig);
-  // Per featureKey, not per section: the four Evaluations tabs share one key.
-  const accessByFeatureKey = new Map<string, ReturnType<typeof checkFeatureAccess>>();
-  const accessOf = (featureKey: FeatureKey) => {
-    let access = accessByFeatureKey.get(featureKey);
-    if (!access) {
-      access = checkFeatureAccess(featureKey, featureGateCtx);
-      accessByFeatureKey.set(featureKey, access);
-    }
-    return access;
-  };
-  const sections = AI_OBSERVABILITY_SECTIONS.filter(
-    (section) =>
-      !(hideEvalSections && section.featureKey && ONLINE_EVAL_FEATURE_KEYS[section.featureKey]) &&
-      (!section.requiresConfigFlag ||
-        store.state.zoConfig?.[section.requiresConfigFlag] === true) &&
-      (!section.featureKey || accessOf(section.featureKey).visible),
-  );
-  return sections.map((section) => {
-    let locked: boolean | undefined;
-    let lockedMessage: I18nText | undefined;
-    if (section.featureKey) {
-      const access = accessOf(section.featureKey);
-      locked = !access.allowed;
-      lockedMessage = access.message;
-    }
-    return {
-      key: section.key,
-      label: t(section.labelKey),
-      icon: section.icon,
-      to: {
-        name: section.routeName,
-        query: section.tabQuery ? { ...orgQuery.value, tab: section.tabQuery } : orgQuery.value,
+  return AI_OBSERVABILITY_SECTIONS.flatMap((section) => {
+    const access = aiSectionAccess(section, store.state.zoConfig, featureGateCtx);
+    if (!access.visible) return [];
+    const { locked, lockedMessage } = access;
+    return [
+      {
+        key: section.key,
+        label: t(section.labelKey),
+        icon: section.icon,
+        to: {
+          name: section.routeName,
+          query: section.tabQuery ? { ...orgQuery.value, tab: section.tabQuery } : orgQuery.value,
+        },
+        dataTest: section.dataTest,
+        group: section.group,
+        tabOf: section.tabOf,
+        footer: section.footer,
+        locked,
+        lockedMessage,
+        lockedLabel: locked ? lockedMessage : undefined,
       },
-      dataTest: section.dataTest,
-      group: section.group,
-      tabOf: section.tabOf,
-      footer: section.footer,
-      locked,
-      lockedMessage,
-      lockedLabel: locked ? lockedMessage : undefined,
-    };
+    ];
   });
 });
 
