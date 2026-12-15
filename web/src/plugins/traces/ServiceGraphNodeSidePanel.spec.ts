@@ -163,6 +163,7 @@ import { relatedLogsNote } from "@/plugins/correlation/correlationHeader";
 import { queryClient } from "@/composables/query/queryClient";
 import { streamNameListQuery } from "@/services/stream.queries";
 import { streamTraceRows } from "@/plugins/correlation/correlationStream";
+import { NO_ENV } from "@/services/service_versions.envs";
 import {
   correlate as correlateStreams,
   getDimensionAnalytics,
@@ -426,6 +427,46 @@ describe("ServiceGraphNodeSidePanel", () => {
   // -------------------------------------------------------------------------
 
   describe("health badge", () => {
+    it("shows no tier for a node with no traffic in the window, as its canvas ring does", () => {
+      wrapper = mountPanel({
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0, no_traffic: true }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-health-none"]').exists()).toBe(true);
+    });
+
+    it("still rates a node with no calls that carries no such mark", () => {
+      wrapper = mountPanel({
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0 }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').text()).toBe("Healthy");
+    });
+
+    it("hides the Traces actions when the host handles none", async () => {
+      wrapper = mountPanel({ tracesNavigable: false });
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-side-panel-view-in-traces-btn"]').exists(),
+      ).toBe(false);
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(false);
+    });
+
+    it("offers the Traces actions by default", async () => {
+      wrapper = mountPanel();
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(true);
+    });
+
     it("should show Healthy badge when error_rate is 0", () => {
       wrapper = mountPanel({ selectedNode: healthyNode });
       const badge = wrapper.find('[data-test="service-health-badge"]');
@@ -2409,6 +2450,107 @@ describe("ServiceGraphNodeSidePanel", () => {
       }
     });
 
+    it.each([
+      { catalogEnv: "staging", fields: ["o2_service_env"], chip: "staging" },
+      { catalogEnv: NO_ENV, fields: ["o2_service_env"], chip: "No env" },
+      { catalogEnv: "", fields: ["o2_service_env"], chip: "prod" },
+      // Without the column the panel is not env-scoped, so the chip keeps the pinned env.
+      { catalogEnv: "staging", fields: [], chip: "prod" },
+    ])(
+      "names $chip in the header chip when the catalog env is '$catalogEnv' and the stream has $fields",
+      async ({ catalogEnv, fields, chip }) => {
+        const previous = config.isEnterprise;
+        config.isEnterprise = "true";
+        getStreamMock.mockResolvedValue({
+          schema: ["service_name", "o2_service_where", ...fields].map((name) => ({
+            name,
+            type: "keyword",
+          })),
+        });
+        vi.mocked(streamTraceRows).mockResolvedValue([
+          { operation_name: "GET /", request_count: 1 },
+        ]);
+        Object.assign(routeQuery, {
+          panel: "operations",
+          panelSvc: "frontend",
+          panelWhere: "k8s:c1/web",
+        });
+        panelVersions.splice(0, panelVersions.length, {
+          version_key: "2.0",
+          version: "2.0",
+          active: true,
+          first_seen: 2,
+          where_key: "k8s:c1/web",
+          where: { kind: "k8s", k8s_cluster: "c1", k8s_namespace: "web" },
+          env: "prod",
+          envs: ["prod", "staging", "default"],
+          env_source: "attribute",
+          signals: {},
+          deploys: [],
+        });
+        try {
+          wrapper = mountPanel({
+            selectedNode: { ...baseNode, where_key: "k8s:c1/web" },
+            catalogEnv,
+          });
+          await flushPromises();
+          await flushPromises();
+          const chipText = wrapper
+            .get('[data-test="svcver-panel-identity"] [data-test="svcver-env-chip"]')
+            .text();
+          expect(chipText).toContain(chip);
+          for (const other of ["prod", "staging", "No env"].filter((env) => env !== chip))
+            expect(chipText).not.toContain(other);
+        } finally {
+          vi.mocked(streamTraceRows).mockReset().mockResolvedValue([]);
+          config.isEnterprise = previous;
+          getStreamMock.mockResolvedValue({ schema: [] });
+          for (const key of Object.keys(routeQuery)) delete routeQuery[key];
+          panelVersions.splice(0);
+        }
+      },
+    );
+
+    it("makes no no-spans claim for a picked place while an env filter applies", async () => {
+      const previous = config.isEnterprise;
+      config.isEnterprise = "true";
+      getStreamMock.mockResolvedValue({
+        schema: ["service_name", "o2_service_where", "o2_service_env"].map((name) => ({
+          name,
+          type: "keyword",
+        })),
+      });
+      Object.assign(routeQuery, { panel: "operations", panelSvc: "frontend", panelWhere: "" });
+      panelVersions.splice(0, panelVersions.length, {
+        version_key: "2.0",
+        version: "2.0",
+        active: true,
+        first_seen: 2,
+        where_key: "default",
+        where: { kind: "default" },
+        env: "prod",
+        env_source: "attribute",
+        signals: {},
+        deploys: [],
+      });
+      try {
+        wrapper = mountPanel({ selectedNode: { ...baseNode, where_key: "" }, catalogEnv: "prod" });
+        await flushPromises();
+        reactive(routeQuery).panelWhere = "default";
+        await flushPromises();
+        await flushPromises();
+        expect(vi.mocked(streamTraceRows).mock.calls.at(-1)?.[0].sql).toContain(
+          "o2_service_env = 'prod'",
+        );
+        expect(wrapper.find('[data-test="svcver-place-no-spans"]').exists()).toBe(false);
+      } finally {
+        config.isEnterprise = previous;
+        getStreamMock.mockResolvedValue({ schema: [] });
+        for (const key of Object.keys(routeQuery)) delete routeQuery[key];
+        panelVersions.splice(0);
+      }
+    });
+
     it("lets a datastore panel own the route that names its kind", async () => {
       getStreamMock.mockResolvedValueOnce({
         schema: [{ name: "server_address", type: "keyword" }],
@@ -2881,6 +3023,169 @@ describe("ServiceGraphNodeSidePanel", () => {
       }
     });
 
+    it("sends the routed place when an operation row opens traces", async () => {
+      givenSchema(["service_name", "o2_service_where"]);
+      vi.mocked(streamTraceRows).mockResolvedValue([
+        { operation_name: "op", caller_service: "caller-a", request_count: 1 },
+      ]);
+      openAt(WHERE_A);
+      // A place picked in the panel lives only in the route, apart from the opened row's.
+      Object.assign(reactive(routeQuery), { panel: "operations", panelWhere: WHERE_B });
+      wrapper = mountAt();
+      await flushPromises();
+      await flushPromises();
+      vi.mocked(streamTraceRows).mockResolvedValue([]);
+      wrapper
+        .find('[data-test="service-graph-side-panel-operations-table"]')
+        .findComponent('[data-test="stub-table"]')
+        .vm.$emit("rowClick", { operation: "op" });
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).toMatchObject({
+        operationName: "op",
+        serviceWhere: WHERE_B,
+      });
+    });
+
+    it("sends the opened row's place to View traces without a route", async () => {
+      givenSchema(["service_name", "o2_service_where"]);
+      rowNode = rowAt(WHERE_A);
+      wrapper = mountAt();
+      await flushPromises();
+      await flushPromises();
+      await wrapper.vm.viewRelatedTraces();
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).toMatchObject({ serviceWhere: WHERE_A });
+    });
+
+    it.each([
+      ["the stream lacks o2_service_where", WHERE_A, ["service_name"]],
+      ["the row has no place", "", ["service_name", "o2_service_where"]],
+    ])("sends no place to View traces when %s", async (_case, where, fields) => {
+      givenSchema(fields);
+      rowNode = rowAt(where);
+      wrapper = mountAt();
+      await flushPromises();
+      await flushPromises();
+      await wrapper.vm.viewRelatedTraces();
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).not.toHaveProperty("serviceWhere");
+    });
+
+    it("holds the Traces menu item until the schema settles the place", async () => {
+      let settle: (value: unknown) => void = () => {};
+      getStreamMock.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
+      openAt(WHERE_B);
+      wrapper = mountAt();
+      await flushPromises();
+      const item = () =>
+        wrapper.get('[data-test="service-graph-node-panel-view-related-traces-btn"]');
+      expect(item().attributes("disabled")).toBe("true");
+
+      settle({ schema: [{ name: "o2_service_where", type: "keyword" }] });
+      await flushPromises();
+      await flushPromises();
+      expect(item().attributes("disabled")).toBe("false");
+    });
+
+    it("scopes span queries and an operation row's traces to the catalog's env", async () => {
+      givenSchema(["service_name", "o2_service_where", "o2_service_env"]);
+      vi.mocked(streamTraceRows).mockResolvedValue([
+        { operation_name: "op", caller_service: "caller-a", request_count: 1 },
+      ]);
+      openAt(WHERE_A);
+      reactive(routeQuery).panel = "operations";
+      wrapper = mountAt({ catalogEnv: "o'prod" });
+      await flushPromises();
+      await flushPromises();
+      vi.mocked(streamTraceRows).mockResolvedValue([]);
+      const predicate = "o2_service_env = 'o''prod'";
+      expect(sqls().find((sql) => sql.includes("GROUP BY operation_name"))).toContain(predicate);
+      expect(redQueries(wrapper).length).toBe(3);
+      for (const query of redQueries(wrapper)) expect(query).toContain(predicate);
+      wrapper
+        .find('[data-test="service-graph-side-panel-operations-table"]')
+        .findComponent('[data-test="stub-table"]')
+        .vm.$emit("rowClick", { operation: "op" });
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).toMatchObject({
+        operationName: "op",
+        serviceWhere: WHERE_A,
+        serviceEnv: "o'prod",
+      });
+    });
+
+    it.each([
+      ["the stream lacks o2_service_env", "prod", {}, ["service_name", "o2_service_where"]],
+      ["no env is picked", "", {}, ["service_name", "o2_service_where", "o2_service_env"]],
+      [
+        "the node is inferred",
+        "prod",
+        { service_type: "database" },
+        ["service_name", "o2_service_where", "o2_service_env"],
+      ],
+    ])("leaves the env out when %s", async (_case, catalogEnv, extra, fields) => {
+      givenSchema(fields);
+      rowNode = { ...rowAt(WHERE_A), ...extra };
+      wrapper = mountAt({ catalogEnv });
+      await flushPromises();
+      await flushPromises();
+      expect(sqls().length).toBeGreaterThan(0);
+      expect(sqls().join("\n")).not.toContain("o2_service_env");
+      await wrapper.vm.viewRelatedTraces();
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).not.toHaveProperty("serviceEnv");
+    });
+
+    it("holds queries and the Traces menu item until the schema settles the env", async () => {
+      let settle: (value: unknown) => void = () => {};
+      getStreamMock.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
+      rowNode = rowAt("");
+      wrapper = mountAt({ catalogEnv: NO_ENV });
+      await flushPromises();
+      const item = () =>
+        wrapper.get('[data-test="service-graph-node-panel-view-related-traces-btn"]');
+      expect(item().attributes("disabled")).toBe("true");
+      expect(sqls().filter((sql) => sql.includes("service_name = 'frontend'"))).toEqual([]);
+      expect(redQueries(wrapper)).toEqual([]);
+
+      settle({ schema: [{ name: "o2_service_env", type: "keyword" }] });
+      await flushPromises();
+      await flushPromises();
+      expect(item().attributes("disabled")).toBe("false");
+      expect(sqls().find((sql) => sql.includes("GROUP BY operation_name"))).toContain(
+        "lower(trim(o2_service_env)) IN ('default','none','unknown')",
+      );
+    });
+
+    it("re-reads operations with the new env clause when the catalog's env pick changes", async () => {
+      givenSchema(["service_name", "o2_service_where", "o2_service_env"]);
+      openAt(WHERE_A);
+      wrapper = mountAt({ catalogEnv: "prod" });
+      await flushPromises();
+      await flushPromises();
+      const opsSql = () =>
+        sqls()
+          .filter((sql) => sql.includes("GROUP BY operation_name"))
+          .at(-1);
+      expect(opsSql()).toContain("o2_service_env = 'prod'");
+      vi.mocked(streamTraceRows).mockClear();
+      await wrapper.setProps({ catalogEnv: "staging" });
+      await flushPromises();
+      expect(opsSql()).toContain("o2_service_env = 'staging'");
+      expect(opsSql()).not.toContain("'prod'");
+    });
+
+    it.each(["", "all"])(
+      "holds nothing on the stream '%s', which reads no schema",
+      async (streamFilter) => {
+        openAt(WHERE_A);
+        wrapper = mountAt({ streamFilter, catalogEnv: "prod" });
+        await flushPromises();
+        const item = () =>
+          wrapper.get('[data-test="service-graph-node-panel-view-related-traces-btn"]');
+        expect(item().attributes("disabled")).toBe("false");
+        await wrapper.vm.viewRelatedTraces();
+        const payload = wrapper.emitted("view-traces")?.[0]?.[0];
+        expect(payload).not.toHaveProperty("serviceWhere");
+        expect(payload).not.toHaveProperty("serviceEnv");
+      },
+    );
+
     it("holds source queries until the schema settles, then filters", async () => {
       let settle: (value: unknown) => void = () => {};
       getStreamMock.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
@@ -3199,6 +3504,31 @@ describe("ServiceGraphNodeSidePanel dependencies", () => {
       "3 callers: frontend, checkout, load-generator",
     );
     expect(chip("callees").text()).toContain("2 callees →");
+  });
+
+  it("lets the facts row wrap at a narrower panel, so the identity chip keeps its own line", async () => {
+    const facts = () => wrapper.get('[data-test="service-graph-node-panel-facts"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(facts()).toContain("flex-nowrap");
+    expect(facts()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(facts()).toContain("flex-wrap");
+    expect(facts()).not.toContain("flex-nowrap");
+  });
+
+  it("lets the dependency chips wrap at a narrower panel, so none is clipped", async () => {
+    const group = () =>
+      wrapper.get('[data-test="service-graph-node-panel-dependencies"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(group()).toContain("flex-nowrap");
+    expect(group()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(group()).toContain("flex-wrap");
+    expect(group()).not.toContain("flex-nowrap");
   });
 
   it("names the peer when a direction has exactly one edge, and drops an empty direction", async () => {

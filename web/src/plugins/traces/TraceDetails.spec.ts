@@ -1089,7 +1089,7 @@ describe("TraceDetails", () => {
       await mountMap();
       await graphBtn().trigger("click");
       await flushPromises();
-      expect(series()).toMatchObject({ top: 55, bottom: 79, left: 64, right: 175 });
+      expect(series()).toMatchObject({ top: 15, bottom: 39, left: 64, right: 135 });
     });
 
     it("caps the graph label insets in a narrow chart", async () => {
@@ -1104,7 +1104,7 @@ describe("TraceDetails", () => {
       Object.defineProperty(el, "clientWidth", { configurable: true, value: 200 });
       wrapper.vm.traceGraphSearch = " ";
       await flushPromises();
-      expect(series()).toMatchObject({ left: 55, right: 55 });
+      expect(series()).toMatchObject({ left: 50, right: 50 });
     });
 
     it("zooms both views from the chart's live level and fit recreates the chart", async () => {

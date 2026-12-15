@@ -70,7 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :isLoading="searchObj.loading"
               :activeTab="activeTab"
               class="bg-card-glass-bg"
-              @searchdata="searchData()"
+              @searchdata="searchData($event ?? 'auto')"
               @onChangeTimezone="refreshTimezone"
               @update:activeTab="activeTab = $event"
               @error-only-toggled="onErrorOnlyToggled"
@@ -529,6 +529,7 @@ import {
 import { chartColor } from "@/utils/chartTheme";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import analytics from "@/services/product_analytics";
+import searchService from "@/services/search";
 import config from "@/aws-exports";
 import { logsErrorMessage } from "@/utils/common";
 import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
@@ -547,6 +548,7 @@ import {
 import {
   analyzeTracesSql,
   buildTracesSql,
+  exactTraceId,
   filterHasSubquery,
   hasMultipleStatements,
   insertTraceIdColumn,
@@ -565,6 +567,7 @@ import {
   clampToMaxRange,
   collectRunMessages,
   emptyRunMessages,
+  indexedTraceWindow,
   settleRunNotice,
   type TracesRunMessages,
 } from "@/utils/traces/tracesRunNotice";
@@ -859,7 +862,7 @@ const cleanupContextProvider = () => {
 };
 const { buildColumns } = useTracesTableColumns();
 
-// Track the current search stream so we can cancel it when a new search starts
+let traceLookup: AbortController | null = null;
 let currentSearchTraceId: string | null = null;
 // Track the count query stream so it can be cancelled independently
 let currentCountTraceId: string | null = null;
@@ -1116,14 +1119,17 @@ function followServerClamp(range: { start: number; end: number } | null, sent: a
 const canWriteTracesUrl = () =>
   router.currentRoute.value.name === "traces" && !isLeavingRoute("traces");
 
-function buildSearch(reuseLastWindow = false) {
+function buildSearch(
+  reuseLastWindow = false,
+  resolvedWindow?: { startTime: number; endTime: number },
+) {
   try {
     let query = searchObj.data.editorValue.trim();
     var req = getDefaultRequest();
     req.query.from = searchObj.data.resultGrid.currentPage * searchObj.meta.resultGrid.rowsPerPage;
     req.query.size = parseInt(searchObj.meta.resultGrid.rowsPerPage, 10);
 
-    const timestamps: any = resolveSearchWindow(reuseLastWindow);
+    const timestamps: any = resolvedWindow ?? resolveSearchWindow(reuseLastWindow);
 
     req.query.start_time = timestamps.startTime;
     req.query.end_time = timestamps.endTime;
@@ -1439,13 +1445,65 @@ const dropStaleSelection = () => {
   if (dropped) searchResultRef.value?.metricsDashboardRef?.clearOriginalTimeRange();
 };
 
+async function lookupTraceWindow(
+  id: string,
+  stream: string,
+  hint: number,
+  controller: AbortController,
+) {
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await Promise.race([
+      searchService.get_trace_time_ranges({
+        org_identifier: searchObj.organizationIdentifier,
+        trace_ids: [id],
+        streams: [stream],
+        hint_ts: hint,
+        signal,
+      }),
+      new Promise<undefined>((resolve) =>
+        signal.addEventListener("abort", () => resolve(undefined), { once: true }),
+      ),
+    ]);
+    return indexedTraceWindow(response?.data, stream, id);
+  } catch (error) {
+    if (!signal.aborted) console.warn("Trace time lookup failed", error);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function applyTraceWindow(range: { startTime: number; endTime: number }) {
+  const datetime = searchObj.data.datetime;
+  const next = clampToMaxRange(range, datetime.queryRangeRestrictionInHour);
+  if (
+    datetime.type === "absolute" &&
+    datetime.startTime === next.startTime &&
+    datetime.endTime === next.endTime
+  )
+    return;
+  datetime.type = "absolute";
+  datetime.startTime = next.startTime;
+  datetime.endTime = next.endTime;
+  if (next.clamped) {
+    noteRangeClamped({ ...datetime });
+  } else {
+    void syncSavedViewDateTime({ ...datetime });
+    toast({ variant: "info", message: t("traces.timeRangeUpdated") });
+  }
+}
+
 async function getQueryData(
   isPagination: boolean = false,
   isSort: boolean = false,
   recordRun: boolean = false,
+  lookupId?: string | null,
 ) {
   let boundTraceId: string | null = null;
   try {
+    if (traceLookup || lookupId) cancelMainSearch();
     if (searchObj.data.stream.selectedStream.value == "") {
       return false;
     }
@@ -1458,6 +1516,33 @@ async function getQueryData(
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
       sqlRanView.value = sqlHasSecondStatement() ? searchObj.meta.searchMode : null;
       return false;
+    }
+    let resolvedWindow;
+    if (lookupId) {
+      const controller = new AbortController();
+      traceLookup = controller;
+      searchObj.loading = true;
+      searchCancelled.value = false;
+      const stream = searchObj.data.stream.selectedStream.value;
+      const org = searchObj.organizationIdentifier;
+      const original = resolveSearchWindow(false);
+      const signature = resultsViewKey();
+      const hint = Math.floor(original.startTime + (original.endTime - original.startTime) / 2);
+      const range = await lookupTraceWindow(lookupId, stream, hint, controller);
+      if (traceLookup !== controller) return;
+      traceLookup = null;
+      if (
+        !canWriteTracesUrl() ||
+        org !== store.state.selectedOrganization.identifier ||
+        org !== searchObj.organizationIdentifier ||
+        signature !== resultsViewKey() ||
+        searchObj.meta.sqlMode
+      ) {
+        searchObj.loading = false;
+        return;
+      }
+      if (range) applyTraceWindow(range);
+      resolvedWindow = range ? searchObj.data.datetime : original;
     }
     if (!isPagination) resetTraceRowSelection();
     searchObj.data.errorMsg = "";
@@ -1485,7 +1570,7 @@ async function getQueryData(
     if (!isPagination) {
       submittedSql = searchObj.meta.sqlMode ? String(searchObj.data.editorValue ?? "").trim() : "";
       submittedScope = activeScopePredicate(searchObj);
-      queryReq = buildSearch(isSort);
+      queryReq = buildSearch(isSort, resolvedWindow);
       if (queryReq == null) return false;
       // A range clamp moves the window, so the run settles as the view it actually read.
       dispatchViewKey = resultsViewKey();
@@ -1740,26 +1825,6 @@ async function getQueryData(
             const step = hitsStep(response);
             if (rawHits.length === 0) return;
 
-            // // Handle single-trace-id filter: auto-adjust time range on first hit batch
-            // if (
-            //   filter &&
-            //   filter.includes("trace_id") &&
-            //   rawHits.length === 1 &&
-            //   rawHits[0].start_time &&
-            //   rawHits[0].end_time
-            // ) {
-            //   const startTime = Math.floor(rawHits[0].start_time / 1000);
-            //   const endTime = Math.ceil(rawHits[0].end_time / 1000);
-            //   if (
-            //     !(
-            //       startTime >= queryReq.query.start_time &&
-            //       endTime <= queryReq.query.end_time
-            //     )
-            //   ) {
-            //     updateNewDateTime(startTime, endTime);
-            //   }
-            // }
-
             if (requestState.held) {
               if (step === "replace") requestState.held = [...rawHits];
               else requestState.held.push(...rawHits);
@@ -1963,15 +2028,22 @@ const cancelSearch = () => {
   drillDownPending.value = false;
   // Cancel dashboard panel queries (RenderDashboardCharts via usePanelDataLoader)
   window.dispatchEvent(new Event("cancelQuery"));
-  if (!currentSearchTraceId) return;
+  if (!currentSearchTraceId && !traceLookup) return;
   dropKeptCount(searchObj.data.queryResults);
-  const isPageLoad = searchObj.data.resultGrid.pageRequest?.requestId === currentSearchTraceId;
+  const isPageLoad =
+    !!currentSearchTraceId &&
+    searchObj.data.resultGrid.pageRequest?.requestId === currentSearchTraceId;
   cancelMainSearch();
   // Only the user's cancel shows the cancelled state; a page left mid-search re-runs it on return.
   if (!isPageLoad) showSearchCancelled();
 };
 
 function cancelMainSearch() {
+  if (traceLookup) {
+    traceLookup.abort();
+    traceLookup = null;
+    searchObj.loading = false;
+  }
   if (!currentSearchTraceId) return;
   cancelStreamQueryBasedOnRequestId({
     trace_id: currentSearchTraceId,
@@ -2212,12 +2284,12 @@ async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
   if (searchObj.data.stream.selectedStream.value && !fromAssistant()) {
     // Only a restore from recent searches is a user run; any other landing runs without recording.
     if (landing) {
-      if (landing.run) searchData();
+      if (landing.run) searchData("auto");
     } else if (
       (streamFromUrl || !isAutoRunOff()) &&
       (forcedRun || forceRun || !reopensStagedEdit())
     ) {
-      searchData(false);
+      searchData("landing");
     }
   }
   // A count cut off by leaving has nothing left to land it once this load runs no search.
@@ -2273,7 +2345,7 @@ function stopInFlightRequests() {
   pageGeneration++;
   // The search no longer waits for the fields, so a page left mid-load must fetch them again on return.
   if (searchObj.meta.loadingFields) fieldsInterrupted = true;
-  if (currentSearchTraceId) {
+  if (currentSearchTraceId || traceLookup) {
     searchInterrupted = true;
     cancelMainSearch();
   }
@@ -2331,6 +2403,7 @@ onDeactivated(() => {
 // Each run adds a history entry, so Back and Forward must show the search the entry holds.
 const restoreFromHistory = async () => {
   if (!pageActive.value) return;
+  if (traceLookup) cancelMainSearch();
   restoreUrlQueryParams({ keepDraft: false });
   // A handoff entry holds its filter in `filter`, not `query`, as on landing.
   applyHandoffFilter();
@@ -2436,11 +2509,11 @@ onActivated(async () => {
 });
 
 /** Runs the search; `record` is false for runs no user asked for, such as a page landing. */
-const runQueryFn = (record = true) => {
+const runQueryFn = (record = true, lookupId?: string | null) => {
   searchObj.data.resultGrid.currentPage = pendingUrlPage ?? 0;
   pendingUrlPage = null;
   searchObj.runQuery = false;
-  getQueryData(false, false, record);
+  getQueryData(false, false, record, lookupId);
 };
 
 /** What a run records once it settles, captured when it is dispatched. */
@@ -2603,7 +2676,7 @@ const onMetricsEditorFilterSet = (text: string) => {
   searchObj.data.editorValue = text;
   searchBarRef.value?.setEditorValue?.(text);
   onAssistantSetCleared("query");
-  if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData();
+  if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData("auto");
 };
 
 // With auto-run off a Drill down filter stays staged like any other edit; Run applies it.
@@ -2611,7 +2684,7 @@ const onMetricsEditorFilterRun = (text: string) => {
   searchObj.data.editorValue = text;
   searchBarRef.value?.setEditorValue?.(text);
   onAssistantSetCleared("query");
-  if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData();
+  if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData("auto");
 };
 
 const onErrorOnlyToggled = (value: boolean) => {
@@ -2623,7 +2696,7 @@ const onErrorOnlyToggled = (value: boolean) => {
     : removeRequiredCondition(filter, "span_status", "'ERROR'");
   searchObj.data.editorValue = text;
   searchBarRef.value?.setEditorValue?.(text);
-  if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData();
+  if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData("auto");
 };
 
 // Handler for Search Mode toggle (Service Graph / Traces / Spans / Services Catalog); `entrySql` is a history entry's own SQL.
@@ -2643,7 +2716,9 @@ const onSearchModeChange = (
   // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
   if (leavingDrillDown && mode === searchObj.meta.searchMode) return;
   statementInTraces.value = false;
+  const stored = storedSqlOffscreen();
   const { view, waitForRun } = normalizeTracesView(mode, { kind: "move", sql: entrySql });
+  if (entrySql === undefined) searchBarRef.value?.offerSqlBack?.(stored);
   if (view === "service-graph" || view === "services-catalog") return;
   // SQL that stayed on through a graph or catalog view runs again only if it ran here unedited.
   const edited = searchObj.meta.sqlMode && tracesEditorIsStaged(searchObj);
@@ -2694,9 +2769,22 @@ const onOpenStatementInSpans = () => {
     : typed;
   statementInTraces.value = false;
   subqueryInTraces.value = false;
+  const stored = storedSqlOffscreen();
   normalizeTracesView("spans", { kind: "sql", text });
+  searchBarRef.value?.offerSqlBack?.(stored);
   showViewResults(false);
 };
+
+// Taken before the move clears them, so the Undo can give the sidebar its own conditions back.
+const storedSqlOffscreen = () =>
+  searchObj.meta.sqlMode
+    ? null
+    : {
+        sql: sqlTexts.sql,
+        conditions: { ...searchObj.data.stream.sqlFieldConditions },
+        prefill: sqlTexts.prefill,
+        scopeBeforePrefill: sqlTexts.scopeBeforePrefill,
+      };
 
 // Like the view switch, a new scope runs at once and starts from page 1.
 const onScopeChange = (scope: TracesScope) => {
@@ -2995,14 +3083,19 @@ const showErrorOnly = computed(() =>
     : isRequiredCondition(searchObj.data.editorValue ?? "", "span_status", "'ERROR'"),
 );
 
-const searchData = (record = true) => {
+const searchData = (source: "run" | "auto" | "landing" = "run") => {
   if (!(searchObj.data.stream.streamLists.length && searchObj.data.stream.selectedStream?.label)) {
     return;
   }
 
   if (activeTab.value === "service-graph" || activeTab.value === "services-catalog") return;
 
-  runQueryFn(record);
+  if (source === "run") searchBarRef.value?.cancelPendingDateRun?.();
+  const lookupId =
+    source === "run" && searchObj.meta.searchMode === "traces" && !searchObj.meta.sqlMode
+      ? exactTraceId(searchObj.data.editorValue?.trim(), tracesParser.value)
+      : null;
+  runQueryFn(source !== "landing", lookupId);
 
   analytics.track("traces_search_run", {
     stream_name: searchObj.data.stream.selectedStream.value,
@@ -3033,6 +3126,7 @@ const loadSelectedStreamFields = async () => {
 
 // `run` searches even with auto-run off, for a picker whose view shows nothing until a search lands.
 const onChangeStream = async (run = false) => {
+  if (traceLookup) cancelMainSearch();
   // SQL kept for Spans read the old stream; SQL on screen stays the user's to edit.
   if (!searchObj.meta.sqlMode) clearSqlText();
   await loadSelectedStreamFields();
@@ -3259,8 +3353,14 @@ watch(
     if (!searchObj.data.stream.streamLists.some((s: any) => s.value === stream)) return;
     const org = store.state.selectedOrganization.identifier;
     searchObj.data.stream.selectedStream = { label: stream, value: stream };
-    const query = router.currentRoute.value.query.query;
-    searchObj.data.editorValue = typeof query === "string" ? b64DecodeUnicode(query) || "" : "";
+    const { query, sql_mode } = router.currentRoute.value.query;
+    const text = typeof query === "string" ? b64DecodeUnicode(query) || "" : "";
+    // A link names its own mode; SQL left on over an empty editor would run nothing.
+    normalizeTracesView(searchObj.meta.searchMode, {
+      kind: "open",
+      text,
+      sqlMode: sql_mode === "true",
+    });
     await extractFields();
     if (
       !pageActive.value ||
@@ -3463,13 +3563,13 @@ watch(
 const tracesShortcuts = [
   {
     id: "tracesSearch",
-    handler: () => runQueryFn(),
+    handler: () => searchData(),
   },
   {
     id: "tracesRefresh",
     handler: () => {
       if (isInputFocused()) return;
-      runQueryFn();
+      searchData();
     },
   },
   {

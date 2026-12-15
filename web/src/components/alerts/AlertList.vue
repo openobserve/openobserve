@@ -358,6 +358,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :lease="lease"
                     :data-test="`alert-list-${row.name}-lease-${lease.kind}`"
                   />
+                  <AlertListAutoResolveChip
+                    :saved="alertAutoResolve.savedFor(row.alert_id)"
+                    :data-test="`alert-list-${row.name}-autoresolve-chip`"
+                    @open="alertAutoResolve.open(row)"
+                  />
                   <template v-if="row.alert_type === 'Composite'">
                     <OTag
                       variant="warning-soft"
@@ -767,6 +772,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       />
                     </OButton>
                   </span>
+                  <AlertListAutoResolveAction
+                    v-if="alertAutoResolve.shown"
+                    v-bind="alertAutoResolve.action(row)"
+                    @open="alertAutoResolve.open(row)"
+                  />
                   <!-- Hidden proxies so the row-hover shortcuts work for
                          actions that live in the more-menu dropdown (which is
                          teleported out of the row DOM): x = export, Del = delete. -->
@@ -865,6 +875,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </template>
                       {{ t("alerts.clone") }}
                     </ODropdownItem>
+                    <AlertListAutoResolveAction
+                      v-if="alertAutoResolve.shown"
+                      menu
+                      v-bind="alertAutoResolve.action(row)"
+                      @open="alertAutoResolve.open(row)"
+                    />
                     <ODropdownSeparator class="md:hidden" />
                     <ODropdownItem
                       :disabled="anomalyRowLocked(row)"
@@ -1358,6 +1374,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('alerts.deleteAlertTitle')"
       message-keypath="alerts.deleteAlertMessage"
       :message-name="selectedDelete?.name"
+      :warning-message="alertAutoResolve.deleteWarning(selectedDelete)"
       ok-variant="destructive"
       @update:ok="deleteAlertByAlertId"
       @update:cancel="confirmDelete = false"
@@ -1382,6 +1399,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :conflict-code="referenceConflictCode"
       @update:open="referenceDrawerOpen = $event"
       @navigate="navigateToReference"
+    />
+
+    <AlertAutoResolveDrawer
+      v-if="alertAutoResolve.drawer"
+      v-bind="alertAutoResolve.drawer"
+      @update:open="alertAutoResolve.setOpen"
     />
 
     <template>
@@ -1428,6 +1451,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @folder-selected="updateFolderIdToBeCloned"
             :activeFolderId="folderIdToBeCloned"
           />
+          <p
+            v-if="alertAutoResolve.savedFor(toBeClonedID).length"
+            class="text-text-secondary m-0 text-xs"
+            data-test="to-be-clone-autoresolve-note"
+          >
+            {{ t("alerts.autoresolve.cloneNote") }}
+          </p>
         </div>
       </ODialog>
       <MoveAcrossFolders
@@ -1566,6 +1596,10 @@ import MoveAcrossFolders from "../common/sidebar/MoveAcrossFolders.vue";
 import MutedChip from "./downtimes/MutedChip.vue";
 import LeaseChip from "./LeaseChip.vue";
 import AckChip from "./AckChip.vue";
+import AlertAutoResolveDrawer from "./AlertAutoResolveDrawer.vue";
+import AlertListAutoResolveAction from "./AlertListAutoResolveAction.vue";
+import AlertListAutoResolveChip from "./AlertListAutoResolveChip.vue";
+import { useAlertListAutoResolve } from "./useAlertListAutoResolve";
 import AlertMuteUntilDialog from "./AlertMuteUntilDialog.vue";
 import {
   useAlertActions,
@@ -1689,6 +1723,9 @@ export default defineComponent({
     MutedChip,
     LeaseChip,
     AckChip,
+    AlertAutoResolveDrawer,
+    AlertListAutoResolveAction,
+    AlertListAutoResolveChip,
     AlertMuteUntilDialog,
     MuteMenuItems,
     RowMuteMenu,
@@ -2048,6 +2085,7 @@ export default defineComponent({
     // Every action on an anomaly row calls the anomaly detection API; SLO alerts only edit through it.
     const anomalyRowLocked = (row: any): boolean =>
       anomalyLicenseLocked.value && row?.type === "anomaly";
+    const alertAutoResolve = useAlertListAutoResolve(rowAnomalyLocked, anomalyLockedReason);
 
     /** id -> name for every SLO in the org. `list_slos` is unpaginated and
      *  folder-agnostic when asked without a folder, so ONE call resolves every
@@ -5284,6 +5322,8 @@ export default defineComponent({
     return {
       alertDoor,
       alertRca,
+      alertAutoResolve,
+      toBeClonedID,
       assistantGlyph,
       downtimesEnabled,
       muteDialogOpen,

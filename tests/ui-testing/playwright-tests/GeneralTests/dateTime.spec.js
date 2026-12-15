@@ -203,4 +203,28 @@ test.describe("Date-Time Picker Forward Shift Cap testcases", () => {
 
     testLogger.info('Shift buttons visible with correct aria-labels');
   });
+
+  // TC-07
+  test("absolute calendar jumps to another year from the heading's month picker", {
+    tag: ['@date-time-month-year-picker', '@all', '@P2']
+  }, async ({ page }) => {
+    await pm.dateTimePickerPage.absoluteTab.click();
+    const heading = page.locator('[data-test="daterangecalendar-heading"]');
+    await expect(heading).toHaveAttribute('aria-expanded', 'false');
+    const before = (await heading.textContent()).trim();
+    const year = Number(before.match(/\d{4}/)[0]);
+
+    await heading.click();
+    await expect(page.locator('[data-test="daterangecalendar-month-picker"]')).toBeVisible();
+    await expect(page.locator('[data-test="daterangecalendar-year-label"]')).toHaveText(String(year));
+
+    await page.locator('[data-test="daterangecalendar-year-prev"]').click();
+    await page.locator('[data-test="daterangecalendar-month-11"]').click();
+
+    await expect(page.locator('[data-test="daterangecalendar-month-picker"]')).toBeHidden();
+    await expect(heading).toContainText(`December ${year - 1}`);
+    await expect(heading).toBeFocused();
+
+    testLogger.info('Reached December of the previous year in three clicks');
+  });
 });

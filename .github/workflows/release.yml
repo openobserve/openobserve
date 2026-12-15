@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           curl -L -o protoc-21.12-win64.zip https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-win64.zip
-          unzip protoc-21.12-win64.zip -d protoc
+          7z x -y protoc-21.12-win64.zip -oprotoc
           cp protoc/bin/protoc.exe C:/windows/system32/protoc.exe
           cp -r protoc/include/google C:/windows/system32/
   

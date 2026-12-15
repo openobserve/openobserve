@@ -1,0 +1,592 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import i18n from "@/locales";
+import store from "@/test/unit/helpers/store";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
+import {
+  autoresolveRefusal,
+  autoresolveSummary,
+  makeAutoResolveRouter,
+  overlayStubs,
+} from "@/test/unit/helpers/alertAutoResolve";
+import { queryClient } from "@/composables/query/queryClient";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
+
+// vi.mock is hoisted above the imports, so its factory has to load the helper itself.
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { getSummary: vi.fn() } });
+});
+vi.mock("@/services/ai_toolsets", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { list: vi.fn() } });
+});
+vi.mock("@/services/alerts", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { get_by_alert_id: vi.fn() } });
+});
+
+import autoresolve, {
+  type AutoResolveSaved,
+  type AutoResolveSummary,
+} from "@/services/autoresolve";
+import aiToolsets from "@/services/ai_toolsets";
+import alerts from "@/services/alerts";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import AlertAutoResolveDrawer from "./AlertAutoResolveDrawer.vue";
+
+const service = vi.mocked(autoresolve);
+const router = makeAutoResolveRouter();
+
+const ALERT = { id: "a-5xx", name: "Gateway 5xx", creates_incident: false };
+const CLUSTER = { id: "c1", name: "Cluster" };
+const HERE = autoresolveSavedTrigger({ id: "t-here" });
+const P99 = autoresolveSavedTrigger({ id: "t-p99", alert_id: "a-p99", alert_name: "Latency p99" });
+const RESTART = autoresolveSaved({ triggers: [HERE, P99] });
+const SCALE = autoresolveSaved({
+  id: "s-scale",
+  name: "Scale checkout workers",
+  goal: "Add checkout workers until the queue drains.",
+});
+
+const TITLE = '[data-test="overlay-title"]';
+const SUBTITLE = '[data-test="overlay-subtitle"]';
+const ADD = '[data-test="overlay-primary"]';
+const row = (id: string) => `[data-test="alert-autoresolve-row-${id}"]`;
+const inRow = (name: string) => `[data-test="alert-autoresolve-row-${name}"]`;
+const picker = (name: string) => `[data-test="alert-autoresolve-picker-${name}"]`;
+const block = (name: string) => `[data-test="alert-autoresolve-block-${name}"]`;
+
+let wrapper: VueWrapper | undefined;
+// What the server holds: a write changes these, and the next read answers with them.
+let attached: AutoResolveSaved[] = [];
+let saved: AutoResolveSaved[] = [];
+
+const mountDrawer = async (
+  alert: { id: string; name: string; creates_incident?: boolean } = ALERT,
+  summary: Partial<AutoResolveSummary> = {},
+) => {
+  service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(summary)));
+  service.listRuns.mockResolvedValue(axiosReply({ runs: [], total: 0 }));
+  service.listSaved.mockImplementation(async (_org, filter) =>
+    axiosReply({ autoresolve: filter?.alertId ? attached : saved }),
+  );
+  vi.mocked(aiToolsets.list).mockResolvedValue(
+    axiosReply({ toolsets: [CLUSTER, { id: "c2", name: "github" }], can_create: false }),
+  );
+  wrapper = mount(AlertAutoResolveDrawer, {
+    props: { open: true, alert },
+    attachTo: document.body,
+    global: {
+      plugins: [i18n, store, router],
+      provide: { store },
+      stubs: { ...dropdownStubs, ...overlayStubs },
+    },
+  });
+  await flushPromises();
+  return wrapper;
+};
+
+afterEach(() => {
+  wrapper?.unmount();
+  queryClient.clear();
+  vi.clearAllMocks();
+  attached = [];
+  saved = [];
+});
+
+describe("AlertAutoResolveDrawer", () => {
+  it("lists what is attached to the alert, with the text box under it", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    const w = await mountDrawer();
+
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect(w.find(SUBTITLE).text()).toBe("Changes here save at once");
+    expect(service.listSaved).toHaveBeenCalledWith("default", { alertId: "a-5xx" });
+    expect(w.find(block("count")).text()).toBe("Attached · 1");
+    expect(w.find(row("s1")).find(inRow("name")).text()).toBe("Restart payments pods");
+    expect(w.find(block("add-another")).text()).toBe("Add another");
+    expect(w.find('[data-test="overlay-secondary"]').text()).toBe("Close");
+    expect(w.find(ADD).text()).toBe("Add");
+    expect(w.find(ADD).attributes("disabled")).toBeDefined();
+  });
+
+  it("Add saves the typed goal attached to the alert, and the new row appears", async () => {
+    const created = autoresolveSaved({
+      id: "s-new",
+      name: "Gateway 5xx",
+      triggers: [autoresolveSavedTrigger({ id: "t-new" })],
+    });
+    service.createSaved.mockImplementation(async () => {
+      attached = [created];
+      return axiosReply(created);
+    });
+    const w = await mountDrawer();
+    expect(w.find(block("count")).exists()).toBe(false);
+
+    await w.find('[data-test="alert-autoresolve-add-goal"] textarea').setValue("Restart it");
+    // Two MCPs and no last choice: Add waits for one.
+    expect(w.find(ADD).attributes("disabled")).toBeDefined();
+    w.findComponent(OSelect).vm.$emit("update:modelValue", ["c1"]);
+    await flushPromises();
+    expect(w.find(ADD).attributes("disabled")).toBeUndefined();
+
+    await w.find(ADD).trigger("click");
+    await flushPromises();
+
+    expect(service.createSaved.mock.calls[0][1]).toMatchObject({
+      name: "Gateway 5xx",
+      goal: "Restart it",
+      connection_ids: ["c1"],
+      triggers: [{ alert_id: "a-5xx", kind: "alert" }],
+    });
+    expect(w.find(block("count")).text()).toBe("Attached · 1");
+    expect(w.find(row("s-new")).exists()).toBe(true);
+  });
+
+  it("with Slack approval off, Add is offered and approvals are said to show on the run page", async () => {
+    service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-new" })));
+    const w = await mountDrawer(ALERT, { slack_approval_available: false });
+
+    expect(w.find('[data-test="alert-autoresolve-add-approval"]').text()).toBe(
+      "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
+    );
+    await w.find('[data-test="alert-autoresolve-add-goal"] textarea').setValue("Restart it");
+    w.findComponent(OSelect).vm.$emit("update:modelValue", ["c1"]);
+    await flushPromises();
+    expect(w.find(ADD).attributes("disabled")).toBeUndefined();
+
+    await w.find(ADD).trigger("click");
+    await flushPromises();
+
+    expect(service.createSaved.mock.calls[0][1]).toMatchObject({
+      goal: "Restart it",
+      triggers: [{ alert_id: "a-5xx", kind: "alert" }],
+    });
+  });
+
+  it("Close asks the parent to close it", async () => {
+    const w = await mountDrawer();
+
+    await w.find('[data-test="overlay-secondary"]').trigger("click");
+
+    expect(w.emitted("update:open")).toEqual([[false]]);
+  });
+
+  it("a saved one picked in the picker is attached at once", async () => {
+    saved = [SCALE];
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    const w = await mountDrawer();
+
+    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+    expect(w.find(TITLE).text()).toBe("Use a saved AutoResolve");
+    expect(w.find(SUBTITLE).text()).toBe("for Gateway 5xx");
+    expect(w.find(ADD).exists()).toBe(false);
+
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-scale", { alert_id: "a-5xx", kind: "alert" }],
+    ]);
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect(w.find(row("s-scale")).exists()).toBe(true);
+  });
+
+  it("a refused pick stays in the picker with the server's sentence", async () => {
+    saved = [SCALE];
+    service.addSavedTrigger.mockRejectedValue(
+      autoresolveRefusal(403, "You cannot update this alert."),
+    );
+    const w = await mountDrawer();
+
+    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(picker("refusal")).text()).toBe("You cannot update this alert.");
+    expect(w.find(TITLE).text()).toBe("Use a saved AutoResolve");
+  });
+
+  it("the picker's Cancel returns to the list with the typed text kept", async () => {
+    saved = [SCALE];
+    const w = await mountDrawer();
+    const goal = '[data-test="alert-autoresolve-add-goal"] textarea';
+    await w.find(goal).setValue("Restart it");
+
+    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+    await w.find(picker("cancel")).trigger("click");
+
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect((w.find(goal).element as HTMLTextAreaElement).value).toBe("Restart it");
+  });
+
+  it("a swap removes the old link once, then adds the new one once", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [P99] });
+    });
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    const w = await mountDrawer();
+
+    await w.find(row("s1")).find(inRow("swap")).trigger("click");
+    expect(w.find(TITLE).text()).toBe("Swap Restart payments pods");
+    expect(w.find(SUBTITLE).text()).toBe("for Gateway 5xx");
+    expect(w.findAll(picker("name")).map((name) => name.text())).toEqual([
+      "Scale checkout workers",
+    ]);
+
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-scale", { alert_id: "a-5xx", kind: "alert" }],
+    ]);
+    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
+      service.addSavedTrigger.mock.invocationCallOrder[0],
+    );
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect(w.find(row("s1")).exists()).toBe(false);
+    expect(w.find(row("s-scale")).exists()).toBe(true);
+    expect(w.find(block("not-attached")).exists()).toBe(false);
+  });
+
+  it("a swap whose add is refused puts the old link back and stays in the picker", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    const back = { ...RESTART, triggers: [P99, autoresolveSavedTrigger({ id: "t-back" })] };
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [P99] });
+    });
+    service.addSavedTrigger
+      .mockRejectedValueOnce(
+        autoresolveRefusal(403, "You need permission to make changes through the Cluster MCP."),
+      )
+      .mockImplementationOnce(async () => {
+        attached = [back];
+        return axiosReply(back);
+      });
+    const w = await mountDrawer();
+
+    await w.find(row("s1")).find(inRow("swap")).trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-scale", { alert_id: "a-5xx", kind: "alert" }],
+      ["default", "s1", { alert_id: "a-5xx", kind: "alert" }],
+    ]);
+    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
+      service.addSavedTrigger.mock.invocationCallOrder[0],
+    );
+    expect(w.find(TITLE).text()).toBe("Swap Restart payments pods");
+    expect(w.find(picker("refusal")).text()).toBe(
+      "You need permission to make changes through the Cluster MCP.",
+    );
+    expect(w.find(block("not-attached")).exists()).toBe(false);
+
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger.mock.calls[1]).toEqual(["default", "s1", "t-back"]);
+    expect(w.find(row("s-scale")).exists()).toBe(true);
+  });
+
+  it("a swap whose add and put-back are both refused shows the new one as not attached, with Retry", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [P99] });
+    });
+    service.addSavedTrigger
+      .mockRejectedValueOnce(
+        autoresolveRefusal(403, "You need permission to make changes through the Cluster MCP."),
+      )
+      .mockRejectedValueOnce(autoresolveRefusal(403, "You cannot update this alert."));
+    const w = await mountDrawer();
+
+    await w.find(row("s1")).find(inRow("swap")).trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect(w.find(row("s1")).exists()).toBe(false);
+    const failed = w.find(block("not-attached"));
+    expect(failed.text()).toContain("Scale checkout workers");
+    expect(failed.text()).toContain("Not attached");
+    expect(failed.find(block("not-attached-refusal")).text()).toBe(
+      "You need permission to make changes through the Cluster MCP.",
+    );
+
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    await w.find(block("retry")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger).toHaveBeenCalledTimes(1);
+    expect(service.addSavedTrigger).toHaveBeenCalledTimes(3);
+    expect(w.find(block("not-attached")).exists()).toBe(false);
+    expect(w.find(row("s-scale")).exists()).toBe(true);
+  });
+
+  it("a swap whose remove is refused changes nothing and stays in the picker", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    service.removeSavedTrigger.mockRejectedValue(
+      autoresolveRefusal(403, "You cannot update this alert."),
+    );
+    const w = await mountDrawer();
+
+    await w.find(row("s1")).find(inRow("swap")).trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.addSavedTrigger).not.toHaveBeenCalled();
+    expect(w.find(picker("refusal")).text()).toBe("You cannot update this alert.");
+  });
+
+  it("a pick on an alert that already runs one is swapped in: one remove, then one add", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [P99] });
+    });
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    const w = await mountDrawer({ ...ALERT, creates_incident: true });
+
+    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+    expect(w.find(TITLE).text()).toBe("Use a saved AutoResolve");
+    await w.find(picker("option-s-scale")).trigger("click");
+    expect(w.find(picker("attach")).exists()).toBe(false);
+    await w.find(picker("swap-instead")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-scale", { alert_id: "a-5xx", kind: "alert" }],
+    ]);
+    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
+      service.addSavedTrigger.mock.invocationCallOrder[0],
+    );
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect(w.find(row("s1")).exists()).toBe(false);
+    expect(w.find(row("s-scale")).exists()).toBe(true);
+  });
+
+  it("Swap instead whose add is refused puts the old link back and stays in the picker", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [P99] });
+    });
+    service.addSavedTrigger
+      .mockRejectedValueOnce(
+        autoresolveRefusal(403, "You need permission to make changes through the Cluster MCP."),
+      )
+      .mockImplementationOnce(async () => {
+        attached = [RESTART];
+        return axiosReply(RESTART);
+      });
+    const w = await mountDrawer({ ...ALERT, creates_incident: true });
+
+    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("swap-instead")).trigger("click");
+    await flushPromises();
+
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-scale", { alert_id: "a-5xx", kind: "alert" }],
+      ["default", "s1", { alert_id: "a-5xx", kind: "alert" }],
+    ]);
+    expect(w.find(TITLE).text()).toBe("Use a saved AutoResolve");
+    expect(w.find(picker("refusal")).text()).toBe(
+      "You need permission to make changes through the Cluster MCP.",
+    );
+    expect(w.find(block("not-attached")).exists()).toBe(false);
+  });
+
+  it("Swap instead whose add and put-back are both refused leaves the pick as not attached, with Retry", async () => {
+    attached = [RESTART];
+    saved = [RESTART, SCALE];
+    service.removeSavedTrigger.mockImplementation(async () => {
+      attached = [];
+      return axiosReply({ ...RESTART, triggers: [P99] });
+    });
+    service.addSavedTrigger
+      .mockRejectedValueOnce(
+        autoresolveRefusal(403, "You need permission to make changes through the Cluster MCP."),
+      )
+      .mockRejectedValueOnce(autoresolveRefusal(403, "You cannot update this alert."));
+    const w = await mountDrawer({ ...ALERT, creates_incident: true });
+
+    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("swap-instead")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect(w.find(block("not-attached")).text()).toContain("Scale checkout workers");
+    expect(w.find(block("not-attached-refusal")).text()).toBe(
+      "You need permission to make changes through the Cluster MCP.",
+    );
+
+    service.addSavedTrigger.mockImplementation(async () => {
+      attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+      return axiosReply(attached[0]);
+    });
+    await w.find(block("retry")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger).toHaveBeenCalledTimes(1);
+    expect(service.addSavedTrigger).toHaveBeenCalledTimes(3);
+    expect(w.find(block("not-attached")).exists()).toBe(false);
+    expect(w.find(row("s-scale")).exists()).toBe(true);
+  });
+
+  it("a pick the server refuses with its one-AutoResolve sentence stays in the picker", async () => {
+    saved = [SCALE];
+    const sentence =
+      "Restart payments pods already starts when this alert fires. An alert that opens incidents can start only one AutoResolve.";
+    service.addSavedTrigger.mockRejectedValue(autoresolveRefusal(409, sentence));
+    const w = await mountDrawer({ ...ALERT, creates_incident: true });
+
+    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+    await w.find(picker("option-s-scale")).trigger("click");
+    await w.find(picker("attach")).trigger("click");
+    await flushPromises();
+
+    expect(service.removeSavedTrigger).not.toHaveBeenCalled();
+    expect(w.find(picker("refusal")).text()).toBe(sentence);
+  });
+
+  it("Edit shows the alerts it starts from and the impact, saves, and returns to the list", async () => {
+    attached = [RESTART];
+    saved = [RESTART];
+    const goal = "Restart the deployment, then check that errors fall.";
+    service.updateSaved.mockImplementation(async () => {
+      attached = [{ ...RESTART, goal }];
+      return axiosReply(attached[0]);
+    });
+    const w = await mountDrawer();
+
+    await w.find(row("s1")).find(inRow("edit")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(TITLE).text()).toBe("Edit Restart payments pods");
+    expect(w.find(SUBTITLE).text()).toBe("Starts from 2 alerts");
+    const startsFrom = w.find('[data-test="alert-autoresolve-drawer-starts-from"]');
+    expect((startsFrom.find("input").element as HTMLInputElement).value).toBe(
+      "Gateway 5xx, Latency p99",
+    );
+    expect(startsFrom.text()).toContain("Add or remove alerts on the AutoResolve page.");
+    expect(w.find('[data-test="autoresolve-saved-form-impact"]').exists()).toBe(false);
+
+    await w.find('[data-test="autoresolve-saved-form-goal"] textarea').setValue(goal);
+    expect(w.find('[data-test="autoresolve-saved-form-impact"]').text()).toContain(
+      "Save changes the goal on 2 alerts: Gateway 5xx and Latency p99.",
+    );
+
+    await w.find("form").trigger("submit");
+    await vi.waitFor(() => expect(service.updateSaved).toHaveBeenCalled());
+    await flushPromises();
+
+    expect(service.updateSaved.mock.calls).toEqual([
+      ["default", "s1", { name: "Restart payments pods", goal, connection_ids: ["c1"] }],
+    ]);
+    expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+    expect(w.find("form").exists()).toBe(false);
+  });
+
+  it("Edit counts an alert the person cannot see among the alerts it starts from", async () => {
+    const unseen = autoresolveSavedTrigger({
+      id: "t-unseen",
+      alert_id: "a-unseen",
+      alert_name: null,
+      alert_enabled: null,
+      alert_hidden: true,
+    });
+    attached = [{ ...RESTART, triggers: [HERE, P99, unseen] }];
+    saved = attached;
+    const w = await mountDrawer();
+
+    await w.find(row("s1")).find(inRow("edit")).trigger("click");
+    await flushPromises();
+
+    expect(w.find(SUBTITLE).text()).toBe("Starts from 3 alerts");
+    const startsFrom = w.find('[data-test="alert-autoresolve-drawer-starts-from"] input');
+    expect((startsFrom.element as HTMLInputElement).value).toBe(
+      "Gateway 5xx, Latency p99 and 1 alert you cannot see",
+    );
+  });
+
+  it("opened from the alert list, it reads whether the alert opens incidents", async () => {
+    attached = [RESTART];
+    vi.mocked(alerts.get_by_alert_id).mockResolvedValue(
+      axiosReply({ id: "a-5xx", name: "Gateway 5xx", creates_incident: true }),
+    );
+    const w = await mountDrawer({ id: "a-5xx", name: "Gateway 5xx" });
+
+    expect(alerts.get_by_alert_id).toHaveBeenCalledWith("default", "a-5xx", undefined, {
+      silentForbidden: true,
+    });
+    expect(w.find(row("s1")).find(inRow("starts")).text()).toContain(
+      "Starts after the incident analysis",
+    );
+  });
+
+  it("someone who may not change the alert sees the rows without the text box or Add", async () => {
+    attached = [RESTART];
+    const w = await mountDrawer();
+    await w.setProps({ canAct: false });
+
+    expect(w.find(row("s1")).exists()).toBe(true);
+    expect(w.find('[data-test="alert-autoresolve-add"]').exists()).toBe(false);
+    expect(w.find(ADD).exists()).toBe(false);
+  });
+});

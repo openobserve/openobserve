@@ -15,6 +15,7 @@
 
 import { escapeSingleQuotes } from "@/utils/zincutils";
 import { serviceNamesSql } from "@/utils/serviceCount";
+import { NO_ENV, NO_ENV_LITERALS } from "@/services/service_versions.envs";
 
 /**
  * Payload emitted by ServiceGraph / ServicesCatalog `view-traces`. Every field
@@ -33,6 +34,10 @@ export interface ViewTracesPayload {
   nodeName?: string;
   podName?: string;
   callerService?: string;
+  /** The panel's place (`o2_service_where`); absent or empty means every place. */
+  serviceWhere?: string;
+  /** The catalog's picked env (`o2_service_env`), NO_ENV for "No env"; absent or empty means every env. */
+  serviceEnv?: string;
   resourceFilter?: { value?: string; field?: string; fields?: string[] };
   errorsOnly?: boolean;
   minDurationMicros?: number;
@@ -40,6 +45,14 @@ export interface ViewTracesPayload {
   mode?: string;
   stream?: string;
   timeRange?: { startTime: number; endTime: number };
+}
+
+/** The `o2_service_env` condition for a catalog env pick; NO_ENV matches spans that report none. */
+export function serviceEnvSql(env: string, alias = ""): string {
+  const col = `${alias}o2_service_env`;
+  if (env !== NO_ENV) return `${col} = '${escapeSingleQuotes(env)}'`;
+  const literals = NO_ENV_LITERALS.map((v) => `'${v}'`).join(",");
+  return `(${col} IS NULL OR ${col} = '' OR lower(trim(${col})) IN (${literals}))`;
 }
 
 /**
@@ -83,6 +96,10 @@ export function buildViewTracesFilter(data: ViewTracesPayload): string {
   if (data.callerService) {
     filterQuery += ` AND service_name = '${escapeSingleQuotes(data.callerService)}'`;
   }
+  if (data.serviceWhere) {
+    filterQuery += ` AND o2_service_where = '${escapeSingleQuotes(data.serviceWhere)}'`;
+  }
+  if (data.serviceEnv) filterQuery += ` AND ${serviceEnvSql(data.serviceEnv)}`;
   if (data.resourceFilter?.value) {
     const escapedValue = escapeSingleQuotes(data.resourceFilter.value);
     if (data.resourceFilter.fields?.length) {

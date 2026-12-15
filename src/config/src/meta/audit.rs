@@ -109,6 +109,7 @@ impl ObjectType {
                 | ObjectType::SyntheticsToken
                 | ObjectType::SyntheticsVariable
                 | ObjectType::AutoresolveResult
+                | ObjectType::CipherKey
         )
     }
 

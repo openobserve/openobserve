@@ -26,13 +26,13 @@ use crate::{
 };
 
 /// Request payload for linking Azure Marketplace subscription
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct LinkSubscriptionRequest {
     pub token: String,
 }
 
 /// Response from link-subscription endpoint
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct LinkSubscriptionResponse {
     pub success: bool,
     pub customer_identifier: String,
@@ -40,34 +40,6 @@ pub struct LinkSubscriptionResponse {
     pub message: Option<String>,
 }
 
-/// LinkAzureMarketplaceSubscription
-#[utoipa::path(
-    post,
-    path = "/{org_id}/azure-marketplace/link-subscription",
-    context_path = "/api",
-    tag = "Azure Marketplace",
-    operation_id = "LinkAzureMarketplaceSubscription",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Link Azure Marketplace subscription to organization",
-    description = "Processes the token provided by azure and links the subscription to organization",
-    security(
-        ("Authorization" = [])
-    ),
-    request_body(content = LinkSubscriptionRequest),
-    responses(
-        (status = 201, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-        (status = 400, description = "Bad Request (token expired, invalid)", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden (not admin)", content_type = "application/json", body = ()),
-        (status = 409, description = "Conflict (already subscribed)", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Billings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn link_subscription(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

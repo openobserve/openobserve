@@ -15,6 +15,7 @@
 
 use std::{fmt::Debug, sync::Arc};
 
+use arrow::compute::SortOptions;
 use datafusion::{
     common::{Result, internal_err, tree_node::TreeNodeRecursion},
     execution::{SendableRecordBatchStream, TaskContext},
@@ -27,7 +28,6 @@ use datafusion::{
 };
 
 pub mod heap;
-pub mod sort;
 
 #[derive(Debug)]
 pub struct AggregateTopkExec {
@@ -36,7 +36,7 @@ pub struct AggregateTopkExec {
     cache: Arc<PlanProperties>,
     target_partitions: usize,
     sort_field: String,
-    descending: bool,
+    sort_options: SortOptions,
     limit: u64,
 }
 
@@ -45,7 +45,7 @@ impl AggregateTopkExec {
     pub fn try_new(
         input: Arc<dyn ExecutionPlan>,
         sort_field: &str,
-        descending: bool,
+        sort_options: SortOptions,
         limit: u64,
     ) -> Result<Self> {
         // Partial or no cache: cached partitions + input partitions
@@ -68,7 +68,7 @@ impl AggregateTopkExec {
             cache,
             target_partitions,
             sort_field,
-            descending,
+            sort_options,
             limit,
         })
     }
@@ -101,8 +101,8 @@ impl AggregateTopkExec {
         &self.sort_field
     }
 
-    pub fn descending(&self) -> bool {
-        self.descending
+    pub fn sort_options(&self) -> SortOptions {
+        self.sort_options
     }
 
     pub fn limit(&self) -> u64 {
@@ -116,14 +116,18 @@ impl DisplayAs for AggregateTopkExec {
             DisplayFormatType::Default | DisplayFormatType::Verbose => {
                 write!(
                     f,
-                    "AggregateTopkExec: target_partitions={}, limit={}, descending={}",
-                    self.target_partitions, self.limit, self.descending
+                    "AggregateTopkExec: target_partitions={}, limit={}, descending={}, nulls_first={}",
+                    self.target_partitions,
+                    self.limit,
+                    self.sort_options.descending,
+                    self.sort_options.nulls_first
                 )
             }
             DisplayFormatType::TreeRender => {
                 _ = writeln!(f, "target_partitions={}", self.target_partitions);
                 _ = writeln!(f, "limit={}", self.limit);
-                _ = writeln!(f, "descending={}", self.descending);
+                _ = writeln!(f, "descending={}", self.sort_options.descending);
+                _ = writeln!(f, "nulls_first={}", self.sort_options.nulls_first);
                 Ok(())
             }
         }
@@ -160,7 +164,7 @@ impl ExecutionPlan for AggregateTopkExec {
         Ok(Arc::new(Self::try_new(
             children[0].clone(),
             &self.sort_field,
-            self.descending,
+            self.sort_options,
             self.limit,
         )?))
     }
@@ -170,37 +174,15 @@ impl ExecutionPlan for AggregateTopkExec {
         partition: usize,
         context: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
-        let cfg = config::get_config();
-
-        // We need to dynamically choose operator to use based on K (limit) because
-        // heap is more memory effecient and performant when the K <= 200 range, but as the range
-        // increases the performance takes a hit. In such cases, giving up on memory and
-        // prioritizing performance make more sense.
-        let can_use_top_k_heap = cfg.search.aggregation_topk_heap_enabled
-            && self.limit <= cfg.search.aggregation_topk_heap_max_limit;
-
-        let pinned_stream: SendableRecordBatchStream = if can_use_top_k_heap {
-            // we use inflated limit here to calculate topK values on partial aggregation results
-            // such that we mimize the risk of losing counts. Having a large limit ensures we take
-            // more keys into consideration when sending out the final record batch to leader.
-            let inflated_limit = (self.limit * 4).max(1000) as usize;
-            Box::pin(heap::TopKHeapStream::new(
-                self.input.schema(),
-                self.input.execute(partition, Arc::clone(&context))?,
-                self.sort_field.clone(),
-                self.descending,
-                inflated_limit,
-            )?)
-        } else {
-            Box::pin(sort::TopKSortStream::new(
-                self.input.schema(),
-                self.input.execute(partition, context)?,
-                self.sort_field.clone(),
-                self.descending,
-                self.limit,
-            ))
-        };
-        Ok(pinned_stream)
+        // Inflate the cut on each node so a key ranked low here can still reach the global top.
+        let inflated_limit = (self.limit * 4).max(1000) as usize;
+        Ok(Box::pin(heap::TopKHeapStream::new(
+            self.input.schema(),
+            self.input.execute(partition, context)?,
+            self.sort_field.clone(),
+            self.sort_options,
+            inflated_limit,
+        )?))
     }
 
     fn benefits_from_input_partitioning(&self) -> Vec<bool> {

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { NETWORK_EDGE_WIDTH } from "@/utils/traces/convertTraceData";
+
 interface HoverEdge {
   from: string | null;
   to: string;
@@ -34,8 +36,12 @@ export function dedupeHoverEdges<T extends HoverEdge>(edges: readonly T[]): T[] 
   return Array.from(edgeMap.values());
 }
 
-/** The links a node hover writes: dashed and opaque next to the hovered node, faded elsewhere, uniform at rest. */
-export function hoverLinks(edges: readonly HoverEdge[], hoveredNodeId: string | null) {
+// At rest an edge takes `restOpacity`, so an incident view's quiet edges stay quiet after a hover.
+export function hoverLinks(
+  edges: readonly HoverEdge[],
+  hoveredNodeId: string | null,
+  restOpacity: (edge: HoverEdge) => number = () => 0.6,
+) {
   return edges.map((edge) => {
     const isAdj =
       hoveredNodeId !== null && (edge.from === hoveredNodeId || edge.to === hoveredNodeId);
@@ -45,9 +51,9 @@ export function hoverLinks(edges: readonly HoverEdge[], hoveredNodeId: string | 
       // Keeps the native edge tooltip off after the merge.
       tooltip: { show: false },
       lineStyle: {
-        width: 4,
+        width: NETWORK_EDGE_WIDTH,
         type: isAdj ? "dashed" : "solid",
-        opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : 0.6,
+        opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : restOpacity(edge),
       },
     };
   });

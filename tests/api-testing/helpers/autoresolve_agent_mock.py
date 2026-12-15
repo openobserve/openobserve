@@ -1,10 +1,14 @@
 """Scripted stand-in for the o2-ai AutoResolve agent (O2_AGENT_URL) in the e2e / AutoResolve shard. It plans on the first
 connection (a replan gets one option, `[af-needs:<name>]` a partial one and missing_capability), then runs steps.
-`[af-step:fail]` makes the first step fail with no outcome, `[af-verdict:worse]` ends the run as worse."""
+`[af-step:fail]` makes the first step fail with no outcome, `[af-verdict:worse]` ends the run as worse.
+
+O2_AGENT_URL is one address for every agent, so with `--o2ai-url` each request that is not AutoResolve's (an incident
+analysis) is handed to helpers/o2ai_mock.py there, and its answer streamed back."""
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import logging
 import re
@@ -13,7 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 log = logging.getLogger("autoresolve-agent-mock")
@@ -26,6 +30,12 @@ INTERNAL_HEADER = "x-o2-internal-secret"
 # o2-ai sends the hash of the connection's live tool definition; the mock has no live tools, so plan and consume share one.
 TOOL_DEF_HASH = "autoresolve-mock-tool-def-v1"
 O2_TIMEOUT_SECS = 15
+# An analysis turn can be held open by its script, so the hand-over waits longer than a call back to OpenObserve.
+FORWARD_TIMEOUT_SECS = 900
+# Headers that describe one connection, not the message, so they are not copied across the hand-over.
+HOP_HEADERS = ("transfer-encoding", "connection", "content-length", "host")
+# The only answer headers the hand-over passes back: a fixed list, so no header name comes from the answer.
+ANSWER_HEADERS = ("Content-Type", "Cache-Control")
 NEEDS_MARKER = re.compile(r"\[af-needs(?::([a-z0-9_-]+))?\]")
 STEP_FAIL_MARKER = re.compile(r"\[af-step:fail\]")
 VERDICT_MARKER = re.compile(r"\[af-verdict:(worse)\]")
@@ -136,6 +146,8 @@ class Turn:
             "has_authorization": bool(self.auth),
             "has_internal_secret": bool(self.secret),
             "mcps": [m.get("name") for m in body.get("mcps") or []],
+            # What started the run, with the incident analysis a run that waited for one is handed.
+            "trigger": self.autoresolve.get("trigger"),
             "not_connected": [c.get("name") for c in self.autoresolve.get("not_connected") or []],
             "corrections": [
                 {"kind": c.get("kind"), "note": c.get("note"), "this_run": c.get("this_run")}
@@ -234,6 +246,7 @@ class Turn:
 
 class AgentMockHandler(BaseHTTPRequestHandler):
     o2_url = DEFAULT_O2_URL
+    o2ai_url = ""
     turns: list[dict[str, Any]] = []
     goals: dict[str, str] = {}
     lock = threading.Lock()
@@ -243,10 +256,12 @@ class AgentMockHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/_mock/health":
-            return self.reply(200, {"ok": True})
+            return self.reply(200, {"ok": True, "forwards_to_o2ai": bool(self.o2ai_url)})
         if self.path == "/_mock/requests":
             with self.lock:
                 return self.reply(200, {"turns": list(self.turns)})
+        if self.o2ai_url:
+            return self.forward(None)
         self.reply(404, {"error": "unknown_path"})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -258,6 +273,8 @@ class AgentMockHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/o2_agent/session/") and self.path.endswith("/cancel"):
             return self.reply(200, {"cancelled": False, "active": False})
         if self.path != STREAM_PATH:
+            if self.o2ai_url:
+                return self.forward(raw)
             return self.reply(404, {"error": "unknown_path"})
         try:
             body = json.loads(raw or b"{}")
@@ -297,6 +314,35 @@ class AgentMockHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
         self.wfile.flush()
 
+    def forward(self, body: bytes | None) -> None:
+        """Sends this request to the o2-ai mock and streams its answer back, frame by frame."""
+        target = urlparse(self.o2ai_url)
+        upstream = http.client.HTTPConnection(target.hostname, target.port, timeout=FORWARD_TIMEOUT_SECS)
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS}
+        try:
+            upstream.request(self.command, self.path, body=body, headers=headers)
+            answer = upstream.getresponse()
+        except OSError as exc:
+            upstream.close()
+            log.warning("the o2-ai mock at %s did not answer %s: %s", self.o2ai_url, self.path, exc)
+            return self.reply(502, {"error": "o2ai_mock_unreachable"})
+        self.send_response(answer.status)
+        for name in ANSWER_HEADERS:
+            value = answer.getheader(name)
+            if value is not None:
+                # A header value must stay on one line, or it could start a header of its own.
+                self.send_header(name, value.replace("\r", "").replace("\n", ""))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            while chunk := answer.read1(65536):
+                self.write(chunk)
+        except OSError as exc:
+            log.warning("the hand-over of %s broke off: %s", self.path, exc)
+        finally:
+            upstream.close()
+        self.close_connection = True
+
     def do_DELETE(self) -> None:  # noqa: N802
         self.reply(200, {"deleted": True})
 
@@ -309,11 +355,13 @@ class AgentMockHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def make_server(host: str = "127.0.0.1", port: int = 0, o2_url: str = DEFAULT_O2_URL) -> ThreadingHTTPServer:
+def make_server(
+    host: str = "127.0.0.1", port: int = 0, o2_url: str = DEFAULT_O2_URL, o2ai_url: str = ""
+) -> ThreadingHTTPServer:
     bound = type(
         "BoundAgentMockHandler",
         (AgentMockHandler,),
-        {"o2_url": o2_url, "turns": [], "goals": {}, "lock": threading.Lock()},
+        {"o2_url": o2_url, "o2ai_url": o2ai_url.rstrip("/"), "turns": [], "goals": {}, "lock": threading.Lock()},
     )
     return ThreadingHTTPServer((host, port), bound)
 
@@ -325,9 +373,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--o2-url", default=DEFAULT_O2_URL, help="OpenObserve base URL the mock posts plans and steps to"
     )
+    parser.add_argument(
+        "--o2ai-url", default="", help="o2-ai mock that answers every request that is not AutoResolve's, such as an incident analysis"
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s autoresolve-agent-mock %(message)s")
-    server = make_server(args.host, args.port, args.o2_url)
+    server = make_server(args.host, args.port, args.o2_url, args.o2ai_url)
     sys.stderr.write(f"autoresolve agent mock listening on http://{args.host}:{server.server_address[1]}\n")
     try:
         server.serve_forever()

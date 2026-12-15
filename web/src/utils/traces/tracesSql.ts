@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { maskedSpanEnd, stripCommentLines, stripSqlComments } from "@/utils/query/sqlComments";
-import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
+import { lexicalParenDepth, maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import type { ParsedSQLResult } from "@/ts/interfaces";
 import { unwrapStatement } from "@/utils/query/sqlBrackets";
 import {
@@ -621,6 +621,25 @@ export function fieldHasOtherCondition(
       ) ||
       (!!refSpelling && spellingOf(part.tokens).includes(refSpelling)),
   );
+}
+
+export function exactTraceId(filter: string, parser: unknown): string | null {
+  if (!filter || lexicalParenDepth(filter) > SQL_PARSE_MAX_DEPTH || hasMultipleStatements(filter))
+    return null;
+  const { where } = parseTracesSql(`SELECT * FROM "t" WHERE (${stripSqlComments(filter)})`, parser);
+  if (where?.type !== "binary_expr" || where.operator !== "=") return null;
+  const { left, right } = where;
+  if (
+    left?.type !== "column_ref" ||
+    left.table ||
+    left.array_index?.length ||
+    left.column?.expr?.value !== "trace_id"
+  )
+    return null;
+  if (right?.type !== "single_quote_string" || typeof right.value !== "string") return null;
+  const id = right.value.replaceAll("''", "'");
+  // The lookup API splits commas and trims IDs, so those literals would search for different keys.
+  return id && id === id.trim() && !id.includes(",") ? id : null;
 }
 
 /** A filter holding a subquery, found with the parser so a SELECT inside a string never counts. */

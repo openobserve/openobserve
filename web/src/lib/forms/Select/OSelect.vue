@@ -855,10 +855,22 @@ watch(popoverOpen, (open) => {
 watch(filteredOptions, () => {
   highlightedIndex.value = -1;
 });
+// A consumer resets its pages on open and on a new term, so the end must be reachable again at the same height.
+let reachedEndAtHeight = -1;
 // The list opens scrolled to the current value; a search keeping that offset hides its best matches above the fold.
 watch(searchTerm, () => {
   if (listboxScrollEl.value) listboxScrollEl.value.scrollTop = 0;
+  reachedEndAtHeight = -1;
 });
+
+// Fires a little before the true end, and once per list height, so one scroll never appends several pages.
+function onListboxScroll(event: Event) {
+  const el = event.target as HTMLElement;
+  const nearEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - el.clientHeight / 4;
+  if (!nearEnd || el.scrollHeight === reachedEndAtHeight) return;
+  reachedEndAtHeight = el.scrollHeight;
+  emit("reach-end");
+}
 
 function scrollHighlightedIntoView() {
   if (highlightedIndex.value < 0 || !listboxScrollEl.value) return;
@@ -1156,8 +1168,10 @@ function cancelTriggerMoveCheck() {
 
 // Type-ahead, label clicks, focus(), Escape and picks set popoverOpen directly and Reka never reports them.
 watch(popoverOpen, (open, wasOpen) => {
-  if (open && !wasOpen) emit("open");
-  else if (!open && wasOpen) emit("close");
+  if (open && !wasOpen) {
+    reachedEndAtHeight = -1;
+    emit("open");
+  } else if (!open && wasOpen) emit("close");
 });
 
 watch(isOpen, (open) => {
@@ -1712,6 +1726,7 @@ const fieldWidthClass = computed(() => {
                 <div
                   ref="listboxScrollEl"
                   role="listbox"
+                  @scroll.passive="onListboxScroll"
                   :aria-multiselectable="multiple || undefined"
                   :aria-label="($attrs['aria-label'] as string | undefined) || label || undefined"
                   :class="[
