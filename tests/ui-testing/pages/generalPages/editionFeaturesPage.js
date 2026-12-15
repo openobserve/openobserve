@@ -53,7 +53,7 @@ export const CLOUD_FEATURES = [
   // With the assistant available (as on Cloud) its card routes to Home's AI tab instead of the docs.
   ...ENTERPRISE_FEATURES.map((feature) =>
     feature.slug === 'ai_assistant'
-      ? { ...feature, ha: false, expectedPath: undefined, inAppPanel: '[data-test="home-ai-panel"]' }
+      ? { ...feature, ha: false, expectedPath: undefined, opensInApp: true }
       : { ...feature, ha: false },
   ),
   CLOUD_ONLY_FEATURE,
@@ -86,6 +86,7 @@ export class EditionFeaturesPage {
     this.featureItems = this.dialog.locator('[data-test="enterprise-upgrade-feature-item"]');
 
     this.aiButton = page.locator('[data-test="menu-link-ai-item"]');
+    this.homeAiPanel = page.locator('[data-test="home-ai-panel"]');
   }
 
   /** An OSS build has no AI button at all, locked or not. */
@@ -252,13 +253,16 @@ export class EditionFeaturesPage {
   }
 
   // The card navigates inside the app and closes the dialog, so reopen it for the cards after it.
-  async expectFeatureOpensInApp({ name, inAppPanel }, cloudLayout = false) {
+  async expectFeatureOpensInApp({ name }, cloudLayout = false) {
     const item = this.getFeatureItem(name, cloudLayout);
     await item.scrollIntoViewIfNeeded();
     await item.click();
-    await expect(this.dialog, `"${name}" should close the dialog when it opens in the app`).toBeHidden({ timeout: 10000 });
+    await expect(
+      this.dialog,
+      `"${name}" should close the dialog and open Home's AI tab; it routes in-app only when Autobot is available for the org`,
+    ).toBeHidden({ timeout: 10000 });
     // Home drops its home_tab query on mount, so the open panel is the stable proof, not the URL.
-    await expect(this.page.locator(inAppPanel), `"${name}" should open its in-app page`).toBeVisible({ timeout: 15000 });
+    await expect(this.homeAiPanel, `"${name}" should open Home's AI tab`).toBeVisible({ timeout: 15000 });
     testLogger.info('Feature opened in app', { feature: name, url: this.page.url() });
     await this.openDialog();
   }
@@ -285,7 +289,7 @@ export class EditionFeaturesPage {
 
     testLogger.step('Verifying documentation link navigation for every feature');
     for (const feature of features) {
-      if (feature.inAppPanel) {
+      if (feature.opensInApp) {
         await this.expectFeatureOpensInApp(feature, cloudLayout);
         continue;
       }
