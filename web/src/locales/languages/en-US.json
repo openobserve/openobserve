@@ -1552,7 +1552,6 @@
     "autoRefreshWithValue": "Auto Refresh: {value}",
     "autoRefreshTrigger": "Auto: {interval}",
     "searchHistory": "Search History",
-    "usageCostHistory": "Usage & cost history",
     "createScheduledSearch": "Create Scheduled Search",
     "listScheduledSearch": "List Scheduled Search",
     "scheduleSearchJob": "Schedule Search Job",
@@ -20352,11 +20351,11 @@
     "select_detect_at_option": "Please select detect at option"
   },
   "search_history": {
-    "title": "Usage & cost history",
+    "title": "Search History",
     "get_history": "Get History",
     "executed_at": "Executed At",
     "sql_query": "SQL Query",
-    "delayMessage": "Usage & cost history might be delayed by"
+    "delayMessage": "Search History might be delayed by"
   },
   "correlation": {
     "alertMarker": "Alert",
@@ -26064,7 +26063,7 @@
       "nodes": "Nodes",
       "modelPricing": "Model Pricing",
       "searchSchedulers": "Search Schedulers",
-      "searchHistory": "Usage & cost history",
+      "searchHistory": "Search History",
       "sessions": "Sessions",
       "evalTemplates": "Online Evals — Templates",
       "scorers": "Online Evals — Scorers",
@@ -26159,7 +26158,7 @@
       "alertSourcesRefresh": "Refresh list",
       "alertTemplatesAdd": "Add new template",
       "alertTemplatesRefresh": "Refresh list",
-      "logsSearchHistory": "Open usage & cost history",
+      "logsSearchHistory": "Open search history",
       "alertsImport": "Import alert",
       "panelEditorRun": "Run / apply query",
       "panelEditorSave": "Save and keep editing",

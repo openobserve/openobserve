@@ -1552,7 +1552,6 @@
     "autoRefreshWithValue": "Actualización automática: {value}",
     "autoRefreshTrigger": "Automático: {interval}",
     "searchHistory": "Historial de búsqueda",
-    "usageCostHistory": "Historial de uso y coste",
     "createScheduledSearch": "Crear búsqueda programada",
     "listScheduledSearch": "Listar búsqueda programada",
     "scheduleSearchJob": "Programar trabajo de búsqueda",
@@ -20354,11 +20353,11 @@
     "select_detect_at_option": "Selecciona una opción de detección"
   },
   "search_history": {
-    "title": "Historial de uso y coste",
+    "title": "Historial de búsqueda",
     "get_history": "Obtener historial",
     "executed_at": "Ejecutado en",
     "sql_query": "Consulta SQL",
-    "delayMessage": "El historial de uso y coste puede retrasarse hasta"
+    "delayMessage": "Es posible que el historial de búsqueda se retrase un"
   },
   "correlation": {
     "alertMarker": "Alerta",
@@ -26066,7 +26065,7 @@
       "nodes": "Nodos",
       "modelPricing": "Precios de modelos",
       "searchSchedulers": "Planificadores de búsquedas",
-      "searchHistory": "Historial de uso y coste",
+      "searchHistory": "Historial de búsqueda",
       "sessions": "Sesiones",
       "evalTemplates": "Evaluaciones en línea — Plantillas",
       "scorers": "Evaluaciones en línea — Evaluadores",
@@ -26161,7 +26160,7 @@
       "alertSourcesRefresh": "Actualizar lista",
       "alertTemplatesAdd": "Añadir nueva plantilla",
       "alertTemplatesRefresh": "Actualizar lista",
-      "logsSearchHistory": "Abrir el historial de uso y coste",
+      "logsSearchHistory": "Abrir historial de búsqueda",
       "alertsImport": "Importar alerta",
       "panelEditorRun": "Ejecutar/aplicar consulta",
       "panelEditorSave": "Guardar y seguir editando",
