@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { middleTruncate } from "@/lib/core/Typography/middleTruncate";
 import { getIntlLocale } from "@/locales";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import { promqlByLabels, sqlGroupByLabels } from "./queryGroupLabels";
@@ -259,6 +260,12 @@ export const everyWords = (minutes: number, t: TranslateFn): I18nText =>
 /** A list joined the reader's way: "A, B and C". */
 export const joinList = (items: readonly string[]): I18nText =>
   raw(new Intl.ListFormat(getIntlLocale(), { type: "conjunction" }).format(items));
+
+/** Longest a stream, field or value name runs inside a one-line summary. */
+const SHORT_NAME_CHARS = 28;
+/** A name cut in its middle ("http_server_re…duration_sum"), since names of one family differ at the end. */
+export const shortName = (name: string): string =>
+  middleTruncate(name, SHORT_NAME_CHARS, (text) => text.length);
 
 /** A list of at most `max` names, the rest counted: "A, B, C, and 2 more". */
 export const joinListMore = (items: readonly string[], t: TranslateFn, max = 3): I18nText => {

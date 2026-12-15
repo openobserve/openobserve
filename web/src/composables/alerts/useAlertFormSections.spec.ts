@@ -110,7 +110,7 @@ describe("useAlertFormSections", () => {
     ],
   ])("states the defaults a starter saves with: %s", (_, form, want) => {
     const { defaults } = setup(form, {}, { aggregation: true });
-    expect(defaults.value).toEqual(want);
+    expect(defaults.value).toMatchObject(want);
   });
 
   it("names an anomaly's destinations only while its alerting is on", () => {

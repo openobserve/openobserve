@@ -18,12 +18,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { AlertSaveDefaults } from "@/composables/alerts/useAlertFormSections";
 import { useIntentState } from "@/composables/alerts/useIntentState";
 import { describeIntent } from "@/utils/alerts/alertIntents";
-import { intentPhrase } from "@/utils/alerts/alertCopy";
+import { intentPhrase, shortName } from "@/utils/alerts/alertCopy";
 import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 
 const props = defineProps<{
@@ -50,7 +51,18 @@ const watches = computed(() => {
     stream: name,
     metrics: type === "metrics",
   });
-  return intentPhrase(d, type, t);
+  const full = intentPhrase(d, type, t);
+  const text = intentPhrase(
+    {
+      ...d,
+      subject: shortName(d.subject),
+      values: d.values.map(shortName),
+      groups: d.groups.map(shortName),
+    },
+    type,
+    t,
+  );
+  return { text, full: text === full ? undefined : full };
 });
 </script>
 
@@ -60,7 +72,8 @@ const watches = computed(() => {
     data-test="add-alert-defaults-line"
   >
     <template v-if="watches"
-      ><span class="text-text-body" data-test="add-alert-defaults-watches">{{ watches }}</span
+      ><span class="text-text-body" data-test="add-alert-defaults-watches"
+        >{{ watches.text }}<OTooltip v-if="watches.full" :content="watches.full" /></span
       >{{ separator }}</template
     >
     <i18n-t
@@ -74,9 +87,13 @@ const watches = computed(() => {
           variant="link"
           size="xs"
           data-test="add-alert-defaults-destination"
+          class="max-w-full min-w-0"
           @click="open('destinations')"
-          >{{ props.defaults.targets }}</OButton
-        >
+          ><span class="truncate">{{ props.defaults.short.targets }}</span
+          ><OTooltip
+            v-if="props.defaults.short.targets !== props.defaults.targets"
+            :content="props.defaults.targets"
+        /></OButton>
       </template>
     </i18n-t>
     <template v-else>
@@ -124,8 +141,13 @@ const watches = computed(() => {
             >{{ props.defaults.repeat }}</OButton
           >
         </template>
-        <template #group>{{ props.defaults.group }}</template>
-      </i18n-t></template
+        <template #group
+          ><span data-test="add-alert-defaults-group"
+            >{{ props.defaults.short.group
+            }}<OTooltip
+              v-if="props.defaults.group && props.defaults.short.group !== props.defaults.group"
+              :content="props.defaults.group" /></span
+        ></template> </i18n-t></template
     ><slot name="end" :separator="separator" />
   </p>
 </template>

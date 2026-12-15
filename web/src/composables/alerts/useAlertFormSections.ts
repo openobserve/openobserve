@@ -24,6 +24,7 @@ import {
   durationWords,
   formatNumber,
   joinListMore,
+  shortName,
 } from "@/utils/alerts/alertCopy";
 import { conditionGap, eventCountText, type ReadBackAlert } from "@/utils/alerts/alertReadBack";
 import { describeDestinations } from "@/utils/alerts/destinationDescription";
@@ -80,6 +81,8 @@ export interface AlertSaveDefaults {
   every: I18nText | null;
   repeat: I18nText | null;
   group: I18nText | null;
+  /** `targets` and `group` with each long name cut, for the one-line summary. */
+  short: { targets: I18nText | null; group: I18nText | null };
 }
 
 const hasValue = (v: unknown): boolean => v !== null && v !== undefined && String(v).trim() !== "";
@@ -228,6 +231,10 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
           : null,
       repeat: silence > 0 ? compactDuration(silence * 60, t) : null,
       group: labels.length ? joinListMore(labels, t) : null,
+      short: {
+        targets: targets.length ? joinListMore(targets.map(shortName), t) : null,
+        group: labels.length ? joinListMore(labels.map(shortName), t) : null,
+      },
     };
   });
 
