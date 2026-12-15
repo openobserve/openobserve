@@ -774,7 +774,15 @@ pub async fn merge_with_change(
                     let (is_schema_changed, field_datatype_delta, merged_fields) =
                         get_merge_schema_changes(latest_schema, &inferred_schema);
 
-                    if !is_schema_changed {
+                    // A stale batch must not start coverage for a different settings snapshot.
+                    let observed = stream_type == StreamType::Logs
+                        && observe_fts_switch(
+                            latest_schema,
+                            &inferred_schema,
+                            now_micros(),
+                            get_config().limit.ingest_allowed_in_future_micro,
+                        )?;
+                    if !is_schema_changed && !observed {
                         tx.send(Some((
                             latest_schema.clone(),
                             field_datatype_delta,
@@ -783,8 +791,11 @@ pub async fn merge_with_change(
                         .unwrap();
                         return Ok(None); // no change, return
                     }
-                    let metadata = latest_schema.metadata().clone();
-                    let final_schema = Schema::new(merged_fields).with_metadata(metadata);
+                    let final_schema = if is_schema_changed {
+                        Schema::new(merged_fields).with_metadata(latest_schema.metadata().clone())
+                    } else {
+                        latest_schema.clone()
+                    };
 
                     // Casting of data to existing schema isnt new version, we remove records
                     // with zo_cast metadata
@@ -1198,6 +1209,30 @@ pub fn is_widening_conversion(from: &DataType, to: &DataType) -> bool {
     allowed_type.contains(to)
 }
 
+fn observe_fts_switch(
+    latest: &mut Schema,
+    observed: &Schema,
+    now: i64,
+    future_micros: i64,
+) -> Result<bool> {
+    let Some(mut settings) = unwrap_stream_settings(latest) else {
+        return Ok(false);
+    };
+    let Some(field) = settings.pending_fts_field() else {
+        return Ok(false);
+    };
+    if settings.index_all_values != observed.index_of(ALL_VALUES_COL_NAME).is_ok() {
+        return Ok(false);
+    }
+    // Ingestion accepts event timestamps through the future limit inclusively.
+    let since = now.saturating_add(future_micros.max(0)).saturating_add(1);
+    settings.index_fields_updated_at.insert(field.into(), since);
+    latest
+        .metadata
+        .insert("settings", json::to_string(&settings)?);
+    Ok(true)
+}
+
 fn insert_counted(
     map: &mut hashbrown::HashMap<String, SchemaCache>,
     index: &RwHashMap<String, u32>,
@@ -1552,6 +1587,46 @@ mod tests {
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
         assert_eq!(unique_count, fields.len());
+    }
+
+    #[test]
+    fn all_values_coverage_starts_after_an_observed_switch() {
+        let mut current = Schema::new(vec![
+            Field::new("message", DataType::Utf8, true),
+            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ]);
+        let enabled = current.clone();
+        let disabled = current.project(&[0]).unwrap();
+        for (active, field, stale, observed) in [
+            (true, ALL_VALUES_COL_NAME, &disabled, &enabled),
+            (false, config::INDEX_FIELD_NAME_FOR_ALL, &enabled, &disabled),
+        ] {
+            let mut settings = StreamSettings {
+                index_all_values: active,
+                full_text_search_keys: vec!["message".into()],
+                ..Default::default()
+            };
+            if !active {
+                settings.index_fields_updated_at.insert(field.into(), 0);
+            }
+            current
+                .metadata
+                .insert("settings", json::to_string(&settings).unwrap());
+            assert!(!observe_fts_switch(&mut current, stale, 100, 50).unwrap());
+            assert!(observe_fts_switch(&mut current, observed, 110, 50).unwrap());
+            assert!(!observe_fts_switch(&mut current, observed, 120, 50).unwrap());
+            let settings = unwrap_stream_settings(&current);
+            assert_eq!(
+                settings.as_ref().unwrap().index_fields_updated_at[field],
+                161
+            );
+            let before = get_fts_fields_for_range(&settings, StreamType::Logs, &current, 160);
+            assert!(before.iter().any(|f| f == "message"));
+            assert_eq!(
+                all_values_covers(&settings, StreamType::Logs, &current, 161),
+                active
+            );
+        }
     }
 
     #[test]

@@ -304,29 +304,22 @@ pub async fn create_stream(
     }
     let schema = Schema::new(fields);
     let min_ts = now_micros();
-    let (new_schema, change) = match infra::schema::merge_with_change(
-        org_id,
-        stream_name,
-        stream_type,
-        &schema,
-        Some(min_ts),
-    )
-    .await
-    {
-        Ok(Some((s, _, change))) => (s, change),
-        Ok(None) => {
-            return Ok(MetaHttpResponse::error_with_header(
-                http::StatusCode::INTERNAL_SERVER_ERROR,
-                "error in creating stream: created schema is empty",
-            ));
-        }
-        Err(e) => {
-            return Ok(MetaHttpResponse::error_with_header(
-                http::StatusCode::INTERNAL_SERVER_ERROR,
-                format!("error in creating stream: {e}"),
-            ));
-        }
-    };
+    let new_schema =
+        match infra::schema::merge(org_id, stream_name, stream_type, &schema, Some(min_ts)).await {
+            Ok(Some((s, _))) => s,
+            Ok(None) => {
+                return Ok(MetaHttpResponse::error_with_header(
+                    http::StatusCode::INTERNAL_SERVER_ERROR,
+                    "error in creating stream: created schema is empty",
+                ));
+            }
+            Err(e) => {
+                return Ok(MetaHttpResponse::error_with_header(
+                    http::StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("error in creating stream: {e}"),
+                ));
+            }
+        };
 
     // check if UDS is enabled, then need add the fields to UDS
     let cfg = get_config();
@@ -348,18 +341,6 @@ pub async fn create_stream(
 
     // the level of a day is only ever written from the next day on, a body could rewrite the past
     stream.settings.partition_time_level = Default::default();
-
-    // Only a newly created stream can rule out older records with future timestamps.
-    stream
-        .settings
-        .index_fields_updated_at
-        .remove(config::ALL_VALUES_COL_NAME);
-    if stream.settings.index_all_values && change == infra::schema::MergeChange::Created {
-        stream
-            .settings
-            .index_fields_updated_at
-            .insert(config::ALL_VALUES_COL_NAME.into(), min_ts);
-    }
 
     // create the stream settings
     let resp = save_stream_settings(org_id, stream_name, stream_type, stream.settings).await?;
@@ -2416,7 +2397,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn all_values_on_a_new_stream_is_covered_immediately() {
+    async fn all_values_waits_for_an_observed_batch_even_on_create() {
         let _ = infra::db::create_table().await;
         let before = now_micros();
         let name = &format!("new_all_values_{before}");
@@ -2435,8 +2416,76 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), http::StatusCode::OK);
         let settings = settings_test_stream(name).await;
-        let since = settings.index_fields_updated_at[config::ALL_VALUES_COL_NAME];
-        assert!((before..=now_micros()).contains(&since));
+        assert_eq!(
+            settings.index_fields_updated_at[config::ALL_VALUES_COL_NAME],
+            0
+        );
+        let stale = Schema::new(vec![arrow_schema::Field::new(
+            "message",
+            DataType::Utf8,
+            true,
+        )]);
+        let observed = Schema::new(vec![
+            arrow_schema::Field::new("message", DataType::Utf8, true),
+            arrow_schema::Field::new(config::ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ]);
+        let merge = async |batch: &Schema| {
+            let (schema, _) = infra::schema::merge(
+                SETTINGS_TEST_ORG,
+                name,
+                StreamType::Logs,
+                batch,
+                Some(before),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            unwrap_stream_settings(&schema)
+                .unwrap()
+                .index_fields_updated_at[config::ALL_VALUES_COL_NAME]
+        };
+        assert_eq!(merge(&stale).await, 0);
+        let accepted_before_observation =
+            now_micros() + get_config().limit.ingest_allowed_in_future_micro;
+        let since = merge(&observed).await;
+        assert!(since > accepted_before_observation);
+        assert_eq!(merge(&observed).await, since);
+
+        evict_settings_test_stream(name).await;
+        for (active, batch, field) in [
+            (false, &stale, config::INDEX_FIELD_NAME_FOR_ALL),
+            (true, &observed, config::ALL_VALUES_COL_NAME),
+        ] {
+            update_settings_test_stream(
+                name,
+                UpdateStreamSettings {
+                    index_all_values: Some(active),
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(
+                settings_test_stream(name).await.pending_fts_field(),
+                Some(field)
+            );
+            let mut schemas = std::collections::HashMap::new();
+            schema::handle_diff_schema(
+                SETTINGS_TEST_ORG,
+                name,
+                StreamType::Logs,
+                false,
+                batch,
+                now_micros(),
+                &mut schemas,
+                false,
+            )
+            .await
+            .unwrap();
+            assert!(
+                settings_test_stream(name).await.index_fields_updated_at[field]
+                    > accepted_before_observation
+            );
+        }
     }
 
     #[tokio::test]

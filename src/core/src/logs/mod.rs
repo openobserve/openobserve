@@ -637,6 +637,7 @@ async fn write_logs(
     };
     let stream_settings = infra::schema::unwrap_stream_settings(&schema).unwrap_or_default();
     let has_uds = !stream_settings.defined_schema_fields.is_empty();
+    let pending_fts = stream_settings.pending_fts_field().is_some();
 
     let mut partition_keys: Vec<StreamPartition> = vec![];
     let partition_time_level = get_partition_time_level(StreamType::Logs);
@@ -683,6 +684,20 @@ async fn write_logs(
         }
         resolved => resolved?,
     };
+    // Re-enabling can leave the columns unchanged, bypassing the usual merge.
+    if pending_fts && !schema_evolution.is_schema_changed {
+        schema::handle_diff_schema(
+            org_id,
+            stream_name,
+            StreamType::Logs,
+            false,
+            infer_schema.as_ref().unwrap_or(&schema),
+            config::utils::time::now_micros(),
+            &mut stream_schema_map,
+            is_derived,
+        )
+        .await?;
+    }
     // the check that turned the UDS on projected the schema, which would drop unpacked columns
     if let Some(fields) = newly_enabled_uds_fields(
         StreamType::Logs,

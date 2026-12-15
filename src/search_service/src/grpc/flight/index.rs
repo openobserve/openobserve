@@ -101,7 +101,7 @@ pub(super) fn apply_index_rules(
                 && s.index_fields_updated_at.contains_key(ALL_VALUES_COL_NAME))
                 || s.index_fields_updated_at
                     .get(INDEX_FIELD_NAME_FOR_ALL)
-                    .is_some_and(|since| *since > time_range.0)
+                    .is_some_and(|since| *since == 0 || *since > time_range.0)
         });
     // _all_values can omit long strings, so it cannot prune LIKE on the original field.
     let like_fields = if all_values_only || stale {
