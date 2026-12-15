@@ -86,24 +86,25 @@ pub(super) fn apply_index_rules(
     let index_optimizer_rule_ref = Arc::new(Mutex::new(index_mode));
     let index_fields: HashSet<String> = settings.index_fields.iter().cloned().collect();
 
-    let all_values_only = !settings.fts_index_disabled
-        && infra::schema::all_values_covers(&settings.settings, stream_type, schema, time_range.0);
-    let fts_fields = if all_values_only {
-        vec![ALL_VALUES_COL_NAME.to_string()]
+    let since = infra::schema::all_values_since(&settings.settings, stream_type, schema);
+    let all_values_only =
+        !settings.fts_index_disabled && since.is_some_and(|ts| ts <= time_range.0);
+    let fts_fields: &[String] = if all_values_only {
+        &[ALL_VALUES_COL_NAME.to_string()]
     } else {
-        settings.fts_fields.clone()
+        &settings.fts_fields
     };
-    // A previous _all may have been built from a different set of fields.
+    // Files before a switch can have different terms in the shared _all index.
     let stale = stream_type == StreamType::Logs
         && settings.settings.as_ref().is_some_and(|s| {
-            (s.index_all_values
-                && !all_values_only
-                && s.index_fields_updated_at.contains_key(ALL_VALUES_COL_NAME))
-                || s.index_fields_updated_at
-                    .get(INDEX_FIELD_NAME_FOR_ALL)
-                    .is_some_and(|since| *since == 0 || *since > time_range.0)
+            s.index_fields_updated_at
+                .get(INDEX_FIELD_NAME_FOR_ALL)
+                .is_some_and(|ts| *ts > time_range.0)
+                || (s.index_all_values
+                    && !all_values_only
+                    && s.index_fields_updated_at.contains_key(ALL_VALUES_COL_NAME))
         });
-    // _all_values can omit long strings, so it cannot prune LIKE on the original field.
+    // A length limit can exclude the original field from _all_values.
     let like_fields = if all_values_only || stale {
         HashSet::new()
     } else {
@@ -112,7 +113,7 @@ pub(super) fn apply_index_rules(
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
         like_fields,
-        fts_fields.clone(),
+        fts_fields.to_vec(),
         index_condition_ref.clone(),
     );
     if settings.fts_index_disabled || stale {
@@ -179,11 +180,7 @@ pub(super) fn apply_index_rules(
         && let Some(condition) = condition.as_mut()
         && condition.get_schema_fields().contains(ALL_VALUES_COL_NAME)
     {
-        condition.fts_indexed_since = settings
-            .settings
-            .as_ref()
-            .and_then(|s| s.index_fields_updated_at.get(ALL_VALUES_COL_NAME))
-            .copied();
+        condition.fts_indexed_since = since;
     }
     let index = IndexPlan {
         condition,

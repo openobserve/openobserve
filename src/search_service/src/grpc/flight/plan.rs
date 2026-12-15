@@ -427,123 +427,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn match_all_uses_all_values_only_for_covered_scans() -> datafusion::common::Result<()> {
-        use crate::sql::schema::{generate_schema_fields, without_all_values};
-
-        let stored = config::meta::stream::StreamSettings {
-            index_all_values: true,
-            full_text_search_keys: vec!["message".into()],
-            index_fields_updated_at: [(ALL_VALUES_COL_NAME.to_string(), 100)]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        };
-        let original = Schema::new_with_metadata(
-            vec![
-                Field::new("_timestamp", DataType::Int64, false),
-                Field::new("message", DataType::Utf8, true),
-                Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-            ],
-            [(
-                "settings".to_string(),
-                config::utils::json::to_string(&stored).unwrap(),
-            )],
-        );
-        let schema = infra::schema::SchemaCache::new(without_all_values(original));
-        let leader = Arc::new(Schema::new(generate_schema_fields(
-            Default::default(),
-            &schema,
-            true,
-        )));
-        assert!(leader.index_of("message").is_ok());
-        let mut fields = leader.fields().to_vec();
-        fields.push(Arc::new(Field::new(
-            ALL_VALUES_COL_NAME,
-            DataType::Utf8,
-            true,
-        )));
-        let full = Arc::new(Schema::new(fields));
-        let ctx = SessionContext::new();
-        ctx.register_udf(MATCH_ALL_UDF.clone());
-        ctx.register_table("logs", Arc::new(NewEmptyTable::new("logs", leader)))?;
-        let plan = ctx
-            .sql("SELECT count(*) FROM logs WHERE match_all('timeout')")
-            .await?
-            .create_physical_plan()
-            .await?;
-        let plan = replace_full_schema(plan, &full).unwrap();
-        let mut settings = StreamSearchSettings {
-            settings: Some(stored),
-            fts_fields: vec!["message".into(), ALL_VALUES_COL_NAME.into()],
-            ..Default::default()
-        };
-        let apply = |settings: &StreamSearchSettings, range, use_index| {
-            apply_index_rules(
-                plan.clone(),
-                &ctx,
-                &full,
-                StreamType::Logs,
-                range,
-                settings,
-                &IndexInfo {
-                    use_index,
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-        };
-        for (range, covered) in [((0, 99), false), ((99, 101), false), ((100, 101), true)] {
-            let (rewritten, _) = apply(&settings, range, false);
-            let scan = find_empty_exec(&rewritten).unwrap().plan().schema();
-            assert!(scan.index_of(ALL_VALUES_COL_NAME).is_ok());
-            assert_eq!(scan.index_of("message").is_ok(), !covered);
-            let (indexed, index) = apply(&settings, range, true);
-            let scan = find_empty_exec(&indexed).unwrap().plan().schema();
-            assert_eq!(scan.index_of("message").is_ok(), !covered);
-            assert_eq!(
-                index.condition.as_ref().and_then(|c| c.fts_indexed_since),
-                covered.then_some(100)
-            );
-            assert_eq!(
-                index.condition.map(|c| c.fts_fields),
-                covered.then(|| vec![ALL_VALUES_COL_NAME.to_string()])
-            );
-        }
-        settings.fts_index_disabled = true;
-        let (redacted, index) = apply(&settings, (100, 101), true);
-        assert!(index.condition.is_none());
-        assert!(
-            find_empty_exec(&redacted)
-                .unwrap()
-                .plan()
-                .schema()
-                .index_of("message")
-                .is_ok()
-        );
-
-        settings.fts_index_disabled = false;
-        settings
-            .settings
-            .as_mut()
-            .unwrap()
-            .index_fields_updated_at
-            .clear();
-        let (_, legacy) = apply(&settings, (99, 101), true);
-        assert_eq!(legacy.condition.unwrap().fts_fields, settings.fts_fields);
-        settings.fts_fields = vec!["message".into()];
-        settings.settings = Some(config::meta::stream::StreamSettings {
-            index_fields_updated_at: [(config::INDEX_FIELD_NAME_FOR_ALL.to_string(), 200)]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        });
-        assert!(apply(&settings, (199, 201), true).1.condition.is_none());
-        let (_, index) = apply(&settings, (200, 201), true);
-        assert_eq!(index.condition.unwrap().fts_fields, ["message"]);
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn test_all_values_is_read_only_by_the_match_all_filter() -> datafusion::common::Result<()>
     {
         let text = if get_config().common.utf8_view_enabled {
@@ -632,6 +515,49 @@ mod tests {
             if !use_index {
                 assert_eq!(batches.iter().map(RecordBatch::num_rows).sum::<usize>(), 1);
             }
+        }
+
+        let mut settings = StreamSearchSettings {
+            settings: Some(config::meta::stream::StreamSettings {
+                index_all_values: true,
+                index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), 100)].into_iter().collect(),
+                ..Default::default()
+            }),
+            ..settings
+        };
+        let plan = ctx
+            .sql("SELECT count(*) FROM logs WHERE match_all('timeout')")
+            .await?
+            .create_physical_plan()
+            .await?;
+        let plan = replace_full_schema(plan, &full).unwrap();
+        for (start, use_index, redacted) in [
+            (99, true, false),
+            (100, true, false),
+            (100, false, false),
+            (100, true, true),
+        ] {
+            settings.fts_index_disabled = redacted;
+            let (scan, index) = apply_index_rules(
+                plan.clone(),
+                &ctx,
+                &full,
+                StreamType::Logs,
+                (start, 101),
+                &settings,
+                &IndexInfo {
+                    use_index,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let columns = find_empty_exec(&scan).unwrap().plan().schema();
+            let covered = start >= 100 && !redacted;
+            assert_eq!(columns.index_of("message").is_ok(), !covered);
+            assert_eq!(
+                index.condition.and_then(|c| c.fts_indexed_since),
+                (covered && use_index).then_some(100)
+            );
         }
         Ok(())
     }

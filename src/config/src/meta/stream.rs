@@ -1253,22 +1253,6 @@ impl Default for StreamSettings {
 }
 
 impl StreamSettings {
-    /// A switch is pending until a batch in the new format reaches schema merge.
-    pub fn pending_fts_field(&self) -> Option<&'static str> {
-        if self.index_all_values {
-            return self
-                .index_fields_updated_at
-                .get(crate::ALL_VALUES_COL_NAME)
-                .is_none_or(|since| *since == 0)
-                .then_some(crate::ALL_VALUES_COL_NAME);
-        }
-        (self
-            .index_fields_updated_at
-            .get(crate::INDEX_FIELD_NAME_FOR_ALL)
-            == Some(&0))
-        .then_some(crate::INDEX_FIELD_NAME_FOR_ALL)
-    }
-
     /// Internal columns implicitly included in the user-defined schema for a
     /// stream with these settings.
     pub fn uds_internal_columns(&self) -> Vec<String> {

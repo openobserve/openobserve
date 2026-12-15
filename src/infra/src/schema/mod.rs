@@ -523,27 +523,27 @@ pub fn get_stream_setting_fts_fields<T: std::borrow::Borrow<StreamSettings>>(
     }
 }
 
-pub fn all_values_covers(
+pub fn all_values_since(
     settings: &Option<StreamSettings>,
     stream_type: StreamType,
     schema: &Schema,
-    start_time: i64,
-) -> bool {
-    stream_type == StreamType::Logs
-        && settings.as_ref().is_some_and(|s| {
-            s.index_all_values
-                && s.index_fields_updated_at
-                    .get(ALL_VALUES_COL_NAME)
-                    .is_some_and(|since| *since > 0 && *since <= start_time)
-        })
-        && schema
-            .field_with_name(ALL_VALUES_COL_NAME)
-            .is_ok_and(|field| {
-                matches!(
-                    field.data_type(),
-                    DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
-                )
-            })
+) -> Option<i64> {
+    let settings = settings.as_ref()?;
+    if stream_type != StreamType::Logs || !settings.index_all_values {
+        return None;
+    }
+    let field = schema.field_with_name(ALL_VALUES_COL_NAME).ok()?;
+    if !matches!(
+        field.data_type(),
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+    ) {
+        return None;
+    }
+    settings
+        .index_fields_updated_at
+        .get(ALL_VALUES_COL_NAME)
+        .copied()
+        .filter(|ts| *ts > 0)
 }
 
 pub fn get_fts_fields_for_range(
@@ -552,7 +552,7 @@ pub fn get_fts_fields_for_range(
     schema: &Schema,
     start_time: i64,
 ) -> Vec<String> {
-    if all_values_covers(settings, stream_type, schema, start_time) {
+    if all_values_since(settings, stream_type, schema).is_some_and(|since| start_time >= since) {
         vec![ALL_VALUES_COL_NAME.to_string()]
     } else {
         get_stream_setting_fts_fields(settings)
@@ -774,15 +774,7 @@ pub async fn merge_with_change(
                     let (is_schema_changed, field_datatype_delta, merged_fields) =
                         get_merge_schema_changes(latest_schema, &inferred_schema);
 
-                    // A stale batch must not start coverage for a different settings snapshot.
-                    let observed = stream_type == StreamType::Logs
-                        && observe_fts_switch(
-                            latest_schema,
-                            &inferred_schema,
-                            now_micros(),
-                            get_config().limit.ingest_allowed_in_future_micro,
-                        )?;
-                    if !is_schema_changed && !observed {
+                    if !is_schema_changed {
                         tx.send(Some((
                             latest_schema.clone(),
                             field_datatype_delta,
@@ -791,11 +783,8 @@ pub async fn merge_with_change(
                         .unwrap();
                         return Ok(None); // no change, return
                     }
-                    let final_schema = if is_schema_changed {
-                        Schema::new(merged_fields).with_metadata(latest_schema.metadata().clone())
-                    } else {
-                        latest_schema.clone()
-                    };
+                    let metadata = latest_schema.metadata().clone();
+                    let final_schema = Schema::new(merged_fields).with_metadata(metadata);
 
                     // Casting of data to existing schema isnt new version, we remove records
                     // with zo_cast metadata
@@ -1209,30 +1198,6 @@ pub fn is_widening_conversion(from: &DataType, to: &DataType) -> bool {
     allowed_type.contains(to)
 }
 
-fn observe_fts_switch(
-    latest: &mut Schema,
-    observed: &Schema,
-    now: i64,
-    future_micros: i64,
-) -> Result<bool> {
-    let Some(mut settings) = unwrap_stream_settings(latest) else {
-        return Ok(false);
-    };
-    let Some(field) = settings.pending_fts_field() else {
-        return Ok(false);
-    };
-    if settings.index_all_values != observed.index_of(ALL_VALUES_COL_NAME).is_ok() {
-        return Ok(false);
-    }
-    // Ingestion accepts event timestamps through the future limit inclusively.
-    let since = now.saturating_add(future_micros.max(0)).saturating_add(1);
-    settings.index_fields_updated_at.insert(field.into(), since);
-    latest
-        .metadata
-        .insert("settings", json::to_string(&settings)?);
-    Ok(true)
-}
-
 fn insert_counted(
     map: &mut hashbrown::HashMap<String, SchemaCache>,
     index: &RwHashMap<String, u32>,
@@ -1590,89 +1555,31 @@ mod tests {
     }
 
     #[test]
-    fn all_values_coverage_starts_after_an_observed_switch() {
-        let mut current = Schema::new(vec![
-            Field::new("message", DataType::Utf8, true),
-            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-        ]);
-        let enabled = current.clone();
-        let disabled = current.project(&[0]).unwrap();
-        for (active, field, stale, observed) in [
-            (true, ALL_VALUES_COL_NAME, &disabled, &enabled),
-            (false, config::INDEX_FIELD_NAME_FOR_ALL, &enabled, &disabled),
-        ] {
-            let mut settings = StreamSettings {
-                index_all_values: active,
-                full_text_search_keys: vec!["message".into()],
-                ..Default::default()
-            };
-            if !active {
-                settings.index_fields_updated_at.insert(field.into(), 0);
-            }
-            current
-                .metadata
-                .insert("settings", json::to_string(&settings).unwrap());
-            assert!(!observe_fts_switch(&mut current, stale, 100, 50).unwrap());
-            assert!(observe_fts_switch(&mut current, observed, 110, 50).unwrap());
-            assert!(!observe_fts_switch(&mut current, observed, 120, 50).unwrap());
-            let settings = unwrap_stream_settings(&current);
-            assert_eq!(
-                settings.as_ref().unwrap().index_fields_updated_at[field],
-                161
-            );
-            let before = get_fts_fields_for_range(&settings, StreamType::Logs, &current, 160);
-            assert!(before.iter().any(|f| f == "message"));
-            assert_eq!(
-                all_values_covers(&settings, StreamType::Logs, &current, 161),
-                active
-            );
-        }
-    }
-
-    #[test]
     fn all_values_fts_requires_a_covered_log_range_and_column() {
-        let legacy = StreamSettings {
-            full_text_search_keys: vec!["custom".to_string()],
+        let mut settings = StreamSettings {
+            full_text_search_keys: vec!["custom".into()],
             index_all_values: true,
             ..Default::default()
         };
-        let settings = Some(StreamSettings {
-            index_fields_updated_at: [(ALL_VALUES_COL_NAME.to_string(), 100)]
-                .into_iter()
-                .collect(),
-            ..legacy.clone()
-        });
-        let schema = Schema::new(vec![
-            Field::new("custom", DataType::Utf8, true),
-            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-        ]);
-        let both = get_stream_setting_fts_fields(&settings);
-        assert!(both.iter().any(|f| f == "custom"));
+        let schema = Schema::new(vec![Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true)]);
+        let fields = |s: &StreamSettings, kind, schema: &Schema, start| {
+            get_fts_fields_for_range(&Some(s.clone()), kind, schema, start)
+        };
+        let both = get_stream_setting_fts_fields(&Some(&settings));
+        assert_eq!(fields(&settings, StreamType::Logs, &schema, 100), both);
+        settings
+            .index_fields_updated_at
+            .insert(ALL_VALUES_COL_NAME.into(), 100);
+        assert_eq!(fields(&settings, StreamType::Logs, &schema, 99), both);
         assert_eq!(
-            get_fts_fields_for_range(&settings, StreamType::Logs, &schema, 99),
-            both
-        );
-        assert_eq!(
-            get_fts_fields_for_range(&settings, StreamType::Logs, &schema, 100),
+            fields(&settings, StreamType::Logs, &schema, 100),
             [ALL_VALUES_COL_NAME]
         );
         assert_eq!(
-            get_fts_fields_for_range(
-                &settings,
-                StreamType::Logs,
-                &schema.project(&[0]).unwrap(),
-                101
-            ),
+            fields(&settings, StreamType::Logs, &Schema::empty(), 100),
             both
         );
-        assert_eq!(
-            get_fts_fields_for_range(&settings, StreamType::Traces, &schema, 101),
-            both
-        );
-        assert_eq!(
-            get_fts_fields_for_range(&Some(legacy), StreamType::Logs, &schema, 101),
-            both
-        );
+        assert_eq!(fields(&settings, StreamType::Traces, &schema, 100), both);
     }
 
     #[test]

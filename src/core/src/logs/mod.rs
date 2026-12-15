@@ -243,49 +243,24 @@ impl RequestAlerts {
     }
 }
 
+/// Runs after SDR and before the write, so `_all_values` holds only the values SDR left.
 fn insert_all_values(
-    (org_id, stream_name): (&str, &str),
-    rows: &mut Vec<(i64, Map<String, Value>)>,
-    status: &mut IngestionStatus,
-    mut response_order: Option<&mut BulkResponseOrder>,
-    limit: &config::Limit,
+    json_data_by_stream: &mut HashMap<String, IngestJsonData>,
+    streams_need_all_values: &HashMap<String, bool>,
+    max_len: usize,
 ) {
-    let mut accepted = 0;
-    rows.retain_mut(|row| {
-        let record = &mut row.1;
-        if record.len() >= limit.req_cols_per_record_limit
-            && let Err(error) = crate::ingestion::check_record_columns_limit(
-                org_id,
-                StreamType::Logs,
-                stream_name,
-                record,
-                limit.req_cols_per_record_limit,
-                &[config::ALL_VALUES_COL_NAME],
-            )
-        {
-            let mut rejected = response_order.as_mut().map(|order| BulkResponseOrder {
-                accepted: order.accepted.remove(accepted).into_iter().collect(),
-                ..Default::default()
-            });
-            reject_stream_rows(
-                stream_name,
-                std::slice::from_ref(row),
-                None,
-                status,
-                SCHEMA_CONFORMANCE_FAILED,
-                &error.to_string(),
-                rejected.as_mut(),
-            );
-            return false;
+    for (stream, (records, _)) in json_data_by_stream.iter_mut() {
+        if !streams_need_all_values.get(stream).is_some_and(|v| *v) {
+            continue;
         }
-        let values = all_values_of(record, limit.index_all_max_value_length);
-        record.insert(
-            config::ALL_VALUES_COL_NAME.to_string(),
-            Value::String(values),
-        );
-        accepted += 1;
-        true
-    });
+        for (_, record) in records.iter_mut() {
+            let values = all_values_of(record, max_len);
+            record.insert(
+                config::ALL_VALUES_COL_NAME.to_string(),
+                Value::String(values),
+            );
+        }
+    }
 }
 
 /// The `_all_values` concatenation: every field but the derived ones, space-joined.
@@ -661,21 +636,7 @@ async fn write_logs(
         }
     };
     let stream_settings = infra::schema::unwrap_stream_settings(&schema).unwrap_or_default();
-    // A batch may outlive its initial settings, so derive from the write schema after SDR.
-    if stream_settings.index_all_values {
-        insert_all_values(
-            (org_id, stream_name),
-            &mut json_data,
-            status,
-            response_order.as_deref_mut(),
-            &cfg.limit,
-        );
-    }
-    if json_data.is_empty() && columnar.as_ref().is_none_or(|c| c.rows() == 0) {
-        return Ok(RequestStats::default());
-    }
     let has_uds = !stream_settings.defined_schema_fields.is_empty();
-    let pending_fts = stream_settings.pending_fts_field().is_some();
 
     let mut partition_keys: Vec<StreamPartition> = vec![];
     let partition_time_level = get_partition_time_level(StreamType::Logs);
@@ -722,20 +683,6 @@ async fn write_logs(
         }
         resolved => resolved?,
     };
-    // Re-enabling can leave the columns unchanged, bypassing the usual merge.
-    if pending_fts && !schema_evolution.is_schema_changed {
-        schema::handle_diff_schema(
-            org_id,
-            stream_name,
-            StreamType::Logs,
-            false,
-            infer_schema.as_ref().unwrap_or(&schema),
-            config::utils::time::now_micros(),
-            &mut stream_schema_map,
-            is_derived,
-        )
-        .await?;
-    }
     // the check that turned the UDS on projected the schema, which would drop unpacked columns
     if let Some(fields) = newly_enabled_uds_fields(
         StreamType::Logs,
@@ -1367,123 +1314,5 @@ mod tests {
         assert!(ts >= before && ts <= after);
         // field should be inserted
         assert!(val.get(TIMESTAMP_COL_NAME).is_some());
-    }
-
-    #[test]
-    fn all_values_switch_rejects_only_the_row_that_no_longer_fits() {
-        let cfg = get_config();
-        let limit = &cfg.limit;
-        let small = json!({"_timestamp": 1, "message": "ok"})
-            .as_object()
-            .unwrap()
-            .clone();
-        let mut wide = json!({"_timestamp": 2, "message": "wide", "_id": "b"})
-            .as_object()
-            .unwrap()
-            .clone();
-        for i in wide.len()..limit.req_cols_per_record_limit {
-            wide.insert(format!("extra_{i}"), json!(i));
-        }
-        let rows = vec![(1, small.clone()), (2, wide), (1, small)];
-        let mut record = IngestionStatus::Record(ingestion_common::RecordStatus::default());
-        let mut accepted = rows.clone();
-        insert_all_values(("o", "s"), &mut accepted, &mut record, None, limit);
-        assert_eq!(accepted.len(), 2);
-        let IngestionStatus::Record(record) = record else {
-            unreachable!()
-        };
-        assert_eq!(record.failed, 1);
-        assert!(record.error.contains("ZO_COLS_PER_RECORD_LIMIT"));
-        let mut bulk = IngestionStatus::Bulk(ingestion_common::BulkResponse {
-            took: 0,
-            errors: false,
-            items: vec![],
-        });
-        let mut order = BulkResponseOrder {
-            accepted: [1, 3, 5].into(),
-            columnar: vec![2],
-            ..Default::default()
-        };
-        let mut rows = rows;
-        insert_all_values(("o", "s"), &mut rows, &mut bulk, Some(&mut order), limit);
-        assert_eq!(rows, accepted);
-        assert_eq!(order.accepted, [1, 5]);
-        assert_eq!(order.columnar, [2]);
-        let IngestionStatus::Bulk(bulk) = bulk else {
-            unreachable!()
-        };
-        assert!(bulk.errors);
-        assert_eq!(bulk.items[0]["index"]._id, "b");
-        assert_eq!(bulk.items[0]["index"].request_position, Some(3));
-    }
-
-    #[tokio::test]
-    async fn all_values_uses_the_write_schema_for_an_in_flight_batch() {
-        use config::{ALL_VALUES_COL_NAME, meta::stream::StreamSettings, utils::time::now_micros};
-        use infra::schema::{STREAM_SCHEMAS_LATEST, insert_latest, remove_latest};
-
-        infra::db::create_table().await.unwrap();
-        infra::schema::init().await.unwrap();
-        let org = "fts_batch";
-        let cutoff = now_micros();
-        for active in [false, true] {
-            let name = format!("snapshot_{active}_{cutoff}");
-            let key = format!("{org}/logs/{name}");
-            let settings = StreamSettings {
-                index_all_values: active,
-                index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), cutoff)]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            };
-            let schema = arrow_schema::Schema::new_with_metadata(
-                vec![
-                    Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
-                    Field::new("message", DataType::Utf8, true),
-                    Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-                ],
-                [(
-                    "settings".to_string(),
-                    config::utils::json::to_string(&settings).unwrap(),
-                )],
-            );
-            insert_latest(
-                &mut *STREAM_SCHEMAS_LATEST.write().await,
-                key.clone(),
-                SchemaCache::new(schema),
-            );
-            let mut row = json!({"message": "timeout"});
-            let ts = handle_timestamp_for_value(&mut row, 0, cutoff - 1).unwrap();
-            assert!(ts >= cutoff);
-            let mut status = IngestionStatus::Record(ingestion_common::RecordStatus::default());
-            write_logs(
-                0,
-                org,
-                &name,
-                &mut status,
-                vec![(ts, row.as_object().unwrap().clone())],
-                None,
-                WriteLogsContext {
-                    is_derived: false,
-                    response_order: None,
-                },
-            )
-            .await
-            .unwrap();
-            let (_, batches) = ingester::read_from_memtable(org, "logs", &name, None, &[])
-                .await
-                .unwrap();
-            remove_latest(&mut *STREAM_SCHEMAS_LATEST.write().await, &key);
-            let batch = &batches[0].1[0].data;
-            let values = batch.column_by_name(ALL_VALUES_COL_NAME);
-            assert_eq!(values.is_some_and(|v| v.is_valid(0)), active);
-            if active {
-                assert!(
-                    arrow::util::display::array_value_to_string(values.unwrap(), 0)
-                        .unwrap()
-                        .contains("timeout")
-                );
-            }
-        }
     }
 }

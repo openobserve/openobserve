@@ -671,10 +671,6 @@ impl<'c, 'de> RecordState<'c, 'de> {
         let Ok((timestamp, rewrite)) = super::resolve_timestamp(parsed, min_ts, max_ts) else {
             return false;
         };
-        // A generated timestamp beyond the snapshot window needs the write-time FTS settings.
-        if timestamp > max_ts {
-            return false;
-        }
         let mut json_size =
             2 + estimate_json_entry_bytes(TIMESTAMP_COL_NAME, timestamp.json_bytes());
         for (col, _, bytes) in &self.leaves {
@@ -1403,15 +1399,6 @@ mod tests {
             &schema,
             &format!(r#"{{"_timestamp":{TS},"o2_dbm_kind":"x"}}"#),
         );
-    }
-
-    #[test]
-    fn late_all_values_rows_return_to_json_for_the_write_settings() {
-        let schema = logs_schema();
-        let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, (0, 1), false).unwrap();
-        let pending = columnar.parse(br#"{"message":"timeout"}"#).unwrap();
-        assert_eq!(pending, vec![json::json!({"message":"timeout"})]);
-        assert_eq!(columnar.rows(), 0);
     }
 
     #[test]

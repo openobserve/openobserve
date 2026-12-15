@@ -196,7 +196,6 @@ mod tests {
 
     #[tokio::test]
     async fn mixed_all_values_file_falls_back_for_counts_and_row_selection() {
-        use arrow::array::{Array, AsArray, RecordBatch, StringArray, StringViewArray};
         let (mut query, files) = fixture().await;
         Arc::get_mut(&mut query).unwrap().time_range = (2000, 3000);
         let file = files[0].clone();
@@ -213,16 +212,6 @@ mod tests {
         let wider = aggregate(condition.clone()).await;
         assert!(matches!(result(&wider), Some(TantivyMultiResult::Count(1))));
 
-        let values: Arc<dyn Array> = if config::get_config().common.utf8_view_enabled {
-            Arc::new(StringViewArray::from(vec![""]))
-        } else {
-            Arc::new(StringArray::from(vec![""]))
-        };
-        let batch = RecordBatch::try_from_iter([(config::ALL_VALUES_COL_NAME, values)]).unwrap();
-        let filter = condition.to_physical_expr(&batch.schema()).unwrap();
-        let matches = filter.evaluate(&batch).unwrap().into_array(1).unwrap();
-        let unindexed = matches.as_boolean().true_count();
-        assert_eq!(unindexed, 0);
         condition.fts_indexed_since = Some(2000);
         let guarded = aggregate(condition.clone()).await;
         assert!(guarded.answered.is_none());
