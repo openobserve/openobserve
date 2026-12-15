@@ -519,7 +519,7 @@ test.describe("Dashboard Table Chart - Core Features", () => {
       await streamPromise;
       await pm.chartTypeSelector.waitForTableDataLoad();
 
-      // Without pagination the footer spans every row: "1–N of N".
+      // Without pagination the footer spans every row: "1-N of N".
       const rowCount = await pm.dashboardPanelConfigs.expectRowCountRange();
       expect(rowCount.start).toBe(1);
       expect(rowCount.total).toBeGreaterThan(0);

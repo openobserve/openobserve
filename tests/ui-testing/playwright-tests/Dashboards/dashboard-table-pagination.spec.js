@@ -38,7 +38,7 @@ test.describe.configure({ retries: 1 });
  *
  * TABLE PAGINATION ELEMENTS:
  * - Records per page dropdown
- * - Row count display (e.g., "1–10 of 100")
+ * - Row count display (e.g., "1-10 of 100")
  * - Navigation buttons (first, prev, next, last)
  */
 test.describe("Dashboard Table Chart Pagination Feature - SQL Tables", () => {
@@ -487,7 +487,7 @@ test.describe("Dashboard Table Chart Pagination Feature - SQL Tables", () => {
     await pm.dashboardPanelActions.applyDashboardBtn();
     await pm.dashboardPanelActions.waitForChartToRender();
 
-    // Rows load asynchronously after re-apply, so this polls until the footer reads "1–10 of N".
+    // Rows load asynchronously after re-apply, so this polls until the footer reads "1-10 of N".
     const rowCount = await pm.dashboardPanelConfigs.expectRowCountRange({ timeout: 15000 });
     expect(rowCount.start).toBe(1);
     expect(rowCount.total).toBeGreaterThan(0);
@@ -1127,7 +1127,7 @@ test.describe("Dashboard Table Chart Pagination Feature - PromQL Tables", () => 
     const rowsPerPageText = pm.dashboardPanelConfigs.tableRowsPerPageLabel;
     await expect(rowsPerPageText).toBeVisible({ timeout: 10000 });
 
-    // The page size must bound the range: "1–10 of N" with N > 10, never "1–N of N" (#15544).
+    // The page size must bound the range: "1-10 of N" with N > 10, never "1-N of N" (#15544).
     const firstPage = await pm.dashboardPanelConfigs.expectRowCountRange({ timeout: 15000 });
     expect(firstPage.start, `unexpected footer text "${firstPage.text}"`).toBe(1);
     expect(firstPage.end, `unexpected footer text "${firstPage.text}"`).toBe(10);

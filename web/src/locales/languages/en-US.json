@@ -10621,7 +10621,8 @@
       "titleRequired": "Title is required.",
       "queryFields": "Query Fields",
       "functionFields": "Function Fields",
-      "paginationRange": "{start}–{end} of {total}",
+      "paginationEmpty": "0 of 0",
+      "paginationRange": "{start}-{end} of {total}",
       "dynamicFilters": "Dynamic filters"
     },
     "chartSelection": {

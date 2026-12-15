@@ -4,8 +4,8 @@
 import { expect } from "@playwright/test";
 import { SELECTORS, visibleOnly } from "./dashboard-selectors.js";
 
-// Footer copy "{start}–{end} of {total}": en dash and grouped numbers since PR 17703 (112bf3e5d0, 48e220f385).
-const ROW_COUNT_RANGE = /^\s*(\d{1,3}(?:,\d{3})*)–(\d{1,3}(?:,\d{3})*) of (\d{1,3}(?:,\d{3})*)\s*$/;
+// Footer copy "{start}-{end} of {total}".
+const ROW_COUNT_RANGE = /^\s*(\d+)-(\d+) of (\d+)\s*$/;
 
 export default class DashboardPanelConfigs {
   constructor(page) {
@@ -2132,13 +2132,13 @@ export default class DashboardPanelConfigs {
   }
 
   /**
-   * Waits for the table footer to read "{start}–{end} of {total}" and returns the parsed numbers.
+   * Waits for the table footer to read "{start}-{end} of {total}" and returns the parsed numbers.
    * @returns {Promise<{start: number, end: number, total: number, text: string}>}
    */
   async expectRowCountRange({ timeout = 15000 } = {}) {
     await expect(this.tableRowCount).toHaveText(ROW_COUNT_RANGE, { timeout });
     const text = (await this.tableRowCount.textContent()).trim();
-    const [, start, end, total] = text.match(ROW_COUNT_RANGE).map((v) => v.replace(/,/g, ""));
+    const [, start, end, total] = text.match(ROW_COUNT_RANGE);
     return { start: Number(start), end: Number(end), total: Number(total), text };
   }
 
@@ -2149,7 +2149,7 @@ export default class DashboardPanelConfigs {
   async goToNextTablePage(expectedStart) {
     await expect(this.tablePaginationNextPage).toBeVisible();
     await this.tablePaginationNextPage.click();
-    await expect(this.tableRowCount).toHaveText(new RegExp(`^\\s*${expectedStart.toLocaleString("en-US")}–`));
+    await expect(this.tableRowCount).toHaveText(new RegExp(`^\\s*${expectedStart}-`));
   }
 
   /**

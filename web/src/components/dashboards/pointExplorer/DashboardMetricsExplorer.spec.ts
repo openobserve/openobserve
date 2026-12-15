@@ -202,7 +202,7 @@ describe("DashboardMetricsExplorer", () => {
     expect(pager.find("[data-test='dashboard-table-rows-per-page-label']").text()).toBe(
       "Records per page",
     );
-    expect(pager.find("[data-test='dashboard-table-row-count']").text()).toBe("1–2 of 2");
+    expect(pager.find("[data-test='dashboard-table-row-count']").text()).toBe("1-2 of 2");
     expect(pager.find("[data-test='dashboard-table-pagination-next-page']").exists()).toBe(false);
   });
 
@@ -212,13 +212,13 @@ describe("DashboardMetricsExplorer", () => {
     mountExplorer();
     await flushPromises();
     const pager = () => wrapper.findComponent(ExplorerResultsPager);
-    expect(pager().find("[data-test='dashboard-table-row-count']").text()).toBe("1–100 of 288");
+    expect(pager().find("[data-test='dashboard-table-row-count']").text()).toBe("1-100 of 288");
 
     stream.hold = true;
     await pager().find("[data-test='dashboard-table-pagination-next-page']").trigger("click");
     await flushPromises();
     expect(searches().at(-1).queryReq.query).toMatchObject({ from: 100, size: 100 });
-    expect(pager().find("[data-test='dashboard-table-row-count']").text()).toBe("101–200 of 288");
+    expect(pager().find("[data-test='dashboard-table-row-count']").text()).toBe("101-200 of 288");
 
     await pager().find("[data-test='dashboard-table-pagination-last-page']").trigger("click");
     await flushPromises();
@@ -227,7 +227,7 @@ describe("DashboardMetricsExplorer", () => {
       searches().at(-2).traceId,
     );
     expect(searches().at(-1).queryReq.query).toMatchObject({ from: 200, size: 100 });
-    expect(pager().find("[data-test='dashboard-table-row-count']").text()).toBe("201–288 of 288");
+    expect(pager().find("[data-test='dashboard-table-row-count']").text()).toBe("201-288 of 288");
   });
 
   const fullPage = () => Array.from({ length: 100 }, (_, i) => sample(103 * MIN - i, `p${i}`));
