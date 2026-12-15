@@ -13,9 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Usage and cost mechanics: read the keys an emitter profile names, normalise to the stored
-//! convention. Which keys mean what, and whether an emitter's input includes cache, is decided
-//! by the profile (`otel::emitter`), not here.
+//! Reads the usage and cost keys an emitter profile names and normalises them to the stored
+//! convention. What a key means is decided by the profile (`otel::emitter`), not here.
 
 use std::collections::HashMap;
 
@@ -197,11 +196,8 @@ impl Usage {
     }
 }
 
-/// Langfuse `usage_details`: the key set reveals which producer wrote it.
-/// - LangChain handler: `input`/`output` with every `input_*`/`output_*` detail subtracted.
-/// - OpenAI wrapper, chat: `prompt_tokens` + `prompt_tokens_details`, prompt includes cache.
-/// - OpenAI wrapper, Responses: `input_tokens` + `input_tokens_details`, input includes cache.
-/// - Anthropic usage: `input_tokens` + `cache_read_input_tokens`, input excludes cache.
+/// Langfuse `usage_details`: the key set reveals which producer wrote it, and with it whether
+/// the input count includes cache (OpenAI wrappers) or not (LangChain handler, Anthropic).
 pub fn read_langfuse_usage(value: &json::Value) -> RawUsage {
     let mut raw = RawUsage::default();
     let Some(details) = parse_json_value(value) else {

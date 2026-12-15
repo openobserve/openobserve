@@ -13,12 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Emitter detection and profiles.
-//!
-//! Every SDK reports LLM usage its own way. This module is the one place that knows how: it
-//! detects which emitter produced a span, and that emitter's [`Profile`] says which keys carry
-//! usage and cost, whether the input count includes cache, and what role the span plays in
-//! totals. Design: `designs/llm-obervability/2026-11-03-llm-emitter-profiles.md`.
+//! The one place that knows how each SDK reports LLM usage: it detects a span's emitter, and
+//! that emitter's [`Profile`] names its usage, cost and agent keys, cache convention and role.
 
 use std::collections::HashMap;
 

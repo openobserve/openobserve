@@ -349,8 +349,9 @@ impl OtelIngestionProcessor {
             GenAiSpanRole::Wrapper | GenAiSpanRole::Duplicate => {
                 return (Usage::default(), HashMap::new(), None);
             }
+            // Readers fall back to an agent span's own reported cost when a trace has no call.
             GenAiSpanRole::Aggregate | GenAiSpanRole::Other => {
-                return (usage, HashMap::new(), None);
+                return (usage, extracted.cost.clone(), None);
             }
         }
         let mut cost = extracted.cost.clone();
@@ -531,9 +532,8 @@ impl OtelIngestionProcessor {
             json::json!(extracted.role.as_str()),
         );
 
-        // The stored usage columns are exactly the normalised usage, one cache convention for
-        // every emitter: it overwrites the emitter's own value under the same key, and a span
-        // with no usage of its own (wrapper, duplicate) keeps none.
+        // Stored usage is exactly the normalised usage: it overwrites the emitter's own value
+        // under the same key, and a span with none of its own (wrapper, duplicate) keeps none.
         for (key, value) in [
             (GenAiAttributes::USAGE_INPUT_TOKENS, usage.input),
             (GenAiAttributes::USAGE_OUTPUT_TOKENS, usage.output),
@@ -565,8 +565,8 @@ impl OtelIngestionProcessor {
             span_attributes.remove(alias);
         }
 
-        // Cost lives on call spans only. A component ingest did not compute is removed, so a
-        // client-sent value on another span, or a client-sent zero, is not stored as a price.
+        // Stored cost is what ingest priced or the emitter reported. Any other component is
+        // removed, so a client-sent zero or a wrapper's copy is not stored as a price.
         for (key, attribute) in COST_ATTRIBUTES {
             match cost.get(*key) {
                 Some(v) => span_attributes.insert(attribute.to_string(), json::json!(v)),

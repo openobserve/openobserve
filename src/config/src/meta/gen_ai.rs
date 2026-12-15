@@ -75,9 +75,8 @@ const TARGET_AGENT_FIELDS: &[&str] = &[
     "attributes_target_agent_id",
 ];
 
-/// Attribute keys, dotted, whose presence marks a span as an LLM span: the one definition used
-/// by OTLP ingest, JSON ingest and the enterprise agent registry. `gen_ai.agent.*` marks an LLM
-/// span, not an agent span: openobserve-telemetry-sdk stamps it on every span it exports.
+/// Dotted attribute keys that mark a span as an LLM span, for OTLP and JSON ingest. An SDK may
+/// stamp `gen_ai.agent.*` on every span, so those keys mark an LLM span, not an agent span.
 pub const LLM_SPAN_MARKER_KEYS: &[&str] = &[
     // OTel GenAI semconv
     "gen_ai.operation.name",
