@@ -149,6 +149,7 @@
           <OIcon name="lock" size="xs" class="text-icon-locked size-2.5!" />
         </span>
         <OTooltip
+          v-if="aiAccess.allowed"
           :content="
             props.disableAi && props.disableAiReason ? props.disableAiReason : t('nlMode.toggle')
           "
