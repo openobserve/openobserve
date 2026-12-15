@@ -2,11 +2,23 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
-import { h } from "vue";
+import { h, unref } from "vue";
 import OSelect from "./OSelect.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+
+const virtualizerOptions = vi.hoisted(() => [] as unknown[]);
+vi.mock("@tanstack/vue-virtual", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/vue-virtual")>();
+  return {
+    ...actual,
+    useVirtualizer: (options: Parameters<typeof actual.useVirtualizer>[0]) => {
+      virtualizerOptions.push(options);
+      return actual.useVirtualizer(options);
+    },
+  };
+});
 
 describe("OSelect", () => {
   let wrapper: VueWrapper;
@@ -807,6 +819,28 @@ describe("OSelect virtualizer measurements", () => {
     await wrapper.setProps({ options: [hdr("a"), o("b"), o("c"), o("d")] });
     await flushPromises();
     expect(total()).toContain("172px");
+    wrapper.unmount();
+  });
+
+  it.each([
+    { sized: false, keys: [0, 1] },
+    { sized: true, keys: ["o:error", "o:fatal"] },
+  ])("keys rows by option only when the caller sizes them: $sized", ({ sized, keys }) => {
+    virtualizerOptions.length = 0;
+    const second = sized ? "fatal" : "error";
+    const wrapper = mount(OSelect, {
+      props: {
+        options: [
+          { label: "error in logs", value: "error" },
+          { label: "in traces", value: second },
+        ],
+        ...(sized ? { optionSize: 48 } : {}),
+      },
+    });
+    const { getItemKey } = unref(virtualizerOptions.at(-1)) as {
+      getItemKey: (index: number) => string | number;
+    };
+    expect([getItemKey(0), getItemKey(1)]).toEqual(keys);
     wrapper.unmount();
   });
 });
