@@ -759,6 +759,46 @@ export default defineComponent({
       return rect ? [event.clientX - rect.left, event.clientY - rect.top] : null;
     };
 
+    // A dial is its disc plus its title line, which may run past the disc up to the title's width.
+    // Both are placed as ECharts' GaugeView places them.
+    const dialContains = (dial: any, [x, y]: PixelPoint): boolean => {
+      const width = chart.getWidth();
+      const height = chart.getHeight();
+      const length = (value: string | number, whole: number) =>
+        echarts.number.parsePercent(value, whole);
+      const radius = length(dial.get("radius"), Math.min(width, height) / 2);
+      const dx = x - length(dial.get("center")[0], width);
+      const dy = y - length(dial.get("center")[1], height);
+      const title = dial.getData().getItemModel(0).getModel("title");
+      const [titleX, titleY] = title.get("offsetCenter");
+      const onTitle =
+        Math.abs(dx - length(titleX, radius)) <= Number(title.get("width")) / 2 &&
+        Math.abs(dy - length(titleY, radius)) <= Number(title.get("fontSize")) / 2;
+      return Math.hypot(dx, dy) <= radius || onTitle;
+    };
+
+    // A silent gauge only overlays a dial, with the same disc and title line.
+    const dialAt = (pixel: PixelPoint) =>
+      chart
+        .getModel()
+        .getSeriesByType("gauge")
+        .find((dial: any) => !dial.get("silent") && dialContains(dial, pixel));
+
+    // A dial's value and title are silent text, so a right-click inside the dial stands in for one on its arc.
+    const openDialPointMenu = (event: MouseEvent): boolean => {
+      const pixel = cursorPixel(event);
+      const drawing: HTMLElement | undefined = chart?.getZr().painter.getViewportRoot();
+      // The tooltip can be entered and sits over the dial; a right-click there is for copying its text.
+      const dial = pixel && drawing?.contains(event.target as Node) ? dialAt(pixel) : null;
+      if (!pixel || !dial) return false;
+      handleContextMenu({
+        ...dial.getDataParams(0),
+        event: { event, offsetX: pixel[0], offsetY: pixel[1] },
+        type: "contextmenu",
+      });
+      return true;
+    };
+
     const openBarGaugeRowAlert = (event: MouseEvent, option: any) => {
       const pixel = cursorPixel(event);
       const point = pixel ? chart?.convertFromPixel({ gridIndex: 0 }, pixel) : null;
@@ -778,6 +818,7 @@ export default defineComponent({
     // Handle native DOM contextmenu event for alert creation
     // This handles right-clicks anywhere on the chart (including empty space)
     const handleNativeContextMenu = async (event: MouseEvent) => {
+      if (props.contextMenuPoints && openDialPointMenu(event)) return;
       // Empty space opens only the alert menu; without it the browser keeps its own menu.
       if (!props.contextMenuAlert) return;
       // Get chart type from the first series
