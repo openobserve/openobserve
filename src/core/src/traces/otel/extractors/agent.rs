@@ -25,7 +25,7 @@ use config::{
     utils::json,
 };
 
-use crate::traces::otel::attributes::GenAiAttributes;
+use crate::traces::otel::{attributes::GenAiAttributes, emitter::EmitterAgent};
 
 /// Standard (spec) environment attribute — current OTel semconv.
 const STANDARD_ENV_FIELD: &str = "deployment.environment.name";
@@ -38,6 +38,24 @@ pub struct AgentIdentity {
     pub id: Option<String>,
     pub env: Option<String>,
     pub version: Option<String>,
+    /// The top-level agent the span's usage rolls up to; a flat agent is its own root.
+    pub root: Option<String>,
+}
+
+impl AgentIdentity {
+    /// Applies the emitter's own agent rule; a span naming no main agent rolls up to its own.
+    pub fn with_emitter_agent(mut self, own: Option<EmitterAgent>) -> Self {
+        if let Some(own) = own {
+            // A per-run id reaches `id` through the generic `agent_id` fallback field.
+            if own.run_id.is_some() && self.id == own.run_id {
+                self.id = None;
+            }
+            self.name = self.name.or(own.name);
+            self.root = self.root.or(Some(own.root));
+        }
+        self.root = self.root.or_else(|| self.name.clone());
+        self
+    }
 }
 
 impl AgentExtractor {
@@ -72,6 +90,9 @@ impl AgentExtractor {
                 BUILTIN_VERSION_FIELDS,
                 &config.version_fields,
             ),
+            root: attribute_string(attributes, GenAiAttributes::MAIN_AGENT_NAME).or_else(|| {
+                resource_attribute_string(resource_attributes, GenAiAttributes::MAIN_AGENT_NAME)
+            }),
         }
     }
 }
@@ -303,5 +324,56 @@ mod tests {
 
         assert_eq!(identity.name, Some("span-agent".to_string()));
         assert_eq!(identity.id, Some("span-id".to_string()));
+    }
+
+    #[test]
+    fn test_root_is_the_main_agent_else_the_span_own_agent() {
+        let extractor = AgentExtractor;
+        let config = GenAiAgentMappingConfig::default();
+        let root = |attrs: &HashMap<String, json::Value>, resource: &HashMap<String, json::Value>| {
+            let identity = extractor
+                .extract(attrs, resource, &config)
+                .with_emitter_agent(None);
+            (identity.name, identity.root)
+        };
+        let researcher = make_attributes(vec![("gen_ai.agent.name", json::json!("researcher"))]);
+        let main_agent = make_attributes(vec![(
+            "service_gen_ai.main_agent.name",
+            json::json!("orchestrator"),
+        )]);
+        let named = |name: &str| Some(name.to_string());
+
+        // A flat agent is its own root; a subagent rolls up to the process's main agent.
+        assert_eq!(
+            root(&researcher, &HashMap::new()),
+            (named("researcher"), named("researcher"))
+        );
+        assert_eq!(
+            root(&researcher, &main_agent),
+            (named("researcher"), named("orchestrator"))
+        );
+        assert_eq!(root(&HashMap::new(), &HashMap::new()), (None, None));
+
+        // An emitter's per-run id is dropped only when it is what the fallback picked up.
+        let own = |run_id: &str| EmitterAgent {
+            name: named("general-purpose"),
+            root: "claude-code".to_string(),
+            run_id: named(run_id),
+        };
+        let span = make_attributes(vec![("agent_id", json::json!("a3f2"))]);
+        let identity = extractor
+            .extract(&span, &HashMap::new(), &config)
+            .with_emitter_agent(Some(own("a3f2")));
+        assert_eq!(identity.id, None);
+        assert_eq!(identity.name, named("general-purpose"));
+        assert_eq!(identity.root, named("claude-code"));
+        let stable = make_attributes(vec![
+            ("agent_id", json::json!("a3f2")),
+            ("gen_ai.agent.id", json::json!("asst_1")),
+        ]);
+        let identity = extractor
+            .extract(&stable, &HashMap::new(), &config)
+            .with_emitter_agent(Some(own("a3f2")));
+        assert_eq!(identity.id, named("asst_1"));
     }
 }

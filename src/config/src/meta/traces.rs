@@ -30,6 +30,10 @@ pub const GENERATION_GEN_AI_OPERATIONS: &[&str] =
 /// Stored column holding a span's [`GenAiSpanRole`], written once at trace ingest.
 pub const GEN_AI_SPAN_ROLE_COLUMN: &str = "gen_ai_span_role";
 
+/// Stored column naming the top-level agent a span's usage rolls up to. A subagent's spans
+/// name their main agent here and their own agent in `gen_ai_agent_name`.
+pub const GEN_AI_ROOT_AGENT_NAME_COLUMN: &str = "gen_ai_root_agent_name";
+
 /// How a span's usage and cost take part in totals. Ingest decides it from the span's emitter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenAiSpanRole {
@@ -101,6 +105,7 @@ pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
     "gen_ai_provider_name",
     "gen_ai_agent_name",
     "gen_ai_agent_id",
+    GEN_AI_ROOT_AGENT_NAME_COLUMN,
     "gen_ai_agent_env",
     "gen_ai_agent_version",
     "gen_ai_input_messages",
@@ -179,6 +184,7 @@ pub static GEN_AI_SCHEMA_FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
         Field::new("gen_ai_provider_name", DataType::Utf8, true),
         Field::new("gen_ai_agent_name", DataType::Utf8, true),
         Field::new("gen_ai_agent_id", DataType::Utf8, true),
+        Field::new(GEN_AI_ROOT_AGENT_NAME_COLUMN, DataType::Utf8, true),
         // Registry write-back columns; provisioned so version-scoped queries never hit "No field
         // named".
         Field::new("gen_ai_agent_env", DataType::Utf8, true),

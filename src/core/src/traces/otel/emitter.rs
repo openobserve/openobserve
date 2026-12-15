@@ -70,18 +70,14 @@ pub enum Emitter {
     Semconv,
 }
 
-/// Claude Code names every span `claude_code.*` and repeats the name in `span.type`.
-pub fn is_claude_code_span(attributes: &HashMap<String, json::Value>, span_name: &str) -> bool {
-    span_name.starts_with("claude_code.")
-        || attributes
-            .get("span.type")
-            .and_then(|v| v.as_str())
-            .is_some_and(|t| t.starts_with("claude_code."))
+/// Claude Code names every span `claude_code.<kind>`; returns the kind (`llm_request`, `tool`, …).
+pub fn claude_code_span_kind(span_name: &str) -> Option<&str> {
+    span_name.strip_prefix("claude_code.")
 }
 
 /// Detects the emitter once per span; first match wins.
 pub fn detect(span: &SpanView<'_>) -> Emitter {
-    if is_claude_code_span(span.attributes, span.name) {
+    if claude_code_span_kind(span.name).is_some() {
         Emitter::ClaudeCode
     } else if span.has("ai.operationId") || (span.scope == "ai" && span.name.starts_with("ai.")) {
         // The legacy `ai.*` shape; `@ai-sdk/otel`'s semconv integration (also scope `ai`)
@@ -136,10 +132,21 @@ pub struct Profile {
     pub input_cache: InputCache,
     /// Emitter-reported USD cost keys, after the common `gen_ai.usage.cost`.
     pub cost: &'static [CostKey],
-    /// Tried before the generic model, provider and session key lists.
+    /// Tried before the generic model, provider, session and tool-name key lists.
     pub model_keys: &'static [&'static str],
     pub provider_keys: &'static [&'static str],
     pub session_keys: &'static [&'static str],
+    pub tool_name_keys: &'static [&'static str],
+}
+
+/// Agent identity an emitter reports outside the `gen_ai.agent.*` attributes.
+pub struct EmitterAgent {
+    /// The innermost agent that made the span, when the span says which.
+    pub name: Option<String>,
+    /// The top-level agent of the run; the span's usage rolls up to it.
+    pub root: String,
+    /// An id that names one run of an agent, never an agent.
+    pub run_id: Option<String>,
 }
 
 const ANTHROPIC: &[&str] = &["anthropic", "claude"];
@@ -303,6 +310,7 @@ static SEMCONV: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 static PIPECAT: Profile = Profile {
@@ -313,6 +321,7 @@ static PIPECAT: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 static OPENLLMETRY: Profile = Profile {
@@ -323,6 +332,7 @@ static OPENLLMETRY: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 static OPENINFERENCE: Profile = Profile {
@@ -334,6 +344,7 @@ static OPENINFERENCE: Profile = Profile {
     model_keys: &[],
     provider_keys: &["llm.provider", "llm.system"],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 static VERCEL_AI: Profile = Profile {
@@ -344,6 +355,7 @@ static VERCEL_AI: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 static VOLTAGENT: Profile = Profile {
@@ -354,6 +366,7 @@ static VOLTAGENT: Profile = Profile {
     model_keys: &["llm.model", "llm.model_id"],
     provider_keys: &["llm.provider"],
     session_keys: &["conversation.id"],
+    tool_name_keys: &[],
 };
 
 static LANGFUSE: Profile = Profile {
@@ -365,6 +378,7 @@ static LANGFUSE: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 static CLAUDE_CODE: Profile = Profile {
@@ -375,6 +389,7 @@ static CLAUDE_CODE: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &["tool_name"],
 };
 
 static PYDANTIC_AI: Profile = Profile {
@@ -385,6 +400,7 @@ static PYDANTIC_AI: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 static LOGFIRE: Profile = Profile {
@@ -395,6 +411,7 @@ static LOGFIRE: Profile = Profile {
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],
+    tool_name_keys: &[],
 };
 
 /// Operations whose spans roll up their descendants' usage.
@@ -479,6 +496,15 @@ impl Profile {
         cost
     }
 
+    /// The emitter's own agent rule; `None` for emitters that use the generic agent fields.
+    pub fn agent(
+        &self,
+        span: &SpanView<'_>,
+        resource: &HashMap<String, json::Value>,
+    ) -> Option<EmitterAgent> {
+        (self.emitter == Emitter::ClaudeCode).then(|| claude_code_agent(span, resource))
+    }
+
     /// The profile's own keys for a field; the caller falls back to its generic list.
     pub fn first_str(&self, span: &SpanView<'_>, keys: &[&str]) -> Option<String> {
         keys.iter()
@@ -543,6 +569,28 @@ impl RawCountPath {
     }
 }
 
+/// The run's agent is the service. A subagent span carries a per-run `agent_id`, and a
+/// subagent's model call names its type in `query_source_safe` (`agent.builtin.Explore`).
+fn claude_code_agent(span: &SpanView<'_>, resource: &HashMap<String, json::Value>) -> EmitterAgent {
+    let root = resource
+        .get("service.name")
+        .and_then(|v| v.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("claude-code")
+        .to_string();
+    let run_id = span.str("agent_id").map(str::to_string);
+    let name = match (claude_code_span_kind(span.name), &run_id) {
+        // Only these spans carry `agent_id` when a subagent made them.
+        (Some("llm_request" | "tool" | "interaction"), None) => Some(root.clone()),
+        (Some("llm_request"), Some(_)) => span.str("query_source_safe").and_then(|source| {
+            let kind = source.strip_prefix("agent.")?;
+            Some(kind.strip_prefix("builtin.").unwrap_or(kind).to_string())
+        }),
+        _ => None,
+    };
+    EmitterAgent { name, root, run_id }
+}
+
 /// Keys naming the provider or the model, in any emitter's spelling.
 const PROVIDER_OR_MODEL_KEYS: &[&str] = &[
     "gen_ai.provider.name",
@@ -582,6 +630,8 @@ mod tests {
 
     #[test]
     fn detects_emitters_from_scope_name_and_markers() {
+        assert_eq!(claude_code_span_kind("claude_code.tool"), Some("tool"));
+        assert_eq!(claude_code_span_kind("tool"), None);
         let empty = HashMap::new();
         let cases: &[(&HashMap<String, json::Value>, &str, &str, Emitter)] = &[
             (&empty, "", "claude_code.llm_request", Emitter::ClaudeCode),
@@ -640,5 +690,70 @@ mod tests {
         let usage = profile.usage(&v);
         assert_eq!(op, "chat");
         assert_eq!(profile.role(&v, op, &usage, false), GenAiSpanRole::Call);
+    }
+
+    #[test]
+    fn claude_code_agent_is_the_service_and_a_subagent_is_named_by_its_type() {
+        let resource = attrs(&[("service.name", json::json!("support-cli"))]);
+        let agent = |name: &str, pairs: &[(&str, json::Value)]| {
+            let span = attrs(pairs);
+            let own = Emitter::ClaudeCode
+                .profile()
+                .agent(&view(&span, "", name), &resource)
+                .unwrap();
+            (own.name, own.root, own.run_id)
+        };
+        let root = "support-cli".to_string();
+        let run = Some("a3f2c1b4d5e6f7a80".to_string());
+        let sub = ("agent_id", json::json!("a3f2c1b4d5e6f7a80"));
+
+        // Main session: no `agent_id`, whatever subsystem issued the request.
+        assert_eq!(
+            agent(
+                "claude_code.llm_request",
+                &[("query_source_safe", json::json!("sdk"))]
+            ),
+            (Some(root.clone()), root.clone(), None)
+        );
+        for (source, expected) in [
+            ("agent.builtin.general-purpose", Some("general-purpose")),
+            ("agent.custom", Some("custom")),
+            ("compact", None),
+        ] {
+            assert_eq!(
+                agent(
+                    "claude_code.llm_request",
+                    &[sub.clone(), ("query_source_safe", json::json!(source))]
+                ),
+                (expected.map(str::to_string), root.clone(), run.clone()),
+                "{source}"
+            );
+        }
+        // A subagent's tool span does not say its type; its child spans carry no agent at all.
+        assert_eq!(
+            agent("claude_code.tool", &[sub]),
+            (None, root.clone(), run)
+        );
+        assert_eq!(
+            agent("claude_code.tool.execution", &[]),
+            (None, root.clone(), None)
+        );
+        assert_eq!(
+            Emitter::ClaudeCode
+                .profile()
+                .agent(
+                    &view(&HashMap::new(), "", "claude_code.interaction"),
+                    &HashMap::new()
+                )
+                .unwrap()
+                .root,
+            "claude-code"
+        );
+        let other = Emitter::Semconv.profile();
+        assert!(
+            other
+                .agent(&view(&HashMap::new(), "", "chat"), &resource)
+                .is_none()
+        );
     }
 }

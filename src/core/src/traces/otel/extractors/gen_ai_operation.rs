@@ -95,6 +95,19 @@ pub fn map_to_gen_ai_operation_name(
         }
     }
 
+    // Claude Code names the operation in the span name; a tool's child spans are plain spans.
+    if let Some(kind) = scope
+        .and_then(|s| s.span_name)
+        .and_then(emitter::claude_code_span_kind)
+    {
+        return match kind {
+            "llm_request" => "chat",
+            "tool" => "execute_tool",
+            "interaction" => "invoke_agent",
+            _ => "span",
+        };
+    }
+
     // VoltAgent: `span.type` names the span's role; the agent root has none of its own.
     if scope.and_then(|s| s.name) == Some(emitter::VOLTAGENT_SCOPE) {
         match attributes.get("span.type").and_then(|v| v.as_str()) {
@@ -221,13 +234,16 @@ pub fn map_to_gen_ai_operation_name(
     "span"
 }
 
-/// Whether a span is an LLM span: the shared marker keys
-/// ([`config::meta::gen_ai::LLM_SPAN_MARKER_KEYS`]), or an emitter identified by its scope or
-/// span type alone (Vercel AI SDK scope `ai`, VoltAgent, Claude Code).
-pub fn is_llm_trace(attributes: &HashMap<String, json::Value>, scope_name: Option<&str>) -> bool {
+/// Whether a span is an LLM span: a shared marker key, or an emitter identified by its scope
+/// or span name alone (Vercel AI SDK scope `ai`, VoltAgent, Claude Code).
+pub fn is_llm_trace(
+    attributes: &HashMap<String, json::Value>,
+    scope_name: Option<&str>,
+    span_name: &str,
+) -> bool {
     config::meta::gen_ai::has_llm_span_marker(|key| attributes.contains_key(key))
         || matches!(scope_name, Some("ai" | emitter::VOLTAGENT_SCOPE))
-        || emitter::is_claude_code_span(attributes, "")
+        || emitter::claude_code_span_kind(span_name).is_some()
 }
 
 /// Check if a gen_ai.operation.name value represents a generation (chat/completion)
@@ -689,19 +705,21 @@ mod tests {
         for kind in ["AGENT", "TOOL", "LLM"] {
             let attrs = make_attributes(vec![("openinference.span.kind", kind)]);
             assert!(
-                is_llm_trace(&attrs, None),
+                is_llm_trace(&attrs, None, ""),
                 "openinference.span.kind={kind} must be an LLM span"
             );
         }
     }
 
     #[test]
-    fn test_is_llm_trace_emitters_known_by_scope_or_span_type() {
+    fn test_is_llm_trace_emitters_known_by_scope_or_span_name() {
         let empty = HashMap::new();
-        assert!(is_llm_trace(&empty, Some("ai")));
-        assert!(is_llm_trace(&empty, Some(emitter::VOLTAGENT_SCOPE)));
-        let interaction = make_attributes(vec![("span.type", "claude_code.interaction")]);
-        assert!(is_llm_trace(&interaction, None));
+        assert!(is_llm_trace(&empty, Some("ai"), ""));
+        assert!(is_llm_trace(&empty, Some(emitter::VOLTAGENT_SCOPE), ""));
+        // Claude Code's `span.type` is the bare kind (`tool`), so only the name identifies it.
+        let tool = make_attributes(vec![("span.type", "tool")]);
+        assert!(is_llm_trace(&tool, None, "claude_code.tool"));
+        assert!(!is_llm_trace(&tool, None, "tool"));
     }
 
     #[test]
@@ -712,7 +730,7 @@ mod tests {
             ("input", "x"),
             ("prompt", "y"),
         ]);
-        assert!(!is_llm_trace(&attrs, None));
+        assert!(!is_llm_trace(&attrs, None, "GET /"));
     }
 
     #[test]

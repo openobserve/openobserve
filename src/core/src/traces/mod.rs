@@ -978,7 +978,7 @@ pub async fn handle_otlp_request(
                 }
 
                 let scope_name = inst_span.scope.as_ref().map(|s| s.name.as_str());
-                let is_llm_span = is_llm_trace(&span_att_map, scope_name);
+                let is_llm_span = is_llm_trace(&span_att_map, scope_name, &span.name);
                 let (service_name, service_att_map) =
                     service_scope.for_span(is_llm_span, &span_att_map, &otel_processor);
                 let service_stamp =

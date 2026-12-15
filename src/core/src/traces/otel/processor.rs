@@ -282,7 +282,9 @@ impl OtelIngestionProcessor {
         let completion_start_time = span_attributes
             .get(LangfuseAttributes::COMPLETION_START_TIME)
             .and_then(|v| parse_timestamp_micro_from_value(v).ok().map(|(ts, _)| ts));
-        let tool_name = self.tool_extractor.extract_tool_name(span_attributes);
+        let tool_name = profile
+            .first_str(&view, profile.tool_name_keys)
+            .or_else(|| self.tool_extractor.extract_tool_name(span_attributes));
         let tool_call_id = self.tool_extractor.extract_tool_call_id(span_attributes);
         let tool_call_arguments = self
             .tool_extractor
@@ -290,11 +292,10 @@ impl OtelIngestionProcessor {
         let tool_call_result = self
             .tool_extractor
             .extract_tool_call_result(span_attributes);
-        let agent = self.agent_extractor.extract(
-            span_attributes,
-            resource_attributes,
-            agent_mapping_config,
-        );
+        let agent = self
+            .agent_extractor
+            .extract(span_attributes, resource_attributes, agent_mapping_config)
+            .with_emitter_agent(profile.agent(&view, resource_attributes));
         let evaluation = self.evaluation_extractor.extract(span_attributes);
         let failed_without_usage = span.is_error && usage.is_empty() && cost.is_empty();
         let response_model = failed_without_usage
@@ -655,6 +656,13 @@ impl OtelIngestionProcessor {
 
         if let Some(ref agent_id) = extracted.agent.id {
             span_attributes.insert(GenAiAttributes::AGENT_ID.to_string(), json::json!(agent_id));
+        }
+
+        if let Some(root) = &extracted.agent.root {
+            span_attributes.insert(
+                GenAiExtensions::ROOT_AGENT_NAME.to_string(),
+                json::json!(root),
+            );
         }
 
         // Environment and version, normalized to their canonical span keys so
@@ -2952,42 +2960,6 @@ mod tests {
     const READ_WRITE_COST: f64 = READ_ONLY_COST + 100.0 * 3.75e-6;
 
     #[test]
-    fn test_claude_code_llm_request_is_priced_from_plain_token_attributes() {
-        let mut span = attrs(&[
-            ("gen_ai.request.model", json::json!("claude-cache[1m]")),
-            ("model", json::json!("claude-cache[1m]")),
-            ("input_tokens", json::json!("200")),
-            ("output_tokens", json::json!("100")),
-            ("cache_read_tokens", json::json!("700")),
-            ("cache_creation_tokens", json::json!("100")),
-        ]);
-        process_ctx(
-            &mut span,
-            None,
-            SpanContext {
-                name: "claude_code.llm_request",
-                ..Default::default()
-            },
-            &cache_pricing(),
-        );
-
-        // Stored input counts every prompt token; Claude Code's own count leaves the cache out.
-        for (key, tokens) in [
-            (GenAiAttributes::USAGE_INPUT_TOKENS, 1000),
-            (GenAiAttributes::USAGE_OUTPUT_TOKENS, 100),
-            (GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS, 700),
-            (GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS, 100),
-            (GenAiAttributes::USAGE_TOTAL_TOKENS, 1100),
-        ] {
-            assert_eq!(get_i64(&span, key), Some(tokens), "{key}");
-        }
-        let cost = get_f64(&span, GenAiAttributes::USAGE_COST).unwrap();
-        assert!((cost - READ_WRITE_COST).abs() < 1e-9, "{cost}");
-        // `[1m]` is not part of the model id, so the price is not an approximate one.
-        assert_eq!(get_str(&span, GenAiExtensions::USAGE_COST_STATUS), None);
-    }
-
-    #[test]
     fn test_openinference_cache_tokens_priced_at_cache_rates() {
         // OpenInference's prompt count includes the cache details.
         let cost = cached_cost(
@@ -3344,29 +3316,44 @@ mod tests {
             uncached * 3e-6 + 100.0 * 1.5e-5 + 700.0 * 3e-7 + 100.0 * 3.75e-6
         }
 
+        /// A Claude Code span as its exporter writes it, under the default service name.
+        fn claude_code(name: &str, pairs: &[(&str, json::Value)]) -> HashMap<String, json::Value> {
+            let mut span = attrs(pairs);
+            OtelIngestionProcessor::new().process_span_with_pricing_and_agent_mapping(
+                &mut span,
+                &attrs(&[("service.name", json::json!("claude-code"))]),
+                Some("com.anthropic.claude_code"),
+                &[],
+                Some(&cache_pricing()),
+                SpanContext {
+                    name,
+                    ..Default::default()
+                },
+                &GenAiAgentMappingConfig::default(),
+            );
+            span
+        }
+
         #[test]
-        fn claude_code_bare_keys_are_read_as_raw_anthropic_counts() {
-            // code.claude.com/docs/en/monitoring-usage, "Traces (beta)": llm_request attributes.
-            let span = run(
+        fn claude_code_model_call_is_priced_from_its_bare_string_counts() {
+            // A v2.1 `claude_code.llm_request` span: counts are strings, input leaves cache out.
+            let span = claude_code(
+                "claude_code.llm_request",
                 &[
-                    ("span.type", json::json!("claude_code.llm_request")),
-                    ("model", json::json!("claude-cache-sonnet-4-5")),
-                    ("gen_ai.system", json::json!("anthropic")),
-                    (
-                        "gen_ai.request.model",
-                        json::json!("claude-cache-sonnet-4-5"),
-                    ),
-                    ("input_tokens", json::json!(200)),
-                    ("output_tokens", json::json!(100)),
-                    ("cache_read_tokens", json::json!(700)),
-                    ("cache_creation_tokens", json::json!(100)),
-                    ("request_id", json::json!("req_011CU")),
-                    ("success", json::json!(true)),
+                    ("span.type", json::json!("llm_request")),
+                    ("model", json::json!("claude-cache[1m]")),
+                    ("gen_ai.request.model", json::json!("claude-cache[1m]")),
+                    ("query_source_safe", json::json!("sdk")),
+                    ("input_tokens", json::json!("200")),
+                    ("output_tokens", json::json!("100")),
+                    ("cache_read_tokens", json::json!("700")),
+                    ("cache_creation_tokens", json::json!("100")),
                     ("session.id", json::json!("sess-1")),
                 ],
-                "com.anthropic.claude_code",
-                "claude_code.llm_request",
-                &cache_pricing(),
+            );
+            assert_eq!(
+                get_str(&span, GenAiAttributes::OPERATION_NAME),
+                Some("chat")
             );
             assert_eq!(role(&span), Some("call"));
             assert_cache_split(&span, 1000);
@@ -3375,6 +3362,82 @@ mod tests {
                 Some(1100)
             );
             assert_close(cost(&span), cache_cost(200.0));
+            // `[1m]` is not part of the model id, so the price is not an approximate one.
+            assert_eq!(get_str(&span, GenAiExtensions::USAGE_COST_STATUS), None);
+            // The main session names no agent: it is the service.
+            assert_eq!(
+                get_str(&span, GenAiAttributes::AGENT_NAME),
+                Some("claude-code")
+            );
+            assert_eq!(
+                get_str(&span, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+        }
+
+        #[test]
+        fn claude_code_subagent_spans_roll_up_to_the_main_agent() {
+            let run_id = ("agent_id", json::json!("a3f2c1b4d5e6f7a80"));
+            let call = claude_code(
+                "claude_code.llm_request",
+                &[
+                    run_id.clone(),
+                    ("model", json::json!("claude-cache")),
+                    (
+                        "query_source_safe",
+                        json::json!("agent.builtin.general-purpose"),
+                    ),
+                    ("input_tokens", json::json!("5")),
+                    ("output_tokens", json::json!("7")),
+                ],
+            );
+            assert_eq!(
+                get_str(&call, GenAiAttributes::AGENT_NAME),
+                Some("general-purpose")
+            );
+            assert_eq!(
+                get_str(&call, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+            // The per-run id is not an agent id; it stays on the span under its own name.
+            assert_eq!(get_str(&call, GenAiAttributes::AGENT_ID), None);
+            assert_eq!(get_str(&call, "agent_id"), Some("a3f2c1b4d5e6f7a80"));
+
+            let tool = claude_code(
+                "claude_code.tool",
+                &[
+                    run_id,
+                    ("tool_name", json::json!("Bash")),
+                    ("gen_ai.tool.call.id", json::json!("toolu_01")),
+                ],
+            );
+            assert_eq!(
+                get_str(&tool, GenAiAttributes::OPERATION_NAME),
+                Some("execute_tool")
+            );
+            assert_eq!(role(&tool), Some("other"));
+            assert_eq!(get_str(&tool, GenAiAttributes::TOOL_NAME), Some("Bash"));
+            // A subagent's tool span does not say which type of subagent ran it.
+            assert_eq!(get_str(&tool, GenAiAttributes::AGENT_NAME), None);
+            assert_eq!(get_str(&tool, GenAiAttributes::AGENT_ID), None);
+            assert_eq!(
+                get_str(&tool, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+            assert_eq!(cost(&tool), None);
+
+            let turn = claude_code("claude_code.interaction", &[]);
+            assert_eq!(
+                get_str(&turn, GenAiAttributes::OPERATION_NAME),
+                Some("invoke_agent")
+            );
+            assert_eq!(role(&turn), Some("aggregate"));
+            let wait = claude_code("claude_code.tool.blocked_on_user", &[]);
+            assert_eq!(
+                get_str(&wait, GenAiAttributes::OPERATION_NAME),
+                Some("span")
+            );
+            assert_eq!(get_str(&wait, GenAiAttributes::AGENT_NAME), None);
         }
 
         #[test]
