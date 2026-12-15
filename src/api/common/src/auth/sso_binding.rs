@@ -160,7 +160,7 @@ pub enum CodeVerdict {
 }
 
 /// One identity from Dex storage (`refresh_token` or `user_identity`) to seed.
-#[derive(Clone, Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct SeedRow {
     pub email: String,
     pub connector_id: String,

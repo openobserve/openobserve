@@ -85,7 +85,6 @@ impl StreamingAggsExec {
 
         let cached_buf = CacheStream::new(
             !aggregate_plan.group_expr().is_empty(),
-            target_partitions,
             aggregate_plan.clone(),
         );
 

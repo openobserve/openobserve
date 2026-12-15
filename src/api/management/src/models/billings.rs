@@ -27,13 +27,12 @@ pub struct CheckoutSessionDetailRequestQuery {
     pub plan: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ListInvoicesResponseBody {
-    #[schema(value_type = Vec<utoipa::openapi::Object>)]
     pub invoices: Vec<cloud_billings::StripeInvoice>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub struct ListSubscriptionResponseBody {
     pub subscription_type: String,

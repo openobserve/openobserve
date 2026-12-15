@@ -5,6 +5,8 @@
 GET /.well-known/oauth-authorization-server | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
+GET /api/invites | backend of the cloud org invitation and member pages, not a public API
+DELETE /api/invites/{token} | backend of the cloud org invitation and member pages, not a public API
 GET /api/public/ai_chats/{token} | backend of the anonymous shared-chat browser page
 GET /api/public_dashboards/{slug} | backend of the anonymous browser dashboard page
 GET /api/public_dashboards/{slug}/data | backend of the anonymous browser dashboard page
@@ -126,13 +128,46 @@ GET /api/{org_id}/ai_factory/tenants | hidden single-customer feature (AI Factor
 GET /api/{org_id}/ai_factory/tenants/{tenant_id} | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/workloads | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/workloads/{workload_id} | hidden single-customer feature (AI Factory), not a public API
+GET /api/{org_id}/all_users | backend of the cloud org invitation and member pages, not a public API
+GET /api/{org_id}/aws-marketplace/activation-status | browser step of the AWS Marketplace sign-up flow, not a public API
+POST /api/{org_id}/aws-marketplace/link-subscription | browser step of the AWS Marketplace sign-up flow, not a public API
+POST /api/{org_id}/azure-marketplace/link-subscription | browser step of the Azure Marketplace sign-up flow, not a public API
+GET /api/{org_id}/billing_group/invites | backend of the cloud billing pages, not a public API
+POST /api/{org_id}/billing_group/invites | backend of the cloud billing pages, not a public API
+POST /api/{org_id}/billing_group/invites/{token}/accept | backend of the cloud billing pages, not a public API
+DELETE /api/{org_id}/billing_group/invites/{token}/reject | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billing_group/members | backend of the cloud billing pages, not a public API
+DELETE /api/{org_id}/billing_group/members/{member_org_id} | backend of the cloud billing pages, not a public API
+DELETE /api/{org_id}/billing_group/membership | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billing_group/membership | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billings/billing_portal | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billings/checkout_session_detail | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billings/data_usage/{usage_date} | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billings/hosted_subscription_url | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billings/invoices | backend of the cloud billing pages, not a public API
+GET /api/{org_id}/billings/list_subscription | backend of the cloud billing pages, not a public API
 POST /api/{org_id}/billings/new_user_attribution | browser-only marketing beacon
+GET /api/{org_id}/billings/unsubscribe | backend of the cloud billing pages, not a public API
 GET /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 POST /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 DELETE /api/{org_id}/cipher_keys/bulk | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 DELETE /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 GET /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 PUT /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+GET /api/{org_id}/domain_management | backend of the sign-in domain settings page, not a public API
+PUT /api/{org_id}/domain_management | backend of the sign-in domain settings page, not a public API
+PUT /api/{org_id}/enable_org_storage | _meta operator action of the org admin console, not a public API
+PUT /api/{org_id}/extend_trial_period | _meta operator action of the org admin console, not a public API
+POST /api/{org_id}/external_contract | _meta operator action of the org admin console, not a public API
+PUT /api/{org_id}/external_contract | _meta operator action of the org admin console, not a public API
+DELETE /api/{org_id}/external_contract/{target_org_id} | _meta operator action of the org admin console, not a public API
+GET /api/{org_id}/invites | backend of the cloud org invitation and member pages, not a public API
+POST /api/{org_id}/invites | backend of the cloud org invitation and member pages, not a public API
+DELETE /api/{org_id}/invites/{token} | backend of the cloud org invitation and member pages, not a public API
+PUT /api/{org_id}/member_subscription/{invite_token} | backend of the cloud org invitation and member pages, not a public API
+POST /api/{org_id}/org_cleanup_tasks/{target_org_id}/retry | _meta operator action of the org admin console, not a public API
+POST /api/{org_id}/organizations/{target_org_id}/block | _meta operator action of the org admin console, not a public API
+POST /api/{org_id}/organizations/{target_org_id}/unblock | _meta operator action of the org admin console, not a public API
 POST /api/{org_id}/otel/v1/traces | second mount of the published POST /api/{org_id}/v1/traces
 DELETE /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
 GET /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
@@ -186,6 +221,24 @@ GET /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, 
 POST /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/suppressions/{suppression_id} | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/ueba | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/settings/domain/request/{id}/approve | backend of the org domain verification settings page, not a public API
+POST /api/{org_id}/settings/domain/request/{id}/reject | backend of the org domain verification settings page, not a public API
+GET /api/{org_id}/settings/domains | backend of the org domain verification settings page, not a public API
+POST /api/{org_id}/settings/domains | backend of the org domain verification settings page, not a public API
+GET /api/{org_id}/settings/domains/requests | backend of the org domain verification settings page, not a public API
+POST /api/{org_id}/settings/domains/requests | backend of the org domain verification settings page, not a public API
+POST /api/{org_id}/settings/domains/verify/{domain} | backend of the org domain verification settings page, not a public API
+DELETE /api/{org_id}/settings/domains/{domain} | backend of the org domain verification settings page, not a public API
+DELETE /api/{org_id}/settings/logo | backend of the org logo settings page, not a public API
+POST /api/{org_id}/settings/logo | backend of the org logo settings page, not a public API
+DELETE /api/{org_id}/settings/logo/text | backend of the org logo settings page, not a public API
+POST /api/{org_id}/settings/logo/text | backend of the org logo settings page, not a public API
+GET /api/{org_id}/settings/sign_in_methods | backend of the sign-in methods admin page, not a public API
+POST /api/{org_id}/settings/sign_in_methods/allow_again | backend of the sign-in methods admin page, not a public API
+GET /api/{org_id}/settings/sign_in_methods/refused | backend of the sign-in methods admin page, not a public API
+POST /api/{org_id}/settings/sign_in_methods/refused/{key}/allow | backend of the sign-in methods admin page, not a public API
+POST /api/{org_id}/settings/sign_in_methods/restore | backend of the sign-in methods admin page, not a public API
+POST /api/{org_id}/settings/sign_in_methods/retire | backend of the sign-in methods admin page, not a public API
 POST /api/{org_id}/slack/connection/confirm | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
 POST /api/{org_id}/slack/connectivity | backend of the Slack app setup and account-linking UI, not a public API
 GET /api/{org_id}/slack/insights-settings | backend of the Slack insights settings page, not a public API
@@ -224,6 +277,12 @@ GET /api/{org_id}/slack/links/me | backend of the Slack app setup and account-li
 DELETE /api/{org_id}/slack/links/{link_id} | backend of the Slack app setup and account-linking UI, not a public API
 GET /api/{org_id}/slack/manifest | backend of the Slack app setup and account-linking UI, not a public API
 GET /api/{org_id}/slack/prerequisites | backend of the Slack app setup and account-linking UI, not a public API
+GET /api/{org_id}/sso_bindings | instance-admin tool for SSO identity bindings, not a public API
+POST /api/{org_id}/sso_bindings/allow | instance-admin tool for SSO identity bindings, not a public API
+POST /api/{org_id}/sso_bindings/remap | instance-admin tool for SSO identity bindings, not a public API
+POST /api/{org_id}/sso_bindings/republish | instance-admin tool for SSO identity bindings, not a public API
+POST /api/{org_id}/sso_bindings/seed | instance-admin tool for SSO identity bindings, not a public API
+PUT /api/{org_id}/sso_bindings/{id} | instance-admin tool for SSO identity bindings, not a public API
 POST /api/{org_id}/synthetics/agent/heartbeat | synthetics agent protocol
 POST /api/{org_id}/synthetics/agent/register | synthetics agent protocol
 POST /api/{org_id}/synthetics/jobs/artifact-urls | synthetics runner protocol
