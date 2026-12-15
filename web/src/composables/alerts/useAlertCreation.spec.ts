@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { formPrefillRevision, useAlertCreation } from "./useAlertCreation";
+import {
+  consumeDraftKeptOnArrival,
+  formPrefillRevision,
+  useAlertCreation,
+} from "./useAlertCreation";
 import {
   ALERT_PREFILL_KEY,
   readAlertPrefill,
@@ -126,4 +130,45 @@ describe("useAlertCreation", () => {
       expect(formPrefillRevision.value).toBe(before + 1);
     },
   );
+
+  describe("draft kept across the push from the list-hosted form", () => {
+    const from = (name: string, query: Record<string, string> = {}) => ({
+      push: mockRouterPush,
+      currentRoute: { value: { name, query, fullPath: "/x" } },
+    });
+    const flush = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    it("is handed to the fresh add-alert view once, then forgotten", async () => {
+      mockRouterPush.mockResolvedValue(undefined);
+      useAlertCreation({
+        router: from("alertList", { action: "add" }),
+        store: mockStore,
+      }).openAlertCreation(prefill());
+      await flush();
+      expect(consumeDraftKeptOnArrival()).toBe(true);
+      expect(consumeDraftKeptOnArrival()).toBe(false);
+    });
+
+    it("is dropped when the user chooses Stay", async () => {
+      mockRouterPush.mockResolvedValue({ type: 8 });
+      useAlertCreation({
+        router: from("alertList", { action: "add" }),
+        store: mockStore,
+      }).openAlertCreation(prefill());
+      await flush();
+      expect(consumeDraftKeptOnArrival()).toBe(false);
+    });
+
+    it("is not set from a list without the form open", async () => {
+      mockRouterPush.mockResolvedValue(undefined);
+      useAlertCreation({ router: from("alertList"), store: mockStore }).openAlertCreation(
+        prefill(),
+      );
+      await flush();
+      expect(consumeDraftKeptOnArrival()).toBe(false);
+    });
+  });
 });

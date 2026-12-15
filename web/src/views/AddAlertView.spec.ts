@@ -22,7 +22,7 @@ import {
   clearAlertPrefill,
   writeAlertPrefill,
 } from "@/utils/alerts/alertPrefillStorage";
-import { formPrefillRevision } from "@/composables/alerts/useAlertCreation";
+import { formPrefillRevision, useAlertCreation } from "@/composables/alerts/useAlertCreation";
 import { ALERT_PREFILL_VERSION, type AlertPrefill } from "@/ts/interfaces/alertPrefill";
 
 vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
@@ -699,6 +699,56 @@ describe("AddAlertView.vue", () => {
       formPrefillRevision.value += 1;
       await flushPromises();
       expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(true);
+    });
+  });
+
+  describe("arriving from the list-hosted form", () => {
+    const mountFresh = async () => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as unknown as Awaited<
+        ReturnType<typeof destinationService.list>
+      >);
+      const wrapper = mount(AddAlertView, {
+        global: {
+          plugins: [store, router],
+          stubs: { AddAlert: { name: "AddAlert", props: ["draftKept"], template: "<div />" } },
+        },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+    const keepDraftFromList = async () => {
+      useAlertCreation({
+        router: {
+          push: vi.fn().mockResolvedValue(undefined),
+          currentRoute: {
+            value: { name: "alertList", query: { action: "add" }, fullPath: "/alerts" },
+          },
+        },
+        store: { state: { selectedOrganization: { identifier: "acme" } } },
+      }).openAlertCreation({
+        version: ALERT_PREFILL_VERSION,
+        source: "library",
+        sourceLabel: "Lib",
+        streamType: "logs",
+        streamName: "s",
+        queryType: "sql",
+        sql: "SELECT 1",
+        warnings: [],
+      } as AlertPrefill);
+      await flushPromises();
+    };
+
+    it("does not offer the restore dialog again after Keep draft", async () => {
+      await keepDraftFromList();
+      const wrapper = await mountFresh();
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(true);
+    });
+
+    it("offers the restore dialog on a later ordinary visit", async () => {
+      await keepDraftFromList();
+      (await mountFresh()).unmount();
+      const wrapper = await mountFresh();
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(false);
     });
   });
 });

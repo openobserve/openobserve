@@ -23,7 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="formKey"
       :modelValue="editedAlert"
       :isUpdated="isUpdated"
-      :draftKept="formKey > 0"
+      :draftKept="arrivedWithDraft || formKey > 0"
       :destinations="destinations"
       :templates="templates"
       @update:list="handleUpdateList"
@@ -51,7 +51,10 @@ import { useDelayedFlag } from "@/composables/shared/useDelayedFlag";
 import { MIN_SKELETON_MS } from "@/lib/styles/motion";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useI18nTyped } from "@/types/i18n";
-import { formPrefillRevision } from "@/composables/alerts/useAlertCreation";
+import {
+  consumeDraftKeptOnArrival,
+  formPrefillRevision,
+} from "@/composables/alerts/useAlertCreation";
 import { clearAlertPrefill, readAlertReturnTo } from "@/utils/alerts/alertPrefillStorage";
 import { ALERT_LIST_ALL_STATES } from "@/utils/alerts/alertListLink";
 import { ALERT_LIST_SAVED_NEW } from "@/utils/alerts/alertListLanding";
@@ -258,6 +261,7 @@ export default defineComponent({
 
     // A prefill picked from this form's own starter stays on this route, so the form is remade, after its leave question.
     const formKey = ref(0);
+    const arrivedWithDraft = consumeDraftKeptOnArrival();
     const addAlertRef = ref<{ confirmLeave: () => Promise<boolean> } | null>(null);
     watch(formPrefillRevision, async () => {
       if (isUpdated.value || !addAlertRef.value) return;
@@ -299,6 +303,7 @@ export default defineComponent({
       handleUpdateList,
       handleCancel,
       formKey,
+      arrivedWithDraft,
       addAlertRef,
     };
   },
