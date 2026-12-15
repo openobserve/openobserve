@@ -267,19 +267,16 @@ pub async fn get_latest_traces(
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let trace_id = get_or_create_trace_id(&headers, &Span::none());
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/latest",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-
-        (span, uuid_v7_trace_id)
+            trace_id = trace_id.clone()
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
     let user_id = &user_email.user_id;
 
@@ -385,18 +382,16 @@ pub async fn get_latest_traces_stream(
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let trace_id = get_or_create_trace_id(&headers, &Span::none());
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/latest_stream",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-        (span, uuid_v7_trace_id)
+            trace_id = trace_id.clone()
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
     let user_id = &user_email.user_id;
 

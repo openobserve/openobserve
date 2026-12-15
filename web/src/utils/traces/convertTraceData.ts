@@ -256,6 +256,12 @@ export const convertTraceServiceMapData = (
   return { options };
 };
 
+// Widest leaf label the tree makes room for, and the floating zoom controls' column.
+const TREE_LEAF_LABEL_MAX_PX = 280;
+const TREE_ZOOM_GUTTER_PX = 52;
+// Room under the last row for the canvas legend pinned to the bottom-left corner.
+const TREE_LEGEND_GUTTER_PX = 48;
+
 /**
  * Convert service graph data (nodes/edges) to ECharts tree format
  * @param graphData - Object containing nodes and edges arrays
@@ -272,6 +278,7 @@ export const convertServiceGraphToTree = (
   // indigo disc tint + glyph, larger symbol, and the radar-ping halo. On the
   // regular Service Graph tab this is false and agents render like any node.
   agentHighlight: boolean = false,
+  canvasWidth: number = 1200,
 ) => {
   // Build adjacency map for edges
   const edgesMap = new Map<string, any[]>();
@@ -349,6 +356,17 @@ export const convertServiceGraphToTree = (
   const nodeSymbolSize = Math.max(8, Math.min(TREE_NODE_SYMBOL_SIZE, Math.round(avail)));
   // Tighten the label offset from the node as things shrink.
   const labelDistance = Math.max(3, Math.round(labelFontSize / 2));
+  // Leaf labels run right of the last column: reserve the longest one and the zoom controls, not a flat 20%.
+  const longestLeafLabel = graphData.nodes.reduce(
+    (max: number, n: { id: string; label?: string }) =>
+      parentIds.has(n.id) ? max : Math.max(max, String(n.label || n.id).length),
+    0,
+  );
+  const leafLabelRoom =
+    Math.min(TREE_LEAF_LABEL_MAX_PX, Math.ceil(longestLeafLabel * labelFontSize * 0.6)) +
+    labelDistance +
+    Math.ceil(nodeSymbolSize / 2) +
+    TREE_ZOOM_GUTTER_PX;
 
   // Track all visited nodes across all trees to find orphaned components
   const globalVisited = new Set<string>();
@@ -581,6 +599,20 @@ export const convertServiceGraphToTree = (
         ]
       : treeData;
 
+  // The hidden root still takes a whole level of width; starting it off-canvas puts the real roots at the edge and widens every level gap.
+  const treeLevels = (nodes: any[]): number =>
+    nodes.length ? 1 + Math.max(...nodes.map((n: any) => treeLevels(n.children ?? []))) : 0;
+  const realLevels = treeLevels(treeData);
+  // The roots' own symbols (an agent's is the larger, ringed one) must clear the edge.
+  const rootSymbol = agentHighlight
+    ? Math.round(nodeSymbolSize * 1.3 * (104 / 56))
+    : nodeSymbolSize;
+  const firstLevelX = canvasWidth * 0.03 + rootSymbol / 2;
+  const leftInset =
+    layoutType !== "vertical" && treeData.length > 1 && realLevels > 1
+      ? Math.round(firstLevelX - (canvasWidth - leafLabelRoom - firstLevelX) / (realLevels - 1))
+      : "3%";
+
   const options = {
     backgroundColor: "transparent", // Make chart background transparent to match graph view
     tooltip: {
@@ -595,10 +627,10 @@ export const convertServiceGraphToTree = (
         // honor those positions; orthogonal would recompute and ignore them.
         layout: "none",
         orient: layoutType === "vertical" ? "TB" : "LR",
-        left: layoutType === "vertical" ? "2%" : "3%",
-        right: layoutType === "vertical" ? "2%" : "20%",
+        left: layoutType === "vertical" ? "2%" : leftInset,
+        right: layoutType === "vertical" ? "2%" : leafLabelRoom,
         top: layoutType === "vertical" ? "8%" : "2%",
-        bottom: layoutType === "vertical" ? "8%" : "2%",
+        bottom: layoutType === "vertical" ? "8%" : TREE_LEGEND_GUTTER_PX,
         initialTreeDepth: -1,
         // Auto-shrunk to the fit-to-view compression so labels never overlap,
         // however many leaf rows there are (see the sizing block above).

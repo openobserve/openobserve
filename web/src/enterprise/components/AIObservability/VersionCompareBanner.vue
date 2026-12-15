@@ -26,37 +26,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   Renders empty when enoughSample is true AND overlap is "concurrent".
 -->
 <template>
-  <OBanner v-if="!enoughSample" variant="warning" data-test="version-compare-banner-small-sample">
-    {{ t("aiObservability.versionCompare.banner.smallSample", { nA, nB }) }}
-  </OBanner>
-  <OBanner
-    v-else-if="overlap === 'disjoint'"
-    variant="warning"
-    data-test="version-compare-banner-overlap-disjoint"
-  >
-    {{ t("aiObservability.versionCompare.banner.disjoint") }}
-  </OBanner>
-  <OBanner
-    v-else-if="overlap === 'partial'"
-    variant="warning"
-    data-test="version-compare-banner-overlap-partial"
-  >
-    {{ t("aiObservability.versionCompare.banner.partial") }}
-  </OBanner>
+  <OTooltip v-if="warning" :content="warning.full">
+    <span
+      class="text-status-warning-text inline-flex cursor-help items-center gap-1 text-sm"
+      :data-test="warning.test"
+    >
+      <OIcon name="warning" size="sm" />
+      {{ warning.short }}
+    </span>
+  </OTooltip>
 </template>
 
 <script setup lang="ts">
 import { useI18nTyped } from "@/types/i18n";
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import { computed } from "vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { OverlapState } from "@/plugins/traces/versionCompare/windows";
 
-defineProps<{
+const props = defineProps<{
   overlap: OverlapState;
   enoughSample: boolean;
   nA: number;
   nB: number;
-  deltaHours: number;
 }>();
 
 const { t } = useI18nTyped();
+
+const warning = computed(() => {
+  if (!props.enoughSample) {
+    return {
+      test: "version-compare-banner-small-sample",
+      short: t("aiObservability.versionCompare.banner.smallSampleShort"),
+      full: t("aiObservability.versionCompare.banner.smallSample", { nA: props.nA, nB: props.nB }),
+    };
+  }
+  if (props.overlap === "disjoint") {
+    return {
+      test: "version-compare-banner-overlap-disjoint",
+      short: t("aiObservability.versionCompare.banner.disjointShort"),
+      full: t("aiObservability.versionCompare.banner.disjoint"),
+    };
+  }
+  if (props.overlap === "partial") {
+    return {
+      test: "version-compare-banner-overlap-partial",
+      short: t("aiObservability.versionCompare.banner.partialShort"),
+      full: t("aiObservability.versionCompare.banner.partial"),
+    };
+  }
+  return null;
+});
 </script>

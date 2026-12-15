@@ -380,9 +380,24 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
     const traces = LLM_INSIGHTS_PANELS.find((p) => p.id === "traces-over-time")!;
     expect(traces.type).toBe("stacked-bar");
     const sql = compactSql(traces.query.sql);
-    const errored = "approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR')";
-    expect(sql).toContain(`approx_distinct(trace_id) - ${errored} as ok`);
-    expect(sql).toContain(`${errored} as errored`);
+    // Each trace once, at its first span, errored if any span is: the bars add up to the tiles.
+    expect(sql).toContain("histogram(first_ts, '{{interval}}') as ts");
+    expect(sql).toContain("COUNT(*) - SUM(errored) as ok");
+    expect(sql).toContain("SUM(errored) as errored");
+    expect(sql).toContain("MIN(_timestamp) as first_ts");
+    expect(sql).toContain("GROUP BY trace_id");
+    expect(traces.drill).toEqual({ byTraceStart: true });
+    // The agent filter narrows the per-trace read, not the outer bucketing.
+    const rendered = renderPanelSql(traces.query.sql, {
+      stream: "s",
+      startTime: 0,
+      endTime: 1,
+      interval: "",
+      agentFilter: "gen_ai_agent_name = 'a'",
+    });
+    expect(rendered).toContain(
+      "WHERE trace_id IS NOT NULL AND (gen_ai_agent_name = 'a') GROUP BY trace_id",
+    );
     expect(traces.query.measures?.map((m) => [m.field, m.errored])).toEqual([
       ["ok", false],
       ["errored", true],
@@ -402,7 +417,7 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
   });
 
   // What fails, by message: the rows the errors chart cannot show.
-  it("top-errors groups errored spans by message, most traces first", () => {
+  it("top-errors groups errored spans by message, most traces first, ties in a stable order", () => {
     const top = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors")!;
     expect(top.type).toBe("error-table");
     expect(top.drill).toEqual({ seriesSql: ERROR_MESSAGE_SQL, errored: true });
@@ -412,7 +427,7 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
       expect(sql).toContain(alias);
     }
     expect(sql).toContain("WHERE span_status = 'ERROR'");
-    expect(sql).toMatch(/ORDER BY traces DESC LIMIT 10$/);
+    expect(sql).toMatch(/ORDER BY traces DESC, last_seen DESC, message LIMIT 10$/);
   });
 
   it("latency-trend is each model's p95 per time bucket, not stacked", () => {

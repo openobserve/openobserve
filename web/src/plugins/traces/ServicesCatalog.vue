@@ -590,9 +590,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <span
                     v-if="row.infer_service_name && row.infer_service_system"
                     class="text-text-secondary max-w-24 shrink-0 truncate text-xs"
-                    :title="row.infer_service_system"
                     data-test="services-catalog-service-system"
-                    >{{ row.infer_service_system }}</span
+                    ><OTooltip overflow-only />{{ row.infer_service_system }}</span
                   >
                 </div>
                 <span

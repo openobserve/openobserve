@@ -117,67 +117,71 @@
 
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
         <template v-if="currentTab === 'configuration'">
-          <RemoteTaskDetailSection
+          <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.identity')"
             data-test="ai-remote-task-detail-identity"
           >
-            <dl :class="FIELD_GRID">
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.name") }}</dt>
-              <dd class="font-mono">{{ task.name }}</dd>
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.description") }}</dt>
-              <dd>
+            <ODescriptionList dense>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.name')">
+                <span class="font-mono">{{ task.name }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.description')">
                 {{ task.description || t("aiObservability.remoteTasks.detail.noDescription") }}
-              </dd>
-            </dl>
-          </RemoteTaskDetailSection>
+              </ODescriptionItem>
+            </ODescriptionList>
+          </OFormSection>
 
-          <RemoteTaskDetailSection
+          <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.endpoint')"
             data-test="ai-remote-task-detail-endpoint"
           >
-            <dl :class="FIELD_GRID">
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.url") }}</dt>
-              <dd class="font-mono break-all">{{ task.endpoint }}</dd>
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.method") }}</dt>
-              <dd><OTag type="httpMethod" :value="task.httpMethod" /></dd>
-            </dl>
-          </RemoteTaskDetailSection>
+            <ODescriptionList dense>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.url')">
+                <span class="font-mono break-all">{{ task.endpoint }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.method')">
+                <OTag type="httpMethod" :value="task.httpMethod" />
+              </ODescriptionItem>
+            </ODescriptionList>
+          </OFormSection>
 
-          <RemoteTaskDetailSection
+          <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.authentication')"
             data-test="ai-remote-task-detail-auth"
           >
-            <dl :class="FIELD_GRID">
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.auth") }}</dt>
-              <dd><OTag type="remoteTaskAuth" :value="task.auth.type" /></dd>
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.requestSigning") }}</dt>
-              <dd>
-                <span v-if="task.signing.enabled" class="text-text-body">
+            <template v-if="hasAuthSecret" #actions>
+              <OButton
+                variant="outline"
+                size="sm"
+                icon-left="key"
+                :disabled="!canEdit"
+                data-test="ai-remote-task-detail-replace-credentials"
+                @click="credentialsDialogOpen = true"
+              >
+                {{ t("aiObservability.remoteTasks.credentialsDialog.open") }}
+                <OTooltip
+                  v-if="!canEdit"
+                  side="bottom"
+                  :content="t('aiObservability.remoteTasks.statusHint.retired')"
+                />
+              </OButton>
+            </template>
+            <ODescriptionList dense>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.auth')">
+                <OTag type="remoteTaskAuth" :value="task.auth.type" />
+              </ODescriptionItem>
+              <ODescriptionItem
+                :label="t('aiObservability.remoteTasks.detail.fields.requestSigning')"
+              >
+                <span v-if="task.signing.enabled" class="inline-flex items-center gap-1">
                   {{ t("aiObservability.remoteTasks.detail.signingOn") }}
-                  <code class="font-mono">{{ signatureHeaderName }}</code>
+                  <OCode>{{ signatureHeaderName }}</OCode>
                 </span>
                 <span v-else class="text-text-secondary">
                   {{ t("aiObservability.remoteTasks.detail.signingOff") }}
                 </span>
-              </dd>
-            </dl>
-            <OButton
-              v-if="hasAuthSecret"
-              variant="outline"
-              size="sm"
-              icon-left="key"
-              class="mt-3"
-              :disabled="!canEdit"
-              data-test="ai-remote-task-detail-replace-credentials"
-              @click="credentialsDialogOpen = true"
-            >
-              {{ t("aiObservability.remoteTasks.credentialsDialog.open") }}
-              <OTooltip
-                v-if="!canEdit"
-                side="bottom"
-                :content="t('aiObservability.remoteTasks.statusHint.retired')"
-              />
-            </OButton>
+              </ODescriptionItem>
+            </ODescriptionList>
             <RemoteTaskCredentialsDialog
               v-if="hasAuthSecret && canEdit"
               v-model:open="credentialsDialogOpen"
@@ -185,74 +189,84 @@
               :entity-id="entityId"
               :auth="task.auth"
             />
-          </RemoteTaskDetailSection>
+          </OFormSection>
 
-          <RemoteTaskDetailSection
+          <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.headers')"
+            :info="t('aiObservability.remoteTasks.detail.platformHeadersNote')"
             data-test="ai-remote-task-detail-headers"
           >
-            <div v-if="task.customHeaders.length" class="flex flex-col gap-1.5">
-              <div
+            <ODescriptionList v-if="task.customHeaders.length" dense>
+              <ODescriptionItem
                 v-for="header in task.customHeaders"
                 :key="header.key"
-                class="flex flex-wrap items-center gap-2 text-xs"
+                :label="raw(header.key)"
               >
-                <code class="text-text-body rounded-default bg-card-bg px-2 py-0.5 font-mono">
-                  {{ header.key }}
-                </code>
+                <template #label>
+                  <OCode>{{ header.key }}</OCode>
+                </template>
                 <!-- A Secret-backed header reports that it is, never what. -->
                 <OTag v-if="header.usesSecret" variant="purple-soft" icon="lock">
                   {{ t("aiObservability.remoteTasks.detail.headerSecret") }}
                 </OTag>
-                <span v-else class="text-text-secondary font-mono">{{ header.value }}</span>
-              </div>
-            </div>
+                <span v-else class="font-mono">{{ header.value }}</span>
+              </ODescriptionItem>
+            </ODescriptionList>
             <span v-else class="text-text-secondary text-xs">
               {{ t("aiObservability.remoteTasks.detail.headersNone") }}
             </span>
-            <span class="text-text-secondary text-2xs mt-1.5 block">
-              {{ t("aiObservability.remoteTasks.detail.platformHeadersNote") }}
-            </span>
-          </RemoteTaskDetailSection>
+          </OFormSection>
 
-          <RemoteTaskDetailSection
+          <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.body')"
-            :meta="raw(task.contentType)"
             data-test="ai-remote-task-detail-template"
           >
-            <span v-if="!task.requestTemplate" class="text-text-secondary mb-1.5 block text-xs">
+            <template #actions>
+              <span class="text-text-secondary text-2xs font-mono">{{
+                raw(task.contentType)
+              }}</span>
+            </template>
+            <span v-if="!task.requestTemplate" class="text-text-secondary block text-xs">
               {{ t("aiObservability.remoteTasks.detail.templateDefault") }}
             </span>
-            <pre
-              class="rounded-default bg-card-bg border-border-default text-text-body m-0 max-h-56 overflow-auto border p-2 font-mono text-xs whitespace-pre-wrap"
-              >{{ task.requestTemplate || DEFAULT_REQUEST_TEMPLATE }}</pre>
-          </RemoteTaskDetailSection>
+            <OCodeBlock
+              :code="task.requestTemplate || DEFAULT_REQUEST_TEMPLATE"
+              wrap
+              :max-lines="14"
+              data-test="ai-remote-task-detail-template-code"
+            />
+          </OFormSection>
 
-          <RemoteTaskDetailSection
+          <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.contract')"
             data-test="ai-remote-task-detail-contract"
           >
-            <dl :class="FIELD_GRID">
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.responsePath") }}</dt>
-              <dd class="font-mono">{{ task.responseSchema }}</dd>
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.timeout") }}</dt>
-              <dd class="tabular-nums">{{ timeoutLabel }}</dd>
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.attempts") }}</dt>
-              <dd class="tabular-nums">{{ task.maxAttempts }}</dd>
-              <dt>{{ t("aiObservability.remoteTasks.detail.fields.concurrency") }}</dt>
-              <dd class="tabular-nums">{{ task.maxConcurrency }}</dd>
-            </dl>
-          </RemoteTaskDetailSection>
+            <ODescriptionList dense>
+              <ODescriptionItem
+                :label="t('aiObservability.remoteTasks.detail.fields.responsePath')"
+              >
+                <span class="font-mono">{{ task.responseSchema }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.timeout')">
+                <span class="tabular-nums">{{ timeoutLabel }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.attempts')">
+                <span class="tabular-nums">{{ task.maxAttempts }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.remoteTasks.detail.fields.concurrency')">
+                <span class="tabular-nums">{{ task.maxConcurrency }}</span>
+              </ODescriptionItem>
+            </ODescriptionList>
+          </OFormSection>
 
           <!-- The pinnable reference: the one string another page needs from here. -->
-          <RemoteTaskDetailSection
+          <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.reference')"
+            :info="t('aiObservability.remoteTasks.detail.taskRefHint')"
             data-test="ai-remote-task-detail-reference"
           >
             <div v-if="task.taskRef" class="flex flex-wrap items-center gap-2">
-              <code class="text-text-body rounded-default bg-card-bg px-2 py-1 font-mono text-xs">
-                {{ task.taskRef }}
-              </code>
+              <OCode>{{ task.taskRef }}</OCode>
               <OButton
                 variant="ghost"
                 size="icon-sm"
@@ -260,24 +274,25 @@
                 :aria-label="t('aiObservability.remoteTasks.detail.copyRef')"
                 data-test="ai-remote-task-detail-copy-ref"
                 @click="copyRef"
-              />
-              <span class="text-text-secondary text-2xs">
-                {{ t("aiObservability.remoteTasks.detail.taskRefHint") }}
-              </span>
+              >
+                <OTooltip
+                  side="bottom"
+                  :content="t('aiObservability.remoteTasks.detail.copyRef')"
+                />
+              </OButton>
             </div>
             <span v-else class="text-text-secondary text-xs">
               {{ t("aiObservability.remoteTasks.detail.taskRefNone") }}
             </span>
-          </RemoteTaskDetailSection>
+          </OFormSection>
 
-          <p
+          <OInlineNotice
             v-if="task.verificationError"
-            class="border-status-error-text rounded-default bg-surface-base text-status-error-text m-0 border px-4 py-3 text-xs leading-relaxed"
+            variant="error"
+            wrap
+            :text="verificationErrorText"
             data-test="ai-remote-task-detail-verification-error"
-          >
-            {{ t("aiObservability.remoteTasks.detail.verificationError") }}:
-            {{ task.verificationError }}
-          </p>
+          />
 
           <section
             class="card-container rounded-default border-border-default bg-surface-base border px-4 py-3.5"
@@ -324,10 +339,7 @@
                 <OTag type="remoteTaskStatus" :value="rowState(row)" />
               </template>
               <template #cell-taskRef="{ row }">
-                <code v-if="row.taskRef" class="text-text-body font-mono text-xs">
-                  {{ row.taskRef }}
-                </code>
-                <span v-else class="text-text-secondary">{{ DASH }}</span>
+                <OCodeCell :value="row.taskRef" :empty-label="DASH" />
               </template>
               <template #cell-endpoint="{ row }">
                 <span class="text-text-secondary font-mono text-xs">
@@ -347,13 +359,13 @@
         </template>
 
         <template v-else-if="currentTab === 'usedBy'">
-          <p
+          <OEmptyState
             v-if="!usedBy.length"
-            class="text-text-secondary border-border-default rounded-default bg-surface-base m-0 border px-4 py-3 text-xs"
+            size="inline"
+            :backdrop="false"
             data-test="ai-remote-task-detail-used-by-empty"
-          >
-            {{ t("aiObservability.remoteTasks.detail.usedByEmpty") }}
-          </p>
+            :title="t('aiObservability.remoteTasks.detail.usedByEmpty')"
+          />
           <div v-else class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
             <OTable
               :data="usedBy"
@@ -369,7 +381,7 @@
               @row-click="openExperiment"
             >
               <template #cell-pinnedVersion="{ row }">
-                <code class="text-text-body font-mono text-xs">{{ row.pinnedVersion }}</code>
+                <OCodeCell :value="row.pinnedVersion" :empty-label="DASH" />
               </template>
               <template #cell-status="{ row }">
                 <OTag type="queryStatus" :value="row.status" />
@@ -403,10 +415,18 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useSmartBack from "@/composables/useSmartBack";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import OCodeCell from "@/lib/core/Table/cells/OCodeCell.vue";
+import OCode from "@/lib/core/Code/OCode.vue";
+import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
@@ -422,7 +442,6 @@ import { discardRemoteTaskDraftMutation } from "@/services/llm-experiments.queri
 import { useMutation } from "@tanstack/vue-query";
 import RemoteTaskSigningPanel from "@/enterprise/components/AIObservability/RemoteTaskSigningPanel.vue";
 import RemoteTaskTestRunPanel from "@/enterprise/components/AIObservability/RemoteTaskTestRunPanel.vue";
-import RemoteTaskDetailSection from "@/enterprise/components/AIObservability/RemoteTaskDetailSection.vue";
 import RemoteTaskCredentialsDialog from "@/enterprise/components/AIObservability/RemoteTaskCredentialsDialog.vue";
 import { type LlmExperiment } from "@/services/llm-experiments.service";
 import { aiExperimentDetailRoute } from "./experimentRoutes";
@@ -446,11 +465,6 @@ const DASH = raw("—");
 const separator = raw("·");
 const signatureHeaderName = raw("x-o2-signature");
 
-/** One definition-list layout, applied once per block rather than on every row. */
-const FIELD_GRID =
-  "text-text-secondary m-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-xs " +
-  "[&>dt]:font-medium [&>dd]:m-0 [&>dd]:text-text-body";
-
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const entityId = computed<string>(() => String(route.params.id ?? ""));
 
@@ -471,6 +485,11 @@ const hasAuthSecret = computed(
   () => task.value?.auth.type !== "none" && Boolean(task.value?.auth.usesSecret),
 );
 const credentialsDialogOpen = ref(false);
+const verificationErrorText = computed<I18nText>(() =>
+  raw(
+    `${t("aiObservability.remoteTasks.detail.verificationError")}: ${task.value?.verificationError ?? ""}`,
+  ),
+);
 const hasDraft = computed(() => versions.value.some((version) => version.isDraft));
 const timeoutLabel = computed<I18nText>(() =>
   task.value ? raw(`${Math.round(task.value.timeoutMs / 1000)} s`) : DASH,

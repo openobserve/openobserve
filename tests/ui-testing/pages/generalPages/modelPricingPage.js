@@ -24,6 +24,8 @@ export class ModelPricingPage {
         // listTitle is kept as an alias to listTable for backward-compat.
         this.listTitle          = page.locator('[data-test="model-pricing-list-table"]');
         this.infoBtn            = page.locator('[data-test="model-pricing-info-btn"]');
+        this.moreBtn            = page.locator('[data-test="model-pricing-more-btn"]');
+        // Sync, Test match and Import live in the More menu; open it with openMoreMenu() first.
         this.refreshBtn         = page.locator('[data-test="model-pricing-refresh-btn"]');
         this.testMatchBtn       = page.locator('[data-test="model-pricing-test-match-btn"]');
         this.importBtn          = page.locator('[data-test="model-pricing-import-btn"]');
@@ -188,12 +190,28 @@ export class ModelPricingPage {
         await this.editorTitle.waitFor({ state: 'visible', timeout: 10000 });
     }
 
+    async openMoreMenu() {
+        if (!(await this.importBtn.isVisible())) await this.moreBtn.click();
+        await this.importBtn.waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    async expectMoreActionsVisible() {
+        await this.openMoreMenu();
+        await expect(this.refreshBtn).toBeVisible();
+        await expect(this.testMatchBtn).toBeVisible();
+        await expect(this.importBtn).toBeVisible();
+        await this.page.keyboard.press('Escape');
+        await expect(this.importBtn).toBeHidden();
+    }
+
     async clickImport() {
+        await this.openMoreMenu();
         await this.importBtn.click();
         await this.importFileInput.waitFor({ state: 'visible', timeout: 10000 });
     }
 
     async clickTestMatch() {
+        await this.openMoreMenu();
         await this.testMatchBtn.click();
         await this.testMatchDialog.waitFor({ state: 'visible', timeout: 10000 });
     }

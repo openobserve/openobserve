@@ -19,7 +19,7 @@ import type { Ref } from "vue";
 import type { LocationQuery } from "vue-router";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { ALL_AGENTS_VALUE } from "@/enterprise/components/onlineEvals/utils/agentFilterSql";
-import { agentOptionKey } from "@/plugins/traces/llmAgentFilter";
+import { agentOptionKey, buildAgentTraceFilter } from "@/plugins/traces/llmAgentFilter";
 
 const listAgents = vi.fn();
 
@@ -39,6 +39,10 @@ import {
   readUrlScope,
   explicitScopeMode,
   agentIdentityKey,
+  rememberScope,
+  rememberModeChoice,
+  SCOPE_MODE_CHOICE_LS_KEY,
+  SHARED_SCOPE_LS_KEY,
 } from "./useAgentScope";
 
 const t = (k: string) => k;
@@ -387,6 +391,14 @@ describe("scopeUrlQuery", () => {
     const reloaded = readUrlScope(query as LocationQuery);
     expect(resolveScopeMode(explicitScopeMode(reloaded), 0)).toBe("agent");
   });
+
+  it("leaves every-version out of the URL", () => {
+    const query = scopeUrlQuery(
+      {},
+      { mode: "agent", explicit: true, stream: "", agent: { ...agent, version: ALL_AGENTS_VALUE } },
+    );
+    expect(query).toEqual({ type: "agent", agent: "support-bot", env: "prod" });
+  });
 });
 
 describe("useAgentScope — Shape 2 (allAgents:false, Graph/Behavior)", () => {
@@ -537,14 +549,72 @@ describe("useAgentScope — Env→Agent→Version cascade (Plan 2)", () => {
     // agentNames within production: a, b
     expect(scope.agentNames.value.map((a: any) => a.value)).toEqual(["a", "b"]);
     scope.selectedAgentName.value = "a";
-    // versions within production+a: v1, v2
-    expect(scope.versions.value.map((v: any) => v.value)).toEqual(["v1", "v2"]);
+    // versions within production+a: All, v1, v2
+    expect(scope.versions.value.map((v: any) => v.value)).toEqual([ALL_AGENTS_VALUE, "v1", "v2"]);
     scope.selectedVersion.value = "v2";
     expect(scope.selectedAgent.value).toMatchObject({
       name: "a",
       env: "production",
       version: "v2",
     });
+  });
+
+  it("defaults to every version: the newest row stands in with no version, so the filter has no version clause", () => {
+    const list: GenAiAgentListItem[] = [
+      {
+        name: "cc",
+        id: "cc",
+        source_stream: "default",
+        source_stream_type: "traces",
+        env: null,
+        version: "2.1.280",
+        last_seen: 100,
+      },
+      {
+        name: "cc",
+        id: "cc",
+        source_stream: "default",
+        source_stream_type: "traces",
+        env: null,
+        version: "unknown",
+        last_seen: 300,
+      },
+      {
+        name: "cc",
+        id: "cc",
+        source_stream: "default",
+        source_stream_type: "traces",
+        env: null,
+        version: "2.1.346",
+        last_seen: 200,
+      },
+    ];
+    const scope = useAgentScope({
+      filterMode: ref<"stream" | "agent">("agent"),
+      activeStream: ref(""),
+      orgId: () => "org1",
+      getWindow: () => ({ start: 100, end: 200 }),
+      cascade: true,
+      agents: ref<GenAiAgentListItem[]>(list),
+      agentsLoaded: ref(true),
+      filterBuilder: buildAgentTraceFilter,
+      t,
+    });
+    expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
+    expect(scope.selectedAgent.value).toMatchObject({ name: "cc", version: null, last_seen: 300 });
+    expect(scope.agentFilterClause.value).not.toContain("gen_ai_agent_version");
+    scope.selectedVersion.value = "unknown";
+    expect(scope.agentFilterClause.value).toContain("gen_ai_agent_version = 'unknown'");
+  });
+
+  it("selectAgentByScope keeps a given version and otherwise means every version", () => {
+    const scope = makeCascade(CASCADE_AGENTS);
+    expect(scope.selectAgentByScope("production", "a", "v2")).toBe(true);
+    expect(scope.selectedVersion.value).toBe("v2");
+    expect(scope.selectAgentByScope("production", "a", "")).toBe(true);
+    expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
+    expect(scope.selectAgentByScope("production", "a", "gone")).toBe(true);
+    expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
   });
 
   it("auto-selects a dimension with a single value", () => {
@@ -604,13 +674,12 @@ describe("useAgentScope — Env→Agent→Version cascade (Plan 2)", () => {
     });
     scope.selectedEnv.value = "production";
     scope.selectedAgentName.value = "a";
-    // production+a has v1, v2 — versionAgnostic pins the first (v1) rather than
-    // leaving it empty, so an agent resolves.
-    expect(scope.selectedVersion.value).toBe("v1");
+    // production+a has v1, v2 — the default is every version, so an agent resolves.
+    expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
     expect(scope.selectedAgent.value).toMatchObject({
       name: "a",
       env: "production",
-      version: "v1",
+      version: null,
     });
   });
 
@@ -730,11 +799,11 @@ describe("useAgentScope — cascade with the All option (Quality)", () => {
     expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
   });
 
-  it("without the option keeps the first-value default and no All entry", () => {
+  it("without the option keeps the first-value default for env and agent and no All env", () => {
     const scope = makeScope();
     expect(scope.selectedEnv.value).toBe("prod");
     expect(scope.selectedAgentName.value).toBe("a");
-    expect(scope.selectedVersion.value).toBe("v1");
+    expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
     expect(scope.envs.value.map((o) => o.value)).toEqual(["prod", "dev", UNSET]);
   });
 });
@@ -820,6 +889,7 @@ describe("useAgentScope — agent stream (one variant in several streams)", () =
 
   it("offers one stream (no picker) when the variant sends to one stream", () => {
     const { scope } = makeScope([row("main", 100), row("other", 50, { version: "v2" })]);
+    scope.selectedVersion.value = "v1";
     expect(scope.agentStreams.value.map((o) => o.value)).toEqual(["main"]);
     expect(scope.effectiveStream.value).toBe("main");
   });
@@ -888,5 +958,67 @@ describe("scopeUrlQuery / readUrlScope — agent stream", () => {
   it("keeps a Stream-mode `stream` for the picker", () => {
     const reloaded = readUrlScope({ type: "stream", stream: "s1" });
     expect(reloaded).toMatchObject({ stream: "s1", agentStream: "" });
+  });
+});
+
+describe("readUrlScope — scope saved by another AI page", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("opens on the saved stream when the URL names no scope, leaving the mode to decide", () => {
+    rememberScope({ stream: "s1", agent: "", env: "", version: "" });
+    expect(readUrlScope({ org_identifier: "acme" })).toEqual({
+      type: null,
+      stream: "s1",
+      agent: "",
+      env: "",
+      version: "",
+      agentStream: "",
+    });
+  });
+
+  it("opens on the saved agent, its stream as the agent's stream", () => {
+    rememberScope({ stream: "side", agent: "support", env: "prod", version: "v1" });
+    expect(readUrlScope({})).toEqual({
+      type: "agent",
+      stream: "",
+      agent: "support",
+      env: "prod",
+      version: "v1",
+      agentStream: "side",
+    });
+  });
+
+  it("lets any scope in the URL win over the saved one", () => {
+    rememberScope({ stream: "s1", agent: "support", env: "", version: "" });
+    expect(readUrlScope({ stream: "s2" })).toMatchObject({ type: null, stream: "s2", agent: "" });
+  });
+
+  it("ignores a saved scope without a stream, and unreadable storage", () => {
+    rememberScope({ stream: "", agent: "support", env: "", version: "" });
+    expect(readUrlScope({}).type).toBeNull();
+    localStorage.setItem(SHARED_SCOPE_LS_KEY, "{not json");
+    expect(readUrlScope({})).toMatchObject({ type: null, stream: "", agent: "" });
+  });
+});
+
+describe("explicitScopeMode — the remembered toggle choice", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("is the mode when the URL names none", () => {
+    rememberModeChoice("stream");
+    expect(localStorage.getItem(SCOPE_MODE_CHOICE_LS_KEY)).toBe("stream");
+    expect(explicitScopeMode(readUrlScope({}))).toBe("stream");
+  });
+
+  it("loses to the URL's type and to an agent in the URL", () => {
+    rememberModeChoice("stream");
+    expect(explicitScopeMode(readUrlScope({ type: "agent" }))).toBe("agent");
+    expect(explicitScopeMode(readUrlScope({ agent: "support" }))).toBe("agent");
+  });
+
+  it("is null without a choice, so the agents list decides", () => {
+    expect(explicitScopeMode(readUrlScope({}))).toBeNull();
+    localStorage.setItem(SCOPE_MODE_CHOICE_LS_KEY, "bogus");
+    expect(explicitScopeMode(readUrlScope({}))).toBeNull();
   });
 });

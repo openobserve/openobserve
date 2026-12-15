@@ -414,10 +414,19 @@ describe("TraceDetails", () => {
       }
     });
 
+    it("hides the match counter until a search query is typed", async () => {
+      wrapper.vm.activeTab = "waterfall";
+      wrapper.vm.searchQuery = "";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="trace-details-search-results"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="trace-details-search-next-btn"]').exists()).toBe(false);
+    });
+
     it("should show search navigation buttons when there are results", async () => {
       // Search is a waterfall-view affordance — it is hidden on the flame-graph,
       // map and thread tabs.
       wrapper.vm.activeTab = "waterfall";
+      wrapper.vm.searchQuery = "checkout";
       wrapper.vm.searchResults = 5;
       wrapper.vm.currentIndex = 2;
       await wrapper.vm.$nextTick();
@@ -1296,8 +1305,73 @@ describe("TraceDetails", () => {
         await flushPromises();
 
         const idEl = standalone.find('[data-test="trace-details-trace-id"]');
+        expect(idEl.findComponent({ name: "OTooltip" }).props("content")).toBe(
+          "route-trace-id-xyz",
+        );
         expect(idEl.text()).toBe("route-trace-id-xyz");
         standalone.unmount();
+      });
+
+      describe("header layout by trace kind", () => {
+        const sessionId = "session-0123456789abcdef";
+        const datasetSize = (w: ReturnType<typeof mount>) =>
+          w.findComponent('[data-test="trace-details-dataset-trace-btn"]').props("size");
+        let savedEnterprise: string;
+        let savedEvals: unknown;
+        let savedSpans: unknown[];
+
+        beforeEach(() => {
+          savedEnterprise = config.isEnterprise;
+          savedEvals = store.state.zoConfig.online_evals_enabled;
+          config.isEnterprise = "true";
+          store.state.zoConfig.online_evals_enabled = true;
+        });
+
+        afterEach(() => {
+          config.isEnterprise = savedEnterprise;
+          store.state.zoConfig.online_evals_enabled = savedEvals;
+        });
+
+        async function mountStandalone(extra: Record<string, unknown>) {
+          const standalone = mount(TraceDetails, mountOptions);
+          await flushPromises();
+          const details = standalone.vm.searchObj.data.traceDetails;
+          savedSpans = details.spanList;
+          details.spanList = savedSpans.map((span: Record<string, unknown>) => ({
+            ...span,
+            session_id: sessionId,
+            ...extra,
+          }));
+          await flushPromises();
+          return standalone;
+        }
+
+        it("keeps a plain trace's full ids, unwrapped header and icon-only actions on a wide screen", async () => {
+          const standalone = await mountStandalone({});
+          const traceId = standalone.vm.effectiveTraceId;
+          expect(standalone.find('[data-test="trace-details-trace-id"]').text()).toBe(traceId);
+          expect(standalone.find('[data-test="trace-details-session-id"]').text()).toBe(sessionId);
+          expect(standalone.find('[data-test="trace-details-view-session"]').exists()).toBe(false);
+          expect(standalone.findComponent(OPageHeader).props("wrapBelowXl")).toBe(false);
+          expect(datasetSize(standalone)).toBe("icon-xs");
+          standalone.vm.searchObj.data.traceDetails.spanList = savedSpans;
+          standalone.unmount();
+        });
+
+        it("shortens an LLM trace's ids and lets its header wrap below xl", async () => {
+          const standalone = await mountStandalone({ gen_ai_operation_name: "chat" });
+          const traceId = standalone.vm.effectiveTraceId;
+          const idEl = standalone.find('[data-test="trace-details-trace-id"]');
+          expect(idEl.text()).toBe(traceId.slice(0, 8));
+          expect(idEl.findComponent({ name: "OTooltip" }).props("content")).toBe(traceId);
+          const session = standalone.find('[data-test="trace-details-view-session"]');
+          expect(session.text()).toBe(sessionId.slice(0, 8));
+          expect(standalone.find('[data-test="trace-details-session-id"]').exists()).toBe(false);
+          expect(standalone.findComponent(OPageHeader).props("wrapBelowXl")).toBe(true);
+          expect(datasetSize(standalone)).toBe("sm-toolbar");
+          standalone.vm.searchObj.data.traceDetails.spanList = savedSpans;
+          standalone.unmount();
+        });
       });
     });
 
@@ -1335,6 +1409,40 @@ describe("TraceDetails", () => {
       expect(local.vm.isSidebarOpen).toBe(true);
       expect(local.vm.searchObj.data.traceDetails.selectedSpanId).toBe(first.span_id);
       local.unmount();
+    });
+
+    it("a selected span hides the waterfall's timeline so its panel takes the rest of the width; closing it brings the timeline back", async () => {
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const view = mount(TraceDetails, {
+        attachTo: "#app",
+        props: {
+          mode: "embedded",
+          traceIdProp: first.trace_id,
+          streamNameProp: "default",
+          spanListProp: tracesMockData.tracesDetails.traceSpans.hits,
+          startTimeProp: 1752490492843,
+          endTimeProp: 1752490493164,
+        },
+        global: { plugins: [i18n, router], provide: { store }, stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      const tree = () => view.findComponent({ name: "TraceTree" });
+      const header = () => view.findComponent({ name: "TraceNavbar" });
+      expect(tree().props("isSidebarOpen")).toBe(false);
+      expect(header().props("isSidebarOpen")).toBe(false);
+
+      view.vm.updateSelectedSpan(first.span_id);
+      await flushPromises();
+      expect(tree().props("isSidebarOpen")).toBe(true);
+      expect(header().props("isSidebarOpen")).toBe(true);
+      expect(tree().props("leftWidth")).toBe(view.vm.leftWidth);
+      expect(header().props("splitterWidth")).toBe(view.vm.leftWidth);
+
+      view.vm.closeSidebar();
+      await flushPromises();
+      expect(tree().props("isSidebarOpen")).toBe(false);
+      expect(header().props("isSidebarOpen")).toBe(false);
+      view.unmount();
     });
 
     it("a single-span trace gets one full-width bar from its own trace window", async () => {
@@ -1500,12 +1608,12 @@ describe("TraceDetails", () => {
         expect(closeBtn.exists()).toBe(false);
       });
 
-      it("should make trace ID clickable in embedded mode", async () => {
+      it("should link the trace ID to its full view in a new tab in embedded mode", async () => {
         await embeddedWrapper.vm.$nextTick();
         const traceId = embeddedWrapper.find('[data-test="trace-details-trace-id"]');
-        if (traceId.exists()) {
-          expect(traceId.classes()).toContain("cursor-pointer");
-        }
+        expect(traceId.element.tagName).toBe("A");
+        expect(traceId.attributes("href")).toBe(embeddedWrapper.vm.fullViewHref());
+        expect(traceId.attributes("target")).toBe("_blank");
       });
 
       it("should show open_in_new icon next to trace ID in embedded mode", () => {

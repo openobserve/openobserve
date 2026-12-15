@@ -15,7 +15,10 @@
 
 const listByFolderId = vi.fn();
 const createAlert = vi.fn(async () => ({}));
-const streamLists: Record<string, Array<{ name: string; settings: object }>> = {};
+const streamLists: Record<
+  string,
+  Array<{ name: string; settings: object; stats?: { doc_time_max: number } }>
+> = {};
 
 vi.mock("@/services/alerts", () => ({
   default: {
@@ -30,6 +33,10 @@ vi.mock("@/composables/useStreams", () => ({
   }),
 }));
 
+vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
+  default: { listAgents: vi.fn(async () => Promise.reject(new Error("no agents"))) },
+}));
+
 vi.mock("@/services/alert_destination", () => ({
   default: { list: vi.fn(async () => ({ data: [] })) },
 }));
@@ -37,6 +44,14 @@ vi.mock("@/services/alert_destination", () => ({
 vi.mock("@/utils/commons", () => ({
   getFoldersListByType: vi.fn(async () => [{ folderId: "f1", name: "AI agents" }]),
   createFolderByType: vi.fn(),
+}));
+
+let scoreConfigs: unknown[] = [];
+vi.mock("@/services/online-evals.service.queries", () => ({
+  scoreConfigsQuery: () => ({
+    queryKey: ["ai-alert-pack-spec-configs", Math.random()],
+    queryFn: async () => scoreConfigs,
+  }),
 }));
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
@@ -85,6 +100,7 @@ beforeEach(() => {
   createAlert.mockImplementation(async () => ({}));
   streamLists.traces = [{ name: "default", settings: {} }];
   streamLists.logs = [];
+  scoreConfigs = [];
 });
 
 describe("AiAlertPackDialog — alerts already installed", () => {
@@ -116,6 +132,24 @@ describe("AiAlertPackDialog — alerts already installed", () => {
     const button = wrapper.find('[data-test="primary"]');
     expect(button.text()).toBe("aiAlertPack.allInstalled");
     expect(button.attributes("disabled")).toBeDefined();
+  });
+});
+
+describe("AiAlertPackDialog — default stream", () => {
+  it("opens on the customer stream with the newest traffic when the page names none", async () => {
+    listByFolderId.mockResolvedValue(installed());
+    streamLists.traces = [
+      { name: "older", settings: {}, stats: { doc_time_max: 1 } },
+      { name: "_evaluator", settings: {}, stats: { doc_time_max: 99 } },
+      { name: "newer", settings: {}, stats: { doc_time_max: 9 } },
+    ];
+    const wrapper = mount(AiAlertPackDialog, {
+      props: { open: true },
+      global: { stubs: { ODialog: ODialogStub, OSelect: true } },
+    });
+    await flushPromises();
+
+    expect((wrapper.vm as unknown as { stream: string }).stream).toBe("newer");
   });
 });
 
@@ -159,6 +193,43 @@ describe("AiAlertPackDialog — each rule waits for its own stream", () => {
     expect(wrapper.find('[data-test="ai-alert-pack-no-trace-stream"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="ai-alert-pack-summary"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="primary"]').attributes("disabled")).toBeDefined();
+  });
+});
+
+describe("AiAlertPackDialog — score drop", () => {
+  it("waits for a score config with a healthy rule", async () => {
+    listByFolderId.mockResolvedValue(installed());
+    streamLists.logs = [{ name: "_llm_scores", settings: {} }];
+    scoreConfigs = [{ entity_id: "c1", data_type: "numeric", healthy_threshold: null }];
+    const wrapper = await mountDialog();
+
+    expect(wrapper.find('[data-test="ai-alert-pack-rule-score_drop"]').text()).toContain(
+      "aiAlertPack.waits.scoreRules",
+    );
+    await wrapper.find('[data-test="primary"]').trigger("click");
+    await flushPromises();
+    expect(createdNames()).not.toContain("ai_score_drop");
+  });
+
+  it("installs a query built from each config's own healthy rule", async () => {
+    listByFolderId.mockResolvedValue(installed());
+    streamLists.logs = [{ name: "_llm_scores", settings: {} }];
+    scoreConfigs = [
+      {
+        entity_id: "c1",
+        data_type: "numeric",
+        healthy_threshold: { value: 0.2, direction: "lte" },
+      },
+    ];
+    const wrapper = await mountDialog();
+    await wrapper.find('[data-test="primary"]').trigger("click");
+    await flushPromises();
+
+    const call = createAlert.mock.calls.find((c: any[]) => c[1].name === "ai_score_drop") as any[];
+    expect(call[1].stream_name).toBe("_llm_scores");
+    expect(call[1].query_condition.sql).toContain(
+      "WHEN score_config_id = 'c1' THEN CASE WHEN value_numeric IS NULL THEN NULL WHEN value_numeric > 0.2 THEN 1",
+    );
   });
 });
 

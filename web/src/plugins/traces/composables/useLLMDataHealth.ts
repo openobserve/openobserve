@@ -60,6 +60,9 @@ export function useLLMDataHealth() {
   let samplesSeq = 0;
   let last: { orgId: string; params: DataHealthParams } | null = null;
   let lastKey = "";
+  // What showed before the load in flight; Cancel puts it back.
+  let shown: { health: DataHealthResponse | null; checkedWindow: TimeWindow | null; key: string } =
+    { health: null, checkedWindow: null, key: "" };
 
   function clearSamples() {
     samplesSeq++;
@@ -73,6 +76,8 @@ export function useLLMDataHealth() {
       return;
     }
     const key = scopeKey(orgId, params);
+    if (!loading.value)
+      shown = { health: health.value, checkedWindow: checkedWindow.value, key: lastKey };
     if (key !== lastKey) {
       // Another scope's answer must not show while this one loads.
       health.value = null;
@@ -102,6 +107,16 @@ export function useLLMDataHealth() {
     } finally {
       if (mine === seq) loading.value = false;
     }
+  }
+
+  /** The check has no abort, so a cancelled one runs on and its answer is dropped; the last check stays shown. */
+  function cancel() {
+    if (!loading.value) return;
+    seq++;
+    loading.value = false;
+    health.value = shown.health;
+    checkedWindow.value = shown.checkedWindow;
+    lastKey = shown.key;
   }
 
   /** Sample trace ids for the last scope + window; a no-op once loaded or loading. */
@@ -146,5 +161,6 @@ export function useLLMDataHealth() {
     fetchHealth,
     fetchSamples,
     reset,
+    cancel,
   };
 }

@@ -51,34 +51,24 @@
           </span>
         </div>
 
-        <div class="flex flex-col gap-1">
-          <span class="o-input-label text-compact text-input-label-text leading-tight font-medium">
-            {{ t("aiObservability.playground.sampleInput") }}
-          </span>
-          <div
-            class="border-border-default rounded-default bg-surface-subtle text-text-body max-h-64 overflow-y-auto px-2.5 py-2 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"
-            data-test="ai-playground-sample-full-input"
-          >
-            {{ raw(selectedItem.inputPreview || selectedItem.input) }}
-          </div>
-        </div>
+        <OTextarea
+          :model-value="selectedItem.inputPreview || selectedItem.input"
+          :label="t('aiObservability.playground.sampleInput')"
+          readonly
+          autogrow
+          :max-rows="12"
+          data-test="ai-playground-sample-full-input"
+        />
 
-        <div class="flex flex-col gap-1">
-          <span class="o-input-label text-compact text-input-label-text leading-tight font-medium">
-            {{ t("aiObservability.playground.sampleExpected") }}
-          </span>
-          <div
-            class="border-border-default rounded-default bg-surface-subtle text-text-body max-h-64 overflow-y-auto px-2.5 py-2 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"
-            :class="selectedItem.expectedOutput ? '' : 'text-text-secondary italic'"
-            data-test="ai-playground-sample-full-expected"
-          >
-            {{
-              selectedItem.expectedOutput
-                ? raw(selectedItem.expectedOutput)
-                : t("aiObservability.playground.sampleNoExpected")
-            }}
-          </div>
-        </div>
+        <OTextarea
+          :model-value="selectedItem.expectedOutput ?? ''"
+          :label="t('aiObservability.playground.sampleExpected')"
+          :placeholder="t('aiObservability.playground.sampleNoExpected')"
+          readonly
+          autogrow
+          :max-rows="12"
+          data-test="ai-playground-sample-full-expected"
+        />
       </template>
 
       <template v-else>
@@ -112,7 +102,6 @@
            the dataset, not as something waiting to be picked from. -->
         <template v-else>
           <span
-            id="ai-playground-sample-item-label"
             class="o-input-label text-compact text-input-label-text -mb-1 leading-tight font-medium"
           >
             {{ t("aiObservability.playground.sampleItem") }}
@@ -120,78 +109,69 @@
           <!-- Stacked, not two columns: a dataset input is usually a paragraph,
              and a single-line cell truncates away the part that distinguishes
              one case from the next. -->
-          <div
-            class="flex max-h-96 flex-col gap-1.5 overflow-y-auto"
-            role="radiogroup"
-            aria-labelledby="ai-playground-sample-item-label"
+          <ORadioGroup
+            :model-value="selectedItemId"
+            :label="t('aiObservability.playground.sampleItem')"
+            orientation="vertical"
+            class="max-h-96 gap-1.5! overflow-y-auto"
+            @update:model-value="selectedItemId = String($event)"
           >
-            <button
-              v-for="(item, position) in items"
-              :key="item.rowId"
-              type="button"
-              role="radio"
-              :aria-checked="item.id === selectedItemId"
-              class="rounded-default flex cursor-pointer items-start gap-2 border px-2.5 py-2 text-left transition-colors"
-              :class="
-                item.id === selectedItemId
-                  ? 'border-accent bg-surface-selected'
-                  : 'border-border-default hover:bg-surface-hover'
-              "
-              :data-test="`ai-playground-sample-item-${from + position}`"
-              @click="selectedItemId = item.id"
-            >
-              <!-- The marker, not just a tinted border: a highlighted card reads
-                 as hover, a filled radio reads as chosen. -->
-              <OIcon
-                :name="
-                  item.id === selectedItemId ? 'radio-button-checked' : 'radio-button-unchecked'
-                "
-                size="sm"
-                class="mt-0.5 shrink-0"
-                :class="item.id === selectedItemId ? 'text-accent' : 'text-text-muted'"
-                aria-hidden="true"
-              />
-              <div class="flex min-w-0 flex-1 flex-col gap-1">
-                <!-- Every row stays the same two lines. `wrap-break-word` is
-                   what keeps an unbroken 400-character token inside the row
-                   instead of pushing a scrollbar across the dialog. -->
-                <div class="flex items-start gap-1.5">
-                  <OTag variant="blue-soft" size="xs" shape="rounded" :label="inputToken" />
-                  <span
-                    class="text-text-body line-clamp-2 min-w-0 flex-1 text-xs leading-relaxed wrap-break-word"
-                  >
-                    {{ raw(previewOf(item.inputPreview || item.input)) }}
-                  </span>
-                </div>
-                <div class="flex items-start gap-1.5">
-                  <OTag variant="amber-soft" size="xs" shape="rounded" :label="expectedToken" />
-                  <span
-                    class="text-text-secondary line-clamp-1 min-w-0 flex-1 text-xs wrap-break-word"
-                    :class="item.expectedOutput ? '' : 'italic'"
-                  >
-                    {{
-                      item.expectedOutput
-                        ? raw(previewOf(item.expectedOutput))
-                        : t("aiObservability.playground.sampleNoExpected")
-                    }}
-                  </span>
-                </div>
+            <div v-for="(item, position) in items" :key="item.rowId" class="flex items-start gap-1">
+              <div class="flex min-w-0 flex-1">
+                <ORadio
+                  :value="item.id"
+                  variant="card"
+                  size="sm"
+                  :data-test="`ai-playground-sample-item-${from + position}`"
+                >
+                  <template #label>
+                    <span class="flex min-w-0 flex-col gap-1 font-normal">
+                      <!-- `wrap-break-word` keeps an unbroken 400-character token inside the row. -->
+                      <span class="flex items-start gap-1.5">
+                        <OTag variant="blue-soft" size="xs" shape="rounded" :label="inputToken" />
+                        <span
+                          class="text-text-body line-clamp-2 min-w-0 flex-1 text-xs leading-relaxed wrap-break-word"
+                        >
+                          {{ raw(previewOf(item.inputPreview || item.input)) }}
+                        </span>
+                      </span>
+                      <span class="flex items-start gap-1.5">
+                        <OTag
+                          variant="amber-soft"
+                          size="xs"
+                          shape="rounded"
+                          :label="expectedToken"
+                        />
+                        <span
+                          class="text-text-secondary line-clamp-1 min-w-0 flex-1 text-xs wrap-break-word"
+                          :class="item.expectedOutput ? '' : 'italic'"
+                        >
+                          {{
+                            item.expectedOutput
+                              ? raw(previewOf(item.expectedOutput))
+                              : t("aiObservability.playground.sampleNoExpected")
+                          }}
+                        </span>
+                      </span>
+                    </span>
+                  </template>
+                </ORadio>
               </div>
-              <!-- Reading the whole case is its own view, not a taller row: a
-                 dataset input can be pages long, and a row that grows to fit it
-                 pushes every other candidate off the screen. -->
+              <!-- A full view, not a taller row: a dataset input can be pages long. -->
               <OButton
                 v-if="item.id === selectedItemId"
                 variant="ghost-muted"
                 size="icon-xs"
                 icon-left="open-in-full"
-                class="shrink-0"
-                :title="t('aiObservability.playground.sampleFullView')"
+                class="mt-2 shrink-0"
+                :aria-label="t('aiObservability.playground.sampleFullView')"
                 :data-test="`ai-playground-sample-expand-${from + position}`"
-                @click.stop="viewing = true"
-              />
-            </button>
-          </div>
+                @click="viewing = true"
+              >
+                <OTooltip :content="t('aiObservability.playground.sampleFullView')" />
+              </OButton>
+            </div>
+          </ORadioGroup>
         </template>
 
         <!-- Paging, not searching: the items endpoint takes `from`/`size` and no
@@ -237,7 +217,10 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTextarea from "@/lib/forms/Input/OTextarea.vue";
+import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
+import ORadio from "@/lib/forms/Radio/ORadio.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";

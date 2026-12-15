@@ -1,6 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 //
-// Shared date range for LLM Insights and LLM Sessions, mirrored to one localStorage key; Quality keeps its own range in the URL.
+// Date range shared by every AI page, mirrored to one localStorage key; Quality also keeps its range in the URL.
 
 import { ref, watch } from "vue";
 

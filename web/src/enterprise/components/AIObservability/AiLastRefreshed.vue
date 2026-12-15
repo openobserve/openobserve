@@ -21,14 +21,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   timestamp. Ticks every 10s so it stays current between refreshes.
 -->
 <template>
-  <span
-    v-if="lastRunAt"
-    class="inline-flex items-center gap-1.5"
-    :title="title"
-    :data-test="dataTest"
-  >
+  <span v-if="shownRunAt" class="inline-flex items-center gap-1.5" :data-test="dataTest">
+    <OTooltip :content="title" />
     <span :class="['size-2 shrink-0 rounded-full transition-colors duration-700', dotClass]" />
-    <!-- Phones keep the staleness dot; the age stays in the title tooltip. -->
+    <!-- Phones keep the staleness dot; the age stays in the tooltip. -->
     <span
       class="text-text-secondary text-xs whitespace-nowrap tabular-nums select-none max-md:hidden"
     >
@@ -40,6 +36,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -54,6 +52,27 @@ const props = withDefaults(
 
 const { t } = useI18nTyped();
 
+// Cancel keeps the stamp of the data still shown (never "just now") until the next load starts.
+const cancelView = useAiCancelViewState();
+// undefined = not frozen.
+const frozen = ref<number | null | undefined>(undefined);
+function freeze() {
+  frozen.value = props.lastRunAt;
+}
+// Sync, so the stamp is taken before the cancelled load's own stamp reaches this prop.
+if (cancelView) watch(cancelView.cancelCount, freeze, { flush: "sync" });
+watch(
+  () => props.loading,
+  (loading) => {
+    if (loading) frozen.value = undefined;
+  },
+);
+const shownRunAt = computed(() => {
+  if (cancelView?.cancelled.value) return null;
+  return frozen.value === undefined ? props.lastRunAt : frozen.value;
+});
+defineExpose({ freeze });
+
 const now = ref(Date.now());
 let tickId: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
@@ -63,13 +82,10 @@ onBeforeUnmount(() => {
   if (tickId) clearInterval(tickId);
 });
 // A fresh refresh should reset to "just now" immediately, not wait for the tick.
-watch(
-  () => props.lastRunAt,
-  () => (now.value = Date.now()),
-);
+watch(shownRunAt, () => (now.value = Date.now()));
 
 const staleSeconds = computed(() =>
-  props.lastRunAt ? Math.floor((now.value - props.lastRunAt) / 1000) : Infinity,
+  shownRunAt.value ? Math.floor((now.value - shownRunAt.value) / 1000) : Infinity,
 );
 const relativeTime = computed<I18nText>(() => {
   const sec = staleSeconds.value;
@@ -89,9 +105,9 @@ const dotClass = computed(() => {
   return "bg-refresh-dot-critical";
 });
 const title = computed<I18nText>(() =>
-  props.lastRunAt
+  shownRunAt.value
     ? t("refreshButton.lastRefreshed", {
-        time: new Date(props.lastRunAt).toLocaleTimeString(),
+        time: new Date(shownRunAt.value).toLocaleTimeString(),
       })
     : t("refreshButton.notYetRefreshed"),
 );

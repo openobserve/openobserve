@@ -115,7 +115,12 @@ describe("useQualityDetail", () => {
     const { state, api } = mountDetail();
     await flushPromises();
     expect(timeline).toHaveBeenCalledTimes(1);
-    expect(timeline).toHaveBeenCalledWith("default", "cfg-1", { start_time: 10, end_time: 20 });
+    expect(timeline).toHaveBeenCalledWith(
+      "default",
+      "cfg-1",
+      { start_time: 10, end_time: 20 },
+      expect.any(AbortSignal),
+    );
     expect(api().timeline.value).toEqual([BUCKET]);
 
     api().setPage(2);
@@ -133,12 +138,17 @@ describe("useQualityDetail", () => {
     state.scope.value = "trace";
     state.agentParams.value = { agent_name: "alpha" };
     await flushPromises();
-    expect(timeline).toHaveBeenLastCalledWith("default", "cfg-1", {
-      start_time: 10,
-      end_time: 20,
-      scope: "trace",
-      agent_name: "alpha",
-    });
+    expect(timeline).toHaveBeenLastCalledWith(
+      "default",
+      "cfg-1",
+      {
+        start_time: 10,
+        end_time: 20,
+        scope: "trace",
+        agent_name: "alpha",
+      },
+      expect.any(AbortSignal),
+    );
   });
 
   it("keeps the trend on screen while a new window loads, but not across configs", async () => {
@@ -160,12 +170,17 @@ describe("useQualityDetail", () => {
   it("asks for the first page of 10 and takes the counts from distribution[]", async () => {
     const { api } = mountDetail();
     await flushPromises();
-    expect(scores).toHaveBeenCalledWith("default", "cfg-1", {
-      start_time: 10,
-      end_time: 20,
-      from: 0,
-      size: SCORES_PAGE_SIZE,
-    });
+    expect(scores).toHaveBeenCalledWith(
+      "default",
+      "cfg-1",
+      {
+        start_time: 10,
+        end_time: 20,
+        from: 0,
+        size: SCORES_PAGE_SIZE,
+      },
+      expect.any(AbortSignal),
+    );
     expect(api().summary.value).toEqual({ total: 25, unhealthy: 6, status: "attention" });
     expect(api().selected.value?.id).toBe("s0");
   });

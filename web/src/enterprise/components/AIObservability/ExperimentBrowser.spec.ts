@@ -238,8 +238,8 @@ describe("ExperimentBrowser", () => {
     });
 
     const cell = wrapper.get('[data-test="cell-status-scoring"]');
-    expect(cell.text()).toContain("Scoring");
-    expect(cell.text()).not.toContain("Completed");
+    expect(cell.text()).toContain("aiObservability.experiments.statusLabel.scoring");
+    expect(cell.text()).not.toContain("statusLabel.completed");
     expect(cell.text()).not.toContain("task execution finished");
   });
 
@@ -308,7 +308,7 @@ describe("ExperimentBrowser", () => {
       "ai-experiment-dataset-filter",
       "ai-experiment-name-search",
       "ai-experiment-compare",
-      "ai-experiment-refresh",
+      "ai-experiment-refresh-btn",
     ]) {
       expect(wrapper.find(`[data-test="${control}"]`).exists()).toBe(true);
     }
@@ -345,7 +345,7 @@ describe("ExperimentBrowser", () => {
       global: { stubs, plugins: [store] },
     });
 
-    await wrapper.get('[data-test="ai-experiment-refresh"]').trigger("click");
+    await wrapper.get('[data-test="ai-experiment-refresh-btn"]').trigger("click");
     expect(wrapper.emitted("refresh")).toHaveLength(1);
   });
 
@@ -373,6 +373,24 @@ describe("ExperimentBrowser", () => {
     expect(wrapper.find('[data-test="ai-experiment-row-alpha"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="ai-experiment-row-beta"]').exists()).toBe(false);
     expect(wrapper.find("button input, button button").exists()).toBe(false);
+  });
+
+  it("draws a search that matches no experiment as the shared no-results state", async () => {
+    const wrapper = mount(ExperimentBrowser, {
+      props: {
+        orgId: "acme",
+        experiments: [experiment("alpha", "dataset-a", 1)],
+        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+      },
+      global: { stubs, plugins: [store] },
+    });
+
+    await wrapper.get('[data-test="ai-experiment-name-search"]').setValue("zzz");
+    await flushPromises();
+
+    const empty = wrapper.find('[data-test="ai-experiments-empty-filtered"]');
+    expect(empty.classes()).toContain("o2-empty-state--hero");
+    expect(empty.text()).toContain("aiObservability.experiments.emptyFiltered");
   });
 
   it("calls clearBaseline when the pin is clicked on the current baseline", async () => {
@@ -567,7 +585,7 @@ describe("ExperimentBrowser", () => {
 
     expect(wrapper.find('[data-test="cell-score:safety-first"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="cell-score:quality-second"]').exists()).toBe(false);
-    expect(wrapper.get('[data-test="cell-score:quality-first"]').text()).toBe("0.800");
+    expect(wrapper.get('[data-test="cell-score:quality-first"]').text()).toBe("0.8");
     expect(wrapper.get('[data-test="cell-score:safety-second"]').text()).toBe("100% true");
   });
 
@@ -894,8 +912,11 @@ describe("ExperimentBrowser", () => {
     const column = "score:client:cfg-leak:ci_leak";
     const columns = wrapper.findComponent(stubs.OTable).props("columns") as OTableColumnDef[];
     const header = columns.find((entry) => entry.id === column);
+    // The header keeps the short name and its client mark; the tooltip names the key.
     expect(header?.header).toBe("experimentsAtScale.clientScore leak");
-    expect(header?.meta?.headerTooltip).toBe("experimentsAtScale.clientScoreTooltip ci_leak");
+    expect(header?.meta?.headerTooltip).toBe(
+      "experimentsAtScale.clientScore leak — experimentsAtScale.clientScoreTooltip ci_leak",
+    );
     expect(wrapper.get(`[data-test="cell-${column}-sdk-pr"]`).text()).toContain("41% true");
 
     const outcome = wrapper.get('[data-test="ai-experiment-outcome-sdk-pr"]').text();
@@ -956,7 +977,7 @@ describe("ExperimentBrowser", () => {
     expect(outcome).toContain("experimentsAtScale.outcome.regressed");
     expect(outcome).toContain("leak −10.7");
     expect(wrapper.get('[data-test="ai-experiment-newer-rerun-f4"]').text()).toContain(
-      "experimentsAtScale.newerRerun Cancelled",
+      "experimentsAtScale.newerRerun aiObservability.experiments.statusLabel.cancelled",
     );
     expect(wrapper.get('[data-test="ai-experiment-spread-f4-leak"]').text()).toContain(
       "experimentsAtScale.spread 4 ",

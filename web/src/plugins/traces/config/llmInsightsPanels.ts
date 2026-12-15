@@ -32,6 +32,7 @@ import { type I18nKey } from "@/types/i18n";
 import type { AiAlertKind } from "@/utils/alerts/prefill/fromAi";
 import { LLM_ERRORS_COLOR, LLM_TRACES_COLOR } from "@/utils/dashboard/colorPalette";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
+import { TRACE_ERRORED_SQL } from "@/plugins/traces/llmTraceOutcome";
 
 export type LLMPanelType =
   | "stacked-area"
@@ -54,7 +55,7 @@ export interface LLMPanelQuery {
   seriesField?: string;
   /** Hit field used for the y-value (or bar length). */
   valueField?: string;
-  /** i18n key for the legend label when seriesField is unset, resolved per locale. */
+  /** i18n key for the value axis title, and the legend label when seriesField is unset; resolved per locale. */
   seriesLabelKey?: I18nKey;
   /** Series drawn one per value column; `errored` picks errored (true) or error-free (false) traces on click. */
   measures?: Array<{ field: string; labelKey: I18nKey; color?: string; errored?: boolean }>;
@@ -76,8 +77,6 @@ export interface LLMPanelDef {
   id: string;
   /** i18n KEY for the panel heading, resolved by the panel component. */
   titleKey: I18nKey;
-  /** i18n KEY for the panel sub-heading. */
-  subtitleKey?: I18nKey;
   type: LLMPanelType;
   layout: LLMPanelLayout;
   query: LLMPanelQuery;
@@ -85,8 +84,8 @@ export interface LLMPanelDef {
   color?: string;
   /** Optional row cap for horizontal-bar panels (top N). */
   limit?: number;
-  /** A trace matches when any span has the `seriesSql` value; `errored` selects errored traces. */
-  drill?: { seriesSql?: string; errored?: true };
+  /** A trace matches when any span has the `seriesSql` value; `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket. */
+  drill?: { seriesSql?: string; errored?: true; byTraceStart?: true };
   /** "Create alert" from this panel: the pack template it maps to. */
   alert?: AiAlertKind;
 }
@@ -172,24 +171,27 @@ function agentOnlyTracesSql(columns: Array<[string, string]>, havingColumn: stri
 
 export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
-    // Counted like the KPI strip (approx_distinct trace_id) so the bars add up to the Traces tile.
+    // Each trace counts once, in the bucket of its first span, and is errored if any span is: the bars add up to the Traces and Error rate tiles.
     id: "traces-over-time",
     titleKey: "aiObservability.panels.tracesOverTime.title",
-    subtitleKey: "aiObservability.panels.tracesOverTime.subtitle",
     type: "stacked-bar",
     layout: { colSpan: 1 },
-    // A click lists the bucket's traces of the clicked series (`measures[].errored`).
-    drill: {},
+    // A click lists the traces of the clicked series (`measures[].errored`) that start in the bucket.
+    drill: { byTraceStart: true },
     alert: "failure_rate",
     query: {
       // No LLM_SPAN_FILTER: failures land on deep child spans without gen_ai_operation_name.
       sql: `
         SELECT
-          histogram(_timestamp, '{{interval}}') as ts,
-          approx_distinct(trace_id) - approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as ok,
-          approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as errored
-        FROM {{stream}}
-        WHERE trace_id IS NOT NULL
+          histogram(first_ts, '{{interval}}') as ts,
+          COUNT(*) - SUM(errored) as ok,
+          SUM(errored) as errored
+        FROM (
+          SELECT trace_id, MIN(_timestamp) as first_ts, ${TRACE_ERRORED_SQL} as errored
+          FROM {{stream}}
+          WHERE trace_id IS NOT NULL{{scope}}
+          GROUP BY trace_id
+        )
         GROUP BY ts
         ORDER BY ts
       `,
@@ -213,7 +215,6 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
     id: "latency-trend",
     titleKey: "aiObservability.panels.latencyByModel.title",
-    subtitleKey: "aiObservability.panels.latencyByModel.subtitle",
     // Not stacked: percentiles of two models do not add up.
     type: "line",
     layout: { colSpan: 1 },
@@ -232,8 +233,9 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
       `,
       timeField: "ts",
       seriesField: "model",
-      // The alias is the axis label; the unit formatter adds ms / s.
+      // The unit formatter adds ms / s.
       valueField: "p95",
+      seriesLabelKey: "aiObservability.panels.latencyByModel.axis",
       valueFormat: "latency-ms",
       topSeries: { n: 10, others: false },
     },
@@ -242,12 +244,11 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     // `operation` uses MIN so it is stable across reloads.
     id: "top-errors",
     titleKey: "aiObservability.panels.topErrors.title",
-    subtitleKey: "aiObservability.panels.topErrors.subtitle",
     type: "error-table",
     layout: { colSpan: 1 },
     drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true },
     query: {
-      // No LLM_SPAN_FILTER, for the same reason as traces-over-time.
+      // No LLM_SPAN_FILTER, for the same reason as traces-over-time. Ties break on recency, then message, so equal counts keep their order between loads.
       sql: `
         SELECT
           ${ERROR_MESSAGE_SQL} as message,
@@ -258,7 +259,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
         FROM {{stream}}
         WHERE span_status = 'ERROR'
         GROUP BY ${ERROR_MESSAGE_SQL}
-        ORDER BY traces DESC
+        ORDER BY traces DESC, last_seen DESC, message
         LIMIT 10
       `,
     },
@@ -267,7 +268,6 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     // Every span carries the agent's canonical name, so the agent filter needs no parent climb.
     id: "failing-tools",
     titleKey: "aiObservability.panels.failingTools.title",
-    subtitleKey: "aiObservability.panels.failingTools.subtitle",
     type: "tool-table",
     layout: { colSpan: 1 },
     drill: { seriesSql: TOOL_SERIES_SQL, errored: true },
@@ -291,7 +291,6 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
     id: "cost-trend",
     titleKey: "aiObservability.panels.costTrend.title",
-    subtitleKey: "aiObservability.panels.costTrend.subtitle",
     type: "stacked-bar",
     layout: { colSpan: 1 },
     drill: { seriesSql: MODEL_SERIES_SQL },
@@ -318,6 +317,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
       timeField: "ts",
       seriesField: "model",
       valueField: "cost",
+      seriesLabelKey: "aiObservability.panels.costTrend.axis",
       valueFormat: "cost",
       topSeries: { n: 10, others: true },
     },
@@ -325,7 +325,6 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
     id: "token-trend",
     titleKey: "aiObservability.panels.tokenTrend.title",
-    subtitleKey: "aiObservability.panels.tokenTrend.subtitle",
     type: "stacked-bar",
     layout: { colSpan: 1 },
     // A click lists the bucket's traces; input and output are measures, not a filter.

@@ -47,15 +47,17 @@ describe("useOSRoutes", () => {
     expect(homeChildRoutes.slice(0, mockIngestionRoutes.length)).toEqual(mockIngestionRoutes);
   });
 
-  it("homeChildRoutes has three extra routes (the AI Monitor shell + its two siblings) beyond the mocked ingestion routes", () => {
+  it("homeChildRoutes has two extra routes (the AI Monitor shell + the online-evals redirect) beyond the mocked ingestion routes", () => {
     const { homeChildRoutes } = useOSRoutes();
-    expect(homeChildRoutes).toHaveLength(mockIngestionRoutes.length + 3);
+    expect(homeChildRoutes).toHaveLength(mockIngestionRoutes.length + 2);
   });
 
-  it("registers aiSessionDetails and the online-evals redirect alongside the AI Monitor shell", () => {
+  it("nests aiSessionDetails in the AI Monitor shell at its old URL and keeps the online-evals redirect beside it", () => {
     const { homeChildRoutes } = useOSRoutes();
-    const names = homeChildRoutes.map((r: any) => r.name ?? r.path);
-    expect(names).toContain("aiSessionDetails");
+    const aiRoute = homeChildRoutes.find((r: any) => r.path === "ai");
+    expect(aiRoute.children.find((c: any) => c.name === "aiSessionDetails")).toMatchObject({
+      path: "session-details",
+    });
     expect(homeChildRoutes.find((r: any) => r.path === "online-evals")).toMatchObject({
       redirect: { name: "aiEvaluations" },
     });
@@ -115,6 +117,7 @@ describe("useOSRoutes", () => {
       "aiObservability",
       "aiLLMInsights",
       "aiSessions",
+      "aiSessionDetails",
       "aiUsers",
       "aiBudgets",
       "modelPricing",

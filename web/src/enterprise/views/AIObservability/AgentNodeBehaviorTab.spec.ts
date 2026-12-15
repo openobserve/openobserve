@@ -10,6 +10,9 @@ vi.mock("@/services/agent_signals", () => ({
   default: { getAgentSignals: (...args: any[]) => mockGetAgentSignals(...args) },
 }));
 
+vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
+  useLLMStreamQuery: () => ({ runCancellable: vi.fn(), cancelAll: vi.fn() }),
+}));
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),
 }));

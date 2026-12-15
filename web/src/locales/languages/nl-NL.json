@@ -308,6 +308,12 @@
       "action": "Nieuwe prompt",
       "actionDesc": "Schrijf een tekst- of chatprompt"
     },
+    "noPromptsInFolder": {
+      "title": "Geen prompts in deze map",
+      "description": "Deze map is leeg. Voeg hier een prompt toe of verplaats een prompt uit een andere map.",
+      "action": "Nieuwe prompt",
+      "actionDesc": "Een prompt in deze map maken"
+    },
     "noDatasets": {
       "title": "Maak je eerste dataset",
       "description": "Golden datasets verzamelen geannoteerde traces en beoordelingen in versiebeheerde evaluatiesets. Maak er een aan om te beginnen met cureren.",
@@ -651,6 +657,11 @@
       "action": "Query uitvoeren",
       "actionDesc": "Dezelfde query opnieuw uitvoeren"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "Niets heeft een eigenaar nodig",
       "description": "Elk alarm dat afging, bereikte een team."
@@ -889,7 +900,6 @@
     "getStartedRUM": "Aan de slag met RUM",
     "beta": "Bèta",
     "alpha": "Alfa",
-    "optional": "optioneel",
     "play": "Afspelen",
     "pause": "Pauzeren",
     "close": "Sluiten",
@@ -6892,6 +6902,7 @@
       "openInLogs": "Openen in Logs",
       "openInMetrics": "Openen in Metrieken",
       "openInTraces": "Openen in Traces",
+      "openInAiObservability": "Openen in AI-observability",
       "openInProfiles": "Openen in Profielen",
       "setupAnother": "Nog een bron instellen",
       "connectSource": "Verbind je echte bron",
@@ -18292,9 +18303,6 @@
     "modelPricingEditor": {
       "copySuffix": " (Kopiëren)"
     },
-    "modelPricingList": {
-      "subtitle": "LLM-modelkostenconfiguratie"
-    },
     "orgStorageSettings": {
       "subtitle": "Opslagconfiguratie per organisatie",
       "awsCredentials": "AWS-referenties",
@@ -19476,7 +19484,6 @@
     "viewFilters": "Filters bekijken",
     "reviewAndApplyFilters": "Bekijk en pas filters toe op traces",
     "spansLabel": "spans",
-    "errorsLabel": "fouten",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "Foutspans, diepste eerst"
@@ -19518,7 +19525,6 @@
       "templateBadge": "sjabloon"
     },
     "sessionsList": {
-      "streamLabel": "Stream",
       "failedToLoad": "Laden van sessies is mislukt",
       "retry": "Probeer het opnieuw",
       "tokenTooltip": "Invoer: {input} · Uitgang: {output} · Totaal: {total}",
@@ -19535,8 +19541,6 @@
         "cost": "Kost",
         "status": "Status"
       },
-      "stream": "Stream",
-      "agent": "Agent",
       "noAgentsTitle": "Geen agenten in dit bereik",
       "noAgentsDescription": "Er zijn geen GenAI-agenten gedetecteerd voor het geselecteerde tijdsvenster. Probeer een groter bereik of schakel terug naar streamweergave.",
       "viewByStream": "Bekijken op stream",
@@ -19594,16 +19598,16 @@
         "turnsLoaded": "Nieuwste {loaded} geladen · {duration}",
         "errorsLead": "{errors} van {total} · Beurten",
         "errorsLeadLoaded": "{errors} van {total} · geladen turns",
-        "errorsLeadMany": "{errors} van {total} Beurten",
+        "errorsLeadMany": "{errors} van {total} beurten",
         "errorsLeadManyLoaded": "{errors} van {total} geladen turns",
         "filterErrors": "Fouten filteren",
         "resetFilters": "Filters opnieuw instellen",
-        "errorsNone": "Geen fouten · {total} Turns",
-        "errorsNoneLoaded": "Geen fouten · {total} geladen turns",
-        "latencyLead": "Gem. beurt {avg} · Traagste {slowest} ·",
-        "costLead": "Piek {peak} ·",
+        "errorsNone": "Geen fouten · {total} beurt | Geen fouten · {total} beurten",
+        "errorsNoneLoaded": "Geen fouten · {total} geladen beurt | Geen fouten · {total} geladen beurten",
+        "latencyLead": "Gem. beurt {avg} · Traagste {slowest}",
+        "costLead": "Piek {peak}",
         "tokens": "{ratio}% in cache opgeslagen",
-        "cacheImpact": "{ratio}% Hergebruikt · {tokens} Tok Read",
+        "cacheImpact": "{impact} · {tokens} Tok Read",
         "cacheHits": "· {hits} van {calls} aanroepen uit cache",
         "cacheEstimate": "De netto-impact omvat het lezen van de cache en de aanmaakkosten van de cache.",
         "cacheImpactTooltipTitle": "Uitsplitsing van cachekosten",
@@ -19780,13 +19784,9 @@
       "cost": "Kosten"
     },
     "lLMInsightsDashboard": {
-      "stream": "Stream",
-      "agent": "Agent",
       "compareEntry": "Versies vergelijken",
-      "compareEntryHint": "Vergelijk twee versies van deze agent naast elkaar",
       "failedToLoad": "Inzichten laden mislukt",
       "retry": "Opnieuw proberen",
-      "cancelledDescription": "Er zijn geen resultaten geladen. Vernieuw om Insights te laden.",
       "noAgentsInRange": "Geen agenten in dit bereik",
       "noAgentsDescription": "Er zijn geen GenAI-agenten gedetecteerd voor het geselecteerde tijdvenster. Probeer een breder bereik, schakel over naar het Stream-tabblad of configureer agenttoewijzing in de instellingen.",
       "viewByStream": "Bekijk op stream",
@@ -19885,6 +19885,7 @@
       "showCalls": "Toon aanroepen",
       "openSpanDetails": "Open span-details",
       "arguments": "Argumenten",
+      "errorType": "Fouttype",
       "result": "Resultaat",
       "empty": "(leeg)",
       "noResult": "Geen resultaat geregistreerd",
@@ -19899,6 +19900,7 @@
       "cost": "Kosten",
       "model": "Model",
       "errors": "Fouten",
+      "turnsWithoutErrorsHidden": "{n} beurten zonder fouten verborgen",
       "noSpansLoaded": "Geen spans geladen voor deze trace.",
       "noLlmTurns": "Geen LLM-beurten gedetecteerd. De trace bevat geen spans met",
       "system": "Systeem",
@@ -19913,6 +19915,10 @@
       "cacheMiss": "Cachemisser",
       "cacheMissCount": "{n} cachemissers",
       "cacheDetail": "{read} tokens uit de cache gelezen, {written} tokens geschreven",
+      "tokensDetail": "Invoer {input} + uitvoer {output} tokens",
+      "costDetail": "Kosten {cost}",
+      "cacheReadDetail": "{tokens} invoertokens uit de cache gelezen",
+      "cacheWriteDetail": "{tokens} invoertokens naar de cache geschreven",
       "error": "Fout",
       "viewSpan": "Bekijk span"
     },
@@ -19926,10 +19932,6 @@
       "invalidParameters": "Ongeldige parameters voor DAG-ophaling"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "Service",
-      "duration": "Duur",
-      "start": "Start",
       "operationPercentileBand": "{band} van {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} metingen",
       "operationBandBelowP50": "< p50",
@@ -19938,15 +19940,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "Verzoek {count} keer opnieuw verzonden | Verzoek {count} keer opnieuw verzonden",
-      "resends": "Opnieuw verzonden",
       "spanIdTitle": "Span ID: {id}",
-      "inputTokens": "Invoertokens",
-      "in": "In",
-      "outputTokens": "Uitvoertokens",
-      "out": "Uit",
       "totalCost": "Totale kosten",
-      "scores": "Scores",
-      "notScoredYet": "Nog niet gescoord",
       "preview": "Voorbeeld",
       "input": "Invoer",
       "output": "Uitvoer",
@@ -19955,7 +19950,6 @@
       "copyInput": "Invoer kopiëren",
       "copyOutput": "Uitvoer kopiëren",
       "systemInstructions": "Systeeminstructies",
-      "noDataAvailable": "Geen gegevens beschikbaar",
       "modelParameters": "Modelparameters",
       "table": "Tabel",
       "field": "Veld",
@@ -20771,7 +20765,6 @@
     "tokenPricesUnit": "— $ per 1 miljoen tokens",
     "usageKeyCol": "Gebruikssleutel",
     "noPricesDefined": "Nog geen prijzen gedefinieerd",
-    "noPricesDesc": "Gebruik de snelle installatie hierboven of voeg hieronder een prijs toe",
     "usageType": "Gebruikstype",
     "addTier": "Niveau toevoegen",
     "cancel": "Annuleer",
@@ -21014,9 +21007,6 @@
       "fixed": "Opgelost",
       "shared": "Gedeeld",
       "noData": "Geen foutdata om te vergelijken in dit venster.",
-      "subtitle": "Hoe elke foutklasse veranderde van {a} naar {b}.",
-      "introducedHint": "nieuw in {b}",
-      "fixedHint": "verdwenen in {b}",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21039,7 +21029,7 @@
       "datasets": "Datasets",
       "experiments": "Experimenten",
       "quality": "Kwaliteit",
-      "evalJobs": "Eval Jobs",
+      "evalJobs": "Eval jobs",
       "scorers": "Scorers",
       "scoreConfigs": "Score-configuraties",
       "remoteTasks": "Remote taken",
@@ -21047,11 +21037,9 @@
       "prompts": "Prompts",
       "agents": "Agenten",
       "costUsage": "Kosten en gebruik",
-      "evaluations": "Evaluaties",
-      "tools": "Tools"
+      "evaluations": "Evaluaties"
     },
     "promptManagement": {
-      "subtitle": "Maak, versioneer en publiceer herbruikbare prompts.",
       "promptSubtitle": "{type} prompt",
       "prompt": "Prompt",
       "promptId": "Prompt-ID",
@@ -21062,6 +21050,7 @@
       "versionNumber": "v{version}",
       "deleted": "verwijderd",
       "openInPlayground": "Openen in Playground",
+      "createExperiment": "Experiment maken",
       "testInPlayground": "Testen in Playground",
       "newVersion": "Nieuwe versie",
       "createNewVersion": "Nieuwe versie maken",
@@ -21191,7 +21180,6 @@
       "webhookUrlInvalid": "Voer een geldig HTTP- of HTTPS-eindpunt in.",
       "webhookEventsRequired": "Selecteer ten minste één gebeurtenis voor deze webhook.",
       "secretSavePartial": "De instellingen zijn opgeslagen, maar het ondertekeningsgeheim kon niet worden bijgewerkt. Probeer opnieuw om het geheim toe te passen.",
-      "settingsLoading": "Promptinstellingen laden…",
       "selectActivePrompt": "Selecteer een actieve prompt met hetzelfde prompttype.",
       "noCompatiblePrompts": "Geen actieve prompts komen overeen met dit prompttype. Maak in plaats daarvan een nieuwe prompt aan.",
       "savedPromptVersion": "{name} opgeslagen als v{version}.",
@@ -21200,7 +21188,6 @@
       "protectedLabelMoveMessage": "Beveiligd label {label} naar v{version} verplaatsen? Aanroepers die dit label gebruiken, ontvangen die versie.",
       "protectedLabelDeleteMessage": "Het beschermde label {name} van v{version} verwijderen? Aanroepers die dit label gebruiken, kunnen geen prompt meer vinden.",
       "webhook": "Webhook",
-      "enabled": "Ingeschakeld",
       "endpoint": "Eindpunt",
       "subscriptions": "Abonnementen",
       "webhookEvent": {
@@ -21269,30 +21256,8 @@
       "createDuplicate": "Toch prompt aanmaken",
       "tagsHelp": "Tags organiseren prompts. Labels zoals productie verwijzen naar een specifieke versie.",
       "settingsSaved": "Promptinstellingen opgeslagen.",
-      "settingsSaveError": "Kon promptinstellingen niet opslaan."
-    },
-    "itemSubtitle": {
-      "agents": "Bekijk wat je agenten aanroepen en waar ze in een lus raken of falen",
-      "costUsage": "Bekijk wie je agenten gebruikt, wat ze kosten, en begrens de uitgaven",
-      "evaluations": "Beoordeel live verkeer en voer de taken uit die het beoordelen",
-      "scorers": "De scorers die LLM-output beoordelen en de rubrics waarmee ze scoren",
-      "experiments": "Agents uitvoeren over datasets, en de HTTP-services die ze aanroepen"
-    },
-    "subtitle": {
-      "llmInsights": "Volg latentie, fouten, tokens en kosten in al je LLM-verkeer",
-      "sessions": "Bekijk en inspecteer de sessies van agenten beurtelings",
-      "agentGraph": "Zie waarmee uw agenten interageren — tools, modellen, services en datastores",
-      "agentBehavior": "Identificeer agenten die vastzitten in lussen en de fouten die ze laten falen",
-      "discovery": "Vind ongezonde traces die de moeite waard zijn om te beoordelen",
-      "queues": "Stateful review-to-do-lijsten",
-      "datasets": "Stel gouden datasets samen uit geannoteerde traces en beoordelingen",
-      "experiments": "Bekijk een voorbeeld en maak onveranderlijke offline evaluatieruns",
-      "quality": "Volg de scorekwaliteit bij evaluaties van span, trace en sessie",
-      "evalJobs": "Voer evaluatietaken uit en controleer ze tijdens al je sessies",
-      "scorers": "Creëer en beheer de scorers die LLM-resultaten beoordelen",
-      "scoreConfigs": "Configureer de scorerubrieken die voor uw evaluaties worden gebruikt",
-      "playground": "Probeer prompts en modellen naast elkaar voordat je je op een experiment vastlegt",
-      "remoteTasks": "HTTP-services die experimenten kunnen aanroepen — eenmalig gepubliceerd, geversioneerd, hergebruikt"
+      "settingsSaveError": "Kon promptinstellingen niet opslaan.",
+      "noTraffic": "Geen aanroepen van deze versie in het gekozen venster"
     },
     "annotate": {
       "button": "Annoteren",
@@ -21331,9 +21296,7 @@
         "error": "Toevoegen van dit item aan de annotatiewachtrij mislukt"
       },
       "dataset": {
-        "button": "Toevoegen aan dataset",
         "title": "Toevoegen aan dataset",
-        "hint": "Maak van {ref} een golden. De invoer wordt teruggelezen uit de trace — u schrijft de verwachte uitvoer.",
         "errors": {
           "dataset": "Selecteer een dataset",
           "expectedOutput": "Schrijf de verwachte uitvoer"
@@ -21342,7 +21305,6 @@
         "datasetPlaceholder": "Selecteer een dataset...",
         "noDatasets": "Nog geen datasets — maak er eerst een aan op de pagina Datasets.",
         "inputLabel": "Invoer",
-        "inputReadOnly": "lezen uit de trace",
         "expectedLabel": "Verwachte uitvoer",
         "expectedPlaceholder": "Schrijf de uitvoer die dit had moeten produceren...",
         "confirm": "Toevoegen aan dataset",
@@ -21394,8 +21356,9 @@
         "issue": "Probleem",
         "multiple": "Meerdere",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (gezond {operator} {threshold})",
-        "namedIssue": "{name}: {value} (gezond: {rule})",
+        "failsAtLeast": "{name} {value} · faalt, minimaal {threshold} nodig",
+        "failsAtMost": "{name} {value} · faalt, maximaal {threshold} nodig",
+        "namedIssue": "{name} {value} · faalt, {rule} nodig",
         "failingScores": "Mislukte scores",
         "failingCount": "{count} mislukt",
         "failingScoresLabel": "{count} mislukte score: {names} | {count} mislukte scores: {names}",
@@ -21423,12 +21386,19 @@
     },
     "queues": {
       "searchPlaceholder": "Annotatiewachtrijen zoeken...",
-      "newButton": "Nieuwe annotatiewachtrij",
+      "newButton": "Nieuwe wachtrij",
       "loadError": "Annotatiewachtrijen laden mislukt",
       "optionsLoadError": "Laden van scoreconfiguraties mislukt",
       "review": "Beoordelen",
       "cleared": "Gewist",
       "reviewedCount": "{reviewed} / {total} beoordeeld",
+      "editTitle": "Annotatiewachtrij bewerken",
+      "editSuccess": "Annotatiewachtrij bijgewerkt",
+      "editError": "Annotatiewachtrij bijwerken mislukt",
+      "deleteTitle": "Annotatiewachtrij verwijderen",
+      "deleteMessage": "De annotatiewachtrij {name} en de items ervan verwijderen? Reviewscores blijven behouden.",
+      "deleteSuccess": "Annotatiewachtrij verwijderd",
+      "deleteError": "Annotatiewachtrij verwijderen mislukt",
       "columns": {
         "name": "Naam",
         "description": "Beschrijving",
@@ -21450,7 +21420,6 @@
         "descriptionPlaceholder": "Waarvoor deze annotatiewachtrij dient en wie deze beoordeelt...",
         "scoreConfigsLabel": "Scoreconfiguraties",
         "scoreConfigsHint": "Een annotatiewachtrij scoort items op een of meer dimensies. Elke scoreconfiguratie is één dimensie — kies de configuraties die je wilt koppelen en zet elke configuratie vast op een versie.",
-        "scoreConfigsEmpty": "Kies de scoreconfiguraties om te koppelen.",
         "addScoreConfig": "Scoreconfiguratie toevoegen",
         "allScoreConfigsAdded": "Alle scoreconfiguraties zijn toegevoegd.",
         "loadingScoreConfigs": "Scoreconfiguraties laden...",
@@ -21478,13 +21447,16 @@
         "startReviewing": "Start beoordelen",
         "scoreConfigs": "Scoreconfiguraties ({count})",
         "targetDataset": "Doeldataset",
-        "noTargetDataset": "Geen doeldataset",
         "searchPlaceholder": "Items zoeken...",
         "allItems": "Alles",
         "inTrace": "In trace {traceId}",
         "reviewAgain": "Opnieuw beoordelen",
         "emptyTitle": "Niets om te beoordelen",
         "emptyBody": "Voeg traces, spans of sessies vanuit Discovery of een traceweergave aan deze annotatiewachtrij toe.",
+        "removeItemTitle": "Item verwijderen",
+        "removeItemMessage": "{name} uit deze annotatiewachtrij verwijderen? De reviewscores blijven behouden.",
+        "removeItemSuccess": "Item verwijderd",
+        "removeItemError": "Item verwijderen mislukt",
         "columns": {
           "refType": "Ref",
           "refId": "Referentie",
@@ -21600,7 +21572,7 @@
       "datasetFilter": "Dataset",
       "nameSearch": "Zoek experimenten",
       "emptyFiltered": "Geen experimenten voldoen aan deze filters.",
-      "groupCount": "{count} experiment(en)",
+      "groupCount": "{count} experiment | {count} experimenten",
       "viewAll": "Experimenten bekijken",
       "baseline": "Basislijn",
       "setBaseline": "Basislijn instellen",
@@ -21934,7 +21906,24 @@
         }
       },
       "selectionCount": "{count} van 2 geselecteerd",
-      "clearBaseline": "Basislijn wissen"
+      "clearBaseline": "Basislijn wissen",
+      "statusLabel": {
+        "pending": "In afwachting",
+        "queued": "In wachtrij",
+        "running": "Bezig",
+        "in_progress": "In uitvoering",
+        "scoring": "Bezig met scoren",
+        "completed": "Voltooid",
+        "ok": "OK",
+        "skipped": "Overgeslagen",
+        "error": "Fout",
+        "failed": "Mislukt",
+        "cancelled": "Geannuleerd",
+        "execution_failed": "Uitvoering mislukt",
+        "scoring_failed": "Scoren mislukt",
+        "task_failed": "Taak mislukt",
+        "score_failed": "Score mislukt"
+      }
     },
     "datasets": {
       "searchPlaceholder": "Zoek datasets...",
@@ -21999,7 +21988,6 @@
         "csvImport": {
           "button": "Items importeren",
           "title": "Dataset-items importeren",
-          "description": "Importeer datasetitems uit een CSV-bestand.",
           "fileLabel": "CSV-bestand",
           "placeholder": "Kies een CSV-bestand",
           "help": "Vereiste kolom: input. Optionele kolommen: expected_output en tags (pipe-gescheiden of JSON-array). Maximale grootte: 10 MiB.",
@@ -22026,7 +22014,6 @@
             "item": "Item",
             "versions": "Versies"
           },
-          "versionPill": "{count} versie | {count} versies",
           "sourceSection": "Bron",
           "sourceTrace": "Trace",
           "sourceSpan": "Span",
@@ -22040,7 +22027,6 @@
           "metadataSection": "Metadata",
           "metadataNote": "subsetfilterdimensies",
           "deleteButton": "Item verwijderen",
-          "versionsIntro": "Elke bewerking voegt een onveranderlijke versie toe. De nieuwste is het actieve item.",
           "versionCurrent": "Huidig",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "Geen versiegeschiedenis",
@@ -22069,15 +22055,11 @@
       "agent": "Agent",
       "version": "Versie",
       "stream": "Stream",
-      "streamHint": "Deze agentversie stuurt traces naar {count} streams. De stream die al het langst wordt gebruikt, wordt getoond tenzij je een andere kiest.",
-      "agentIdHint": "Agent-ID: {ids}",
       "noAgentIdentity": "Geen agentidentiteit gevonden",
       "noAgentIdentityDescription": "Deze LLM-spans bevatten geen agentnaam, dus ze worden per stream getoond. Koppel het attribuut dat de naam van je agent bevat om ze per agent te bekijken.",
       "noAgentIdentityAction": "GenAI Agent Mapping openen"
     },
     "agentGraph": {
-      "stream": "Stream",
-      "agent": "Agent",
       "noAgentsTitle": "Geen agents gevonden",
       "noAgentsDescription": "Er zijn geen agents gevonden in dit tijdsbereik. Probeer het tijdsbereik te vergroten, of controleer of uw traces gen_ai-agentkenmerken bevatten.",
       "versionAgnosticHint": "De topologie is hetzelfde voor alle versies — de grafiek filtert op omgeving, niet op versie. Gebruik versievergelijking om versies te vergelijken."
@@ -22085,27 +22067,24 @@
     "panels": {
       "costTrend": {
         "title": "Kostenontwikkeling",
-        "subtitle": "USD per model"
+        "axis": "Kosten"
       },
       "tokenTrend": {
         "title": "Een symbolische trend",
-        "subtitle": "tokens per model",
         "input": "Invoer",
         "output": "Uitvoer"
       },
       "latencyByModel": {
         "title": "Latentie per model",
-        "subtitle": "p50/p90/p95/p99"
+        "axis": "P95-latentie"
       },
       "tracesOverTime": {
         "title": "Verzoeken na verloop van tijd",
-        "subtitle": "aantal aanvragen per service",
         "ok": "OK",
         "errored": "Met fouten"
       },
       "topErrors": {
         "title": "Topfouten",
-        "subtitle": "top 10 foutmeldingen naar aantal getroffen traces",
         "empty": "Geen fouten in dit venster",
         "loadFailed": "Kon de fouten niet laden",
         "noMessage": "Geen foutmelding",
@@ -22118,7 +22097,6 @@
       },
       "failingTools": {
         "title": "Falende tools",
-        "subtitle": "top 10 tools op basis van mislukte aanroepen",
         "empty": "Geen mislukte toolaanroepen in dit venster",
         "loadFailed": "Kon de falende tools niet laden",
         "columns": {
@@ -22186,6 +22164,7 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "{a} met {b} vergelijken",
       "datePickerDisabled": "Vensters zijn per versie in deze modus",
       "sampledNote": "Latentie- en kostenintervallen worden berekend uit maximaal {cap} willekeurig gesamplede traces per versie.",
       "bar": {
@@ -22195,9 +22174,7 @@
         "alignSinceRollout": "Sinds elke uitrol",
         "alignSameWallClock": "Zelfde kloktijd",
         "alignManual": "Handmatig",
-        "exit": "Vergelijking afsluiten",
-        "samePickHint": "Kies twee verschillende versies om te vergelijken",
-        "autoWindow": "automatisch: {duration}"
+        "samePickHint": "Kies twee verschillende versies om te vergelijken"
       },
       "banner": {
         "smallSample": "Te weinig data om te vergelijken — A heeft {nA}, B heeft {nB}. Verbreed het venster of wacht op meer verkeer.",
@@ -22714,7 +22691,8 @@
       "noReasoning": "Geen redenering geregistreerd voor deze score.",
       "scoredAt": "Gescoord {time}",
       "moreCount": "+{count} meer",
-      "allScores": "Alle scores ({count})"
+      "allScores": "Alle scores ({count})",
+      "loadFailed": "Scores konden niet worden geladen"
     },
     "importNameRequired": "Naam *",
     "importNewNameRequired": "Nieuwe naam *",
@@ -22799,7 +22777,7 @@
     },
     "tabs": {
       "quality": "Kwaliteit",
-      "jobs": "Eval Jobs",
+      "jobs": "Eval jobs",
       "scorers": "Scorers",
       "scoreConfigs": "Score-configuraties"
     },
@@ -22828,12 +22806,9 @@
         "session": "sessie"
       },
       "tiles": {
-        "attention": "Configuraties die aandacht vereisen",
-        "ofTotal": "van {total}",
-        "attentionNote": "Toon ze",
+        "attention": "Vereist aandacht",
         "attentionTooltip": "Configuraties met minstens één ongezonde score",
-        "withoutResult": "Configuraties zonder resultaat",
-        "withoutResultTooltip": "Configuraties zonder scores in dit tijdsbereik, of zonder gezonde drempelwaarde. Klik om ze te tonen.",
+        "withoutResult": "Geen resultaat",
         "noScores": "{count} kreeg geen scores | {count} kregen geen scores",
         "noThreshold": "{count} heeft geen drempelwaarde | {count} hebben geen drempelwaarde",
         "allGiveResult": "Elke configuratie geeft een resultaat"
@@ -22841,7 +22816,7 @@
       "table": {
         "searchPlaceholder": "Configuraties filteren…",
         "openUnhealthy": "Open de ongezonde scores",
-        "configLink": "Configuratie",
+        "configLink": "Scoreconfiguratie bekijken",
         "averageRange": "gemiddelde, {min} tot {max}",
         "mostCommon": "meest voorkomend · {count} van {total}",
         "columns": {
@@ -22882,8 +22857,7 @@
           "count": "Scores"
         },
         "legendAvg": "Gem",
-        "legendThreshold": "drempel {direction} {value}",
-        "markLineHealthy": "gezond {direction} {value}",
+        "legendThreshold": "Gezond {direction} {value}",
         "filterRange": "{from} tot {to}",
         "filterBelow": "Onder {to}",
         "filterAtLeast": "{from} of meer",
@@ -22949,16 +22923,13 @@
       "intro": "Kies het scorertype. Beide zijn eersteklas opties — kies wat het beste past bij hoe u het wilt schrijven en uitvoeren.",
       "llmJudgeTitle": "LLM Judge",
       "llmJudgeDescription": "Gebruik een geconfigureerde provider om semantisch te evalueren.",
-      "llmJudgeCta": "Judge configureren",
       "remoteTitle": "Op afstand",
-      "remoteDescription": "Roep je eigen HTTP-eindpunt aan — houd de evaluatielogica binnen je eigen omgeving.",
-      "remoteCta": "Endpoint configureren"
+      "remoteDescription": "Roep je eigen HTTP-eindpunt aan — houd de evaluatielogica binnen je eigen omgeving."
     },
     "provider": {
       "backTo": "Providers",
       "createTitle": "LLM-provider aanmaken",
       "editTitle": "LLM-provider bewerken",
-      "subtitle": "Configureer het modeleindpunt dat wordt gebruikt door LLM Judge-scorers.",
       "sectionTitle": "Aanbieder",
       "nameLabel": "Naam",
       "typeLabel": "Soort provider",
@@ -23007,7 +22978,6 @@
         "thresholdHint": "Telt een score als gezond",
         "noThreshold": "Niet opgegeven",
         "noThresholdHint": "Geen drempelwaarde opgegeven — scores op deze dimensie dragen niet bij aan kwaliteitsstatussignalen.",
-        "usedByIntro": "Elke scorer die een waarde met deze dimensienaam uitvoert.",
         "usedByEmpty": "Nog geen scorers verwijzen naar deze configuratie.",
         "versionsIntro": "Elke wijziging aan bereik, categorieën of gezonde drempelwaarde maakt een nieuwe versie aan. Historische scores blijven gekoppeld aan de versie die ze heeft geproduceerd.",
         "activeVersionChip": "Actief",
@@ -23100,7 +23070,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "Scorer",
-        "refresh": "Vernieuwen",
         "scorerTypeLabel": "Scorertype",
         "providerLabel": "Provider",
         "providerUnknown": "Onbekend",
@@ -23112,7 +23081,6 @@
         "requestTemplateSection": "Verzoeksjabloon",
         "variablesSuffix": "variabele | variabelen",
         "outputSchemaSection": "Uitvoerschema",
-        "usedByIntro": "Taken en experimenten die naar deze scorer verwijzen.",
         "usedByEmpty": "Er zijn nog geen taken of experimenten die naar deze scorer verwijzen.",
         "usedByExperiment": "Experiment",
         "versions": {
@@ -23202,7 +23170,7 @@
       },
       "backTo": "Scorers",
       "badgeRemote": "Op afstand",
-      "badgeLlm": "LLM Judge",
+      "badgeLlm": "LLM-beoordelaar",
       "createTitleRemote": "Nieuwe externe scorer",
       "createTitleLlm": "Nieuwe LLM Judge-scorer",
       "editTitleRemote": "Externe scorer bijwerken",
@@ -23211,7 +23179,6 @@
       "providerHelp": "Kies de LLM-provider die deze judge aanroept. Beheer providers in {settingsLink}.",
       "providerHelpLink": "LLM-providers",
       "refreshProviders": "Providers vernieuwen",
-      "selectedPrefix": "Geselecteerd:",
       "endpointLabel": "Endpoint:",
       "defaultModelPreviewLabel": "Standaardmodel:",
       "authLabel": "Auth:",
@@ -23238,7 +23205,7 @@
       "includeReasoningLabel": "Redenering opnemen",
       "includeReasoningHint": "De judge legt uit waarom hij die score gaf; dit wordt bij elk resultaat opgeslagen.",
       "decisionProviderNote": "Beslissingsmodellen retourneren alleen een score en een redenering, dus extra velden zijn niet beschikbaar.",
-      "extraFieldsLabel": "Extra Metadata-velden (Optioneel)",
+      "extraFieldsLabel": "Extra Metadata-velden",
       "extraFieldsHint": "Vraag de judge om extra waarden bij elke score te retourneren — bijvoorbeeld een categorie of een betrouwbaarheid.",
       "extraFields": {
         "colName": "Veldnaam",
@@ -23339,7 +23306,6 @@
         "secondsSuffix": "s",
         "versionPrefix": "v",
         "eyebrow": "Evaluatietaak",
-        "refresh": "Vernieuwen",
         "targetSection": "Evaluatiedoel",
         "streamLabel": "Stream",
         "streamTypeLabel": "Streamtype",
@@ -23354,7 +23320,6 @@
         "scorerTypeLlmJudge": "LLM Judge",
         "scorerTypeRemote": "Remote",
         "producesPrefix": "Produceert",
-        "viewScorerHint": "Bekijken",
         "samplingSection": "Sampling",
         "samplingModeLabel": "Modus",
         "samplingValueLabel": "Waarde",
@@ -23509,7 +23474,7 @@
         }
       },
       "endSignal": {
-        "title": "Eindsignaal (optioneel)",
+        "title": "Eindsignaal",
         "hint": {
           "trace": "Definieer een span-voorwaarde die de trace onmiddellijk sluit wanneer een span eraan voldoet.",
           "session": "Definieer een span-voorwaarde die de sessie onmiddellijk sluit wanneer een span eraan voldoet."
@@ -23598,26 +23563,22 @@
         "scopes": {
           "span": {
             "title": "Overeenkomende spans",
-            "hint": "Zodra je een stream en filter hebt gekozen, toont dit paneel hoeveel spans je taak zal matchen.",
             "matchedSuffix": "spans gematcht · laatste 1 uur",
             "matchedLoading": "Overeenkomende spans tellen…"
           },
           "trace": {
             "title": "Overeenkomende traces",
-            "hint": "Zodra je een stream en filter hebt gekozen, toont dit paneel hoeveel traces je taak zal matchen.",
             "matchedSuffix": "traces gematcht · laatste 1 uur",
             "matchedLoading": "Overeenkomende traces tellen…"
           },
           "session": {
             "title": "Overeenkomende sessies",
-            "hint": "Zodra u een stream en filter hebt gekozen, toont dit paneel hoeveel sessies uw taak zal matchen.",
             "matchedSuffix": "overeenkomende sessies · laatste 1 uur",
             "matchedLoading": "Overeenkomende sessies tellen…"
           }
         },
         "matchedError": "Kon het aantal wedstrijden niet laden",
         "noSessionColumn": "Deze stream heeft geen sessie-id-kolom (session_id of gen_ai_conversation_id), dus sessies kunnen niet worden geteld of geschat.",
-        "matchedIncomplete": "Voltooi de filterconditie om de telling bij te werken.",
         "summaryTitle": "Samenvatting",
         "summaryName": "Naam",
         "summaryType": "Typ",
@@ -23674,7 +23635,6 @@
   "llmProviders": {
     "tabLabel": "LLM-aanbieders",
     "title": "LLM-aanbieders",
-    "subtitle": "LLM-providers voor online-evaluaties",
     "newButton": "Nieuwe provider",
     "searchPlaceholder": "Providers zoeken",
     "defaultBadge": "Standaard",
@@ -23693,7 +23653,6 @@
   "genAiAgentMapping": {
     "tabLabel": "Agenttoewijzing",
     "title": "Agenttoewijzing",
-    "subtitle": "Hoe agentidentiteit, kostentoerekening en sessietitels uit telemetrie worden gelezen",
     "identity": {
       "title": "Velden voor agentidentiteit",
       "help": "Hoe OpenObserve elke agent een naam geeft en de omgeving en versie ervan leest. Het leest eerst het standaardattribuut. Als een span dat niet heeft, wordt het eerste terugvalveld dat de span bevat gebruikt.",
@@ -26140,7 +26099,8 @@
       "synthetics": "Synthetics",
       "fleet": "Fleet",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "AI-bewaking"
     },
     "pages": {
       "global": "Globaal",
@@ -26205,7 +26165,18 @@
       "securityRecord": "Beveiliging — record openen",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "{product} composer",
-      "queryEditor": "Query-editor"
+      "queryEditor": "Query-editor",
+      "aiPrompts": "Prompts",
+      "aiDatasets": "Datasets",
+      "aiDatasetItems": "Datasetitems",
+      "aiQueues": "Annotatiewachtrijen",
+      "aiQueueItems": "Wachtrijitems",
+      "aiExperiments": "Experimenten",
+      "aiExperimentResults": "Experimentresultaten",
+      "aiRemoteTasks": "Remote taken",
+      "aiPage": "AI Observability",
+      "aiDrawer": "Detailvenster",
+      "modelPricingGaps": "Ontbrekende prijzen"
     },
     "actions": {
       "openCheatsheet": "Cheatsheet voor sneltoetsen openen",
@@ -26355,7 +26326,18 @@
       "assistantOpen": "Open {product}",
       "editorTabFocusMode": "Laat Tab de editor verlaten",
       "threadsBarOpen": "Chats openen",
-      "homeFocusAsk": "Focus op het Ask-vak"
+      "homeFocusAsk": "Focus op het Ask-vak",
+      "aiPromptsRefresh": "Lijst verversen",
+      "aiDatasetsRefresh": "Lijst verversen",
+      "aiDatasetItemsRefresh": "Lijst verversen",
+      "aiQueuesRefresh": "Lijst verversen",
+      "aiQueueItemsRefresh": "Lijst verversen",
+      "aiExperimentsRefresh": "Lijst verversen",
+      "aiExperimentResultsRefresh": "Lijst verversen",
+      "aiRemoteTasksRefresh": "Lijst verversen",
+      "aiPageRefresh": "Gegevens verversen",
+      "aiDrawerRefresh": "Gegevens verversen",
+      "modelPricingGapsRefresh": "Lijst verversen"
     }
   },
   "components": {
@@ -26599,8 +26581,8 @@
         "true": "Genormaliseerd"
       },
       "scorerType": {
-        "llmjudge": "LLM Judge",
-        "llm": "LLM Judge",
+        "llmjudge": "LLM-beoordelaar",
+        "llm": "LLM-beoordelaar",
         "remote": "Extern",
         "code": "Code"
       },
@@ -33838,16 +33820,11 @@
     },
     "users": {
       "title": "Gebruikers",
-      "subtitle": "Zie wie je agents gebruikt en wat dat kost",
       "stream": "Stream",
-      "agent": "Agent",
       "search": "Zoeken op gebruikers-id",
       "empty": "Geen spans met user.id in dit venster",
-      "sessions": "Sessies",
       "sessionsCol": "Sessies",
       "lastSeen": "Laatst gezien",
-      "count": "{n} gebruiker · gesorteerd op kosten | {n} gebruikers · gesorteerd op kosten",
-      "capped": "Top {n} gebruikers op kosten. Zoek of filter om anderen te vinden.",
       "loadFailed": "Kan gebruikers niet laden",
       "noStream": "Nog geen LLM-traces",
       "noStreamHint": "Stuur traces vanuit een LLM-app naar deze organisatie om de gebruikers hier te zien.",
@@ -33858,7 +33835,6 @@
   },
   "aiBudgets": {
     "title": "Budgetten",
-    "subtitle": "Bestedingslimieten per agent, functie en gebruiker, met een signaal dat je gateway kan afdwingen",
     "new": "Nieuw budget",
     "create": "Budget aanmaken",
     "edit": "Budget bewerken",
@@ -33878,7 +33854,6 @@
     "legacyEdit": "Aangemaakt vóór budgetten met één alarm. Verwijder en maak opnieuw aan om te bewerken.",
     "empty": "Nog geen budgetten. Een budget waarschuwt bij 80% en signaleert bij 100%.",
     "noStream": "Nog geen LLM-trace-stream in deze organisatie. Een budget leest de uitgaven uit een stream: stuur eerst LLM-traces.",
-    "signalNote": "Een budget is één alarm: waarschuwing bij 80%, kritiek bij 100%. Richt het op de webhook van je gateway (LiteLLM, Portkey) en stop aanroepen bij kritiek. OpenObserve blokkeert nooit een aanroep.",
     "unpriced": "{n} aanroep heeft deze maand geen prijs. Deze telt niet mee in een budget. | {n} aanroepen hebben deze maand geen prijs. Deze tellen niet mee in een budget.",
     "name": "Naam",
     "limits": "Wat het beperkt",
@@ -33963,7 +33938,8 @@
       "scores": "Wacht op scores",
       "traceStream": "Wacht op een trace-stream",
       "evaluator": "Wacht op evaluator-spans",
-      "perConfig": "Stel per configuratie in op Quality"
+      "perConfig": "Stel per configuratie in op Quality",
+      "scoreRules": "Wacht op een scoreconfiguratie met een gezondheidsregel"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34004,11 +33980,11 @@
       },
       "scoreDrop": {
         "title": "Scoredaling",
-        "when": "De gezonde ratio van een scoreconfiguratie zakt onder de doelwaarde"
+        "when": "Een judge faalt bij meer dan 25% van de runs van een dag (10+ runs)"
       },
       "evaluatorLag": {
         "title": "Evaluatorvertraging",
-        "when": "Scores komen meer dan 10 min na hun doelwaarden binnen (p95)"
+        "when": "Scores komen meer dan 30 min na hun doelwaarden binnen (p95)"
       }
     }
   },
@@ -34016,7 +33992,6 @@
     "title": "Evalueer {agent}",
     "titleAll": "Traces evalueren",
     "noStream": "Nog geen LLM-trace-stream in deze organisatie. Stuur LLM-traces en evalueer ze hier.",
-    "subtitle": "Maakt een scorer, een scoreconfiguratie en een gesamplede taak aan",
     "start": "Begin met evalueren",
     "fullForm": "Volledig taakformulier openen",
     "what": "Wat te controleren",
@@ -34057,6 +34032,7 @@
     "searchApply": "Toepassen",
     "searchClear": "Het filter wissen",
     "searchFailed": "Dit filter is niet uitgevoerd: {reason}",
+    "searchDottedField": "Geen veld met de naam {field}. Gebruik {name}.",
     "title": "{panel} · {series}",
     "window": "{from} tot {to}",
     "trace": "Trace",
@@ -34064,7 +34040,7 @@
     "duration": "Duur",
     "empty": "Geen traces komen overeen met deze selectie",
     "loadFailed": "Kon de overeenkomende traces niet laden",
-    "capped": "Toont de nieuwste {n} traces. Open in Traces om ze allemaal te zien.",
+    "capped": "Nieuwste {n} · {window}",
     "filterToThis": "Insights hierop filteren"
   },
   "requestTimeline": {
@@ -34079,6 +34055,7 @@
     "selfModel": "Het was allemaal de modelaanroep.",
     "selfWork": "De tijd zat in de stap zelf, niet in een onderliggende span.",
     "sameSteps": "{count} identieke stappen, elk: {sentence}",
+    "sameStepsRange": "{count} {step}-stappen duurden {min} tot {max}.",
     "logsAndMetrics": "Logs en metrieken",
     "locked": "Gecorreleerde logs, metrieken en podstatus vereisen een enterprise-licentie.",
     "lanesEmpty": "Geen gecorreleerde logs of metrieken voor deze services.",
@@ -34159,10 +34136,8 @@
     "clientScoreTooltip": "Gerapporteerd door je eigen code (clientsleutel {key}), op de schaal van deze Score Config en beoordeeld volgens het gezondheidsbeleid ervan."
   },
   "codeScorer": {
-    "typeDialogIntro": "Kies het scorertype. Alle drie zijn volwaardige opties.",
     "typeTitle": "Code",
     "typeDescription": "Voer een korte JavaScript-functie uit binnen OpenObserve. Geen provider, geen tokenkosten.",
-    "typeCta": "Code schrijven",
     "createTitle": "Nieuwe codescorer",
     "editTitle": "Codescorer bijwerken",
     "codeSection": "Code",
@@ -34256,7 +34231,6 @@
       }
     },
     "preview": {
-      "note": "Wordt bijgewerkt wanneer je het filter, de steekproef of de scorers wijzigt.",
       "estimating": "Kosten schatten…",
       "cannot": "Kosten kunnen niet worden geschat",
       "perDay": "≈ {amount} per dag"
@@ -34334,6 +34308,7 @@
       "partial": "gedeeltelijk",
       "unknown": "kosten onbekend",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "Gedeeltelijke kosten. Geen prijs voor {models}: {tokens} tokens in deze {scope} worden niet meegeteld.",
       "unknownTooltip": "Kosten onbekend. Geen prijs voor {models}: geen van de {tokens} tokens in deze {scope} heeft kosten.",
       "scopeSession": "sessie",

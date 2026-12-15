@@ -24,7 +24,7 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { formatLargeNumber } from "@/utils/zincutils";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import type { ErrorSpanSummary } from "../utils/traceErrorSummary";
 import { useErrorSpanLabel } from "./useErrorSpanLabel";
 
@@ -54,11 +54,11 @@ const spanLabel = useErrorSpanLabel();
           :class="compact ? 'py-1!' : ''"
         >
           <span class="inline-flex items-center gap-0.5"
-            >{{ formatLargeNumber(errors.length) }} {{ t("traces.errorsLabel") }}
+            >{{ t("traces.errorCount", { n: formatLargeNumber(errors.length) }, errors.length) }}
             <OIcon name="expand-more" size="xs"
           /></span>
         </OTag>
-        <OTooltip :content="raw(errors.length + ' ' + t('traces.errorsLabel'))" />
+        <OTooltip :content="t('traces.errorCount', { n: errors.length }, errors.length)" />
       </OButton>
     </template>
     <ODropdownGroup :label="t('traces.errorStrip.menuTitle')">

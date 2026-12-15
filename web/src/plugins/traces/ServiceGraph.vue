@@ -3,7 +3,8 @@
     <!-- The graph's own legend lives in the canvas, so switching Graph/Tree never resizes this row. -->
     <div
       data-test="service-graph-toolbar"
-      class="flex flex-wrap items-center gap-2 gap-y-1 p-1.5 pb-0"
+      class="flex flex-wrap items-center gap-2 gap-y-1"
+      :class="pageEdge ? 'px-page-edge pt-1.5' : 'p-1.5 pb-0'"
     >
       <!-- Stream selector (hidden when a parent drives selection, e.g. the
            Agent Graph page which selects by agent). -->
@@ -384,6 +385,11 @@ export default defineComponent({
     },
     // Hide the built-in stream dropdown when the parent owns selection.
     hideStreamSelector: {
+      type: Boolean,
+      default: false,
+    },
+    /** A full-bleed page: the toolbar sits on the page's edge, in line with the scope row above. */
+    pageEdge: {
       type: Boolean,
       default: false,
     },
@@ -864,6 +870,7 @@ export default defineComponent({
               graphContainerRef.value?.clientHeight || 700,
               // Agent highlighting (tint/size/ping) only on the Agent Graph page.
               props.agentHighlight,
+              graphContainerRef.value?.clientWidth || 1200,
             )
           : convertServiceGraphToNetwork(
               filteredGraphData.value,
@@ -1655,8 +1662,16 @@ export default defineComponent({
     );
 
     let unmounted = false;
+    // The in-flight topology request, aborted by Cancel and on unmount.
+    let loadController: AbortController | null = null;
+    const cancel = () => {
+      loadController?.abort();
+      loadController = null;
+      loading.value = false;
+    };
     onBeforeUnmount(() => {
       unmounted = true;
+      cancel();
       edgeHover.dispose();
       // Clear any pending tooltip setup
       if (pendingTooltipSetup) {
@@ -1696,6 +1711,8 @@ export default defineComponent({
 
       loading.value = true;
       error.value = null;
+      const controller = new AbortController();
+      loadController = controller;
 
       // Clear cache to force chart regeneration with fresh data
       lastChartOptions = null;
@@ -1726,6 +1743,7 @@ export default defineComponent({
           around: props.around,
           incidents: props.incidents,
           aroundIncidents: props.incidents && props.aroundIncidents,
+          signal: controller.signal,
         });
         const raw: TopologyResponse = response?.data ?? {};
         const { nodes, edges } = mapTopologyResponse(raw);
@@ -1771,6 +1789,7 @@ export default defineComponent({
         lastRunAt.value = Date.now();
         loadedInputs = inputs;
       } catch (err: any) {
+        if (controller.signal.aborted) return;
         console.error("Failed to load service graph:", err);
         emit("load-failed", err.response?.status);
 
@@ -1790,7 +1809,10 @@ export default defineComponent({
             err.response?.data?.message || err.message || t("traces.serviceGraph.errorLoadFailed");
         }
       } finally {
-        loading.value = false;
+        if (loadController === controller) {
+          loadController = null;
+          loading.value = false;
+        }
       }
       if (!unmounted && loadInputsKey() !== inputs) await loadServiceGraph();
     };
@@ -2035,6 +2057,7 @@ export default defineComponent({
     // unwraps refs, which would hand the parent a non-reactive snapshot).
     expose({
       refresh: loadServiceGraph,
+      cancel,
       loading,
       lastRunAt,
       onStreamFilterChange,

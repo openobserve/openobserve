@@ -14,6 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
+
+const { mockTraceTimeRanges } = vi.hoisted(() => ({ mockTraceTimeRanges: vi.fn() }));
+vi.mock("@/services/search", () => ({
+  default: { get_trace_time_ranges: mockTraceTimeRanges },
+}));
 import type { ExperimentResultSlot } from "@/services/llm-experiments.service";
 import {
   experimentScoreSummaryValue,
@@ -21,6 +26,7 @@ import {
   experimentTraceLocation,
   filterExperimentResultSlots,
   openExperimentTrace,
+  openLocatedExperimentTrace,
 } from "./experimentResults";
 
 describe("experiment score formatting", () => {
@@ -144,5 +150,44 @@ describe("experiment result slot filtering", () => {
 
     expect(filterExperimentResultSlots([scorerError], "error")).toEqual([scorerError]);
     expect(filterExperimentResultSlots([scorerError], "ok")).toEqual([]);
+  });
+});
+
+describe("SDK experiment traces", () => {
+  const execution = { traceId: "trace-1", timestamp: 4_000_000_000 };
+  const resolve = vi.fn((location: { query: { stream: string } }) => ({
+    href: `/web/traces?stream=${location.query.stream}`,
+  }));
+  const fakeTab = () => ({ opener: {} as unknown, location: { href: "" } }) as unknown as Window;
+
+  it("opens the trace in the stream the customer's app wrote it to", async () => {
+    mockTraceTimeRanges.mockResolvedValueOnce({
+      data: {
+        results: [{ trace_id: "trace-1", stream: "app_traces", status: "found" }],
+        partial_coverage: false,
+      },
+    });
+    const tab = fakeTab();
+    const open = vi.fn(() => tab);
+
+    await openLocatedExperimentTrace("acme", execution, resolve, open);
+
+    expect(mockTraceTimeRanges).toHaveBeenCalledWith({
+      org_identifier: "acme",
+      trace_ids: ["trace-1"],
+      hint_ts: 4_000_000_000,
+    });
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    expect(tab.location.href).toBe("/web/traces?stream=app_traces");
+  });
+
+  it("falls back to the evaluator stream when the trace is not located", async () => {
+    mockTraceTimeRanges.mockRejectedValueOnce(new Error("boom"));
+    const tab = fakeTab();
+
+    await openLocatedExperimentTrace("acme", execution, resolve, () => tab);
+
+    expect(tab.location.href).toBe("/web/traces?stream=_evaluator");
   });
 });

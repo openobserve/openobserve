@@ -18,16 +18,15 @@ import { latestScoresFromSql } from "./latestScoreSql";
 
 export type TraceScoreScope = "span" | "trace";
 
-/** The same `_llm_scores` records Quality aggregates, narrowed to one span or trace. */
+/** The same `_llm_scores` records Quality aggregates, narrowed to one span or to every span and run score of a trace. */
 export function buildTargetScoresSql(scope: TraceScoreScope, targetId: string): string {
   const column = scope === "span" ? "span_id" : "trace_id";
   const where = `CAST(${column} AS VARCHAR) = ${sqlLiteral(targetId)}`;
+  // `*` because older streams lack optional columns such as output_span_id, and naming one fails the query.
   return [
-    "SELECT",
-    "  scorer_id, score_config_id, value_numeric, value_categorical, value_boolean,",
-    "  reasoning, _timestamp",
+    "SELECT *",
     `FROM ${latestScoresFromSql(where)}`,
     "ORDER BY _timestamp DESC",
-    "LIMIT 20",
+    "LIMIT 100",
   ].join("\n");
 }

@@ -1854,6 +1854,21 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(chartData.options.series[0].layout).toBe("none");
     });
 
+    it("aligns the toolbar to the page edge on a full-bleed page, and pads it inside a tab otherwise", async () => {
+      wrapper = createWrapper({}, { pageEdge: true });
+      await flushPromises();
+      expect(wrapper.find('[data-test="service-graph-toolbar"]').classes()).toContain(
+        "px-page-edge",
+      );
+      wrapper.unmount();
+
+      wrapper = createWrapper();
+      await flushPromises();
+      const toolbar = wrapper.find('[data-test="service-graph-toolbar"]').classes();
+      expect(toolbar).not.toContain("px-page-edge");
+      expect(toolbar).toContain("p-1.5");
+    });
+
     it("should set tree bounds for horizontal layout", async () => {
       // beforeEach sets layoutType = "horizontal" on mockSearchObj.meta
       wrapper = createWrapper();
@@ -1861,9 +1876,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       const series = wrapper.vm.chartData.options.series[0];
       expect(series.left).toBe("3%");
-      expect(series.right).toBe("20%");
+      expect(series.right).toEqual(expect.any(Number));
       expect(series.top).toBe("2%");
-      expect(series.bottom).toBe("2%");
+      expect(series.bottom).toBe(48);
     });
 
     it("should set tree bounds for vertical layout", async () => {

@@ -86,7 +86,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
           >
             {{
-              readiness(rule) === "ready" ? t("aiAlertPack.runsNow") : t(ruleWaitsKey(rule, stream))
+              readiness(rule) === "ready"
+                ? t("aiAlertPack.runsNow")
+                : t(ruleWaitsKey(rule, stream, packContext))
             }}
           </OBadge>
         </div>
@@ -125,10 +127,18 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import useStreams from "@/composables/useStreams";
+import {
+  busiestAgentStream,
+  lastTrafficByStream,
+} from "@/enterprise/composables/useLlmTraceStreams";
 import destinationService from "@/services/alert_destination";
 import { errorMessage } from "@/services/alert_calibration";
 import alertsService from "@/services/alerts";
 import { createFolderByType, getFoldersListByType } from "@/utils/commons";
+import { queryClient } from "@/composables/query/queryClient";
+import { scoreConfigsQuery } from "@/services/online-evals.service.queries";
+import type { ScoreConfig } from "@/services/online-evals.service";
+import { scoreDropRules } from "@/enterprise/components/onlineEvals/utils/scoreDropRules";
 import {
   AI_AGENTS_PACK,
   AI_PACK_FOLDER,
@@ -137,7 +147,9 @@ import {
   ruleReadiness,
   ruleWaitsKey,
   streamKey,
+  type AiPackContext,
   type AiPackRule,
+  type ScoreDropRule,
 } from "@/utils/alerts/aiAgentsPack";
 
 const props = defineProps<{ open: boolean; defaultStream?: string }>();
@@ -163,7 +175,11 @@ const streamOptions = computed(() => streams.value.map((s) => ({ value: s, label
 const destinationOptions = computed(() =>
   destinations.value.map((d) => ({ value: d, label: raw(d) })),
 );
-const readiness = (rule: AiPackRule) => ruleReadiness(rule, stream.value, existingStreams.value);
+// Score drop is built from the score configs' healthy rules, read when the dialog opens.
+const scoreRules = ref<ScoreDropRule[]>([]);
+const packContext = computed<AiPackContext>(() => ({ scoreRules: scoreRules.value }));
+const readiness = (rule: AiPackRule) =>
+  ruleReadiness(rule, stream.value, existingStreams.value, packContext.value);
 const ready = computed(() => AI_AGENTS_PACK.filter((r) => readiness(r) === "ready"));
 
 // Exact because a rule's alert is named for the stream it was installed for (packAlertName).
@@ -171,7 +187,7 @@ const installedAlerts = ref<Set<string>>(new Set());
 const alertKey = (streamName: string, name: string) => `${streamName}/${name}`;
 function isInstalled(rule: AiPackRule): boolean {
   if (!rule.spec || !stream.value) return false;
-  const spec = rule.spec(stream.value);
+  const spec = rule.spec(stream.value, packContext.value);
   return installedAlerts.value.has(alertKey(spec.streamName, packAlertName(spec, stream.value)));
 }
 const toInstall = computed(() => ready.value.filter((r) => !isInstalled(r)));
@@ -210,14 +226,18 @@ const groups = computed(() => [
 
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 
-type StreamItem = { name: string; settings?: { is_llm_stream?: boolean } };
+type StreamItem = {
+  name: string;
+  settings?: { is_llm_stream?: boolean };
+  stats?: { doc_time_max?: number };
+};
 const streamList = (res: unknown): StreamItem[] =>
   res && typeof res === "object" && "list" in res && Array.isArray(res.list) ? res.list : [];
 
 async function load() {
   loading.value = true;
   try {
-    const [traceStreams, logStreams, dest, installed] = await Promise.all([
+    const [traceStreams, logStreams, dest, installed, configs] = await Promise.all([
       getStreams("traces", false, false),
       getStreams("logs", false, false).catch(() => ({ list: [] })),
       destinationService
@@ -232,13 +252,17 @@ async function load() {
         .catch(() => ({ data: [] })),
       // Unknown on a failed listing: nothing is marked, as before.
       loadInstalled().catch(() => new Set<string>()),
+      // No configs (or no evals on this edition) leaves Score drop waiting, not failing.
+      queryClient.fetchQuery(scoreConfigsQuery(org())).catch(() => [] as ScoreConfig[]),
     ]);
     installedAlerts.value = installed;
+    scoreRules.value = scoreDropRules(configs);
     const traceList = streamList(traceStreams);
     const logList = streamList(logStreams);
-    streams.value = traceList
-      .filter((s) => s?.settings?.is_llm_stream !== false && !s.name.startsWith("_"))
-      .map((s) => s.name);
+    const llmStreams = traceList.filter(
+      (s) => s?.settings?.is_llm_stream !== false && !s.name.startsWith("_"),
+    );
+    streams.value = llmStreams.map((s) => s.name);
     existingStreams.value = new Set([
       ...traceList.map((s) => streamKey("traces", s.name)),
       ...logList.map((s) => streamKey("logs", s.name)),
@@ -248,7 +272,7 @@ async function load() {
       .filter((n: unknown): n is string => typeof n === "string" && n !== "");
     stream.value = streams.value.includes(props.defaultStream ?? "")
       ? (props.defaultStream as string)
-      : (streams.value[0] ?? "");
+      : await busiestAgentStream(org(), streams.value, lastTrafficByStream(llmStreams));
     destination.value = destinations.value[0] ?? null;
   } finally {
     loading.value = false;
@@ -276,7 +300,7 @@ async function install() {
   try {
     const folderId = await packFolderId();
     for (const rule of toInstall.value) {
-      const spec = rule.spec!(stream.value);
+      const spec = rule.spec!(stream.value, packContext.value);
       const payload = aiPackAlertPayload(rule.id, spec, {
         stream: stream.value,
         folderId,

@@ -21,6 +21,9 @@ const mockListAgents = vi.fn();
 const mockGetStreams = vi.fn();
 const mockRouteQuery: Record<string, string> = {};
 const mockRouterReplace = vi.fn(() => Promise.resolve());
+const mockRouterResolve = vi.fn((location: { query: Record<string, string> }) => ({
+  href: `/traces?${new URLSearchParams(location.query)}`,
+}));
 
 // Module-scoped traces store singleton (mirrors useTraces()).
 const mockSearchObj = reactive({
@@ -61,7 +64,7 @@ vi.mock("@/composables/useStreams", () => ({
 
 vi.mock("vue-router", () => ({
   useRoute: () => ({ query: mockRouteQuery }),
-  useRouter: () => ({ replace: mockRouterReplace }),
+  useRouter: () => ({ replace: mockRouterReplace, resolve: mockRouterResolve }),
 }));
 
 vi.mock("@/enterprise/components/AIObservability/AiNoAgentIdentityBanner.vue", () => ({
@@ -187,6 +190,7 @@ vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }))
 import analytics from "@/services/product_analytics";
 import AgentGraphPage from "./AgentGraphPage.vue";
 import { queryClient } from "@/composables/query/queryClient";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 
 const AGENT = {
   name: "sre_agent",
@@ -256,6 +260,8 @@ describe("AgentGraphPage — agent-mode stream gating", () => {
 
     expect(wrapper.find('[data-test="service-graph-stub"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="agent-graph-no-agents"]').exists()).toBe(true);
+    // A page-level empty state draws at Logs' page size.
+    expect(wrapper.findComponent({ name: "OEmptyState" }).props("size")).toBe("hero");
   });
 
   it("keeps an explicit Agent choice from the URL even when no agents are discovered", async () => {
@@ -394,14 +400,20 @@ describe("AgentGraphPage — agent-mode stream gating", () => {
     expect(analytics.track).toHaveBeenCalledWith("llm_agent_graph_view_changed", { view: "tree" });
   });
 
-  it("hides the cascade Version dropdown (version-agnostic) and shows the version-agnostic hint", async () => {
-    mockListAgents.mockResolvedValue({ agents: [AGENT] });
+  it("hides the Version dropdown (version-agnostic) and shows the version-agnostic hint", async () => {
+    mockRouteQuery.agent = "sre_agent";
+    mockListAgents.mockResolvedValue({
+      agents: [
+        { ...AGENT, env: "prod", version: "1" },
+        { ...AGENT, env: "prod", version: "2" },
+        { ...AGENT, env: "staging", version: "1" },
+      ],
+    });
 
     const wrapper = await mountPage();
 
-    // Version dropdown is suppressed on the Graph (topology is version-agnostic).
+    // Topology is the same across versions, so the Graph never scopes by one.
     expect(wrapper.find('[data-test="agent-graph-cascade-version"]').exists()).toBe(false);
-    // Env + Agent dropdowns still render.
     expect(wrapper.find('[data-test="agent-graph-cascade-env"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="agent-graph-cascade-agent"]').exists()).toBe(true);
     // The version-agnostic hint (info icon + tooltip) rides beside the cascade.
@@ -413,6 +425,7 @@ describe("AgentGraphPage — agent-mode stream gating", () => {
   });
 
   it("Stream picker offers ONLY the distinct source_streams of discovered agents (not agentless streams)", async () => {
+    mockRouteQuery.type = "stream";
     // Two agents across two streams; one stream (streamB) appears twice.
     mockListAgents.mockResolvedValue({
       agents: [
@@ -423,13 +436,10 @@ describe("AgentGraphPage — agent-mode stream gating", () => {
     });
 
     const wrapper = await mountPage();
-    // Switch to Stream mode so the stream selector renders.
-    (wrapper.vm as any).filterMode = "stream";
-    await flushPromises();
 
     const streamSelect = wrapper
       .findAll(".o-select")
-      .find((s) => s.attributes("data-label") === "aiObservability.agentGraph.stream");
+      .find((s) => s.attributes("data-label") === "aiObservability.scope.stream");
     expect(streamSelect).toBeTruthy();
 
     const opts = streamSelect!.findAll(".o-select-option");
@@ -445,5 +455,76 @@ describe("AgentGraphPage — agent-mode stream gating", () => {
     );
     expect(labelByValue["streamA"]).toBe("streamA");
     expect(labelByValue["streamB"]).toBe("streamB");
+  });
+
+  it("keeps the chosen LLM stream when the window holds none of its agents, on open and on a window pick", async () => {
+    mockRouteQuery.type = "stream";
+    mockRouteQuery.stream = "llm_traces";
+    mockListAgents.mockResolvedValue({
+      agents: [{ name: "a1", id: null, source_stream: "streamA", source_stream_type: "traces" }],
+    });
+    const wrapper = await mountPage();
+    const activeStream = (w: typeof wrapper) =>
+      (w.vm as unknown as { activeStream: string }).activeStream;
+    expect(activeStream(wrapper)).toBe("llm_traces");
+
+    await pickWindow(wrapper, true, 1_500_000_000_000_000);
+    expect(activeStream(wrapper)).toBe("llm_traces");
+    expect(wrapper.find('[data-test="service-graph-stub"]').attributes("data-stream")).toBe(
+      "llm_traces",
+    );
+  });
+
+  it("defaults Stream mode to the agent stream with the newest activity, not the first listed", async () => {
+    mockListAgents.mockResolvedValue({
+      agents: [
+        {
+          name: "a1",
+          id: null,
+          source_stream: "streamA",
+          source_stream_type: "traces",
+          last_seen: 1,
+        },
+        {
+          name: "a2",
+          id: null,
+          source_stream: "streamB",
+          source_stream_type: "traces",
+          last_seen: 9,
+        },
+      ],
+    });
+
+    const wrapper = await mountPage();
+
+    expect((wrapper.vm as any).activeStream).toBe("streamB");
+  });
+  it("opens the node's traces in the Traces explorer when the node panel asks to view traces", async () => {
+    mockListAgents.mockResolvedValue({ agents: [AGENT] });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const wrapper = await mountPage();
+
+    wrapper.findComponent({ name: "ServiceGraphStub" }).vm.$emit("view-traces", {
+      stream: "sre_agent_traces_production",
+      serviceName: "sre_agent",
+      serviceType: "agent",
+      identityExpr: "gen_ai_agent_name",
+      timeRange: { startTime: 10, endTime: 20 },
+      mode: "traces",
+    });
+
+    expect(mockRouterResolve).toHaveBeenCalledWith({
+      name: "traces",
+      query: {
+        org_identifier: "test-org",
+        stream: "sre_agent_traces_production",
+        from: "10",
+        to: "20",
+        query: b64EncodeUnicode("gen_ai_agent_name = 'sre_agent'"),
+        tab: "traces",
+      },
+    });
+    expect(open).toHaveBeenCalledWith(expect.stringContaining("/traces?"), "_blank");
+    open.mockRestore();
   });
 });

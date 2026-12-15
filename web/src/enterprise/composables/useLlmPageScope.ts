@@ -19,18 +19,26 @@ import type { TranslateFn } from "@/types/i18n";
 import genAiAgentMappingService, {
   type GenAiAgentListItem,
 } from "@/services/gen-ai-agent-mapping.service";
-import { useLlmTraceStreams } from "./useLlmTraceStreams";
+import { agentsApiAvailable, isTraceAgent, useLlmTraceStreams } from "./useLlmTraceStreams";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
+import { ALL_AGENTS_VALUE, buildEnvTraceFilter } from "@/plugins/traces/llmAgentFilter";
+import { UNSET } from "./aiScopeOptions";
 
 export function useLlmPageScope(t: TranslateFn) {
   const store = useStore();
   const stream = ref("");
   const agentName = ref<string | null>(null);
+  /** ALL_AGENTS_VALUE for every env. */
+  const env = ref<string>(ALL_AGENTS_VALUE);
   const agents = ref<GenAiAgentListItem[]>([]);
   const { availableStreams, ensureStreamsLoaded } = useLlmTraceStreams(stream, t);
 
   async function load(start: number, end: number) {
     await ensureStreamsLoaded();
+    if (!agentsApiAvailable()) {
+      agents.value = [];
+      return;
+    }
     try {
       agents.value = (
         await genAiAgentMappingService.listAgents(
@@ -38,7 +46,7 @@ export function useLlmPageScope(t: TranslateFn) {
           start,
           end,
         )
-      ).agents;
+      ).agents.filter(isTraceAgent);
     } catch {
       // No agent mapping on this edition: the stream alone scopes the page.
       agents.value = [];
@@ -53,8 +61,13 @@ export function useLlmPageScope(t: TranslateFn) {
     if (agentName.value && !agentNames.value.includes(agentName.value)) agentName.value = null;
   });
   const scope = computed(() =>
-    agentName.value ? `gen_ai_agent_name = ${sqlLiteral(agentName.value)}` : "",
+    [
+      agentName.value ? `gen_ai_agent_name = ${sqlLiteral(agentName.value)}` : "",
+      env.value !== ALL_AGENTS_VALUE ? buildEnvTraceFilter(env.value, UNSET) : "",
+    ]
+      .filter(Boolean)
+      .join(" AND "),
   );
 
-  return { stream, agentName, agents, availableStreams, agentNames, scope, load };
+  return { stream, agentName, env, agents, availableStreams, agentNames, scope, load };
 }

@@ -283,7 +283,7 @@ export class TracesPage {
     this.sidebarAttributesViewTable = '[data-test="trace-details-sidebar-attributes-view-table"]';
     this.sidebarAttributesTable = '[data-test="trace-details-sidebar-attributes-tenstack-table"]';
     this.sidebarAttributesJson = '[data-test="trace-details-sidebar-attributes-table"]';
-    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service-name"]';
+    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service"]';
     this.sidebarAttributeFieldCell = '[data-test="o2-table-cell-field"]';
     this.sidebarAttributeRow = '[data-test^="o2-table-row-"]';
     this.attributeValueDropdownBtn = '[data-test="attribute-value-cell-dropdown-btn"]';

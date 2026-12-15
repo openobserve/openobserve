@@ -87,6 +87,10 @@ const at = (name: string, stream: string, env: string, version: string) => ({
   version,
 });
 
+// The default stream is picked from a separate 24 h agents read; these count the page window's reads.
+const windowAgentReads = () =>
+  mockListAgents.mock.calls.filter(([, start]) => start === mockTimeRange.value.startTime).length;
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
@@ -128,7 +132,7 @@ describe("AgentBehaviorPage — scope", () => {
     expect(panel.props("agentEnv")).toBe("production");
     expect(panel.props("agentVersion")).toBe("2");
     expect(panel.props("sourceStream")).toBe("s_prod");
-    expect(mockListAgents).toHaveBeenCalledTimes(1);
+    expect(windowAgentReads()).toBe(1);
   });
 
   it("withholds the stream from the panel until the scope is settled", async () => {
@@ -153,16 +157,17 @@ describe("AgentBehaviorPage — scope", () => {
     expect(wrapper.findComponent({ name: "AiNoAgentIdentityBanner" }).exists()).toBe(true);
   });
 
-  it("settles the scope again when the user picks a window without agents", async () => {
-    mockListAgents.mockResolvedValueOnce({ agents: [at("omp", "s_prod", "production", "2")] });
+  it("opens on the window's first agent, and settles the scope again for a picked window without agents", async () => {
+    mockListAgents.mockResolvedValue({ agents: [at("omp", "llm_traces", "production", "2")] });
     const wrapper = mount(AgentBehaviorPage);
     await flushPromises();
     const panel = () => wrapper.findComponent({ name: "AgentBehaviorPanel" });
     expect(panel().props("agentFilter")).toBe("omp");
-    expect(panel().props("sourceStream")).toBe("s_prod");
+    expect(panel().props("sourceStream")).toBe("llm_traces");
+    expect(wrapper.findComponent({ name: "AiNoAgentIdentityBanner" }).exists()).toBe(false);
 
     // A day earlier: no agents there, so the page falls back to Stream mode.
-    mockListAgents.mockResolvedValueOnce({ agents: [] });
+    mockListAgents.mockResolvedValue({ agents: [] });
     mockTimeRange.value = {
       startTime: 1_699_913_600_000_000,
       endTime: 1_699_914_500_000_000,
@@ -172,7 +177,7 @@ describe("AgentBehaviorPage — scope", () => {
       .vm.$emit("date-change", { userChangedValue: true });
     await flushPromises();
 
-    expect(mockListAgents).toHaveBeenCalledTimes(2);
+    expect(windowAgentReads()).toBe(1);
     expect(panel().props("agentFilter")).toBe("");
     expect(panel().props("sourceStream")).toBe("llm_traces");
     expect(wrapper.findComponent({ name: "AiNoAgentIdentityBanner" }).exists()).toBe(true);
@@ -186,6 +191,6 @@ describe("AgentBehaviorPage — scope", () => {
       .findComponent({ name: "AiPageShell" })
       .vm.$emit("date-change", { userChangedValue: false });
     await flushPromises();
-    expect(mockListAgents).toHaveBeenCalledTimes(1);
+    expect(windowAgentReads()).toBe(1);
   });
 });

@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ODrawer
     bleed
     :open="visible"
-    :width="width"
+    :width="panelWidthPct"
     :seamless="true"
     :modal="false"
     :portal-target="containerEl"
@@ -33,13 +33,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #header-right>
       <div class="flex items-center gap-2">
-        <!-- Agent nodes: show which env/version variant this node represents. -->
-        <OAgentBadges
-          v-if="selectedNode?.service_type === 'agent'"
-          :env="agentEnvVersion.env"
-          :version="agentEnvVersion.version"
-          data-test="service-graph-node-agent-badges"
-        />
         <span class="text-text-secondary text-xs">{{ t("serviceVersions.panel.health") }}</span>
         <span v-if="healthWithheld" class="text-text-muted" data-test="service-health-none"
           >{{ raw("—") }}<OTooltip :content="t('serviceVersions.catalog.healthNoTraffic')"
@@ -114,11 +107,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <slot name="before-content" />
       <!-- Own line, held from first paint: the title can't squeeze the chips, and chips that land later move nothing. -->
       <div
-        v-if="(versionsEnabled && !isInferred) || dependencies.length || noDependencies"
+        v-if="
+          (versionsEnabled && !isInferred) ||
+          dependencies.length ||
+          noDependencies ||
+          selectedNode?.service_type === 'agent'
+        "
         class="px-page-edge flex min-h-8 min-w-0 items-center gap-2 overflow-hidden pb-2"
         :class="width < 60 ? 'flex-wrap' : 'flex-nowrap'"
         data-test="service-graph-node-panel-facts"
       >
+        <!-- An agent's env/version sits with the other facts so the header actions keep their room. -->
+        <OAgentBadges
+          v-if="selectedNode?.service_type === 'agent'"
+          class="shrink-0"
+          :env="agentEnvVersion.env"
+          :version="agentEnvVersion.version"
+          data-test="service-graph-node-agent-badges"
+        />
         <div
           v-if="versionsEnabled && !isInferred"
           class="flex min-w-0 shrink flex-nowrap items-center gap-2 overflow-hidden"
@@ -219,43 +225,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="px-page-edge flex flex-wrap items-center gap-2 py-[0.3rem]"
           data-test="service-graph-side-panel-filter-chips"
         >
-          <!-- Filter chip pills -->
-          <div
+          <OBadge
             v-for="chip in filterChips"
             :key="chip.key"
-            class="rounded-default border-border-default text-2xs text-text-body inline-flex items-center gap-1 border px-2 py-[0.325rem] leading-none"
+            shape="rounded"
+            size="sm"
+            :variant="chip.type === 'duration' ? 'blue-outline' : 'error-outline'"
+            :icon="chip.type === 'duration' ? 'schedule' : 'warning'"
+            removable
+            :remove-label="t('common.remove')"
+            :remove-data-test="`service-graph-filter-chip-remove-${chip.key}`"
             :data-test="`service-graph-filter-chip-${chip.key}`"
-            :class="chip.type === 'duration' ? 'text-latency-p95' : 'text-status-error-text'"
+            @remove="removeLocalRangeFilter(chip.key)"
+            >{{ chip.label }}</OBadge
           >
-            <!-- Duration chip icon -->
-            <OIcon
-              v-if="chip.type === 'duration'"
-              name="schedule"
-              size="xs"
-              class="text-latency-p95"
-            />
-            <!-- Error chip icon -->
-            <OIcon
-              v-else-if="chip.type === 'error'"
-              name="warning"
-              size="xs"
-              class="text-status-error-text"
-            />
-            <span
-              :class="chip.type === 'duration' ? 'text-latency-p95' : 'text-status-error-text'"
-              >{{ chip.label }}</span
-            >
-            <OButton
-              :aria-label="t('common.remove')"
-              variant="ghost"
-              size="icon-chip"
-              class="ms-0.5"
-              :data-test="`service-graph-filter-chip-remove-${chip.key}`"
-              @click="removeLocalRangeFilter(chip.key)"
-            >
-              <OIcon name="close" size="xs" />
-            </OButton>
-          </div>
 
           <!-- Spacer -->
           <div class="flex-1" />
@@ -1035,6 +1018,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTabPanels from "@/lib/navigation/Tabs/OTabPanels.vue";
 import OTabPanel from "@/lib/navigation/Tabs/OTabPanel.vue";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -1048,7 +1032,15 @@ import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDi
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
-import { defineComponent, computed, ref, watch, defineAsyncComponent, type PropType } from "vue";
+import {
+  defineComponent,
+  computed,
+  ref,
+  watch,
+  defineAsyncComponent,
+  onBeforeUnmount,
+  type PropType,
+} from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import ServiceVersionsTab from "@/enterprise/components/ServiceVersions/ServiceVersionsTab.vue";
@@ -1435,6 +1427,7 @@ export default defineComponent({
     OTab,
     OTabPanels,
     OTabPanel,
+    OBadge,
     OButton,
     OBanner,
     ODropdown,
@@ -1507,6 +1500,31 @@ export default defineComponent({
   setup(props, { emit }) {
     const store = useStore();
     const { t } = useI18nTyped();
+
+    // A narrow graph would squeeze the header actions off the panel, so it never drops below this width.
+    const PANEL_MIN_PX = 640;
+    const containerWidth = ref(0);
+    let containerObserver: ResizeObserver | null = null;
+    watch(
+      () => props.containerEl,
+      (el) => {
+        containerObserver?.disconnect();
+        containerObserver = null;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        containerObserver = new ResizeObserver(([entry]) => {
+          containerWidth.value = entry.contentRect.width;
+        });
+        containerObserver.observe(el);
+      },
+      { immediate: true },
+    );
+    onBeforeUnmount(() => containerObserver?.disconnect());
+    // A narrower requested width brings its own wrapping layout, and the graph sizes itself to it, so only the default is floored.
+    const panelWidthPct = computed(() =>
+      containerWidth.value > 0 && props.width >= 60
+        ? Math.min(100, Math.max(props.width, (PANEL_MIN_PX / containerWidth.value) * 100))
+        : props.width,
+    );
 
     // The selection card's door: the service with its inbound and outbound calls over the window.
     const loadedOrg = useLoadedOrg(
@@ -3781,6 +3799,7 @@ export default defineComponent({
       showBehaviorTab,
       behaviorAgentName,
       agentEnvVersion,
+      panelWidthPct,
       serviceNameField,
       streamFieldSet,
       formatNumber,

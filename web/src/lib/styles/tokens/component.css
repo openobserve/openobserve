@@ -2226,8 +2226,6 @@
   --color-promo-webinar-accent-text: var(--color-promo-webinar-accent-text);
   --color-promo-webinar-text: var(--color-promo-webinar-text);
   --color-promo-webinar-sep: var(--color-promo-webinar-sep);
-  --color-tool-thread-accent: var(--color-tool-thread-accent);
-  --color-tool-thread-accent-text: var(--color-tool-thread-accent-text);
   /* Flame-graph tooltip: the ECharts formatter builds an HTML string, so these
      are reached as text-* utilities rather than an inline style. */
   --color-flame-tooltip-label: var(--color-flame-tooltip-label);

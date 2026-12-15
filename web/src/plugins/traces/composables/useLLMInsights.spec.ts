@@ -475,6 +475,8 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
       errorCount: 2,
       totalTokens: 48_000,
       totalCost: 1.2,
+      approximateSpans: 0,
+      costStatusTracked: false,
       p95DurationMicros: 9_000,
     });
     expect(hasLoadedOnce.value).toBe(true);
@@ -1175,7 +1177,7 @@ describe("useLLMInsights — SQL surface", () => {
     );
     expect(sqls).toHaveLength(4);
     for (const sql of sqls) {
-      expect(sql).toContain(`gen_ai_agent_id = 'agent-123'`);
+      expect(sql).toContain(`gen_ai_agent_name = 'support-agent'`);
       expect(sql).not.toContain("trace_id IN (SELECT trace_id");
     }
   });

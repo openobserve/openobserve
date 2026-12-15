@@ -56,6 +56,17 @@ describe("useScorerRuns — KPI refresh (eager)", () => {
     expect(pageType).toBe("traces");
   });
 
+  // Partitions stream the KPI's running totals; reading the first batch showed 0 runs on a long window.
+  it("takes the KPI's last streamed batch, and joins the runs list's batches", async () => {
+    mockExecuteQuery.mockResolvedValue([]);
+    useScorerRuns(ref<string | null>("scorer-1"), ref(DEFAULT_WINDOW), ref(true));
+    await flushAsync();
+    const options = (part: string) =>
+      mockExecuteQuery.mock.calls.find(([sql]) => sql.includes(part))?.[4];
+    expect(options("COUNT(*) AS total_runs")).toEqual({ replaceStreamingAggs: true });
+    expect(options("LIMIT 200")).toBeUndefined();
+  });
+
   it("derives successRate from total and success counts", async () => {
     mockExecuteQuery.mockResolvedValue([
       {

@@ -308,6 +308,12 @@
       "action": "Prompt mới",
       "actionDesc": "Viết prompt dạng văn bản hoặc hội thoại"
     },
+    "noPromptsInFolder": {
+      "title": "Không có prompt nào trong thư mục này",
+      "description": "Thư mục này trống. Thêm prompt ở đây hoặc di chuyển từ thư mục khác.",
+      "action": "Prompt mới",
+      "actionDesc": "Tạo prompt trong thư mục này"
+    },
     "noDatasets": {
       "title": "Tạo tập dữ liệu đầu tiên của bạn",
       "description": "Golden dataset thu thập các trace được chú thích và đánh giá thành các bộ đánh giá có phiên bản. Tạo một bộ để bắt đầu quản lý.",
@@ -651,6 +657,11 @@
       "action": "Chạy truy vấn",
       "actionDesc": "Chạy lại cùng truy vấn đó"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "Không có gì cần người phụ trách",
       "description": "Mọi cảnh báo đã kích hoạt đều đã đến được một nhóm."
@@ -889,7 +900,6 @@
     "getStartedRUM": "Bắt đầu với RUM",
     "beta": "Beta",
     "alpha": "Alpha",
-    "optional": "tùy chọn",
     "play": "Phát",
     "pause": "Tạm dừng",
     "close": "Đóng",
@@ -6892,6 +6902,7 @@
       "openInLogs": "Mở trong Nhật ký",
       "openInMetrics": "Mở trong Chỉ số",
       "openInTraces": "Mở trong Trace",
+      "openInAiObservability": "Mở trong AI Observability",
       "openInProfiles": "Mở trong Profiles",
       "setupAnother": "Thiết lập nguồn khác",
       "connectSource": "Kết nối nguồn thực của bạn",
@@ -18292,9 +18303,6 @@
     "modelPricingEditor": {
       "copySuffix": " (Sao chép)"
     },
-    "modelPricingList": {
-      "subtitle": "Cấu hình chi phí mô hình LLM"
-    },
     "orgStorageSettings": {
       "subtitle": "Cấu hình lưu trữ theo tổ chức",
       "awsCredentials": "Thông tin xác thực AWS",
@@ -19476,7 +19484,6 @@
     "viewFilters": "Xem bộ lọc",
     "reviewAndApplyFilters": "Xem lại và áp dụng bộ lọc cho Trace",
     "spansLabel": "span",
-    "errorsLabel": "lỗi",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "Span lỗi, sâu nhất trước"
@@ -19518,7 +19525,6 @@
       "templateBadge": "mẫu"
     },
     "sessionsList": {
-      "streamLabel": "Stream",
       "failedToLoad": "Tải phiên thất bại",
       "retry": "Thử lại",
       "tokenTooltip": "Đầu vào: {input} · Đầu ra: {output} · Tổng: {total}",
@@ -19535,8 +19541,6 @@
         "cost": "Chi phí",
         "status": "Trạng thái"
       },
-      "stream": "Stream",
-      "agent": "Tác nhân",
       "noAgentsTitle": "Không có tác nhân nào trong khoảng này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào trong khoảng thời gian đã chọn. Hãy thử khoảng rộng hơn hoặc chuyển lại chế độ stream.",
       "viewByStream": "Xem theo stream",
@@ -19598,12 +19602,12 @@
         "errorsLeadManyLoaded": "{errors} trong {total} lượt đã tải",
         "filterErrors": "Lọc lỗi",
         "resetFilters": "Đặt lại bộ lọc",
-        "errorsNone": "Không có lỗi · {total} Lượt",
+        "errorsNone": "Không có lỗi · {total} lượt",
         "errorsNoneLoaded": "Không có lỗi · {total} lượt đã tải",
-        "latencyLead": "Lượt TB {avg} · Chậm nhất {slowest} ·",
-        "costLead": "Cao nhất {peak} ·",
+        "latencyLead": "Lượt TB {avg} · Chậm nhất {slowest}",
+        "costLead": "Cao nhất {peak}",
         "tokens": "{ratio}% Đã cache",
-        "cacheImpact": "{ratio}% Tái sử dụng · {tokens} Tok Đã đọc",
+        "cacheImpact": "{impact} · {tokens} Tok Đã đọc",
         "cacheHits": "· {hits}/{calls} lần gọi trúng cache",
         "cacheEstimate": "Tác động ròng bao gồm chi phí đọc cache và tạo cache.",
         "cacheImpactTooltipTitle": "Phân tích chi phí cache",
@@ -19780,13 +19784,9 @@
       "cost": "Chi phí"
     },
     "lLMInsightsDashboard": {
-      "stream": "Stream",
-      "agent": "Tác nhân",
       "compareEntry": "So sánh phiên bản",
-      "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
-      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Thông tin chuyên sâu.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -19885,6 +19885,7 @@
       "showCalls": "Hiển thị cuộc gọi",
       "openSpanDetails": "Mở chi tiết span",
       "arguments": "Đối số",
+      "errorType": "Loại lỗi",
       "result": "Kết quả",
       "empty": "(trống)",
       "noResult": "Không có kết quả được ghi lại",
@@ -19899,6 +19900,7 @@
       "cost": "Chi phí",
       "model": "Mô hình",
       "errors": "Lỗi",
+      "turnsWithoutErrorsHidden": "Đã ẩn {n} lượt không có lỗi",
       "noSpansLoaded": "Không có span nào được tải cho trace này.",
       "noLlmTurns": "Không phát hiện lượt LLM nào. Trace không chứa span nào có",
       "system": "Hệ thống",
@@ -19913,6 +19915,10 @@
       "cacheMiss": "Trượt cache",
       "cacheMissCount": "{n} lần trượt cache",
       "cacheDetail": "Đọc {read} token từ cache, ghi {written} token",
+      "tokensDetail": "Đầu vào {input} + đầu ra {output} token",
+      "costDetail": "Chi phí {cost}",
+      "cacheReadDetail": "{tokens} token đầu vào đọc từ bộ nhớ đệm",
+      "cacheWriteDetail": "{tokens} token đầu vào ghi vào bộ nhớ đệm",
       "error": "Lỗi",
       "viewSpan": "Xem span"
     },
@@ -19926,10 +19932,6 @@
       "invalidParameters": "Tham số không hợp lệ cho truy xuất DAG"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "Dịch vụ",
-      "duration": "Thời lượng",
-      "start": "Bắt đầu",
       "operationPercentileBand": "{band} của {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} mẫu",
       "operationBandBelowP50": "< p50",
@@ -19938,15 +19940,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "Đã gửi lại yêu cầu {count} lần | Đã gửi lại yêu cầu {count} lần",
-      "resends": "Số lần gửi lại",
       "spanIdTitle": "Span ID: {id}",
-      "inputTokens": "Token đầu vào",
-      "in": "Vào",
-      "outputTokens": "Token đầu ra",
-      "out": "Ra",
       "totalCost": "Tổng chi phí",
-      "scores": "Điểm số",
-      "notScoredYet": "Chưa được chấm điểm",
       "preview": "Xem trước",
       "input": "Đầu vào",
       "output": "Đầu ra",
@@ -19955,7 +19950,6 @@
       "copyInput": "Sao chép đầu vào",
       "copyOutput": "Sao chép đầu ra",
       "systemInstructions": "Hướng dẫn hệ thống",
-      "noDataAvailable": "Không có dữ liệu",
       "modelParameters": "Tham số mô hình",
       "table": "Bảng",
       "field": "Trường",
@@ -20771,7 +20765,6 @@
     "tokenPricesUnit": "— $ trên 1M token",
     "usageKeyCol": "Khóa sử dụng",
     "noPricesDefined": "Chưa có giá nào được định nghĩa",
-    "noPricesDesc": "Sử dụng thiết lập nhanh ở trên hoặc thêm giá bên dưới",
     "usageType": "Loại sử dụng",
     "addTier": "Thêm bậc",
     "cancel": "Hủy",
@@ -21014,9 +21007,6 @@
       "fixed": "Đã sửa",
       "shared": "Chung",
       "noData": "Không có dữ liệu sự cố để so sánh trong khoảng thời gian này.",
-      "subtitle": "Cách mỗi lớp sự cố thay đổi từ {a} đến {b}.",
-      "introducedHint": "mới trong {b}",
-      "fixedHint": "biến mất trong {b}",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21031,7 +21021,7 @@
       "llmInsights": "Thông tin chi tiết",
       "sessions": "Phiên",
       "agentGraph": "Đồ thị tác nhân",
-      "agentBehavior": "Hành vi Agent",
+      "agentBehavior": "Hành vi tác nhân",
       "users": "Người dùng",
       "budgets": "Ngân sách",
       "discovery": "Khám phá",
@@ -21046,12 +21036,10 @@
       "playground": "Sân chơi",
       "prompts": "Lời nhắc",
       "agents": "Agent",
-      "costUsage": "Chi phí & Sử dụng",
-      "evaluations": "Đánh giá",
-      "tools": "Công cụ"
+      "costUsage": "Chi phí & sử dụng",
+      "evaluations": "Đánh giá"
     },
     "promptManagement": {
-      "subtitle": "Tạo, đánh phiên bản và phát hành các prompt có thể tái sử dụng.",
       "promptSubtitle": "Prompt {type}",
       "prompt": "Prompt",
       "promptId": "ID Prompt",
@@ -21062,6 +21050,7 @@
       "versionNumber": "v{version}",
       "deleted": "đã xóa",
       "openInPlayground": "Mở trong Playground",
+      "createExperiment": "Tạo thử nghiệm",
       "testInPlayground": "Thử nghiệm trong Playground",
       "newVersion": "Phiên bản mới",
       "createNewVersion": "Tạo phiên bản mới",
@@ -21191,7 +21180,6 @@
       "webhookUrlInvalid": "Nhập một endpoint HTTP hoặc HTTPS hợp lệ.",
       "webhookEventsRequired": "Chọn ít nhất một sự kiện cho webhook này.",
       "secretSavePartial": "Cài đặt đã được lưu, nhưng không thể cập nhật khóa bí mật ký. Thử lại để áp dụng khóa bí mật.",
-      "settingsLoading": "Đang tải cài đặt prompt…",
       "selectActivePrompt": "Chọn một prompt đang hoạt động cùng loại prompt.",
       "noCompatiblePrompts": "Không có prompt đang hoạt động nào khớp với loại prompt này. Hãy tạo prompt mới thay thế.",
       "savedPromptVersion": "Đã lưu {name} thành v{version}.",
@@ -21200,7 +21188,6 @@
       "protectedLabelMoveMessage": "Di chuyển nhãn được bảo vệ {label} sang v{version}? Các bên gọi dùng nhãn này sẽ nhận được phiên bản đó.",
       "protectedLabelDeleteMessage": "Xóa nhãn được bảo vệ {name} khỏi v{version}? Các ứng dụng gọi dùng nhãn này sẽ không còn phân giải được prompt.",
       "webhook": "Webhook",
-      "enabled": "Đã bật",
       "endpoint": "Endpoint",
       "subscriptions": "Đăng ký",
       "webhookEvent": {
@@ -21269,30 +21256,8 @@
       "createDuplicate": "Vẫn tạo prompt",
       "tagsHelp": "Thẻ giúp sắp xếp prompt. Các nhãn như production trỏ đến một phiên bản cụ thể.",
       "settingsSaved": "Đã lưu cài đặt prompt.",
-      "settingsSaveError": "Không thể lưu cài đặt prompt."
-    },
-    "itemSubtitle": {
-      "agents": "Xem các agent của bạn gọi gì, và nơi chúng lặp hoặc thất bại",
-      "costUsage": "Xem ai đang dùng agent của bạn, chi phí ra sao và giới hạn mức chi tiêu",
-      "evaluations": "Chấm điểm lưu lượng trực tiếp và chạy các job thực hiện việc chấm điểm",
-      "scorers": "Các bộ chấm điểm đánh giá đầu ra của LLM và những bộ tiêu chí chúng dùng để chấm",
-      "experiments": "Chạy agent trên các bộ dữ liệu và các dịch vụ HTTP mà chúng gọi"
-    },
-    "subtitle": {
-      "llmInsights": "Theo dõi độ trễ, lỗi, token và chi phí trên lưu lượng LLM của bạn",
-      "sessions": "Duyệt và kiểm tra các phiên tác nhân theo từng lượt",
-      "agentGraph": "Xem tác nhân của bạn tương tác với gì — công cụ, mô hình, dịch vụ và kho dữ liệu",
-      "agentBehavior": "Phát hiện các agent bị kẹt trong vòng lặp và lỗi khiến chúng thất bại",
-      "discovery": "Tìm các trace có vấn đề cần xem xét",
-      "queues": "Danh sách việc cần làm để đánh giá có trạng thái",
-      "datasets": "Tuyển chọn các bộ dữ liệu vàng từ các trace được chú thích và đánh giá",
-      "experiments": "Xem trước và tạo các lần chạy đánh giá ngoại tuyến bất biến",
-      "quality": "Theo dõi chất lượng điểm số trên các đánh giá span, trace và phiên",
-      "evalJobs": "Chạy và giám sát các công việc đánh giá trên các phiên của bạn",
-      "scorers": "Tạo và quản lý các bộ chấm điểm đánh giá đầu ra LLM",
-      "scoreConfigs": "Cấu hình các tiêu chí chấm điểm được sử dụng bởi các đánh giá của bạn",
-      "playground": "Thử các lời nhắc và mô hình cạnh nhau trước khi bắt đầu thử nghiệm",
-      "remoteTasks": "Các dịch vụ HTTP mà thử nghiệm có thể gọi — xuất bản một lần, có phiên bản, tái sử dụng"
+      "settingsSaveError": "Không thể lưu cài đặt prompt.",
+      "noTraffic": "Không có lệnh gọi nào tới phiên bản này trong khoảng thời gian đã chọn"
     },
     "annotate": {
       "button": "Chú thích",
@@ -21331,9 +21296,7 @@
         "error": "Không thể thêm mục này vào hàng đợi gán nhãn"
       },
       "dataset": {
-        "button": "Thêm vào bộ dữ liệu",
         "title": "Thêm vào bộ dữ liệu",
-        "hint": "Chuyển {ref} thành một golden. Đầu vào được đọc lại từ trace — bạn viết đầu ra mong đợi.",
         "errors": {
           "dataset": "Chọn một bộ dữ liệu",
           "expectedOutput": "Viết đầu ra mong đợi"
@@ -21342,7 +21305,6 @@
         "datasetPlaceholder": "Chọn một bộ dữ liệu...",
         "noDatasets": "Chưa có bộ dữ liệu nào — hãy tạo một bộ từ trang Bộ dữ liệu trước.",
         "inputLabel": "Đầu vào",
-        "inputReadOnly": "đọc từ trace",
         "expectedLabel": "Đầu ra mong đợi",
         "expectedPlaceholder": "Viết đầu ra mà mục này lẽ ra phải tạo ra...",
         "confirm": "Thêm vào bộ dữ liệu",
@@ -21394,8 +21356,9 @@
         "issue": "Vấn đề",
         "multiple": "Nhiều",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (bình thường {operator} {threshold})",
-        "namedIssue": "{name}: {value} (bình thường: {rule})",
+        "failsAtLeast": "{name} {value} · không đạt, cần ít nhất {threshold}",
+        "failsAtMost": "{name} {value} · không đạt, cần tối đa {threshold}",
+        "namedIssue": "{name} {value} · không đạt, cần {rule}",
         "failingScores": "Điểm không đạt",
         "failingCount": "{count} không đạt",
         "failingScoresLabel": "{count} điểm không đạt: {names} | {count} điểm không đạt: {names}",
@@ -21423,12 +21386,19 @@
     },
     "queues": {
       "searchPlaceholder": "Tìm kiếm hàng đợi gán nhãn...",
-      "newButton": "Tạo hàng đợi gán nhãn",
+      "newButton": "Tạo hàng đợi",
       "loadError": "Không thể tải hàng đợi gán nhãn",
       "optionsLoadError": "Không thể tải cấu hình điểm",
       "review": "Xem xét",
       "cleared": "Đã xóa",
       "reviewedCount": "{reviewed} / {total} đã xem xét",
+      "editTitle": "Chỉnh sửa hàng đợi gán nhãn",
+      "editSuccess": "Đã cập nhật hàng đợi gán nhãn",
+      "editError": "Không thể cập nhật hàng đợi gán nhãn",
+      "deleteTitle": "Xóa hàng đợi gán nhãn",
+      "deleteMessage": "Xóa hàng đợi gán nhãn {name} và các mục của nó? Điểm đánh giá vẫn được giữ lại.",
+      "deleteSuccess": "Đã xóa hàng đợi gán nhãn",
+      "deleteError": "Không thể xóa hàng đợi gán nhãn",
       "columns": {
         "name": "Tên",
         "description": "Mô tả",
@@ -21450,7 +21420,6 @@
         "descriptionPlaceholder": "Hàng đợi gán nhãn này dùng để làm gì và ai sẽ đánh giá...",
         "scoreConfigsLabel": "Cấu hình điểm số",
         "scoreConfigsHint": "Hàng đợi gán nhãn chấm điểm các mục theo một hoặc nhiều chiều. Mỗi Cấu hình điểm là một chiều — hãy chọn các cấu hình để liên kết và ghim từng cấu hình vào một phiên bản.",
-        "scoreConfigsEmpty": "Chọn các Cấu hình điểm số để liên kết.",
         "addScoreConfig": "Thêm Cấu hình điểm số",
         "allScoreConfigsAdded": "Tất cả các cấu hình điểm số đã được thêm.",
         "loadingScoreConfigs": "Đang tải Cấu hình điểm số...",
@@ -21478,13 +21447,16 @@
         "startReviewing": "Bắt đầu xem xét",
         "scoreConfigs": "Cấu hình điểm số ({count})",
         "targetDataset": "Tập dữ liệu đích",
-        "noTargetDataset": "Không có Tập dữ liệu đích",
         "searchPlaceholder": "Tìm kiếm mục...",
         "allItems": "Tất cả",
         "inTrace": "Trong Trace {traceId}",
         "reviewAgain": "Xem xét lại",
         "emptyTitle": "Không có gì để xem xét",
         "emptyBody": "Thêm trace, span hoặc phiên vào hàng đợi gán nhãn này từ Discovery hoặc chế độ xem trace.",
+        "removeItemTitle": "Gỡ mục",
+        "removeItemMessage": "Gỡ {name} khỏi hàng đợi gán nhãn này? Điểm đánh giá của nó vẫn được giữ lại.",
+        "removeItemSuccess": "Đã gỡ mục",
+        "removeItemError": "Không thể gỡ mục",
         "columns": {
           "refType": "Tham chiếu",
           "refId": "Tham chiếu",
@@ -21934,7 +21906,24 @@
         }
       },
       "selectionCount": "{count} trên 2 được chọn",
-      "clearBaseline": "Xóa đường cơ sở"
+      "clearBaseline": "Xóa đường cơ sở",
+      "statusLabel": {
+        "pending": "Đang chờ",
+        "queued": "Trong hàng đợi",
+        "running": "Đang chạy",
+        "in_progress": "Đang xử lý",
+        "scoring": "Đang chấm điểm",
+        "completed": "Hoàn tất",
+        "ok": "OK",
+        "skipped": "Đã bỏ qua",
+        "error": "Lỗi",
+        "failed": "Thất bại",
+        "cancelled": "Đã hủy",
+        "execution_failed": "Thực thi thất bại",
+        "scoring_failed": "Chấm điểm thất bại",
+        "task_failed": "Tác vụ thất bại",
+        "score_failed": "Điểm thất bại"
+      }
     },
     "datasets": {
       "searchPlaceholder": "Tìm kiếm tập dữ liệu...",
@@ -21999,7 +21988,6 @@
         "csvImport": {
           "button": "Nhập bản ghi",
           "title": "Nhập bản ghi cho tập dữ liệu",
-          "description": "Nhập các mục dữ liệu từ tệp CSV.",
           "fileLabel": "Tệp CSV",
           "placeholder": "Chọn tệp CSV",
           "help": "Cột bắt buộc: input. Cột tùy chọn: expected_output và tags (phân tách bằng dấu gạch đứng hoặc mảng JSON). Kích thước tối đa: 10 MiB.",
@@ -22026,7 +22014,6 @@
             "item": "Mục",
             "versions": "Phiên bản"
           },
-          "versionPill": "{count} Phiên bản | {count} Phiên bản",
           "sourceSection": "Nguồn",
           "sourceTrace": "Trace",
           "sourceSpan": "Span",
@@ -22040,7 +22027,6 @@
           "metadataSection": "Siêu dữ liệu",
           "metadataNote": "Các chiều lọc con",
           "deleteButton": "Xóa mục",
-          "versionsIntro": "Mỗi lần chỉnh sửa sẽ thêm một phiên bản bất biến. Phiên bản mới nhất là mục đang hoạt động.",
           "versionCurrent": "Hiện tại",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "Không có lịch sử phiên bản",
@@ -22069,15 +22055,11 @@
       "agent": "Agent",
       "version": "Phiên bản",
       "stream": "Stream",
-      "streamHint": "Phiên bản agent này gửi trace đến {count} stream. Stream được dùng lâu nhất sẽ hiển thị trừ khi bạn chọn stream khác.",
-      "agentIdHint": "Agent ID: {ids}",
       "noAgentIdentity": "Không tìm thấy danh tính agent",
       "noAgentIdentityDescription": "Các span LLM này không có tên agent, nên chúng được hiển thị theo stream. Hãy ánh xạ thuộc tính đặt tên agent của bạn để xem chúng theo agent.",
       "noAgentIdentityAction": "Mở Ánh xạ Agent GenAI"
     },
     "agentGraph": {
-      "stream": "Stream",
-      "agent": "Tác nhân",
       "noAgentsTitle": "Không tìm thấy tác nhân nào",
       "noAgentsDescription": "Không phát hiện agent nào trong khoảng thời gian này. Hãy thử mở rộng khoảng thời gian hoặc kiểm tra rằng trace của bạn bao gồm các thuộc tính agent gen_ai.",
       "versionAgnosticHint": "Cấu trúc liên kết giống nhau giữa các phiên bản — biểu đồ phạm vi theo môi trường, không phải phiên bản. Sử dụng so sánh phiên bản để so sánh các phiên bản."
@@ -22085,27 +22067,24 @@
     "panels": {
       "costTrend": {
         "title": "Xu hướng chi phí",
-        "subtitle": "USD theo mô hình"
+        "axis": "Chi phí"
       },
       "tokenTrend": {
         "title": "Xu hướng token",
-        "subtitle": "token theo mô hình",
         "input": "Đầu vào",
         "output": "Đầu ra"
       },
       "latencyByModel": {
         "title": "Độ trễ theo mô hình",
-        "subtitle": "p50 / p90 / p95 / p99"
+        "axis": "Độ trễ P95"
       },
       "tracesOverTime": {
         "title": "Yêu cầu theo thời gian",
-        "subtitle": "số lượng yêu cầu theo dịch vụ",
         "ok": "OK",
         "errored": "Có lỗi"
       },
       "topErrors": {
         "title": "Lỗi hàng đầu",
-        "subtitle": "10 thông báo lỗi hàng đầu theo số trace gặp phải",
         "empty": "Không có lỗi trong khoảng thời gian này",
         "loadFailed": "Không thể tải các lỗi",
         "noMessage": "Không có thông báo lỗi",
@@ -22118,7 +22097,6 @@
       },
       "failingTools": {
         "title": "Công cụ bị lỗi",
-        "subtitle": "10 công cụ hàng đầu theo số lần gọi thất bại",
         "empty": "Không có lần gọi công cụ nào thất bại trong khoảng thời gian này",
         "loadFailed": "Không thể tải các công cụ bị lỗi",
         "columns": {
@@ -22186,6 +22164,7 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "So sánh {a} với {b}",
       "datePickerDisabled": "Các cửa sổ là theo từng phiên bản trong chế độ này",
       "sampledNote": "Độ trễ & chi phí được tính toán dựa trên tối đa {cap} trace lấy mẫu ngẫu nhiên cho mỗi phiên bản.",
       "bar": {
@@ -22195,9 +22174,7 @@
         "alignSinceRollout": "Kể từ mỗi lần triển khai",
         "alignSameWallClock": "Cùng thời gian thực",
         "alignManual": "Thủ công",
-        "exit": "Thoát so sánh",
-        "samePickHint": "Chọn hai phiên bản khác nhau để so sánh",
-        "autoWindow": "tự động: {duration}"
+        "samePickHint": "Chọn hai phiên bản khác nhau để so sánh"
       },
       "banner": {
         "smallSample": "Quá ít dữ liệu để so sánh — A có {nA}, B có {nB}. Hãy mở rộng cửa sổ hoặc chờ thêm lưu lượng truy cập.",
@@ -22714,7 +22691,8 @@
       "noReasoning": "Không có lý giải nào được ghi cho điểm này.",
       "scoredAt": "Đã chấm điểm lúc {time}",
       "moreCount": "+{count} nữa",
-      "allScores": "Tất cả điểm số ({count})"
+      "allScores": "Tất cả điểm số ({count})",
+      "loadFailed": "Không tải được điểm"
     },
     "importNameRequired": "Tên *",
     "importNewNameRequired": "Tên mới *",
@@ -22828,12 +22806,9 @@
         "session": "phiên"
       },
       "tiles": {
-        "attention": "Cấu hình cần chú ý",
-        "ofTotal": "trên {total}",
-        "attentionNote": "Hiển thị chúng",
+        "attention": "Cần chú ý",
         "attentionTooltip": "Cấu hình có ít nhất một điểm không đạt",
-        "withoutResult": "Cấu hình không có kết quả",
-        "withoutResultTooltip": "Cấu hình không có điểm trong khoảng thời gian này hoặc không có ngưỡng đạt. Nhấp để hiển thị chúng.",
+        "withoutResult": "Không có kết quả",
         "noScores": "{count} không có điểm | {count} không có điểm",
         "noThreshold": "{count} không có ngưỡng | {count} không có ngưỡng",
         "allGiveResult": "Mọi cấu hình đều cho kết quả"
@@ -22841,7 +22816,7 @@
       "table": {
         "searchPlaceholder": "Lọc cấu hình…",
         "openUnhealthy": "Mở các điểm không đạt",
-        "configLink": "Cấu hình",
+        "configLink": "Xem cấu hình điểm",
         "averageRange": "trung bình, {min} đến {max}",
         "mostCommon": "phổ biến nhất · {count} trên {total}",
         "columns": {
@@ -22882,8 +22857,7 @@
           "count": "Điểm số"
         },
         "legendAvg": "TB",
-        "legendThreshold": "ngưỡng {direction} {value}",
-        "markLineHealthy": "khỏe mạnh {direction} {value}",
+        "legendThreshold": "Khỏe mạnh {direction} {value}",
         "filterRange": "{from} đến {to}",
         "filterBelow": "Dưới {to}",
         "filterAtLeast": "{from} trở lên",
@@ -22949,16 +22923,13 @@
       "intro": "Chọn loại bộ chấm điểm. Cả hai đều là tùy chọn hạng nhất — hãy chọn cái phù hợp với cách bạn muốn tạo và chạy nó.",
       "llmJudgeTitle": "LLM Judge",
       "llmJudgeDescription": "Sử dụng mô hình ngôn ngữ — thông qua Nhà cung cấp bạn đã cấu hình — để đánh giá ngữ nghĩa.",
-      "llmJudgeCta": "Cấu hình trọng tài",
       "remoteTitle": "Từ xa",
-      "remoteDescription": "Gọi điểm cuối HTTP của riêng bạn — giữ logic đánh giá trong môi trường của bạn.",
-      "remoteCta": "Cấu hình điểm cuối"
+      "remoteDescription": "Gọi điểm cuối HTTP của riêng bạn — giữ logic đánh giá trong môi trường của bạn."
     },
     "provider": {
       "backTo": "Nhà cung cấp",
       "createTitle": "Tạo nhà cung cấp LLM",
       "editTitle": "Chỉnh sửa nhà cung cấp LLM",
-      "subtitle": "Cấu hình điểm cuối mô hình được sử dụng bởi bộ chấm điểm trọng tài LLM.",
       "sectionTitle": "Nhà cung cấp",
       "nameLabel": "Tên",
       "typeLabel": "Loại nhà cung cấp",
@@ -23007,7 +22978,6 @@
         "thresholdHint": "Tính điểm là khỏe mạnh",
         "noThreshold": "Chưa khai báo",
         "noThresholdHint": "Chưa khai báo ngưỡng — điểm số trên chiều này sẽ không đóng góp vào tín hiệu trạng thái chất lượng.",
-        "usedByIntro": "Bất kỳ bộ chấm điểm nào phát ra giá trị với tên chiều này.",
         "usedByEmpty": "Chưa có bộ chấm điểm nào tham chiếu cấu hình này.",
         "versionsIntro": "Mọi thay đổi về phạm vi, danh mục hoặc ngưỡng khỏe mạnh đều tạo ra phiên bản mới. Điểm số lịch sử vẫn gắn với phiên bản đã tạo ra chúng.",
         "activeVersionChip": "Hoạt động",
@@ -23100,7 +23070,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "Bộ chấm điểm",
-        "refresh": "Làm mới",
         "scorerTypeLabel": "Loại bộ chấm điểm",
         "providerLabel": "Nhà cung cấp",
         "providerUnknown": "Không xác định",
@@ -23112,7 +23081,6 @@
         "requestTemplateSection": "Mẫu yêu cầu",
         "variablesSuffix": "biến | biến",
         "outputSchemaSection": "Lược đồ đầu ra",
-        "usedByIntro": "Các job và thử nghiệm tham chiếu đến bộ chấm điểm này.",
         "usedByEmpty": "Chưa có job hoặc thử nghiệm nào tham chiếu đến bộ chấm điểm này.",
         "usedByExperiment": "Thử nghiệm",
         "versions": {
@@ -23202,7 +23170,7 @@
       },
       "backTo": "Bộ chấm điểm",
       "badgeRemote": "Từ xa",
-      "badgeLlm": "LLM Judge",
+      "badgeLlm": "Giám khảo LLM",
       "createTitleRemote": "Bộ chấm điểm từ xa mới",
       "createTitleLlm": "Bộ chấm điểm LLM Judge mới",
       "editTitleRemote": "Cập nhật bộ chấm điểm từ xa",
@@ -23211,7 +23179,6 @@
       "providerHelp": "Chọn Nhà cung cấp LLM mà trình đánh giá này gọi. Quản lý nhà cung cấp trong {settingsLink}.",
       "providerHelpLink": "Nhà cung cấp LLM",
       "refreshProviders": "Làm mới Nhà cung cấp",
-      "selectedPrefix": "Đã chọn:",
       "endpointLabel": "Điểm cuối:",
       "defaultModelPreviewLabel": "Mô hình mặc định:",
       "authLabel": "Xác thực:",
@@ -23238,7 +23205,7 @@
       "includeReasoningLabel": "Bao gồm lý luận",
       "includeReasoningHint": "Người đánh giá giải thích lý do cho điểm đó, được lưu kèm mỗi kết quả.",
       "decisionProviderNote": "Mô hình quyết định chỉ trả về điểm số và lý do, nên các trường bổ sung không khả dụng.",
-      "extraFieldsLabel": "Trường Metadata Bổ sung (Tùy chọn)",
+      "extraFieldsLabel": "Trường Metadata Bổ sung",
       "extraFieldsHint": "Yêu cầu người đánh giá trả về các giá trị bổ sung cùng mỗi điểm — ví dụ như danh mục hoặc độ tin cậy.",
       "extraFields": {
         "colName": "Tên trường",
@@ -23339,7 +23306,6 @@
         "secondsSuffix": "s",
         "versionPrefix": "v",
         "eyebrow": "Công việc đánh giá",
-        "refresh": "Làm mới",
         "targetSection": "Mục tiêu Đánh giá",
         "streamLabel": "Stream",
         "streamTypeLabel": "Loại stream",
@@ -23354,7 +23320,6 @@
         "scorerTypeLlmJudge": "LLM Judge",
         "scorerTypeRemote": "Từ xa",
         "producesPrefix": "Tạo ra",
-        "viewScorerHint": "Xem",
         "samplingSection": "Lấy mẫu",
         "samplingModeLabel": "Chế độ",
         "samplingValueLabel": "Giá trị",
@@ -23509,7 +23474,7 @@
         }
       },
       "endSignal": {
-        "title": "Tín hiệu kết thúc (tùy chọn)",
+        "title": "Tín hiệu kết thúc",
         "hint": {
           "trace": "Xác định điều kiện span để đóng trace ngay khi bất kỳ span nào khớp với điều kiện đó.",
           "session": "Xác định điều kiện span để đóng session ngay khi bất kỳ span nào khớp với điều kiện đó."
@@ -23598,26 +23563,22 @@
         "scopes": {
           "span": {
             "title": "Các span khớp",
-            "hint": "Khi bạn đã chọn stream và bộ lọc, khung này sẽ hiển thị số span mà công việc của bạn sẽ khớp.",
             "matchedSuffix": "span khớp · 1 giờ qua",
             "matchedLoading": "Đang đếm span khớp…"
           },
           "trace": {
             "title": "Các trace khớp",
-            "hint": "Khi bạn đã chọn stream và bộ lọc, khung này sẽ hiển thị số trace mà công việc của bạn sẽ khớp.",
             "matchedSuffix": "trace khớp · 1 giờ qua",
             "matchedLoading": "Đang đếm trace khớp…"
           },
           "session": {
             "title": "Các Phiên Khớp",
-            "hint": "Khi bạn đã chọn một stream và bộ lọc, khung này sẽ hiển thị số lượng phiên mà công việc của bạn sẽ khớp.",
             "matchedSuffix": "phiên khớp · 1h qua",
             "matchedLoading": "Đang đếm các phiên khớp…"
           }
         },
         "matchedError": "Không thể tải số lượng khớp",
         "noSessionColumn": "Stream này không có cột session id (session_id hoặc gen_ai_conversation_id), nên không thể đếm hoặc ước tính số phiên.",
-        "matchedIncomplete": "Hoàn thành điều kiện lọc để cập nhật số lượng.",
         "summaryTitle": "Tóm tắt",
         "summaryName": "Tên",
         "summaryType": "Loại",
@@ -23674,7 +23635,6 @@
   "llmProviders": {
     "tabLabel": "Nhà cung cấp LLM",
     "title": "Nhà cung cấp LLM",
-    "subtitle": "Nhà cung cấp LLM cho đánh giá trực tuyến",
     "newButton": "Nhà cung cấp mới",
     "searchPlaceholder": "Tìm kiếm nhà cung cấp",
     "defaultBadge": "Mặc định",
@@ -23692,8 +23652,7 @@
   },
   "genAiAgentMapping": {
     "tabLabel": "Ánh xạ Agent",
-    "title": "Ánh xạ Agent",
-    "subtitle": "Cách danh tính agent, phân bổ chi phí và tiêu đề phiên được đọc từ dữ liệu telemetry",
+    "title": "Ánh xạ agent",
     "identity": {
       "title": "Trường danh tính agent",
       "help": "Cách OpenObserve đặt tên cho từng agent và đọc môi trường cùng phiên bản của nó. Thuộc tính chuẩn được đọc trước. Khi một span không có thuộc tính đó, trường dự phòng đầu tiên mà span mang theo sẽ được dùng.",
@@ -26140,7 +26099,8 @@
       "synthetics": "Synthetics",
       "fleet": "Fleet",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "Giám sát AI"
     },
     "pages": {
       "global": "Toàn cục",
@@ -26205,7 +26165,18 @@
       "securityRecord": "Bảo mật — mở bản ghi",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "Trình soạn {product}",
-      "queryEditor": "Trình chỉnh sửa truy vấn"
+      "queryEditor": "Trình chỉnh sửa truy vấn",
+      "aiPrompts": "Lời nhắc",
+      "aiDatasets": "Tập dữ liệu",
+      "aiDatasetItems": "Mục tập dữ liệu",
+      "aiQueues": "Hàng đợi gán nhãn",
+      "aiQueueItems": "Mục hàng đợi",
+      "aiExperiments": "Thử nghiệm",
+      "aiExperimentResults": "Kết quả thử nghiệm",
+      "aiRemoteTasks": "Tác vụ từ xa",
+      "aiPage": "AI Observability",
+      "aiDrawer": "Bảng chi tiết",
+      "modelPricingGaps": "Khoảng trống về giá"
     },
     "actions": {
       "openCheatsheet": "Mở bảng phím tắt",
@@ -26355,7 +26326,18 @@
       "assistantOpen": "Mở {product}",
       "editorTabFocusMode": "Cho phép Tab rời khỏi trình chỉnh sửa",
       "threadsBarOpen": "Mở các cuộc trò chuyện",
-      "homeFocusAsk": "Đưa tiêu điểm vào ô Hỏi"
+      "homeFocusAsk": "Đưa tiêu điểm vào ô Hỏi",
+      "aiPromptsRefresh": "Làm mới danh sách",
+      "aiDatasetsRefresh": "Làm mới danh sách",
+      "aiDatasetItemsRefresh": "Làm mới danh sách",
+      "aiQueuesRefresh": "Làm mới danh sách",
+      "aiQueueItemsRefresh": "Làm mới danh sách",
+      "aiExperimentsRefresh": "Làm mới danh sách",
+      "aiExperimentResultsRefresh": "Làm mới danh sách",
+      "aiRemoteTasksRefresh": "Làm mới danh sách",
+      "aiPageRefresh": "Làm mới dữ liệu",
+      "aiDrawerRefresh": "Làm mới dữ liệu",
+      "modelPricingGapsRefresh": "Làm mới danh sách"
     }
   },
   "components": {
@@ -26599,8 +26581,8 @@
         "true": "Đã chuẩn hóa"
       },
       "scorerType": {
-        "llmjudge": "LLM Judge",
-        "llm": "LLM Judge",
+        "llmjudge": "Giám khảo LLM",
+        "llm": "Giám khảo LLM",
         "remote": "Từ xa",
         "code": "Mã"
       },
@@ -33838,16 +33820,11 @@
     },
     "users": {
       "title": "Người dùng",
-      "subtitle": "Xem ai dùng agent của bạn và chi phí ra sao",
       "stream": "Stream",
-      "agent": "Agent",
       "search": "Tìm theo user id",
       "empty": "Không có span nào có user.id trong khoảng thời gian này",
-      "sessions": "Phiên",
       "sessionsCol": "Phiên",
       "lastSeen": "Lần cuối xuất hiện",
-      "count": "{n} người dùng · sắp xếp theo chi phí | {n} người dùng · sắp xếp theo chi phí",
-      "capped": "{n} người dùng có chi phí cao nhất. Tìm kiếm hoặc lọc để tìm những người khác.",
       "loadFailed": "Không thể tải người dùng",
       "noStream": "Chưa có trace LLM",
       "noStreamHint": "Gửi trace từ ứng dụng LLM tới tổ chức này để xem người dùng của ứng dụng tại đây.",
@@ -33858,7 +33835,6 @@
   },
   "aiBudgets": {
     "title": "Ngân sách",
-    "subtitle": "Giới hạn chi phí theo agent, tính năng và người dùng, kèm tín hiệu mà gateway của bạn có thể áp dụng",
     "new": "Ngân sách mới",
     "create": "Tạo ngân sách",
     "edit": "Chỉnh sửa ngân sách",
@@ -33878,7 +33854,6 @@
     "legacyEdit": "Được tạo trước khi có ngân sách một cảnh báo. Hãy xóa và tạo lại để chỉnh sửa.",
     "empty": "Chưa có ngân sách nào. Ngân sách cảnh báo ở 80% và phát tín hiệu ở 100%.",
     "noStream": "Tổ chức này chưa có stream trace LLM nào. Ngân sách đọc chi phí từ một stream: hãy gửi trace LLM trước.",
-    "signalNote": "Ngân sách là một cảnh báo: cảnh báo ở 80%, nghiêm trọng ở 100%. Trỏ nó tới webhook của gateway (LiteLLM, Portkey) và dừng các lệnh gọi khi nghiêm trọng. OpenObserve không bao giờ chặn lệnh gọi.",
     "unpriced": "{n} lệnh gọi không có giá trong tháng này. Nó không được tính vào bất kỳ ngân sách nào. | {n} lệnh gọi không có giá trong tháng này. Chúng không được tính vào bất kỳ ngân sách nào.",
     "name": "Tên",
     "limits": "Giới hạn điều gì",
@@ -33963,7 +33938,8 @@
       "scores": "Chờ điểm số",
       "traceStream": "Chờ một stream trace",
       "evaluator": "Chờ các span evaluator",
-      "perConfig": "Thiết lập theo từng cấu hình trong Quality"
+      "perConfig": "Thiết lập theo từng cấu hình trong Quality",
+      "scoreRules": "Chờ một cấu hình điểm số có quy tắc khỏe mạnh"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34004,11 +33980,11 @@
       },
       "scoreDrop": {
         "title": "Điểm số giảm",
-        "when": "Tỷ lệ khỏe mạnh của một cấu hình điểm số giảm xuống dưới mục tiêu"
+        "when": "Một giám khảo đánh trượt hơn 25% số lần chạy trong một ngày (từ 10 lần)"
       },
       "evaluatorLag": {
         "title": "Độ trễ của bộ đánh giá",
-        "when": "Điểm số đến chậm hơn 10 phút so với mục tiêu (p95)"
+        "when": "Điểm số đến chậm hơn 30 phút so với mục tiêu (p95)"
       }
     }
   },
@@ -34016,7 +33992,6 @@
     "title": "Đánh giá {agent}",
     "titleAll": "Đánh giá trace",
     "noStream": "Tổ chức này chưa có stream trace LLM nào. Hãy gửi trace LLM, rồi đánh giá chúng tại đây.",
-    "subtitle": "Tạo một bộ chấm điểm, một cấu hình điểm và một job lấy mẫu",
     "start": "Bắt đầu đánh giá",
     "fullForm": "Mở biểu mẫu job đầy đủ",
     "what": "Nội dung cần kiểm tra",
@@ -34057,6 +34032,7 @@
     "searchApply": "Áp dụng",
     "searchClear": "Xóa bộ lọc",
     "searchFailed": "Bộ lọc này không chạy được: {reason}",
+    "searchDottedField": "Không có trường nào tên {field}. Hãy dùng {name}.",
     "title": "{panel} · {series}",
     "window": "{from} đến {to}",
     "trace": "Trace",
@@ -34064,7 +34040,7 @@
     "duration": "Thời lượng",
     "empty": "Không có trace nào khớp với lựa chọn này",
     "loadFailed": "Không thể tải các trace khớp",
-    "capped": "Đang hiển thị {n} trace mới nhất. Mở trong Traces để xem tất cả.",
+    "capped": "{n} mới nhất · {window}",
     "filterToThis": "Lọc Insights theo mục này"
   },
   "requestTimeline": {
@@ -34079,6 +34055,7 @@
     "selfModel": "Toàn bộ thời gian là lời gọi mô hình.",
     "selfWork": "Thời gian nằm ở chính bước này, không phải ở span con.",
     "sameSteps": "{count} bước giống hệt nhau, mỗi bước: {sentence}",
+    "sameStepsRange": "{count} bước {step} mất từ {min} đến {max}.",
     "logsAndMetrics": "Nhật ký và chỉ số",
     "locked": "Nhật ký, chỉ số và trạng thái pod tương quan cần giấy phép doanh nghiệp.",
     "lanesEmpty": "Không có nhật ký hoặc chỉ số tương quan cho các dịch vụ này.",
@@ -34159,10 +34136,8 @@
     "clientScoreTooltip": "Được báo cáo bởi mã của bạn (khóa client {key}), trên thang điểm của Cấu hình điểm này và được đánh giá theo chính sách tình trạng của nó."
   },
   "codeScorer": {
-    "typeDialogIntro": "Chọn loại bộ chấm điểm. Cả ba đều được hỗ trợ đầy đủ.",
     "typeTitle": "Mã",
     "typeDescription": "Chạy một hàm JavaScript ngắn bên trong OpenObserve. Không cần nhà cung cấp, không tốn token.",
-    "typeCta": "Viết mã",
     "createTitle": "Bộ chấm điểm mã mới",
     "editTitle": "Cập nhật bộ chấm điểm mã",
     "codeSection": "Mã",
@@ -34256,7 +34231,6 @@
       }
     },
     "preview": {
-      "note": "Cập nhật khi bạn thay đổi bộ lọc, lấy mẫu hoặc bộ chấm điểm.",
       "estimating": "Đang ước tính chi phí…",
       "cannot": "Không thể ước tính chi phí",
       "perDay": "≈ {amount} mỗi ngày"
@@ -34334,6 +34308,7 @@
       "partial": "một phần",
       "unknown": "không rõ chi phí",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "Chi phí một phần. Không có giá cho {models}: {tokens} token trong {scope} này không được tính.",
       "unknownTooltip": "Không rõ chi phí. Không có giá cho {models}: không có token nào trong {tokens} token ở {scope} này có chi phí.",
       "scopeSession": "phiên",

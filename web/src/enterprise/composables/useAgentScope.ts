@@ -25,7 +25,8 @@
 
 import { raw } from "@/types/i18n";
 
-import { computed, ref, watch } from "vue";
+import { computed, getCurrentInstance, provide, ref, watch } from "vue";
+import type { InjectionKey } from "vue";
 import { isAxiosError } from "axios";
 import type { LocationQuery, LocationQueryRaw } from "vue-router";
 import type { ComputedRef, Ref } from "vue";
@@ -37,15 +38,16 @@ import {
   buildAgentSelectOptions,
   buildStreamSelectOptions,
 } from "@/plugins/traces/agentOptionFormat";
-import { agentOptionKey, ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
+import {
+  agentOptionKey,
+  ALL_AGENTS_VALUE,
+  buildEnvTraceFilter,
+} from "@/plugins/traces/llmAgentFilter";
+import { agentsApiAvailable } from "./useLlmTraceStreams";
 
-/**
- * Sentinel value used by the Env→Agent→Version cascade to represent an agent
- * whose `env` or `version` is null/absent. Distinct from "" so a genuinely
- * empty selection and an explicit "unset" dimension never collide. Mapped back
- * to `null` when resolving the concrete agent.
- */
-export const UNSET = "__unset__";
+import { UNSET } from "./aiScopeOptions";
+
+export { UNSET };
 
 export type ScopeMode = "stream" | "agent";
 
@@ -69,8 +71,57 @@ export interface UrlScope {
   agentStream: string;
 }
 
+/** The scope last picked on any Monitor page, so moving between pages keeps the question. */
+export const SHARED_SCOPE_LS_KEY = "aiObservability_scope";
+
+export interface StoredScope {
+  stream: string;
+  agent: string;
+  env: string;
+  version: string;
+}
+
+export function rememberScope(scope: StoredScope): void {
+  try {
+    localStorage.setItem(SHARED_SCOPE_LS_KEY, JSON.stringify(scope));
+  } catch {
+    // Unavailable storage only loses the cross-page carry-over.
+  }
+}
+
+export function storedScope(): StoredScope | null {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(SHARED_SCOPE_LS_KEY) ?? "null");
+    if (!parsed || typeof parsed !== "object") return null;
+    const rec = parsed as Record<string, unknown>;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    return {
+      stream: str(rec.stream),
+      agent: str(rec.agent),
+      env: str(rec.env),
+      version: str(rec.version),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function readUrlScope(query: LocationQuery): UrlScope {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const urlHasScope = ["type", "stream", "agent", "env", "version"].some((k) => !!str(query[k]));
+  const stored = urlHasScope ? null : storedScope();
+  if (stored && stored.stream) {
+    const agentScoped = !!stored.agent;
+    return {
+      // A carried-over stream is no mode choice: the toggle choice or the agents list decides.
+      type: agentScoped ? "agent" : null,
+      stream: agentScoped ? "" : stored.stream,
+      agent: stored.agent,
+      env: stored.env,
+      version: stored.version,
+      agentStream: agentScoped ? stored.stream : "",
+    };
+  }
   const type = str(query.type);
   const agent = str(query.agent);
   const env = str(query.env);
@@ -88,7 +139,11 @@ export function readUrlScope(query: LocationQuery): UrlScope {
 }
 
 export function rememberModeChoice(mode: ScopeMode): void {
-  localStorage.setItem(SCOPE_MODE_CHOICE_LS_KEY, mode);
+  try {
+    localStorage.setItem(SCOPE_MODE_CHOICE_LS_KEY, mode);
+  } catch {
+    // Unavailable storage only loses the remembered toggle choice.
+  }
 }
 
 /**
@@ -151,7 +206,7 @@ export function scopeUrlQuery(
     if (scope.explicit && scope.agent?.name) {
       query.agent = scope.agent.name;
       query.env = scope.agent.env;
-      query.version = scope.agent.version;
+      if (scope.agent.version !== ALL_AGENTS_VALUE) query.version = scope.agent.version;
       if (scope.agent.stream) query.stream = scope.agent.stream;
     }
   } else if (scope.stream) {
@@ -174,6 +229,21 @@ function agentEnv(a: GenAiAgentListItem): string {
 function agentVersion(a: GenAiAgentListItem): string {
   return a.version ?? UNSET;
 }
+
+/** What the scope bar needs from the page's scope to drive the Stream → Agent row itself. */
+export interface AgentScopeContext {
+  agents: Ref<GenAiAgentListItem[]>;
+  selectedAgent: ComputedRef<GenAiAgentListItem | null>;
+  selectAgentByScope: (env: string, name: string, version: string, stream?: string) => boolean;
+  /** Streams carrying the selected agent variant, the default first. */
+  agentStreams?: ComputedRef<SelectOption[]>;
+  /** The page's env filter (ALL_AGENTS_VALUE for every env); absent when the page cannot filter its data by env alone. */
+  scopeEnv?: Ref<string>;
+  /** Env and agent filter independently (an agent keeps "All envs"); otherwise a picked agent is one env's variant. */
+  envIndependent?: boolean;
+}
+
+export const AGENT_SCOPE_CONTEXT: InjectionKey<AgentScopeContext> = Symbol("agentScopeContext");
 
 export interface UseAgentScopeOptions {
   /** Current filter mode toggle (owned by the page). */
@@ -209,6 +279,8 @@ export interface UseAgentScopeOptions {
   versionAgnostic?: boolean;
   /** Cascade only (Quality): each level offers and starts on "All"; the unset buckets are left out, as exact-match APIs cannot filter on them. */
   allOption?: boolean;
+  /** The page ANDs `envFilterClause` into its stream-mode queries, so the scope row may offer an env filter there. */
+  envFilter?: boolean;
   /** Module-scoped agents ref (Sessions/LLM) or created locally (Graph/Behavior). */
   agents?: Ref<GenAiAgentListItem[]>;
   /** Module-scoped agentsLoaded ref, created locally when omitted. */
@@ -249,6 +321,10 @@ export interface UseAgentScopeReturn {
   effectiveStream: ComputedRef<string>;
   effectiveAgent: ComputedRef<GenAiAgentListItem | null>;
   agentFilterClause: ComputedRef<string>;
+  /** The env filter (ALL_AGENTS_VALUE for every env). */
+  scopeEnv: Ref<string>;
+  /** Stream mode's env predicate, "" when every env shows. */
+  envFilterClause: ComputedRef<string>;
   agentEmpty: ComputedRef<boolean>;
   /** Stream mode, agents loaded and none found while an LLM stream exists. */
   noAgentIdentity: ComputedRef<boolean>;
@@ -338,13 +414,16 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // With allOption, an "All" level matches every agent and the unset bucket is not offered.
   const levelMatches = (selected: string, value: string) =>
     (allOption && selected === ALL_AGENTS_VALUE) || selected === value;
-  const withAll = (options: SelectOption[], allKey: string): SelectOption[] =>
+  // Version also starts on "All" without allOption: pinning one version may hit a sparse value that scans the whole stream.
+  const withAll = (options: SelectOption[], allKey: string, always = false): SelectOption[] =>
     allOption
       ? [
           { label: raw(opts.t(allKey)), value: ALL_AGENTS_VALUE },
           ...options.filter((o) => o.value !== UNSET),
         ]
-      : options;
+      : always && options.length
+        ? [{ label: raw(opts.t(allKey)), value: ALL_AGENTS_VALUE }, ...options]
+        : options;
 
   const envs = computed<SelectOption[]>(() =>
     cascade
@@ -355,9 +434,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
       : [],
   );
 
-  // Each name option carries the agent ids behind it (`agentIds`, shown on hover
-  // by AgentScopeCascade and under the name in the list) so a name never hides
-  // which registered agent it is, and an id typed in the search still finds it.
+  // Each name carries its agent ids, so a name never hides which agent it is and a typed id still finds it.
   const agentNames = computed<SelectOption[]>(() => {
     if (!cascade) return [];
     const inEnv = agents.value.filter((a) => levelMatches(selectedEnv.value, agentEnv(a)));
@@ -389,6 +466,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
             opts.t("traces.agentNoVersion"),
           ),
           "common.all",
+          true,
         )
       : [],
   );
@@ -401,7 +479,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
       (a) =>
         agentEnv(a) === selectedEnv.value &&
         a.name === selectedAgentName.value &&
-        agentVersion(a) === selectedVersion.value,
+        (selectedVersion.value === ALL_AGENTS_VALUE || agentVersion(a) === selectedVersion.value),
     );
   });
 
@@ -419,7 +497,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // the same reactive flush. `{ immediate: true }` seeds the initial selection.
   //
   // Default-to-FIRST (not only singletons): every AI page must open in a
-  // "default selected" state — first env → first agent → first version — so the
+  // "default selected" state — first env → first agent → every version — so the
   // page shows data immediately instead of an empty cascade + no results / an
   // endless graph spinner. This matches the pre-cascade single-dropdown, which
   // auto-selected the first agent on load. The user changes it from there; the
@@ -467,7 +545,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     if (!match) return false;
     selectedEnv.value = agentEnv(match);
     selectedAgentName.value = match.name;
-    selectedVersion.value = agentVersion(match);
+    selectedVersion.value = ALL_AGENTS_VALUE;
     return true;
   }
 
@@ -488,7 +566,8 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     if (!match) return false;
     selectedEnv.value = agentEnv(match);
     selectedAgentName.value = match.name;
-    selectedVersion.value = agentVersion(match);
+    // No version given, or one gone from this window, means every version.
+    selectedVersion.value = version && agentVersion(match) === version ? version : ALL_AGENTS_VALUE;
     selectedAgentStream.value = agentStreams.value.some((o) => o.value === stream) ? stream : "";
     return true;
   }
@@ -511,7 +590,11 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   const selectedAgent = computed<GenAiAgentListItem | null>(() => {
     if (cascade) {
       const stream = selectedAgentStream.value || agentStreams.value[0]?.value;
-      return variantRows.value.find((a) => a.source_stream === stream) ?? null;
+      const rows = variantRows.value.filter((a) => a.source_stream === stream);
+      if (selectedVersion.value !== ALL_AGENTS_VALUE) return rows[0] ?? null;
+      // Every version: the newest row stands for the agent, with no version to filter on.
+      const latest = [...rows].sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))[0];
+      return latest ? { ...latest, version: null } : null;
     }
     // Single-dropdown mode (unchanged).
     if (allAgents && activeAgent.value === ALL_AGENTS_VALUE) return null;
@@ -530,6 +613,17 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
 
   const agentFilterClause = computed(() =>
     opts.filterBuilder ? opts.filterBuilder(effectiveAgent.value, effectiveStream.value) : "",
+  );
+
+  // Quality filters each level on its own, so its env level is the page's env filter.
+  const scopeEnv = allOption ? selectedEnv : ref<string>(ALL_AGENTS_VALUE);
+  const envFilterClause = computed(() =>
+    opts.envFilter &&
+    opts.filterMode.value === "stream" &&
+    scopeEnv.value &&
+    scopeEnv.value !== ALL_AGENTS_VALUE
+      ? buildEnvTraceFilter(scopeEnv.value, UNSET)
+      : "",
   );
 
   const agentEmpty = computed(
@@ -577,6 +671,12 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     const startTime = start ?? win.start;
     const endTime = end ?? win.end;
     if (!org || !startTime || !endTime) return;
+    // OSS has no agents API: an empty list keeps every page on its stream without a 404.
+    if (!agentsApiAvailable()) {
+      agents.value = [];
+      agentsLoaded.value = true;
+      return;
+    }
     const bucket = quantizeRange(startTime, endTime);
     const key = `${org}::${bucket.start}-${bucket.end}`;
     const previous = inFlight?.key === key ? inFlight.promise : null;
@@ -627,6 +727,16 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     return promise.then(() => joinLatest(key));
   }
 
+  if (getCurrentInstance())
+    provide(AGENT_SCOPE_CONTEXT, {
+      agents,
+      selectedAgent,
+      selectAgentByScope,
+      agentStreams,
+      ...(opts.envFilter || allOption ? { scopeEnv } : {}),
+      envIndependent: allOption,
+    });
+
   return {
     agents,
     agentsLoaded,
@@ -641,6 +751,8 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     effectiveStream,
     effectiveAgent,
     agentFilterClause,
+    scopeEnv,
+    envFilterClause,
     agentEmpty,
     noAgentIdentity,
     envs,

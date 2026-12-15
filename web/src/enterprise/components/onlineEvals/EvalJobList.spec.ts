@@ -47,12 +47,27 @@ function mountList() {
 }
 
 describe("EvalJobList columns", () => {
-  it("gives the flex Name column a 160px floor so the fixed columns cannot squeeze it", () => {
+  it("gives the flex Name column a 100px floor so the fixed columns cannot squeeze it", () => {
     const columns = mountList().findComponent(OTableStub).props("columns") as any[];
     const name = columns.find((c) => c.id === "name");
     expect(name).toBeDefined();
     expect(name.meta.flex).toBe(true);
-    expect(name.minSize).toBe(160);
+    expect(name.minSize).toBe(100);
+  });
+
+  // 1440px leaves 1112px; the checkbox (44) and the pinned actions (120) take 164 of it.
+  it("fits every column beside the pinned actions at 1440px", () => {
+    const columns = mountList().findComponent(OTableStub).props("columns") as {
+      id: string;
+      size: number;
+      minSize?: number;
+      isAction?: boolean;
+      meta?: { flex?: boolean };
+    }[];
+    const width = columns
+      .filter((c) => !c.isAction)
+      .reduce((sum, c) => sum + (c.meta?.flex ? (c.minSize ?? 0) : c.size), 0);
+    expect(width).toBeLessThanOrEqual(1112 - 164);
   });
 });
 

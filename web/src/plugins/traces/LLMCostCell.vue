@@ -14,16 +14,15 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Cost of a trace or session. When some tokens have no price the cost is a
-     lower bound ("≥ $X partial"); when none do it reads "cost unknown" instead
-     of $0. The tooltip names the unpriced models and links to the fix. -->
+<!-- A missing price never reads as $0: some unpriced tokens make the cost a lower bound ("≥"), none priced reads "—". -->
 <script setup lang="ts">
+import { formatCost } from "@/utils/llmUtils";
 import { computed } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { costKind, pricingGapsRoute, type TimeWindow } from "./llmDataTrust.utils";
+import { costKind, costReading, pricingGapsRoute, type TimeWindow } from "./llmDataTrust.utils";
 
 const props = withDefaults(
   defineProps<{
@@ -38,13 +37,18 @@ const props = withDefaults(
     /** The list's window (µs), so "Add a price" lists this row's models; else the last 24 h. */
     timeWindow?: TimeWindow | null;
     format?: (cost: number) => string;
+    /** Set when the caller knows whether the stream records `gen_ai_usage_cost_status`: a $0 then reads as free, no usage as "—". */
+    statusTracked?: boolean;
+    approximateSpans?: number;
   }>(),
   {
     unpricedTokens: 0,
     unpricedModels: () => [],
     stream: "",
     timeWindow: null,
-    format: (cost: number) => `$${cost.toFixed(4)}`,
+    format: (cost: number) => `$${formatCost(cost)}`,
+    statusTracked: undefined,
+    approximateSpans: 0,
   },
 );
 
@@ -52,6 +56,23 @@ const { t } = useI18nTyped();
 const store = useStore();
 
 const kind = computed(() => costKind(props.cost, props.tokens, props.unpricedTokens));
+
+const reading = computed(() =>
+  props.statusTracked === undefined
+    ? null
+    : costReading({
+        cost: props.cost,
+        tokens: props.tokens,
+        unpricedTokens: props.unpricedTokens,
+        approximateSpans: props.approximateSpans,
+        statusTracked: props.statusTracked,
+      }),
+);
+
+// Without an unpriced token count there is no model to name, so the "—" stays plain.
+const plainDash = computed(
+  () => reading.value === "none" || (reading.value === "unpriced" && !(props.unpricedTokens > 0)),
+);
 
 const tooltip = computed(() => {
   const models = props.unpricedModels.length
@@ -82,7 +103,17 @@ const fixRoute = computed(() =>
 </script>
 
 <template>
-  <span v-if="kind === 'exact'" class="tabular-nums" data-test="llm-cost-cell">{{
+  <span v-if="plainDash" class="text-text-muted" data-test="llm-cost-cell" :data-cost-kind="reading"
+    >—</span
+  >
+  <span
+    v-else-if="reading === 'approximate'"
+    class="tabular-nums"
+    data-test="llm-cost-cell"
+    data-cost-kind="approximate"
+    >{{ t("llmDataTrust.cost.approximately", { cost: format(cost) }) }}</span
+  >
+  <span v-else-if="kind === 'exact'" class="tabular-nums" data-test="llm-cost-cell">{{
     format(cost)
   }}</span>
   <span
@@ -101,6 +132,7 @@ const fixRoute = computed(() =>
       <OIcon name="warning-amber" size="xs" class="text-status-warning-text" />
       <span class="sr-only">{{ t("llmDataTrust.cost.partial") }}</span>
     </span>
+    <span v-else-if="reading" class="text-text-muted" data-test="llm-cost-cell-unknown">—</span>
     <span v-else class="text-text-secondary italic" data-test="llm-cost-cell-unknown">{{
       t("llmDataTrust.cost.unknown")
     }}</span>

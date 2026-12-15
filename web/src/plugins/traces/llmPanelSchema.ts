@@ -133,7 +133,10 @@ export function buildLLMPanelSchema(opts: {
             ? "milliseconds"
             : "numbers",
       unit_custom: "",
-      decimals: 2,
+      // Counts are whole numbers, so the axis neither ticks at 0.5 of a trace nor prints "8.00".
+      ...(valueFormat === "cost" || valueFormat === "latency-ms"
+        ? { decimals: 2 }
+        : { decimals: 0, y_axis_min_interval: 1 }),
       // A line through an empty bucket would claim a latency for hours with no calls.
       connect_nulls: false,
       no_value_replacement: "",

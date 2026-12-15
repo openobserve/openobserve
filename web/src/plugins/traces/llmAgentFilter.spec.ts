@@ -17,9 +17,13 @@ const agentWithId: GenAiAgentListItem = {
 };
 
 describe("llmAgentFilter", () => {
-  it("keys agent options by stream + id (not display name)", () => {
-    expect(agentOptionKey(agentWithId)).toBe("traces/prod_traces/agent-123//");
-    expect(agentOptionKey({ ...agentWithId, id: null })).toBe("traces/prod_traces/support-agent//");
+  // The filter scopes by name, so an option keyed by id would show the same data twice.
+  it("keys agent options by stream + name, so two ids under one name are one option", () => {
+    expect(agentOptionKey(agentWithId)).toBe("traces/prod_traces/support-agent//");
+    expect(agentOptionKey({ ...agentWithId, id: "agent-456" })).toBe(agentOptionKey(agentWithId));
+    expect(buildAgentTraceFilter({ ...agentWithId, id: "agent-456" }, "s")).toBe(
+      buildAgentTraceFilter(agentWithId, "s"),
+    );
   });
 
   it("returns an empty predicate for no agent / All Agents", () => {
@@ -34,13 +38,13 @@ describe("llmAgentFilter", () => {
   // agentWithId has no env: it is the env-less variant.
   const ENV_LESS = "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')";
 
-  it("filters directly by gen_ai_agent_id when present", () => {
+  it("scopes by the name the picker shows, not the id, so a renamed agent's other name stays out", () => {
     expect(buildAgentTraceFilter(agentWithId, "default")).toBe(
-      `gen_ai_agent_id = 'agent-123' AND ${ENV_LESS}`,
+      `gen_ai_agent_name = 'support-agent' AND ${ENV_LESS}`,
     );
   });
 
-  it("falls back to gen_ai_agent_name when the agent has no id (§6.3)", () => {
+  it("scopes an agent with no id by its name (§6.3)", () => {
     expect(buildAgentTraceFilter({ ...agentWithId, id: null }, "default")).toBe(
       `gen_ai_agent_name = 'support-agent' AND ${ENV_LESS}`,
     );
@@ -54,7 +58,7 @@ describe("llmAgentFilter", () => {
 
   it("adds a version predicate when the agent has a version", () => {
     const where = buildAgentTraceFilter({ ...agentWithId, version: "1.3.0" }, "default");
-    expect(where).toContain("gen_ai_agent_id = 'agent-123'");
+    expect(where).toContain("gen_ai_agent_name = 'support-agent'");
     expect(where).toContain("gen_ai_agent_version = '1.3.0'");
   });
 
