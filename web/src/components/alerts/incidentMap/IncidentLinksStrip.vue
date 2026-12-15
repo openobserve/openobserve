@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("alerts.incidents.map.linkedIncidents") }}
       </h3>
       <OButton
-        v-if="!tracesLocked"
+        v-if="mapBuilt && !tracesLocked"
         variant="ghost-primary"
         size="xs"
         icon-left="graph-1"
@@ -56,7 +56,7 @@ defineProps<{
 }>();
 
 const { t } = useI18nTyped();
-const { openIncident, openMap } = useMapIncidentNav();
+const { openIncident, openMap, mapBuilt } = useMapIncidentNav();
 // The map reads the service graph, which is licensed with Traces.
 const { locked: tracesLocked } = useLicenseLock("traces");
 </script>

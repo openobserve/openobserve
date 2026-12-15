@@ -291,7 +291,9 @@ impl DimensionRelationship {
 pub struct IncidentTopology {
     /// Alert nodes - each unique (service, alert) pair
     pub nodes: Vec<AlertNode>,
-    /// Released nodes require this key to parse the topology.
+    /// Deprecated: always serialized empty, kept because released nodes need the key to parse;
+    /// legacy edges are still accepted on read.
+    #[schema(deprecated)]
     #[serde(default, serialize_with = "empty_edges")]
     pub edges: Vec<AlertEdge>,
     /// Related incident IDs (for cross-incident correlation)
@@ -543,7 +545,8 @@ pub struct IncidentWithAlerts {
     /// Security case only: the latest case of a removed detection whose alerts now come here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_case: Option<OlderCase>,
-    /// The incidents this one is linked to; set only for a viewer who may list incidents.
+    /// Links to other incidents whose trace streams the viewer can read; omitted when the viewer
+    /// may not list incidents, or when their streams or the links cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<super::incident_links::DetailLink>>,
 }

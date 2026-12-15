@@ -610,7 +610,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     </li>
                                   </ul>
                                 </OPopover>
-                                <OTooltip :content="tracesLockedReason" :disabled="!tracesLocked">
+                                <OTooltip
+                                  v-if="mapBuilt"
+                                  :content="tracesLockedReason"
+                                  :disabled="!tracesLocked"
+                                >
                                   <OButton
                                     variant="ghost-primary"
                                     size="xs"
@@ -1857,10 +1861,10 @@ export default defineComponent({
     });
 
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
-    const { openMap } = useMapIncidentNav();
+    const { openMap, mapBuilt } = useMapIncidentNav();
     const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
-    // The Service map reads the service graph, which is enterprise-only and licensed with Traces.
-    const serviceMapShown = computed(() => config.isEnterprise == "true" && !tracesLocked.value);
+    // The Service map reads the service graph, which is licensed with Traces.
+    const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
     const shownTabs = computed<IncidentTab[]>(() => {
       const tabs = serviceMapShown.value
         ? tabOrder.value
@@ -2932,6 +2936,7 @@ export default defineComponent({
       tracesLocked,
       tracesLockedReason,
       serviceRoute,
+      mapBuilt,
       openServiceGraph,
       overviewDimensions,
       alertListRows,

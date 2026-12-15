@@ -1269,23 +1269,23 @@ describe("flyout children of an OSS build", () => {
     });
 
     it.each([
-      ["a Cloud build", { isEnterprise: false, isCloud: true, rbac: true }, true],
-      ["an OSS build", { isEnterprise: false, isCloud: false, rbac: true }, false],
-    ])("is %s: listed only where Incidents is", (_label, build, listed) => {
+      ["a Cloud build", { isEnterprise: false, isCloud: true, rbac: true }, ["incidentList"]],
+      ["an OSS build", { isEnterprise: false, isCloud: false, rbac: true }, []],
+    ])("is dropped on %s, which registers no map route", (_label, build, listed) => {
       const kept = visibleNavChildren(
         children(["incidentList", "incidentMap"]),
         { ...open, ...build },
         build,
         () => true,
       ).map((c) => c.name);
-      expect(kept).toEqual(listed ? ["incidentList", "incidentMap"] : []);
+      expect(kept).toEqual(listed);
     });
   });
 
-  it("keeps the same children, unlocked, on a Cloud build", () => {
+  it("keeps the same children, unlocked, on a Cloud build, but for the Incident Map", () => {
     const cloud = { isEnterprise: false, isCloud: true, rbac: true };
     const kept = visibleNavChildren(children(gated), { ...open, isCloud: true }, cloud, () => true);
-    expect(kept.map((c) => c.name)).toEqual(gated);
+    expect(kept.map((c) => c.name)).toEqual(gated.filter((name) => name !== "incidentMap"));
     expect(kept.every((c) => c.locked === false)).toBe(true);
   });
 });

@@ -29,12 +29,9 @@ test.describe("Incident Map smoke", () => {
   test(
     "should show the graph, the not-on-graph reason or the no-access state on an incident's Service map tab",
     { tag: ["@incident-map", "@enterprise", "@P2", "@all"] },
-    async ({ page }) => {
+    async () => {
       await pm.incidentsPage.goto("all");
-      await page.locator(pm.incidentMapPage.incidentRow).first()
-        .waitFor({ state: "visible", timeout: 15000 })
-        .catch(() => {});
-      const incidents = await page.locator(pm.incidentMapPage.incidentRow).count();
+      const incidents = await pm.incidentMapPage.incidentCount();
       test.skip(incidents === 0, "No incident exists in this org to open");
 
       await pm.incidentMapPage.openFirstIncident();

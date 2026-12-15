@@ -9,6 +9,7 @@ export class IncidentMapPage {
     this.graphToolbar = '[data-test="service-graph-toolbar"]';
 
     this.incidentRow = '[data-test="incident-list-table"] [data-test^="o2-table-row-"]';
+    this.incidentListEmpty = '[data-test="incident-list-table"] [data-test="o2-table-empty"]';
     this.serviceMapTab = '[data-test="incident-service-map-tab"]';
     this.serviceMapPane = '[data-test="incident-service-map"]';
     this.noService = '[data-test="incident-service-map-no-service"]';
@@ -59,6 +60,15 @@ export class IncidentMapPage {
     await expect(
       this.page.locator(`${this.mapPage} ${this.chartNode}, ${this.mapPage} ${this.mapEmpty}`).first()
     ).toBeVisible({ timeout: 30000 });
+  }
+
+  // The list settles on rows or its empty state; 0 only when the empty state is shown.
+  async incidentCount() {
+    await expect(this.page.locator(`${this.incidentRow}, ${this.incidentListEmpty}`).first()).toBeVisible({
+      timeout: 30000,
+    });
+    if (await this.page.locator(this.incidentListEmpty).isVisible()) return 0;
+    return this.page.locator(this.incidentRow).count();
   }
 
   async openFirstIncident() {

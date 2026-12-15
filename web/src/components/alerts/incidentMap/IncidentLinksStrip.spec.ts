@@ -21,6 +21,8 @@ import type { RelatedIncident } from "@/utils/incidents/incidentMap";
 
 const push = vi.fn();
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
+const build = vi.hoisted(() => ({ isEnterprise: "true", isCloud: "false" }));
+vi.mock("@/aws-exports", () => ({ default: build }));
 
 const related: RelatedIncident = {
   relation: "caused_by",
@@ -57,7 +59,11 @@ const mountStrip = (
 };
 
 describe("IncidentLinksStrip", () => {
-  beforeEach(() => push.mockReset());
+  beforeEach(() => {
+    push.mockReset();
+    build.isEnterprise = "true";
+    build.isCloud = "false";
+  });
 
   it("offers View on Incident Map, which opens the map on this incident", async () => {
     const wrapper = mountStrip();
@@ -93,6 +99,15 @@ describe("IncidentLinksStrip", () => {
 
   it("hides View on Incident Map while Traces is locked, but still lists the links", () => {
     const wrapper = mountStrip({ traces: "locked" });
+
+    expect(wrapper.find('[data-test="incident-links-strip-open-map"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="incident-link-list-item-other"]').exists()).toBe(true);
+  });
+
+  it("hides View on Incident Map in a cloud build, which has no map route, but still lists the links", () => {
+    build.isEnterprise = "false";
+    build.isCloud = "true";
+    const wrapper = mountStrip();
 
     expect(wrapper.find('[data-test="incident-links-strip-open-map"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="incident-link-list-item-other"]').exists()).toBe(true);

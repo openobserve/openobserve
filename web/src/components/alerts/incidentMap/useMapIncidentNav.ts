@@ -15,6 +15,7 @@
 
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
+import config from "@/aws-exports";
 import { incidentMapWindow } from "@/utils/incidents/incidentMap";
 
 export function useMapIncidentNav() {
@@ -42,5 +43,8 @@ export function useMapIncidentNav() {
       query: { org_identifier: org() },
     });
 
-  return { openIncident, openMap };
+  // Only an enterprise build registers the map's route; a cloud build may set isCloud alone.
+  const mapBuilt = config.isEnterprise == "true";
+
+  return { openIncident, openMap, mapBuilt };
 }

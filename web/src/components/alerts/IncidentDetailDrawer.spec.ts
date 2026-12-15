@@ -2924,9 +2924,11 @@ describe("IncidentDetailDrawer.vue", () => {
 
     it("hides the Service map outside Enterprise and when Traces is license-locked", async () => {
       awsConfig.isEnterprise = "false";
-      await mountIncident();
+      await mountIncident({ links } as never);
       expect(tabNames()).not.toContain("serviceGraph");
       expect(wrapper.find('[data-test="incident-service-map-tab"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="incident-overview-service-graph"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="incident-links-strip-open-map"]').exists()).toBe(false);
       wrapper.unmount();
 
       awsConfig.isEnterprise = "true";
