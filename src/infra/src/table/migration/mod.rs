@@ -332,6 +332,7 @@ mod m20261231_000010_add_secret_backend_external_id;
 mod m20261231_000011_unique_realtime_pipeline_source;
 mod m20261231_000012_create_alert_incident_links;
 mod m20261231_000013_autoresolve_alert_links;
+mod m20261231_000014_add_deleted_at_to_org_ingestion_tokens;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1129,6 +1130,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000011_unique_realtime_pipeline_source::Migration),
             Box::new(m20261231_000012_create_alert_incident_links::Migration),
             Box::new(m20261231_000013_autoresolve_alert_links::Migration),
+            Box::new(m20261231_000014_add_deleted_at_to_org_ingestion_tokens::Migration),
         ]
     }
 }
@@ -1313,6 +1315,10 @@ mod tests {
         (196, "m20261231_000011_unique_realtime_pipeline_source"),
         (197, "m20261231_000012_create_alert_incident_links"),
         (198, "m20261231_000013_autoresolve_alert_links"),
+        (
+            199,
+            "m20261231_000014_add_deleted_at_to_org_ingestion_tokens",
+        ),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

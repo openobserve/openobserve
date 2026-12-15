@@ -162,6 +162,26 @@ export const setIngestionSplunkTokenMutation = (org: string) =>
     },
   });
 
+export const restoreIngestionTokenMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (name: string) => organizations.restore_org_ingestion_token(org, name),
+    meta: {
+      invalidates: [organizationKeys.ingestionTokens(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
+  });
+
+export const deleteIngestionTokenMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (name: string) => organizations.delete_org_ingestion_token(org, name),
+    meta: {
+      invalidates: [organizationKeys.ingestionTokens(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
+  });
+
 export const resetPasscodeMutation = (org: string) =>
   mutationOptions({
     mutationFn: () => organizations.update_organization_passcode(org),
