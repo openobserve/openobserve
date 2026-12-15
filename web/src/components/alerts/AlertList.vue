@@ -1329,6 +1329,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </OPageLayout>
     <template v-else-if="showAddAlertDialog && !showImportAlertDialog">
       <AddAlert
+        :key="editorKey"
         v-model="formData"
         :isUpdated="isUpdated"
         :destinations="destinations"
@@ -1981,6 +1982,10 @@ export default defineComponent({
     const activeFolderId = ref<any>(router.currentRoute.value.query.folder ?? "default");
     // An alert found by a search across folders lives in its own folder, not the open tab's.
     const editFolderId = ref("");
+    // Add and edit share the form, which reads its alert only on mount.
+    const editorKey = computed(() =>
+      isUpdated.value ? String((formData.value as { id?: string } | undefined)?.id ?? "") : "new",
+    );
     const showMoveAlertDialog = ref(false);
     // Clicking a row opens the alert's own status page. It replaced a side
     // drawer: a multi-alert's per-group table, group history and cap banner
@@ -3739,6 +3744,8 @@ export default defineComponent({
         editFolderId.value = String(router.currentRoute.value.query.folder ?? "");
         try {
           const alert = await getAlertById(alertId, editFolderId.value || activeFolderId.value);
+          // A link without ?folder= edits the alert in its own folder, not the one on screen.
+          editFolderId.value ||= String(alert?.folder_id ?? alert?.folderId ?? "");
           if (!(await divertSloAlert(alert))) {
             showAddUpdateFn({ row: alert });
           }
@@ -5536,6 +5543,7 @@ export default defineComponent({
       openNewAlertForm,
       startNewAlert,
       editFolderId,
+      editorKey,
       handleActionQuery,
       showDeleteDialogFn,
       duplicateAlert,

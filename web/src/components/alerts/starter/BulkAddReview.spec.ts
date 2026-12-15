@@ -75,6 +75,20 @@ const entry = (name: string) =>
   }) as AlertLibraryEntry;
 
 describe("BulkAddReview", () => {
+  it("starts on the folder it is given", async () => {
+    const w = mount(BulkAddReview, {
+      props: { entries: [entry("a")], scope: { kind: "all" }, startFolder: "payments" },
+      global: {
+        plugins: [i18n, store],
+        stubs: { SelectFolderDropDown: true, StarterScopeSelect: true, WhoToTell: true },
+      },
+    });
+    await flushPromises();
+    expect(w.findComponent({ name: "SelectFolderDropDown" }).props("activeFolderId")).toBe(
+      "payments",
+    );
+  });
+
   it("keeps a partial failure open with its reason and Retry, then hands every created alert on", async () => {
     createAlert
       .mockRejectedValueOnce({ response: { data: { message: "name taken" } } })

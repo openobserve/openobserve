@@ -332,6 +332,8 @@ const props = defineProps<{
   pickOnly?: boolean;
   /** A row click emits `pick` for the host form to fill, instead of routing to a new form. */
   fillHere?: boolean;
+  /** The folder a row opens its new form in; "default" when unset. */
+  folder?: string;
 }>();
 
 const emit = defineEmits<{
@@ -758,11 +760,27 @@ const browseAll = () => {
 };
 
 const openExisting = (alertId: string) => {
-  void router.push({
-    name: "editAlert",
-    params: { alert_id: alertId },
-    query: { org_identifier: org.value },
-  });
+  const own = Object.values(ownById.value)
+    .flat()
+    .find((alert) => alert.alert_id === alertId);
+  // editAlert would reuse an add form already open on its own page, so that one goes through the list.
+  if (router.currentRoute.value.name === "alertList") {
+    void router.push({
+      name: "editAlert",
+      params: { alert_id: alertId },
+      query: { org_identifier: org.value },
+    });
+  } else {
+    void router.push({
+      name: "alertList",
+      query: {
+        alert_id: alertId,
+        action: "update",
+        name: own?.name,
+        org_identifier: org.value,
+      },
+    });
+  }
   emit("opened");
 };
 
@@ -795,7 +813,7 @@ const openEntry = async (entry: AlertLibraryEntry) => {
       }));
     }
     if (props.fillHere) emit("pick", prefill);
-    else if (!openAlertCreation(prefill)) throw new Error("not opened");
+    else if (!openAlertCreation(prefill, { folder: props.folder })) throw new Error("not opened");
     if (reason) {
       toast({ variant: "info", message: t(SKIP_KEYS[reason], { name: raw(scopeName.value) }) });
     }

@@ -16,6 +16,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { computed, defineComponent } from "vue";
+import { routerKey } from "vue-router";
 import { createStore } from "vuex";
 
 import type { AlertLibraryEntry } from "@/types/alertLibrary";
@@ -162,12 +163,15 @@ describe("AlertLibraryPane", () => {
     expect(selectAllNext(from, ["a", "b"])).toEqual(to);
   });
 
-  const mountFill = async (fillHere: boolean) => {
+  const push = vi.fn();
+  const currentRoute = { value: { name: "addAlert" } };
+  const mountFill = async (fillHere: boolean, extra: Record<string, unknown> = {}) => {
     streams.list.mockResolvedValue({ list: [{ name: "app", stream_type: "logs" }] });
     const w = mount(AlertLibraryPane, {
-      props: { alertType: "scheduled", selected: [], pickOnly: true, fillHere },
+      props: { alertType: "scheduled", selected: [], pickOnly: true, fillHere, ...extra },
       global: {
         plugins: [libraryStore(manifest)],
+        provide: { [routerKey as symbol]: { push, currentRoute } },
         stubs: { LibraryDetail: { template: '<div data-test="detail-stub" />' } },
       },
     });
@@ -183,6 +187,41 @@ describe("AlertLibraryPane", () => {
     expect(w.emitted("pick")).toBeUndefined();
     expect(open).toHaveBeenCalledTimes(1);
   });
+
+  it("a row click opens the form in the folder on screen", async () => {
+    const w = await mountFill(false, { folder: "payments" });
+    await w.get(rowOpen).trigger("click");
+    await flushPromises();
+    expect(open).toHaveBeenCalledWith(expect.anything(), { folder: "payments" });
+  });
+
+  it.each([
+    {
+      from: "addAlert",
+      to: {
+        name: "alertList",
+        query: { alert_id: "id1", action: "update", name: undefined, org_identifier: "org1" },
+      },
+    },
+    {
+      from: "alertList",
+      to: {
+        name: "editAlert",
+        params: { alert_id: "id1" },
+        query: { org_identifier: "org1" },
+      },
+    },
+  ])(
+    "Open on an alert you already have, from $from, lands on a fresh form",
+    async ({ from, to }) => {
+      currentRoute.value.name = from;
+      const w = await mountFill(false);
+      w.findComponent(LibraryPaneRow).vm.$emit("open-existing", "id1");
+      await flushPromises();
+      expect(push.mock.calls[0]?.[0]).toEqual(to);
+      expect(w.emitted("opened")?.length).toBe(1);
+    },
+  );
 
   it("with fillHere a row click emits the entry, and the exposed apply emits pick once", async () => {
     const w = await mountFill(true);

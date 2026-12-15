@@ -1535,6 +1535,23 @@ describe("AlertList - router query behaviors", () => {
     expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", "team-b");
   });
 
+  it("an edit link without a folder opens the alert in its own folder, in a fresh form", async () => {
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    await wrapper.vm.handleActionQuery("add");
+    await flushPromises();
+    const form = () => wrapper.find("add-alert-stub");
+    const addForm = form().element;
+    (alertsSvc.get_by_alert_id as any).mockResolvedValue({
+      data: { ...alertsDB[0], id: "a8", folder_id: "team-c" },
+    });
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a8" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(wrapper.vm.editFolderId).toBe("team-c");
+    expect(form().element).not.toBe(addForm);
+  });
+
   // The editor opens an alert from its detail cache (getAlertById), and a save
   // reaches the list through update:list → refreshList.
   it("refreshList marks cached alert copies stale so reopening the editor shows the save", async () => {

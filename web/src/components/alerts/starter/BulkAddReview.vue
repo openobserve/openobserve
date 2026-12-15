@@ -253,6 +253,8 @@ import { getFoldersListByType } from "@/utils/commons";
 const props = defineProps<{
   entries: AlertLibraryEntry[];
   scope: StarterScope;
+  /** The folder the review starts on; the user can still change it. */
+  startFolder?: string;
   /** Where the actions render, such as a dialog's footer; inline when unset. */
   actionsTo?: HTMLElement | null;
 }>();
@@ -280,7 +282,7 @@ const installer = useLibraryInstall();
 
 const org = (): string => store.state.selectedOrganization?.identifier ?? "";
 
-const folderId = ref("default");
+const folderId = ref(props.startFolder ?? "default");
 const foldersLoading = ref(true);
 const scope = ref<StarterScope>(props.scope);
 const destinations = ref<string[]>([]);

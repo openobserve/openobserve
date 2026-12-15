@@ -80,6 +80,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="reviewing"
         :entries="reviewEntries"
         :scope="scope"
+        :start-folder="screenFolder()"
         :actions-to="reviewActions"
         @back="reviewing = false"
         @done="onBulkDone"
@@ -90,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-model:selected="selected"
         v-model:scope="scope"
         :alert-type="alertType"
+        :folder="screenFolder()"
         :note-to="reviewing ? null : libraryNote"
         @opened="open = false"
       />
@@ -198,7 +200,8 @@ const libraryNote = ref<HTMLElement | null>(null);
 
 const router = useRouter();
 // The alert lands in the folder on screen, as the form's own Save does.
-const aiDraft = useAlertAiDraft(() => String(router?.currentRoute.value.query.folder ?? "default"));
+const screenFolder = () => String(router?.currentRoute.value.query.folder ?? "default");
+const aiDraft = useAlertAiDraft(screenFolder);
 
 // Read before the starter opens, so the Library count is there from its first frame.
 const library = useLibraryReadiness(() => props.alertType);
@@ -261,6 +264,12 @@ const draftLine = computed(() =>
           store.state.timezone || undefined,
         ),
       }),
+);
+
+// Ticks name rows of one type's manifest; another type's tab cannot resolve them.
+watch(
+  () => props.alertType,
+  () => (selected.value = []),
 );
 
 watch(open, (now) => {

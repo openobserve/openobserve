@@ -102,10 +102,10 @@ const pausedTurn = () => {
   };
 };
 
-const mountReady = async () => {
+const mountReady = async (zoConfig: Record<string, unknown> = {}) => {
   let controller!: AlertAiDraft;
   const store = createStore({
-    state: { selectedOrganization: { identifier: "org1" }, zoConfig: {} },
+    state: { selectedOrganization: { identifier: "org1" }, zoConfig },
   });
   const w = mount(
     defineComponent({
@@ -224,6 +224,17 @@ describe("AlertAiActions", () => {
       canCreateAgain: c.pending,
       says: c.says,
     });
+  });
+
+  it("Edit in form leaves the proposal approvable when the form cannot open", async () => {
+    const { w } = await mountReady({ features: { alerts: "locked" } });
+    await w.find("[data-test=alert-starter-ai-edit-in-form]").trigger("click");
+    await flushPromises();
+    expect({
+      answers: mocks.confirmAiTool.mock.calls.map((c) => c[2]),
+      create: w.find("[data-test=alert-starter-ai-create]").exists(),
+      opened: w.findComponent(AlertAiActions).emitted("opened"),
+    }).toEqual({ answers: [], create: true, opened: undefined });
   });
 
   it("Edit in form declines the proposal and opens the form with the edited prefill", async () => {

@@ -131,12 +131,13 @@ const create = async () => {
   emit("created", name);
 };
 
-// Declined first, so the agent is not left paused on a proposal the form now owns.
+// Declined only once the form opens, so a refused open leaves the proposal approvable.
 const editInForm = async () => {
   const prefill = props.controller.prefill();
   if (!prefill) return;
+  if (!openAlertCreation(prefill, { folder: props.controller.folderId() })) return;
   await ai.decline();
-  if (openAlertCreation(prefill, { folder: props.controller.folderId() })) emit("opened");
+  emit("opened");
 };
 
 const continueInChat = async () => {

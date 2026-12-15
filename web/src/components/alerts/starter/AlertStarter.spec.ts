@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { createStore } from "vuex";
+import { routerKey } from "vue-router";
 
 const edition = vi.hoisted(() => ({ isEnterprise: "true", isCloud: "false" }));
 const aiReset = vi.hoisted(() => vi.fn());
@@ -28,6 +29,7 @@ vi.mock("./libraryPaneData", () => ({
 vi.mock("@/components/alerts/starter/AlertLibraryPane.vue", () => ({
   default: {
     name: "AlertLibraryPane",
+    props: ["folder"],
     template: "<div data-test='library-pane-stub' />",
     methods: { entriesById: (ids: string[]) => ids.map((id) => ({ id })) },
   },
@@ -42,7 +44,7 @@ vi.mock("./useAlertAiDraft", () => ({
   useAlertAiDraft: () => ({ ai: { reset: aiReset }, folderId: () => "ops" }),
 }));
 vi.mock("@/components/alerts/starter/BulkAddReview.vue", () => ({
-  default: { name: "BulkAddReview", template: "<div />" },
+  default: { name: "BulkAddReview", props: ["startFolder"], template: "<div />" },
 }));
 
 import AlertStarter from "./AlertStarter.vue";
@@ -54,11 +56,20 @@ const visible = (sel: string) => {
   return !!el && el.closest<HTMLElement>("[style*='display: none']") === null;
 };
 
-const openStarter = async (zoConfig: Record<string, unknown> = { ai_enabled: true }) => {
+const openStarter = async (
+  zoConfig: Record<string, unknown> = { ai_enabled: true },
+  folder?: string,
+) => {
   const store = createStore({
     state: { selectedOrganization: { identifier: "org1" }, zoConfig },
   });
-  const w = mount(AlertStarter, { attachTo: document.body, global: { plugins: [store] } });
+  const w = mount(AlertStarter, {
+    attachTo: document.body,
+    global: {
+      plugins: [store],
+      provide: { [routerKey as symbol]: { currentRoute: { value: { query: { folder } } } } },
+    },
+  });
   await w.find("[data-test=alert-list-add-alert-btn]").trigger("click");
   await flushPromises();
   return w;
@@ -126,6 +137,34 @@ describe("AlertStarter", () => {
     expect([visible(c.opens), q("create-starter-choices")]).toEqual([true, null]);
     await pick("create-starter-switch");
     expect([visible(c.opens), visible(c.other), !!q(c.opens)]).toEqual([false, true, true]);
+    w.unmount();
+  });
+
+  it.each([
+    { name: "a folder on screen", folder: "payments", expected: "payments" },
+    { name: "no folder in the URL", folder: undefined, expected: "default" },
+  ])("hands the library and the bulk review $name", async (c) => {
+    const w = await openStarter({ ai_enabled: true }, c.folder);
+    await pick("create-starter-pane-library");
+    w.findComponent({ name: "AlertLibraryPane" }).vm.$emit("update:selected", ["k8s/a"]);
+    await flushPromises();
+    await pick("alert-starter-add-selected");
+    expect([
+      w.findComponent({ name: "AlertLibraryPane" }).props("folder"),
+      w.findComponent({ name: "BulkAddReview" }).props("startFolder"),
+    ]).toEqual([c.expected, c.expected]);
+    w.unmount();
+  });
+
+  it("drops ticked rows when the alert type changes", async () => {
+    const w = await openStarter();
+    await pick("create-starter-pane-library");
+    w.findComponent({ name: "AlertLibraryPane" }).vm.$emit("update:selected", ["k8s/a"]);
+    await flushPromises();
+    expect(q("alert-starter-add-selected")).not.toBeNull();
+    await w.setProps({ alertType: "anomaly_detection" });
+    await flushPromises();
+    expect(q("alert-starter-add-selected")).toBeNull();
     w.unmount();
   });
 
