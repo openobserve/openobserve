@@ -2,16 +2,7 @@
 
 use sea_orm::entity::prelude::*;
 
-#[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    DeriveEntityModel,
-    serde::Serialize,
-    serde::Deserialize,
-    utoipa::ToSchema,
-)]
-#[schema(as = OrgDomainRequest)]
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, serde::Serialize, serde::Deserialize)]
 #[sea_orm(table_name = "org_domain_requests")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]

@@ -43,7 +43,9 @@ pub async fn run() -> Result<(), anyhow::Error> {
             get_o2_config().service_graph.interval_secs,
             {
                 use openobserve_core::traces::service_graph::v4;
-                v4::run_tick(v4::Settings::from_config()).await;
+                if super::ai_factory::is_job_cluster("SERVICE_GRAPH::JOB").await {
+                    v4::run_tick(v4::Settings::from_config()).await;
+                }
             }
         );
     }
@@ -54,4 +56,15 @@ pub async fn run() -> Result<(), anyhow::Error> {
     }
 
     Ok(())
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+mod tests {
+    use super::{super::ai_factory::is_job_cluster, *};
+
+    #[tokio::test]
+    async fn a_cluster_outside_a_super_cluster_always_rolls() {
+        assert!(!get_o2_config().super_cluster.enabled);
+        assert!(is_job_cluster("SERVICE_GRAPH::JOB").await);
+    }
 }

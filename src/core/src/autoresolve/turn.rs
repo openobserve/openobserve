@@ -165,6 +165,10 @@ struct TurnExtras {
 #[async_trait::async_trait]
 pub(crate) trait TurnLauncher: Send + Sync {
     async fn planning(&self, run: &RunRow, note: Option<&str>) -> Result<(), AutoResolveError>;
+    /// The run's first planning turn; a failure to start it says the trigger tries again.
+    async fn first_planning(&self, run: &RunRow) -> Result<(), AutoResolveError> {
+        self.planning(run, None).await
+    }
     async fn execute(&self, run: &RunRow, steps: &[StepRow]) -> Result<(), AutoResolveError>;
     async fn check(&self, run: &RunRow, steps: &[StepRow]) -> Result<(), AutoResolveError>;
     async fn cancel(&self, run: &RunRow);
@@ -177,6 +181,10 @@ pub(crate) struct LiveTurns;
 impl TurnLauncher for LiveTurns {
     async fn planning(&self, run: &RunRow, note: Option<&str>) -> Result<(), AutoResolveError> {
         spawn_planning_turn(run, note, false).await
+    }
+
+    async fn first_planning(&self, run: &RunRow) -> Result<(), AutoResolveError> {
+        spawn_planning_turn(run, None, true).await
     }
 
     async fn execute(&self, run: &RunRow, steps: &[StepRow]) -> Result<(), AutoResolveError> {
@@ -514,7 +522,8 @@ async fn turn_inputs(
     let active = match &run.autoresolve_id {
         Some(flow) => {
             let limit = CONTEXT_CORRECTIONS as u64;
-            autoresolve_corrections::active_for_autoresolve(&run.org, flow, limit).await?
+            let alert = run.alert_id.as_deref();
+            autoresolve_corrections::active_for_alert(&run.org, flow, alert, limit).await?
         }
         None => Vec::new(),
     };
@@ -1523,6 +1532,7 @@ mod tests {
             created_by: "rita@example.com".into(),
             created_at_us: i,
             active: true,
+            alert_id: None,
         };
         let many: Vec<String> = (0..cap + 5).map(|i| format!("pg{i:02}")).rev().collect();
         let mut sorted = many.clone();

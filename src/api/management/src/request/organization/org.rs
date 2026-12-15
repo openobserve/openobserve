@@ -38,7 +38,7 @@ use {
     common::meta::organization::{
         AllOrgListDetails, AllOrganizationResponse, CreateExternalContractRequest,
         EnableOrgStorageRequest, ExtendExternalContractRequest, ExtendTrialPeriodRequest,
-        OrganizationInviteUserRecord, SetQuotaUsageLimitRequest,
+        SetQuotaUsageLimitRequest,
     },
     o2_enterprise::enterprise::cloud::{
         billings::{MeteringProvider, SubscriptionType},
@@ -68,7 +68,7 @@ struct CleanupTaskView {
 
 /// What Accept may send: the proof the invitation email carried, when the browser holds one.
 #[cfg(feature = "cloud")]
-#[derive(Debug, Default, serde::Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Default, serde::Deserialize)]
 pub struct AcceptInviteBody {
     #[serde(default)]
     pub accept_proof: Option<String>,
@@ -745,28 +745,6 @@ pub async fn create_org(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/extend_trial_period",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "ExtendTrialPeriod",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Extend organization trial period",
-    description = "Extends the trial period for a specified organization to a new end date. This administrative endpoint allows extending trial periods for organizations, giving them more time to evaluate the service before requiring a paid subscription.",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(ExtendTrialPeriodRequest), description = "Extend free trial request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "text/plain", body = String),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn extend_trial_period(
     Path(org_id): Path<String>,
     Json(req): Json<ExtendTrialPeriodRequest>,
@@ -1144,29 +1122,7 @@ pub async fn set_paid_overage_status(
     apply_paid_overage_change(request.enabled, read, write).await
 }
 
-/// CreateExternalContract
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/external_contract",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "CreateExternalContract",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Create an external contract subscription for an organization",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(CreateExternalContractRequest), description = "Create external contract request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "create"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn create_external_contract(
     Path(org_id): Path<String>,
     Json(req): Json<CreateExternalContractRequest>,
@@ -1265,29 +1221,7 @@ pub async fn create_external_contract(
     MetaHttpResponse::json(serde_json::json!({"status": "ok"}))
 }
 
-/// ExtendExternalContract
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/external_contract",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "ExtendExternalContract",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Extend an external contract end date",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(ExtendExternalContractRequest), description = "Extend external contract request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn extend_external_contract(
     Path(org_id): Path<String>,
     Json(req): Json<ExtendExternalContractRequest>,
@@ -1337,29 +1271,7 @@ pub async fn extend_external_contract(
     }
 }
 
-/// RevokeExternalContract
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/external_contract/{target_org_id}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RevokeExternalContract",
-    summary = "Revoke an external contract",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Meta organization id"),
-        ("target_org_id" = String, Path, description = "Target organization id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "delete"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn revoke_external_contract(
     Path((org_id, target_org_id)): Path<(String, String)>,
 ) -> Response {
@@ -1402,28 +1314,6 @@ pub async fn revoke_external_contract(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/enable_org_storage",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "EnableOrgStorage",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Enable Org storage for an org",
-    description = "Enables org level storage for an org.",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(EnableOrgStorageRequest), description = "Enable org storage request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn enable_org_storage(
     Path(org_id): Path<String>,
     Json(req): Json<EnableOrgStorageRequest>,
@@ -1501,30 +1391,7 @@ pub async fn rename_org(
     }
 }
 
-/// InviteOrganizationMembers
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/invites",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "GetOrganizationMemberInvites",
-    summary = "Get pending organization invites",
-    description = "Retrieves a list of all pending invitations for the organization. Shows invitations that have been sent but not yet accepted, allowing administrators to track and manage the invitation process for new team members.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<OrganizationInviteUserRecord>)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_org_invites(Path(path): Path<String>) -> Response {
     use common::meta::user::InviteStatus;
 
@@ -1543,31 +1410,7 @@ pub async fn get_org_invites(Path(path): Path<String>) -> Response {
     }
 }
 
-/// InviteOrganizationMembers
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/invites",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "InviteOrganizationMembers",
-    summary = "Invite users to organization",
-    description = "Sends invitations to one or more users to join the organization. Invited users will receive email invitations with links to accept and join the organization with the specified roles and permissions.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-      ),
-    request_body(content = inline(OrganizationInvites), description = "Emails to invite and the role they join with", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(common::meta::organization::OrganizationInviteResponse)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn generate_org_invite(
     Headers(user_email): Headers<UserEmail>,
     Path(path): Path<String>,
@@ -1582,30 +1425,7 @@ pub async fn generate_org_invite(
     }
 }
 
-/// RemoveOrganizationInvite
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/invites/{token}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RemoveOrganizationInvite",
-    summary = "Delete an organization invite",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("token" = String, Path, description = "invitation token"),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = String),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete_org_invite(Path(path): Path<(String, String)>) -> Response {
     let (org_id, token) = path;
 
@@ -1615,32 +1435,7 @@ pub async fn delete_org_invite(Path(path): Path<(String, String)>) -> Response {
         Err(err) => MetaHttpResponse::bad_request(err),
     }
 }
-/// AcceptOrganizationInvite
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/member_subscription/{invite_token}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "AcceptOrganizationInvite",
-    summary = "Accept organization invitation",
-    description = "Accepts a pending organization invitation using the invitation token received via email. This adds the user to the organization with the roles and permissions specified in the original invitation.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("invite_token" = String, Path, description = "The token sent to the user"),
-      ),
-    request_body(content = inline(AcceptInviteBody), description = "Optional: the accept proof the invitation email carried", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn accept_org_invite(
     Headers(user_email): Headers<UserEmail>,
     real_ip: Option<axum::Extension<config::axum::middlewares::RealIp>>,
@@ -1973,29 +1768,8 @@ pub async fn resurrect_org_deletion(
     MetaHttpResponse::forbidden(NOT_SUPPORTED_HERE)
 }
 
-/// BlockOrg — _meta admin action that stops an org's ingestion, queries and logins.
+/// _meta admin action that stops an org's ingestion, queries and logins.
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/organizations/{target_org_id}/block",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "BlockOrg",
-    summary = "Block an organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Failure", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn block_org(
     Headers(user_email): Headers<UserEmail>,
     Path((meta_org, target_org_id)): Path<(String, String)>,
@@ -2011,54 +1785,12 @@ pub async fn block_org(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/organizations/{target_org_id}/block",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "BlockOrg",
-    summary = "Block an organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Failure", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn block_org(Path((_meta_org, _target_org_id)): Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden(NOT_SUPPORTED_HERE)
 }
 
-/// UnblockOrg — _meta admin action that lifts a block and makes the org active again.
+/// _meta admin action that lifts a block and makes the org active again.
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/organizations/{target_org_id}/unblock",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "UnblockOrg",
-    summary = "Unblock an organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Failure", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn unblock_org(
     Headers(user_email): Headers<UserEmail>,
     Path((meta_org, target_org_id)): Path<(String, String)>,
@@ -2080,27 +1812,6 @@ pub async fn unblock_org(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/organizations/{target_org_id}/unblock",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "UnblockOrg",
-    summary = "Unblock an organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Failure", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn unblock_org(Path((_meta_org, _target_org_id)): Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden(NOT_SUPPORTED_HERE)
 }
@@ -2151,26 +1862,6 @@ pub async fn list_org_cleanup_tasks(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/org_cleanup_tasks/{target_org_id}/retry",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RetryOrgCleanup",
-    summary = "Retry cleanup of a deleted organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn retry_org_cleanup(
     Headers(user_email): Headers<UserEmail>,
     Path((_org_id, target_org_id)): Path<(String, String)>,
@@ -2185,26 +1876,6 @@ pub async fn retry_org_cleanup(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/org_cleanup_tasks/{target_org_id}/retry",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RetryOrgCleanup",
-    summary = "Retry cleanup of a deleted organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn retry_org_cleanup(
     Path((_org_id, _target_org_id)): Path<(String, String)>,
 ) -> Response {

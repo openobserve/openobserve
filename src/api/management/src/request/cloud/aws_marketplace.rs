@@ -82,13 +82,13 @@ pub async fn aws_marketplace_register(
 }
 
 /// Request payload for linking AWS Marketplace subscription
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct LinkSubscriptionRequest {
     pub token: String,
 }
 
 /// Response from link-subscription endpoint
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct LinkSubscriptionResponse {
     pub success: bool,
     pub customer_identifier: String,
@@ -96,34 +96,6 @@ pub struct LinkSubscriptionResponse {
     pub message: Option<String>,
 }
 
-/// LinkAwsMarketplaceSubscription
-#[utoipa::path(
-    post,
-    path="/{org_id}/aws-marketplace/link-subscription",
-    context_path = "/api",
-    tag = "AWS Marketplace",
-    operation_id = "LinkAwsMarketplaceSubscription",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Link AWS Marketplace subscription to organization",
-    description = "Exchanges AWS Marketplace token for customer info and creates pending subscription",
-    security(
-        ("Authorization" = [])
-    ),
-    request_body(content = LinkSubscriptionRequest),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = LinkSubscriptionResponse),
-        (status = 400, description = "Bad Request (token expired, invalid)", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden (not admin)", content_type = "application/json", body = ()),
-        (status = 409, description = "Conflict (already subscribed)", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Billings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn link_subscription(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -304,34 +276,6 @@ pub async fn link_subscription(
     }
 }
 
-/// GetAwsMarketplaceActivationStatus
-#[utoipa::path(
-    get,
-    path="/{org_id}/aws-marketplace/activation-status",
-    context_path = "/api",
-    tag = "AWS Marketplace",
-    operation_id = "GetAwsMarketplaceActivationStatus",
-    summary = "Check AWS Marketplace subscription activation status",
-    description = "Poll this endpoint to check if AWS Marketplace subscription is activated. Requires admin role.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization identifier"),
-        ("customer_id" = Option<String>, Query, description = "Optional AWS Marketplace customer identifier for verification"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad Request (customer_id mismatch)", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden (not admin)", content_type = "application/json", body = ()),
-        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn activation_status(
     Path(org_id): Path<String>,
     Query(query): Query<std::collections::HashMap<String, String>>,

@@ -209,7 +209,10 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 194: create org_secrets and org_secret_backends, the secret store tables.
 // 195: add org_secret_backends.external_id for mapped AWS backends.
 // 196: one enabled user realtime pipeline per source stream, as a unique index.
-pub const DB_SCHEMA_VERSION: u64 = 196;
+// 197: create alert_incident_links for incident links.
+// 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
+// and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
+pub const DB_SCHEMA_VERSION: u64 = 198;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2302,12 +2305,6 @@ pub struct Search {
         help = "Enable single node optimize(used for debug, not document)"
     )]
     pub feature_single_node_optimize_enabled: bool,
-    #[env_config(
-        name = "ZO_FEATURE_PARTIAL_REDUCE_ENABLED",
-        default = true,
-        help = "Enable partial reduce aggregation to reduce data transfer to the leader"
-    )]
-    pub feature_partial_reduce_enabled: bool,
 
     #[env_config(name = "ZO_FEATURE_JOIN_MATCH_ONE_ENABLED", default = false)]
     pub feature_join_match_one_enabled: bool,

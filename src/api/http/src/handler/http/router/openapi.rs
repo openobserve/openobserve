@@ -954,18 +954,6 @@ struct PipelineAuthzPaths;
     openobserve_api_management::request::starter_packs::get_catalog,
     openobserve_api_management::request::metrics_usage::get_metric_usage,
     openobserve_api_management::request::metrics_usage::get_org_metric_usage,
-    openobserve_api_management::request::sso_bindings::list,
-    openobserve_api_management::request::sso_bindings::seed,
-    openobserve_api_management::request::sso_bindings::allow,
-    openobserve_api_management::request::sso_bindings::remap,
-    openobserve_api_management::request::sso_bindings::republish,
-    openobserve_api_management::request::sso_bindings::update,
-    openobserve_api_management::request::sign_in_methods::list,
-    openobserve_api_management::request::sign_in_methods::retire,
-    openobserve_api_management::request::sign_in_methods::restore,
-    openobserve_api_management::request::sign_in_methods::allow_again,
-    openobserve_api_management::request::sign_in_methods::refused,
-    openobserve_api_management::request::sign_in_methods::allow,
 ))]
 struct SecretIdentityPaths;
 
@@ -1127,17 +1115,10 @@ struct SyntheticsRumPaths;
     openobserve_api_management::request::organization::ingestion_tokens::create_ingestion_token,
     openobserve_api_management::request::organization::ingestion_tokens::enable_disable_ingestion_token,
     openobserve_api_management::request::organization::ingestion_tokens::list_ingestion_tokens,
-    openobserve_api_management::request::organization::org::block_org,
     openobserve_api_management::request::organization::org::cluster_info,
     openobserve_api_management::request::organization::org::list_org_cleanup_tasks,
     openobserve_api_management::request::organization::org::node_list,
     openobserve_api_management::request::organization::org::resurrect_org_deletion,
-    openobserve_api_management::request::organization::org::retry_org_cleanup,
-    openobserve_api_management::request::organization::org::unblock_org,
-    openobserve_api_management::request::organization::settings::delete_logo,
-    openobserve_api_management::request::organization::settings::delete_logo_text,
-    openobserve_api_management::request::organization::settings::set_logo_text,
-    openobserve_api_management::request::organization::settings::upload_logo,
     openobserve_api_management::request::public_dashboards::admin::create,
     openobserve_api_management::request::public_dashboards::admin::delete,
     openobserve_api_management::request::public_dashboards::admin::get,
@@ -1209,9 +1190,7 @@ struct BulkSettingsPaths;
     openobserve_api_management::request::synthetics::set_agent_token_enabled,
     openobserve_api_management::request::synthetics::update_location,
     openobserve_api_management::request::users::authentication,
-    openobserve_api_management::request::users::decline_invitation,
     openobserve_api_management::request::users::delete_bulk,
-    openobserve_api_management::request::users::list_invitations,
     openobserve_api_management::request::users::list_roles,
     openobserve_api_pipelines::request::enrichment_table::get_all_enrichment_table_statuses,
     openobserve_api_pipelines::request::functions::delete_function_bulk,
@@ -1245,24 +1224,8 @@ struct StatusPagePaths;
     o2_enterprise::enterprise::ai::toolsets::ToolsetState,
     o2_enterprise::enterprise::ai::toolsets::ToolsetKind,
     openobserve_api_management::request::ai::toolsets::ToolsetPatch,
-    openobserve_api_management::request::ai::toolsets::ToolsetTestResult,
-    openobserve_api_management::request::ai::toolsets::ToolsetTestError,
-    openobserve_api_management::request::ai::settings::SettingsView,
-    openobserve_api_management::request::ai::settings::Enforced,
-    openobserve_api_management::request::ai::settings::MemberSettingsView,
-    openobserve_api_management::request::ai::settings::SettingsUpdate,
     common::meta::organization::AiPermissionTier,
     common::meta::organization::AiDataSharingLevel,
-    openobserve_api_management::request::ai::grants::GrantView,
-    openobserve_api_management::request::ai::activity::ActivityPage,
-    openobserve_api_management::request::ai::activity::ActivityRow,
-    openobserve_api_management::request::ai::activity::Target,
-    openobserve_api_management::request::ai::activity::Approval,
-    openobserve_api_management::request::ai::activity::ActionResult,
-    openobserve_api_management::request::ai::activity::Undo,
-    openobserve_api_management::request::ai::activity::UndoResponse,
-    openobserve_api_management::request::ai::access_requests::AccessRequestBody,
-    openobserve_api_management::request::ai::access_requests::AccessRequestAccepted,
     o2_enterprise::enterprise::password_policy::lockout::LockoutState,
     openobserve_api_management::request::users::UserDetailsResponse,
     openobserve_api_management::request::alerts::incidents::RcaResumedResponse,
@@ -1358,20 +1321,6 @@ struct EnterpriseLlmEvalPaths;
     openobserve_api_management::request::db_monitoring::handler::get_dbm_deadlocks,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_blocking,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_table_health,
-    openobserve_api_management::request::ai_factory::handler::get_overview,
-    openobserve_api_management::request::ai_factory::handler::get_attribution,
-    openobserve_api_management::request::ai_factory::handler::get_racks,
-    openobserve_api_management::request::ai_factory::handler::get_rack,
-    openobserve_api_management::request::ai_factory::handler::get_host,
-    openobserve_api_management::request::ai_factory::handler::get_gpu,
-    openobserve_api_management::request::ai_factory::handler::get_workloads,
-    openobserve_api_management::request::ai_factory::handler::get_workload,
-    openobserve_api_management::request::ai_factory::handler::get_tenants,
-    openobserve_api_management::request::ai_factory::handler::get_tenant,
-    openobserve_api_management::request::ai_factory::handler::get_incident_impact,
-    openobserve_api_management::request::ai_factory::settings::get_ai_factory_settings,
-    openobserve_api_management::request::ai_factory::settings::put_ai_factory_settings,
-    openobserve_api_management::request::ai_factory::dashboards::get_ai_factory_dashboard,
     openobserve_api_management::request::anomaly_detection::list_configs,
     openobserve_api_management::request::anomaly_detection::get_config,
     openobserve_api_management::request::anomaly_detection::create_config,
@@ -1402,14 +1351,6 @@ struct EnterpriseOpsPaths;
 #[cfg(feature = "enterprise")]
 #[derive(OpenApi)]
 #[openapi(paths(
-    openobserve_api_management::request::ai::access_requests::create_access_request,
-    openobserve_api_management::request::ai::activity::list_activity,
-    openobserve_api_management::request::ai::activity::undo_action,
-    openobserve_api_management::request::ai::branch::branch,
-    openobserve_api_management::request::ai::handoff::handoff_summary,
-    openobserve_api_management::request::ai::seeded::create_seeded,
-    openobserve_api_management::request::ai::capabilities::get_capabilities,
-    openobserve_api_management::request::ai::capabilities::test_capabilities,
     openobserve_api_management::request::ai::events::events,
     crate::handler::http::request::mcp_oauth::admin::list_my_grants,
     crate::handler::http::request::mcp_oauth::admin::revoke_my_grant,
@@ -1423,65 +1364,21 @@ struct EnterpriseOpsPaths;
     crate::handler::http::request::mcp_oauth::admin::put_policy,
     crate::handler::http::request::mcp_oauth::admin::get_blocked_domains,
     crate::handler::http::request::mcp_oauth::admin::put_blocked_domains,
-    openobserve_api_management::request::ai::chat::cancel,
-    openobserve_api_management::request::ai::chat::steer,
     openobserve_api_management::request::ai::chat::chat,
     openobserve_api_management::request::ai::chat::chat_stream,
-    openobserve_api_management::request::ai::chat::confirm_action,
     openobserve_api_management::request::ai::chat::feedback,
-    openobserve_api_management::request::ai::chats::delete,
-    openobserve_api_management::request::ai::chats::delete_all,
-    openobserve_api_management::request::ai::chats::get,
-    openobserve_api_management::request::ai::chats::import,
     openobserve_api_management::request::ai::chats::list,
-    openobserve_api_management::request::ai::chats::rename,
-    openobserve_api_management::request::ai::memory::accept_org_memory_revision,
-    openobserve_api_management::request::ai::memory::resync_memory,
-    openobserve_api_management::request::ai::memory::accept_pending_memory_edits,
-    openobserve_api_management::request::ai::memory::accept_toolset_memory_revision,
-    openobserve_api_management::request::ai::memory::agent_edits,
-    openobserve_api_management::request::ai::memory::delete_my_memory,
-    openobserve_api_management::request::ai::memory::discard_org_memory_revision,
-    openobserve_api_management::request::ai::memory::discard_pending_memory_edits,
-    openobserve_api_management::request::ai::memory::discard_toolset_memory_revision,
     openobserve_api_management::request::ai::memory::get_my_memory,
-    openobserve_api_management::request::ai::memory::get_my_memory_revision,
     openobserve_api_management::request::ai::memory::get_org_memory,
-    openobserve_api_management::request::ai::memory::get_org_memory_revision,
     openobserve_api_management::request::ai::memory::get_toolset_memory,
-    openobserve_api_management::request::ai::memory::get_toolset_memory_revision,
-    openobserve_api_management::request::ai::memory::list_my_memory_revisions,
-    openobserve_api_management::request::ai::memory::list_org_memory_revisions,
-    openobserve_api_management::request::ai::memory::list_pending_memory_edits,
-    openobserve_api_management::request::ai::memory::list_toolset_memory_revisions,
-    openobserve_api_management::request::ai::memory::revert_my_memory,
-    openobserve_api_management::request::ai::memory::revert_org_memory,
-    openobserve_api_management::request::ai::memory::revert_toolset_memory,
-    openobserve_api_management::request::ai::memory::update_my_memory,
-    openobserve_api_management::request::ai::memory::update_org_memory,
-    openobserve_api_management::request::ai::memory::update_toolset_memory,
     openobserve_api_management::request::ai::chats::stream_turn,
-    openobserve_api_management::request::ai::grants::delete_grant,
-    openobserve_api_management::request::ai::grants::list_grants,
-    openobserve_api_management::request::ai::settings::get_settings,
-    openobserve_api_management::request::ai::settings::put_settings,
-    openobserve_api_management::request::ai::shares::create,
-    openobserve_api_management::request::ai::shares::fork,
-    openobserve_api_management::request::ai::shares::get_shared,
-    openobserve_api_management::request::ai::shares::list_for_chat,
-    openobserve_api_management::request::ai::shares::list_mine,
-    openobserve_api_management::request::ai::shares::revoke,
-    openobserve_api_management::request::ai::shares::update,
     openobserve_api_management::request::ai::toolsets::create,
     openobserve_api_management::request::ai::toolsets::delete,
-    openobserve_api_management::request::ai::toolsets::discover,
-    openobserve_api_management::request::ai::toolsets::resync,
     openobserve_api_management::request::ai::toolsets::prebuilt,
     openobserve_api_management::request::ai::toolsets::get,
     openobserve_api_management::request::ai::toolsets::list,
     openobserve_api_management::request::ai::toolsets::list_for_agent,
     openobserve_api_management::request::ai::toolsets::patch,
-    openobserve_api_management::request::ai::toolsets::test,
     openobserve_api_management::request::ai::toolsets::update,
 ))]
 struct EnterpriseAiPaths;
@@ -1517,8 +1414,6 @@ struct EnterpriseAiPaths;
     openobserve_api_management::request::datasets::update_dataset_item,
     openobserve_api_management::request::datasets::upsert_dataset_items,
     openobserve_api_management::request::discovery::list_discovery_items,
-    openobserve_api_management::request::domain_management::get_domain_management_config,
-    openobserve_api_management::request::domain_management::set_domain_management_config,
     openobserve_api_management::request::eval_jobs::activate_eval_job,
     openobserve_api_management::request::eval_jobs::archive_eval_job,
     openobserve_api_management::request::eval_jobs::create_eval_job,
@@ -1702,7 +1597,9 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::saved::get_saved,
     openobserve_api_management::request::autoresolve::saved::update_saved,
     openobserve_api_management::request::autoresolve::saved::delete_saved,
-    openobserve_api_management::request::autoresolve::saved::set_saved_trigger,
+    openobserve_api_management::request::autoresolve::saved::add_saved_trigger,
+    openobserve_api_management::request::autoresolve::saved::set_saved_trigger_enabled,
+    openobserve_api_management::request::autoresolve::saved::remove_saved_trigger,
     openobserve_api_management::request::autoresolve::saved::run_saved,
     openobserve_api_management::request::autoresolve::saved::list_corrections,
     openobserve_api_management::request::autoresolve::saved::remove_correction,
@@ -1724,54 +1621,12 @@ struct EnterpriseAutoPaths;
 #[openapi(paths(
     openobserve_api_management::request::organization::org::get_paid_overage_status,
     openobserve_api_management::request::organization::org::set_paid_overage_status,
-    openobserve_api_management::request::cloud::aws_marketplace::activation_status,
-    openobserve_api_management::request::cloud::aws_marketplace::link_subscription,
-    openobserve_api_management::request::cloud::azure_marketplace::link_subscription,
-    openobserve_api_management::request::cloud::billings::create_billing_portal_session,
-    openobserve_api_management::request::cloud::billings::create_checkout_session,
     openobserve_api_management::request::cloud::billings::get_ai_usage,
-    openobserve_api_management::request::cloud::billings::list_invoices,
-    openobserve_api_management::request::cloud::billings::list_subscription,
-    openobserve_api_management::request::cloud::billings::process_session_detail,
-    openobserve_api_management::request::cloud::billings::unsubscribe,
-    openobserve_api_management::request::cloud::org_usage::get_org_usage,
-    openobserve_api_management::request::org_domains::approve_request,
-    openobserve_api_management::request::org_domains::delete_linked_domain,
-    openobserve_api_management::request::org_domains::get_linked_domain,
-    openobserve_api_management::request::org_domains::link_domain,
-    openobserve_api_management::request::org_domains::list_requests,
-    openobserve_api_management::request::org_domains::raise_request,
-    openobserve_api_management::request::org_domains::reject_request,
-    openobserve_api_management::request::org_domains::verify_domain,
-    openobserve_api_management::request::organization::billing_group::accept,
-    openobserve_api_management::request::organization::billing_group::check_members,
-    openobserve_api_management::request::organization::billing_group::check_membership,
-    openobserve_api_management::request::organization::billing_group::invite,
-    openobserve_api_management::request::organization::billing_group::leave_group,
-    openobserve_api_management::request::organization::billing_group::list_invites,
-    openobserve_api_management::request::organization::billing_group::reject,
-    openobserve_api_management::request::organization::billing_group::remove_member,
-    openobserve_api_management::request::organization::org::accept_org_invite,
     openobserve_api_management::request::organization::org::all_organizations,
-    openobserve_api_management::request::organization::org::create_external_contract,
-    openobserve_api_management::request::organization::org::delete_org_invite,
-    openobserve_api_management::request::organization::org::enable_org_storage,
-    openobserve_api_management::request::organization::org::extend_external_contract,
-    openobserve_api_management::request::organization::org::extend_trial_period,
-    openobserve_api_management::request::organization::org::generate_org_invite,
-    openobserve_api_management::request::organization::org::get_org_invites,
     openobserve_api_management::request::organization::org::initiate_org_deletion,
-    openobserve_api_management::request::organization::org::revoke_external_contract,
     openobserve_api_management::request::organization::org::set_quota_usage_limit,
-    openobserve_api_management::request::users::all_users,
 ))]
 struct CloudQuotaApiDoc;
-
-/// The OSS build's stubs of enterprise assistant routes.
-#[cfg(not(feature = "enterprise"))]
-#[derive(OpenApi)]
-#[openapi(paths(openobserve_api_management::request::ai_oss::handoff_summary))]
-struct OssAiStubApiDoc;
 
 pub struct SecurityAddon;
 
@@ -1788,8 +1643,6 @@ impl Modify for SecurityAddon {
         }
         #[cfg(feature = "cloud")]
         overlay_doc(openapi, part::<CloudQuotaApiDoc>());
-        #[cfg(not(feature = "enterprise"))]
-        overlay_doc(openapi, part::<OssAiStubApiDoc>());
         // The hand-written history params cannot be cfg-gated, and `siem` is enterprise-only.
         #[cfg(not(feature = "enterprise"))]
         if let Some(params) = openapi
@@ -1928,6 +1781,7 @@ fn assemble(parts: &[fn() -> utoipa::openapi::OpenApi]) -> utoipa::openapi::Open
     openapi
 }
 
+#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::OpenApi) {
     overlay_paths(&mut openapi.paths, extra.paths);
     if let (Some(components), Some(extra_components)) =
@@ -1939,6 +1793,7 @@ fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::O
 }
 
 /// Lays `extra` over `paths` per method: its operations win, the base keeps methods `extra` lacks.
+#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Paths) {
     for (path, mut item) in extra.paths {
         if let Some(base) = paths.paths.remove(&path) {
@@ -2775,32 +2630,14 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
-    fn assistant_administration_is_documented_and_never_an_mcp_tool() {
+    fn toolset_patch_is_documented_and_never_an_mcp_tool() {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = &spec["paths"];
-        for (path, method) in [
-            ("/api/{org_id}/ai/settings", "get"),
-            ("/api/{org_id}/ai/settings", "put"),
-            ("/api/{org_id}/ai/grants", "get"),
-            ("/api/{org_id}/ai/grants/{id}", "delete"),
-            ("/api/{org_id}/ai/activity", "get"),
-            ("/api/{org_id}/ai/activity/{id}/undo", "post"),
-            ("/api/{org_id}/ai/access_requests", "post"),
-            ("/api/{org_id}/ai/toolsets/{id}", "patch"),
-            ("/api/{org_id}/ai/toolsets/{id}/test", "post"),
-        ] {
-            let op = &paths[path][method];
-            assert!(op.is_object(), "{method} {path} is not documented");
-            assert_eq!(op["x-o2-mcp"]["enabled"], false, "{method} {path}");
-        }
+        let op = &paths["/api/{org_id}/ai/toolsets/{id}"]["patch"];
+        assert!(op.is_object(), "PATCH toolsets/{{id}} is not documented");
+        assert_eq!(op["x-o2-mcp"]["enabled"], false);
         let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in [
-            "ToolsetResponse",
-            "ToolsetStatus",
-            "ToolsetState",
-            "SettingsView",
-            "ActivityRow",
-        ] {
+        for name in ["ToolsetResponse", "ToolsetStatus", "ToolsetState"] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
     }
