@@ -121,7 +121,6 @@ export class CompositeAlertsPage {
       detailChildLink: (id) => `[data-test="alerts-composite-detail-child-link-${id}"]`,
       detailStaleReason: (id) => `[data-test="alerts-composite-detail-stale-reason-${id}"]`,
       detailLevelAt: (id) => `[data-test="alerts-composite-detail-level-at-${id}"]`,
-      detailEvaluationTimestamp: '[data-test="alerts-composite-detail-evaluated-at"]',
       missingJob: '[data-test="alerts-composite-detail-missing-job"]',
 
       // ---- status timeline -------------------------------------------------
@@ -705,10 +704,6 @@ export class CompositeAlertsPage {
 
   detailLevelAt(id) {
     return this.page.locator(this.locators.detailLevelAt(id));
-  }
-
-  detailEvaluationTimestamp() {
-    return this.page.locator(this.locators.detailEvaluationTimestamp);
   }
 
   missingJob() {

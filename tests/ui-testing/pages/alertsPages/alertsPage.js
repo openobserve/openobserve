@@ -158,6 +158,7 @@ export class AlertsPage {
             tabSql: '[data-test="query-mode-sql"]',
             tabPromql: '[data-test="query-mode-promql"]',
             tabBuilder: '[data-test="query-mode-custom"]',
+            queryEditorRow: '[data-test="add-alert-query-row"]',
 
             // Preview
             alertPreviewChart: '[data-test="alert-preview-chart"]',
@@ -3639,6 +3640,23 @@ export class AlertsPage {
         await this.page.locator(this.locators.tabBuilder).click();
         await this.page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
         testLogger.info('Clicked Builder tab');
+    }
+
+    /**
+     * The picked query mode is the pressed tab; SQL and PromQL show the query editor row, Filters the builder measure.
+     * @param {'custom'|'sql'|'promql'} mode - Query mode value
+     */
+    async expectQueryModeActive(mode) {
+        const tabs = { custom: this.locators.tabBuilder, sql: this.locators.tabSql, promql: this.locators.tabPromql };
+        await expect(this.page.locator(tabs[mode])).toHaveAttribute('data-state', 'on', { timeout: 10000 });
+        const editorRow = this.page.locator(this.locators.queryEditorRow);
+        if (mode === 'custom') {
+            await expect(editorRow).toHaveCount(0, { timeout: 10000 });
+            await expect(this.page.locator(this.locators.alertConditionMeasure).first()).toBeVisible({ timeout: 10000 });
+        } else {
+            await expect(editorRow.first()).toBeVisible({ timeout: 10000 });
+        }
+        testLogger.info('Query mode active', { mode });
     }
 
     /**

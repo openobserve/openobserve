@@ -208,6 +208,7 @@ test.describe("Alerts Regression Bugs", () => {
 
     // Click PromQL tab using page object
     await pm.alertsPage.clickPromqlTab();
+    await pm.alertsPage.expectQueryModeActive('promql');
 
     // NOTE: The PromQL operator/value inputs (alert-threshold-operator-select) only render
     // after the PromQL full editor dialog is used to write a query (which initializes
@@ -217,12 +218,10 @@ test.describe("Alerts Regression Bugs", () => {
     // ========== PART 2: Mode Switching Test ==========
     testLogger.info('PART 2: Testing mode switching behavior');
 
-    // Switch to Custom tab directly (v3 single-pane: all tabs visible on same page)
+    // Back on Filters the PromQL editor row is gone and the builder measure is back.
     await pm.alertsPage.clickCustomTab();
-
-    // NOTE: In v3 single-pane UI, the threshold operator row is mode-agnostic
-    // and doesn't need PromQL-specific verification. Tabs are the only navigation.
-    testLogger.info('P2 mode-switch check skipped: threshold row is now mode-agnostic in current UI');
+    await pm.alertsPage.expectQueryModeActive('custom');
+    testLogger.info('P2: PromQL to Filters switch drops the PromQL editor');
 
     // Cancel this wizard flow using page object
     await pm.alertsPage.clickBackButton();
