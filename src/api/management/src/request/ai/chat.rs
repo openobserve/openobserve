@@ -1360,13 +1360,13 @@ fn declines(body: &[u8]) -> bool {
         .is_ok_and(|body| body.get("approved") == Some(&Value::Bool(false)))
 }
 
-/// The body o2-ai gets: `org_id` is the authorized path org, `approved` true only for JSON `true`.
+/// The body o2-ai gets: `org_id` is the authorized path org. `approved` goes through only as the
+/// client sent it, so an answer or an extension never gains a decision; [`confirm_body_problem`]
+/// has already refused a non-boolean `approved` and a body that decides nothing.
 #[cfg(any(feature = "enterprise", test))]
 fn bind_confirm_body_to_org(body: &[u8], org_id: &str, caller: &str) -> Option<Value> {
     let mut value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let object = value.as_object_mut()?;
-    let approved = object.get("approved") == Some(&Value::Bool(true));
-    object.insert("approved".to_string(), Value::Bool(approved));
     object.insert("org_id".to_string(), serde_json::Value::from(org_id));
     // o2-ai signs this email, which must equal the one the MCP check compares.
     object.remove("user_email");
@@ -3331,6 +3331,11 @@ pub async fn confirm_action(
                 return agent_not_configured_error();
             }
         };
+
+        // A malformed body is refused before it can take the chat-wide decision claim.
+        if let Some(problem) = confirm_body_problem(&body_bytes) {
+            return error::invalid_request(problem);
+        }
 
         // Validated before this caller-supplied segment is interpolated into an outbound URL.
         if !is_valid_session_id(&session_id) {
@@ -7092,19 +7097,21 @@ mod tests {
     }
 
     #[test]
-    fn o2_ai_gets_approved_as_a_strict_bool() {
+    fn o2_ai_gets_approved_only_as_the_client_sent_it() {
         for (body, approved) in [
-            (&br#"{"approved": true}"#[..], true),
-            (br#"{"approved": 1}"#, false),
-            (br#"{"approved": "true"}"#, false),
-            (br#"{}"#, false),
+            (&br#"{"id":"apr_1","approved":true}"#[..], Some(true)),
+            (br#"{"id":"apr_1","approved":false}"#, Some(false)),
+            (br#"{"request_id":"ask_1","answer":"opt_2"}"#, None),
+            (br#"{"id":"apr_1","extend":true}"#, None),
         ] {
+            let shown = String::from_utf8_lossy(body);
+            assert_eq!(confirm_body_problem(body), None, "{shown}");
             let value = bind_confirm_body_to_org(body, "acme", "").unwrap();
+            // An answer or extension carries no `approved` key at all, not even `null`.
             assert_eq!(
-                value["approved"],
-                approved,
-                "{}",
-                String::from_utf8_lossy(body)
+                value.get("approved"),
+                approved.map(Value::Bool).as_ref(),
+                "{shown}"
             );
         }
     }
