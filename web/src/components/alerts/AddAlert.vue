@@ -2842,6 +2842,10 @@ export default defineComponent({
       () => !!alertForm.formData.value.stream_name && !!alertForm.previewQuery.value,
     );
     const editAsSql = () => {
+      // The query is the user's from here, so no starter describes it; its filters stay for the Filters tab.
+      appliedIntent.value = null;
+      intentPaths.clear();
+      builtByHand.value = true;
       alertForm.updateTab("sql");
       showSql.value = false;
     };

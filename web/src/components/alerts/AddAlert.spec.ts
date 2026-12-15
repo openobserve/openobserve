@@ -4427,6 +4427,42 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.form.state.values.query_condition.type).toBe("sql");
     });
 
+    it.each([
+      ["the default Count events", false],
+      ["a picked Count events", true],
+    ])(
+      "Edit As SQL hands %s over to Build It Myself, and Filters keeps its filter in the builder",
+      async (_c, pickedFirst) => {
+        wrapper = mountAlert({}, { attachTo: document.body });
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("stream_name", "payments");
+        await flushPromises();
+        if (pickedFirst) {
+          const slots = { field: "level", values: ["error"] };
+          Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+          const fill = buildEventFill("countWhere", slots, { stream: "payments", id: () => "g1" });
+          await wrapper.vm.applyIntent({ fill, label: "Count" });
+          await flushPromises();
+        }
+        const pressed = (id: string) => find(id)?.getAttribute("aria-pressed");
+        expect(pressed("add-alert-intent-countWhere")).toBe("true");
+
+        wrapper.vm.editAsSql();
+        await flushPromises();
+        expect(pressed("add-alert-intent-countWhere")).toBe("false");
+        expect(pressed("add-alert-start-from-scratch")).toBe("true");
+
+        wrapper.vm.updateTab("custom");
+        await flushPromises();
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(pressed("add-alert-start-from-scratch")).toBe("true");
+        const filters = wrapper.vm.form.state.values.query_condition.conditions.conditions;
+        expect(filters.map((c: any) => [c.column, c.value])).toEqual(
+          pickedFirst ? [["level", "error"]] : [],
+        );
+      },
+    );
+
     it("hints instead of showing SQL when the builder is not ready", async () => {
       await mountReady();
       wrapper.vm.previewQuery = "";
