@@ -15,12 +15,14 @@
 
 use std::sync::Arc;
 
+use arrow::compute::SortOptions;
 use datafusion::{
     common::{
         Result,
         tree_node::{Transformed, TreeNode, TreeNodeRecursion, TreeNodeRewriter, TreeNodeVisitor},
     },
     config::ConfigOptions,
+    physical_expr::PhysicalSortExpr,
     physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{
         ChildrenPropertiesMode, ExecutionPlan, ReplaceChildrenOptions,
@@ -87,7 +89,7 @@ impl PhysicalOptimizerRule for AggregateTopkRule {
             let _ = plan.visit(&mut visitor);
             if visitor.is_match {
                 let mut rewriter =
-                    AggregateTopkRewriter::new(expr_name, visitor.descending, visitor.limit as u64);
+                    AggregateTopkRewriter::new(expr_name, visitor.options, visitor.limit as u64);
                 let plan = plan.rewrite(&mut rewriter)?.data;
                 return Ok(plan);
             }
@@ -109,15 +111,15 @@ impl PhysicalOptimizerRule for AggregateTopkRule {
 /// them to the RemoteScanExec.
 pub(crate) struct AggregateTopkRewriter {
     field: String,
-    descending: bool,
+    options: SortOptions,
     limit: u64,
 }
 
 impl AggregateTopkRewriter {
-    pub(crate) fn new(field: &str, descending: bool, limit: u64) -> Self {
+    pub(crate) fn new(field: &str, options: SortOptions, limit: u64) -> Self {
         Self {
             field: field.to_string(),
-            descending,
+            options,
             limit,
         }
     }
@@ -140,7 +142,7 @@ impl TreeNodeRewriter for AggregateTopkRewriter {
 
             let input_plan = Arc::clone(agg_node);
             let Ok(agg_plan) =
-                AggregateTopkExec::try_new(input_plan, &self.field, self.descending, self.limit)
+                AggregateTopkExec::try_new(input_plan, &self.field, self.options, self.limit)
             else {
                 return Ok(Transformed::no(node));
             };
@@ -159,7 +161,7 @@ impl TreeNodeRewriter for AggregateTopkRewriter {
 pub(crate) struct SortLimitVisitor {
     field: String,
     pub(crate) limit: usize,
-    pub(crate) descending: bool,
+    pub(crate) options: SortOptions,
     pub(crate) is_match: bool,
 }
 
@@ -169,6 +171,29 @@ impl SortLimitVisitor {
             field: field.to_string(),
             ..Default::default()
         }
+    }
+
+    /// Matches when the aggregate is the leading sort key and nothing between drops rows.
+    fn check_sort(
+        &mut self,
+        node: &Arc<dyn ExecutionPlan>,
+        first: &PhysicalSortExpr,
+        fetch: Option<usize>,
+    ) -> TreeNodeRecursion {
+        let leads = first
+            .expr
+            .to_string()
+            .split('@')
+            .next()
+            .is_some_and(|v| v == self.field);
+        if !leads {
+            return TreeNodeRecursion::Continue;
+        }
+
+        self.is_match = passes_rows_to_final_aggregate(node);
+        self.limit = fetch.unwrap_or(0);
+        self.options = first.options;
+        TreeNodeRecursion::Stop
     }
 }
 
@@ -194,47 +219,39 @@ impl<'n> TreeNodeVisitor<'n> for SortLimitVisitor {
                     break;
                 }
             }
-        } else if node.name() == "SortExec" {
-            // we need to check if the field is sort by field
-            let Some(expr) = node.downcast_ref::<SortExec>() else {
-                return Ok(TreeNodeRecursion::Continue);
-            };
-            for sort_expr in expr.expr().iter() {
-                if sort_expr
-                    .expr
-                    .to_string()
-                    .split('@')
-                    .next()
-                    .is_some_and(|v| v == self.field)
-                {
-                    self.is_match = true;
-                    self.limit = expr.fetch().unwrap_or(0);
-                    self.descending = sort_expr.options.descending;
-                    return Ok(TreeNodeRecursion::Stop);
-                }
-            }
-        } else if node.name() == "SortPreservingMergeExec" {
-            // we need to check if the field is sort by field
-            let Some(expr) = node.downcast_ref::<SortPreservingMergeExec>() else {
-                return Ok(TreeNodeRecursion::Continue);
-            };
-            for sort_expr in expr.expr().iter() {
-                if sort_expr
-                    .expr
-                    .to_string()
-                    .split('@')
-                    .next()
-                    .is_some_and(|v| v == self.field)
-                {
-                    self.is_match = true;
-                    self.limit = expr.fetch().unwrap_or(0);
-                    self.descending = sort_expr.options.descending;
-                    return Ok(TreeNodeRecursion::Stop);
-                }
-            }
+        } else if let Some(sort) = node.downcast_ref::<SortExec>() {
+            return Ok(self.check_sort(node, sort.expr().first(), sort.fetch()));
+        } else if let Some(merge) = node.downcast_ref::<SortPreservingMergeExec>() {
+            return Ok(self.check_sort(node, merge.expr().first(), merge.fetch()));
         }
         Ok(TreeNodeRecursion::Continue)
     }
+}
+
+/// A filter or join between the sort and the final aggregate makes a pre-cut drop real winners.
+fn passes_rows_to_final_aggregate(sort: &Arc<dyn ExecutionPlan>) -> bool {
+    let mut node = sort;
+    while let [child] = node.children().as_slice() {
+        if let Some(agg) = child.downcast_ref::<AggregateExec>() {
+            return matches!(
+                agg.mode(),
+                AggregateMode::Final | AggregateMode::FinalPartitioned
+            );
+        }
+        if !matches!(
+            child.name(),
+            "ProjectionExec"
+                | "CoalesceBatchesExec"
+                | "CoalescePartitionsExec"
+                | "RepartitionExec"
+                | "SortExec"
+                | "CooperativeExec"
+        ) {
+            return false;
+        }
+        node = child;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -448,5 +465,116 @@ mod tests {
             })
             .collect();
         assert_eq!(names, vec!["top".to_string()]);
+    }
+
+    /// Runs `sql` over `rows` with the rule on and off, returning each result and plan.
+    async fn run_with_and_without_topk(
+        rows: Vec<(String, Option<i64>)>,
+        sql: &str,
+    ) -> [(Vec<String>, String); 2] {
+        enable_topk();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("name", DataType::Utf8, false),
+            Field::new("v", DataType::Int64, true),
+        ]));
+        let (names, values): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(names)),
+                Arc::new(Int64Array::from(values)),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(2));
+        ctx.register_table(
+            "t",
+            Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
+        )
+        .unwrap();
+
+        let mut out = Vec::new();
+        for topk in [true, false] {
+            // A plan holds RepartitionExec state, so each run needs its own.
+            let plan = ctx
+                .sql(sql)
+                .await
+                .unwrap()
+                .create_physical_plan()
+                .await
+                .unwrap();
+            let mut plan = with_partial_reduce(plan);
+            if topk {
+                plan = AggregateTopkRule::new(10)
+                    .optimize(plan, &ConfigOptions::default())
+                    .unwrap();
+            }
+            let text = displayable(plan.as_ref()).indent(true).to_string();
+            let batches = collect(plan, ctx.task_ctx()).await.unwrap();
+            let names = batches
+                .iter()
+                .flat_map(|b| {
+                    let col = cast(b.column(0), &DataType::Utf8).unwrap();
+                    let col = col.as_any().downcast_ref::<StringArray>().unwrap();
+                    col.iter().flatten().map(String::from).collect::<Vec<_>>()
+                })
+                .collect();
+            out.push((names, text));
+        }
+        out.try_into().unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_topk_skips_a_having_filter() {
+        // Each partition's top 1000 are all count 5, which the HAVING filter drops.
+        let mut rows = Vec::new();
+        for i in 0..5000 {
+            let n = if i < 10 { 2 } else { 5 };
+            rows.extend((0..n).map(|_| (format!("k{i:05}"), Some(1))));
+        }
+        let sql = "SELECT name, count(v) AS x FROM t GROUP BY name \
+                   HAVING count(v) < 3 ORDER BY x DESC, name LIMIT 10";
+
+        let [(with_topk, plan), (without_topk, _)] = run_with_and_without_topk(rows, sql).await;
+        assert!(!plan.contains("AggregateTopkExec"), "{plan}");
+        assert_eq!(with_topk.len(), 10);
+        assert_eq!(with_topk, without_topk);
+    }
+
+    #[tokio::test]
+    async fn test_topk_skips_an_aggregate_that_is_not_the_leading_sort_key() {
+        let mut rows = Vec::new();
+        for i in 0..5000 {
+            let (prefix, n) = if i < 10 { ("a", 1) } else { ("b", 2) };
+            rows.extend((0..n).map(|_| (format!("{prefix}{i:05}"), Some(1))));
+        }
+        let sql = "SELECT name, count(v) AS x FROM t GROUP BY name \
+                   ORDER BY substr(name, 1, 1), x DESC, name LIMIT 10";
+
+        let [(with_topk, plan), (without_topk, _)] = run_with_and_without_topk(rows, sql).await;
+        assert!(!plan.contains("AggregateTopkExec"), "{plan}");
+        assert!(with_topk.iter().all(|name| name.starts_with('a')));
+        assert_eq!(with_topk, without_topk);
+    }
+
+    #[tokio::test]
+    async fn test_topk_keeps_the_query_null_order() {
+        // ASC puts NULLs last, so the 3000 all-NULL groups must not crowd out sum 1.
+        let mut rows = Vec::new();
+        for i in 0..5000 {
+            let v = match i {
+                0..10 => Some(1),
+                10..3010 => None,
+                _ => Some(5),
+            };
+            rows.push((format!("k{i:05}"), v));
+        }
+        let sql = "SELECT name, sum(v) AS x FROM t GROUP BY name ORDER BY x, name LIMIT 10";
+
+        let [(with_topk, plan), (without_topk, _)] = run_with_and_without_topk(rows, sql).await;
+        assert!(plan.contains("AggregateTopkExec"), "{plan}");
+        assert!(plan.contains("nulls_first=false"), "{plan}");
+        assert_eq!(with_topk, without_topk);
+        assert_eq!(with_topk[0], "k00000");
     }
 }
