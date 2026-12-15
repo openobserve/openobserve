@@ -33,12 +33,14 @@ use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value, json};
 
 use super::{
-    AutoResolveError, LiveTurns, TurnLauncher, after_transition, autoresolve_on, fail_unstarted,
-    incident::probable_cause, transition_with, turn_deadline_us,
+    AutoResolveError, Gate, LiveTurns, TurnLauncher, after_transition, autoresolve_on,
+    fail_unstarted, incident::probable_cause, transition_with, turn_deadline_us,
 };
 
 /// Why a waiting run ended once AutoResolve was turned off.
 const TURNED_OFF: &str = "AutoResolve was turned off before this run started.";
+/// Why a run ended whose wait ran out while AutoResolve could not start it.
+const NOT_READY: &str = "AutoResolve was unavailable when this run was due to start.";
 /// Why a waiting run ended once what it would have worked for was gone.
 const ALERT_DELETED: &str = "Its alert was deleted before this run started.";
 const ALERT_OFF: &str = "Its alert was switched off before this run started.";
@@ -201,16 +203,41 @@ pub(crate) async fn start_if_ended(
     }
 }
 
-/// How many waiting runs the sweep started, and how many it ended because their alert or
-/// incident no longer wants them.
-pub(crate) async fn sweep(now_us: i64) -> (u64, u64) {
+/// What a tick does with the waiting runs under `gate`: how many it started and how many it
+/// ended.
+pub(crate) async fn sweep(gate: Gate, now_us: i64) -> (u64, u64) {
     let db = infra::db::get_orm_client_rw().await;
     let region = crate::downtimes::notify::this_region();
     let longest_us = longest_wait_us(
         get_o2_config().incidents.rca_timeout_secs,
         get_o2_config().incidents.rca_answer_wait_minutes,
     );
-    sweep_with(db, &LiveTurns, &LiveAnalysis, &region, longest_us, now_us).await
+    let (turns, analyses) = (&LiveTurns, &LiveAnalysis);
+    sweep_gated_with(db, turns, analyses, &region, gate, longest_us, now_us).await
+}
+
+/// Only the flag ends every waiting run: a licence or key that is missing may come back, so
+/// until then a run waits out `longest_us` and ends only after it.
+pub(crate) async fn sweep_gated_with(
+    db: &DatabaseConnection,
+    turns: &dyn TurnLauncher,
+    analyses: &dyn AnalysisSource,
+    region: &str,
+    gate: Gate,
+    longest_us: i64,
+    now_us: i64,
+) -> (u64, u64) {
+    match gate {
+        Gate::Open => sweep_with(db, turns, analyses, region, longest_us, now_us).await,
+        Gate::TurnedOff => (0, end_all_waiting_with(db, region, now_us).await),
+        Gate::NotReady => {
+            let overdue = |run: &RunRow| now_us.saturating_sub(run.created_at_us) > longest_us;
+            (
+                0,
+                end_waiting_where(db, region, NOT_READY, now_us, overdue).await,
+            )
+        }
+    }
 }
 
 /// Starts `region`'s waiting runs whose analysis ended unseen or ran past `longest_us`, and ends
@@ -243,22 +270,28 @@ pub(crate) async fn sweep_with(
 }
 
 /// Ends every waiting run of `region` as failed, because AutoResolve is off; returns how many.
-pub(crate) async fn end_all_waiting(now_us: i64) -> u64 {
-    let db = infra::db::get_orm_client_rw().await;
-    let region = crate::downtimes::notify::this_region();
-    end_all_waiting_with(db, &region, now_us).await
-}
-
 pub(crate) async fn end_all_waiting_with(
     db: &DatabaseConnection,
     region: &str,
     now_us: i64,
 ) -> u64 {
+    end_waiting_where(db, region, TURNED_OFF, now_us, |_| true).await
+}
+
+/// Ends as failed, with `reason`, the waiting runs of `region` that `ends` picks; returns how
+/// many.
+async fn end_waiting_where(
+    db: &DatabaseConnection,
+    region: &str,
+    reason: &str,
+    now_us: i64,
+    ends: impl Fn(&RunRow) -> bool,
+) -> u64 {
     let mut ended = 0;
     let mut last: Option<RunRow> = None;
     while let Some(page) = waiting_page(db, region, last.as_ref()).await {
-        for run in &page {
-            match end_waiting_with(db, run, TURNED_OFF, now_us).await {
+        for run in page.iter().filter(|run| ends(run)) {
+            match end_waiting_with(db, run, reason, now_us).await {
                 Ok(true) => {
                     after_transition(&run.org, &run.id, RunState::Failed).await;
                     ended += 1;
@@ -795,6 +828,40 @@ mod tests {
         assert_eq!(
             (run.state.as_str(), run.error.as_deref(), run.ended_at_us),
             ("failed", Some(TURNED_OFF), Some(5))
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_flag_ends_a_run_that_still_waits_inside_its_wait() {
+        let (turns, analyses) = (RecordingTurns::default(), Analyses::default());
+        let state_after = |gate: Gate, now_us: i64| {
+            let (turns, analyses) = (&turns, &analyses);
+            async move {
+                let db = memory_db().await;
+                analyses.set(ANALYSIS, AnalysisState::Live);
+                parked(&db, "r1").await;
+                let swept =
+                    sweep_gated_with(&db, turns, analyses, REGION, gate, LONGEST, now_us).await;
+                let run = autoresolve_runs::get_with(&db, ORG, "r1").await;
+                let run = run.unwrap().unwrap();
+                (swept, run.state, run.error)
+            }
+        };
+        let waits = ((0, 0), "waiting_analysis".to_string(), None);
+        let failed = |reason: &str| ((0, 1), "failed".to_string(), Some(reason.to_string()));
+        let (inside, past) = (FIRED + 1, FIRED + LONGEST + 1);
+
+        assert_eq!(state_after(Gate::NotReady, inside).await, waits);
+        assert_eq!(state_after(Gate::Open, inside).await, waits);
+        assert_eq!(
+            state_after(Gate::TurnedOff, inside).await,
+            failed(TURNED_OFF)
+        );
+        assert_eq!(state_after(Gate::NotReady, past).await, failed(NOT_READY));
+        assert_eq!(
+            *turns.planned.lock().unwrap(),
+            0,
+            "a closed gate starts no run"
         );
     }
 

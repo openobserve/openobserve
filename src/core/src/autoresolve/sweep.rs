@@ -28,7 +28,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use tokio::task::JoinHandle;
 
 use super::{
-    AutoResolveError, LiveTurns, TurnLauncher, after_transition, analysis_wait, autoresolve_on,
+    AutoResolveError, LiveTurns, TurnLauncher, after_transition, analysis_wait, autoresolve_gate,
     chosen_steps, mark_not_run, transition_with,
     turn::{self, Phase},
 };
@@ -83,14 +83,9 @@ pub async fn sweep(now_us: i64) -> SweepCounts {
     let db = infra::db::get_orm_client_rw().await;
     let region = crate::downtimes::notify::this_region();
     let (mut counts, _) = sweep_with(db, Arc::new(LiveTurns), &region, now_us).await;
-    match autoresolve_on() {
-        true => {
-            let (started, ended) = analysis_wait::sweep(now_us).await;
-            counts.started_after_analysis = started;
-            counts.failed += ended;
-        }
-        false => counts.failed += analysis_wait::end_all_waiting(now_us).await,
-    }
+    let (started, ended) = analysis_wait::sweep(autoresolve_gate(), now_us).await;
+    counts.started_after_analysis = started;
+    counts.failed += ended;
     counts
 }
 

@@ -219,15 +219,30 @@ impl ConnectionSource for Listable<'_> {
     }
 }
 
+/// Whether AutoResolve runs here and, when it does not, whether an operator chose that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gate {
+    Open,
+    /// The config flag is off.
+    TurnedOff,
+    /// The flag is on, but the licence, the signing keys or the internal secret is missing.
+    NotReady,
+}
+
 /// The one definition of the gate: `/config`, the router and every handler call this.
 pub fn autoresolve_on() -> bool {
+    autoresolve_gate() == Gate::Open
+}
+
+pub(crate) fn autoresolve_gate() -> Gate {
     let cfg = o2_enterprise::enterprise::common::config::get_config();
     if !cfg.autoresolve.enabled {
-        return false;
+        return Gate::TurnedOff;
     }
-    gate_open(
+    gate(
         cfg.autoresolve.enabled,
         o2_enterprise::enterprise::license::check_features(&[Feature::Autoresolve]),
+        // These sign every run's token; they sit under `slack::token` but need no Slack.
         o2_enterprise::enterprise::slack::token::configured_keys().is_ok(),
         !cfg.ai.internal_secret.is_empty(),
     )
@@ -690,8 +705,12 @@ pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
     }
 }
 
-fn gate_open(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> bool {
-    flag && licensed && keys_ok && secret_set
+fn gate(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> Gate {
+    match (flag, licensed && keys_ok && secret_set) {
+        (false, _) => Gate::TurnedOff,
+        (true, true) => Gate::Open,
+        (true, false) => Gate::NotReady,
+    }
 }
 
 /// Each id once, in first-seen order; `None` as soon as more than `cap` distinct ids appear,
@@ -848,18 +867,19 @@ mod tests {
     }
 
     #[test]
-    fn autoresolve_gate_needs_all_five() {
+    fn only_the_flag_turns_autoresolve_off_and_a_missing_part_leaves_it_not_ready() {
         let cases = [
-            (true, true, true, true, true),
-            (false, true, true, true, false),
-            (true, false, true, true, false),
-            (true, true, false, true, false),
-            (true, true, true, false, false),
+            (true, true, true, true, Gate::Open),
+            (false, true, true, true, Gate::TurnedOff),
+            (false, false, false, false, Gate::TurnedOff),
+            (true, false, true, true, Gate::NotReady),
+            (true, true, false, true, Gate::NotReady),
+            (true, true, true, false, Gate::NotReady),
         ];
-        for (flag, licensed, keys_ok, secret_set, open) in cases {
+        for (flag, licensed, keys_ok, secret_set, expected) in cases {
             assert_eq!(
-                gate_open(flag, licensed, keys_ok, secret_set),
-                open,
+                gate(flag, licensed, keys_ok, secret_set),
+                expected,
                 "flag={flag} licensed={licensed} keys_ok={keys_ok} secret_set={secret_set}"
             );
         }
