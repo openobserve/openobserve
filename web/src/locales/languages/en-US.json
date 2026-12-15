@@ -17013,6 +17013,7 @@
         "valueHelpSeries": "Numbers are series seen in the last 24 hours. Type a value, or a pattern like {example}, and press Enter to add it.",
         "valueHelpEvents": "Numbers are {noun} in the last 24 hours. Type a value and press Enter to add it.",
         "valueHelpNone": "No {noun} have a value for {field} in the last 24 hours. Type a value and press Enter to add it.",
+        "valueHelpCountsFailed": "Could not load the numbers. Close and open this list to try again, or type a value and press Enter to add it.",
         "valueHelpFailed": "Could not load the values. Close and open this list to try again, or type a value and press Enter to add it.",
         "valueHelpEventsCaseAdded": "Numbers are {noun} in the last 24 hours. Picking a value also adds any spelling listed here that differs from it only in case. Type a value and press Enter to add it."
       },

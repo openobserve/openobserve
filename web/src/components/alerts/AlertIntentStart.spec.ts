@@ -62,6 +62,9 @@ vi.mock("@/composables/alerts/useAlertStreamQuery", async () => {
     },
   };
 });
+// What the value list can show; a test swaps it to stand for counts still on their way.
+const REASON_LIST = Object.entries(REASONS).map(([value, count]) => ({ value, count }));
+const listed = ref({ values: REASON_LIST, counted: true, loading: false });
 vi.mock("@/composables/alerts/useStreamDiscovery", async (importOriginal) => {
   const entry = {
     state: "ready",
@@ -73,6 +76,8 @@ vi.mock("@/composables/alerts/useStreamDiscovery", async (importOriginal) => {
     ...(await importOriginal<object>()),
     cachedValueCounts: () => entry,
     loadValueCounts: async () => entry,
+    loadFieldValues: async () => entry,
+    fieldValueList: () => listed.value,
   };
 });
 
@@ -200,6 +205,53 @@ describe("AlertIntentStart", () => {
     select("value").vm.$emit("update:modelValue", ["Killing"]);
     await flushPromises();
     expect(conditionWaits.value).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("lists values before their counts, with a placeholder per count and no row moving once they land", async () => {
+    const { wrapper, select } = mountStep("logs");
+    await flushPromises();
+    await wrapper.find('[data-test="add-alert-intent-countWhere"]').trigger("click");
+    await flushPromises();
+    const rows = () =>
+      (select("value").props("options") as Record<string, unknown>[]).map((o) => [
+        o.value,
+        o.suffix && String(o.suffix),
+        o.countPending,
+      ]);
+    listed.value = {
+      values: [
+        { value: "Pulled", count: 3 },
+        { value: "Failed", count: 1 },
+      ],
+      counted: false,
+      loading: true,
+    };
+    await flushPromises();
+    select("value").vm.$emit("open");
+    await flushPromises();
+    expect(rows()).toEqual([
+      ["Pulled", undefined, true],
+      ["Failed", undefined, true],
+    ]);
+    expect(select("value").props("loading")).toBe(false);
+
+    const day = [
+      { value: "Killing", count: 8_374_925 },
+      { value: "Failed", count: 255_869 },
+      { value: "Pulled", count: 900 },
+    ];
+    listed.value = { values: day, counted: true, loading: false };
+    await flushPromises();
+    expect(rows()).toEqual([
+      ["Pulled", "900", false],
+      ["Failed", "256K", false],
+      ["Killing", "8.4M", false],
+    ]);
+    select("value").vm.$emit("close");
+    await flushPromises();
+    expect(rows().map(([value]) => value)).toEqual(["Killing", "Failed", "Pulled"]);
+    listed.value = { values: REASON_LIST, counted: true, loading: false };
     wrapper.unmount();
   });
 

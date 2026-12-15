@@ -261,7 +261,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               creatable
               size="sm"
               :class="SLOT_FIELD"
-              :loading="valuesLoading"
+              :loading="valuesLoading && !fieldValues.length"
               :disabled="!valueSource"
               :placeholder="t('alerts.intent.slots.valuePlaceholder')"
               :aria-label="t('alerts.intent.slots.value')"
@@ -272,14 +272,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @create="addValue($event)"
               :search-debounce="300"
               @search="valueSearch = $event"
-              @open="retryValues"
-              @close="reapply"
+              @open="openValues"
+              @close="closeValues"
               ><template #trigger
                 ><span
                   class="min-w-0 truncate text-start text-sm"
                   :class="slots.values?.length ? 'text-select-text' : 'text-select-placeholder'"
                   >{{ valuesText }}</span
                 ></template
+              ><template #option="{ option }"
+                ><OTruncatedText class="min-w-0 flex-1">{{ option.label }}</OTruncatedText
+                ><span
+                  v-if="option.suffix"
+                  class="text-text-secondary ms-2 shrink-0 text-xs tabular-nums"
+                  >{{ option.suffix }}</span
+                ><OSkeleton
+                  v-else-if="option.countPending"
+                  class="ms-2 h-3 w-8 shrink-0"
+                  aria-hidden="true"
+                  data-test="add-alert-intent-value-count-loading" /></template
               ><template #after-options
                 ><p
                   class="text-text-secondary border-border-default m-0 w-0 min-w-full border-t px-3 py-2 text-xs"
@@ -469,6 +480,8 @@ import { useStore } from "vuex";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import AlertWindowAmount from "@/components/alerts/AlertWindowAmount.vue";
@@ -486,6 +499,9 @@ import { firingAlertsQuery } from "@/services/alerts.queries";
 import { promqlDaySeriesQuery } from "@/services/alert_preview.queries";
 import {
   cachedValueCounts,
+  fieldValueList,
+  keepOrder,
+  loadFieldValues,
   loadValueCounts,
   type ValueCountContext,
 } from "@/composables/alerts/useStreamDiscovery";
@@ -496,7 +512,7 @@ import { useIntentState } from "@/composables/alerts/useIntentState";
 import {
   dataNoun,
   durationWords,
-  formatNumber,
+  compactNumber,
   functionWord,
   joinListMore,
   joinListOrMore,
@@ -765,15 +781,11 @@ const valueContext = computed<ValueCountContext>(() => ({
   streamName: props.streamName,
 }));
 const fieldValues = computed(() =>
-  slots.field && !isMetrics.value
-    ? (cachedValueCounts(valueContext.value, slots.field)?.values ?? [])
-    : [],
+  slots.field && !isMetrics.value ? fieldValueList(valueContext.value, slots.field).values : [],
 );
 const valuesLoading = computed(
   () =>
-    !isMetrics.value &&
-    !!slots.field &&
-    cachedValueCounts(valueContext.value, slots.field)?.state === "loading",
+    !isMetrics.value && !!slots.field && fieldValueList(valueContext.value, slots.field).loading,
 );
 
 // ── Metrics: labels and values from the metric's own series ──────────────────
@@ -912,18 +924,35 @@ const searchedValues = computed(() =>
     ? (cachedValueCounts(valueContext.value, slots.field, valueSearch.value.trim())?.values ?? [])
     : [],
 );
+const valuesOpen = ref(false);
+const shownValues = ref<string[]>([]);
+watch(
+  [fieldValues, valuesOpen],
+  ([values, open]) => {
+    const names = values.map((v) => v.value);
+    shownValues.value = open ? keepOrder(shownValues.value, names) : names;
+  },
+  { immediate: true },
+);
 const valueOptions = computed<SelectOption[]>(() => {
-  const base = isMetrics.value ? labelValues.value : fieldValues.value;
-  const seen = [
-    ...base,
-    ...searchedValues.value.filter((v) => !base.some((b) => b.value === v.value)),
-  ];
+  const counted =
+    isMetrics.value || (!!slots.field && fieldValueList(valueContext.value, slots.field).counted);
+  const listedValues = isMetrics.value
+    ? labelValues.value
+    : keepOrder(
+        shownValues.value,
+        fieldValues.value.map((v) => v.value),
+      ).map((name) => fieldValues.value.find((v) => v.value === name)!);
+  const extra = searchedValues.value.filter((v) => !listedValues.some((b) => b.value === v.value));
+  const seen = [...listedValues, ...extra];
   const listed = seen
     .filter((v) => v.value !== "")
     .map((v) => ({
       label: raw(v.value),
       value: v.value,
-      suffix: formatNumber(v.count),
+      suffix:
+        (counted && !("recentOnly" in v)) || extra.includes(v) ? compactNumber(v.count) : undefined,
+      countPending: valuesLoading.value && !counted,
     }));
   const typed = (slots.values ?? [])
     .filter((v) => !seen.some((s) => s.value === v))
@@ -946,7 +975,7 @@ const patternOptions = computed<SelectOption[]>(() => {
     {
       label: t("alerts.intent.slots.patternOption", { pattern: raw(search) }),
       value: regex,
-      suffix: formatNumber(covered.reduce((sum, v) => sum + v.count, 0)),
+      suffix: compactNumber(covered.reduce((sum, v) => sum + v.count, 0)),
     },
   ];
 });
@@ -955,15 +984,25 @@ const valueState = computed(() =>
     ? cachedValueCounts(valueContext.value, slots.field)?.state
     : undefined,
 );
-// A failed list loads again when the menu opens.
-const retryValues = () => {
-  if (valueState.value === "failed") void loadValueCounts(valueContext.value, slots.field!);
+// A failed or never loaded list loads when the menu opens.
+const openValues = () => {
+  valuesOpen.value = true;
+  if (slots.field && !isMetrics.value && valueState.value !== "ready")
+    void loadFieldValues(valueContext.value, slots.field);
+};
+const closeValues = () => {
+  valuesOpen.value = false;
+  reapply();
 };
 const valueHelp = computed(() =>
   isMetrics.value
     ? t("alerts.intent.slots.valueHelpSeries", { example: raw("5xx") })
     : valueState.value === "failed"
-      ? t("alerts.intent.slots.valueHelpFailed")
+      ? t(
+          fieldValues.value.length
+            ? "alerts.intent.slots.valueHelpCountsFailed"
+            : "alerts.intent.slots.valueHelpFailed",
+        )
       : valueState.value === "ready" && !fieldValues.value.some((v) => v.value !== "")
         ? t("alerts.intent.slots.valueHelpNone", {
             noun: noun.value,
@@ -1232,7 +1271,7 @@ const previewWindowUs = () => Math.max(3 * props.periodMinutes, 5) * 60_000_000;
 const seedValues = async (id: IntentId) => {
   // Which one entity a volume watches is the user's pick, so only its values load.
   if (id === "unusualVolume" && slots.field && !isMetrics.value) {
-    void loadValueCounts(valueContext.value, slots.field);
+    void loadFieldValues(valueContext.value, slots.field);
     return;
   }
   if (!wantsValue(id) || slots.values?.length) return;
@@ -1255,11 +1294,11 @@ const seedValues = async (id: IntentId) => {
   if (!field) return;
   // Which one kind of event alerts is the user's pick; any value of ours would be a guess.
   if (id === "anyEvent") {
-    void loadValueCounts(valueContext.value, field);
+    void loadFieldValues(valueContext.value, field);
     return;
   }
   const [day, recent] = await Promise.all([
-    loadValueCounts(valueContext.value, field),
+    loadFieldValues(valueContext.value, field),
     loadValueCounts({ ...valueContext.value, windowUs: previewWindowUs() }, field),
   ]);
   if (slots.field !== field || slots.values?.length) return;

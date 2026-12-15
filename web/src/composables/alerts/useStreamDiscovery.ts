@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { reactive } from "vue";
+import { computed, reactive, ref, shallowRef, watch } from "vue";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
@@ -39,6 +39,10 @@ export const HOUR_US = 60 * 60 * 1_000_000;
 export const VALUE_COUNT_SIZE = 20;
 const CACHE_TTL_MS = 5 * 60_000;
 const VALUE_COUNT_TIMEOUT_MS = 30_000;
+/** A count that already sent values keeps running this long after callers stopped waiting for it. */
+const VALUE_COUNT_LATE_MS = 5 * 60_000;
+/** Short look-back whose values list at once while the 24-hour counts still run. */
+export const QUICK_WINDOW_US = HOUR_US / 2;
 const SUGGESTED_MAX = 3;
 // The page whose last search fed a suggestion, by stream type.
 const SEARCHED_REASON_KEYS: Record<string, string> = {
@@ -99,6 +103,8 @@ export interface ValueCountEntry {
   /** The answer filled a whole page, so values beyond it may exist. */
   truncated: boolean;
   at: number;
+  /** `values` holds a whole answer, so its counts are final; a reload keeps showing them. */
+  counted?: boolean;
 }
 
 export interface ValueCountContext {
@@ -424,8 +430,19 @@ export function loadValueCounts(
   const running = inFlight.get(key);
   if (running) return running;
 
-  const entry: ValueCountEntry = { state: "loading", values: [], truncated: false, at: Date.now() };
-  entries.set(key, entry);
+  entries.set(key, {
+    state: "loading",
+    values: known?.values ?? [],
+    truncated: known?.truncated ?? false,
+    counted: known?.counted,
+    at: Date.now(),
+  });
+  const live = entries.get(key)!;
+  let answer: ValueCount[] = [];
+  const show = () => {
+    live.values = answer;
+    live.truncated = answer.length >= VALUE_COUNT_SIZE;
+  };
   const endTime = Date.now() * 1000;
   const queryReq = {
     fields: [field],
@@ -446,17 +463,24 @@ export function loadValueCounts(
   // Registered before the call starts: a stream that settles at once must not leave its promise behind.
   inFlight.set(key, request);
   // A stream that never ends must not leave the list loading; the next ask tries again.
-  const ceiling = setTimeout(() => settle("failed"), VALUE_COUNT_TIMEOUT_MS);
+  let ceiling = setTimeout(() => {
+    if (!answer.length) return settle("failed");
+    resolve(live);
+    ceiling = setTimeout(() => settle("failed"), VALUE_COUNT_LATE_MS);
+  }, VALUE_COUNT_TIMEOUT_MS);
   const settle = (state: ValueCountState) => {
     clearTimeout(ceiling);
-    if (inFlight.get(key) !== request) return;
-    const live = entries.get(key);
-    if (live) {
+    // A late answer still counts, unless a newer request or another stream's cache took its place.
+    if (entries.get(key) === live) {
+      if (state === "ready") {
+        show();
+        live.counted = true;
+      }
       live.state = state;
       live.at = Date.now();
     }
-    inFlight.delete(key);
-    resolve(live ?? entry);
+    if (inFlight.get(key) === request) inFlight.delete(key);
+    resolve(live);
   };
   streaming!.fetchQueryDataWithHttpStream(
     {
@@ -477,10 +501,8 @@ export function loadValueCounts(
             value: String(item?.zo_sql_key ?? ""),
             count: Number(item?.zo_sql_num ?? 0),
           }));
-        const live = entries.get(key);
-        if (!live) return;
-        live.values = values.sort((a, b) => b.count - a.count);
-        live.truncated = values.length >= VALUE_COUNT_SIZE;
+        answer = values.sort((a, b) => b.count - a.count);
+        if (!live.counted) show();
       },
       error: () => settle("failed"),
       complete: () => settle("ready"),
@@ -488,6 +510,43 @@ export function loadValueCounts(
   );
   return request;
 }
+
+/** Starts a field's 24-hour counts and, unless they are already in, the quick look-back that lists first. */
+export function loadFieldValues(ctx: ValueCountContext, field: string): Promise<ValueCountEntry> {
+  const day = loadValueCounts(ctx, field);
+  if (!cachedValueCounts(ctx, field)?.counted)
+    void loadValueCounts({ ...ctx, windowUs: QUICK_WINDOW_US }, field);
+  return day;
+}
+
+/** A listed value; `recentOnly` ones are not in the 24-hour top list, so they carry no 24-hour count. */
+export interface ListedValue extends ValueCount {
+  recentOnly?: boolean;
+}
+
+/** What a field's value list can show now: its 24-hour values so far, then the quick ones they lack. */
+export function fieldValueList(
+  ctx: ValueCountContext | null,
+  field: string,
+): { values: ListedValue[]; counted: boolean; loading: boolean } {
+  const day = cachedValueCounts(ctx, field);
+  const quick = ctx && cachedValueCounts({ ...ctx, windowUs: QUICK_WINDOW_US }, field);
+  const base = day?.values ?? [];
+  const extra = (quick?.values ?? [])
+    .filter((v) => !base.some((b) => b.value === v.value))
+    .map((v) => ({ ...v, recentOnly: true }));
+  return {
+    values: [...base, ...extra],
+    counted: !!day?.counted,
+    loading: day?.state === "loading",
+  };
+}
+
+/** Values by name, the ones already on screen first in the order they had, so no row moves under the pointer. */
+export const keepOrder = (shown: readonly string[], next: readonly string[]): string[] => [
+  ...shown.filter((v) => next.includes(v)),
+  ...next.filter((v) => !shown.includes(v)),
+];
 
 // Longest shared run of letters, ignoring case; a run that starts the seen value counts a little more.
 const likeness = (seen: string, typed: string) => {
@@ -662,12 +721,43 @@ export function useFilterDiscovery(context: () => ValueCountContext | null, t: T
     return entry?.state === "ready" && !entry.values.length;
   };
 
-  const loadValues = async (field: string, search: string): Promise<string[]> => {
+  // The list answered early for this field; its 24-hour counts are still on their way.
+  const waiting = shallowRef<{ ctx: ValueCountContext; field: string; shown: string[] } | null>(
+    null,
+  );
+  const version = ref(0);
+  watch(
+    () => !!waiting.value && fieldValueList(waiting.value.ctx, waiting.value.field).counted,
+    (landed) => landed && version.value++,
+  );
+
+  const answer = async (field: string, search: string): Promise<string[]> => {
     const ctx = context();
     if (!ctx || !field) return [];
-    const base = await loadValueCounts(ctx, field);
     const needle = search.trim();
-    if (!needle) return base.values.map((v) => v.value);
+    const day = loadFieldValues(ctx, field);
+    if (fieldValueList(ctx, field).loading) {
+      const listed = () =>
+        fieldValueList(ctx, field)
+          .values.map((v) => v.value)
+          .filter((v) => v.toLowerCase().includes(needle.toLowerCase()));
+      const quick = loadValueCounts({ ...ctx, windowUs: QUICK_WINDOW_US }, field);
+      await Promise.race([day, quick.then(() => (listed().length ? undefined : day))]);
+      const early = listed();
+      if (early.length && fieldValueList(ctx, field).loading) {
+        waiting.value = { ctx, field, shown: early };
+        return early;
+      }
+    }
+    const base = await day;
+    const shown = waiting.value?.field === field ? waiting.value.shown : [];
+    waiting.value = null;
+    if (!needle) {
+      return keepOrder(
+        shown,
+        fieldValueList(ctx, field).values.map((v) => v.value),
+      );
+    }
     if (!base.truncated) {
       const lower = needle.toLowerCase();
       return base.values.filter((v) => v.value.toLowerCase().includes(lower)).map((v) => v.value);
@@ -675,14 +765,24 @@ export function useFilterDiscovery(context: () => ValueCountContext | null, t: T
     return (await loadValueCounts(ctx, field, needle)).values.map((v) => v.value);
   };
 
+  // A new loader makes an open list ask again, which is how the 24-hour answer replaces the early one.
+  const loadValues = computed(() => {
+    void version.value;
+    return (field: string, search: string) => answer(field, search);
+  });
+
   const valueLabel = (field: string, value: string) => {
     const ctx = context();
     if (!ctx) return undefined;
     const hit = [...entries.entries()]
-      .filter(([key]) => key.startsWith(keyOf(ctx, field, "")))
+      .filter(([key, entry]) => entry.counted && key.startsWith(keyOf(ctx, field, "")))
       .flatMap(([, entry]) => entry.values)
       .find((v) => v.value === value);
-    return hit ? { label: value, detail: formatNumber(hit.count) } : undefined;
+    if (hit) return { label: value, detail: compactNumber(hit.count) };
+    const list = fieldValueList(ctx, field);
+    return list.loading && !list.counted && list.values.some((v) => v.value === value)
+      ? { label: value, detail: raw("…") }
+      : undefined;
   };
 
   const valueHint = (field: string, values: string[], operator?: FilterOperatorId) =>
@@ -691,7 +791,7 @@ export function useFilterDiscovery(context: () => ValueCountContext | null, t: T
   const fieldDetail = (field: string) =>
     isEmpty(field) ? t("alerts.discovery.fieldEmpty") : undefined;
 
-  return { loadValues, valueLabel, valueHint, fieldDetail, valueEmptyText: fieldDetail };
+  return reactive({ loadValues, valueLabel, valueHint, fieldDetail, valueEmptyText: fieldDetail });
 }
 
 const LABEL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

@@ -8,6 +8,7 @@ import {
   HOUR_US,
   VALUE_COUNT_SIZE,
   clearValueCounts,
+  fieldValueList,
   filterNotSeenText,
   dataSpanDays,
   insertLabelIntoPromql,
@@ -182,6 +183,80 @@ describe("value counts", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect((await pending).state).toBe("failed");
     vi.useRealTimers();
+  });
+
+  // Each request is answered by hand: `quick` is the short look-back, `day` the 24-hour one.
+  const heldAnswers = () => {
+    const held: Record<string, Handlers> = {};
+    stream.mockImplementation(
+      (req: { queryReq: { start_time: number; end_time: number } }, handlers: Handlers) => {
+        held[req.queryReq.end_time - req.queryReq.start_time === DAY_US ? "day" : "quick"] =
+          handlers;
+      },
+    );
+    const send = (which: "day" | "quick", values: [string, number][], done = true) => {
+      const hit = { values: values.map(([key, n]) => ({ zo_sql_key: key, zo_sql_num: n })) };
+      held[which].data({}, { type: "search_response_hits", content: { results: { hits: [hit] } } });
+      if (done) held[which].complete();
+    };
+    return { held, send };
+  };
+
+  it("lists the quick look-back's values first and adds the 24-hour ones below them", async () => {
+    const { send } = heldAnswers();
+    const discovery = useFilterDiscovery(() => ctx, t);
+    const loader = discovery.loadValues;
+    const first = loader("level", "");
+    send("quick", [
+      ["INFO", 9],
+      ["ERROR", 2],
+    ]);
+    expect(await first).toEqual(["INFO", "ERROR"]);
+    expect(discovery.valueLabel("level", "INFO")?.detail).toBe("…");
+
+    send("day", [
+      ["ERROR", 8_374_925],
+      ["WARN", 255_869],
+      ["INFO", 900],
+    ]);
+    await flush();
+    expect(discovery.loadValues).not.toBe(loader);
+    expect(await discovery.loadValues("level", "")).toEqual(["INFO", "ERROR", "WARN"]);
+    expect(discovery.valueLabel("level", "ERROR")?.detail).toBe("8.4M");
+    expect(await discovery.loadValues("level", "")).toEqual(["ERROR", "WARN", "INFO"]);
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes an answer that lands after 30 seconds and never asks for it twice", async () => {
+    vi.useFakeTimers();
+    const { send } = heldAnswers();
+    const pending = loadValueCounts(ctx, "reason");
+    send("day", [["Killing", 5]], false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await pending).state).toBe("loading");
+    await loadValueCounts(ctx, "reason");
+    expect(stream).toHaveBeenCalledTimes(1);
+    send("day", [["Killing", 53_920]]);
+    expect(await loadValueCounts(ctx, "reason")).toMatchObject({
+      state: "ready",
+      values: [{ value: "Killing", count: 53_920 }],
+    });
+    expect(stream).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("keeps the listed values while a failed count loads again", async () => {
+    const { held, send } = heldAnswers();
+    const first = loadValueCounts(ctx, "reason");
+    send("day", [["Killing", 5]], false);
+    held.day.error();
+    expect((await first).state).toBe("failed");
+    void loadValueCounts(ctx, "reason");
+    expect(fieldValueList(ctx, "reason")).toMatchObject({
+      loading: true,
+      counted: false,
+      values: [{ value: "Killing" }],
+    });
   });
 
   it("serves a typed search from a complete answer without another request", async () => {
