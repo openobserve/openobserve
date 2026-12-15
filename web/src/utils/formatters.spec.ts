@@ -519,11 +519,29 @@ describe("formatDuration", () => {
   });
 
   it("shows only the leftover hours after whole days", () => {
-    expect(formatDuration(90_000_000)).toBe("1.04 days 1.00 hr");
+    expect(formatDuration(90_000_000)).toBe("1.00 days 1.00 hr");
+  });
+
+  it("counts whole days so the leftover hours are not counted twice", () => {
+    expect(formatDuration(129_600_000)).toBe("1.00 days 12.00 hr");
+    expect(formatDuration(302_400_000)).toBe("3.00 days 12.00 hr");
   });
 
   it("formats exactly one day with zero leftover hours", () => {
     expect(formatDuration(86_400_000)).toBe("1.00 days 0.00 hr");
+  });
+
+  it("moves to minutes when the seconds round up to 60", () => {
+    expect(formatDuration(59_994)).toBe("59.99 sec");
+    expect(formatDuration(59_996)).toBe("1.00 min");
+  });
+
+  it("moves to hours when the minutes round up to 60", () => {
+    expect(formatDuration(3_599_706)).toBe("1.00 hr");
+  });
+
+  it("moves to days when the hours round up to 24", () => {
+    expect(formatDuration(86_399_000)).toBe("1.00 days 0.00 hr");
   });
 });
 
