@@ -817,7 +817,8 @@ mod tests {
         )
         .unwrap();
         let asker = asker(&user_id);
-        let now_secs = now_micros() / 1_000_000;
+        // open_request caps the expiry at now plus the lifetime, so read now after each prepare.
+        let now_secs = || now_micros() / 1_000_000;
         let prepared = prepare(
             ctx(&keys),
             asker,
@@ -829,7 +830,7 @@ mod tests {
         let Prepared::Ready(view) = prepared else {
             panic!("new refused: {prepared:?}");
         };
-        let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs).unwrap();
+        let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs()).unwrap();
         assert_eq!(
             (view.access, view.role_read_only, request.access),
             (access_name(ACCESS_READ), false, ACCESS_ROLE),
@@ -880,7 +881,7 @@ mod tests {
         };
         assert_eq!(view.mode, Some(Mode::Full), "change");
         assert_eq!(view.access, access_name(ACCESS_READ), "change");
-        let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs).unwrap();
+        let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs()).unwrap();
         let widened = allow(ctx(&keys), &request, ACCESS_ROLE, false, None).await;
         assert!(
             matches!(widened.unwrap(), Allowed::Redirect { .. }),
@@ -896,7 +897,7 @@ mod tests {
             let Prepared::Ready(view) = prepared else {
                 panic!("refused: {prepared:?}");
             };
-            let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs).unwrap();
+            let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs()).unwrap();
             let offered = if limited { ACCESS_READ } else { ACCESS_ROLE };
             assert_eq!(
                 (

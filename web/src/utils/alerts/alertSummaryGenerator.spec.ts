@@ -140,6 +140,44 @@ describe("generateAlertSummary: where it sends", () => {
   });
 });
 
+describe("generateAlertSummary: an alert that opens an incident", () => {
+  const withIncident = (over: Record<string, unknown> = {}) => ({
+    ...forecastForm(),
+    creates_incident: true,
+    ...over,
+  });
+  const incidentSummary = (form: any, opensIncident: boolean) =>
+    generateAlertSummary(form, [], t, undefined, "", "", opensIncident);
+
+  it("names the incident where it would otherwise say no destination", () => {
+    const text = incidentSummary(withIncident(), true);
+    expect(text).toContain(t("alerts.summary.noDestinationOpensIncident"));
+    expect(text).toContain(t("alerts.summary.opensIncident"));
+    expect(text).toContain(t("alerts.summary.plainEnglish.incidentClause"));
+  });
+
+  it("names the incident title when one is set", () => {
+    const text = incidentSummary(
+      withIncident({ incident_title_template: "Disk full on {host}" }),
+      true,
+    );
+    expect(text).toContain("Disk full on {host}");
+  });
+
+  it("keeps naming the destinations it sends to", () => {
+    const text = incidentSummary(withIncident({ destinations: ["ops-slack"] }), true);
+    expect(text).toContain("ops-slack");
+    expect(text).toContain(t("alerts.summary.opensIncident"));
+  });
+
+  it("says nothing about an incident the org cannot open", () => {
+    const text = incidentSummary(withIncident(), false);
+    expect(text).toContain(t("alerts.summary.noDestination"));
+    expect(text).not.toContain(t("alerts.summary.opensIncident"));
+    expect(text).not.toContain(t("alerts.summary.plainEnglish.incidentClause"));
+  });
+});
+
 describe("generateAlertSummary: look-back period", () => {
   const withPeriod = (period: number | string) =>
     summary({

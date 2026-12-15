@@ -689,6 +689,7 @@ pub async fn authentication(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let mut resp = SignInResponse::default();
@@ -807,7 +808,7 @@ pub struct PresignedURLGenerator {
     exp_in: u32,
 }
 
-#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(serde::Deserialize, serde::Serialize)]
 struct PresignedURLGeneratorResponse {
     url: String,
 }
@@ -816,23 +817,6 @@ const fn default_exp_in() -> u32 {
     600
 }
 
-#[utoipa::path(
-    get,
-    path = "/auth/presigned-url",
-    tag = "Auth",
-    operation_id = "GetPresignedLoginUrl",
-    summary = "Generate a presigned login URL",
-    security(("BasicAuth" = [])),
-    params(
-        ("exp_in" = Option<u32>, Query, description = "URL lifetime in seconds, 600 by default"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = PresignedURLGeneratorResponse),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_presigned_url(
     Query(_query): Query<HashMap<String, String>>,
     headers: HeaderMap,
@@ -909,6 +893,7 @@ pub async fn get_presigned_url(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
         audit(audit_message).await;
     }
@@ -956,6 +941,7 @@ pub async fn get_auth(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
 
         let (name, password) = {

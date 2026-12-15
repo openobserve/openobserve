@@ -141,6 +141,8 @@ export interface NavGateContext {
   alertCalibrationEnabled: boolean;
   /** `/config` `fleet_enabled` (enterprise `O2_FLEET_ENABLED`). */
   fleetEnabled: boolean;
+  /** `/config` `telemetry_advisor_enabled` (enterprise `O2_TELEMETRY_ADVISOR_ENABLED` plus licence). */
+  telemetryAdvisorEnabled: boolean;
   /** `/config` `autoresolve_enabled` (enterprise `O2_AUTORESOLVE_ENABLED` plus licence and keys). */
   autoresolveEnabled: boolean;
   /** Raw `custom_hide_menus` entries (split on ",") — matches how pages test it. */

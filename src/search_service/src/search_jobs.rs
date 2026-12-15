@@ -15,7 +15,7 @@
 
 use config::{
     meta::{
-        search::{self, Response},
+        search::{self, Response, default_use_cache},
         stream::StreamType,
     },
     utils::json,
@@ -37,8 +37,9 @@ use o2_enterprise::enterprise::{
 use tokio::sync::mpsc;
 
 use crate::{
-    grpc_search::{JobOutput, grpc_search_job},
+    grpc_search::{GrpcOutput, grpc_search},
     grpc_server::generate_result_path,
+    input::{CacheMode, SearchInput},
 };
 
 /// Why a running job stopped before its search finished.
@@ -116,28 +117,27 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-async fn search_job(job: &Job) -> Result<JobOutput, anyhow::Error> {
+async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
     let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
-    req.raw_streams = Some(job_raw_streams(job, &req).await);
+    let raw_streams = job_raw_streams(job, &req).await;
     if req.query.size <= 0 {
         req.query.size = config::get_config().limit.query_default_limit;
     }
-    Ok(grpc_search_job(
-        &job.trace_id,
-        &job.org_id,
-        StreamType::from(job.stream_type.as_str()),
-        Some(job.user_id.clone()),
-        &req,
-    )
-    .await?)
+    let stream_type = StreamType::from(job.stream_type.as_str());
+    let input = SearchInput::internal(&job.trace_id, &job.org_id, stream_type, req)
+        .with_user_id(Some(&job.user_id))
+        .with_raw_streams(raw_streams)
+        // a job's flags are not kept in its payload, so it runs with the default
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
+    Ok(grpc_search(input).await?)
 }
 
 /// Marks the job done, writing the result first when an older querier returned it inline.
-async fn finish_job(job: &Job, output: JobOutput) -> Result<(), anyhow::Error> {
+async fn finish_job(job: &Job, output: GrpcOutput) -> Result<(), anyhow::Error> {
     let path = match output {
-        JobOutput::Stored(path) => path,
-        JobOutput::Inline(mut response) => {
+        GrpcOutput::Stored(path) => path,
+        GrpcOutput::Inline(mut response) => {
             response.set_trace_id(job.trace_id.clone());
             let path = generate_result_path(job.created_at, &job.trace_id, None);
             storage::put("", &path, json::to_vec(&response)?.into()).await?;
@@ -185,9 +185,7 @@ async fn job_raw_streams(job: &Job, req: &search::Request) -> search::RawStreams
 /// Parses the job request with named zones pinned at the job end, so partitions share one offset.
 fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     let mut req: search::Request = json::from_str(&job.payload)?;
-    // jobs queued before submit dropped `clear_cache` may still carry it
-    req.clear_cache = false;
-    crate::Sql::normalize_query(&mut req.query)?;
+    crate::sql::Sql::normalize_query(&mut req.query)?;
     Ok(req)
 }
 
@@ -226,7 +224,7 @@ fn job_result_files(job: &Job, retries: &[JobResult]) -> Vec<String> {
 fn job_pause_reason() -> Option<String> {
     // installation-wide like the claim check, so `_meta` and operational-stream jobs wait too
     (!o2_enterprise::enterprise::license::search_allowed()).then(|| {
-        crate::search_blocked_message(
+        crate::gate::search_blocked_message(
             o2_enterprise::enterprise::license::current_license_id().as_deref(),
         )
     })
@@ -485,7 +483,7 @@ mod tests {
         let _table = JOBS_TABLE.lock().await;
         let job = claimed_job("finish-stored").await;
         let path = generate_result_path(job.created_at, &job.trace_id, None);
-        finish_job(&job, JobOutput::Stored(path.clone()))
+        finish_job(&job, GrpcOutput::Stored(path.clone()))
             .await
             .unwrap();
         let row = get(&job.id, "acme").await.unwrap();
@@ -496,7 +494,7 @@ mod tests {
     async fn a_job_writes_an_inline_result_from_an_older_querier() {
         let _table = JOBS_TABLE.lock().await;
         let job = claimed_job("finish-inline").await;
-        finish_job(&job, JobOutput::Inline(Box::default()))
+        finish_job(&job, GrpcOutput::Inline(Box::default()))
             .await
             .unwrap();
         let row = get(&job.id, "acme").await.unwrap();

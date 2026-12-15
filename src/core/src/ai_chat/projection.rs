@@ -74,6 +74,8 @@ const QUERY_AGENT: &str = "generate-query";
 const STEER_UNREAD_RECORD: &str = "o2.steer.unread";
 /// o2-ai's record of the steer ids that reached the session; no frames, only the turn's span.
 const STEER_DELIVERED_RECORD: &str = "o2.steer.delivered";
+/// o2-ai's record of the Open links it showed for an approved write's objects.
+const NAVIGATION_RECORD: &str = "o2.navigation";
 // A model's `[^N]` step reference is its position among the turn's calls.
 const CALL_POSITION_MAX_DIGITS: usize = 3;
 
@@ -478,6 +480,8 @@ struct StreamState {
     memory_calls: HashMap<String, Map<String, Value>>,
     /// A fixable memory refusal's frames: the next write drops them, anything else shows them.
     memory_retry: Option<(String, Vec<Value>)>,
+    /// `resource_type:id` of each object the turn already linked, as o2-ai's `_links_shown`.
+    links_shown: HashSet<String>,
 }
 
 impl StreamState {
@@ -493,6 +497,26 @@ impl StreamState {
             && !self.said.ends_with('\n')
             && !splits_open_block(&self.said);
         if owed { "\n\n" } else { "" }
+    }
+
+    /// o2-ai's `_first_showing`: false for a navigation to an object the turn already linked.
+    fn first_showing(&mut self, frame: &Map<String, Value>) -> bool {
+        let kind = frame
+            .get("resource_type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let target = obj(frame.get("target"));
+        let id = target.and_then(|t| {
+            t.get(&format!("{kind}_id"))
+                .filter(|v| truthy(v))
+                .or_else(|| t.get("id").filter(|v| truthy(v)))
+        });
+        match id {
+            Some(id) if !kind.is_empty() => {
+                self.links_shown.insert(format!("{kind}:{}", py_str(id)))
+            }
+            _ => true,
+        }
     }
 
     /// o2-ai's `_close_text_block`: the text after a card starts a line, so a fence opening it
@@ -947,7 +971,9 @@ impl StreamState {
         if let Some(navigation) = navigation_frame(&result, tool_name) {
             self.last_tools_call_info = None;
             self.close_text_block();
-            frames.push(navigation);
+            if obj(Some(&navigation)).is_none_or(|n| self.first_showing(n)) {
+                frames.push(navigation);
+            }
             return;
         }
         self.push_result(call_id, tool_name, &result, false, matched.as_ref(), frames);
@@ -1266,6 +1292,18 @@ impl Turn {
             self.frames
                 .push(json!({"type": "steer", "steer_id": steer_id, "text": text}));
             self.withdrawn_steers.push(steer_id.to_string());
+        }
+    }
+
+    /// The `navigation_action` frames of a [NAVIGATION_RECORD], each object linked once.
+    fn fold_record_links(&mut self, data: &Map<String, Value>) {
+        let links = data.get("links").and_then(Value::as_array);
+        for link in links.into_iter().flatten().filter_map(Value::as_object) {
+            let navigates = link.get("type").and_then(Value::as_str) == Some(NAVIGATION_ACTION)
+                && link.get("action").is_some_and(truthy);
+            if navigates && self.state.first_showing(link) {
+                self.frames.push(Value::Object(link.clone()));
+            }
         }
     }
 
@@ -1705,6 +1743,29 @@ pub fn drop_list_previews(turns: &mut [Value]) {
     }
 }
 
+/// [`keep_usage_credits`] on every frame of `turns`; a recorded chat may hold o2-ai's counters.
+pub fn drop_usage_counts(turns: &mut [Value]) {
+    let frames = turns
+        .iter_mut()
+        .filter_map(|turn| turn.get_mut("frames").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(Value::as_object_mut);
+    for frame in frames {
+        keep_usage_credits(frame);
+    }
+}
+
+/// Keeps only `credits` in a `usage` or `complete` frame's `usage`; token counts stay server-side.
+pub fn keep_usage_credits(frame: &mut Map<String, Value>) {
+    let kind = frame.get("type").and_then(Value::as_str);
+    if !matches!(kind, Some("usage" | "complete")) {
+        return;
+    }
+    if let Some(Value::Object(usage)) = frame.get_mut("usage") {
+        usage.retain(|key, _| key == "credits");
+    }
+}
+
 /// `text` with model ids replaced the way viewer transcripts read them.
 pub fn scrub_model_names(text: &str) -> String {
     let (pattern, replacement) = &*MODEL_NAME;
@@ -1953,6 +2014,7 @@ fn project_v2(
     let mut spans: HashMap<String, (i64, i64)> = HashMap::new();
     // Each record o2-ai wrote, after the messages logged before it.
     let mut withdrawn: Vec<(usize, i64, &Map<String, Value>)> = Vec::new();
+    let mut after_user = 0;
     for event in events {
         let Value::Object(data) = &event.data else {
             continue;
@@ -1960,6 +2022,11 @@ fn project_v2(
         let kind = event.event_type.as_str();
         if kind == STEER_UNREAD_RECORD || kind == STEER_DELIVERED_RECORD {
             withdrawn.push((messages.len(), event.seq, data));
+            continue;
+        }
+        if kind == NAVIGATION_RECORD {
+            // Written at the prompt's admission, so a reply captured with it still follows it.
+            withdrawn.push((after_user, event.seq, data));
             continue;
         }
         if let (SESSION_CREATED | SESSION_UPDATED, Some(info)) = (kind, obj(data.get("info"))) {
@@ -1984,12 +2051,16 @@ fn project_v2(
         match slots.get(&msg_id) {
             Some(&slot) => messages[slot].1 = message,
             None => {
+                if message.get("type").and_then(Value::as_str) == Some("user") {
+                    after_user = messages.len() + 1;
+                }
                 slots.insert(msg_id.clone(), messages.len());
                 messages.push((msg_id, message));
             }
         }
     }
 
+    withdrawn.sort_by_key(|(at, ..)| *at);
     let mut turns: Vec<Turn> = Vec::new();
     let mut withdrawn = withdrawn.into_iter().peekable();
     for (index, (msg_id, message)) in messages.into_iter().enumerate() {
@@ -2031,7 +2102,7 @@ fn project_v2(
 }
 
 /// Folds each record o2-ai wrote before message `index` into the turn it closed; only an
-/// [STEER_UNREAD_RECORD] adds frames.
+/// [STEER_UNREAD_RECORD] or a [NAVIGATION_RECORD] adds frames.
 fn fold_records_before<'a>(
     turns: &mut [Turn],
     records: &mut std::iter::Peekable<impl Iterator<Item = (usize, i64, &'a Map<String, Value>)>>,
@@ -2040,6 +2111,7 @@ fn fold_records_before<'a>(
     while let Some((_, seq, data)) = records.next_if(|(at, ..)| *at <= index) {
         if let Some(turn) = turns.last_mut() {
             turn.fold_withdrawn_steers(data);
+            turn.fold_record_links(data);
             turn.cover(Some(&(seq, seq)));
         }
     }
@@ -5770,6 +5842,64 @@ mod tests {
         }
     }
 
+    /// An approved write's Open link reloads in its turn, ahead of the reply even when o2-ai
+    /// captured the reply first, and a model link to it is not repeated.
+    #[test]
+    fn a_recorded_open_link_reloads_once_in_its_turn() {
+        // o2-ai's NAVIGATION_RECORD_SAMPLE in tests/test_approval_resume.py, as its store writes
+        // it.
+        const RECORD: &str = r#"{"links":[{"type":"navigation_action","resource_type":"dashboard","action":"navigate_direct","label":"Open dashboard","target":{"dashboard_id":"d1","name":"Errors","folder":"f1"}}]}"#;
+        let record: Value = serde_json::from_str(RECORD).unwrap();
+        let link = record["links"][0].clone();
+        let event = |seq: i64, event_type: &str, data: Value| DurableEvent {
+            id: format!("evt_{seq}"),
+            aggregate_id: "ses_L".into(),
+            seq,
+            event_type: event_type.into(),
+            data,
+        };
+        let navigate = |id: &str| {
+            let output = json!({"type": "navigation_action", "resource_type": "dashboard",
+                "action": "navigate_direct", "target": {"dashboard_id": id}});
+            json!({"type": "tool", "id": format!("call_{id}"), "name": NAVIGATION_TOOL,
+                "state": {"status": "completed", "input": {},
+                    "content": [{"type": "text", "text": output.to_string()}]}})
+        };
+        let user = event(
+            0,
+            MESSAGE_UPDATED,
+            json!({"message": {"id": "msg_u", "type": "user", "text": "[o2-approval-result apr_1]",
+                "time": {"created": 1_000}}}),
+        );
+        let reply = event(
+            2,
+            MESSAGE_UPDATED,
+            json!({"message": {"id": "msg_a", "type": "assistant", "time": {"created": 2_000},
+                "content": [navigate("d1"), navigate("d2")]}}),
+        );
+        for record_seq in [1, 3] {
+            let mut events = vec![user.clone(), reply.clone()];
+            let logged = event(record_seq, NAVIGATION_RECORD, record.clone());
+            if record_seq < reply.seq {
+                events.insert(1, logged);
+            } else {
+                events.push(logged);
+            }
+            let projected = project(&events, "", &ToolsetNames::default());
+            let turns = projected["turns"].as_array().unwrap();
+            assert_eq!(turns.len(), 1, "{projected}");
+            let links: Vec<&Value> = turns[0]["frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|f| f["type"] == NAVIGATION_ACTION)
+                .collect();
+            assert_eq!(links.len(), 2, "{projected}");
+            assert_eq!(links[0], &link);
+            assert_eq!(links[1]["target"]["dashboard_id"], "d2");
+        }
+    }
+
     /// S2: one chat turn with two injected messages reloads as one turn, each steer in place.
     #[test]
     fn injected_chat_messages_stay_inside_their_turn() {
@@ -7454,5 +7584,30 @@ mod tests {
         for ok in ["GetDestination", "mcp.server-tool_1", "infra · search_logs"] {
             assert_eq!(tool_description(ok), format!("Executing {ok}"));
         }
+    }
+
+    #[test]
+    fn served_turns_keep_credits_but_no_token_counts() {
+        let counters = json!({
+            "input_tokens": 434, "output_tokens": 141, "total_tokens": 575,
+            "cached_tokens": 29184, "reasoning_tokens": 7, "llm_calls": 1,
+            "cost": 0.0002, "tokens_in": 434, "credits": 1,
+        });
+        let mut turns = vec![json!({"frames": [
+            {"type": "usage", "usage": counters, "model": "m"},
+            {"type": "tool_result", "usage": counters},
+            {"type": "complete", "usage": counters, "trace_id": "t"},
+        ]})];
+        drop_usage_counts(&mut turns);
+        let frames = &turns[0]["frames"];
+        assert_eq!(
+            frames[0],
+            json!({"type": "usage", "usage": {"credits": 1}, "model": "m"})
+        );
+        assert_eq!(frames[1]["usage"], counters);
+        assert_eq!(
+            frames[2],
+            json!({"type": "complete", "usage": {"credits": 1}, "trace_id": "t"})
+        );
     }
 }

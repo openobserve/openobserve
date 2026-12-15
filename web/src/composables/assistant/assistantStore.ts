@@ -1776,7 +1776,6 @@ function blankSession(
       firstByteAt: null,
       traceId: null,
       lastSeq: null,
-      usage: null,
       contextUsed: null,
     },
     pendingApproval: null,

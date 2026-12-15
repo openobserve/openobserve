@@ -236,11 +236,13 @@ export function formatDuration(ms: number) {
   const seconds = (ms / 1000).toFixed(2);
   const minutes = (Number(seconds) / 60).toFixed(2);
   const hours = (Number(minutes) / 60).toFixed(2);
-  const days = (Number(hours) / 24).toFixed(2);
+  const days = Math.floor(Number(hours) / 24).toFixed(2);
+  const leftoverHours = (Number(hours) % 24).toFixed(2);
 
-  if (ms > 86400000) return gt("common.daysHrShort", { days, hours });
-  if (ms > 3600000) return gt("common.hrShort", { count: hours });
-  if (ms > 60000) return gt("common.minShort", { count: minutes });
+  // Thresholds test the rounded values, else 59.996 s would read "60.00 sec".
+  if (Number(hours) >= 24) return gt("common.daysHrShort", { days, hours: leftoverHours });
+  if (Number(minutes) >= 60) return gt("common.hrShort", { count: hours });
+  if (Number(seconds) >= 60) return gt("common.minShort", { count: minutes });
   return gt("common.secShort", { count: seconds });
 }
 

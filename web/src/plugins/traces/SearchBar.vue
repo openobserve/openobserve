@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="search-bar-component flex h-full flex-col pb-px" id="searchBarComponent">
     <div
-      class="border-border-default m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1"
+      class="border-border-default lg:h-toolbar-row m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1"
     >
       <div
         ref="toolbarLeftRef"
@@ -385,9 +385,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :queryRangeRestrictionInHour="searchObj.data.datetime.queryRangeRestrictionInHour"
             :queryRangeRestrictionMsg="searchObj.data.datetime.queryRangeRestrictionMsg"
             class="h-8.5! max-lg:me-auto max-md:[&_.date-time-label]:hidden"
+            :disable="noStreamsInOrg"
             @on:date-change="updateDateTime"
             @on:timezone-change="updateTimezone"
           />
+          <OTooltip v-if="noStreamsInOrg" :content="t('search.sendDataFirst')" />
           <RecentSearchesButton
             data-test="traces-search-bar-recent-searches-btn"
             @view-all="openRecentSearches"
@@ -407,7 +409,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
               <OButton
                 v-else
-                :variant="showRunQueryPending ? 'pending' : 'ghost'"
+                :variant="showRunQueryPending ? 'pending' : 'primary'"
                 data-test="logs-search-bar-refresh-btn"
                 data-cy="search-bar-refresh-button"
                 :data-run-pending="showRunQueryPending ? 'true' : undefined"
@@ -419,21 +421,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   store.state.zoConfig.auto_query_enabled
                     ? 'rounded-s-default! rounded-e-none!'
                     : 'rounded-default',
-                  showRunQueryPending
+                  showRunQueryPending || noStreamsInOrg
                     ? ''
                     : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                 ]"
                 @click="searchData"
                 :loading="isLoading"
-                :disabled="isLoading"
+                :disabled="isLoading || noStreamsInOrg"
+                :focusable-unavailable="noStreamsInOrg"
               >
+                <template #unavailable-reason>{{ t("search.sendDataFirst") }}</template>
                 <OTooltip
                   v-if="
+                    noStreamsInOrg ||
                     (searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled) ||
                     showRunQueryPending
                   "
                   :content="
-                    showRunQueryPending ? t('search.autoRunPendingDot') : t('search.autoRunEnabled')
+                    noStreamsInOrg
+                      ? t('search.sendDataFirst')
+                      : showRunQueryPending
+                        ? t('search.autoRunPendingDot')
+                        : t('search.autoRunEnabled')
                   "
                 />
                 <OIcon
@@ -452,15 +461,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template #trigger>
                   <OButton
                     :aria-label="t('common.moreOptions')"
-                    :variant="showRunQueryPending && !isLoading ? 'pending' : 'ghost'"
+                    :variant="
+                      showRunQueryPending && !isLoading
+                        ? 'pending'
+                        : noStreamsInOrg
+                          ? 'primary'
+                          : 'ghost'
+                    "
                     size="icon-toolbar"
-                    :disabled="isLoading"
+                    :disabled="isLoading || noStreamsInOrg"
                     :class="[
                       config.isEnterprise == 'true' && isLoading
                         ? 'bg-cancel-query-bg! text-button-primary-foreground!'
                         : showRunQueryPending
                           ? 'border-s-0'
-                          : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
+                          : noStreamsInOrg
+                            ? ''
+                            : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                       'rounded-e-default! rounded-s-none!',
                     ]"
                   >
@@ -469,6 +486,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
                 <ODropdownItem
                   data-test="traces-search-bar-live-mode-toggle-btn"
+                  :description="liveModeDescription"
                   @select="toggleLiveMode"
                 >
                   <template #icon-left>
@@ -478,21 +496,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :class="searchObj.meta.liveMode ? 'text-accent' : ''"
                     />
                   </template>
-                  <span>
-                    <div class="text-xs font-medium">
-                      {{
-                        searchObj.meta.liveMode
-                          ? t("search.turnOffLiveMode")
-                          : t("search.turnOnLiveMode")
-                      }}
-                    </div>
-                    <div class="text-2xs text-muted-foreground">
-                      {{ t("search.liveModeTooltip") }}
-                    </div>
-                    <div class="text-2xs text-muted-foreground">
-                      {{ t("search.autoRunAppliesTo") }}
-                    </div>
-                  </span>
+                  {{
+                    searchObj.meta.liveMode
+                      ? t("search.turnOffLiveMode")
+                      : t("search.turnOnLiveMode")
+                  }}
                 </ODropdownItem>
               </ODropdown>
             </div>
@@ -820,6 +828,7 @@ import {
   nextTick,
   defineAsyncComponent,
   onActivated,
+  onBeforeUnmount,
   computed,
   toRef,
   shallowRef,
@@ -841,6 +850,7 @@ import {
   withFieldUnits,
 } from "@/utils/traces/tracesSql";
 import { allFieldRef, withAllFieldInserts } from "@/utils/traces/tracesAllFields";
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { offsetRange, tracesSqlGuards } from "@/utils/traces/tracesSqlErrors";
 import { looksLikeSqlStatement, staysSqlStatement } from "@/utils/query/freeTextFilter";
 import { nlSqlToTracesFilter } from "@/plugins/traces/utils/nlSqlToTracesFilter";
@@ -900,7 +910,7 @@ import {
   tracesToolbarLayout,
   TRACES_TOOLBAR_WIDTHS,
 } from "./tracesSearchBar.utils";
-import { toast } from "@/lib/feedback/Toast/useToast";
+import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { downloadFile } from "@/utils/dom";
 import { toCsv } from "@/utils/csv";
 import { useMutation, useQuery } from "@tanstack/vue-query";
@@ -932,6 +942,14 @@ import {
   updateSavedViewMutation,
   deleteSavedViewMutation,
 } from "@/services/saved_views.queries";
+
+/** The stored SQL and what came from it, as they were before a SELECT typed in Traces replaced them. */
+interface StoredSql {
+  sql: string;
+  conditions: Record<string, unknown>;
+  prefill: string | null;
+  scopeBeforePrefill: unknown;
+}
 
 export default defineComponent({
   name: "ComponentSearchSearchBar",
@@ -999,6 +1017,10 @@ export default defineComponent({
     },
     /** Drill down's own queries are in flight, so Run offers Cancel for them. */
     drillDownAnalyzing: {
+      type: Boolean,
+      default: false,
+    },
+    noStreamsInOrg: {
       type: Boolean,
       default: false,
     },
@@ -1128,6 +1150,7 @@ export default defineComponent({
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
         recentSearchesEnabled.value && isBlank,
+        true, // Traces never reopens the list on an edit
       );
     };
 
@@ -1271,26 +1294,62 @@ export default defineComponent({
       );
     };
 
-    // Writes the edited SQL, runs it, and offers Undo that puts the exact previous text back.
-    const applySqlEdit = (before: string, after: string, message: string, onUndo?: () => void) => {
-      const write = (text: string) => {
-        writeEditor(text);
-        emit("searchdata");
-      };
-      write(after);
-      toast({
+    let closeUndoToast: (() => void) | undefined;
+    onBeforeUnmount(() => closeUndoToast?.());
+
+    // The Undo stays on screen only while it can still act; one at a time, as the store merges equal messages.
+    const toastUndo = (message: string, canUndo: () => boolean, undo: () => void) => {
+      closeUndoToast?.();
+      const dismiss = toast({
         variant: "info",
         message,
         action: {
           label: t("traces.sqlMode.undo"),
           handler: () => {
-            if (!searchObj.meta.sqlMode || String(searchObj.data.editorValue ?? "") !== after)
-              return;
-            onUndo?.();
-            write(before);
+            if (canUndo()) undo();
           },
         },
+        onDismiss: () => close(),
       });
+      // A timed-out toast only turns its record's open off, so the watch reads that too.
+      const isOpen = () => toastRecords.find((r) => r.id === dismiss?.id)?.open === true;
+      const stopWatch = watch(
+        () => isOpen() && canUndo(),
+        (live) => {
+          if (!live) close();
+        },
+      );
+      const close = () => {
+        stopWatch();
+        dismiss?.();
+        if (closeUndoToast === close) closeUndoToast = undefined;
+      };
+      closeUndoToast = close;
+    };
+
+    const editorShows = (text: string) =>
+      searchObj.meta.sqlMode && String(searchObj.data.editorValue ?? "") === text;
+
+    // Writes the edited SQL and runs it.
+    const applySqlEdit = (after: string) => {
+      writeEditor(after);
+      emit("searchdata");
+    };
+
+    // A SELECT typed in Traces took the stored SQL's place; Undo brings it and its sidebar conditions back without running.
+    const offerSqlBack = (stored: StoredSql | null) => {
+      const shown = String(searchObj.data.editorValue ?? "");
+      if (!stored?.sql || !searchObj.meta.sqlMode || shown === stored.sql) return;
+      toastUndo(
+        t("traces.sqlMode.sqlReplaced"),
+        () => editorShows(shown),
+        () => {
+          searchObj.data.stream.sqlFieldConditions = stored.conditions;
+          sqlTexts.prefill = stored.prefill;
+          sqlTexts.scopeBeforePrefill = stored.scopeBeforePrefill;
+          writeEditor(stored.sql);
+        },
+      );
     };
 
     const insertSqlCondition = (term: string) => {
@@ -1301,7 +1360,7 @@ export default defineComponent({
         toast({ message: t("traces.sqlMode.putConditionInWhere"), variant: "info" });
         return;
       }
-      applySqlEdit(before, after, t("traces.sqlMode.conditionAdded", { condition }));
+      applySqlEdit(after);
     };
 
     // A sidebar tick rewrites only the one condition it wrote for the field; typed conditions are never touched.
@@ -1315,7 +1374,17 @@ export default defineComponent({
         field === "span_kind"
           ? values.map((v) => SPAN_KIND_LABEL_TO_KEY[v.toLowerCase()] ?? v)
           : values;
-      const next = fieldValuesCondition(ref ?? field, written, exclude);
+      const fieldType =
+        searchObj.data.stream.fieldsInAll?.[field] ??
+        (searchObj.data.stream.selectedStreamFields ?? []).find(
+          (f: { name: string; dataType?: string }) => f.name === field,
+        )?.dataType;
+      const next = fieldValuesCondition(
+        ref ?? quoteSqlIdentifierIfNeeded(field),
+        written,
+        exclude,
+        fieldType,
+      );
       let after = previous ? replaceOwnCondition(before, previous.text, next) : null;
       if (after === null && next) after = insertWhereCondition(before, next);
       if (after === null) {
@@ -1327,14 +1396,7 @@ export default defineComponent({
       }
       if (next) owned[field] = { text: next, values: [...values], exclude };
       else delete owned[field];
-      const restore = () => {
-        if (previous) owned[field] = previous;
-        else delete owned[field];
-      };
-      const message = next
-        ? t("traces.sqlMode.conditionAdded", { condition: next })
-        : t("traces.sqlMode.conditionRemoved", { field });
-      applySqlEdit(before, after, message, restore);
+      applySqlEdit(after);
       if (next && fieldHasOtherCondition(after, field, next, ref)) {
         toast({ message: t("traces.sqlMode.editWhereToRemove", { field }), variant: "info" });
       }
@@ -1593,6 +1655,13 @@ export default defineComponent({
       searchObj.meta.liveMode = !searchObj.meta.liveMode;
       localStorage.setItem("oo_toggle_auto_run", String(searchObj.meta.liveMode));
     };
+
+    const liveModeDescription = computed(() =>
+      t("search.liveModeDescription", {
+        action: t("search.liveModeTooltip"),
+        scope: t("search.autoRunAppliesTo"),
+      }),
+    );
 
     // This method is used in parent component using ref
     const setEditorValue = (value: String) => {
@@ -2130,6 +2199,7 @@ export default defineComponent({
       redDashboardDisabledReason,
       openRedDashboardDialog,
       setEditorValue,
+      offerSqlBack,
       autoCompleteKeywords,
       effectiveKeywords,
       resolveFieldValues,
@@ -2155,6 +2225,7 @@ export default defineComponent({
       onServiceGraphVisualizationChange,
       onServiceGraphLayoutChange,
       toggleLiveMode,
+      liveModeDescription,
       traceEditorPlaceholder,
       toolbarLeftRef,
       toolbarRightRef,

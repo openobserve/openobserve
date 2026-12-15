@@ -101,7 +101,6 @@ export interface AssistantWelcomeProps {
 
 export interface AssistantWelcomeEmits {
   (e: "select-starter", starter: Starter): void;
-  (e: "open-chat", target: { sid: Sid } | { chatId: number }): void;
 }
 
 /** The empty chat never offers more than this. */
@@ -119,7 +118,6 @@ export function resetWelcomeTelemetryForTests(): void {
 const STARTER_ICONS: Record<StarterKind, IconName> = {
   page: assistantGlyph.troubleshoot,
   object: assistantGlyph.explain,
-  recent: assistantGlyph.history,
   ingest: assistantGlyph.download,
   learn: assistantGlyph.assistant,
   pack: "package-2",
@@ -168,9 +166,6 @@ const startersFrom = computed(() => (slots["before-starters"] ? 2 : 1));
 
 function select(starter: Starter, index: number): void {
   trackAssistant("ai_welcome_starter", { starter_kind: starter.kind, index, via: "click" });
-  if (starter.kind === "recent" && starter.sid) return emit("open-chat", { sid: starter.sid });
-  if (starter.kind === "recent" && starter.chatId !== undefined)
-    return emit("open-chat", { chatId: starter.chatId });
   emit("select-starter", starter);
 }
 

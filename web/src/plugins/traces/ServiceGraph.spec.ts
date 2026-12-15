@@ -17,6 +17,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { defineComponent, h, nextTick, reactive } from "vue";
 import ServiceGraph from "./ServiceGraph.vue";
+import { dedupeHoverEdges, hoverLinks } from "./composables/useGraphEdgeHover";
+import { QUIET_EDGE_OPACITY } from "@/utils/traces/convertTraceData";
 import i18n from "@/locales";
 
 // Stub for the in-house ODialog that mirrors its public surface
@@ -90,13 +92,24 @@ vi.mock("@/services/service_graph", async (importOriginal) => {
   });
 });
 
-vi.mock("@/composables/useStreams", () => ({
-  default: () => ({
-    getStreams: vi.fn().mockResolvedValue({
-      list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
-    }),
+const getStreams = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({
+    list: [{ name: "default" }, { name: "stream1" }, { name: "stream2" }],
   }),
+);
+vi.mock("@/composables/useStreams", () => ({
+  default: () => ({ getStreams }),
 }));
+
+const breakpoint = vi.hoisted(() => ({ xl2Up: null as { value: boolean } | null }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const { ref } = await import("vue");
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  breakpoint.xl2Up = ref(true);
+  return {
+    default: () => ({ ...actual.default(), xl2Up: breakpoint.xl2Up }),
+  };
+});
 
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({ searchObj: mockSearchObj }),
@@ -318,7 +331,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       } as any);
       wrapper = createWrapper();
       await nextTick();
-      const count = () => wrapper.find('[data-test="service-graph-entity-count"]').text();
+      const count = () => wrapper.find('[data-test="service-graph-density-btn"]').text();
 
       expect(count()).not.toMatch(/\d/);
 
@@ -403,7 +416,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(searchInputInsideContainer.exists()).toBe(false);
     });
 
-    it("explains the dashed ring on inferred dependency nodes in the legend", async () => {
+    it("explains the dashed ring in a legend inside the graph canvas", async () => {
       wrapper = createWrapper();
       await flushPromises();
 
@@ -411,6 +424,91 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(row.exists()).toBe(true);
       expect(row.text()).toBe("Dashed ring: inferred dependency");
       expect(row.find("span").classes()).toContain("border-dashed");
+      const container = wrapper.find('[data-test="service-graph-container"]');
+      expect(container.find('[data-test="service-graph-legend"]').exists()).toBe(true);
+    });
+
+    it("keeps the legend out of the toolbar, and no node size row, since every node is one size", async () => {
+      mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const toolbar = wrapper.find('[data-test="service-graph-toolbar"]');
+      expect(toolbar.find('[data-test="sg-legend-inferred-dependency"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
+
+      const graphToolbar = toolbar.html();
+      mockSearchObj.meta.serviceGraphVisualizationType = "tree";
+      await flushPromises();
+      expect(wrapper.find('[data-test="service-graph-toolbar"]').html()).toBe(graphToolbar);
+    });
+
+    it("has one entities control labelled with the total, and no read-only count", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="service-graph-entity-count"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-density-btn"]').text()).toContain(
+        `${wrapper.vm.kindCounts.total} entities`,
+      );
+    });
+  });
+
+  describe("Health filter", () => {
+    const healthGraph = {
+      nodes: [
+        { id: "api", label: "api", requests: 100, errors: 0 },
+        { id: "db", label: "db", requests: 100, errors: 50, service_type: "database" },
+        { id: "web", label: "web", requests: 100, errors: 7 },
+        { id: "lonely", label: "lonely", requests: 100, errors: 20 },
+        {
+          id: "__group_external",
+          label: "External (5)",
+          requests: 5,
+          errors: 5,
+          is_group: true,
+        },
+      ],
+      edges: [
+        { from: "api", to: "db" },
+        { from: "web", to: "api" },
+      ],
+    };
+
+    it("renders one chip per tier with live counts and no All chip", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.graphData = healthGraph;
+      await flushPromises();
+
+      const chip = (key: string) => wrapper.find(`[data-test="service-graph-health-${key}"]`);
+      expect(chip("all").exists()).toBe(false);
+      expect(chip("healthy").text()).toContain("1");
+      expect(chip("degraded").text()).toContain("0");
+      expect(chip("warning").text()).toContain("1");
+      expect(chip("critical").text()).toContain("2");
+    });
+
+    it("filters the graph to the selected tiers; none selected shows every node", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.graphData = healthGraph;
+      wrapper.vm.applyFilters();
+
+      wrapper.vm.onHealthFiltersUpdate(["critical"]);
+      const ids = () => wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id).sort();
+      expect(ids()).toEqual(["api", "db", "lonely"]);
+
+      wrapper.vm.searchFilter = "web";
+      wrapper.vm.onHealthFiltersUpdate(["critical", "warning"]);
+      expect(ids()).toEqual(["api", "web"]);
+
+      wrapper.vm.searchFilter = "";
+      await flushPromises();
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+      await wrapper.find('[data-test="service-graph-health-warning"]').trigger("click");
+      expect(wrapper.vm.healthFilters).toEqual([]);
+      expect(ids()).toEqual(["__group_external", "api", "db", "lonely", "web"]);
     });
   });
 
@@ -2072,10 +2170,11 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         agent: 0,
         tool: 0,
         model: 0,
+        total: 3,
       });
     });
 
-    it("sums every kind into totalEntities for the header inventory chip", async () => {
+    it("sums every kind into the entity total for the Show types control", async () => {
       const wrapper = createWrapper();
       await flushPromises();
       wrapper.vm.graphData = {
@@ -2084,7 +2183,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           { id: "b", label: "b", requests: 1, errors: 0, service_type: "database" },
           { id: "c", label: "c", requests: 1, errors: 0, service_type: "external" },
           { id: "d", label: "d", requests: 1, errors: 0, service_type: "queue" },
-          // group nodes are excluded (kindCounts skips them), so total = 4
+          { id: "e", label: "e", requests: 1, errors: 0, service_type: "agent" },
+          { id: "f", label: "f", requests: 1, errors: 0, service_type: "tool" },
+          { id: "g", label: "g", requests: 1, errors: 0, service_type: "model" },
+          // group nodes stand for many members, so they are not counted
           {
             id: "__group_external",
             label: "External (5)",
@@ -2098,7 +2200,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         edges: [],
       };
       await flushPromises();
-      expect(wrapper.vm.totalEntities).toBe(4);
+      expect(wrapper.vm.kindCounts.total).toBe(7);
+      const rowSum = wrapper.vm.kindRows.reduce((sum: number, r: any) => sum + r.count, 0);
+      expect(rowSum).toBe(7);
+      expect(wrapper.vm.entityCountLabel).toBe("7 entities");
     });
 
     it("exposes kindRows with counts; only dependency kinds are toggleable", async () => {
@@ -2717,6 +2822,944 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       await flushPromises();
       expect(wrapper.vm.showSidePanel).toBe(true);
       expect(wrapper.vm.selectedNode.service_type).toBe("database");
+    });
+  });
+
+  describe("chart event cost", () => {
+    const frame = () => new Promise((r) => setTimeout(r, 40));
+
+    // A stand-in ECharts instance: graph nodes keep [x, y] layouts, tree nodes {x, y}.
+    const makeChart = (layouts: Array<[number, number] | { x: number; y: number }>) => {
+      const handlers: Record<string, Array<(p?: any) => void>> = {};
+      const zrHandlers: Record<string, (e: any) => void> = {};
+      const identity = (x: number, y: number) => [x, y];
+      const dom = document.createElement("div");
+      const seriesGroup: any = {
+        type: "group",
+        transformCoordToLocal: identity,
+        children: () => [],
+      };
+      const nodeEl = { type: "group", parent: seriesGroup };
+      const getItemLayout = vi.fn((i: number) => layouts[i]);
+      const data = {
+        count: () => layouts.length,
+        getItemLayout,
+        getName: (i: number) => ["service-a", "service-b"][i],
+        get: () => 1000,
+        getItemGraphicEl: () => nodeEl,
+      };
+      const chart = {
+        getZr: () => ({
+          on: (name: string, fn: (e: any) => void) => (zrHandlers[name] = fn),
+          off: vi.fn(),
+          storage: { getRoots: () => [] },
+        }),
+        getDom: () => dom,
+        getModel: () => ({ getSeriesByIndex: () => ({ getData: () => data }) }),
+        on: (name: string, fn: () => void) => (handlers[name] ||= []).push(fn),
+        off: (name: string, fn: () => void) =>
+          (handlers[name] = (handlers[name] || []).filter((h) => h !== fn)),
+        dispatchAction: vi.fn(),
+        setOption: vi.fn(),
+      };
+      const fire = (name: string, payload?: any) =>
+        (handlers[name] || []).forEach((fn) => fn(payload));
+      const move = (x: number, y: number) => zrHandlers.mousemove({ offsetX: x, offsetY: y });
+      return { chart, dom, fire, move, getItemLayout };
+    };
+
+    // A prop, not the shared store, so instances other tests left mounted do not re-render.
+    const mountWith = async (chart: any, props = {}) => {
+      wrapper = createWrapper({}, props, {
+        ChartRenderer: defineComponent({
+          setup(_, { expose }) {
+            expose({ chart });
+            return () => h("div");
+          },
+        }),
+      });
+      await flushPromises();
+      wrapper.vm.chartKey++;
+      await flushPromises();
+      await new Promise((r) => setTimeout(r, 400));
+    };
+
+    it("clears the pan-blocking cursor when it is armed, not on every render", async () => {
+      const fake = makeChart([]);
+      await mountWith(fake.chart);
+      const cursorCalls = () =>
+        fake.chart.dispatchAction.mock.calls.filter(([a]) => a.type === "takeGlobalCursor");
+      const before = cursorCalls().length;
+
+      fake.fire("finished");
+      fake.fire("globalcursortaken", { key: "dataZoomSelect", dataZoomSelectActive: false });
+      expect(cursorCalls()).toHaveLength(before);
+
+      fake.fire("globalcursortaken", { key: "dataZoomSelect", dataZoomSelectActive: true });
+      expect(cursorCalls()).toHaveLength(before + 1);
+      expect(cursorCalls().at(-1)![0]).toEqual({
+        type: "takeGlobalCursor",
+        key: "dataZoomSelect",
+        dataZoomSelectActive: false,
+      });
+    });
+
+    it("hands a hover the call-edge links alone, reading no drawn link, outside an incident view", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      const series = wrapper.vm.chartData.options.series[0];
+      const drawn = series.links;
+      let reads = 0;
+      Object.defineProperty(series, "links", {
+        configurable: true,
+        get: () => {
+          reads++;
+          return drawn;
+        },
+      });
+      fake.chart.setOption.mockClear();
+
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
+      await frame();
+
+      expect(wrapper.vm.chartData.options.series[0]).toBe(series);
+      expect(reads).toBe(0);
+      expect(fake.chart.setOption.mock.calls[0][0].series[0].links).toEqual(
+        hoverLinks(dedupeHoverEdges(wrapper.vm.filteredGraphData.edges), "service-a"),
+      );
+    });
+
+    it("applies one edge restyle per dispatch and skips the node already shown", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      fake.chart.setOption.mockClear();
+
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
+      fake.fire("mouseout", { dataType: "node" });
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
+      await frame();
+
+      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
+      const [option, flags] = fake.chart.setOption.mock.calls[0];
+      expect(flags).toEqual({ notMerge: false, lazyUpdate: false });
+      expect(option.series[0].links).toEqual([
+        {
+          source: "service-a",
+          target: "service-b",
+          tooltip: { show: false },
+          lineStyle: { width: 2, type: "dashed", opacity: 1 },
+        },
+      ]);
+
+      fake.fire("mouseout", { dataType: "node" });
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
+      await frame();
+      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
+    });
+
+    it("hides a graph edge tooltip on mouse move without hit-testing the nodes", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+      fake.fire("mouseover", {
+        dataType: "edge",
+        data: { source: "service-a", target: "service-b" },
+        event: { offsetX: 50, offsetY: 0 },
+      });
+      expect(tooltip.style.display).toBe("block");
+
+      fake.move(50, 0);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(tooltip.style.display).toBe("none");
+      expect(fake.getItemLayout).not.toHaveBeenCalled();
+    });
+
+    it("keeps the tree tooltip content while the pointer stays on one node", async () => {
+      const fake = makeChart([
+        { x: 0, y: 0 },
+        { x: 400, y: 0 },
+      ]);
+      await mountWith(fake.chart);
+      const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+      fake.move(0, 0);
+      const content = tooltip.firstChild;
+      expect(tooltip.innerHTML).toContain("service-a");
+      await frame();
+      fake.move(5, 5);
+      await frame();
+
+      expect(tooltip.style.display).toBe("block");
+      expect(tooltip.firstChild).toBe(content);
+    });
+
+    it("does not refetch when the picker re-stamps the same relative window", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      const loadedKey = wrapper.vm.chartKey;
+
+      mockSearchObj.data.datetime.startTime = Date.now() - 3500000;
+      mockSearchObj.data.datetime.endTime = Date.now();
+      await flushPromises();
+      expect(wrapper.vm.chartKey).toBe(loadedKey);
+
+      mockSearchObj.data.datetime.relativeTimePeriod = "1h";
+      await flushPromises();
+      expect(wrapper.vm.chartKey).toBe(loadedKey + 1);
+    });
+  });
+
+  describe("incident views", () => {
+    const topologyResponse = {
+      nodes: [
+        { id: "web", label: "web", requests: 100, errors: 0, error_rate: 0 },
+        { id: "payments", label: "payments", requests: 10, errors: 4, error_rate: 40 },
+        { id: "search", label: "search", requests: 3, errors: 0 },
+        { id: "ledger", label: "ledger", no_traffic: true },
+      ],
+      edges: [
+        { from: "web", to: "payments", total_requests: 10 },
+        { from: "web", to: "search", total_requests: 3 },
+        { from: "payments", to: "ledger", no_traffic: true },
+      ],
+      meta: { neighbourhood: "ok" },
+    };
+    const respondWith = (data: unknown) =>
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({ data } as any);
+    const sent = () => vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.at(-1)![1]!;
+
+    it("asks the Traces graph for neither incidents nor a narrowed read", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(sent()).toMatchObject({ incidents: false, aroundIncidents: false });
+      expect(sent().around).toEqual([]);
+    });
+
+    it("asks the Incident Map for incidents around them, and a tab for its own services", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, streamFilter: "all" });
+      await flushPromises();
+      expect(sent()).toMatchObject({
+        incidents: true,
+        aroundIncidents: true,
+        streamName: undefined,
+      });
+      wrapper.unmount();
+
+      wrapper = createWrapper({}, { incidents: true, around: ["payments", "checkout"] });
+      await flushPromises();
+      expect(sent()).toMatchObject({
+        incidents: true,
+        aroundIncidents: false,
+        around: ["payments", "checkout"],
+      });
+    });
+
+    // Other tests' instances also follow the shared stream, so the call log cannot be counted.
+    it("keeps reading every stream when the Traces tab picks one", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, streamFilter: "all" });
+      await flushPromises();
+
+      mockSearchObj.data.stream.selectedStream.value = "stream2";
+      await flushPromises();
+      expect(wrapper.vm.selectedStreamFilter).toBe("all");
+
+      await wrapper.vm.loadServiceGraph();
+      expect(sent().streamName).toBeUndefined();
+    });
+
+    it("requests no stream list, which only the Traces graph's picker reads", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, streamFilter: "all" });
+      await flushPromises();
+      expect(getStreams).not.toHaveBeenCalled();
+      expect(sent()).toMatchObject({ incidents: true });
+      wrapper.unmount();
+
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(getStreams).toHaveBeenCalledWith("traces", false, false);
+    });
+
+    it("reloads when the services it is limited to change", async () => {
+      wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
+      await flushPromises();
+      const calls = vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length;
+
+      await wrapper.setProps({ around: ["payments", "ledger"] });
+      await flushPromises();
+
+      expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length).toBe(calls + 1);
+      expect(sent().around).toEqual(["payments", "ledger"]);
+    });
+
+    it("does not reload when its parent passes an equal list in a new array", async () => {
+      wrapper = createWrapper({}, { incidents: true, aroundIncidents: true, around: [] });
+      await flushPromises();
+      const calls = vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length;
+
+      await wrapper.setProps({ around: [] });
+      await wrapper.setProps({ around: [] });
+      await flushPromises();
+
+      expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls.length).toBe(calls);
+    });
+
+    it("keeps the no-traffic mark on the loaded nodes and edges", async () => {
+      respondWith(topologyResponse);
+      wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
+      await flushPromises();
+
+      expect(wrapper.vm.graphData.nodes.find((n: any) => n.id === "ledger").no_traffic).toBe(true);
+      expect(wrapper.vm.graphData.edges.find((e: any) => e.to === "ledger").no_traffic).toBe(true);
+      expect(wrapper.vm.graphData.nodes.find((n: any) => n.id === "web")).not.toHaveProperty(
+        "no_traffic",
+      );
+    });
+
+    it("leaves a no-traffic node out of the health counts", async () => {
+      respondWith(topologyResponse);
+      wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
+      await flushPromises();
+
+      expect(wrapper.vm.healthStats.find((s: any) => s.key === "healthy").value).toBe(2);
+    });
+
+    describe("incident overlay", () => {
+      const incident = (id: string, service: string, severity = "P2") => ({
+        id,
+        title: id,
+        status: "open",
+        severity,
+        service,
+        first_alert_at: 1,
+        last_alert_at: 2,
+      });
+      const incidents = {
+        incidents: [
+          incident("a", "payments", "P1"),
+          incident("b", "web"),
+          incident("c", "payments"),
+        ],
+        more: 3,
+        links: [
+          { from: "a", to: "b", kind: "likely_cause", path: [], updated_at: 1 },
+          { from: "b", to: "c", kind: "possibly_related", path: [], updated_at: 1 },
+        ],
+        not_on_graph: [{ incident: incident("d", "elsewhere"), reason: "not_in_graph" }],
+      };
+
+      const graphOptions = () => wrapper.vm.chartData.options.series[0];
+
+      it("hands the incidents block to its parent and keeps it for the badges", async () => {
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        respondWith({ ...topologyResponse, incidents });
+        wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+        await flushPromises();
+
+        expect(wrapper.emitted("incidents-loaded")![0][0]).toEqual(incidents);
+        expect(wrapper.emitted("incidents-loaded")![0][1]).toEqual({ neighbourhood: "ok" });
+        expect(wrapper.vm.incidentOverlay).toEqual(incidents);
+        const payments = graphOptions().data.find((n: any) => n.id === "payments");
+        expect(atob(payments.symbol.split(",")[1])).toContain(">P1<");
+        const arrows = graphOptions().links.filter((l: any) => l.is_incident_link);
+        expect(arrows.map((l: any) => `${l.source}>${l.target}`)).toEqual([
+          "payments>web",
+          "web>payments",
+        ]);
+      });
+
+      describe("the node panel's width", () => {
+        const panelWidth = async (withOverlay: boolean, xl2Up: boolean) => {
+          breakpoint.xl2Up!.value = xl2Up;
+          respondWith(withOverlay ? { ...topologyResponse, incidents } : topologyResponse);
+          wrapper = createWrapper(
+            {},
+            {
+              vizType: "graph",
+              layoutType: "layered",
+              ...(withOverlay ? { incidents: true } : {}),
+            },
+          );
+          await flushPromises();
+          wrapper.vm.handleNodeClick({
+            dataType: "node",
+            data: wrapper.vm.graphData.nodes[0],
+          });
+          await flushPromises();
+          return wrapper.findComponent({ name: "ServiceGraphSidePanel" }).props("width");
+        };
+
+        afterEach(() => {
+          breakpoint.xl2Up!.value = true;
+        });
+
+        it("is 36 with the overlay at or above 2xl", async () => {
+          expect(await panelWidth(true, true)).toBe(36);
+        });
+
+        it("is 60 with the overlay below 2xl", async () => {
+          expect(await panelWidth(true, false)).toBe(60);
+        });
+
+        it("is 60 without the overlay at or above 2xl", async () => {
+          expect(await panelWidth(false, true)).toBe(60);
+        });
+
+        it("is 60 without the overlay below 2xl", async () => {
+          expect(await panelWidth(false, false)).toBe(60);
+        });
+      });
+
+      it("takes the badges and arrows of a node folded into a group to the group", async () => {
+        const externals = Array.from({ length: 45 }, (_, i) => `ext${i + 1}`).map((id) => ({
+          id,
+          label: id,
+          requests: 2,
+          errors: 0,
+          service_type: "external",
+        }));
+        respondWith({
+          nodes: [{ id: "web", label: "web", requests: 9, errors: 0 }, ...externals],
+          edges: externals.map((e) => ({ from: "web", to: e.id, total_requests: 2 })),
+          incidents: {
+            incidents: [
+              incident("x", "ext1", "P3"),
+              incident("y", "ext2", "P1"),
+              incident("w", "web"),
+            ],
+            more: 0,
+            links: [{ from: "x", to: "w", kind: "likely_cause", path: [], updated_at: 1 }],
+            not_on_graph: [],
+          },
+        });
+        wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+        await flushPromises();
+        const group = graphOptions().data.find((n: any) => n.id === "__group_external__web");
+        expect(group).toBeTruthy();
+        expect(atob(group.symbol.split(",")[1])).toContain(">P1<");
+        const arrows = graphOptions().links.filter((l: any) => l.is_incident_link);
+        expect(arrows.map((l: any) => `${l.source}>${l.target}`)).toEqual([
+          "__group_external__web>web",
+        ]);
+      });
+
+      it("draws no incident mark in tree view, nor when the view asks for none", async () => {
+        respondWith({ ...topologyResponse, incidents });
+        wrapper = createWrapper({}, { incidents: true });
+        await flushPromises();
+        expect(wrapper.vm.chartData.options.series[0].type).toBe("tree");
+        expect(JSON.stringify(wrapper.vm.chartData.options)).not.toContain("is_incident_link");
+        wrapper.unmount();
+
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        wrapper = createWrapper();
+        await flushPromises();
+        expect(wrapper.vm.incidentOverlay).toBeNull();
+        expect(wrapper.emitted("incidents-loaded")![0][0]).toBeNull();
+      });
+    });
+
+    describe("folding around incidents", () => {
+      const SHARED = '__group_fold__shared__["mon","sess"]';
+      const CALLERS = '__group_fold__callers__["mon"]';
+      const plain = (id: string) => ({ id, label: id, requests: 10, errors: 0 });
+      const call = (from: string, to: string) => ({ from, to, total_requests: 10 });
+      const onService = (id: string, service: string) => ({
+        id,
+        title: id,
+        status: "open",
+        severity: "P2",
+        service,
+        first_alert_at: 1,
+        last_alert_at: 2,
+      });
+      const topology = (withIncidents = true) => ({
+        nodes: ["c1", "c2", "mon", "s1", "s2", "s3", "sess"].map(plain),
+        edges: [
+          call("c1", "mon"),
+          call("c2", "mon"),
+          ...["s1", "s2", "s3"].flatMap((s) => [call("mon", s), call("sess", s)]),
+        ],
+        ...(withIncidents
+          ? {
+              incidents: {
+                incidents: [onService("a", "mon"), onService("b", "sess")],
+                more: 0,
+                links: [],
+                not_on_graph: [],
+              },
+            }
+          : {}),
+      });
+      const shownIds = () => wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id);
+      const mountView = async (props: Record<string, unknown> = {}, withIncidents = true) => {
+        respondWith(topology(withIncidents));
+        wrapper = createWrapper(
+          {},
+          { incidents: true, vizType: "graph", layoutType: "layered", ...props },
+        );
+        await flushPromises();
+      };
+
+      it("folds the neighbours of the incidents' services into counts", async () => {
+        await mountView();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "sess"]);
+        const fold = wrapper.vm.chartData.options.series[0].data.find((n: any) => n.id === SHARED);
+        expect(fold.name).toBe("3 shared services ▸");
+        expect(wrapper.vm.kindCounts.total).toBe(7);
+      });
+
+      it("folds nothing without incidents, nor on a graph that asks for none", async () => {
+        await mountView({}, false);
+        expect(shownIds()).toEqual(["c1", "c2", "mon", "s1", "s2", "s3", "sess"]);
+        wrapper.unmount();
+
+        respondWith(topology());
+        wrapper = createWrapper({}, { vizType: "graph", layoutType: "layered" });
+        await flushPromises();
+        expect(shownIds()).toEqual(["c1", "c2", "mon", "s1", "s2", "s3", "sess"]);
+      });
+
+      it("opens a fold on a click without opening a panel, and folds it on the next", async () => {
+        await mountView();
+        const click = () =>
+          wrapper.vm.handleNodeClick({ dataType: "node", data: { id: SHARED, is_group: true } });
+        click();
+        await flushPromises();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "s1", "s2", "s3", "sess"]);
+        expect(wrapper.vm.showSidePanel).toBe(false);
+        click();
+        await flushPromises();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "sess"]);
+      });
+
+      it("turns folding off in the expanded mode and forgets the folds opened before", async () => {
+        await mountView();
+        wrapper.vm.toggleGroupExpansion(SHARED);
+        wrapper.vm.setCollapseMode("expanded");
+        await flushPromises();
+        expect(shownIds()).toEqual(["c1", "c2", "mon", "s1", "s2", "s3", "sess"]);
+        expect(wrapper.vm.expandedGroups.has(SHARED)).toBe(false);
+        wrapper.vm.setCollapseMode("auto");
+        await flushPromises();
+        expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "sess"]);
+      });
+
+      it("keeps opened folds open between the auto and collapsed modes", async () => {
+        await mountView();
+        wrapper.vm.toggleGroupExpansion(SHARED);
+        await flushPromises();
+        for (const mode of ["collapsed", "auto"]) {
+          wrapper.vm.setCollapseMode(mode);
+          await flushPromises();
+          expect(wrapper.vm.expandedGroups.has(SHARED)).toBe(true);
+          expect(shownIds()).toEqual([CALLERS, "mon", SHARED, "s1", "s2", "s3", "sess"]);
+        }
+      });
+
+      it("leaves the focus, the panel's node and search matches out of every fold", async () => {
+        await mountView({ focusNode: "s1" });
+        expect(shownIds()).toContain("s1");
+        expect(shownIds()).not.toContain("c1");
+
+        wrapper.vm.selectedNode = wrapper.vm.graphData.nodes.find((n: any) => n.id === "c1");
+        await flushPromises();
+        expect(shownIds()).toContain("c1");
+
+        wrapper.vm.setSearchFilter("s3");
+        await flushPromises();
+        expect(shownIds()).toEqual(["mon", "s3", "sess"]);
+      });
+    });
+
+    describe("empty graph", () => {
+      it("draws a parent's empty slot in place of the span-metrics state", async () => {
+        respondWith({ nodes: [], edges: [] });
+        wrapper = createWrapper(
+          {},
+          { incidents: true },
+          {
+            ServiceGraphNoDataState: {
+              template: '<div data-test="service-graph-no-data-state" />',
+            },
+          },
+        );
+        await flushPromises();
+        expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(true);
+        wrapper.unmount();
+
+        wrapper = mount(ServiceGraph, {
+          props: { incidents: true },
+          slots: { empty: '<div data-test="parent-empty" />' },
+          global: {
+            plugins: [i18n],
+            provide: { store: createMockStore() },
+            stubs: {
+              ChartRenderer: true,
+              ODialog: ODialogStub,
+              ServiceGraphNoDataState: {
+                template: '<div data-test="service-graph-no-data-state" />',
+              },
+            },
+          },
+        });
+        await flushPromises();
+
+        expect(wrapper.find('[data-test="parent-empty"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(false);
+      });
+    });
+
+    describe("a failed load", () => {
+      it("tells its parent the HTTP status, so a 403 can be told from any other failure", async () => {
+        vi.mocked(serviceGraphService.getCurrentTopology).mockRejectedValue({
+          response: { status: 403 },
+        });
+        wrapper = createWrapper();
+        await flushPromises();
+
+        expect(wrapper.emitted("load-failed")![0]).toEqual([403]);
+        expect(wrapper.emitted("incidents-loaded")).toBeUndefined();
+      });
+    });
+
+    describe("a load already in flight", () => {
+      it("reruns for services the view was limited to while it ran", async () => {
+        let settle!: (value: unknown) => void;
+        vi.mocked(serviceGraphService.getCurrentTopology).mockImplementationOnce(
+          () => new Promise((resolve) => (settle = resolve)) as any,
+        );
+        wrapper = createWrapper({}, { incidents: true, around: ["payments"] });
+        await flushPromises();
+        await wrapper.setProps({ around: ["payments", "ledger"] });
+
+        settle({ data: topologyResponse });
+        await flushPromises();
+
+        const calls = vi.mocked(serviceGraphService.getCurrentTopology).mock.calls;
+        expect(calls).toHaveLength(2);
+        expect(sent().around).toEqual(["payments", "ledger"]);
+      });
+
+      it("reruns when the incident flags changed while it ran", async () => {
+        let settle!: (value: unknown) => void;
+        vi.mocked(serviceGraphService.getCurrentTopology).mockImplementationOnce(
+          () => new Promise((resolve) => (settle = resolve)) as any,
+        );
+        wrapper = createWrapper({}, { incidents: true, aroundIncidents: false });
+        await flushPromises();
+        await wrapper.setProps({ aroundIncidents: true });
+
+        settle({ data: topologyResponse });
+        await flushPromises();
+
+        expect(vi.mocked(serviceGraphService.getCurrentTopology).mock.calls).toHaveLength(2);
+        expect(sent().aroundIncidents).toBe(true);
+      });
+    });
+
+    describe("a link between incidents", () => {
+      type Handler = (params?: any) => void;
+      const mountWithChart = async (props = {}, data: unknown = topologyResponse) => {
+        const handlers: Record<string, Handler[]> = {};
+        const dom = document.createElement("div");
+        const chart = {
+          getZr: () => ({ on: vi.fn(), off: vi.fn(), storage: { getRoots: () => [] } }),
+          getDom: () => dom,
+          getModel: () => ({ getSeriesByIndex: () => ({ getData: () => ({ count: () => 0 }) }) }),
+          on: (name: string, fn: Handler) => (handlers[name] ||= []).push(fn),
+          off: vi.fn(),
+          dispatchAction: vi.fn(),
+          setOption: vi.fn(),
+        };
+        respondWith(data);
+        wrapper = createWrapper(
+          {},
+          { vizType: "graph", layoutType: "layered", ...props },
+          {
+            ChartRenderer: defineComponent({
+              setup(_, { expose }) {
+                expose({ chart });
+                return () => h("div");
+              },
+            }),
+          },
+        );
+        await flushPromises();
+        wrapper.vm.chartKey++;
+        await flushPromises();
+        await new Promise((r) => setTimeout(r, 400));
+        const fire = (name: string, params: unknown) =>
+          (handlers[name] || []).forEach((fn) => fn(params));
+        const hover = (data: Record<string, unknown>) =>
+          fire("mouseover", { dataType: "edge", data, event: {} });
+        return { tooltip: dom.lastElementChild as HTMLElement, hover, fire, chart };
+      };
+
+      it("shows no call stats of an unrelated edge under its arrow", async () => {
+        const { tooltip, hover } = await mountWithChart();
+
+        // Only web calls search, so the stats lookup would fall back to that edge.
+        hover({ source: "payments", target: "search", is_incident_link: true });
+
+        expect(tooltip.style.display).not.toBe("block");
+        expect(tooltip.innerHTML).toBe("");
+      });
+
+      it("still shows the call stats of a call edge", async () => {
+        const { tooltip, hover } = await mountWithChart();
+
+        hover({ source: "web", target: "payments" });
+
+        expect(tooltip.style.display).toBe("block");
+      });
+
+      it("shows only the reason over a call with no traffic in the window", async () => {
+        const { tooltip, hover } = await mountWithChart();
+
+        hover({ source: "payments", target: "ledger" });
+
+        expect(tooltip.style.display).toBe("block");
+        expect(tooltip.textContent).toBe("No traffic in the window");
+      });
+
+      const onPayments = {
+        incidents: [
+          {
+            id: "a",
+            title: "a",
+            status: "open",
+            severity: "P2",
+            service: "payments",
+            first_alert_at: 1,
+            last_alert_at: 2,
+          },
+        ],
+        more: 0,
+        links: [],
+        not_on_graph: [],
+      };
+
+      it("returns quiet edges to their faint opacity when a node hover ends", async () => {
+        const { chart, fire } = await mountWithChart(
+          { incidents: true },
+          { ...topologyResponse, incidents: onPayments },
+        );
+        fire("mouseover", { dataType: "node", data: { id: "payments" } });
+        await flushPromises();
+        chart.setOption.mockClear();
+
+        fire("mouseout", { dataType: "node" });
+        await flushPromises();
+
+        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
+        const opacity = (from: string, to: string) =>
+          links.find((l: any) => l.source === from && l.target === to).lineStyle.opacity;
+        expect(opacity("web", "search")).toBe(QUIET_EDGE_OPACITY);
+        expect(opacity("web", "payments")).toBe(0.6);
+        expect(opacity("payments", "ledger")).toBe(0.6);
+      });
+
+      it("sums a fold edge's calls, and leaves a kind boundary's edge to the raw lookup", async () => {
+        const plain = (id: string) => ({ id, label: id, requests: 10, errors: 0 });
+        const { tooltip, hover } = await mountWithChart(
+          { incidents: true },
+          {
+            nodes: [
+              ...topologyResponse.nodes,
+              plain("c1"),
+              plain("c2"),
+              { ...plain("pg"), service_type: "database" },
+            ],
+            edges: [
+              ...topologyResponse.edges,
+              { from: "c1", to: "payments", total_requests: 100, failed_requests: 3 },
+              { from: "c2", to: "payments", total_requests: 200, failed_requests: 4 },
+              { from: "payments", to: "pg", total_requests: 5 },
+            ],
+            incidents: onPayments,
+          },
+        );
+        wrapper.vm.setCollapseMode("collapsed");
+        await flushPromises();
+        const fold = '__group_fold__callers__["payments"]';
+        const boundary = "__group_database__payments";
+        expect(wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id)).toEqual(
+          expect.arrayContaining([fold, boundary]),
+        );
+
+        hover({ source: fold, target: "payments" });
+        expect(tooltip.style.display).toBe("block");
+        // web's 10 calls join c1's and c2's: 7 failed of 310.
+        expect(tooltip.innerHTML).toContain("7 (2.26%)");
+
+        hover({ source: "payments", target: boundary });
+        expect(tooltip.style.display).not.toBe("block");
+      });
+
+      it("stays drawn as it was when a node hover restyles the call edges", async () => {
+        const placed = (id: string, service: string) => ({
+          id,
+          title: id,
+          status: "open",
+          severity: "P2",
+          service,
+          first_alert_at: 1,
+          last_alert_at: 2,
+        });
+        const incidents = {
+          incidents: [placed("a", "payments"), placed("b", "web")],
+          more: 0,
+          links: [{ from: "a", to: "b", kind: "possibly_related", path: [], updated_at: 1 }],
+          not_on_graph: [],
+        };
+        const { chart, fire } = await mountWithChart(
+          { incidents: true },
+          { ...topologyResponse, incidents },
+        );
+        const drawn = wrapper.vm.chartData.options.series[0].links.filter(
+          (l: any) => l.is_incident_link,
+        );
+        chart.setOption.mockClear();
+
+        fire("mouseover", { dataType: "node", data: { id: "payments" } });
+        await flushPromises();
+
+        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
+        expect(drawn).toHaveLength(1);
+        expect(links.filter((l: any) => l.is_incident_link)).toEqual(drawn);
+        expect(links.filter((l: any) => l.lineStyle.type === "dashed")).toHaveLength(2);
+      });
+    });
+
+    describe("a focused node", () => {
+      it("opens its panel by replacing the route entry, not adding one", async () => {
+        respondWith(topologyResponse);
+        wrapper = createWrapper({}, { focusNode: "payments" });
+        await flushPromises();
+
+        expect(wrapper.vm.showSidePanel).toBe(true);
+        expect(mockRouterReplace).toHaveBeenCalledWith({
+          query: expect.objectContaining({ panelSvc: "payments", panel: "operations" }),
+        });
+        expect(mockRouterPush).not.toHaveBeenCalled();
+      });
+
+      it("leaves a panel the URL already names, so a reload keeps the user's own", async () => {
+        mockRoute.query = { panel: "operations", panelSvc: "web" };
+        respondWith(topologyResponse);
+        wrapper = createWrapper({}, { focusNode: "payments" });
+        await flushPromises();
+
+        expect(wrapper.vm.selectedNode.id).toBe("web");
+        expect(mockRouterReplace).not.toHaveBeenCalledWith({
+          query: expect.objectContaining({ panelSvc: "payments" }),
+        });
+      });
+
+      it("moves an open panel to a different focus", async () => {
+        mockRoute.query = { panel: "operations", panelSvc: "payments" };
+        respondWith(topologyResponse);
+        wrapper = createWrapper({}, { focusNode: "payments" });
+        await flushPromises();
+        expect(wrapper.vm.selectedNode.id).toBe("payments");
+
+        await wrapper.setProps({ focusNode: "web" });
+        await flushPromises();
+
+        expect(wrapper.vm.selectedNode.id).toBe("web");
+        expect(mockRouterReplace).toHaveBeenCalledWith({
+          query: expect.objectContaining({ panelSvc: "web" }),
+        });
+      });
+
+      it("opens a clicked node's panel as a new entry", async () => {
+        respondWith(topologyResponse);
+        wrapper = createWrapper();
+        await flushPromises();
+
+        wrapper.vm.handleNodeClick({ dataType: "node", data: { id: "web", name: "web" } });
+
+        expect(mockRouterPush).toHaveBeenCalledTimes(1);
+      });
+
+      it("does not let a closed panel's delayed clear unmount the next focus's panel", async () => {
+        respondWith(topologyResponse);
+        wrapper = createWrapper({}, { focusNode: "payments", incidents: true });
+        await flushPromises();
+        expect(wrapper.vm.selectedNode.id).toBe("payments");
+
+        vi.useFakeTimers();
+        try {
+          wrapper.vm.handleCloseSidePanel();
+          await wrapper.setProps({ focusNode: "web" });
+          await flushPromises();
+          vi.advanceTimersByTime(400);
+        } finally {
+          vi.useRealTimers();
+        }
+
+        expect(wrapper.vm.selectedNode?.id).toBe("web");
+        expect(wrapper.vm.showSidePanel).toBe(true);
+      });
+
+      describe("the panel's Traces action", () => {
+        const panelProps = async (props: Record<string, unknown>) => {
+          respondWith(topologyResponse);
+          wrapper = createWrapper({}, { focusNode: "payments", ...props });
+          await flushPromises();
+          return wrapper.findComponent({ name: "ServiceGraphSidePanel" }).props();
+        };
+
+        it("is off in an incident view, which handles no view-traces", async () => {
+          expect((await panelProps({ incidents: true })).tracesNavigable).toBe(false);
+        });
+
+        it("is on elsewhere", async () => {
+          expect((await panelProps({})).tracesNavigable).toBe(true);
+        });
+      });
+
+      it("lays a focus view out in the width beside its panel, and reuses no layout of another width", async () => {
+        const chain = ["edge", "web", "cart", "orders", "payments", "fraud", "ledger", "audit"];
+        respondWith({
+          nodes: chain.map((id) => ({ id, label: id, requests: 10, errors: 0 })),
+          edges: chain.slice(1).map((to, i) => ({ from: chain[i], to, total_requests: 10 })),
+          meta: { neighbourhood: "ok" },
+        });
+        wrapper = createWrapper(
+          {},
+          { focusNode: "payments", vizType: "graph", layoutType: "layered" },
+        );
+        await flushPromises();
+        const drawn = () =>
+          wrapper.findComponent({ name: "ChartRenderer" }).props("data").options.series[0];
+        const xs = () => drawn().data.map((n: any) => n.x);
+        // jsdom has no layout: the 1200 fallback width, less the 60% panel outside incident views.
+        const free = 1200 * (1 - 0.6);
+
+        expect(xs()).toHaveLength(chain.length);
+        for (const x of xs()) {
+          expect(x).toBeGreaterThan(0);
+          expect(x).toBeLessThan(free);
+        }
+        // Drawn in the chart's free left share, so a redraw keeps it beside the panel.
+        expect(parseFloat(drawn().right)).toBeGreaterThanOrEqual(60);
+
+        await wrapper.setProps({ focusNode: undefined });
+        await flushPromises();
+        expect(Math.max(...xs())).toBeGreaterThan(free);
+      });
     });
   });
 });

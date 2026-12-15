@@ -23,7 +23,9 @@ vi.mock("@/utils/dashboard/chartDimensionUtils", async (importOriginal) => ({
 }));
 
 import {
+  sidesInjectedData,
   sidesPanelSchema,
+  X_ALIAS,
   TOOLTIP_INDEX_ATTR,
   TOOLTIP_PANEL_ATTR,
   widestLabelWidth,
@@ -52,7 +54,7 @@ const tooltipOf = (
   const tooltip = schema.config.custom_chart_options.tooltip as {
     position: Position;
     formatter: (params: unknown) => string;
-    axisPointer: { label: { backgroundColor?: string } };
+    axisPointer: { type?: string; label?: { show?: boolean } };
   };
   return tooltip;
 };
@@ -105,8 +107,12 @@ describe("drill down tooltip", () => {
     expect(html).not.toContain("(");
   });
 
-  it("labels the axis pointer with the crosshair colour the dashboards use", () => {
-    expect(tooltipOf("h-bar").axisPointer.label).toHaveProperty("backgroundColor");
+  it("hides the category axis pointer chip, which covered the tick labels, and keeps the shadow", () => {
+    for (const type of ["h-bar", "bar"] as const) {
+      const pointer = tooltipOf(type).axisPointer;
+      expect(pointer.type).toBe("shadow");
+      expect(pointer.label?.show).not.toBe(true);
+    }
   });
 });
 
@@ -126,5 +132,23 @@ describe("drill down category labels", () => {
     expect(schema("h-bar", ["UNSET", "OK", "ERROR"]).category_label_width).toBe(9 * 4 + 6 + 2);
     expect(schema("h-bar", []).category_label_width).toBeUndefined();
     expect(schema("bar", ["UNSET", "ERROR"]).category_label_width).toBeUndefined();
+  });
+
+  it("asks the converter to draw every category label of a horizontal chart", () => {
+    const flag = (type: "h-bar" | "bar") =>
+      (
+        sidesPanelSchema({ id: "p", type, comparing: true, sides, labels: ["a"] }).config as {
+          axis_label_show_all?: boolean;
+        }
+      ).axis_label_show_all;
+    expect(flag("h-bar")).toBe(true);
+    expect(flag("bar")).toBeUndefined();
+  });
+
+  it("keeps a multi-line value on one line so its label cannot overlap the next one", () => {
+    const range = { start: 0, end: 1 } as Parameters<typeof sidesInjectedData>[1];
+    const rows = [{ label: "first line\n  second line\r\nthird", baseline: 0.5, selection: 0.25 }];
+    const [[row]] = sidesInjectedData(rows, range).data as Record<string, string>[][];
+    expect(row[X_ALIAS]).toBe("first line second line third");
   });
 });

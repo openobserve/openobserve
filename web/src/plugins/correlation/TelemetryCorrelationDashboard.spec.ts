@@ -13,14 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import TelemetryCorrelationDashboard from "./TelemetryCorrelationDashboard.vue";
 import CorrelationEventHeader from "./CorrelationEventHeader.vue";
 import store from "@/test/unit/helpers/store";
-import { useMetricsCorrelationDashboard } from "@/composables/useMetricsCorrelationDashboard";
+import {
+  metricWhereConditions,
+  useMetricsCorrelationDashboard,
+} from "@/composables/useMetricsCorrelationDashboard";
 import { nextTick } from "vue";
+import { groupMetricsByCategory } from "@/utils/metrics/metricGrouping";
 
 const mockFetchQueryDataWithHttpStream = vi.fn();
 const mockCancelStreamQueryBasedOnRequestId = vi.fn();
@@ -64,7 +68,11 @@ vi.mock("@/composables/useTraces", () => ({
 vi.mock("@/composables/useMetricsCorrelationDashboard", () => ({
   metricWhereConditions: vi.fn(() => ""),
   useMetricsCorrelationDashboard: vi.fn(() => ({
-    generateDashboard: vi.fn(() => ({ title: "Test Dashboard", panels: [] })),
+    generateDashboard: vi.fn(() => ({
+      title: "Test Dashboard",
+      panels: [],
+      tabs: [{ panels: [{ id: "panel" }] }],
+    })),
     generateLogsDashboard: vi.fn(() => ({ title: "Logs Dashboard", panels: [] })),
   })),
 }));
@@ -135,6 +143,14 @@ vi.mock("@/plugins/traces/components/TracesSearchResultList.vue", () => ({
   },
 }));
 
+vi.mock("./CorrelationAlertChart.vue", () => ({
+  default: {
+    name: "CorrelationAlertChart",
+    emits: ["empty"],
+    template: "<div data-test='alert-chart'></div>",
+  },
+}));
+
 vi.mock("@/views/Dashboards/RenderDashboardCharts.vue", () => ({
   default: {
     name: "RenderDashboardCharts",
@@ -148,6 +164,10 @@ const mockTranslations = {
   "correlation.allNoDataTitle": "No metric has data in this scope",
   "correlation.allNoDataScope": "{scope}, {window}",
   "correlation.allNoDataAction": "Show metrics without data",
+  "correlation.alertQueryFailed": "Couldn't load {stream}",
+  "correlation.alertQueryFailedMore": "Couldn't load {stream} and {count} more",
+  "correlation.alertQueryFailedIn": "The query of {alerts} in the {group} tab failed: {error}",
+  "metrics.groups.memory": "Memory",
   "correlation.correlatedStreamsFor": "Correlated Streams - {service}",
   "correlation.noMetricStreamsFor": "No metric streams found for this {kind}",
   "correlation.filters": "Filters",
@@ -304,6 +324,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       startTime: SOURCE_TS - FIVE_MIN_US,
       endTime: SOURCE_TS + FIVE_MIN_US,
     },
+    servedTimeRange: { startTime: SOURCE_TS - FIVE_MIN_US, endTime: SOURCE_TS + FIVE_MIN_US },
     mode: "embedded-tabs" as const,
     externalActiveTab: "logs",
   };
@@ -499,6 +520,26 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.text()).toMatch(new RegExp(`(^|\\D)${footer}`));
     },
   );
+
+  it.each([
+    { alert: "k8s_node_cpu_time", tab: "nodes" },
+    { alert: "k8s_pod_cpu_time", tab: "pods" },
+    { alert: undefined, tab: "pods" },
+  ])("opens on the $tab tab when the alert watches $alert", async ({ alert, tab }) => {
+    const alertRef = { id: "a1", name: "CPU high", query_type: "promql" };
+    wrapper = createWrapper({
+      externalActiveTab: "metrics",
+      matchedSetId: "k8s",
+      metricStreams: ["k8s_pod_cpu_time", "k8s_node_cpu_time"].map((stream_name) => ({
+        stream_name,
+        stream_type: "metrics",
+        filters: {},
+        ...(stream_name === alert ? { alerts: [alertRef] } : {}),
+      })),
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeOuterTab).toBe(tab);
+  });
 
   describe("unstableDimensionKeys computed", () => {
     it("should contain keys from additionalDimensions", () => {
@@ -1739,6 +1780,229 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.vm.noDataStreamNames.has("cpu_usage")).toBe(false);
       expect(selectedNames()).toContain("cpu_usage");
     });
+
+    const alertRef = { id: "a1", name: "CPU high", query_type: "promql", query: "cpu > 90" };
+    const alerting = (stream: any) => ({ ...stream, alerts: [alertRef] });
+
+    it.each([
+      {
+        check: "a probe",
+        streams: [mockMetricStreams[0], mockMetricStreams[1], alerting(mockMetricStreams[2])],
+        props: {},
+        noData: ["cpu_usage"],
+      },
+      {
+        check: "the served answer",
+        streams: [
+          { ...mockMetricStreams[0], has_data: true },
+          { ...mockMetricStreams[1], has_data: false },
+          { ...alerting(mockMetricStreams[2]), has_data: false },
+        ],
+        props: { trustServerDataCheck: true },
+        noData: ["memory_usage"],
+      },
+    ])(
+      "ticks the alert stream first and keeps it ticked when $check finds no data",
+      async ({ streams, props, noData }) => {
+        answerProbes(() => "empty");
+        wrapper = createWrapper({ externalActiveTab: "metrics", metricStreams: streams, ...props });
+        await flushPromises();
+
+        expect(wrapper.vm.selectedMetricStreams[0].stream_name).toBe("disk_io");
+        expect([...wrapper.vm.noDataStreamNames].sort()).toEqual(noData);
+        const probed = mockFetchQueryDataWithHttpStream.mock.calls
+          .map((c: any[]) => c[0]?.queryReq?.query?.sql ?? "")
+          .filter((q: string) => q.startsWith("SELECT _timestamp"));
+        expect(probed.filter((q: string) => q.includes("disk_io"))).toEqual([]);
+        if (props.trustServerDataCheck) expect(probed).toEqual([]);
+
+        answerProbes(() => "rows");
+        await wrapper.setProps({
+          timeRange: { startTime: SOURCE_TS - 2 * FIVE_MIN_US, endTime: SOURCE_TS + FIVE_MIN_US },
+        });
+        await flushPromises();
+        expect(wrapper.vm.noDataStreamNames.size).toBe(0);
+
+        await wrapper.setProps({ metricStreams: streams.map((s: any) => ({ ...s })) });
+        await flushPromises();
+        expect(wrapper.vm.noDataStreamNames.size).toBe(0);
+      },
+    );
+
+    it("notes a group whose automatic picks all had no data, until the user changes the picks", async () => {
+      wrapper = createWrapper({
+        externalActiveTab: "metrics",
+        metricGroupDefinitions: [{ id: "infra", labelKey: "metrics.groups.compute", icon: "cpu" }],
+        metricStreams: [
+          { ...alerting(mockMetricStreams[2]), has_data: true },
+          { ...mockMetricStreams[0], has_data: false },
+          { ...mockMetricStreams[1], has_data: false },
+        ],
+      });
+      await flushPromises();
+      const note = () => wrapper.find('[data-test="telemetry-correlation-group-no-data"]');
+      expect(wrapper.find('[data-test="telemetry-correlation-all-no-data"]').exists()).toBe(false);
+      expect(wrapper.findAll('[data-test="alert-chart"]')).toHaveLength(1);
+      expect(note().exists()).toBe(true);
+
+      wrapper.vm.toggleMetricStream(mockMetricStreams[0]);
+      wrapper.vm.toggleMetricStream(mockMetricStreams[0]);
+      await flushPromises();
+      expect(note().exists()).toBe(false);
+    });
+
+    it("widens the note's scope by dropping the last chip, and asks again under it", async () => {
+      const { useServiceCorrelation } = await import("@/composables/useServiceCorrelation");
+      const { ref } = await import("vue");
+      vi.mocked(useServiceCorrelation).mockReturnValueOnce({
+        semanticGroups: ref([
+          { id: "k8s-namespace", display: "K8s Namespace", fields: ["k8s_namespace_name"] },
+          { id: "k8s-deployment", display: "K8s Deployment", fields: ["k8s_deployment_name"] },
+        ]),
+        loadSemanticGroups: vi.fn(),
+      } as any);
+      const actual = await vi.importActual<any>("@/composables/useMetricsCorrelationDashboard");
+      vi.mocked(metricWhereConditions).mockImplementation(actual.metricWhereConditions);
+      onTestFinished(() => vi.mocked(metricWhereConditions).mockImplementation(() => ""));
+      const schema = {
+        metrics_meta: {},
+        schema: [{ name: "k8s_namespace_name" }, { name: "k8s_deployment_name" }],
+      };
+      const cached = store.state.streams.metrics;
+      store.state.streams.metrics = { cpu_usage: schema, disk_io: schema };
+      onTestFinished(() => void (store.state.streams.metrics = cached));
+      answerProbes(() => "rows");
+      const filters = { k8s_namespace_name: "shop", k8s_deployment_name: "cart" };
+      wrapper = createWrapper({
+        externalActiveTab: "metrics",
+        matchedDimensions: { "k8s-namespace": "shop", "k8s-deployment": "cart" },
+        additionalDimensions: {},
+        chipDimensions: filters,
+        trustServerDataCheck: true,
+        metricGroupDefinitions: [{ id: "infra", labelKey: "metrics.groups.compute", icon: "cpu" }],
+        metricStreams: [
+          { ...alerting(mockMetricStreams[2]), filters, has_data: true },
+          { ...mockMetricStreams[0], filters, has_data: false },
+        ],
+      });
+      await flushPromises();
+      const widen = () => wrapper.find('[data-test="telemetry-correlation-group-no-data-widen"]');
+      const chips = () => wrapper.vm.activeChips.map((chip: any) => chip.key);
+      expect(chips()).toEqual(["k8s_namespace_name", "k8s_deployment_name"]);
+      // A pick shown first under another outer tab was never on screen, so no check hid it.
+      wrapper.vm.autoHiddenStreams.clear();
+
+      await widen().trigger("click");
+      await flushPromises();
+      const probed = mockFetchQueryDataWithHttpStream.mock.calls
+        .map((c: any[]) => c[0]?.queryReq?.query?.sql ?? "")
+        .filter((q: string) => q.startsWith("SELECT _timestamp"));
+      expect(chips()).toEqual(["k8s_namespace_name"]);
+      expect(probed).toHaveLength(1);
+      expect(probed[0]).toContain("cpu_usage");
+      expect(probed[0]).not.toContain("cart");
+      expect(selectedNames()).toEqual(["cpu_usage", "disk_io"]);
+      expect(wrapper.vm.activeAlertCharts[0].stream.filters).toEqual({
+        k8s_namespace_name: "shop",
+      });
+      expect(wrapper.find('[data-test="telemetry-correlation-group-no-data"]').exists()).toBe(
+        false,
+      );
+
+      wrapper.vm.pendingDimensions["k8s-namespace"] = "checkout";
+      wrapper.vm.applyDimensionChanges();
+      await flushPromises();
+      expect(wrapper.vm.activeAlertCharts[0].stream.filters).toEqual({
+        k8s_namespace_name: "checkout",
+      });
+    });
+
+    it.each([
+      { charts: "memory found nothing", cpuError: "", memoryError: "", failed: "" },
+      {
+        charts: "memory failed",
+        cpuError: "",
+        memoryError: "unknown label",
+        failed: "Couldn't load memory_usage",
+      },
+      {
+        charts: "memory failed, then the user picks None",
+        cpuError: "",
+        memoryError: "unknown label",
+        failed: "Couldn't load memory_usage",
+        none: true,
+      },
+      {
+        charts: "both failed",
+        cpuError: "timeout",
+        memoryError: "unknown label",
+        failed: "Couldn't load memory_usage and 1 more",
+      },
+    ])(
+      "calls the whole tab empty only when every alert chart found nothing, else names a hidden failure ($charts)",
+      async ({ cpuError, memoryError, failed, none }: any) => {
+        const original = vi.mocked(groupMetricsByCategory).getMockImplementation()!;
+        onTestFinished(() => {
+          vi.mocked(groupMetricsByCategory).mockImplementation(original);
+        });
+        vi.mocked(groupMetricsByCategory).mockImplementation((streams: any[]) => {
+          const cpu = streams.filter((st) => st.stream_name === "cpu_usage");
+          const rest = streams.filter((st) => st.stream_name !== "cpu_usage");
+          return { byGroup: { compute: cpu, memory: rest }, groups: [] } as any;
+        });
+        wrapper = createWrapper({
+          externalActiveTab: "metrics",
+          metricGroupDefinitions: [
+            { id: "compute", labelKey: "metrics.groups.compute", icon: "cpu" },
+            { id: "memory", labelKey: "metrics.groups.memory", icon: "memory" },
+          ],
+          metricStreams: [
+            { ...alerting(mockMetricStreams[0]), has_data: false },
+            { ...alerting(mockMetricStreams[1]), has_data: false },
+            { ...mockMetricStreams[2], has_data: false },
+          ],
+        });
+        await flushPromises();
+        const whole = () => wrapper.find('[data-test="telemetry-correlation-all-no-data"]');
+        const chart = (stream: string) =>
+          wrapper
+            .findAllComponents({ name: "CorrelationAlertChart" })
+            .find((c: any) => c.vm.$attrs.stream?.stream_name === stream);
+        const hidden = (stream: string) => !!chart(stream).element.closest(".hidden");
+        expect(whole().exists()).toBe(false);
+        expect([hidden("cpu_usage"), hidden("memory_usage")]).toEqual([false, true]);
+
+        const failure = () => wrapper.find('[data-test="telemetry-correlation-alert-failed"]');
+        chart("cpu_usage").vm.$emit("empty", !cpuError, cpuError);
+        await flushPromises();
+        expect(whole().exists()).toBe(false);
+
+        chart("memory_usage").vm.$emit("empty", !memoryError, memoryError);
+        await flushPromises();
+        expect(whole().exists()).toBe(!failed);
+        expect(failure().exists()).toBe(!!failed);
+        if (!failed) return;
+        expect(failure().text()).toContain(failed);
+        expect(failure().text()).toContain(
+          "The query of CPU high in the Memory tab failed: unknown label",
+        );
+
+        expect(chart("memory_usage")).toBeUndefined();
+        if (none) {
+          for (const s of [...wrapper.vm.selectedMetricStreams]) wrapper.vm.toggleMetricStream(s);
+          await flushPromises();
+          expect([failure().exists(), whole().exists()]).toEqual([false, false]);
+          expect(wrapper.text()).toContain("No metrics");
+          return;
+        }
+        await failure()
+          .get('[data-test="telemetry-correlation-alert-failed-retry"]')
+          .trigger("click");
+        await flushPromises();
+        expect(failure().exists()).toBe(false);
+        expect(hidden("memory_usage")).toBe(true);
+      },
+    );
 
     it("shows the every-metric-empty state, whose action expands the group", async () => {
       wrapper = createWrapper({

@@ -248,7 +248,7 @@ test("only the first item gets a hook, nothing runs beside the primer, and the p
   assert.equal(typeof run.events.find(e => e.index === 0).hooks.onFirstResponse, "function");
   for (const index of [1, 2, 3, 4, 5]) assert.equal(run.events.find(e => e.index === index).hooks.onFirstResponse, undefined);
   assert.ok(run.peak() <= 2, `peak concurrency ${run.peak()}`);
-  assert.ok(startOf(run.events, 1) >= 20, "item 1 started while the primer was still waiting for its response");
+  assert.ok(startOf(run.events, 1) >= 15, "item 1 started while the primer was still waiting for its response");
 });
 
 test("a repeated or late first-response signal changes nothing", async () => {

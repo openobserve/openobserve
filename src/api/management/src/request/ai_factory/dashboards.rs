@@ -31,30 +31,6 @@ fn licensed() -> bool {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/dashboards/{name}",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryDashboard",
-    summary = "AI Factory: dashboard definition",
-    description = "A dashboard definition that ships with the AI Factory app: facility, gpu-fleet, compute-fabric or compute-trays.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("name" = String, Path, description = "Dashboard name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "get"}))
-    )
-)]
 pub async fn get_ai_factory_dashboard(
     Path((_org_id, name)): Path<(String, String)>,
 ) -> HttpResponse {

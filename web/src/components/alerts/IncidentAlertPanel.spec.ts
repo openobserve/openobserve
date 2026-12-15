@@ -24,7 +24,7 @@ import incidents from "@/services/incidents";
 import { queryClient } from "@/composables/query/queryClient";
 import { makeAlertSectionRouter } from "@/test/unit/helpers/alertSectionRouter";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import { incidentTime, incidentUnfold } from "@/utils/incidents/incidentUnfold";
+import { incidentTime } from "@/utils/incidents/incidentUnfold";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { IncidentAlertSummary } from "@/utils/incidents/incidentUnfold";
 import type { IncidentAlertListRow } from "@/utils/incidents/incidentAlertPanel";
@@ -185,10 +185,10 @@ describe("IncidentAlertPanel", () => {
 
   it("heads with the name, its tag and where it reads from, and closes from the title row", async () => {
     const wrapper = await mountPanel({
-      summary: summary({ tag: "alerts.incidents.unfold.firstToFire" }),
+      summary: summary({ tag: "alerts.incidents.unfold.disabled" }),
     });
     expect(text(wrapper, "header")).toMatch(
-      /go_gc_rate_high.*Metrics · go_gc_duration_seconds_count · K8s library.*First to fire/,
+      /go_gc_rate_high.*Metrics · go_gc_duration_seconds_count · K8s library.*Disabled/,
     );
     await wrapper.get('[data-test="incident-alert-panel-close"]').trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
@@ -470,23 +470,16 @@ describe("IncidentAlertPanel", () => {
   });
 
   it("carries external identity from the graph and only links its source", async () => {
-    const external = incidentUnfold(
-      {
-        status: "open",
-        firstAlertAt: FIRST,
-        now: NOW,
-        triggers: [
-          {
-            alert_id: "external-record",
-            alert_name: "External alert",
-            alert_fired_at: FIRST,
-            alert_kind: "external",
-            source_url: "https://example.com/alert",
-          },
-        ],
-      },
-      i18n.global.t,
-    ).alerts["alert-external-record"];
+    const external: IncidentAlertSummary = {
+      alertId: "external-record",
+      name: "External alert",
+      alertKind: "external",
+      sourceUrl: "https://example.com/alert",
+      tone: "info",
+      count: 1,
+      first: FIRST,
+      last: FIRST,
+    };
     const wrapper = await mountPanel({ summary: external, row: undefined });
     expect(getDetail).not.toHaveBeenCalled();
     expect(getHistory).not.toHaveBeenCalled();

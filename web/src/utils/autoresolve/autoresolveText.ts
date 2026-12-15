@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { NAME_MAX } from "@/components/autoresolve/AutoResolveSavedForm.schema";
 import { getIntlLocale } from "@/locales";
 import {
   autoresolveErrorApprovers,
@@ -31,6 +32,7 @@ import {
   type AutoResolveRun,
   type AutoResolveRunRow,
   type AutoResolveRunState,
+  type AutoResolveSaved,
   type AutoResolveSavedTrigger,
   type AutoResolveStepState,
   type AutoResolveTrigger,
@@ -38,6 +40,11 @@ import {
 import type { RcaStep, RcaToolCall } from "@/services/incidents";
 import store from "@/stores";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
+import {
+  linkedAlerts,
+  linkedAlertState,
+  type LinkedAlerts,
+} from "@/utils/autoresolve/alertAutoResolve";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { unfoldDuration } from "@/utils/incidents/incidentUnfold";
 import type { StepperStage } from "@/utils/incidents/rcaThread";
@@ -96,7 +103,7 @@ const VERDICT_STATES: ReadonlySet<AutoResolveRunState> = new Set([
   "worse",
 ]);
 
-/** Ends a run reaches only after it asked for approval. */
+/** Ends a run reaches after it asked for approval; a cancelled wait is declined without asking. */
 const ASKED_ENDS: ReadonlySet<AutoResolveRunState> = new Set(["declined", "lapsed"]);
 
 /** A step of the current plan in one of these ran, so the run can no longer take a connection. */
@@ -196,6 +203,7 @@ type TurnRun = Pick<
 
 // Declined and lapsed runs also land on Outcome; the state badge says how the run ended.
 const STAGE_INDEX: Record<AutoResolveRunState, number> = {
+  waiting_analysis: 0,
   investigating: 0,
   waiting_approval: 1,
   proceeding: 2,
@@ -418,14 +426,21 @@ export function checkRan(run: Pick<AutoResolveRun, "state" | "steps">): boolean 
   return run.state === "no_change" && run.steps.some((s) => RAN_STEP_STATES.has(s.state));
 }
 
+/** A person cancelled the run while it waited for its incident's analysis: declined, never planned. */
+export const isCancelledWait = (run: Pick<AutoResolveRun, "state" | "plan">): boolean =>
+  run.state === "declined" && !run.plan;
+
 /** Keys of the stages an ended run never reached; its stepper shows them skipped, not done. */
 export function skippedStages(
-  run: Pick<AutoResolveRun, "state" | "steps" | "approved_at_us" | "approval_deadline_us">,
+  run: Pick<AutoResolveRun, "state" | "steps" | "approved_at_us" | "approval_deadline_us" | "plan">,
 ): string[] {
   if (!isTerminalRunState(run.state)) return [];
   const proceeded =
     run.approved_at_us !== null || run.steps.some((s) => RAN_STEP_STATES.has(s.state));
-  const asked = proceeded || run.approval_deadline_us !== null || ASKED_ENDS.has(run.state);
+  const asked =
+    proceeded ||
+    run.approval_deadline_us !== null ||
+    (ASKED_ENDS.has(run.state) && !isCancelledWait(run));
   const reached = { ask: asked, proceed: proceeded, check: checkRan(run) };
   return Object.entries(reached)
     .filter(([, yes]) => !yes)
@@ -485,21 +500,7 @@ export function approversSentence(
   return raw(sentenceStart(parts.join(t("autoresolve.approvers.separator")), locale));
 }
 
-/** The refusal a saved AutoResolve's trigger switch shows for each MCP this person cannot approve through. */
-export function cannotApproveTexts(
-  connections: readonly AutoResolveConnectionRef[],
-  canApprove: ReadonlyMap<string, boolean>,
-  approvers: readonly AutoResolveApprover[],
-  t: TranslateFn,
-): I18nText[] {
-  const names = approvers.length ? approversSentence(approvers, t) : t("autoresolve.orgAdmins");
-  // An MCP missing from the summary is one this person cannot read, so cannot approve through.
-  return connections
-    .filter((c) => canApprove.get(c.id) !== true)
-    .map((c) => cannotApproveText(c.name, names, t));
-}
-
-/** Why saving an AutoResolve or switching its trigger was refused, as one sentence. */
+/** Why saving an AutoResolve or changing what it starts from was refused, as one sentence. */
 export function savedRefusal(error: unknown, t: TranslateFn): I18nText {
   const connection = autoresolveErrorConnection(error);
   const approvers = autoresolveErrorApprovers(error);
@@ -510,12 +511,114 @@ export function savedRefusal(error: unknown, t: TranslateFn): I18nText {
   return message ? raw(message) : t("autoresolve.saved.saveFailed");
 }
 
-/** The state a saved AutoResolve's trigger shows; null for one only a person starts. */
-export const triggerState = (trigger: AutoResolveSavedTrigger): "on" | "off" | "paused" | null => {
-  if (trigger.kind === "person") return null;
-  if (trigger.enabled) return "on";
-  return trigger.paused_for_reapproval ? "paused" : "off";
-};
+/** "a", "a and b", "a, b and c": no serial comma, so it reads right nested inside a sentence. */
+export const andList = (parts: readonly string[], t: TranslateFn): I18nText =>
+  parts.length < 2
+    ? raw(parts[0])
+    : t("autoresolve.saved.impact.list", {
+        head: raw(parts.slice(0, -1).join(", ")),
+        last: raw(parts[parts.length - 1]),
+      });
+
+/** Alert names as `andList`, ending with how many more the person cannot see. */
+export const alertsList = ({ names, hidden }: LinkedAlerts, t: TranslateFn): I18nText =>
+  andList(
+    hidden
+      ? [...names, t("autoresolve.saved.startsFrom.alertsHidden", { count: hidden }, hidden)]
+      : names,
+    t,
+  );
+
+/** What saving an edit changes for the alerts that start the AutoResolve; null when nothing. */
+export function savedImpactText(
+  saved: Pick<AutoResolveSaved, "name" | "goal" | "connections" | "triggers">,
+  edit: { name: string; goal: string; connections: readonly AutoResolveConnectionRef[] },
+  t: TranslateFn,
+): I18nText | null {
+  const alerts = linkedAlerts(saved);
+  const count = alerts.names.length + alerts.hidden;
+  if (!count) return null;
+
+  const namesOnlyIn = (
+    list: readonly AutoResolveConnectionRef[],
+    other: readonly AutoResolveConnectionRef[],
+  ) => {
+    const ids = new Set(other.map((c) => c.id));
+    return list.filter((c) => !ids.has(c.id)).map((c) => c.name);
+  };
+  const added = namesOnlyIn(edit.connections, saved.connections);
+  const removed = namesOnlyIn(saved.connections, edit.connections);
+
+  const changes: I18nText[] = [];
+  const effects: I18nText[] = [];
+  if (edit.name.trim() !== saved.name.trim()) {
+    changes.push(t("autoresolve.saved.impact.changesName"));
+  }
+  if (edit.goal.trim() !== saved.goal.trim()) {
+    changes.push(t("autoresolve.saved.impact.changesGoal"));
+    effects.push(t("autoresolve.saved.impact.useGoal"));
+  }
+  if (added.length) {
+    const mcps = andList(added, t);
+    changes.push(t("autoresolve.saved.impact.adds", { mcps }));
+    effects.push(t("autoresolve.saved.impact.canUse", { mcps }));
+  }
+  if (removed.length) {
+    const mcps = andList(removed, t);
+    changes.push(t("autoresolve.saved.impact.removes", { mcps }));
+    effects.push(t("autoresolve.saved.impact.cannotUse", { mcps }));
+  }
+  if (!changes.length) return null;
+  if (!effects.length) effects.push(t("autoresolve.saved.impact.showName"));
+
+  const listed = alertsList(alerts, t);
+  return t("autoresolve.saved.impact.sentence", {
+    changes: andList(changes, t),
+    alerts: alerts.names.length
+      ? t("autoresolve.saved.impact.alerts", { count, names: listed }, count)
+      : listed,
+    next: t("autoresolve.saved.impact.nextRuns", count),
+    effects: andList(effects, t),
+  });
+}
+
+/** What starts a saved AutoResolve: one sentence per kind of link, "A person starts it" with none. */
+export function savedRunsWhen(
+  triggers: readonly AutoResolveSavedTrigger[],
+  t: TranslateFn,
+): I18nText {
+  if (!triggers.length) return t("autoresolve.saved.kind.person");
+  const alerts: string[] = [];
+  const incidents: string[] = [];
+  const hidden = { alert: 0, incident: 0 };
+  const deleted = new Set<AutoResolveSavedTrigger["kind"]>();
+  for (const link of triggers) {
+    if (linkedAlertState(link) === "hidden") hidden[link.kind] += 1;
+    else if (link.alert_name === null) deleted.add(link.kind);
+    else (link.kind === "alert" ? alerts : incidents).push(link.alert_name);
+  }
+  const parts: string[] = [];
+  if (alerts.length && hidden.alert) {
+    const listed = alertsList({ names: alerts, hidden: hidden.alert }, t);
+    parts.push(t("autoresolve.saved.runsWhenAlerts", { alerts: listed }));
+  } else if (alerts.length === 1) {
+    parts.push(t("autoresolve.saved.runsWhenAlert", { alert: raw(alerts[0]) }));
+  } else if (alerts.length) {
+    parts.push(t("autoresolve.saved.runsWhenAlerts", { alerts: raw(alerts.join(", ")) }));
+  } else if (hidden.alert) {
+    parts.push(t("autoresolve.saved.runsWhenAlertHidden", { count: hidden.alert }, hidden.alert));
+  }
+  for (const alert of incidents) {
+    parts.push(t("autoresolve.saved.runsWhenIncident", { alert: raw(alert) }));
+  }
+  if (hidden.incident) {
+    const count = hidden.incident;
+    parts.push(t("autoresolve.saved.runsWhenIncidentHidden", { count }, count));
+  }
+  if (deleted.has("alert")) parts.push(t("autoresolve.saved.runsWhenAlertGone"));
+  if (deleted.has("incident")) parts.push(t("autoresolve.saved.runsWhenIncidentGone"));
+  return raw(parts.join("; "));
+}
 
 /** The connections a run was started with, once each; a run without that list falls back to its steps'. */
 export function runConnections(
@@ -551,6 +654,18 @@ export function removedChips(
 export function connectionLimitText(chosen: number, cap: number, t: TranslateFn): I18nText | null {
   if (chosen === 0) return t("autoresolve.connectionPicker.chooseOne");
   return chosen >= cap ? t("autoresolve.connectionPicker.upTo", { mcps: mcpCount(cap, t) }) : null;
+}
+
+/** A saved AutoResolve's name: the goal's first words within the server's limit, numbered while taken. */
+export function nameFromGoal(goal: string, taken: readonly string[]): string {
+  const base = firstWords(goal, NAME_MAX);
+  const used = new Set(taken);
+  let name = base;
+  for (let n = 2; used.has(name); n += 1) {
+    const suffix = ` ${n}`;
+    name = `${firstWords(base, NAME_MAX - suffix.length)}${suffix}`;
+  }
+  return name;
 }
 
 /** A picker with no MCPs: the org has none yet, or none this person may use. */
@@ -795,6 +910,18 @@ function cutLine(line: string, more: boolean): string {
   if (!cut && !more) return chars.join("");
   const kept = chars.slice(0, cut ? EVIDENCE_LINE_CHARS - 1 : chars.length).join("");
   return `${kept.trimEnd().replace(/[.,;:]+$/, "")}…`;
+}
+
+const DANGLING = /[\s.,;:\-\u2013\u2014]+$/;
+
+// Counted in code points, as the server counts a name.
+function firstWords(text: string, max: number): string {
+  const chars = [...text.trim().replace(/\s+/g, " ")];
+  if (chars.length <= max) return chars.join("");
+  const kept = chars.slice(0, max);
+  const wordEnd = chars[max] === " " ? max : kept.lastIndexOf(" ");
+  const words = wordEnd > 0 ? kept.slice(0, wordEnd) : kept;
+  return words.join("").replace(DANGLING, "") || kept.join("");
 }
 
 function cannotApproveText(mcp: string, approvers: I18nText, t: TranslateFn): I18nText {

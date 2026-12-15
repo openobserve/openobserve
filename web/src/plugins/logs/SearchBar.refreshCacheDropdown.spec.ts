@@ -44,6 +44,7 @@ describe("SearchBar — Refresh Cache & Run Query dropdown visibility (#14488)",
       name: "ODropdownItem",
       template:
         '<div class="o-dropdown-item-stub" v-bind="$attrs" @click="$emit(\'select\')"><slot name="icon-left" /><slot /></div>',
+      props: ["description"],
       emits: ["select"],
     },
     ODropdownSub: {
@@ -137,5 +138,19 @@ describe("SearchBar — Refresh Cache & Run Query dropdown visibility (#14488)",
 
     expect(visibleOnLogsTab).toBe(true);
     expect(visibleOnVisualizeTab).toBe(true);
+  });
+
+  it("describes the Live Mode item through ODropdownItem's description, not hand-styled lines", async () => {
+    store.state.zoConfig.auto_query_enabled = true;
+    wrapper = mountSearchBar();
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    await nextTick();
+
+    const item = liveModeItem()!;
+    expect(item.props("description")).toBe(
+      "Auto-run query on filter/time changes · Applies to Logs and Traces",
+    );
+    expect(item.find(".text-xs").exists()).toBe(false);
+    expect(item.find(".font-medium").exists()).toBe(false);
   });
 });

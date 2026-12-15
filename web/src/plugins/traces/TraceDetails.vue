@@ -170,7 +170,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OTooltip side="bottom" :content="t('onlineEvals.manualEvaluation.titles.trace')" />
             </OButton>
 
-            <template v-if="canAnnotateContext">
+            <template v-if="canAnnotateContext && queuesAccess.visible">
               <TraceAnnotateMenu
                 v-if="queuesAccess.allowed"
                 ref-type="trace"
@@ -197,7 +197,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
 
             <OButton
-              v-if="canAnnotateContext"
+              v-if="canAnnotateContext && queuesAccess.visible"
               data-test="trace-details-dataset-trace-btn"
               variant="outline"
               size="icon-xs"
@@ -477,7 +477,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:model-value="setShowCriticalPath"
             />
             <OSwitch
-              v-if="activeTab === 'waterfall'"
+              v-if="activeTab === 'waterfall' && correlationAccess.visible"
               :model-value="showLanes"
               :label="t('requestTimeline.logsAndMetrics')"
               size="sm"
@@ -1771,7 +1771,7 @@ export default defineComponent({
       value: string;
       operator: "=" | "!=";
     }) => {
-      const term = buildFilterTerm(field, value, operator);
+      const term = buildFilterTerm(quoteSqlIdentifierIfNeeded(field), value, operator);
       localEditorValue.value = applyFilterTerm(term, localEditorValue.value);
       areFiltersAdded.value = true;
 
@@ -2146,6 +2146,8 @@ export default defineComponent({
     // Annotating a trace is the same capability as queuing it into AI
     // Observability's review Queues, so it shares that gate.
     const queuesAccess = useLockedAffordance("queues");
+    // The Logs and metrics lanes ride on the correlation service.
+    const correlationAccess = useLockedAffordance("correlation");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Fully resolved — used wherever the OLD hide-entirely boolean fed a
     // downstream prop (e.g. the sidebar's own annotate buttons), which must
@@ -3689,7 +3691,7 @@ export default defineComponent({
       value: string;
       operator: "=" | "!=";
     }) => {
-      const term = buildFilterTerm(field, value, operator);
+      const term = buildFilterTerm(quoteSqlIdentifierIfNeeded(field), value, operator);
       // viewTracesWithQuery clears the pending sidebar filters, so they go into the query first.
       const query = mergePendingFilters(localEditorValue.value, searchObj.data.editorValue ?? "");
       viewTracesWithQuery(mergeFilterTerm(term, query));
@@ -3964,6 +3966,7 @@ export default defineComponent({
       canAnnotate,
       canAnnotateContext,
       queuesAccess,
+      correlationAccess,
       openUpgradeDialog,
       traceEvaluationRange,
       datasetOpen,

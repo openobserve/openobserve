@@ -3,6 +3,7 @@ import useEnterpriseRoutes from "./useEnterpriseRoutes";
 import enLocale from "@/locales/languages/en-US.json";
 import store from "@/stores";
 import config from "@/aws-exports";
+import { routeLockedFeature } from "@/utils/featureGate";
 
 /** Every `meta.titleKey` in a route tree, children included. */
 const collectTitleKeys = (routes: any[]): string[] =>
@@ -147,6 +148,15 @@ describe("useEnterpriseRoutes.ts", () => {
       const routes = useEnterpriseRoutes();
       const iamRoute = routes.find((route: any) => route.name === "iam");
       expect(iamRoute.path).toBe("iam");
+    });
+
+    it("redirects the IAM root to Users in the route record, keeping the query", () => {
+      const routes = useEnterpriseRoutes();
+      const iamRoute = routes.find((route: any) => route.name === "iam");
+      expect(iamRoute.redirect({ query: { org_identifier: "o1" } })).toEqual({
+        name: "users",
+        query: { org_identifier: "o1" },
+      });
     });
 
     // Test 8: Should have iam route component
@@ -423,6 +433,8 @@ describe("useEnterpriseRoutes.ts", () => {
     });
 
     it.each([
+      ["advisor", "telemetryAdvisor"],
+      ["advisor/settings", "telemetryAdvisorSettings"],
       ["fleet", "fleet"],
       ["fleet/configurations/:id", "fleetConfigEditor"],
     ])("should register the Fleet route %s as %s", (path, name) => {
@@ -434,7 +446,7 @@ describe("useEnterpriseRoutes.ts", () => {
     // Test 37: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows = 22
     it("should have enterprise routes structure", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(28);
+      expect(routes.length).toBe(31);
     });
 
     it("registers the AI Factory tabs under one licence-gated parent", () => {
@@ -502,7 +514,7 @@ describe("useEnterpriseRoutes.ts", () => {
     // Test 38: Should add all routes when both flags are true (iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows + onboarding = 23)
     it("should add all routes when both flags are true", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(29);
+      expect(routes.length).toBe(32);
     });
 
     // Test 39: Should have all IAM children when both flags are true
@@ -736,6 +748,16 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(find(useEnterpriseRoutes(), name).meta.licenseFeature).toBe(feature);
     });
 
+    it("locks the Incident Map page when either Incidents or Traces is locked", () => {
+      const meta = find(useEnterpriseRoutes(), "incidentMap").meta;
+      expect(meta).toMatchObject({ licenseFeature: "incidents", alsoLicenseFeature: "traces" });
+      const lockedBy = (...keys: string[]) =>
+        routeLockedFeature({ meta }, (key) => keys.includes(key));
+      expect(lockedBy("traces")).toBe("traces");
+      expect(lockedBy("incidents")).toBe("incidents");
+      expect(lockedBy()).toBeNull();
+    });
+
     it("sends /investigate to Home's AI tab with the SRE agent picked, keeping the org", () => {
       const route = find(useEnterpriseRoutes(), "autoInvestigate");
       expect(route.path).toBe("investigate");
@@ -743,6 +765,20 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(route.redirect({ query: { org_identifier: "default" } })).toEqual({
         name: "home",
         query: { org_identifier: "default", tab: "ai", agent: "sre" },
+      });
+    });
+
+    it("sends /investigate to the not-found page on an OSS build", async () => {
+      const config = await import("@/aws-exports");
+      config.default.isEnterprise = "false";
+      config.default.isCloud = "false";
+      const route = find(useEnterpriseRoutes(), "autoInvestigate");
+      expect(
+        route.redirect({ path: "/investigate", query: { org_identifier: "default" } }),
+      ).toMatchObject({
+        name: "notFound",
+        params: { catchAll: ["investigate"] },
+        query: { org_identifier: "default" },
       });
     });
 
@@ -792,7 +828,11 @@ describe("useEnterpriseRoutes.ts", () => {
   describe("private locations edition gate", () => {
     const find = (routes: any[], name: string): any =>
       routes.flatMap((r) => [r, ...(r.children ?? [])]).find((r) => r.name === name);
-    const to = { query: { org_identifier: "acme" }, fullPath: "/synthetic/private-locations/1" };
+    const to = {
+      path: "/synthetic/private-locations/1",
+      query: { org_identifier: "acme" },
+      fullPath: "/synthetic/private-locations/1",
+    };
 
     afterEach(() => {
       config.isEnterprise = "false";
@@ -800,15 +840,18 @@ describe("useEnterpriseRoutes.ts", () => {
       store.state.zoConfig = {};
     });
 
-    it("sends an OSS build to the locked screen instead of rendering 'Location not found'", () => {
+    it("sends an OSS build to the not-found page instead of rendering 'Location not found'", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
       store.state.zoConfig = {};
       const next = vi.fn();
       find(useEnterpriseRoutes(), "synthetic-private-location").beforeEnter(to, {}, next);
       expect(next).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "privateLocations", org_identifier: "acme", redirect: to.fullPath },
+        name: "notFound",
+        params: { catchAll: ["synthetic", "private-locations", "1"] },
+        query: { org_identifier: "acme" },
+        hash: undefined,
+        replace: true,
       });
     });
 

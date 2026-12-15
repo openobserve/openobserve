@@ -117,7 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -147,7 +147,7 @@ import {
   costByDimensionSql,
   costByModelSql,
   toAttributionRows,
-  type AttributionTotals,
+  type AttributionHit,
 } from "./llmAttribution";
 import { FILTER_COLUMNS, type FilterDim } from "./llmInsightsDrill";
 
@@ -173,19 +173,16 @@ const store = useStore();
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 const { getStream } = useStreams(t);
 const { executeQuery, cancelAll } = useLLMStreamQuery();
-// The dashboard unmounts this panel mid-query when a load is cancelled.
-onUnmounted(cancelAll);
 
 const dim = ref<FilterDim>("model");
 const schemaColumns = ref<Set<string>>(new Set());
-const hits = ref<any[]>([]);
-const totals = ref<AttributionTotals | null>(null);
+const hits = ref<AttributionHit[]>([]);
 const loading = ref(false);
 const failed = ref(false);
 let seq = 0;
 
 const columnPresent = computed(() => schemaColumns.value.has(FILTER_COLUMNS[dim.value]));
-const result = computed(() => toAttributionRows(hits.value, totals.value));
+const result = computed(() => toAttributionRows(hits.value));
 // Spend in the window, none of it carrying a value: only an Unattributed row.
 const noneAttributed = computed(
   () =>
@@ -279,11 +276,7 @@ const segments = computed<SegmentedBarSegment[]>(() =>
 // The total reads as a lower bound ("≥ $x") or unknown when some tokens had no price.
 const totalText = computed(() => {
   const total = `$${formatCost(result.value.total)}`;
-  const kind = costKind(
-    result.value.total,
-    Number(totals.value?.tokens) || 0,
-    Number(totals.value?.unpriced) || 0,
-  );
+  const kind = costKind(result.value.total, result.value.totalTokens, result.value.totalUnpriced);
   if (kind === "partial") return t("llmDataTrust.cost.atLeast", { cost: total });
   if (kind === "unknown") return t("llmDataTrust.cost.unknown");
   return total;
@@ -316,46 +309,51 @@ function onRowClick(row: Row) {
   if (row.kind === "value") emit("filter", dim.value, row.value);
 }
 
-async function loadSchema() {
-  if (!props.stream) return;
+async function streamColumns(stream: string): Promise<Set<string>> {
   try {
-    const s = await getStream(props.stream, "traces", true);
-    schemaColumns.value = new Set((s?.schema ?? []).map((f: any) => f.name));
+    const s = await getStream(stream, "traces", true);
+    return new Set((s?.schema ?? []).map((f: any) => f.name));
   } catch {
-    schemaColumns.value = new Set();
+    return new Set();
   }
 }
 
+// Fetched once per stream and awaited by every load, so none runs on another stream's columns.
+let schema: { stream: string; columns: Promise<Set<string>> } | null = null;
+
 async function load() {
-  const column = FILTER_COLUMNS[dim.value];
-  const cols = { hasCostStatus: schemaColumns.value.has("gen_ai_usage_cost_status") };
-  // Bump first, so a query still in flight for the previous dimension cannot land.
+  // Bump first, so a load still in flight for the previous inputs cannot land; then stop its scan on the server.
   const mine = ++seq;
-  if (!props.stream || !schemaColumns.value.has(column)) {
+  cancelAll();
+  const { stream, scope, startTime, endTime } = props;
+  const by = dim.value;
+  const column = FILTER_COLUMNS[by];
+  loading.value = !!stream;
+  failed.value = false;
+  if (!stream) {
     hits.value = [];
-    totals.value = null;
+    return;
+  }
+  if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
+  const known = await schema.columns;
+  if (mine !== seq) return;
+  schemaColumns.value = known;
+  if (!known.has(column)) {
+    hits.value = [];
     loading.value = false;
     return;
   }
-  loading.value = true;
-  failed.value = false;
+  const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status") };
   try {
     const sql =
-      dim.value === "model"
-        ? costByModelSql(props.stream, props.scope, cols)
-        : costByDimensionSql(props.stream, column, props.scope, cols);
-    const [rows, sums] = (await Promise.all([
-      executeQuery(sql.rows, props.startTime, props.endTime),
-      executeQuery(sql.totals, props.startTime, props.endTime),
-    ])) as [any[], AttributionTotals[]];
-    if (mine === seq) {
-      hits.value = rows;
-      totals.value = sums[0] ?? null;
-    }
+      by === "model"
+        ? costByModelSql(stream, scope, cols)
+        : costByDimensionSql(stream, column, scope, cols);
+    const rows = await executeQuery(sql, startTime, endTime);
+    if (mine === seq) hits.value = rows;
   } catch (e) {
     if (mine !== seq) return;
     hits.value = [];
-    totals.value = null;
     failed.value = true;
     console.error("[LLM cost attribution] fetch error", e);
   } finally {
@@ -363,14 +361,13 @@ async function load() {
   }
 }
 
-watch(
-  () => props.stream,
-  async () => {
-    await loadSchema();
-    await load();
-  },
-  { immediate: true },
-);
-watch(() => [dim.value, props.scope, props.startTime, props.endTime], load);
+// One watcher, so a stream change that also moves the scope loads once, after the stream's schema is known.
+watch(() => [props.stream, dim.value, props.scope, props.startTime, props.endTime], load, {
+  immediate: true,
+});
+onBeforeUnmount(() => {
+  seq++;
+  cancelAll();
+});
 defineExpose({ cancelAll });
 </script>

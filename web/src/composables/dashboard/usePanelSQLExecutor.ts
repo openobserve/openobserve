@@ -21,6 +21,7 @@ import logsUtils from "@/composables/useLogs/logsUtils";
 import { detectChunkingDirection, mergeHitsChunk } from "@/utils/dashboard/chunkingDirection";
 import { ExportCancelledError } from "@/utils/dashboard/tableExport";
 import { summarizeQueryDiagnostics } from "@/utils/dashboard/panelDiagnostics";
+import { hostmapRowLimit } from "@/utils/dashboard/convertHostmapData";
 import { createActivityTimer } from "@/utils/activityTimer";
 import type { StreamEnd } from "@/composables/useStreamingSearch";
 
@@ -163,6 +164,10 @@ export const usePanelSQLExecutor = (ctx: {
     return null;
   };
 
+  // A host map draws up to its cell cap, which can pass the server's default row limit.
+  const panelRowLimit = () =>
+    panelSchema.value?.type === "hostmap" ? hostmapRowLimit(store?.state?.zoConfig) : -1;
+
   const getHistogramSearchRequest = async (
     query: string,
     it: any,
@@ -176,7 +181,7 @@ export const usePanelSQLExecutor = (ctx: {
       // if i == 0 ? then do gap of 7 days
       start_time: startISOTimestamp,
       end_time: endISOTimestamp,
-      size: -1,
+      size: panelRowLimit(),
       histogram_interval: histogramInterval ?? undefined,
     };
   };
@@ -543,7 +548,7 @@ export const usePanelSQLExecutor = (ctx: {
                   start_time: startISOTimestamp,
                   end_time: endISOTimestamp,
                   per_query_response: true,
-                  size: -1,
+                  size: panelRowLimit(),
                 },
                 ...getRegionClusterParams(),
               },
@@ -1182,7 +1187,7 @@ export const usePanelSQLExecutor = (ctx: {
             per_query_response: true,
             start_time: startISOTimestamp,
             end_time: endISOTimestamp,
-            size: -1,
+            size: panelRowLimit(),
           },
           ...getRegionClusterParams(),
         },

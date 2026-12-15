@@ -13,6 +13,8 @@ import logging
 import os
 import time
 
+from support.sse import read_sse_frames
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
@@ -36,8 +38,15 @@ def _search(session, base_url, sql, size=100, use_cache=False):
     return resp.json()
 
 
-def _partition(session, base_url, payload):
-    return session.post(f"{base_url}api/{ORG_ID}/_search_partition?type=logs", json=payload)
+def _search_stream(session, base_url, sql):
+    start, end = _window()
+    resp = session.post(
+        f"{base_url}api/{ORG_ID}/_search_stream?type=logs&use_cache=false",
+        json={"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": 100}},
+        stream=True,
+    )
+    assert resp.status_code == 200, f"streaming search failed: {resp.status_code} {resp.text}"
+    return read_sse_frames(resp)
 
 
 def _seed(session, base_url, stream):
@@ -93,33 +102,18 @@ class TestQueryRegressions:
         finally:
             _drop(session, base_url, stream)
 
-    def test_partition_api_accepts_a_distinct_query(self, create_session, base_url, random_string):
-        """#6771: the page-count/partition call failed once streaming_output was in the payload."""
+    def test_streaming_search_accepts_a_distinct_query(self, create_session, base_url, random_string):
+        """#6771: the partition step failed for a DISTINCT query once streaming_output was set."""
         session = create_session
         stream = f"pytest_6771_{random_string(6).lower()}"
         _seed(session, base_url, stream)
-        start, end = _window()
         try:
-            distinct_sql = f'SELECT DISTINCT(level) FROM "{stream}"'
+            frames = _search_stream(session, base_url, f'SELECT DISTINCT(level) FROM "{stream}"')
+            errors = [d for e, d in frames if e in ("error", "search_error")]
+            assert not errors, f"#6771: a DISTINCT streaming search must not fail, got {errors}"
 
-            resp = _partition(session, base_url,
-                              {"sql": distinct_sql, "start_time": start, "end_time": end})
-            assert resp.status_code == 200, \
-                f"#6771: a DISTINCT partition request must succeed, got {resp.status_code} {resp.text}"
-            assert resp.json().get("partitions"), \
-                f"#6771: the response must carry partitions, got {resp.text[:200]}"
-
-            # streaming_output is the key whose presence used to break this.
-            resp = _partition(session, base_url, {
-                "sql": distinct_sql, "start_time": start, "end_time": end,
-                "streaming_output": True,
-            })
-            assert resp.status_code == 200, (
-                f"#6771: streaming_output in the partition payload must be tolerated, "
-                f"got {resp.status_code} {resp.text}"
-            )
-            assert resp.json().get("partitions"), \
-                f"#6771: partitions must still be returned with streaming_output set, got {resp.text[:200]}"
+            levels = {h.get("level") for e, d in frames if e == "search_response_hits" for h in d.get("hits") or []}
+            assert levels == set(LEVELS), f"#6771: expected the distinct levels {LEVELS}, got {levels}"
         finally:
             _drop(session, base_url, stream)
 

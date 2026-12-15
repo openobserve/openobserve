@@ -317,7 +317,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ groupToggleLabel(group.selectable) }}
                     </OButton>
                   </div>
-                  <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  <div
+                    class="grid gap-3 md:grid-cols-2 xl:grid-cols-3 xl:@max-4xl/page:grid-cols-2"
+                  >
                     <LibraryCard
                       v-for="entry in group.entries"
                       :key="entry.id"

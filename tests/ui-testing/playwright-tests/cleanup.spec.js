@@ -202,6 +202,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^schefile\d+$/,      // schefile399, schefile971, etc. (pipelineImport.spec.js)
         /^realurl\d+$/,       // realurl822, etc. (pipelineImport.spec.js)
         /^realfile\d+$/,      // realfile123, etc. (pipelineImport.spec.js) - was missing!
+        /^pw_pipeimport_/,    // pipelineImport.spec.js
         /^metrics-pipeline-/,           // metrics-pipeline-* (scheduled pipeline tests)
         /^traces-pipeline-/,            // traces-pipeline-* (scheduled pipeline tests)
         /^condition-pipeline-/,         // condition-pipeline-* (scheduled pipeline tests)
@@ -215,7 +216,8 @@ test.describe("Pre-Test Cleanup", () => {
 
     // Clean up pipeline destinations matching test patterns
     await pm.apiCleanup.cleanupPipelineDestinations([
-      /^destination\d{1,3}$/  // destination4, destination44, destination444, etc.
+      /^destination\d{1,3}$/, // destination4, destination44, destination444, etc.
+      /^pw_pipeimport_/       // pipelineImport.spec.js
     ]);
 
     // Clean up functions matching test patterns
@@ -225,6 +227,7 @@ test.describe("Pre-Test Cleanup", () => {
       /^Pipeline\d{1,3}$/,           // Pipeline1, Pipeline12, Pipeline123
       /^first\d{1,3}$/,              // first0, first1, first99
       /^second\d{1,3}$/,             // second0, second1, second99
+      /^pw_pipeimport_/,             // pipelineImport.spec.js
       /^sanitytest_/,                // sanitytest_a3f2, etc.
       /^e2eautomatefunctions_/,      // e2eautomatefunctions_x9y2, etc.
       /^vrl_func_/,                  // vrl_func_* (pipeline-core.spec.js VRL function tests)

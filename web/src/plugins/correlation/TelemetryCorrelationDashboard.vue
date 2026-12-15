@@ -252,16 +252,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               @update:model-value="toggleMetricStream(stream)"
                             />
                           </div>
-                          <div class="flex min-w-0 flex-1 flex-col">
+                          <div class="flex min-w-0 flex-1 items-center gap-1.5">
                             <OTruncatedText class="text-text-secondary! cursor-pointer text-sm">{{
                               stream.stream_name
                             }}</OTruncatedText>
+                            <OTag
+                              v-if="stream.alerts?.length"
+                              type="fieldTag"
+                              class="shrink-0"
+                              :title="alertWatchedBy(stream)"
+                              data-test="telemetry-correlation-alert-marker"
+                              ><OIcon name="notifications-active" size="xs" class="me-0.5" />{{
+                                alertMarkerText(stream)
+                              }}</OTag
+                            >
                           </div>
                         </div>
                       </template>
                     </template>
                   </template>
-                  <div v-else-if="noDataListedStreams.length === 0" class="px-2 pt-3 text-center">
+                  <div
+                    v-else-if="noDataListedStreams.length === 0 && !emptyScope"
+                    class="px-2 pt-3 text-center"
+                  >
                     <OIcon name="info" size="sm" class="me-1 align-middle" />
                     {{ t("search.noResult") }}
                   </div>
@@ -275,7 +288,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                 <!-- Footer: selected count -->
                 <div
-                  v-if="listedMetricCount > 0"
+                  v-if="listedMetricCount > 0 && !emptyScope"
                   class="border-card-glass-border flex items-center gap-x-2 gap-y-1 border-t border-solid p-3 text-xs font-normal @max-[16rem]/metric-sidebar:flex-col @max-[16rem]/metric-sidebar:items-start"
                 >
                   <span class="shrink-0">{{
@@ -379,6 +392,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                 <!-- Dashboard content -->
                 <div class="min-h-0 flex-1 overflow-auto">
+                  <div v-if="unseenAlertCharts.length" class="hidden" aria-hidden="true">
+                    <CorrelationAlertChart
+                      v-for="item in unseenAlertCharts"
+                      :key="item.chart.key"
+                      :stream="item.stream"
+                      :chart="item.chart"
+                      :firings="item.firings"
+                      :time-obj="currentTimeObj.__global"
+                      :started-at="alertsStartedAt"
+                      :fallback-panel="alertFallbackPanels[item.stream.stream_name]"
+                      :semantic-groups="semanticGroups"
+                      @empty="
+                        (empty: boolean, error: string) =>
+                          onAlertChartResult(item.chart.key, empty, error)
+                      "
+                    />
+                  </div>
                   <div
                     v-if="loading"
                     class="flex h-full flex-col items-center justify-center gap-3 py-20"
@@ -407,28 +437,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("correlation.retryButton") }}
                     </OButton>
                   </div>
-                  <RenderDashboardCharts
-                    v-else-if="activeDashboardForGroup"
-                    ref="dashboardChartsRef"
-                    :key="activeMetricGroupTab + '_' + groupedDashboardRenderKey"
-                    :dashboardData="activeDashboardForGroup"
-                    :currentTimeObj="currentTimeObj"
-                    :viewOnly="true"
-                    :allowAlertCreation="false"
-                    searchType="dashboards"
-                  />
-                  <div
-                    v-else-if="checkingMetricData && selectedMetricStreams.length === 0"
-                    class="flex h-full flex-col items-center justify-center gap-3 py-20"
-                    data-test="telemetry-correlation-checking-metrics"
+                  <OEmptyState
+                    v-else-if="alertFailureNote"
+                    variant="error"
+                    size="inline"
+                    tone-icon
+                    class="h-full"
+                    :description="alertFailureNote.description"
+                    data-test="telemetry-correlation-alert-failed"
                   >
-                    <OSpinner size="sm" />
-                    <div class="text-sm opacity-70">{{ t("correlation.checkingMetricData") }}</div>
-                  </div>
+                    <template #title>
+                      <span class="text-status-error-text">{{ alertFailureNote.title }}</span>
+                    </template>
+                    <template #actions>
+                      <OButton
+                        variant="outline"
+                        size="sm"
+                        data-test="telemetry-correlation-alert-failed-retry"
+                        @click="retryFailedAlertCharts"
+                        ><OIcon name="refresh" size="sm" class="me-1" />{{
+                          t("common.retry")
+                        }}</OButton
+                      >
+                    </template>
+                  </OEmptyState>
                   <OEmptyState
                     v-else-if="allMetricsNoData"
                     size="inline"
-                    icon="search-off"
+                    icon="info-outline"
                     class="h-full"
                     :title="t('correlation.allNoDataTitle')"
                     :description="allNoDataDescription"
@@ -445,6 +481,73 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </template>
                   </OEmptyState>
                   <div
+                    v-else-if="
+                      activeAlertCharts.length > 0 || activeDashboardForGroup || showGroupNote
+                    "
+                    class="flex min-h-full flex-col"
+                  >
+                    <CorrelationAlertChart
+                      v-for="item in activeAlertCharts"
+                      :key="item.chart.key"
+                      :stream="item.stream"
+                      :chart="item.chart"
+                      :firings="item.firings"
+                      :time-obj="currentTimeObj.__global"
+                      :started-at="alertsStartedAt"
+                      :fallback-panel="alertFallbackPanels[item.stream.stream_name]"
+                      :semantic-groups="semanticGroups"
+                      @empty="
+                        (empty: boolean, error: string) =>
+                          onAlertChartResult(item.chart.key, empty, error)
+                      "
+                    />
+                    <RenderDashboardCharts
+                      v-if="activeDashboardForGroup"
+                      ref="dashboardChartsRef"
+                      :key="activeMetricGroupTab + '_' + groupedDashboardRenderKey"
+                      :dashboardData="activeDashboardForGroup"
+                      :currentTimeObj="currentTimeObj"
+                      :viewOnly="true"
+                      :allowAlertCreation="false"
+                      searchType="dashboards"
+                    />
+                    <OEmptyState
+                      v-else-if="groupNoDataNote"
+                      size="inline"
+                      icon="info-outline"
+                      :class="activeAlertCharts.length > 0 ? 'py-8' : 'flex-1'"
+                      :title="groupNoDataNote.title"
+                      :description="groupNoDataNote.description"
+                      data-test="telemetry-correlation-group-no-data"
+                    >
+                      <template #actions>
+                        <OButton
+                          variant="outline"
+                          size="sm"
+                          data-test="telemetry-correlation-group-no-data-show"
+                          @click="noDataGroupOpen = true"
+                          >{{ groupNoDataNote.show }}</OButton
+                        >
+                        <OButton
+                          v-if="groupNoDataNote.widen"
+                          variant="ghost"
+                          size="sm"
+                          data-test="telemetry-correlation-group-no-data-widen"
+                          @click="widenScope"
+                          >{{ groupNoDataNote.widen }}</OButton
+                        >
+                      </template>
+                    </OEmptyState>
+                  </div>
+                  <div
+                    v-else-if="checkingMetricData && selectedMetricStreams.length === 0"
+                    class="flex h-full flex-col items-center justify-center gap-3 py-20"
+                    data-test="telemetry-correlation-checking-metrics"
+                  >
+                    <OSpinner size="sm" />
+                    <div class="text-sm opacity-70">{{ t("correlation.checkingMetricData") }}</div>
+                  </div>
+                  <div
                     v-else-if="hasNoMetricStreams"
                     data-test="correlation-no-metric-streams"
                     class="flex h-[calc(100vh-7.5rem)] flex-col items-center justify-center py-20"
@@ -460,6 +563,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("correlation.noMetricStreamsForServiceDescription") }}
                     </div>
                   </div>
+                  <OEmptyState
+                    v-else-if="emptyScope"
+                    size="inline"
+                    icon="search-off"
+                    class="h-full"
+                    :title="t(emptyScope.titleKey, { service: titleName })"
+                    :description="
+                      t('correlation.scopeMetricsElsewhere', { tab: t(emptyScope.otherLabelKey) })
+                    "
+                    data-test="telemetry-correlation-empty-scope"
+                  />
                   <div
                     v-else
                     class="flex h-[calc(100vh-7.5rem)] flex-col items-center justify-center py-20"
@@ -769,16 +883,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             @update:model-value="toggleMetricStream(stream)"
                           />
                         </div>
-                        <div class="flex min-w-0 flex-1 flex-col">
+                        <div class="flex min-w-0 flex-1 items-center gap-1.5">
                           <OTruncatedText class="text-text-secondary! cursor-pointer text-sm">{{
                             stream.stream_name
                           }}</OTruncatedText>
+                          <OTag
+                            v-if="stream.alerts?.length"
+                            type="fieldTag"
+                            class="shrink-0"
+                            :title="alertWatchedBy(stream)"
+                            data-test="telemetry-correlation-alert-marker"
+                            ><OIcon name="notifications-active" size="xs" class="me-0.5" />{{
+                              alertMarkerText(stream)
+                            }}</OTag
+                          >
                         </div>
                       </div>
                     </template>
                   </template>
                 </template>
-                <div v-else-if="noDataListedStreams.length === 0" class="px-2 pt-3 text-center">
+                <div
+                  v-else-if="noDataListedStreams.length === 0 && !emptyScope"
+                  class="px-2 pt-3 text-center"
+                >
                   <OIcon name="info" size="sm" class="me-1 align-middle" />
                   {{ t("search.noResult") }}
                 </div>
@@ -792,7 +919,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <!-- Footer: selected count -->
               <div
-                v-if="listedMetricCount > 0"
+                v-if="listedMetricCount > 0 && !emptyScope"
                 class="border-card-glass-border flex items-center gap-x-2 gap-y-1 border-t border-solid p-3 text-xs font-normal @max-[16rem]/metric-sidebar:flex-col @max-[16rem]/metric-sidebar:items-start"
               >
                 <span class="shrink-0">{{
@@ -896,6 +1023,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <!-- Dashboard content -->
               <div class="min-h-0 flex-1 overflow-auto">
+                <div v-if="unseenAlertCharts.length" class="hidden" aria-hidden="true">
+                  <CorrelationAlertChart
+                    v-for="item in unseenAlertCharts"
+                    :key="item.chart.key"
+                    :stream="item.stream"
+                    :chart="item.chart"
+                    :firings="item.firings"
+                    :time-obj="currentTimeObj.__global"
+                    :started-at="alertsStartedAt"
+                    :fallback-panel="alertFallbackPanels[item.stream.stream_name]"
+                    :semantic-groups="semanticGroups"
+                    @empty="
+                      (empty: boolean, error: string) =>
+                        onAlertChartResult(item.chart.key, empty, error)
+                    "
+                  />
+                </div>
                 <div
                   v-if="loading"
                   class="flex h-full flex-col items-center justify-center gap-3 py-20"
@@ -924,28 +1068,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ t("correlation.retryButton") }}
                   </OButton>
                 </div>
-                <RenderDashboardCharts
-                  v-else-if="activeDashboardForGroup"
-                  :key="activeMetricGroupTab + '_' + groupedDashboardRenderKey"
-                  :dashboardData="activeDashboardForGroup"
-                  :currentTimeObj="currentTimeObj"
-                  :viewOnly="true"
-                  :allowAlertCreation="false"
-                  searchType="dashboards"
-                  class="border-none"
-                />
-                <div
-                  v-else-if="checkingMetricData && selectedMetricStreams.length === 0"
-                  class="flex h-full flex-col items-center justify-center gap-3 py-20"
-                  data-test="telemetry-correlation-checking-metrics"
+                <OEmptyState
+                  v-else-if="alertFailureNote"
+                  variant="error"
+                  size="inline"
+                  tone-icon
+                  class="h-full"
+                  :description="alertFailureNote.description"
+                  data-test="telemetry-correlation-alert-failed"
                 >
-                  <OSpinner size="sm" />
-                  <div class="text-sm opacity-70">{{ t("correlation.checkingMetricData") }}</div>
-                </div>
+                  <template #title>
+                    <span class="text-status-error-text">{{ alertFailureNote.title }}</span>
+                  </template>
+                  <template #actions>
+                    <OButton
+                      variant="outline"
+                      size="sm"
+                      data-test="telemetry-correlation-alert-failed-retry"
+                      @click="retryFailedAlertCharts"
+                      ><OIcon name="refresh" size="sm" class="me-1" />{{
+                        t("common.retry")
+                      }}</OButton
+                    >
+                  </template>
+                </OEmptyState>
                 <OEmptyState
                   v-else-if="allMetricsNoData"
                   size="inline"
-                  icon="search-off"
+                  icon="info-outline"
                   class="h-full"
                   :title="t('correlation.allNoDataTitle')"
                   :description="allNoDataDescription"
@@ -962,6 +1112,73 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </template>
                 </OEmptyState>
                 <div
+                  v-else-if="
+                    activeAlertCharts.length > 0 || activeDashboardForGroup || showGroupNote
+                  "
+                  class="flex min-h-full flex-col"
+                >
+                  <CorrelationAlertChart
+                    v-for="item in activeAlertCharts"
+                    :key="item.chart.key"
+                    :stream="item.stream"
+                    :chart="item.chart"
+                    :firings="item.firings"
+                    :time-obj="currentTimeObj.__global"
+                    :started-at="alertsStartedAt"
+                    :fallback-panel="alertFallbackPanels[item.stream.stream_name]"
+                    :semantic-groups="semanticGroups"
+                    @empty="
+                      (empty: boolean, error: string) =>
+                        onAlertChartResult(item.chart.key, empty, error)
+                    "
+                  />
+                  <RenderDashboardCharts
+                    v-if="activeDashboardForGroup"
+                    :key="activeMetricGroupTab + '_' + groupedDashboardRenderKey"
+                    :dashboardData="activeDashboardForGroup"
+                    :currentTimeObj="currentTimeObj"
+                    :viewOnly="true"
+                    :allowAlertCreation="false"
+                    searchType="dashboards"
+                    class="border-none"
+                  />
+                  <OEmptyState
+                    v-else-if="groupNoDataNote"
+                    size="inline"
+                    icon="info-outline"
+                    :class="activeAlertCharts.length > 0 ? 'py-8' : 'flex-1'"
+                    :title="groupNoDataNote.title"
+                    :description="groupNoDataNote.description"
+                    data-test="telemetry-correlation-group-no-data"
+                  >
+                    <template #actions>
+                      <OButton
+                        variant="outline"
+                        size="sm"
+                        data-test="telemetry-correlation-group-no-data-show"
+                        @click="noDataGroupOpen = true"
+                        >{{ groupNoDataNote.show }}</OButton
+                      >
+                      <OButton
+                        v-if="groupNoDataNote.widen"
+                        variant="ghost"
+                        size="sm"
+                        data-test="telemetry-correlation-group-no-data-widen"
+                        @click="widenScope"
+                        >{{ groupNoDataNote.widen }}</OButton
+                      >
+                    </template>
+                  </OEmptyState>
+                </div>
+                <div
+                  v-else-if="checkingMetricData && selectedMetricStreams.length === 0"
+                  class="flex h-full flex-col items-center justify-center gap-3 py-20"
+                  data-test="telemetry-correlation-checking-metrics"
+                >
+                  <OSpinner size="sm" />
+                  <div class="text-sm opacity-70">{{ t("correlation.checkingMetricData") }}</div>
+                </div>
+                <div
                   v-else-if="hasNoMetricStreams"
                   data-test="correlation-no-metric-streams"
                   class="flex h-full flex-col items-center justify-center py-20"
@@ -977,6 +1194,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ t("correlation.noMetricStreamsForServiceDescription") }}
                   </div>
                 </div>
+                <OEmptyState
+                  v-else-if="emptyScope"
+                  size="inline"
+                  icon="search-off"
+                  class="h-full"
+                  :title="t(emptyScope.titleKey, { service: titleName })"
+                  :description="
+                    t('correlation.scopeMetricsElsewhere', { tab: t(emptyScope.otherLabelKey) })
+                  "
+                  data-test="telemetry-correlation-empty-scope"
+                />
                 <div v-else class="flex h-full flex-col items-center justify-center py-20">
                   <div class="mb-2 text-base font-medium opacity-90">
                     {{ t("correlation.noMetrics") }}
@@ -1197,7 +1425,7 @@ import { ref, computed, watch, defineAsyncComponent, provide, nextTick, onUnmoun
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
+import { useI18nTyped, raw, type I18nKey, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
 import useTraces from "@/composables/useTraces";
 import {
@@ -1210,6 +1438,7 @@ import {
   getDefaultMetricSelections,
   type MetricGroupDefinition,
   DEFAULT_METRIC_GROUP_DEFINITIONS,
+  DEFAULT_SELECTION_LIMIT,
   K8S_METRIC_GROUP_DEFINITIONS,
   NODE_PATTERNS,
   POD_PATTERNS,
@@ -1217,7 +1446,12 @@ import {
 import { groupsForChips, type StreamInfo } from "@/services/service_streams";
 import { enrichStreamsWithOverlap } from "@/utils/streamTimeOverlap";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
-import { buildStreamFilterCondition, quoteSqlLiteral } from "@/utils/telemetryCorrelation";
+import {
+  applyDimensionEditsToFilters,
+  buildFieldToGroupIdMap,
+  buildStreamFilterCondition,
+  quoteSqlLiteral,
+} from "@/utils/telemetryCorrelation";
 import streamService from "@/services/stream";
 import { b64EncodeUnicode, getUUID } from "@/utils/zincutils";
 import { isEqual } from "lodash-es";
@@ -1237,6 +1471,15 @@ import useCorrelatedTracesStream, {
 import DimensionFiltersBar from "./DimensionFiltersBar.vue";
 import CorrelationEventHeader from "./CorrelationEventHeader.vue";
 import CorrelationNoDataGroup from "./CorrelationNoDataGroup.vue";
+import CorrelationAlertChart from "./CorrelationAlertChart.vue";
+import {
+  alertCharts,
+  alertStreamsFirst,
+  isAlertStream,
+  type AlertChart,
+  type AlertFiring,
+} from "./alertSignal";
+import { shortList } from "@/utils/shortList";
 import {
   findNoDataMetricStreams,
   metricExistenceSql,
@@ -1338,6 +1581,14 @@ export interface TelemetryCorrelationDashboardProps {
   placeScope?: PlaceScope | null;
   /** Charts keep to each stream's own filters and the user's edits, not every matched dimension. */
   ownFiltersOnly?: boolean;
+  /** The firings of the incident's alerts: the alert charts' marks and the series kept first. */
+  alertFirings?: AlertFiring[];
+  /** The incident's first firing in microseconds; an alert edited after it is flagged. */
+  alertsStartedAt?: number;
+  /** Each stream's served `has_data` decides it while the scope is the served one; no probe asks again. */
+  trustServerDataCheck?: boolean;
+  /** The range the host's request asked the served `has_data` over; trusted only while it is `timeRange`. */
+  servedTimeRange?: TimeRange;
 }
 
 const props = withDefaults(defineProps<TelemetryCorrelationDashboardProps>(), {
@@ -1355,7 +1606,7 @@ const { showErrorNotification } = useNotifications();
 const store = useStore();
 const router = useRouter();
 const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
-const { t } = useI18nTyped();
+const { t, locale } = useI18nTyped();
 const { generateDashboard, generateLogsDashboard } = useMetricsCorrelationDashboard(t);
 const { semanticGroups, loadSemanticGroups } = useServiceCorrelation();
 const chipSemanticGroups = computed(() => groupsForChips(semanticGroups.value, props.chipGroups));
@@ -1398,17 +1649,20 @@ const isNestedGroupMode = computed(() =>
   groupDefs.value.some((g) => g.children && g.children.length > 0),
 );
 
-const activeOuterTab = ref<string>(
-  groupDefs.value.find((g) => g.children)?.id ?? groupDefs.value[0]?.id ?? "",
-);
+// The outer group of the first alert stream, else the first nested group (Pods).
+const firstOuterTab = () => {
+  const alert = (props.metricStreams ?? []).find(isAlertStream);
+  if (alert && groupDefs.value.some((g) => g.id === "nodes")) {
+    return streamMatchesPatterns(alert.stream_name, NODE_PATTERNS) ? "nodes" : "pods";
+  }
+  return groupDefs.value.find((g) => g.children)?.id ?? groupDefs.value[0]?.id ?? "";
+};
+
+const activeOuterTab = ref<string>(firstOuterTab());
 
 // When matchedSetId arrives (async) groupDefs switches from flat → nested.
-// Re-initialize activeOuterTab to the first outer group so the Pods tab is selected.
 watch(isNestedGroupMode, (nested) => {
-  if (nested) {
-    activeOuterTab.value =
-      groupDefs.value.find((g) => g.children)?.id ?? groupDefs.value[0]?.id ?? "";
-  }
+  if (nested) activeOuterTab.value = firstOuterTab();
 });
 
 // Resolve a value for a semantic ID by checking chipDimensions directly (semantic-id key)
@@ -1458,12 +1712,14 @@ const effectiveGroupDefs = computed(() => {
 const groupIds = computed(() => effectiveGroupDefs.value.map((g) => g.id));
 
 const sortedMetricStreams = computed<StreamInfo[]>(() =>
-  rankCorrelatedStreams(
-    enrichStreamsWithOverlap(
-      props.metricStreams ?? [],
-      "metrics",
-      props.timeRange,
-      store.state.streams,
+  alertStreamsFirst(
+    rankCorrelatedStreams(
+      enrichStreamsWithOverlap(
+        props.metricStreams ?? [],
+        "metrics",
+        props.timeRange,
+        store.state.streams,
+      ),
     ),
   ),
 );
@@ -1526,7 +1782,8 @@ const PANEL_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache duration
 let streamChangeDebounceTimeout: any = null; // Debounce timeout for batching multiple hide/unhide operations
 const STREAM_CHANGE_DEBOUNCE_MS = 300; // 300ms debounce delay
 let wasEmptyBeforeChange = false; // Track if we're transitioning from empty state
-let suppressNextStreamReload = false; // Set when a full reload is already scheduled (e.g. chip click)
+// The selection a scope switch set while scheduling its own reload; the watcher skips only that one.
+let reloadedSelection: StreamInfo[] | null = null;
 
 // Trace correlation state
 const tracesLoading = ref(false);
@@ -1651,8 +1908,23 @@ const uniqueMetricStreams = computed(() => {
   return [...base, ...extra];
 });
 
+// A trusting host's served `has_data` holds only for the range its request asked over.
+const servedInRange = () =>
+  !props.trustServerDataCheck ||
+  (!!props.servedTimeRange && isEqual(props.servedTimeRange, props.timeRange));
+// The served `has_data: false` streams, when the host trusts the server's check.
+const servedNoData = () =>
+  new Set(
+    props.trustServerDataCheck && servedInRange()
+      ? (props.metricStreams ?? [])
+          .filter((s) => s.has_data === false && !isAlertStream(s))
+          .map((s) => s.stream_name)
+      : [],
+  );
 // Streams with no rows in the tab's scope; they leave the default selection.
-const noDataStreamNames = ref<Set<string>>(new Set());
+const noDataStreamNames = ref<Set<string>>(servedNoData());
+// Set once the user ticks or unticks a metric; the automatic picks' empty note then stays away.
+const userChangedSelection = ref(false);
 const noDataGroupOpen = ref(false);
 let noDataCheckController: AbortController | null = null;
 let noDataCheckKey = "";
@@ -1665,7 +1937,7 @@ const autoHiddenStreams = new Map<string, StreamInfo>();
 
 const withoutNoDataStreams = (streams: StreamInfo[]) =>
   streams.filter((s) => {
-    if (!noDataStreamNames.value.has(s.stream_name)) return true;
+    if (isAlertStream(s) || !noDataStreamNames.value.has(s.stream_name)) return true;
     autoHiddenStreams.set(s.stream_name, s);
     return false;
   });
@@ -1675,7 +1947,10 @@ const selectedMetricStreams = ref<StreamInfo[]>(
   (() => {
     const unique = getUniqueStreams(sortedMetricStreams.value);
     const defaults = getDefaultMetricSelections(groupDefs.value, unique);
-    return defaults.length > 0 ? defaults : unique.slice(0, 6);
+    const picked = withoutNoDataStreams(
+      defaults.length > 0 ? defaults : unique.slice(0, DEFAULT_SELECTION_LIMIT),
+    );
+    return getUniqueStreams([...unique.filter(isAlertStream), ...picked]);
   })(),
 );
 
@@ -1855,7 +2130,9 @@ const unifiedChips = computed<DimensionChip[]>(() =>
           const fields = fieldKeysForSemanticId(key);
           if (fields.length > 0)
             return fields.some((f) => pendingDimensions.value[f] !== SELECT_ALL_VALUE);
-          return activeChipKeysLocal.value.has(key);
+          return (
+            activeChipKeysLocal.value.has(key) && pendingDimensions.value[key] !== SELECT_ALL_VALUE
+          );
         })();
       return {
         key,
@@ -2039,6 +2316,11 @@ const applyDefaultScopeFilter = (streams: StreamInfo[]): StreamInfo[] =>
     ? streams.filter((s) => streamMatchesPatterns(s.stream_name, POD_PATTERNS))
     : applyScopeFilter(streams);
 
+const scopedMetricStreams = computed(() => applyScopeFilter(uniqueMetricStreams.value));
+const scopedListedStreams = computed(() =>
+  scopedMetricStreams.value.filter((s) => !noDataStreamNames.value.has(s.stream_name)),
+);
+
 const streamsForActivePill = computed<StreamInfo[]>(() => {
   const scoped = applyDefaultScopeFilter(uniqueMetricStreams.value);
   return filterByIntent(
@@ -2049,9 +2331,30 @@ const streamsForActivePill = computed<StreamInfo[]>(() => {
   );
 });
 
-const applyActivePill = () => {
+// Only the logs surfaces (Log detail, also in the dashboard drawer, and the results dialog) get
+// the listed-metrics fallback and the empty-tab note.
+const logsPodNodeTabs = computed(() => props.sourceType === "logs" && isNestedGroupMode.value);
+const defaultMetricSelection = (): StreamInfo[] => {
   autoHiddenStreams.clear();
-  selectedMetricStreams.value = withoutNoDataStreams(streamsForActivePill.value);
+  const alerts = scopedMetricStreams.value.filter(isAlertStream);
+  const picked = withoutNoDataStreams(streamsForActivePill.value);
+  if (picked.some((s) => !isAlertStream(s)) || !logsPodNodeTabs.value) {
+    return getUniqueStreams([...alerts, ...picked]);
+  }
+  // In the sidebar's order, so the ticks sit at the top of the list. Skipped streams stay
+  // auto-hidden, so the next check probes them again instead of forgetting their verdict.
+  const listed = groupMetricsByCategory(
+    withoutNoDataStreams(scopedMetricStreams.value.filter((s) => !isAlertStream(s))),
+    effectiveGroupDefs.value,
+  )
+    .groups.flatMap((g) => g.streams)
+    .slice(0, DEFAULT_SELECTION_LIMIT);
+  return getUniqueStreams([...alerts, ...listed]);
+};
+
+const applyActivePill = () => {
+  userChangedSelection.value = false;
+  selectedMetricStreams.value = defaultMetricSelection();
 };
 
 let lastIntentInitKey: string | null = null;
@@ -2108,32 +2411,168 @@ const listedMetricCount = computed(
   () => uniqueMetricStreams.value.filter((s) => !noDataStreamNames.value.has(s.stream_name)).length,
 );
 const scopedListedNames = computed(
-  () =>
-    new Set(
-      applyScopeFilter(uniqueMetricStreams.value)
-        .filter((s) => !noDataStreamNames.value.has(s.stream_name))
-        .map((s) => s.stream_name),
-    ),
+  () => new Set(scopedListedStreams.value.map((s) => s.stream_name)),
 );
 const scopedSelectedCount = computed(
   () =>
     selectedMetricStreams.value.filter((s) => scopedListedNames.value.has(s.stream_name)).length,
 );
 
-const allMetricsNoData = computed(() => {
-  const scoped = applyScopeFilter(uniqueMetricStreams.value);
-  return (
-    selectedMetricStreams.value.length === 0 &&
-    scoped.length > 0 &&
-    scoped.every((s) => noDataStreamNames.value.has(s.stream_name))
-  );
+// Each alert chart's own answer, since a raw-row probe can't tell what the alert's query returns.
+const emptyAlertCharts = ref<Record<string, boolean>>({});
+const failedAlertCharts = ref<Record<string, string>>({});
+watch(
+  [() => props.timeRange, activeDimensions],
+  () => {
+    emptyAlertCharts.value = {};
+    failedAlertCharts.value = {};
+  },
+  { deep: true },
+);
+
+const onAlertChartResult = (key: string, empty: boolean, error: string) => {
+  emptyAlertCharts.value[key] = empty;
+  if (error) failedAlertCharts.value[key] = error;
+  else delete failedAlertCharts.value[key];
+};
+
+// Dropping the answers puts each failed chart back in line to run again.
+const retryFailedAlertCharts = () => {
+  for (const key of Object.keys(failedAlertCharts.value)) delete emptyAlertCharts.value[key];
+  failedAlertCharts.value = {};
+};
+
+const selectedAlertStreams = computed(() => {
+  const selected = new Set(selectedMetricStreams.value.map((s) => s.stream_name));
+  return scopedMetricStreams.value.filter((s) => isAlertStream(s) && selected.has(s.stream_name));
 });
+
+// Every pick had no data, so only the alert charts can still keep the whole tab from being empty.
+// Once the user changed the selection, it is theirs to read, so no whole-tab note replaces it.
+const picksAllNoData = computed(
+  () =>
+    !userChangedSelection.value &&
+    selectedMetricStreams.value.every(isAlertStream) &&
+    scopedMetricStreams.value.length > 0 &&
+    scopedMetricStreams.value
+      .filter((s) => !isAlertStream(s))
+      .every((s) => noDataStreamNames.value.has(s.stream_name)),
+);
+
+// The alert's own metric counts too: the whole tab is empty only when it had no data either.
+const allMetricsNoData = computed(
+  () =>
+    picksAllNoData.value &&
+    selectedAlertStreams.value.every((s) =>
+      alertCharts(s).every((c) => emptyAlertCharts.value[c.key] === true),
+    ),
+);
 
 const allNoDataDescription = computed(() => {
   const range = formatTimeRange(props.timeRange);
   const scope = contextChips.value.map((chip) => `${chip.label} ${chip.value}`).join(", ");
   return scope ? t("correlation.allNoDataScope", { scope, window: range }) : range;
 });
+
+const EMPTY_SCOPE_TITLE: Record<string, I18nKey> = {
+  pods: "correlation.noPodMetrics",
+  nodes: "correlation.noNodeMetrics",
+};
+// Pods and Nodes split the streams between them, so a tab with none points to the other one.
+const emptyScope = computed(() => {
+  const titleKey = EMPTY_SCOPE_TITLE[activeOuterTab.value];
+  if (!logsPodNodeTabs.value || !titleKey) return null;
+  if (scopedMetricStreams.value.length > 0) return null;
+  const other = groupDefs.value.find((g) => g.children && g.id !== activeOuterTab.value);
+  return other ? { titleKey, otherLabelKey: other.labelKey } : null;
+});
+
+const activeChips = computed(() => contextChips.value.filter((chip) => chip.active));
+const scopeChipText = computed(() =>
+  new Intl.ListFormat(String(locale.value || "en"), { type: "conjunction" }).format(
+    activeChips.value.map((chip) => `${chip.label} ${chip.value}`),
+  ),
+);
+
+// When every automatic pick of the open group had no data, say what was checked and where.
+const groupNoDataNote = computed(() => {
+  if (userChangedSelection.value) return null;
+  const group = activeMetricGroupTab.value;
+  const shown = groupedSelectedMetricStreams.value.byGroup[group] ?? [];
+  if (shown.some((s) => !isAlertStream(s))) return null;
+  const picks = groupMetricsByCategory(
+    streamsForActivePill.value.filter((s) => !isAlertStream(s)),
+    effectiveGroupDefs.value,
+  ).byGroup[group];
+  if (!picks?.length || !picks.every((s) => noDataStreamNames.value.has(s.stream_name))) {
+    return null;
+  }
+  const names = picks.map((s) => s.stream_name);
+  const count = names.length;
+  const chips = activeChips.value;
+  const scope = chips.map((chip) => chip.value).join(" / ");
+  const list = shortList(names, 3, String(locale.value || "en"), (more) =>
+    t("correlation.groupNoDataMore", { count: more }),
+  );
+  const checked = t("correlation.groupNoDataChecked", {
+    list,
+    window: formatTimeRange(props.timeRange),
+  });
+  const verdictKey =
+    count === 1
+      ? "correlation.groupNoDataNoneOne"
+      : count === 2
+        ? "correlation.groupNoDataNoneTwo"
+        : "correlation.groupNoDataNoneMany";
+  const verdict = chips.length
+    ? t(verdictKey, { scope: scopeChipText.value })
+    : t(`${verdictKey}Unscoped` as typeof verdictKey);
+  const title = scope
+    ? count === 1
+      ? t("correlation.groupNoDataTitleOne", { metric: names[0], scope })
+      : t("correlation.groupNoDataTitleMany", { count, scope })
+    : count === 1
+      ? t("correlation.groupNoDataTitleOneUnscoped", { metric: names[0] })
+      : t("correlation.groupNoDataTitleManyUnscoped", { count });
+  const remaining = chips.slice(0, -1);
+  return {
+    picks,
+    title,
+    description: raw(`${checked} ${verdict}`),
+    show:
+      count === 1
+        ? t("correlation.groupNoDataShowOne")
+        : t("correlation.groupNoDataShowMany", { count }),
+    widen:
+      chips.length >= 2
+        ? t("correlation.groupNoDataWiden", {
+            scope: remaining.map((chip) => `${chip.label} ${chip.value}`).join(", "),
+          })
+        : null,
+  };
+});
+
+// With nothing ticked, a running check shows its spinner: the note waits for the answers.
+const showGroupNote = computed(
+  () =>
+    !!groupNoDataNote.value &&
+    !(checkingMetricData.value && selectedMetricStreams.value.length === 0),
+);
+
+// Widening drops the last chip's filter, as unticking it in the chip row would.
+const widenScope = () => {
+  const last = activeChips.value[activeChips.value.length - 1];
+  if (!last) return;
+  // Only streams on screen or auto-hidden are probed again; a pick opened under another tab is neither.
+  for (const s of groupNoDataNote.value?.picks ?? []) autoHiddenStreams.set(s.stream_name, s);
+  // The chip's value can sit under its field and its semantic id, and either one left set keeps the filter.
+  const group = semanticGroups.value.find((g) => g.id === last.key || g.fields.includes(last.key));
+  const keys = [...fieldKeysForSemanticId(last.key), ...(group ? [group.id, ...group.fields] : [])];
+  const next = { ...pendingDimensions.value, [last.key]: SELECT_ALL_VALUE };
+  for (const key of keys) if (key in next) next[key] = SELECT_ALL_VALUE;
+  pendingDimensions.value = next;
+  applyDimensionChanges();
+};
 
 const droppedTabDimensions = computed(() =>
   droppedDimensions(tabStreams.value, semanticGroups.value),
@@ -2175,6 +2614,94 @@ const activeDashboardForGroup = computed(
   () => groupedDashboardData.value[activeMetricGroupTab.value] ?? null,
 );
 
+// The regular average panel of each alert stream, charted when the alert's query cannot run.
+const alertFallbackPanels = ref<Record<string, any>>({});
+
+// The selected alert streams of the open group, one chart per distinct alert query.
+type AlertChartItem = { stream: StreamInfo; chart: AlertChart; firings: AlertFiring[] };
+
+// A chip the user edited or dropped (Widen included) moves the alert chart's scope too; the query text stays.
+const alertChartItem = (stream: StreamInfo, chart: AlertChart): AlertChartItem => {
+  const ids = new Set(chart.alerts.map((a) => a.id));
+  const firings = (props.alertFirings ?? []).filter((f) => ids.has(f.alert_id));
+  const filters = stream.filters ?? {};
+  const edited = applyDimensionEditsToFilters(
+    filters,
+    userEdits.value,
+    buildFieldToGroupIdMap(semanticGroups.value),
+  );
+  const scope = Object.fromEntries(
+    Object.entries(edited).filter(([, value]) => value !== SELECT_ALL_VALUE),
+  );
+  return { stream: { ...stream, filters: scope }, chart, firings };
+};
+
+const activeAlertCharts = computed<AlertChartItem[]>(() => {
+  const alerts = selectedMetricStreams.value.filter(isAlertStream);
+  const inGroup =
+    groupMetricsByCategory(alerts, effectiveGroupDefs.value).byGroup[activeMetricGroupTab.value] ??
+    [];
+  return inGroup.flatMap((stream) =>
+    alertCharts(stream).map((chart) => alertChartItem(stream, chart)),
+  );
+});
+
+// Alert charts of other groups run out of sight only while the whole-tab note waits on them.
+const unseenAlertCharts = computed<AlertChartItem[]>(() => {
+  if (!picksAllNoData.value) return [];
+  const shown = new Set(activeAlertCharts.value.map((item) => item.chart.key));
+  return selectedAlertStreams.value.flatMap((stream) =>
+    alertCharts(stream)
+      .filter((c) => !shown.has(c.key) && emptyAlertCharts.value[c.key] === undefined)
+      .map((chart) => alertChartItem(stream, chart)),
+  );
+});
+
+// An out-of-sight chart's failure would leave the tab blank, so it takes the empty note's place.
+const alertFailureNote = computed(() => {
+  if (!picksAllNoData.value) return null;
+  const alerts = selectedAlertStreams.value;
+  const items = alerts.flatMap((stream) => alertCharts(stream).map((chart) => ({ stream, chart })));
+  const failed = items.filter(({ chart }) => failedAlertCharts.value[chart.key]);
+  const shown = new Set(activeAlertCharts.value.map((item) => item.chart.key));
+  const first = failed.find(({ chart }) => !shown.has(chart.key));
+  const settled = items.every(
+    ({ chart }) => emptyAlertCharts.value[chart.key] === true || failedAlertCharts.value[chart.key],
+  );
+  if (!first || !settled) return null;
+  const byGroup = groupMetricsByCategory(alerts, effectiveGroupDefs.value).byGroup;
+  const groupId = Object.keys(byGroup).find((id) =>
+    byGroup[id]?.some((s) => s.stream_name === first.stream.stream_name),
+  );
+  const labelKey = effectiveGroupDefs.value.find((g) => g.id === groupId)?.labelKey;
+  const names = new Intl.ListFormat(String(locale.value || "en"), { type: "conjunction" }).format(
+    first.chart.alerts.map((a) => a.name),
+  );
+  const stream = first.stream.stream_name;
+  const error = failedAlertCharts.value[first.chart.key];
+  return {
+    title:
+      failed.length > 1
+        ? t("correlation.alertQueryFailedMore", { stream, count: failed.length - 1 })
+        : t("correlation.alertQueryFailed", { stream }),
+    description: labelKey
+      ? t("correlation.alertQueryFailedIn", { alerts: names, group: t(labelKey), error })
+      : t("correlation.alertQueryFailedDetail", { alerts: names, error }),
+  };
+});
+
+const alertMarkerText = (stream: StreamInfo) => {
+  const count = stream.alerts?.length ?? 0;
+  return count > 1 ? t("correlation.alertMarkerCount", { count }) : t("correlation.alertMarker");
+};
+
+const alertWatchedBy = (stream: StreamInfo) =>
+  t("correlation.alertWatchedBy", {
+    names: new Intl.ListFormat(String(locale.value || "en"), { type: "conjunction" }).format(
+      (stream.alerts ?? []).map((a) => a.name),
+    ),
+  });
+
 // Tabs are visible for every group that has at least one AVAILABLE metric stream
 // (not just selected ones, so all groups always appear if they have any metrics)
 const nonEmptyGroupTabs = computed(() =>
@@ -2189,9 +2716,18 @@ const nonEmptyGroupTabs = computed(() =>
 const regenerateGroupDashboards = (config: MetricsCorrelationConfig) => {
   const grouped = groupMetricsByCategory(selectedMetricStreams.value, effectiveGroupDefs.value);
   const next: Partial<Record<string, any>> = {};
+  const fallbacks: Record<string, any> = {};
+  for (const stream of selectedMetricStreams.value.filter(isAlertStream)) {
+    fallbacks[stream.stream_name] = generateDashboard([stream], config).tabs[0].panels[0];
+  }
+  alertFallbackPanels.value = fallbacks;
+  const withAlerts = new Set(
+    groupIds.value.filter((g) => (grouped.byGroup[g] ?? []).some(isAlertStream)),
+  );
 
   for (const gId of groupIds.value) {
-    const streams = grouped.byGroup[gId] ?? [];
+    // Alert streams draw their own charts above the group's dashboard.
+    const streams = (grouped.byGroup[gId] ?? []).filter((s) => !isAlertStream(s));
     if (streams.length > 0) {
       next[gId] = generateDashboard(
         streams,
@@ -2206,12 +2742,18 @@ const regenerateGroupDashboards = (config: MetricsCorrelationConfig) => {
   groupedDashboardData.value = next;
   groupedDashboardRenderKey.value++;
 
-  // If active tab is now empty, switch to the first non-empty one
-  if (!next[activeMetricGroupTab.value]) {
-    const first = groupIds.value.find((g) => next[g]);
+  // The first charts open on the alert's group; later, an emptied tab moves to the first full one.
+  const shows = (g: string) => !!next[g] || withAlerts.has(g);
+  const alertGroup = groupIds.value.find((g) => withAlerts.has(g));
+  if (alertGroup && !alertGroupOpened) {
+    alertGroupOpened = true;
+    activeMetricGroupTab.value = alertGroup;
+  } else if (!shows(activeMetricGroupTab.value)) {
+    const first = groupIds.value.find(shows);
     if (first) activeMetricGroupTab.value = first;
   }
 };
+let alertGroupOpened = false;
 
 /**
  * Drop every rendered metric chart (both the flat and per-group dashboards).
@@ -2231,6 +2773,7 @@ const selectAllInGroup = (groupId: string) => {
   const alreadySelected = new Set(selectedMetricStreams.value.map((s) => s.stream_name));
   const toAdd = groupStreams.filter((s) => !alreadySelected.has(s.stream_name));
   if (toAdd.length === 0) return;
+  userChangedSelection.value = true;
   selectedMetricStreams.value = [...selectedMetricStreams.value, ...toAdd];
 };
 
@@ -2239,6 +2782,7 @@ const deselectAllInGroup = (groupId: string) => {
   const groupStreamNames = new Set(
     groupedFilteredMetricStreams.value.byGroup[groupId].map((s) => s.stream_name),
   );
+  userChangedSelection.value = true;
   selectedMetricStreams.value = selectedMetricStreams.value.filter(
     (s) => !groupStreamNames.has(s.stream_name),
   );
@@ -2380,6 +2924,7 @@ const currentTimeObj = computed(() => {
 
 // Toggle metric stream selection
 const toggleMetricStream = (stream: StreamInfo) => {
+  userChangedSelection.value = true;
   autoHiddenStreams.delete(stream.stream_name);
   const index = selectedMetricStreams.value.findIndex((s) => s.stream_name === stream.stream_name);
 
@@ -2517,8 +3062,11 @@ watch(
   { deep: true },
 );
 
-const applyNoDataResult = (names: Set<string>) => {
+const applyNoDataResult = (found: Set<string>) => {
+  const alerts = new Set(uniqueMetricStreams.value.filter(isAlertStream).map((s) => s.stream_name));
+  const names = new Set([...found].filter((name) => !alerts.has(name)));
   noDataStreamNames.value = names;
+  if (logsPodNodeTabs.value && !userChangedSelection.value) return refreshDefaultSelection();
   const restored = [...autoHiddenStreams.values()].filter((s) => !names.has(s.stream_name));
   for (const s of restored) autoHiddenStreams.delete(s.stream_name);
   const kept = withoutNoDataStreams(selectedMetricStreams.value);
@@ -2527,8 +3075,17 @@ const applyNoDataResult = (names: Set<string>) => {
   if (next.length !== selectedMetricStreams.value.length || restored.length > 0) {
     selectedMetricStreams.value = next;
     // The empty state must not wait out the reload debounce behind charts already drawn.
-    if (next.length === 0) clearMetricDashboards();
+    if (next.every(isAlertStream)) clearMetricDashboards();
   }
+};
+
+// A default selection follows each answer, so an emptied one falls back and a hidden one returns.
+const refreshDefaultSelection = () => {
+  const next = defaultMetricSelection();
+  const current = new Set(selectedMetricStreams.value.map((s) => s.stream_name));
+  if (next.length === current.size && next.every((s) => current.has(s.stream_name))) return;
+  selectedMetricStreams.value = next;
+  if (next.every(isAlertStream)) clearMetricDashboards();
 };
 
 interface ServerDataCheck {
@@ -2643,7 +3200,8 @@ const runNoDataCheck = async () => {
     return;
   }
   const run = ++noDataCheckRun;
-  const streams = uniqueMetricStreams.value;
+  // An alert's stream stays ticked whatever a check says, so none is asked about it.
+  const streams = uniqueMetricStreams.value.filter((s) => !isAlertStream(s));
   if (streams.length === 0) {
     noDataCheckController?.abort();
     noDataCheckKey = "";
@@ -2659,7 +3217,10 @@ const runNoDataCheck = async () => {
   }
 };
 
-const checkMetricStreams = async (run: number, streams: StreamInfo[]) => {
+const checkMetricStreams = async (run: number, listed: StreamInfo[]) => {
+  // A served `has_data` from another range says nothing about this one, so only a check of it decides.
+  const inRange = servedInRange();
+  const streams = inRange ? listed : listed.map((s) => ({ ...s, has_data: undefined }));
   const server = serverCheckedStreams();
   // Subject overrides resolve against the schema, so probing before it loads would test another WHERE.
   const schemas = fetchMetricSchemas(streams.map((s) => s.stream_name));
@@ -2667,6 +3228,17 @@ const checkMetricStreams = async (run: number, streams: StreamInfo[]) => {
     const [metricSchemas, shown] = await Promise.all([schemas, server.shown]);
     if (run !== noDataCheckRun) return;
     applyShownDataCheck(streams, shown, metricSchemas);
+  }
+  // The served answer lands before any probe while the scope is still the served one.
+  const trusted =
+    !!props.trustServerDataCheck &&
+    isEqual(activeDimensions.value, servedDimensions.value) &&
+    inRange;
+  if (trusted) {
+    const served = new Set(streams.filter((s) => s.has_data === false).map((s) => s.stream_name));
+    const known = new Set(streams.filter((s) => s.has_data === true).map((s) => s.stream_name));
+    const next = [...noDataStreamNames.value].filter((name) => !known.has(name));
+    applyNoDataResult(new Set([...next, ...served]));
   }
   const [metricSchemas, checked] = await Promise.all([schemas, server?.all ?? []]);
   if (run !== noDataCheckRun) return;
@@ -2679,6 +3251,7 @@ const checkMetricStreams = async (run: number, streams: StreamInfo[]) => {
     userEdits: userEdits.value,
     semanticGroups: semanticGroups.value,
     metricSchemas,
+    trustServed: trusted,
   }).filter((t) => t.stream.has_data !== undefined || onScreen.has(t.stream.stream_name));
   const key = JSON.stringify([
     targets.map((t) => [t.stream.stream_name, t.where, t.stream.has_data]),
@@ -3642,6 +4215,12 @@ watch(
 watch(
   selectedMetricStreams,
   (newStreams, oldStreams) => {
+    if (newStreams === reloadedSelection) {
+      reloadedSelection = null;
+      clearTimeout(streamChangeDebounceTimeout);
+      streamChangeDebounceTimeout = null;
+      return;
+    }
     // Skip if this is the initial load (already handled by isOpen watcher)
     if (!oldStreams || !initialLoadCompleted.value) {
       return;
@@ -3679,7 +4258,6 @@ watch(
       // without this the last-deselected metric's chart would linger.
       if (currentStreams.length === 0) {
         clearMetricDashboards();
-        suppressNextStreamReload = false;
         return;
       }
 
@@ -3697,11 +4275,6 @@ watch(
       // If no dashboard or transitioning from empty, do full reload
       if (!dashboardData.value || wasEmptyBeforeChange || currentPanels.length === 0) {
         wasEmptyBeforeChange = false;
-        // Skip if a full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
-        if (suppressNextStreamReload) {
-          suppressNextStreamReload = false;
-          return;
-        }
         if (isOpen.value && currentStreams.length > 0) {
           dashboardData.value = null;
           loadDashboard();
@@ -3737,10 +4310,7 @@ watch(
       }
 
       if (isOpen.value && currentStreams.length > 0) {
-        if (suppressNextStreamReload) {
-          // A full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
-          suppressNextStreamReload = false;
-        } else if (panelsToRemove.length > 0) {
+        if (panelsToRemove.length > 0) {
           // If panels need to be removed, do full reload
           dashboardData.value = null;
           nextTick(() => {
@@ -3766,8 +4336,8 @@ watch(
     // Apply the same logic as onChipClick for subject selection
     if (newSubject) {
       pinSubject(newSubject, oldSubject);
-      suppressNextStreamReload = true;
       applyActivePill();
+      reloadedSelection = selectedMetricStreams.value;
       dashboardData.value = null;
       applyDimensionChanges();
     }

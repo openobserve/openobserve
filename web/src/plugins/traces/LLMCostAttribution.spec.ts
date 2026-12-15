@@ -14,9 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 const executeQuery = vi.fn();
+const cancelAll = vi.fn();
 
 vi.mock("./composables/useLLMStreamQuery", () => ({
-  useLLMStreamQuery: () => ({ executeQuery, cancelAll: vi.fn() }),
+  useLLMStreamQuery: () => ({ executeQuery, cancelAll }),
 }));
 
 vi.mock("@/composables/useStreams", () => ({
@@ -61,21 +62,26 @@ import LLMCostAttribution from "./LLMCostAttribution.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 
 const hit = (v: string, cost: number) => ({ v, cost, tokens: cost * 100, traces: 1 });
-// The rows query gets the rows; the whole-window totals query gets their sums.
-function respond(rows: ReturnType<typeof hit>[]) {
+type Totals = { n_values: number; cost: number; tokens: number; traces: number };
+// The one query returns the rows, each carrying the whole window's totals (by default the rows' own sums).
+function result(rows: ReturnType<typeof hit>[], totals?: Totals) {
   const sum = (k: "cost" | "tokens" | "traces") => rows.reduce((s, r) => s + r[k], 0);
-  executeQuery.mockImplementation(async (sql: string) =>
-    sql.includes("AS n_values")
-      ? [
-          {
-            n_values: rows.filter((r) => r.v).length,
-            cost: sum("cost"),
-            tokens: sum("tokens"),
-            traces: sum("traces"),
-          },
-        ]
-      : rows,
-  );
+  const all = totals ?? {
+    n_values: rows.filter((r) => r.v).length,
+    cost: sum("cost"),
+    tokens: sum("tokens"),
+    traces: sum("traces"),
+  };
+  return rows.map((r) => ({
+    ...r,
+    n_values: all.n_values,
+    total_cost: all.cost,
+    total_tokens: all.tokens,
+    total_traces: all.traces,
+  }));
+}
+function respond(rows: ReturnType<typeof hit>[], totals?: Totals) {
+  executeQuery.mockImplementation(async () => result(rows, totals));
 }
 const segment = (w: any, key: string) => w.find(`[data-test="o-segmented-bar-segment-${key}"]`);
 const dot = (w: any, key: string) => w.find(`[data-test="row-${key}"] [aria-hidden="true"]`);
@@ -136,11 +142,34 @@ describe("LLMCostAttribution dimension switch", () => {
     // feature_name is not in the schema: the panel shows the setup hint and must stay empty.
     wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "feature");
     await flushPromises();
-    late.resolve([hit("globex", 9)]);
+    late.resolve(result([hit("globex", 9)]));
     await flushPromises();
 
     expect(wrapper.find('[data-test="llm-cost-attribution-unset"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="subtitle"]').text()).toBe("");
+  });
+
+  it("cancels the load in flight when the dimension changes and renders only the new one", async () => {
+    const first = Promise.withResolvers<unknown[]>();
+    executeQuery.mockReturnValueOnce(first.promise);
+    respond([hit("u_1", 6)]);
+    const wrapper = await mountPanel();
+    expect(executeQuery).toHaveBeenCalledTimes(1);
+    cancelAll.mockClear();
+
+    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "user");
+    await flushPromises();
+    // Cancelled before the new query starts, or the cancel would take the new one with it.
+    expect(cancelAll).toHaveBeenCalledTimes(1);
+    expect(cancelAll.mock.invocationCallOrder[0]).toBeLessThan(
+      executeQuery.mock.invocationCallOrder[1],
+    );
+    first.resolve(result([hit("gpt-4o", 9)]));
+    await flushPromises();
+
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-test="row-v:u_1"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="row-v:gpt-4o"]').exists()).toBe(false);
   });
 });
 
@@ -188,12 +217,14 @@ describe("LLMCostAttribution dimensions", () => {
 
   // Values past the fetched rows still count toward the total, shares and "N more".
   it("takes the total and the more row from the whole-window totals", async () => {
-    executeQuery.mockImplementation(async (sql: string) =>
-      sql.includes("AS n_values")
-        ? [{ n_values: 60, cost: 20, tokens: 2000, traces: 70 }]
-        : [hit("acme", 5), hit("globex", 3), hit("", 2)],
-    );
+    respond([hit("acme", 5), hit("globex", 3), hit("", 2)], {
+      n_values: 60,
+      cost: 20,
+      tokens: 2000,
+      traces: 70,
+    });
     const wrapper = await mountPanel();
+    expect(executeQuery).toHaveBeenCalledTimes(1);
     expect(segment(wrapper, "v:acme").attributes("style")).toContain("width: 25%");
     expect(wrapper.find('[data-test="row-more"]').exists()).toBe(true);
   });

@@ -767,7 +767,7 @@ describe("EditRole - entities population", () => {
     expect(wrapper.vm.permissionsState.permissions[0].entities.length).toBe(1);
   });
 
-  it("getResourceEntities loads synthetic environments keyed by name", async () => {
+  it("getResourceEntities loads synthetic environments keyed by id", async () => {
     const wrapper = await mountEditRole();
     const resource = wrapper.vm.getResourceByName(
       wrapper.vm.permissionsState.permissions,
@@ -779,7 +779,9 @@ describe("EditRole - entities population", () => {
     expect(syntheticsService.listEnvironments).toHaveBeenCalledWith(
       store.state.selectedOrganization.identifier,
     );
-    expect(resource.entities.map((e) => e.name)).toEqual(["staging", "global"]);
+    // OpenFGA objects are the environment id (`global` for the global one); the name is shown.
+    expect(resource.entities.map((e) => e.name)).toEqual(["org/staging", "global"]);
+    expect(resource.entities.map((e) => e.display_name)).toEqual(["staging", "global"]);
     expect(resource.is_loading).toBe(false);
   });
 

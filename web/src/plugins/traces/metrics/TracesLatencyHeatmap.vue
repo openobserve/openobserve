@@ -19,12 +19,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="traces-latency-heatmap"
     class="border-border-default bg-surface-base rounded-default flex h-full min-h-0 flex-col overflow-hidden border"
   >
-    <PanelBar class="w-full justify-between gap-2" data-test="traces-latency-heatmap-title">
+    <PanelBar
+      class="w-full flex-wrap justify-between gap-2"
+      data-test="traces-latency-heatmap-title"
+    >
       <span class="flex min-w-0 items-center">
         <span class="truncate">{{ t("traces.latencyHeatmap.title") }}</span>
         <TracesRedCaptionInfo v-if="caption?.length" panel="duration" :lines="caption" />
       </span>
-      <span class="flex shrink-0 items-center gap-2">
+      <span class="ms-auto flex shrink-0 items-center gap-2">
         <LatencyHeatmapColorToggle v-model="colorBy" />
         <ODropdown v-if="!sqlMode" side="bottom" align="end">
           <template #trigger>

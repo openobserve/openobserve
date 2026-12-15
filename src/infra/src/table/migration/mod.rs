@@ -328,6 +328,10 @@ mod m20261231_000006_move_system_templates_to_meta;
 mod m20261231_000007_create_advisor_tables;
 mod m20261231_000008_drop_old_secret_store;
 mod m20261231_000009_create_org_secrets;
+mod m20261231_000010_add_secret_backend_external_id;
+mod m20261231_000011_unique_realtime_pipeline_source;
+mod m20261231_000012_create_alert_incident_links;
+mod m20261231_000013_autoresolve_alert_links;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -587,8 +591,12 @@ pub(crate) async fn create_ai_memory_tables(db: &sea_orm::DatabaseConnection) ->
 pub async fn create_secret_store_tables_for_test(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
     m20261231_000009_create_org_secrets::Migration
-        .up(&SchemaManager::new(db))
+        .up(&manager)
+        .await?;
+    m20261231_000010_add_secret_backend_external_id::Migration
+        .up(&manager)
         .await
 }
 
@@ -744,6 +752,12 @@ pub(crate) fn autoresolve_run_incident_migration_for_test()
 pub(crate) fn autoresolve_run_declined_by_migration_for_test()
 -> m20261231_000004_add_autoresolve_run_declined_by::Migration {
     m20261231_000004_add_autoresolve_run_declined_by::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_alert_links_migration_for_test()
+-> m20261231_000013_autoresolve_alert_links::Migration {
+    m20261231_000013_autoresolve_alert_links::Migration
 }
 
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
@@ -1111,6 +1125,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000007_create_advisor_tables::Migration),
             Box::new(m20261231_000008_drop_old_secret_store::Migration),
             Box::new(m20261231_000009_create_org_secrets::Migration),
+            Box::new(m20261231_000010_add_secret_backend_external_id::Migration),
+            Box::new(m20261231_000011_unique_realtime_pipeline_source::Migration),
+            Box::new(m20261231_000012_create_alert_incident_links::Migration),
+            Box::new(m20261231_000013_autoresolve_alert_links::Migration),
         ]
     }
 }
@@ -1291,6 +1309,10 @@ mod tests {
         (192, "m20261231_000007_create_advisor_tables"),
         (193, "m20261231_000008_drop_old_secret_store"),
         (194, "m20261231_000009_create_org_secrets"),
+        (195, "m20261231_000010_add_secret_backend_external_id"),
+        (196, "m20261231_000011_unique_realtime_pipeline_source"),
+        (197, "m20261231_000012_create_alert_incident_links"),
+        (198, "m20261231_000013_autoresolve_alert_links"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1412,6 +1434,14 @@ mod tests {
             (
                 "m20261231_000008_drop_old_secret_store",
                 "m20261231_000009_create_org_secrets",
+            ),
+            (
+                "m20261231_000009_create_org_secrets",
+                "m20261231_000010_add_secret_backend_external_id",
+            ),
+            (
+                "m20260604_000001_add_kind_to_pipeline",
+                "m20261231_000011_unique_realtime_pipeline_source",
             ),
             (
                 "m20261224_000001_delete_cli_ai_toolsets",
@@ -1556,6 +1586,14 @@ mod tests {
             (
                 "m20261225_000001_create_autoresolve_tables",
                 "m20261228_000001_add_autoresolve_run_incident",
+            ),
+            (
+                "m20261226_000001_create_autoresolve_corrections",
+                "m20261231_000013_autoresolve_alert_links",
+            ),
+            (
+                "m20261228_000001_add_autoresolve_run_incident",
+                "m20261231_000013_autoresolve_alert_links",
             ),
             (
                 "m20261225_000013_create_paid_overage_attribution",

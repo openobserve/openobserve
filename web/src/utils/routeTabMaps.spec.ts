@@ -491,8 +491,8 @@ describe("ROUTE_TAB_MAPS", () => {
   });
 
   describe("section-level spot checks", () => {
-    it("databases has all 12 entries", () => {
-      expect(Object.keys(ROUTE_TAB_MAPS.databases)).toHaveLength(12);
+    it("databases has all 14 entries", () => {
+      expect(Object.keys(ROUTE_TAB_MAPS.databases)).toHaveLength(14);
     });
 
     it("devops has all 13 entries", () => {

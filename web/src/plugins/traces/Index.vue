@@ -86,6 +86,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @filter-builder-growth="filterBuilderGrowth = $event"
               @drill-down="onDrillDownTab"
               :drill-down-analyzing="drillDownAnalyzing"
+              :no-streams-in-org="
+                streamListLoaded &&
+                !searchObj.loadingStream &&
+                searchObj.data.stream.streamLists.length === 0
+              "
               :drill-down-active="drillDownActive || drillDownHeldBySql"
               @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
@@ -178,6 +183,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="traces-search-index-list"
                       class="h-full"
                     >
+                      <template #no-stream>
+                        <div class="mt-1 w-full">
+                          <OEmptyState
+                            data-test="traces-search-no-stream-selected"
+                            preset="no-stream-selected"
+                            size="inline"
+                            icon="database"
+                          />
+                        </div>
+                      </template>
                       <template v-if="assistantSet.has('stream')" #picker-after>
                         <OTag
                           variant="primary-soft"
@@ -853,7 +868,8 @@ let pageGeneration = 0;
 let pageLoaded = false;
 // A landing claimed by a load the page left mid-way, replayed by the next load.
 let pendingLanding: { run: boolean } | null = null;
-let streamListLoaded = false;
+// Only a list this page loaded can prove the org empty; a pending or failed fetch keeps Run.
+const streamListLoaded = ref(false);
 // The view (stream, mode, query) whose results last landed; a failed re-run of the same view keeps them on screen.
 let lastSettledViewKey = "";
 // The page the rows on screen were read with; a failed refresh puts the pager back on it with them.
@@ -923,7 +939,7 @@ async function getStreamList(): Promise<{ fieldsReady: Promise<void> } | null> {
   try {
     const res = await getStreams("traces", false);
     if (generation !== pageGeneration) return null;
-    streamListLoaded = true;
+    streamListLoaded.value = true;
     searchObj.data.streamResults = res;
 
     if (res.list.length > 0) {
@@ -2123,7 +2139,7 @@ const isAutoRunOff = () => !!store.state.zoConfig?.auto_query_enabled && !search
 
 // Until this page has the list, an empty one means "not loaded yet"; a loaded list refreshes behind the results.
 const beginStreamLoad = () => {
-  if (!streamListLoaded || !searchObj.data.stream.streamLists.length) {
+  if (!streamListLoaded.value || !searchObj.data.stream.streamLists.length) {
     searchObj.loadingStream = true;
   }
 };
@@ -2278,6 +2294,7 @@ async function initializePage() {
   const leftOrg = lastOrg && lastOrg !== store.state.selectedOrganization.identifier ? lastOrg : "";
   if (leftOrg) {
     resetSearchObj();
+    streamListLoaded.value = false;
   }
   holdDrillDownFromUrl();
   restoreUrlQueryParams();
@@ -2381,6 +2398,7 @@ onActivated(async () => {
   if (searchObj.organizationIdentifier != store.state.selectedOrganization.identifier) {
     const leftOrg = searchObj.organizationIdentifier;
     resetSearchObj();
+    streamListLoaded.value = false;
     restoreUrlQueryParams();
     await loadPageData({ leftOrg });
     if (left()) return;
@@ -2625,7 +2643,9 @@ const onSearchModeChange = (
   // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
   if (leavingDrillDown && mode === searchObj.meta.searchMode) return;
   statementInTraces.value = false;
+  const stored = storedSqlOffscreen();
   const { view, waitForRun } = normalizeTracesView(mode, { kind: "move", sql: entrySql });
+  if (entrySql === undefined) searchBarRef.value?.offerSqlBack?.(stored);
   if (view === "service-graph" || view === "services-catalog") return;
   // SQL that stayed on through a graph or catalog view runs again only if it ran here unedited.
   const edited = searchObj.meta.sqlMode && tracesEditorIsStaged(searchObj);
@@ -2676,9 +2696,22 @@ const onOpenStatementInSpans = () => {
     : typed;
   statementInTraces.value = false;
   subqueryInTraces.value = false;
+  const stored = storedSqlOffscreen();
   normalizeTracesView("spans", { kind: "sql", text });
+  searchBarRef.value?.offerSqlBack?.(stored);
   showViewResults(false);
 };
+
+// Taken before the move clears them, so the Undo can give the sidebar its own conditions back.
+const storedSqlOffscreen = () =>
+  searchObj.meta.sqlMode
+    ? null
+    : {
+        sql: sqlTexts.sql,
+        conditions: { ...searchObj.data.stream.sqlFieldConditions },
+        prefill: sqlTexts.prefill,
+        scopeBeforePrefill: sqlTexts.scopeBeforePrefill,
+      };
 
 // Like the view switch, a new scope runs at once and starts from page 1.
 const onScopeChange = (scope: TracesScope) => {
@@ -3241,8 +3274,14 @@ watch(
     if (!searchObj.data.stream.streamLists.some((s: any) => s.value === stream)) return;
     const org = store.state.selectedOrganization.identifier;
     searchObj.data.stream.selectedStream = { label: stream, value: stream };
-    const query = router.currentRoute.value.query.query;
-    searchObj.data.editorValue = typeof query === "string" ? b64DecodeUnicode(query) || "" : "";
+    const { query, sql_mode } = router.currentRoute.value.query;
+    const text = typeof query === "string" ? b64DecodeUnicode(query) || "" : "";
+    // A link names its own mode; SQL left on over an empty editor would run nothing.
+    normalizeTracesView(searchObj.meta.searchMode, {
+      kind: "open",
+      text,
+      sqlMode: sql_mode === "true",
+    });
     await extractFields();
     if (
       !pageActive.value ||

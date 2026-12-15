@@ -270,6 +270,7 @@ describe("ViewPanel", () => {
               "width",
               "searchType",
               "allowPointExplore",
+              "autoTooltipTimeFormat",
             ],
             emits: [
               "error",
@@ -480,6 +481,22 @@ describe("ViewPanel", () => {
       buttons.vm.$emit("edit-panel", "use-top-n");
       expect(mockRouter.push).toHaveBeenLastCalledWith(
         expect.objectContaining({ query: expect.objectContaining({ focus: "top-n" }) }),
+      );
+    });
+
+    // The dashboard drops a link's panelId when this view closes; only a push started after that replace wins.
+    it("emits the close before it pushes the editor route", async () => {
+      const onClosePanel = vi.fn();
+      wrapper = createWrapper({ onClosePanel }, { PanelErrorButtons });
+      await flushPromises();
+      mockRouter.push.mockClear();
+
+      wrapper.findComponent(PanelErrorButtons).vm.$emit("edit-panel", "edit-function");
+
+      expect(onClosePanel).toHaveBeenCalledTimes(1);
+      expect(mockRouter.push).toHaveBeenCalledTimes(1);
+      expect(onClosePanel.mock.invocationCallOrder[0]).toBeLessThan(
+        mockRouter.push.mock.invocationCallOrder[0],
       );
     });
 
@@ -1070,6 +1087,16 @@ describe("ViewPanel", () => {
       wrapper.vm.chartData = mockDashboardPanelData.data;
       await wrapper.vm.$nextTick();
       expect(renderer().props("allowPointExplore")).toBe(expected);
+    });
+
+    it.each([
+      [undefined, false],
+      [true, true],
+    ])("autoTooltipTimeFormat %s reaches the chart as %s", async (auto, expected) => {
+      wrapper = createWrapper(auto === undefined ? {} : { autoTooltipTimeFormat: auto });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await wrapper.vm.$nextTick();
+      expect(renderer().props("autoTooltipTimeFormat")).toBe(expected);
     });
   });
 

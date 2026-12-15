@@ -23,6 +23,8 @@ import store from "@/stores";
 import {
   withFeatureGate as withFeatureGateBase,
   buildFeatureGateContext,
+  checkFeatureAccess,
+  featureLockedLocation,
 } from "@/utils/enterpriseFeatures";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { autoObserveAllowed, type ConfigSource } from "@/components/autoobserve/autoObserveGate";
@@ -150,6 +152,8 @@ const useEnterpriseRoutes = () => {
       name: "iam",
       component: IdentityAccessManagement,
       meta: { allowOnEmptyData: true },
+      // IAM has no landing of its own; redirecting here avoids a second navigation after the page mounts.
+      redirect: (to: any) => ({ name: "users", query: to.query }),
       beforeEnter(to: any, from: any, next: any) {
         routeGuard(to, from, next);
       },
@@ -419,15 +423,29 @@ const useEnterpriseRoutes = () => {
       path: "investigate",
       name: "autoInvestigate",
       // Investigations start from Home with the SRE agent picked; the user can switch agents there.
-      redirect: (to: RouteLocation) => ({
-        name: "home",
-        query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
-      }),
+      // A redirecting route never runs `beforeEnter`, so the edition gate is applied here.
+      redirect: (to: RouteLocation) =>
+        checkFeatureAccess("aiAssistant", buildFeatureGateContext()).allowed
+          ? {
+              name: "home",
+              query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
+            }
+          : featureLockedLocation("aiAssistant", to),
       meta: { titleKey: "menu.autoInvestigate" },
     }),
   );
 
   if (config.isEnterprise == "true") {
+    // The Incident Map draws on the service graph, which is enterprise-only.
+    routes.push(
+      withLicenseFeature("incidents", {
+        path: "incident-map",
+        name: "incidentMap",
+        component: () => import("@/views/IncidentMap/IncidentMapPage.vue"),
+        meta: { titleKey: "menu.incidentMap", alsoLicenseFeature: "traces" },
+        beforeEnter: withFeatureGate("incidents", routeGuard),
+      }),
+    );
     routes.push({
       path: "autoobserve",
       name: "autoobserve",
@@ -547,6 +565,24 @@ const useEnterpriseRoutes = () => {
         },
       },
       {
+        path: "advisor",
+        name: "telemetryAdvisor",
+        component: () => import("@/views/TelemetryAdvisor.vue"),
+        meta: { titleKey: "menu.telemetryAdvisor", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
+        path: "advisor/settings",
+        name: "telemetryAdvisorSettings",
+        component: () => import("@/components/telemetry_advisor/AdvisorSettings.vue"),
+        meta: { titleKey: "telemetryAdvisor.settings.title", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
         path: "fleet",
         name: "fleet",
         component: () => import("@/views/FleetManager.vue"),
@@ -577,7 +613,7 @@ const useEnterpriseRoutes = () => {
         path: "autoresolve/saved/new",
         name: "autoresolveSavedNew",
         component: () => import("@/views/AutoResolve/AutoResolveSavedView.vue"),
-        meta: { titleKey: "autoresolve.saved.newTitle", allowOnEmptyData: true },
+        meta: { titleKey: "autoresolve.saved.newBlankTitle", allowOnEmptyData: true },
         beforeEnter: autoresolveRouteGuard,
       }),
       withLicenseFeature("autoresolve", {

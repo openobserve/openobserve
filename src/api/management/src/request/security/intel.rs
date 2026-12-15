@@ -15,13 +15,13 @@
 
 use axum::{Json, extract::Path, response::Response};
 use config::meta::{
-    search::{Query as SearchQuery, Request as SearchRequest, Response as SearchResponse},
+    search::{Request as SearchRequest, Response as SearchResponse},
     stream::StreamType,
 };
 use futures::{StreamExt, stream};
 use o2_enterprise::enterprise::security::{
     intel::{
-        self, ValidateRequest, ValidateResponse,
+        self, ValidateRequest,
         plan::{
             MAX_SIGHTING_SERIES, MAX_SWEEP_INDICATORS, MAX_SWEEP_STREAMS, SWEEP_CONCURRENCY,
             SightingSeries, SightingsRequest, SightingsResponse, SweepRequest, SweepResponse,
@@ -36,6 +36,7 @@ use o2_enterprise::enterprise::security::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+use search_service::input::SearchInput;
 
 use super::security_allowed;
 use crate::{
@@ -47,32 +48,6 @@ const READ_REFUSED: &str = "Threat intel needs the Security permission";
 
 const MAX_SWEEP_RANGE_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
 
-/// SweepSecurityIntel
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/intel/sweep",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SweepSecurityIntel",
-    summary = "Sweep Security sources for threat-intel indicators",
-    description = "Searches the given Security source streams for the indicators, with the caller's own search permissions, and returns sightings per indicator plus how many indicators were fully checked",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(SweepRequest), description = "Indicators, Security source streams and time window", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(SweepResponse)),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn sweep(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -88,7 +63,7 @@ pub async fn sweep(
     if req.indicators.len() > MAX_SWEEP_INDICATORS || req.streams.len() > MAX_SWEEP_STREAMS {
         return MetaHttpResponse::bad_request("Too many indicators or streams in one sweep");
     }
-    if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+    if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
         return MetaHttpResponse::too_many_requests(e.to_string());
     }
 
@@ -184,32 +159,6 @@ pub async fn sweep(
     })
 }
 
-/// SecurityIntelSightings
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/intel/sightings",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SecurityIntelSightings",
-    summary = "One indicator's sightings over time",
-    description = "Histogram of an indicator's sightings per Security source stream and column, counted the way the sweep matched them",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(SightingsRequest), description = "Indicator, sightings and time window", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(SightingsResponse)),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn sightings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -230,7 +179,7 @@ pub async fn sightings(
             "At most {MAX_SIGHTING_SERIES} sightings per request"
         ));
     }
-    if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+    if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
         return MetaHttpResponse::too_many_requests(e.to_string());
     }
     let mut series = Vec::with_capacity(req.sightings.len());
@@ -260,31 +209,6 @@ pub async fn sightings(
     MetaHttpResponse::json(SightingsResponse { series })
 }
 
-/// ValidateSecurityIntel
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/intel/validate",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ValidateSecurityIntel",
-    summary = "Check a pasted or imported indicator list",
-    description = "Detects each indicator's type, canonicalises it, names the values that are not indicators, counts duplicates and reports the room left under the list cap",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(ValidateRequest), description = "Pasted text and/or cells to classify", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(ValidateResponse)),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn validate(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -345,31 +269,13 @@ async fn run_search(
     end_time: i64,
     size: i64,
 ) -> Result<SearchResponse, ()> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
-    search_service::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .await
-    .map_err(|e| log::warn!("Threat-intel sweep query failed: {e}"))
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    search_service::search(input)
+        .await
+        .map_err(|e| log::warn!("Threat-intel sweep query failed: {e}"))
 }
 
 #[cfg(test)]

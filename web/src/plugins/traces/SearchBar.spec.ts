@@ -17,6 +17,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { ref, computed, reactive } from "vue";
 import store from "@/test/unit/helpers/store";
+import appStore from "@/stores";
 import router from "@/test/unit/helpers/router";
 import config from "@/aws-exports";
 
@@ -387,6 +388,7 @@ const sharedStubs = {
       queryRangeRestrictionInHour: null,
       queryRangeRestrictionMsg: null,
       calendarPresets: Boolean,
+      disable: Boolean,
     },
     emits: ["on:date-change", "on:timezone-change"],
     setup() {
@@ -600,6 +602,16 @@ describe("SearchBar", () => {
   });
 
   // -------------------------------------------------------------------------
+  describe("toolbar row height", () => {
+    it("reads the shared toolbar-row height the AI side panel's header also uses", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      expect(wrapper.get("#searchBarComponent > div").classes()).toContain("lg:h-toolbar-row");
+    });
+  });
+
+  // -------------------------------------------------------------------------
   describe("tab toggle visibility", () => {
     it("should render tab toggle buttons on enterprise", async () => {
       wrapper = mountSearchBar();
@@ -615,6 +627,22 @@ describe("SearchBar", () => {
       expect(wrapper.find('[data-test="traces-search-mode-services-catalog-btn"]').exists()).toBe(
         true,
       );
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  describe("Service Graph toggle on an OSS build", () => {
+    afterEach(() => {
+      config.isEnterprise = "true";
+    });
+
+    it("omits the toggle when the build is not enterprise and not cloud", async () => {
+      config.isEnterprise = "false";
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="traces-service-graph-toggle"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="traces-search-mode-traces-btn"]').exists()).toBe(true);
     });
   });
 
@@ -1461,6 +1489,63 @@ describe("SearchBar", () => {
       store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: false };
     });
 
+    it("disables Run query and the time range with the reason while the org has no trace stream", async () => {
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      expect(runBtn().attributes("aria-disabled")).toBe("true");
+      expect(runBtn().findComponent({ name: "OTooltip" }).props("content")).toBe(
+        "search.sendDataFirst",
+      );
+      expect(wrapper.findComponent(sharedStubs.DateTime as any).props("disable")).toBe(true);
+    });
+
+    it("keeps the unavailable Run query reachable by keyboard, with the reason as its description", async () => {
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      expect(runBtn().attributes("disabled")).toBeUndefined();
+      const reason = wrapper.find(`[id="${runBtn().attributes("aria-describedby")}"]`);
+      expect(reason.text()).toBe("search.sendDataFirst");
+    });
+
+    // The forced primary fill would hide OButton's disabled look and make the dead button read as live.
+    it("draws the unavailable Run query in the disabled fill, not the forced primary one", async () => {
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      expect(runBtn().classes()).toContain("bg-button-primary-disabled");
+      expect(runBtn().classes()).not.toContain("bg-button-primary!");
+      expect(runBtn().classes()).not.toContain("hover:opacity-90");
+    });
+
+    it("disables the Run query menu caret in the disabled fill while the org has no trace stream", async () => {
+      setAutoRun(false);
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      const caret = wrapper.find('[aria-label="common.moreOptions"]');
+      expect(caret.attributes("disabled")).toBeDefined();
+      expect(caret.classes()).toContain("disabled:bg-button-primary-disabled");
+      expect(caret.classes()).not.toContain("bg-button-primary!");
+      expect(caret.classes()).not.toContain("hover:opacity-90");
+    });
+
+    it("leaves Run query and the time range alone once a trace stream exists", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+      expect(runBtn().attributes("disabled")).toBeUndefined();
+      expect(runBtn().attributes("aria-disabled")).toBeUndefined();
+      expect(runBtn().classes()).toContain("bg-button-primary!");
+      expect(wrapper.findComponent(sharedStubs.DateTime as any).props("disable")).toBeFalsy();
+    });
+
+    it("describes the Auto Run item through ODropdownItem's description, not hand-styled lines", async () => {
+      setAutoRun(true);
+      wrapper = mountSearchBar();
+      await flushPromises();
+      const item = wrapper.find('[data-test="traces-search-bar-live-mode-toggle-btn"]');
+      expect(item.attributes("description")).toBe("search.liveModeDescription");
+      expect(item.find(".text-2xs").exists()).toBe(false);
+      expect(item.find(".font-medium").exists()).toBe(false);
+    });
+
     it("shows pending with auto-run off once a staged edit differs from the last run", async () => {
       setAutoRun(false);
       markRun();
@@ -1674,26 +1759,19 @@ describe("SearchBar", () => {
       expect(resetBtn().exists()).toBe(true);
     });
 
-    it("names every icon-only tab for screen readers and on hover, a locked Service Graph included", async () => {
-      config.isEnterprise = "false";
-      try {
-        await mountAt(500);
-        const graph = wrapper.find('[data-test="traces-service-graph-toggle"]');
-        expect(graph.attributes("icon-right")).toBe("lock");
-        for (const [id, name] of [
-          ["traces-search-mode-spans-btn", "traces.spansTab"],
-          ["traces-search-mode-traces-btn", "traces.tracesTab"],
-          ["traces-service-graph-toggle", "traces.serviceGraphTab"],
-          ["traces-search-mode-services-catalog-btn", "traces.servicesCatalog.tabLabel"],
-          ["traces-search-mode-drilldown-btn", "search.drillDown"],
-        ]) {
-          const tab = wrapper.find(`[data-test="${id}"]`);
-          expect(tab.text()).not.toContain(name);
-          expect(tab.attributes("aria-label")).toBe(name);
-          expect(tab.attributes("tooltip")).toBe(name);
-        }
-      } finally {
-        config.isEnterprise = "true";
+    it("names every icon-only tab for screen readers and on hover", async () => {
+      await mountAt(500);
+      for (const [id, name] of [
+        ["traces-search-mode-spans-btn", "traces.spansTab"],
+        ["traces-search-mode-traces-btn", "traces.tracesTab"],
+        ["traces-service-graph-toggle", "traces.serviceGraphTab"],
+        ["traces-search-mode-services-catalog-btn", "traces.servicesCatalog.tabLabel"],
+        ["traces-search-mode-drilldown-btn", "search.drillDown"],
+      ]) {
+        const tab = wrapper.find(`[data-test="${id}"]`);
+        expect(tab.text()).not.toContain(name);
+        expect(tab.attributes("aria-label")).toBe(name);
+        expect(tab.attributes("tooltip")).toBe(name);
       }
     });
 
@@ -4214,7 +4292,7 @@ describe("SearchBar", () => {
       };
       const lastToast = () => toastMock.mock.calls.at(-1)?.[0];
 
-      it("inserts the condition into the top-level WHERE, runs, and offers Undo", async () => {
+      it("inserts the condition into the top-level WHERE and runs, with no toast", async () => {
         const typed = `SELECT service_name, count(*) AS n FROM "default" WHERE a = 1 GROUP BY service_name`;
         const setValue = await mountTyped(typed);
 
@@ -4226,12 +4304,7 @@ describe("SearchBar", () => {
         expect(searchObjInstance.data.editorValue).toBe(inserted);
         expect(setValue).toHaveBeenLastCalledWith(inserted);
         expect(wrapper.emitted("searchdata")).toHaveLength(1);
-        expect(lastToast()).toMatchObject({ action: { label: "traces.sqlMode.undo" } });
-
-        lastToast().action.handler();
-        await flushPromises();
-        expect(searchObjInstance.data.editorValue).toBe(typed);
-        expect(wrapper.emitted("searchdata")).toHaveLength(2);
+        expect(toastMock).not.toHaveBeenCalled();
       });
 
       it("inserts the exclude form and creates a WHERE when there is none", async () => {
@@ -4289,19 +4362,14 @@ describe("SearchBar", () => {
         expect(toastMessages()).not.toContain("traces.sqlMode.editWhereToRemove");
       });
 
-      it("Undo puts the exact previous text back, and the condition it owned with it", async () => {
+      it("writes a sidebar tick into the SQL and runs it, with no toast", async () => {
         await mountTyped(`SELECT * FROM "default" WHERE a = 1`);
         await tick("service_name", ["api"]);
-        await tick("service_name", ["api", "db"]);
-        lastToast().action.handler();
-        await flushPromises();
         expect(searchObjInstance.data.editorValue).toBe(
           `SELECT * FROM "default" WHERE a = 1 AND service_name = 'api'`,
         );
-        await tick("service_name", ["api", "x"]);
-        expect(searchObjInstance.data.editorValue).toBe(
-          `SELECT * FROM "default" WHERE a = 1 AND service_name IN ('api','x')`,
-        );
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
+        expect(toastMock).not.toHaveBeenCalled();
       });
 
       it("never rewrites a condition the user typed: it appends with AND and says to edit the WHERE", async () => {
@@ -4334,7 +4402,45 @@ describe("SearchBar", () => {
         );
       });
 
-      it("unticking takes the value out of its list, and the last one removes the condition, with Undo", async () => {
+      it("quotes a field name that is an SQL word or not a plain name", async () => {
+        const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+        try {
+          await mountTyped(`SELECT * FROM "default"`);
+          await tick("order", ["o2"]);
+          expect(searchObjInstance.data.editorValue).toBe(
+            `SELECT * FROM "default" WHERE "order" = 'o2'`,
+          );
+          await tick("9abc", ["x"]);
+          expect(searchObjInstance.data.editorValue).toBe(
+            `SELECT * FROM "default" WHERE "order" = 'o2' AND "9abc" = 'x'`,
+          );
+        } finally {
+          appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+        }
+      });
+
+      it("writes the blank row of an _all number field as IS NULL and its values bare", async () => {
+        await mountTyped(`SELECT * FROM "default"`);
+        searchObjInstance.data.stream.fieldsInAll = { n: "Int64" };
+        await tick("n", ["\u0000null", "5"]);
+        expect(searchObjInstance.data.editorValue).toBe(
+          `SELECT * FROM "default" WHERE (json_get_int(_all, 'n') = 5 OR json_get_int(_all, 'n') IS NULL)`,
+        );
+      });
+
+      it("reads the field type from the stream fields when the field is not in _all", async () => {
+        await mountTyped(`SELECT * FROM "default"`);
+        searchObjInstance.data.stream.selectedStreamFields = [
+          { name: "status_code", dataType: "Int64" },
+        ] as any;
+        await tick("status_code", ["\u0000null", "500"]);
+        expect(searchObjInstance.data.editorValue).toBe(
+          `SELECT * FROM "default" WHERE (status_code = 500 OR status_code IS NULL)`,
+        );
+      });
+
+      it("unticking takes the value out of its list, and the last one removes the condition", async () => {
         await mountTyped(`SELECT * FROM "default" WHERE a = 1`);
         await tick("service_name", ["api", "db"]);
         await tick("service_name", ["db"]);
@@ -4345,13 +4451,8 @@ describe("SearchBar", () => {
         expect(searchObjInstance.data.stream.removeFilterField).toBe("");
         expect(searchObjInstance.data.editorValue).toBe(`SELECT * FROM "default" WHERE a = 1`);
         expect(searchObjInstance.data.stream.sqlFieldConditions.service_name).toBeUndefined();
-        expect(lastToast()).toMatchObject({
-          message: "traces.sqlMode.conditionRemoved",
-          action: { label: "traces.sqlMode.undo" },
-        });
-        lastToast().action.handler();
-        await flushPromises();
-        expect(searchObjInstance.data.editorValue).toBe(one);
+        expect(wrapper.emitted("searchdata")).toHaveLength(3);
+        expect(toastMock).not.toHaveBeenCalled();
       });
 
       it("removes nothing the user typed and says to edit the WHERE", async () => {
@@ -4374,22 +4475,125 @@ describe("SearchBar", () => {
         );
       });
 
-      it("Undo does nothing once SQL mode is off or the SQL was edited again", async () => {
-        await mountTyped(`SELECT * FROM "default" WHERE a = 1`);
-        await tick("service_name", ["api"]);
-        const undo = lastToast().action.handler;
-        searchObjInstance.meta.sqlMode = false;
-        searchObjInstance.data.editorValue = "a = 1";
-        await flushPromises();
-        undo();
-        await flushPromises();
-        expect(searchObjInstance.data.editorValue).toBe("a = 1");
-        searchObjInstance.meta.sqlMode = true;
-        searchObjInstance.data.editorValue = `SELECT * FROM "default" WHERE b = 2`;
-        undo();
-        await flushPromises();
-        expect(searchObjInstance.data.editorValue).toBe(`SELECT * FROM "default" WHERE b = 2`);
-        expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      describe("a SELECT typed in Traces over the stored SQL", () => {
+        const stored = `SELECT * FROM "default" WHERE service_name = 'cart'`;
+        const typed = `SELECT * FROM "default" WHERE service_name = 'frontend'`;
+        const storedSql = { sql: stored, conditions: {}, prefill: null, scopeBeforePrefill: null };
+
+        it("offers Undo that brings the stored SQL back without running", async () => {
+          const setValue = await mountTyped(typed);
+          (wrapper.vm as any).offerSqlBack(storedSql);
+          expect(lastToast()).toMatchObject({
+            message: "traces.sqlMode.sqlReplaced",
+            action: { label: "traces.sqlMode.undo" },
+          });
+          lastToast().action.handler();
+          await flushPromises();
+          expect(searchObjInstance.meta.sqlMode).toBe(true);
+          expect(searchObjInstance.data.editorValue).toBe(stored);
+          expect(setValue).toHaveBeenLastCalledWith(stored);
+          expect(wrapper.emitted("searchdata")).toBeUndefined();
+        });
+
+        it.each([
+          ["there was no stored SQL", ""],
+          ["the stored SQL equals the SELECT", typed],
+        ])("says nothing when %s", async (_case, previous) => {
+          await mountTyped(typed);
+          (wrapper.vm as any).offerSqlBack({ ...storedSql, sql: previous });
+          expect(toastMock).not.toHaveBeenCalled();
+        });
+
+        it("closes the Undo toast once the SELECT is edited", async () => {
+          const real = await vi.importActual<typeof import("@/lib/feedback/Toast/useToast")>(
+            "@/lib/feedback/Toast/useToast",
+          );
+          await mountTyped(typed);
+          toastMock.mockImplementationOnce(real.toast);
+          (wrapper.vm as any).offerSqlBack(storedSql);
+          const undoToast = real.toastRecords.at(-1);
+          expect(undoToast?.open).toBe(true);
+          searchObjInstance.data.editorValue = `${typed} LIMIT 5`;
+          await flushPromises();
+          expect(undoToast?.open).toBe(false);
+          real.dismissAll();
+        });
+
+        it("closes the Undo toast once SQL mode is turned off", async () => {
+          const real = await vi.importActual<typeof import("@/lib/feedback/Toast/useToast")>(
+            "@/lib/feedback/Toast/useToast",
+          );
+          await mountTyped(typed);
+          toastMock.mockImplementationOnce(real.toast);
+          (wrapper.vm as any).offerSqlBack(storedSql);
+          const undoToast = real.toastRecords.at(-1);
+          searchObjInstance.meta.sqlMode = false;
+          await flushPromises();
+          expect(undoToast?.open).toBe(false);
+          real.dismissAll();
+        });
+
+        it.each([
+          ["closes on its timer", (record: any) => (record.open = false)],
+          ["the search bar unmounts", () => wrapper.unmount()],
+        ])("stops watching the editor once the Undo toast %s", async (_case, end) => {
+          const real = await vi.importActual<typeof import("@/lib/feedback/Toast/useToast")>(
+            "@/lib/feedback/Toast/useToast",
+          );
+          await mountTyped(typed);
+          const dismiss = vi.fn();
+          toastMock.mockImplementationOnce((options: any) => {
+            const close = real.toast(options);
+            return Object.assign((...args: any[]) => (dismiss(), close(...args)), { id: close.id });
+          });
+          (wrapper.vm as any).offerSqlBack(storedSql);
+          end(real.toastRecords.at(-1));
+          await flushPromises();
+          dismiss.mockClear();
+          searchObjInstance.data.editorValue = "SELECT 1";
+          await flushPromises();
+          expect(dismiss).not.toHaveBeenCalled();
+          real.dismissAll();
+        });
+
+        it("keeps one Undo toast open when it is offered twice", async () => {
+          const real = await vi.importActual<typeof import("@/lib/feedback/Toast/useToast")>(
+            "@/lib/feedback/Toast/useToast",
+          );
+          await mountTyped(typed);
+          toastMock.mockImplementation(real.toast);
+          (wrapper.vm as any).offerSqlBack(storedSql);
+          (wrapper.vm as any).offerSqlBack(storedSql);
+          expect(real.toastRecords.filter((r) => r.open)).toHaveLength(1);
+          toastMock.mockReset();
+          real.dismissAll();
+        });
+
+        it("Undo gives the sidebar its own condition back, so a later tick edits it", async () => {
+          const base = `SELECT * FROM "default"`;
+          await mountTyped(base);
+          await tick("service_name", ["cart"]);
+          const texts = sqlTextsOf(searchObjInstance);
+          texts.leaveSql();
+          const snapshot = {
+            sql: texts.sqlTexts.sql,
+            conditions: { ...searchObjInstance.data.stream.sqlFieldConditions },
+            prefill: texts.sqlTexts.prefill,
+            scopeBeforePrefill: texts.sqlTexts.scopeBeforePrefill,
+          };
+          texts.takeTypedSql(typed);
+          toastMock.mockClear();
+          (wrapper.vm as any).offerSqlBack(snapshot);
+          lastToast().action.handler();
+          await flushPromises();
+          expect(searchObjInstance.data.editorValue).toBe(stored);
+          await tick("service_name", ["cart", "api"]);
+          expect(searchObjInstance.data.editorValue).toBe(
+            `SELECT * FROM "default" WHERE service_name IN ('cart','api')`,
+          );
+          await tick("service_name", []);
+          expect(searchObjInstance.data.editorValue).toBe(base);
+        });
       });
 
       it("writes stored span_kind values and keeps the labels for the ticks", async () => {

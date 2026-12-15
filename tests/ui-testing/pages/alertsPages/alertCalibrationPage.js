@@ -87,10 +87,10 @@ export class AlertCalibrationPage {
     return runs.isVisible();
   }
 
-  async openRunsExpectingUpgradeScreen() {
+  async openRunsExpectingNotFound() {
     await this.page.goto(this.runsUrl, { waitUntil: 'domcontentloaded' });
-    await expect(this.page).toHaveURL(/\/enterprise-locked\?feature=alertCalibration/);
-    await expect(this.page.locator('[data-test="enterprise-feature-locked"]')).toBeVisible({ timeout: 15000 });
+    await expect(this.page.locator('[data-test="error-404-go-home-btn"]')).toBeVisible({ timeout: 15000 });
+    await expect(this.page.locator('[data-test="enterprise-feature-locked"]')).toHaveCount(0);
     await expect(this.page.locator(this.runsPage)).toHaveCount(0);
   }
 
@@ -239,6 +239,30 @@ export class AlertCalibrationPage {
 
   async reopenFirst() {
     await this.page.locator(this.dismiss.reopen).first().click();
+  }
+
+  async expectDismissedRowText(alertName, text) {
+    await expect(
+      this.page.locator(this.dismiss.dismissedTable).locator('tr').filter({ hasText: alertName }),
+    ).toContainText(text, { timeout: 15000 });
+  }
+
+  waitForReopenRequest() {
+    return this.page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        /\/alert_calibration\/dismissals\/[^/]+\/reopen$/.test(new URL(request.url()).pathname),
+      { timeout: 15000 },
+    );
+  }
+
+  waitForDismissalsRead() {
+    return this.page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname.endsWith('/alert_calibration/dismissals'),
+      { timeout: 15000 },
+    );
   }
 
   async expectToast(variant, text) {

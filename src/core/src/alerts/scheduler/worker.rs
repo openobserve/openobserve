@@ -15,6 +15,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
+use config::meta::telemetry_advisor::advisor_concurrency;
 use tokio::{
     sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc},
     time,
@@ -749,12 +750,6 @@ fn resolve_module_configs(
         oncall_module_config(cfg, base),
         slack_sync_module_config(cfg, base),
         ModuleSchedulerConfig {
-            module: TriggerModule::QueryRecommendations,
-            concurrency: pick_concurrency(cfg.limit.scheduler_query_reco_concurrency),
-            poll_interval_secs: pick_interval(cfg.limit.scheduler_query_reco_interval),
-            lease_timeout_secs: None,
-        },
-        ModuleSchedulerConfig {
             module: TriggerModule::AlertCalibration,
             concurrency: std::cmp::max(1, cfg.limit.cpu_num as i64),
             poll_interval_secs: pick_interval(cfg.limit.scheduler_alert_calibration_interval),
@@ -821,10 +816,12 @@ fn autoobserve_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
     }
 }
 
+/// Fixed by CPU count, not the alert setting: many org runs at once only queue on each other.
 fn telemetry_advisor_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    let cpu_num = config::get_config().limit.cpu_num;
     ModuleSchedulerConfig {
         module: TriggerModule::TelemetryAdvisor,
-        concurrency: base.alert_schedule_concurrency,
+        concurrency: advisor_concurrency(cpu_num) as i64,
         poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
@@ -1134,7 +1131,6 @@ mod tests {
             TriggerModule::DerivedStream,
             TriggerModule::Backfill,
             TriggerModule::AnomalyDetection,
-            TriggerModule::QueryRecommendations,
             TriggerModule::Slo,
             TriggerModule::SloBackfill,
             TriggerModule::OncallEscalation,
@@ -1160,6 +1156,18 @@ mod tests {
     }
 
     #[test]
+    fn retired_query_recommendations_has_no_scheduler_lane() {
+        let base = make_config();
+        let cfg = config::Config::default();
+        assert!(
+            resolve_module_configs(&cfg, &base)
+                .into_iter()
+                .chain(always_on_module_configs(&cfg, &base))
+                .all(|lane| lane.module != TriggerModule::QueryRecommendations)
+        );
+    }
+
+    #[test]
     fn test_resolve_module_configs_zero_inherits_base_defaults() {
         // With all per-module vars at 0, every module inherits the base (alert) concurrency and
         // the alert pull frequency (interval) — except backfill, whose concurrency floors to 1.
@@ -1176,7 +1184,6 @@ mod tests {
             TriggerModule::Report,
             TriggerModule::DerivedStream,
             TriggerModule::AnomalyDetection,
-            TriggerModule::QueryRecommendations,
             TriggerModule::Slo,
         ] {
             let c = find_module(&configs, m.clone());
@@ -1209,7 +1216,6 @@ mod tests {
         cfg.limit.scheduler_report_concurrency = 7;
         cfg.limit.scheduler_derived_stream_concurrency = 8;
         cfg.limit.scheduler_anomaly_concurrency = 4;
-        cfg.limit.scheduler_query_reco_concurrency = 2;
         cfg.limit.scheduler_backfill_concurrency = 3;
         cfg.limit.scheduler_slo_concurrency = 5;
         cfg.limit.scheduler_slo_backfill_concurrency = 2;
@@ -1225,10 +1231,6 @@ mod tests {
         assert_eq!(
             find_module(&configs, TriggerModule::AnomalyDetection).concurrency,
             4
-        );
-        assert_eq!(
-            find_module(&configs, TriggerModule::QueryRecommendations).concurrency,
-            2
         );
         assert_eq!(
             find_module(&configs, TriggerModule::Backfill).concurrency,
@@ -1304,11 +1306,6 @@ mod tests {
         assert_eq!(
             find_module(&configs, TriggerModule::SloBackfill).poll_interval_secs,
             300
-        );
-        assert_eq!(
-            find_module(&configs, TriggerModule::QueryRecommendations).poll_interval_secs,
-            10,
-            "query_reco with 0 inherits the alert pull frequency"
         );
     }
 
@@ -1593,7 +1590,7 @@ mod tests {
             (lane.module.clone(), lane.concurrency),
             (
                 TriggerModule::TelemetryAdvisor,
-                make_config().alert_schedule_concurrency
+                advisor_concurrency(config::get_config().limit.cpu_num) as i64
             )
         );
         assert!(TriggerModule::TelemetryAdvisor.hidden_from_older_pullers());

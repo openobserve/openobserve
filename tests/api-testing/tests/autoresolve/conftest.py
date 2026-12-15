@@ -5,8 +5,14 @@ helpers/autoresolve_agent_mock.py as its O2_AGENT_URL. The mock stands in for th
 options (a dry run, a change), runs the approved steps and reports `worked`; `[af-step:fail]` and `[af-verdict:worse]`
 in the goal change the ending.
 
+A link to an alert needs no Slack: with Slack approval off on the server, or no approvals channel chosen, a run an
+alert starts waits for approval on its page. The ent CI shard runs this suite with Slack off.
+
+A run that waits for an incident analysis needs helpers/o2ai_mock.py (O2AI_MOCK_URL is where it listens) behind the
+agent mock's `--o2ai-url`, because the server has one O2_AGENT_URL for both agents.
+
 AUTORESOLVE_REQUIRED=1 (set in ent CI) turns every skip of this suite into a failure, so a closed gate or a
-missing mock cannot pass as silent skips. AUTORESOLVE_AGENT_MOCK_URL is where the mock listens.
+missing mock cannot pass as silent skips. AUTORESOLVE_AGENT_MOCK_URL is where the agent mock listens.
 """
 
 import base64
@@ -24,6 +30,7 @@ log = logging.getLogger("o2-api.autoresolve")
 
 ORG_ID = os.environ.get("TEST_ORG_ID", "default")
 MOCK_URL = os.environ.get("AUTORESOLVE_AGENT_MOCK_URL", "http://127.0.0.1:5098").rstrip("/")
+O2AI_MOCK_URL = os.environ.get("O2AI_MOCK_URL", "http://127.0.0.1:5498").rstrip("/")
 USER_PASSWORD = "Complexpass#123"
 # The mock answers at once; the slack covers a slow runner.
 RUN_TIMEOUT = 60
@@ -91,6 +98,12 @@ class AutoResolveApi:
         resp = self.get(f"runs/{run_id}", timeout=POLL_REQUEST_TIMEOUT)
         assert resp.status_code == 200, f"get run: {resp.status_code} {resp.text[:300]}"
         return resp.json()
+
+    def runs_of(self, saved_id):
+        """The runs of one saved AutoResolve, newest first."""
+        resp = self.get("runs", params={"autoresolve_id": saved_id}, timeout=POLL_REQUEST_TIMEOUT)
+        assert resp.status_code == 200, f"list runs: {resp.status_code} {resp.text[:300]}"
+        return resp.json()["runs"]
 
     def start(self, goal, connection_ids):
         resp = self.post("runs", {"goal": goal, "connection_ids": connection_ids})
@@ -170,22 +183,36 @@ def api(root, base):
 
 
 @pytest.fixture
-def toolset(root, base):
-    """An MCP toolset a run can be started with; the mock agent never calls its URL."""
-    name = unique("ar-api")
-    resp = root.post(
-        f"{base}api/{ORG_ID}/ai/toolsets",
-        json={
-            "name": name,
-            "kind": "mcp",
-            "description": "Scripted connection for the AutoResolve API suite",
-            "data": {"url": "https://mcp.autoresolve-api.test/mcp", "headers": {}},
-        },
-    )
-    assert resp.status_code == 200, f"toolset create: {resp.status_code} {resp.text[:300]}"
-    toolset_id = resp.json()["id"]
-    yield {"id": toolset_id, "name": name}
-    root.delete(f"{base}api/{ORG_ID}/ai/toolsets/{toolset_id}")
+def new_toolset(root, base):
+    """Creates MCP toolsets a run can be started with; the mock agent never calls their URL."""
+    toolsets = f"{base}api/{ORG_ID}/ai/toolsets"
+    created = []
+
+    def create():
+        name = unique("ar-api")
+        resp = root.post(
+            toolsets,
+            json={
+                "name": name,
+                "kind": "mcp",
+                "description": "Scripted connection for the AutoResolve API suite",
+                "data": {"url": "https://example.com/autoresolve-api/mcp", "headers": {}},
+            },
+        )
+        assert resp.status_code == 200, f"toolset create: {resp.status_code} {resp.text[:300]}"
+        toolset_id = resp.json()["id"]
+        created.append(toolset_id)
+        return {"id": toolset_id, "name": name, "delete": lambda: root.delete(f"{toolsets}/{toolset_id}")}
+
+    yield create
+    for toolset_id in created:
+        root.delete(f"{toolsets}/{toolset_id}")
+
+
+@pytest.fixture
+def toolset(new_toolset):
+    """An MCP toolset a run can be started with."""
+    return new_toolset()
 
 
 @pytest.fixture
@@ -206,6 +233,164 @@ def saved_ids(api):
     yield ids
     for saved_id in ids:
         api.delete(f"saved/{saved_id}")
+
+
+def _quiet_alert(name, stream):
+    """A scheduled alert that is switched off, so it never fires."""
+    return {
+        "name": name,
+        "stream_type": "logs",
+        "stream_name": stream,
+        "is_real_time": False,
+        "query_condition": {
+            "type": "custom",
+            "conditions": {"version": 2, "conditions": {"filterType": "group", "logicalOperator": "AND", "conditions": []}},
+            "sql": None, "promql": None, "promql_condition": None, "aggregation": None,
+            "vrl_function": None, "search_event_type": None, "multi_time_range": [],
+        },
+        "trigger_condition": {
+            "period": 10, "operator": ">=", "threshold": 3, "frequency": 10, "cron": "",
+            "frequency_type": "minutes", "silence": 10, "timezone": "UTC", "align_time": True,
+        },
+        "destinations": [], "context_attributes": {}, "row_template": "", "enabled": False,
+    }
+
+
+def _firing_alert(name, stream):
+    """A scheduled alert that fires on its stream's one error row, checked every minute; off until a test turns it on."""
+    return {
+        "name": name,
+        "stream_type": "logs",
+        "stream_name": stream,
+        "is_real_time": False,
+        "query_condition": {
+            "type": "sql", "conditions": None, "promql": "", "promql_condition": None,
+            "sql": f'SELECT service_name, count(*) AS cnt FROM "{stream}" WHERE level = \'error\' GROUP BY service_name',
+            "search_event_type": "ui", "vrl_function": None, "multi_time_range": [],
+        },
+        "trigger_condition": {
+            "period": 10, "operator": ">=", "threshold": 1, "frequency": 1, "cron": "", "silence": 0,
+            "frequency_type": "minutes", "timezone": "UTC", "tolerance_in_secs": 0,
+        },
+        "destinations": [], "context_attributes": {}, "row_template": "", "enabled": False,
+    }
+
+
+@pytest.fixture
+def new_alert(root, base):
+    """Creates scheduled alerts with no destination, switched off; each is switched off again and deleted afterwards.
+
+    `fires=True` gives the alert its own stream and a query that matches the one row in it, so it fires once a test
+    switches it on with `turn_on`. Other keywords replace fields of the alert body, as they do for `edit`, which
+    saves the alert again and returns the response; `read` returns the alert as it is stored.
+    """
+    alerts = f"{base}api/v2/{ORG_ID}/alerts"
+    created = []
+
+    def create(fires=False, **changes):
+        name = unique("ar_api_alert").replace("-", "_")
+        stream = unique("ar_api_fire").replace("-", "_") if fires else "ar_api_stream"
+        row = {"level": "error", "service_name": f"svc_{name}", "message": "checkout failed"}
+        resp = root.post(f"{base}api/{ORG_ID}/{stream}/_json", json=[row])
+        assert resp.status_code == 200, f"ingest: {resp.status_code} {resp.text[:300]}"
+        body = {**(_firing_alert if fires else _quiet_alert)(name, stream), **changes}
+        resp = root.post(f"{alerts}?folder=default", json=body)
+        assert resp.status_code == 200, f"alert create: {resp.status_code} {resp.text[:300]}"
+        alert_id = resp.json()["id"]
+        created.append(alert_id)
+
+        def switch(on):
+            resp = root.patch(f"{alerts}/{alert_id}/enable?value={str(on).lower()}&folder=default")
+            assert resp.status_code == 200, f"alert enable: {resp.status_code} {resp.text[:300]}"
+
+        def edit(**edits):
+            return root.put(f"{alerts}/{alert_id}?folder=default", json={**body, "id": alert_id, **edits})
+
+        def read():
+            resp = root.get(f"{alerts}/{alert_id}?folder=default")
+            assert resp.status_code == 200, f"alert read: {resp.status_code} {resp.text[:300]}"
+            return resp.json()
+
+        turns = {"turn_on": lambda: switch(True), "turn_off": lambda: switch(False)}
+        return {"id": alert_id, "name": name, "edit": edit, "read": read, **turns}
+
+    yield create
+    for alert_id in created:
+        root.patch(f"{alerts}/{alert_id}/enable?value=false&folder=default")
+        root.delete(f"{alerts}/{alert_id}?folder=default")
+
+
+@pytest.fixture
+def alert(new_alert):
+    """A scheduled alert, switched off and with no destination; one ingested row creates its stream."""
+    return new_alert()
+
+
+@pytest.fixture
+def analysis():
+    """Scripts the next incident analysis: `analysis(cause, hold_secs)` makes it end with that cause after that long."""
+    try:
+        health = requests.get(f"{MOCK_URL}/_mock/health", timeout=3).json()
+        requests.get(f"{O2AI_MOCK_URL}/_mock/health", timeout=3).raise_for_status()
+    except (requests.RequestException, ValueError) as e:
+        skip_or_fail(f"The o2-ai mock does not answer at {O2AI_MOCK_URL}: {e}.")
+    if not health.get("forwards_to_o2ai"):
+        skip_or_fail("The agent mock was started without --o2ai-url, so no incident analysis reaches the o2-ai mock.")
+
+    def script(cause, hold_secs=0):
+        answer = {"report": f"# Analysis\n\n{cause}\n", "probable_cause": cause, "hold_secs": hold_secs}
+        resp = requests.post(f"{O2AI_MOCK_URL}/_mock/script", json={"responses": [answer]}, timeout=REQUEST_TIMEOUT)
+        resp.raise_for_status()
+
+    return script
+
+
+@pytest.fixture
+def alert_stranger(root, base, toolset):
+    """A user who may edit AutoResolve and change through the toolset, but holds nothing on alerts. Needs OpenFGA."""
+    module = f"autoresolve:_all_{ORG_ID}"
+    grants = [(module, "AllowGet"), (module, "AllowPost"), (module, "AllowPut"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
+    yield from _user_with_grants(root, base, "no_alerts", grants)
+
+
+@pytest.fixture
+def autoresolve_creator(root, base, toolset):
+    """A user who may list and create AutoResolves and change through the toolset, but may not edit them. Needs OpenFGA."""
+    module = f"autoresolve:_all_{ORG_ID}"
+    listing = [(module, "AllowList"), (module, "AllowGet"), (module, "AllowPost")]
+    grants = [*listing, (f"ai_toolsets:{toolset['id']}", "AllowPut")]
+    yield from _user_with_grants(root, base, "create_only", grants)
+
+
+def _user_with_grants(root, base, label, grants):
+    """A new user holding one new role with `grants`; both are deleted afterwards."""
+    if root.get(f"{base}api/{ORG_ID}/roles").status_code != 200:
+        skip_or_fail("The roles API is unavailable: OpenFGA is not enabled.")
+    tag = unique("ar_api").replace("-", "_")
+    role = f"{tag}_{label}"
+    email = f"{tag}@automation.local"
+    resp = root.post(
+        f"{base}api/{ORG_ID}/users",
+        json={"email": email, "password": USER_PASSWORD, "first_name": "Auto", "last_name": "Resolve", "role": "user"},
+    )
+    assert resp.status_code in (200, 201), f"user create: {resp.status_code} {resp.text[:300]}"
+    try:
+        resp = root.post(f"{base}api/{ORG_ID}/roles", json={"role": role})
+        assert resp.status_code in (200, 201), f"role create: {resp.status_code} {resp.text[:300]}"
+        resp = root.put(
+            f"{base}api/{ORG_ID}/roles/{role}",
+            json={
+                "add": [{"object": obj, "permission": perm} for obj, perm in grants],
+                "remove": [],
+                "add_users": [email],
+                "remove_users": [],
+            },
+        )
+        assert resp.status_code == 200, f"role grant: {resp.status_code} {resp.text[:300]}"
+        yield basic_session(email, USER_PASSWORD)
+    finally:
+        root.delete(f"{base}api/{ORG_ID}/roles/{role}")
+        root.delete(f"{base}api/{ORG_ID}/users/{email}")
 
 
 @pytest.fixture

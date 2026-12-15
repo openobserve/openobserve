@@ -133,28 +133,38 @@ pub fn aggregate(signal: &str, version: &VersionImage, families: &Families) -> A
     } else {
         M_RUM_VIEWS
     };
-    let mut result = if signal == "traces" {
-        versions.get(version).cloned().unwrap_or_default()
-    } else {
-        // RUM series carry the version text only, so they belong to every image of it.
-        versions
-            .iter()
-            .find(|(v, _)| v.version == version.version)
-            .map(|(_, arm)| arm.clone())
-            .unwrap_or_default()
-    };
+    let mut all = Aggregate::default();
     for s in families.get(primary).into_iter().flatten() {
-        let item = result.volumes.entry(identity(signal, s)).or_default();
+        let item = all.volumes.entry(identity(signal, s)).or_default();
         item.0 += s.total.round() as u64;
         item.1 += s.latest.round() as u64;
-        result.total += s.total.round() as u64;
+        all.total += s.total.round() as u64;
     }
     for arm in versions.values_mut() {
-        arm.volumes = result.volumes.clone();
-        arm.total = result.total;
+        arm.volumes = all.volumes.clone();
+        arm.total = all.total;
     }
-    result.versions = versions;
-    result
+    all.versions = versions;
+    for_version(signal, version, all)
+}
+
+/// The [`aggregate`] of `version` from the same reads as `arm`, which holds every version read.
+pub fn for_version(signal: &str, version: &VersionImage, arm: Aggregate) -> Aggregate {
+    let picked = if signal == "traces" {
+        arm.versions.get(version)
+    } else {
+        // RUM series carry the version text only, so they belong to every image of it.
+        arm.versions
+            .iter()
+            .find(|(v, _)| v.version == version.version)
+            .map(|(_, picked)| picked)
+    };
+    let mut out = picked.cloned().unwrap_or_default();
+    out.volumes = arm.volumes;
+    out.total = arm.total;
+    out.hourly = arm.hourly;
+    out.versions = arm.versions;
+    out
 }
 
 // Reads run as the internal user, so each is admitted under that user's Short slots of its org.

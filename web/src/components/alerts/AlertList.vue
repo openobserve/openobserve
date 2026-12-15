@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm"
           @click="importAlert"
           data-test="alert-import"
-          icon-left="upload-file"
+          icon-left="file-import"
         >
           <template v-if="!isCompactToolbar">{{ t(`dashboard.import`) }}</template>
           <OTooltip
@@ -358,6 +358,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :lease="lease"
                     :data-test="`alert-list-${row.name}-lease-${lease.kind}`"
                   />
+                  <AlertListAutoResolveChip
+                    :saved="alertAutoResolve.savedFor(row.alert_id)"
+                    :data-test="`alert-list-${row.name}-autoresolve-chip`"
+                    @open="alertAutoResolve.open(row)"
+                  />
                   <template v-if="row.alert_type === 'Composite'">
                     <OTag
                       variant="warning-soft"
@@ -369,7 +374,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="text-text-secondary text-xs whitespace-nowrap"
                       :data-test="`alert-list-child-count-${row.alert_id}`"
                     >
-                      {{ t("alerts.composite.childrenCount", { count: row.child_count }) }}
+                      {{ t("alerts.composite.subAlertCount", { count: row.child_count }) }}
                     </span>
                   </template>
                   <span
@@ -767,6 +772,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       />
                     </OButton>
                   </span>
+                  <AlertListAutoResolveAction
+                    v-if="alertAutoResolve.shown"
+                    v-bind="alertAutoResolve.action(row)"
+                    @open="alertAutoResolve.open(row)"
+                  />
                   <!-- Hidden proxies so the row-hover shortcuts work for
                          actions that live in the more-menu dropdown (which is
                          teleported out of the row DOM): x = export, Del = delete. -->
@@ -865,6 +875,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </template>
                       {{ t("alerts.clone") }}
                     </ODropdownItem>
+                    <AlertListAutoResolveAction
+                      v-if="alertAutoResolve.shown"
+                      menu
+                      v-bind="alertAutoResolve.action(row)"
+                      @open="alertAutoResolve.open(row)"
+                    />
                     <ODropdownSeparator class="md:hidden" />
                     <ODropdownItem
                       :disabled="anomalyRowLocked(row)"
@@ -1168,7 +1184,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OButton
                       variant="outline"
                       size="lg"
-                      icon-left="upload-file"
+                      icon-left="file-import"
                       data-test="alert-list-empty-import"
                       @click="importAlert"
                     >
@@ -1184,6 +1200,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
+                  </template>
+                  <template v-if="showSetupSteps" #extra>
+                    <OStepper
+                      :model-value="setupStep"
+                      class="w-full max-w-xl"
+                      data-test="alert-list-setup-steps"
+                    >
+                      <OStep :name="1" :title="t('alerts.setupSteps.template')" done />
+                      <OStep
+                        :name="2"
+                        :title="t('alerts.setupSteps.destination')"
+                        :done="destinations.length > 0"
+                      >
+                        <div class="flex flex-col items-center gap-2 pt-1">
+                          <p class="text-text-secondary m-0 text-xs">
+                            {{ t("alerts.alertSettings.noDestinationNote") }}
+                          </p>
+                          <OButton
+                            variant="outline"
+                            size="sm"
+                            icon-left="add"
+                            data-test="alert-list-setup-new-destination"
+                            @click="routeTo('alertDestinations')"
+                          >
+                            {{ t("alert_destinations.add") }}
+                          </OButton>
+                        </div>
+                      </OStep>
+                      <OStep :name="3" :title="t('alerts.setupSteps.alert')" />
+                    </OStepper>
                   </template>
                 </OEmptyState>
               </template>
@@ -1328,6 +1374,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('alerts.deleteAlertTitle')"
       message-keypath="alerts.deleteAlertMessage"
       :message-name="selectedDelete?.name"
+      :warning-message="alertAutoResolve.deleteWarning(selectedDelete)"
       ok-variant="destructive"
       @update:ok="deleteAlertByAlertId"
       @update:cancel="confirmDelete = false"
@@ -1352,6 +1399,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :conflict-code="referenceConflictCode"
       @update:open="referenceDrawerOpen = $event"
       @navigate="navigateToReference"
+    />
+
+    <AlertAutoResolveDrawer
+      v-if="alertAutoResolve.drawer"
+      v-bind="alertAutoResolve.drawer"
+      @update:open="alertAutoResolve.setOpen"
     />
 
     <template>
@@ -1398,6 +1451,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @folder-selected="updateFolderIdToBeCloned"
             :activeFolderId="folderIdToBeCloned"
           />
+          <p
+            v-if="alertAutoResolve.savedFor(toBeClonedID).length"
+            class="text-text-secondary m-0 text-xs"
+            data-test="to-be-clone-autoresolve-note"
+          >
+            {{ t("alerts.autoresolve.cloneNote") }}
+          </p>
         </div>
       </ODialog>
       <MoveAcrossFolders
@@ -1517,6 +1577,8 @@ import {
 import sloService from "@/services/slos";
 import { templatesQuery } from "@/services/alert_templates.queries";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
+import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
@@ -1534,6 +1596,10 @@ import MoveAcrossFolders from "../common/sidebar/MoveAcrossFolders.vue";
 import MutedChip from "./downtimes/MutedChip.vue";
 import LeaseChip from "./LeaseChip.vue";
 import AckChip from "./AckChip.vue";
+import AlertAutoResolveDrawer from "./AlertAutoResolveDrawer.vue";
+import AlertListAutoResolveAction from "./AlertListAutoResolveAction.vue";
+import AlertListAutoResolveChip from "./AlertListAutoResolveChip.vue";
+import { useAlertListAutoResolve } from "./useAlertListAutoResolve";
 import AlertMuteUntilDialog from "./AlertMuteUntilDialog.vue";
 import {
   useAlertActions,
@@ -1586,6 +1652,7 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
@@ -1656,6 +1723,9 @@ export default defineComponent({
     MutedChip,
     LeaseChip,
     AckChip,
+    AlertAutoResolveDrawer,
+    AlertListAutoResolveAction,
+    AlertListAutoResolveChip,
     AlertMuteUntilDialog,
     MuteMenuItems,
     RowMuteMenu,
@@ -1668,6 +1738,8 @@ export default defineComponent({
       () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
     OEmptyState,
+    OStepper,
+    OStep,
     ConfirmDialog,
     ImportAlert,
     FolderList,
@@ -1943,11 +2015,13 @@ export default defineComponent({
     );
     const { locked: anomalyLicenseLocked, lockedReason: anomalyLockedReason } =
       useLicenseLock("anomaly_detection");
+    const anomalyEditionAccess = useLockedAffordance("anomalyDetection");
     const anomalyDetectionTabVisible = computed(
       () =>
-        !anomalyDetectionEntitled.value ||
-        store.state.zoConfig.anomaly_detection_enabled === true ||
-        anomalyLicenseLocked.value,
+        anomalyEditionAccess.value.visible &&
+        (!anomalyDetectionEntitled.value ||
+          store.state.zoConfig.anomaly_detection_enabled === true ||
+          anomalyLicenseLocked.value),
     );
     const isAnomalyDetectionEnabled = computed(
       () =>
@@ -2011,6 +2085,7 @@ export default defineComponent({
     // Every action on an anomaly row calls the anomaly detection API; SLO alerts only edit through it.
     const anomalyRowLocked = (row: any): boolean =>
       anomalyLicenseLocked.value && row?.type === "anomaly";
+    const alertAutoResolve = useAlertListAutoResolve(rowAnomalyLocked, anomalyLockedReason);
 
     /** id -> name for every SLO in the org. `list_slos` is unpaginated and
      *  folder-agnostic when asked without a folder, so ONE call resolves every
@@ -2392,6 +2467,17 @@ export default defineComponent({
         !!(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) ||
         stateFilterEmptied.value,
     );
+    // An alert notifies no one until a destination exists, so first run lays out what comes before it.
+    // Only All reads the whole folder, and a list not yet read (or forbidden) claims no step.
+    const showSetupSteps = computed(
+      () =>
+        activeTab.value === "all" &&
+        !listFiltered.value &&
+        !allAlerts.value.length &&
+        templatesRead.value &&
+        destinationsRead.value,
+    );
+    const setupStep = computed(() => (destinations.value.length ? 3 : 2));
     // The live tiles read "—" while run state is unknown, so a table they emptied is a failure, not "nothing firing".
     const statusErrorEmpty = computed(
       () =>
@@ -2737,7 +2823,9 @@ export default defineComponent({
     });
 
     const destinations = ref([]);
+    const destinationsRead = ref(false);
     const templates = ref([0]);
+    const templatesRead = ref(false);
     const selectedAlertIds = ref<string[]>([]);
     const selectedAlerts = computed({
       get: () =>
@@ -3719,8 +3807,10 @@ export default defineComponent({
         .then(() => queryClient.fetchQuery(options))
         .then((list: any) => {
           destinations.value = list as any;
+          destinationsRead.value = true;
         })
         .catch((err: { response?: { status?: number } }) => {
+          destinationsRead.value = false;
           if (err?.response?.status === 403) return;
           toast({
             variant: "error",
@@ -3745,8 +3835,10 @@ export default defineComponent({
         .then(() => queryClient.fetchQuery(options))
         .then((list: any) => {
           templates.value = list;
+          templatesRead.value = true;
         })
         .catch((err: { response?: { status?: number } }) => {
+          templatesRead.value = false;
           if (err?.response?.status === 403) return;
           toast({
             variant: "error",
@@ -5230,6 +5322,8 @@ export default defineComponent({
     return {
       alertDoor,
       alertRca,
+      alertAutoResolve,
+      toBeClonedID,
       assistantGlyph,
       downtimesEnabled,
       muteDialogOpen,
@@ -5259,6 +5353,8 @@ export default defineComponent({
       showDashReason,
       stateFilters,
       stateFilterEmptied,
+      showSetupSteps,
+      setupStep,
       emptyFolderElsewhere,
       listFiltered,
       statusErrorEmpty,

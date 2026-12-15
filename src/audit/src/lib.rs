@@ -12,13 +12,18 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use config::{META_ORG_ID, spawn_pausable_job};
 use o2_enterprise::enterprise::common::auditor;
+pub use o2_enterprise::enterprise::common::auditor::{
+    Change, ChangeCapture, Pending, capture_changes, record_change,
+};
 use proto::cluster_rpc;
 
 #[async_trait]
 pub trait AuditPublisher: Send + Sync + 'static {
+    /// Sends `request` to the destinations `pending` names; a retry names only those it missed.
     async fn publish(
         &self,
         request: cluster_rpc::IngestionRequest,
+        pending: Pending,
     ) -> Result<cluster_rpc::IngestionResponse, anyhow::Error>;
 
     /// Waits for writes `publish` left running, so a flush has sent everything when it returns.
@@ -35,15 +40,17 @@ pub fn set_audit_publisher(
 
 async fn publish_audit(
     request: cluster_rpc::IngestionRequest,
+    pending: Pending,
 ) -> Result<cluster_rpc::IngestionResponse, anyhow::Error> {
     let publisher = AUDIT_PUBLISHER
         .get()
         .ok_or_else(|| anyhow::anyhow!("audit publisher is not initialized"))?;
-    publisher.publish(request).await
+    publisher.publish(request, pending).await
 }
 
+/// Buffers `message`; the publisher sends it with the next full batch or interval.
 pub async fn audit(message: auditor::AuditMessage) {
-    auditor::audit(META_ORG_ID, message, publish_audit).await;
+    auditor::enqueue(message).await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -111,6 +118,7 @@ pub async fn report_with_protocol(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         })
         .await;
     }
@@ -128,6 +136,7 @@ pub fn run_publish_job() -> Option<tokio::task::JoinHandle<()>> {
     if !cfg.common.audit_enabled {
         return None;
     }
+    tokio::spawn(auditor::run_publisher(META_ORG_ID, publish_audit));
 
     Some(spawn_pausable_job!(
         "audit_publish",

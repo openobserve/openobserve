@@ -32,7 +32,6 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
 use svix_ksuid::{Ksuid, KsuidLike};
-use utoipa::ToSchema;
 
 use super::security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -45,23 +44,23 @@ const MAX_SUPPRESSED_ENTITIES: usize = 20;
 const AUTHOR_SUPPRESSION: &str =
     "Suppressions longer than 7 days or across every detection need the Security write permission";
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ExceptionsResponse {
     pub exceptions: Vec<ExceptionView>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct AllowListsResponse {
     pub lists: Vec<AllowList>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SuppressionsResponse {
     pub suppressions: Vec<Suppression>,
 }
 
 /// A suppression on one entity, or "suppress similar" from a case when `case_id` is set.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct NewSuppression {
     #[serde(default)]
     pub alert_id: Option<String>,
@@ -105,26 +104,6 @@ struct ExceptionTarget {
     columns: Vec<String>,
 }
 
-/// ListDetectionExceptions
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListDetectionExceptions",
-    summary = "A detection's exceptions",
-    description = "The exceptions that keep matching rows of a detection from firing; `_all` lists the org-wide ones",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-    ),
-    responses((status = 200, description = "Success", content_type = "application/json", body = ExceptionsResponse)),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_exceptions(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -159,32 +138,6 @@ pub async fn list_exceptions(
     })
 }
 
-/// CreateDetectionException
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "CreateDetectionException",
-    summary = "Add an exception to a detection",
-    description = "Rows of the detection whose field matches any of the values never fire or open a case. Applied when the detection runs; its stored Sigma and SQL stay as they are. `_all` adds an org-wide exception. Needs the Security write grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-    ),
-    request_body(content = NewException, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The exception", content_type = "application/json", body = ExceptionView),
-        (status = 400, description = "Invalid exception", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security write grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Detection not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn create_exception(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -244,33 +197,6 @@ pub async fn create_exception(
     }
 }
 
-/// UpdateDetectionException
-#[utoipa::path(
-    put,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "UpdateDetectionException",
-    summary = "Edit a detection's exception",
-    description = "Replaces the exception's field, operator, values, reason and expiry. Needs the Security write grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-        ("exception_id" = String, Path, description = "Exception id"),
-    ),
-    request_body(content = NewException, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The exception", content_type = "application/json", body = ExceptionView),
-        (status = 400, description = "Invalid exception", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security write grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn update_exception(
     Path((org_id, alert_id, exception_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -327,31 +253,6 @@ pub async fn update_exception(
     }
 }
 
-/// DeleteDetectionException
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DeleteDetectionException",
-    summary = "Remove a detection's exception",
-    description = "Rows the exception kept out fire again from the detection's next run. Needs the Security admin grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-        ("exception_id" = String, Path, description = "Exception id"),
-    ),
-    responses(
-        (status = 200, description = "Removed", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security admin grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn delete_exception(
     Path((org_id, alert_id, exception_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -379,23 +280,6 @@ pub async fn delete_exception(
     }
 }
 
-/// ListSecurityAllowlists
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/allowlists",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecurityAllowlists",
-    summary = "The org's Security allowlists",
-    description = "Known egress addresses, sanctioned scanners, service accounts, privileged accounts and critical hosts that exceptions and case priority read",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses((status = 200, description = "Success", content_type = "application/json", body = AllowListsResponse)),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_allowlists(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -411,31 +295,6 @@ pub async fn list_allowlists(
     }
 }
 
-/// PutSecurityAllowlist
-#[utoipa::path(
-    put,
-    path = "/{org_id}/security/allowlists/{list_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "PutSecurityAllowlist",
-    summary = "Create or replace a Security allowlist",
-    description = "Known egress and scanner lists hold IP addresses or CIDRs. Needs the Security write grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("list_id" = String, Path, description = "List id: 1 to 64 of a-z, 0-9, '_' or '-'"),
-    ),
-    request_body(content = AllowListInput, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The list", content_type = "application/json", body = AllowList),
-        (status = 400, description = "Invalid list", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security write grant", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn put_allowlist(
     Path((org_id, list_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -470,31 +329,6 @@ pub async fn put_allowlist(
     }
 }
 
-/// DeleteSecurityAllowlist
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/security/allowlists/{list_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DeleteSecurityAllowlist",
-    summary = "Remove a Security allowlist",
-    description = "Refused while an exception reads the list. Needs the Security admin grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("list_id" = String, Path, description = "List id"),
-    ),
-    responses(
-        (status = 200, description = "Removed", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security admin grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-        (status = 409, description = "An exception reads the list", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn delete_allowlist(
     Path((org_id, list_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -529,23 +363,6 @@ pub async fn delete_allowlist(
     }
 }
 
-/// ListSecuritySuppressions
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/suppressions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecuritySuppressions",
-    summary = "Active suppressions",
-    description = "Detections whose firings on an entity are dropped until a time",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses((status = 200, description = "Success", content_type = "application/json", body = SuppressionsResponse)),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_suppressions(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -567,29 +384,6 @@ pub async fn list_suppressions(
     }
 }
 
-/// CreateSecuritySuppression
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/suppressions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "CreateSecuritySuppression",
-    summary = "Suppress a detection on an entity, or suppress similar from a case",
-    description = "Drops firings of a detection (or every detection when `alert_id` is absent) on one host, user or address for `duration_minutes`. With `case_id` the detections and entities come from the case, and `close_case` closes it as benign. The Security triage grant may suppress one detection on an entity for up to 7 days with a reason; every-detection or longer suppressions need the Security write grant.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = NewSuppression, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The suppressions", content_type = "application/json", body = SuppressionsResponse),
-        (status = 400, description = "Invalid suppression", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant, or the write grant for a wider suppression", content_type = "application/json", body = ()),
-        (status = 404, description = "Case not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn create_suppression(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -629,30 +423,6 @@ pub async fn create_suppression(
     })
 }
 
-/// DeleteSecuritySuppression
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/security/suppressions/{suppression_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DeleteSecuritySuppression",
-    summary = "End a suppression",
-    description = "Firings it dropped fire again from the detection's next run. Needs the Security admin grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("suppression_id" = String, Path, description = "Suppression id"),
-    ),
-    responses(
-        (status = 200, description = "Removed", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security admin grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn delete_suppression(
     Path((org_id, suppression_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,

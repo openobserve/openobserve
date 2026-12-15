@@ -32,6 +32,7 @@
             @update:model-value="$emit('update:search', $event as string)"
           />
           <OStatStrip
+            v-if="loading || search || typeCounts.total > 0"
             :items="summaryStats"
             :loading="loading"
             selectable
@@ -377,14 +378,12 @@ const typeCounts = computed(() => {
 });
 const summaryStats = computed<StatItem[]>(() => {
   const c = typeCounts.value;
-  const has = c.total > 0;
-  const v = (n: number): string | number => (has ? n : "—");
-  const share = has ? c.total : undefined;
+  const share = c.total > 0 ? c.total : undefined;
   return [
     {
       key: "numeric",
       label: t("onlineEvals.scoreConfig.dataTypes.numeric"),
-      value: v(c.numeric),
+      value: c.numeric,
       icon: "tag",
       tone: "blue",
       max: share,
@@ -393,7 +392,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "categorical",
       label: t("onlineEvals.scoreConfig.dataTypes.categorical"),
-      value: v(c.categorical),
+      value: c.categorical,
       icon: "category",
       tone: "purple",
       max: share,
@@ -402,7 +401,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "boolean",
       label: t("onlineEvals.scoreConfig.dataTypes.boolean"),
-      value: v(c.boolean),
+      value: c.boolean,
       icon: "toggle-off",
       tone: "teal",
       max: share,
@@ -411,7 +410,7 @@ const summaryStats = computed<StatItem[]>(() => {
     {
       key: "all",
       label: t("onlineEvals.summaryAll"),
-      value: v(c.total),
+      value: c.total,
       icon: "format-list-bulleted",
       tone: "primary",
       dataTest: "score-config-summary-all",

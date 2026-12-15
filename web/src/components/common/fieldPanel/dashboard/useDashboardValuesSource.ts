@@ -5,6 +5,7 @@ import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import useFieldValuesStream, { enrichmentValuesRange } from "@/composables/useFieldValuesStream";
 import { buildFieldValuesRequest } from "../fieldValuesRequest";
+import { streamTypeOfAlias } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 import type { PanelField, ValuesRequest } from "../fieldPanel.types";
 import type { DashboardFieldRow } from "./dashboardFieldRows";
 import type { DashboardPanelState } from "./dashboardPanelState";
@@ -69,10 +70,21 @@ export function useDashboardValuesSource(options: DashboardValuesOptions) {
     return builderWhereFor(panel, row.name);
   };
 
+  const rowStreamType = (row: DashboardFieldRow): string =>
+    streamTypeOfAlias(currentQuery(), row.streamAlias) ?? "logs";
+
+  // The panel's stream list holds only its own type, so a joined stream's stats come with its schema.
+  const statsOf = (row: DashboardFieldRow) =>
+    row.streamAlias
+      ? panel.meta.streamFields.groupedFields?.find(
+          (group) => group.stream_alias === row.streamAlias,
+        )?.stats
+      : panel.meta.stream.streamResults?.find((s) => s.name === row.stream)?.stats;
+
   // An enrichment table holds no live data, so its values are read around its documents instead of the panel's range.
   const fetchRangeOf = (row: DashboardFieldRow): { startTime: number; endTime: number } | null => {
-    if (currentQuery()?.fields?.stream_type === "enrichment_tables") {
-      const stats = panel.meta.stream.streamResults?.find((s) => s.name === row.stream)?.stats;
+    if (rowStreamType(row) === "enrichment_tables") {
+      const stats = statsOf(row);
       if (stats?.doc_time_min !== undefined && stats.doc_time_max !== undefined) {
         return enrichmentValuesRange({
           doc_time_min: stats.doc_time_min,
@@ -102,7 +114,7 @@ export function useDashboardValuesSource(options: DashboardValuesOptions) {
       buildFieldValuesRequest({
         field: row.name,
         stream,
-        streamType: currentQuery()?.fields?.stream_type ?? "logs",
+        streamType: rowStreamType(row),
         startTime: range.startTime,
         endTime: range.endTime,
         size,
@@ -113,11 +125,9 @@ export function useDashboardValuesSource(options: DashboardValuesOptions) {
     );
   };
 
-  const currentStreamType = () => currentQuery()?.fields?.stream_type ?? "";
-
   const baseContextOf = (row: DashboardFieldRow) => {
     const range = options.timeRange();
-    return [row.stream, currentStreamType(), range?.start_time, range?.end_time].join("|");
+    return [row.stream, rowStreamType(row), range?.start_time, range?.end_time].join("|");
   };
 
   const startFieldValues = (row: DashboardFieldRow, keyword: string, keepValues = false) => {
@@ -125,7 +135,7 @@ export function useDashboardValuesSource(options: DashboardValuesOptions) {
     fetchedContext.value[key] = {
       base: baseContextOf(row),
       where: whereFor(row),
-      streamType: currentStreamType(),
+      streamType: rowStreamType(row),
     };
     keywordPerField.value[key] = keyword;
     sizePerField.value[key] = pageSize();
@@ -192,7 +202,7 @@ export function useDashboardValuesSource(options: DashboardValuesOptions) {
       const row = rowByKey(key);
       const fetched = fetchedContext.value[key];
       // Rows outlive a type change until the new stream's schema lands, so a refetch would pair the old stream with the new type.
-      if (!row || (fetched && fetched.streamType !== currentStreamType())) {
+      if (!row || (fetched && fetched.streamType !== rowStreamType(row))) {
         closeField(key);
         continue;
       }
@@ -237,7 +247,7 @@ export function useDashboardValuesSource(options: DashboardValuesOptions) {
       (pinned ? { startTime: pinned.start_time, endTime: pinned.end_time } : null);
     return {
       streamName: row.stream ?? "",
-      streamType: currentQuery()?.fields?.stream_type ?? "logs",
+      streamType: rowStreamType(row),
       startTime: range?.startTime ?? 0,
       endTime: range?.endTime ?? 0,
       whereClause: fetchedContext.value[row._uid]?.where ?? whereFor(row),
