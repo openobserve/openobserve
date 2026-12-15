@@ -2847,17 +2847,22 @@ describe("AddAlert (OForm owner)", () => {
       expect(messages).toHaveLength(1);
     });
 
-    it("names a new alert from what it watches until the user renames it, and cleans the typed name", async () => {
+    it("names a new alert from what it watches until the user renames it, and keeps the typed name as typed", async () => {
       wrapper = withHeader();
       await flushPromises();
       wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
       await flushPromises();
       expect(wrapper.vm.formData.name).toBe("log_count");
-      await renameInHeader("checkout errors > 5%");
-      expect(wrapper.vm.formData.name).toBe("checkout_errors_>_5");
+      await renameInHeader("test#special%alert:chars");
+      expect(wrapper.vm.formData.name).toBe("test#special%alert:chars");
+      expect(wrapper.get('[data-test="add-alert-header-title-error"]').text()).toBe(
+        i18n.global.t("alerts.nameNoSpecialChars"),
+      );
       wrapper.vm.form.setFieldValue("stream_name", "other_logs");
       await flushPromises();
-      expect(wrapper.vm.formData.name).toBe("checkout_errors_>_5");
+      expect(wrapper.vm.formData.name).toBe("test#special%alert:chars");
+      await renameInHeader("test_special_alert_chars");
+      expect(wrapper.find('[data-test="add-alert-header-title-error"]').exists()).toBe(false);
     });
 
     it("suggests a name no alert in the folder already has", async () => {
@@ -2904,7 +2909,7 @@ describe("AddAlert (OForm owner)", () => {
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(scrollToSection).not.toHaveBeenCalled();
       expect(wrapper.find('[data-test="add-alert-header-title-input"]').exists()).toBe(false);
-      expect(wrapper.vm.formData.name).toBe("checkout_errors");
+      expect(wrapper.vm.formData.name).toBe("checkout errors");
     });
 
     it.each([

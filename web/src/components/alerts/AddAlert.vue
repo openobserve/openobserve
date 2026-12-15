@@ -1426,7 +1426,7 @@ import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { useAutoName } from "@/composables/useAutoName";
 import { buildAlertAutoName } from "@/utils/autoName";
-import { savedAlertName, suggestedAlertName, unusedAlertName } from "@/utils/alerts/alertName";
+import { suggestedAlertName, unusedAlertName } from "@/utils/alerts/alertName";
 import { useQuery as useServerQuery } from "@tanstack/vue-query";
 import { alertDependenciesQuery, alertsListQuery } from "@/services/alerts.queries";
 import { entriesInScope } from "@/utils/alerts/starterScope";
@@ -2689,15 +2689,6 @@ export default defineComponent({
       apply: (name: string) => alertForm.setF("name", name),
       enabled: () => !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
     });
-    // While typing, the field keeps the user's text and this line names what it will save as.
-    const nameSavedAs = computed(() => {
-      const typed = String(alertForm.formData.value?.name ?? "");
-      const saved = savedAlertName(typed);
-      return !nameFieldError.value && saved && saved !== typed ? saved : "";
-    });
-    const applySavedName = () => {
-      if (nameSavedAs.value) alertForm.setF("name", nameSavedAs.value);
-    };
     // The folder list was read when the form opened; someone may have saved this name since.
     const recheckName = async () => {
       if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
@@ -2724,7 +2715,6 @@ export default defineComponent({
     };
     // The header has no field of its own to leave, so committing it shows the name's error.
     const onHeaderNameCommit = () => {
-      applySavedName();
       alertAutoName.onCommit(alertForm.formData.value?.name ?? "");
       revealFieldErrors(alertForm.form, ["name"]);
       void recheckName();

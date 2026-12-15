@@ -287,7 +287,7 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
   // Bug #4342: Alert name with #, %, : special chars fails with unauthorized
   // https://github.com/openobserve/openobserve/issues/4342
   // ==========================================================================
-  test("Alert name with special characters should be accepted", {
+  test("Alert name with special characters is kept as typed and shows the error", {
     tag: ['@bug-4342', '@P2', '@regression', '@alertsRegression']
   }, async ({ page }) => {
     testLogger.info('Test: Verify alert name with special chars works (Bug #4342)');
@@ -310,11 +310,12 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     expect(enteredValue, 'Bug #4342: name input should accept %').toContain('%');
     expect(enteredValue, 'Bug #4342: name input should accept :').toContain(':');
 
-    // On commit the header turns each run the server refuses into one "_" (alertName.ts savedAlertName, 48e220f385).
+    // On commit the typed name stays as typed and the name rule's error shows; nothing is rewritten.
     await pm.alertsPage.commitAlertNameDraft();
-    await expect(pm.alertsPage.getAlertNameValueLocator()).toHaveText('test_special_alert_chars');
+    await expect(pm.alertsPage.getAlertNameValueLocator()).toHaveText(specialName);
+    await expect(page.locator('[data-test="add-alert-header-title-error"]')).toBeVisible({ timeout: 5000 });
 
-    testLogger.info('PASSED: Alert name with special chars accepted');
+    testLogger.info('PASSED: Alert name with special chars kept as typed with its error shown');
   });
 
   // ==========================================================================

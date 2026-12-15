@@ -14,19 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { savedAlertName, suggestedAlertName, unusedAlertName } from "./alertName";
-
-describe("savedAlertName", () => {
-  it.each([
-    ["cpu_high", "cpu_high"],
-    ["  http 5xx error rate > 5% per service ", "http_5xx_error_rate_>_5_per_service"],
-    ["a: b/c & 'd'", "a_b_c_d"],
-    ["_rundata errors", "_rundata_errors"],
-    ["%%%", ""],
-  ])("%j saves as %j", (typed, saved) => {
-    expect(savedAlertName(typed)).toBe(saved);
-  });
-});
+import { suggestedAlertName, unusedAlertName } from "./alertName";
 
 describe("unusedAlertName", () => {
   it.each([
@@ -51,5 +39,13 @@ describe("suggestedAlertName", () => {
     ],
   ])("%s", (_name, due, fromLibrary, expected) => {
     expect(suggestedAlertName("cpu_query_alert", { due, fromLibrary })).toBe(expected);
+  });
+
+  it.each([
+    ["  http 5xx error rate > 5% per service ", "http_5xx_error_rate_>_5_per_service"],
+    ["a: b/c & 'd'", "a_b_c_d"],
+    ["%%%", "cpu_query_alert"],
+  ])("makes a library name %j valid as %j", (fromLibrary, expected) => {
+    expect(suggestedAlertName("cpu_query_alert", { due: true, fromLibrary })).toBe(expected);
   });
 });

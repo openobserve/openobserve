@@ -16,8 +16,8 @@
 // The server's name rule (RE_OFGA_UNSUPPORTED_NAME), as AddAlert.schema mirrors it.
 const UNSUPPORTED_RUNS = /[:#?\s'"%&/]+/g;
 
-/** The name an alert saves under: each run of characters the server refuses becomes one `_`. */
-export const savedAlertName = (typed: string): string =>
+/** A suggestion made valid: each run of characters the server refuses becomes one `_`. */
+const validName = (typed: string): string =>
   typed.trim().replace(UNSUPPORTED_RUNS, "_").replace(/_{2,}/g, "_").replace(/_+$/g, "");
 
 /** `name`, or `name_2`, `name_3`… so a suggestion never repeats an alert the user already has. */
@@ -32,4 +32,4 @@ export const unusedAlertName = (name: string, taken: ReadonlySet<string>): strin
 export const suggestedAlertName = (
   generated: string,
   opts: { due: boolean; fromLibrary?: string },
-): string => (opts.due ? savedAlertName(opts.fromLibrary ?? "") || generated : "");
+): string => (opts.due ? validName(opts.fromLibrary ?? "") || generated : "");
