@@ -22,6 +22,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :class="{
         'promql-mode': language === 'promql',
         [queryEditorClass]: language === 'sql' || language === 'promql',
+        'o2-fa-entered': filterAssistList.entered,
+        'o2-fa-ticks': filterAssistList.ticks,
       }"
       ref="editorRef"
       :id="editorId"
@@ -63,6 +65,7 @@ import {
   watch,
   computed,
   getCurrentInstance,
+  reactive,
   type PropType,
 } from "vue";
 
@@ -101,6 +104,8 @@ const loadMonaco = (): Promise<any> => {
 
 import { vrlLanguageDefinition } from "@/utils/query/vrlLanguageDefinition";
 import { recentCompletionItems } from "@/utils/queryHistory/recentCompletions";
+import { createFilterAssist, type FilterAssist } from "@/utils/query/filterAssist/filterAssist";
+import { startsStatement } from "@/utils/query/filterAssist/readFilter";
 
 /**
  * Per-editor configuration, keyed by model URI.
@@ -134,6 +139,8 @@ interface EditorConfig {
   valuesTimeRange: () => FieldValuesWindow | null;
   /** The user's recent queries, offered as clock rows that replace the editor text. */
   recents: () => string[];
+  /** The logs filter's own menus; null where the editor's SQL menus apply. */
+  filterAssist: () => FilterAssist | null;
 }
 
 interface ChainState {
@@ -313,6 +320,7 @@ import {
   buildFilledWordEntries,
   withoutFullTextFunctions,
   fieldEntriesOf,
+  isNumericField,
   findCatalogEntry,
   findFunctionEntry,
   isCaretInComment,
@@ -503,6 +511,16 @@ export default defineComponent({
       } | null>,
       default: null,
     },
+    /** Logs and Traces: filter mode gets coloured parts, a list at every step and tick lists for IN. */
+    filterAssist: {
+      type: Boolean,
+      default: false,
+    },
+    /** Fields whose values the filter assist always quotes, as the selected streams type them differently. */
+    filterTextFields: {
+      type: Array as PropType<string[]>,
+      default: () => [],
+    },
     /** The assistant's Ask AI chord: bound as an editor action so it wins over Monaco's own Ctrl+I suggest. */
     assistantChord: {
       type: Function as PropType<() => boolean>,
@@ -629,6 +647,56 @@ export default defineComponent({
       withoutTimeColumn(
         props.fullTextSearch ? suggestions.value : withoutFullTextFunctions(suggestions.value),
       ),
+    );
+
+    let filterAssist: FilterAssist | null = null;
+    let runQueryNow: (() => void) | null = null;
+    const filterAssistList = reactive({ entered: false, ticks: false });
+    const filterAssistFields = computed(() =>
+      fieldEntriesOf(offeredKeywords.value, offeredSuggestions.value).map((entry) => {
+        const name = String(entry.name ?? entry.label);
+        const numeric = isNumericField(entry) && !props.filterTextFields.includes(name);
+        return { name, type: numeric ? ("number" as const) : ("string" as const) };
+      }),
+    );
+    const syncFilterAssist = () => {
+      if (!editorObj || !monaco) return;
+      const wanted =
+        props.filterAssist && props.filterMode && props.language === "sql" && !props.readOnly;
+      if (wanted === !!filterAssist) return;
+      if (filterAssist) {
+        filterAssist.dispose();
+        filterAssist = null;
+        editorObj.updateOptions(suggestKeyOptions(suggestMode.value, props.language));
+        return;
+      }
+      filterAssist = createFilterAssist({
+        monaco,
+        editor: editorObj,
+        fields: () => filterAssistFields.value,
+        resolveValues: () => (props.fieldValueResolver as FieldValueResolver | null) ?? null,
+        fullTextSearch: () => props.fullTextSearch,
+        isStatement: startsStatement,
+        say: (key, params, plural) =>
+          plural === undefined
+            ? (t as any)(key, params ?? {})
+            : (t as any)(key, params ?? {}, plural),
+        setListState: (state) => Object.assign(filterAssistList, state),
+        sqlKeyOptions: () => suggestKeyOptions(suggestMode.value, props.language),
+        recents: (model, position) =>
+          recentCompletionItems(
+            props.recentQueries,
+            model,
+            position,
+            monaco.languages.CompletionItemKind.Reference,
+            t("recentSearches.recentRow"),
+          ),
+        run: () => runQueryNow?.(),
+      });
+    };
+    watch(
+      () => [props.filterAssist, props.filterMode, props.language, props.readOnly],
+      syncFilterAssist,
     );
 
     /**
@@ -871,6 +939,7 @@ export default defineComponent({
         showHint,
         valuesTimeRange: () => props.valuesTimeRange ?? null,
         recents: () => props.recentQueries,
+        filterAssist: () => filterAssist,
       });
     };
 
@@ -1125,6 +1194,8 @@ export default defineComponent({
 
       // Fires on the text area's own blur. onDidBlurEditorWidget waits a timer tick, so a fast click on Run reads the previous query.
       editorObj.onDidBlurEditorText(() => {
+        // An open tick list and a dangling AND/OR are tidied before the query is handed on.
+        filterAssist?.finish();
         forgetMenu();
         commitModelChange.flush();
         suggestTracker.closed();
@@ -1134,6 +1205,7 @@ export default defineComponent({
         commitModelChange.flush();
         emit("run-query");
       };
+      runQueryNow = runQuery;
 
       // The chain already typed the space a user types after a field out of habit; IME composition is never touched.
       const swallowsHabitSpace = (e: any) => {
@@ -1166,9 +1238,11 @@ export default defineComponent({
         if (e.keyCode === monaco.KeyCode.Enter && (e.ctrlKey || e.metaKey)) {
           e.preventDefault();
           e.stopPropagation();
+          filterAssist?.finish();
           runQuery();
         }
       });
+      syncFilterAssist();
       if (props.assistantChord)
         chordAction = editorObj.addAction({
           id: "o2.assistantOpen",
@@ -1379,6 +1453,8 @@ export default defineComponent({
 
         chordAction?.dispose();
         chordAction = null;
+        filterAssist?.dispose();
+        filterAssist = null;
         // Dispose the editor
         editorObj.dispose();
         editorObj = null;
@@ -1396,6 +1472,7 @@ export default defineComponent({
       syncValueQuoteKey();
       setTabPicksFirst(monaco, mode !== "off");
       editorObj?.updateOptions(suggestKeyOptions(mode, props.language));
+      filterAssist?.sync();
     });
 
     // update readonly when prop value changes
@@ -2015,6 +2092,8 @@ export default defineComponent({
             isCaretInComment(model, position, textUntilPosition) ||
             (language === "sql" && literalStateAtEnd(textUntilPosition) === "comment");
           if (inComment) return { suggestions: [] };
+          const assisted = config.filterAssist()?.provide(model, position, token);
+          if (assisted) return assisted;
           const offTrigger =
             language === "sql" &&
             config.mode() === "off" &&
@@ -2383,6 +2462,7 @@ export default defineComponent({
       suggestAnnouncement,
       editorReady,
       previewLines,
+      filterAssistList,
       queryEditorClass: QUERY_EDITOR_CLASS,
     };
   },
@@ -2615,6 +2695,80 @@ export default defineComponent({
 .logs-query-editor :deep(.o2-free-text-term) {
   background-color: var(--color-surface-accent-hover);
   border-bottom: 0.0625rem dashed var(--color-accent);
+}
+
+/* Filter assist: each condition sits on a soft chip and each part has its own colour (decoration classes). */
+.logs-query-editor :deep(.o2-fa-chip) {
+  background-color: var(--color-select-item-hover-bg);
+  border-radius: var(--radius-default);
+}
+.logs-query-editor :deep(.o2-fa-chip-open) {
+  background-color: transparent;
+  outline: 0.0625rem dashed var(--color-warning);
+  outline-offset: -0.0625rem;
+}
+.logs-query-editor :deep(.o2-fa-field) {
+  color: var(--color-theme-accent) !important;
+  font-weight: var(--font-semibold);
+}
+.logs-query-editor :deep(.o2-fa-op) {
+  color: var(--color-syntax-builtin) !important;
+  font-weight: var(--font-semibold);
+}
+.logs-query-editor :deep(.o2-fa-value) {
+  color: var(--color-query-syntax-string) !important;
+}
+.logs-query-editor :deep(.o2-fa-number) {
+  color: var(--color-query-syntax-number) !important;
+}
+.logs-query-editor :deep(.o2-fa-text) {
+  color: var(--color-query-syntax-string) !important;
+  font-style: italic;
+}
+.logs-query-editor :deep(.o2-fa-fn) {
+  color: var(--color-query-syntax-function) !important;
+}
+.logs-query-editor :deep(.o2-fa-join) {
+  color: var(--color-query-syntax-keyword) !important;
+  font-weight: var(--font-bold);
+}
+.logs-query-editor :deep(.o2-fa-paren) {
+  color: var(--color-text-secondary) !important;
+  font-weight: var(--font-bold);
+}
+/* A list opened by moving into a part shows every row, so typed-letter marks would only mislead. */
+.logs-query-editor.o2-fa-entered :deep(.suggest-widget .monaco-highlighted-label .highlight) {
+  color: inherit !important;
+  font-weight: inherit !important;
+}
+/* Tick lists draw the Constant and EnumMember icons as ticked and empty check boxes (codicon \eab2 is the check). */
+.logs-query-editor.o2-fa-ticks
+  :deep(.suggest-widget .suggest-icon:is(.codicon-symbol-constant, .codicon-symbol-enum-member)) {
+  box-sizing: border-box;
+  display: flex !important;
+  align-items: center;
+  align-self: center;
+  justify-content: center;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin: 0 0.375rem 0 0.125rem;
+  border: 0.0625rem solid var(--color-checkbox-border);
+  border-radius: var(--radius-checkbox);
+  background-color: var(--color-checkbox-bg);
+}
+.logs-query-editor.o2-fa-ticks
+  :deep(.suggest-widget .suggest-icon.codicon-symbol-enum-member::before) {
+  content: "";
+}
+.logs-query-editor.o2-fa-ticks :deep(.suggest-widget .suggest-icon.codicon-symbol-constant) {
+  border-color: var(--color-checkbox-checked-border);
+  background-color: var(--color-checkbox-checked-bg);
+}
+.logs-query-editor.o2-fa-ticks
+  :deep(.suggest-widget .suggest-icon.codicon-symbol-constant::before) {
+  content: "\eab2";
+  font-size: var(--text-xs);
+  color: var(--color-checkbox-checked-fg) !important;
 }
 
 /* PromQL brackets render plain (like Prometheus). The rainbow colours are
