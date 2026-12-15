@@ -80,8 +80,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="service-graph-node-panel-view-related-logs-btn"
             >{{ t("traces.serviceGraphNodeSidePanel.logs") }}</ODropdownItem
           >
+          <!-- Held while the schema decides the place and env scope, so the handoff never drops them. -->
           <ODropdownItem
-            :disabled="tracesLocked"
+            :disabled="tracesLocked || panelScopePending"
             :focusable-unavailable="tracesLocked"
             :icon-left="tracesLocked ? 'lock' : undefined"
             :description="tracesLocked ? tracesLockedReason : null"
@@ -1109,6 +1110,7 @@ import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import ServiceCatalogBarCell from "./components/ServiceCatalogBarCell.vue";
+import { serviceEnvSql } from "./viewTracesHandoff";
 
 const TelemetryCorrelationDashboard = defineAsyncComponent(
   () => import("@/plugins/correlation/TelemetryCorrelationDashboard.vue"),
@@ -1468,6 +1470,11 @@ export default defineComponent({
         version: string | null;
       } | null>,
       default: null,
+    },
+    /** The catalog's Env pick (NO_ENV for "No env"); "" leaves the panel on every env. */
+    catalogEnv: {
+      type: String,
+      default: "",
     },
   },
   emits: ["close", "view-traces"],
@@ -1999,18 +2006,36 @@ export default defineComponent({
       if (routeOwnsNode.value) return versionPanel.state.value.where;
       return props.selectedNode?.service_type ? "" : props.selectedNode?.where_key || "";
     });
+    // A blank or "all" stream never reads a schema, so it carries no place or env and holds nothing.
+    const streamUnread = computed(() => !props.streamFilter || props.streamFilter === "all");
     // null holds source queries until the schema settles; an unread schema drops the where, since an absent column 400s.
     const panelWhereKey = computed<string | null>(() => {
       const where = selectedPanelWhere.value;
-      if (!where) return "";
+      if (!where || streamUnread.value) return "";
       if (schemaResolved.value) return streamFieldSet.value.has("o2_service_where") ? where : "";
       return schemaFailed.value ? "" : null;
     });
+    // The env follows the place's rules: none for inferred nodes, dropped without the column, null until the schema settles.
+    const panelEnvKey = computed<string | null>(() => {
+      const env = props.selectedNode?.service_type ? "" : props.catalogEnv;
+      if (!env || streamUnread.value) return "";
+      if (schemaResolved.value) return streamFieldSet.value.has("o2_service_env") ? env : "";
+      return schemaFailed.value ? "" : null;
+    });
+    // Source queries and the Traces handoff wait while either scope is unresolved.
+    const panelScopePending = computed(
+      () => panelWhereKey.value === null || panelEnvKey.value === null,
+    );
     // The read context (org, stream, range, scope) whose operations came back empty.
     const opsEmptyFor = ref<string | null>(null);
     // A registry place can have no spans in this stream; saying so beats charts that look broken, and the header claims nothing.
+    // Under an env filter the empty answer may be the env's, not the place's, so the claim is not made.
     const placeWithoutSpans = computed(
-      () => pickedPlace.value && Boolean(panelWhereKey.value) && opsEmptyFor.value === opsContext(),
+      () =>
+        pickedPlace.value &&
+        Boolean(panelWhereKey.value) &&
+        !panelEnvKey.value &&
+        opsEmptyFor.value === opsContext(),
     );
     const placeNoSpansText = computed(() =>
       whereSentence(
@@ -2043,6 +2068,7 @@ export default defineComponent({
       let filter = serviceNamesSql(identityField(alias), spanServiceNames());
       if (panelWhereKey.value)
         filter += ` AND ${alias}o2_service_where = '${escapeSingleQuotes(panelWhereKey.value)}'`;
+      if (panelEnvKey.value) filter += ` AND ${serviceEnvSql(panelEnvKey.value, alias)}`;
       if (!hasCatalogServiceIdentity.value) return filter;
 
       filter += ` AND ${alias}infer_service_type = '${escapeSingleQuotes(props.selectedNode.service_type)}'`;
@@ -2418,11 +2444,12 @@ export default defineComponent({
           props.visible,
           serviceNameField.value,
           panelWhereKey.value,
+          panelEnvKey.value,
           sampledStream.value,
         ] as const,
-      ([, , , visible, , whereKey]) => {
+      ([, , , visible]) => {
         if (visible && props.selectedNode) {
-          if (whereKey === null) dashboardData.value = {};
+          if (panelScopePending.value) dashboardData.value = {};
           else loadDashboard();
         } else if (!visible) {
           dashboardData.value = {};
@@ -3100,13 +3127,14 @@ export default defineComponent({
         // wrong column and returns "No operations found".
         serviceNameField.value,
         panelWhereKey.value,
+        panelEnvKey.value,
         // The schema read settles after the first fetch and may add the sampling weight.
         sampledStream.value,
       ],
       () => {
         if (!props.visible || !props.selectedNode || props.streamFilter === "all") return;
         // The schema read decides the scope, so the table shows its loading state, not "No operations", meanwhile.
-        if (panelWhereKey.value === null) {
+        if (panelScopePending.value) {
           loadingOperations.value = true;
           recentOperations.value = [];
           return;
@@ -3339,7 +3367,7 @@ export default defineComponent({
           !props.visible ||
           !props.selectedNode ||
           props.streamFilter === "all" ||
-          panelWhereKey.value === null
+          panelScopePending.value
         )
           return;
         const config = activeResourceTabConfigs.value.find((c) => c.id === activeTab.value);
@@ -3472,6 +3500,9 @@ export default defineComponent({
           : {}),
         operationName: params.operationName,
         callerService: params.callerService,
+        // Same place scope the panel's own queries used; "" or null (schema loading) sends none.
+        ...(panelWhereKey.value ? { serviceWhere: panelWhereKey.value } : {}),
+        ...(panelEnvKey.value ? { serviceEnv: panelEnvKey.value } : {}),
         nodeName: params.nodeName,
         podName: params.podName,
         resourceFilter: params.resourceFilter,
@@ -3676,6 +3707,7 @@ export default defineComponent({
     }
 
     return {
+      panelScopePending,
       serviceDoor,
       mdUp,
       dependencies,
