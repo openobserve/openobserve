@@ -1,7 +1,7 @@
 // Splits en-US.json at build time: the entry keeps only the keys that the first screen's modules name,
 // and every other key loads in a per-section chunk that each module naming it imports, so the text
 // arrives with the code that shows it. en-US.json stays the one source file.
-import { globSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 type Messages = Record<string, unknown>;
@@ -13,10 +13,6 @@ export interface LocaleSplit {
   chunks: Record<string, Messages>;
   /** Sections whose keys are referenced by `code` and not all in the entry. */
   sectionsFor(code: string): string[];
-  /** Every key path a literal in `code` can name, as string prefixes of leaf keys. */
-  prefixesIn(code: string): string[];
-  restLeaves: Map<string, string[]>;
-  entryLeaves: Set<string>;
 }
 
 const SECTION_ID = "virtual:locale-section/";
@@ -79,7 +75,8 @@ export function eagerSourceFiles(
   roots = ["main.ts", "layouts/MainLayout.vue"],
 ): Set<string> {
   const files = new Set(
-    globSync("**/*.{ts,tsx,js,jsx,vue,json}", { cwd: srcDir })
+    (readdirSync(srcDir, { recursive: true }) as string[])
+      .filter((f) => /\.(ts|tsx|js|jsx|vue|json)$/.test(f))
       .map((f) => join(srcDir, f))
       .filter((f) => !isTestFile(f)),
   );
@@ -213,7 +210,7 @@ export function computeLocaleSplit(
   const sectionsFor = (code: string) =>
     [...new Set(prefixesIn(code).map(sectionOf))].filter((s): s is string => s !== null).sort();
 
-  return { entry, chunks, sectionsFor, prefixesIn, restLeaves, entryLeaves };
+  return { entry, chunks, sectionsFor };
 }
 
 interface PluginOptions {

@@ -4,8 +4,8 @@
 declare const __COMMIT_HASH__: string;
 declare const __BUILD_TIME__: number;
 
-// en-US.json minus the lazily loaded blocks, and each such block (locale-blocks plugin in vite.config.ts).
-declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation,telemetryAdvisor,secrets,alerts,alertStarter" {
+// en-US.json keys the first screen names; the rest merge in as their section chunks load (scripts/localeSplitPlugin.ts).
+declare module "*en-US.json?split" {
   const messages: Omit<
     typeof import("./src/locales/languages/en-US.json"),
     | "serviceVersions"
@@ -22,26 +22,6 @@ declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiT
     | "correlation"
     | "telemetryAdvisor"
     | "secrets"
-    | "alerts"
-    | "alertStarter"
-  >;
-  export default messages;
-}
-// en-US.json keys the first screen names; the rest merge in as their section chunks load (scripts/localeSplitPlugin.ts).
-declare module "*en-US.json?split" {
-  const messages: Omit<
-    typeof import("./src/locales/languages/en-US.json"),
-    | "serviceVersions"
-    | "autoresolve"
-    | "starterPacks"
-    | "aiToolset"
-    | "aiMemory"
-    | "alertCalibration"
-    | "statusPages"
-    | "slackApp"
-    | "deviceSources"
-    | "cicdSources"
-    | "correlation"
     | "alerts"
     | "alertStarter"
   >;
