@@ -3916,11 +3916,10 @@ describe("SearchBar", () => {
       expect(editorDiagnostics.last).toEqual([
         expect.objectContaining({ startLine: 1, column: 25, endColumn: 28 }),
       ]);
-      expect(editorDiagnostics.last[0].severity).toBeUndefined();
       searchObjInstance.meta.sqlMode = false;
     });
 
-    it("warns about a JOIN over more than one hour on blur", async () => {
+    it("flags nothing on a JOIN over a long range on blur", async () => {
       searchObjInstance.meta.sqlMode = true;
       searchObjInstance.data.editorValue = `SELECT * FROM "default" c JOIN "default" p ON c.a = p.a`;
       searchObjInstance.data.datetime.startTime = 0;
@@ -3930,9 +3929,7 @@ describe("SearchBar", () => {
       await flushPromises();
       await (wrapper.vm as any).onQueryEditorBlur();
       await flushPromises();
-      expect(editorDiagnostics.last).toEqual([
-        expect.objectContaining({ severity: "warning", column: 27, endColumn: 31 }),
-      ]);
+      expect(editorDiagnostics.last).toEqual([]);
       searchObjInstance.meta.sqlMode = false;
     });
 

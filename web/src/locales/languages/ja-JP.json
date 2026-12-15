@@ -20018,7 +20018,6 @@
         "searchOneFieldDesc": "{call} を実行します"
       },
       "strayKeyword": "サーバーはストリーム名と WHERE の間の {word} を無視します。削除するか、条件を WHERE に移動してください。",
-      "joinLongRange": "1 時間を超える JOIN はメモリ不足になる可能性があります。クエリが失敗する場合は時間範囲を絞り込んでください。",
       "partialResults": "結果は行数上限で切り捨てられたため、一部の行が欠けています。LIMIT を追加するか、クエリを絞り込んでください。",
       "allFieldsNote": "ストリームスキーマ外のフィールドは {column} に保存されます。json_get_str({column}, 'field') を使用してください。",
       "maybeInAll": "このフィールドは {column} に保存されている可能性があります"

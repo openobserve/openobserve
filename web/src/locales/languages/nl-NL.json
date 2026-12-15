@@ -20018,7 +20018,6 @@
         "searchOneFieldDesc": "Voert {call} uit"
       },
       "strayKeyword": "De server negeert {word} tussen de streamnaam en WHERE. Verwijder het of verplaats de voorwaarde naar de WHERE.",
-      "joinLongRange": "Een JOIN over meer dan 1 uur kan het geheugen uitputten. Beperk het tijdsbereik als de query mislukt.",
       "partialResults": "Het resultaat is afgekapt op de rijlimiet, dus er ontbreken rijen. Voeg een LIMIT toe of beperk de query.",
       "allFieldsNote": "Velden buiten het streamschema worden opgeslagen in {column}. Gebruik json_get_str({column}, 'field').",
       "maybeInAll": "Dit veld wordt mogelijk opgeslagen in {column}"

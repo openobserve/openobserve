@@ -20018,7 +20018,6 @@
         "searchOneFieldDesc": "Chạy {call}"
       },
       "strayKeyword": "Máy chủ bỏ qua {word} giữa tên stream và WHERE. Hãy xóa nó hoặc chuyển điều kiện vào WHERE.",
-      "joinLongRange": "JOIN trên hơn 1 giờ có thể hết bộ nhớ. Hãy thu hẹp khoảng thời gian nếu truy vấn thất bại.",
       "partialResults": "Kết quả đã bị cắt tại giới hạn hàng, nên một số hàng bị thiếu. Hãy thêm LIMIT hoặc thu hẹp truy vấn.",
       "allFieldsNote": "Các trường ngoài lược đồ stream được lưu trong {column}. Dùng json_get_str({column}, 'field').",
       "maybeInAll": "Trường này có thể được lưu trong {column}"

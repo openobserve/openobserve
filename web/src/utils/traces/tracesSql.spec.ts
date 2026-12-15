@@ -35,7 +35,6 @@ import {
   hasOwnCondition,
   replaceOwnCondition,
   replaceSqlIdentifier,
-  sqlJoinKeyword,
   strayKeywordBeforeWhere,
   withFieldUnits,
   isRowQuery,
@@ -939,18 +938,6 @@ describe("missingStreamAfterFrom", () => {
     expect(missingStreamAfterFrom(`SELECT * FROM "a" WHERE x = 'from where'`)).toBe(false);
     expect(missingStreamAfterFrom(`SELECT * FROM -- where\n "a" WHERE x = 1`)).toBe(false);
     expect(missingStreamAfterFrom(`SELECT * FROM "a" WHERE x = 1`)).toBe(false);
-  });
-});
-
-describe("sqlJoinKeyword", () => {
-  it("finds the JOIN keyword", () => {
-    const sql = `SELECT * FROM "a" c LEFT JOIN "a" p ON c.t = p.t`;
-    const start = sql.indexOf("JOIN");
-    expect(sqlJoinKeyword(sql)).toEqual({ start, end: start + 4 });
-  });
-
-  it("returns null without a join, even in a string", () => {
-    expect(sqlJoinKeyword(`SELECT * FROM "a" WHERE x = 'join'`)).toBeNull();
   });
 });
 

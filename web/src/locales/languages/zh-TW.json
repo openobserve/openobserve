@@ -20013,7 +20013,6 @@
         "searchOneFieldDesc": "執行 {call}"
       },
       "strayKeyword": "伺服器會忽略串流名稱與 WHERE 之間的 {word}。請將其移除，或把條件移到 WHERE 中。",
-      "joinLongRange": "超過 1 小時的 JOIN 可能導致記憶體不足。若查詢失敗，請縮小時間範圍。",
       "partialResults": "結果已在列數上限被截斷，因此缺少部分列。請加上 LIMIT 或縮小查詢範圍。",
       "allFieldsNote": "串流結構定義之外的欄位儲存在 {column} 中。請使用 json_get_str({column}, 'field')。",
       "maybeInAll": "此欄位可能儲存在 {column} 中"

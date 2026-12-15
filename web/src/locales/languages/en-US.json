@@ -20018,7 +20018,6 @@
         "replaced": "Replaced match_all with {call}"
       },
       "strayKeyword": "The server ignores {word} between the stream name and WHERE. Remove it, or move the condition into the WHERE.",
-      "joinLongRange": "A JOIN over more than 1 hour can run out of memory. Narrow the time range if the query fails.",
       "partialResults": "The result was cut at the row limit, so some rows are missing. Add a LIMIT or narrow the query.",
       "allFieldsNote": "Fields outside the stream schema are stored in {column}. Use json_get_str({column}, 'field').",
       "maybeInAll": "This field may be stored in {column}"

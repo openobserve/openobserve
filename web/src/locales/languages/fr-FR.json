@@ -20018,7 +20018,6 @@
         "searchOneFieldDesc": "Exécute {call}"
       },
       "strayKeyword": "Le serveur ignore {word} entre le nom du flux et WHERE. Supprimez-le ou déplacez la condition dans le WHERE.",
-      "joinLongRange": "Une JOIN sur plus d'une heure peut manquer de mémoire. Réduisez la plage temporelle si la requête échoue.",
       "partialResults": "Le résultat a été tronqué à la limite de lignes, donc certaines lignes manquent. Ajoutez un LIMIT ou réduisez la requête.",
       "allFieldsNote": "Les champs hors du schéma du flux sont stockés dans {column}. Utilisez json_get_str({column}, 'field').",
       "maybeInAll": "Ce champ est peut-être stocké dans {column}"

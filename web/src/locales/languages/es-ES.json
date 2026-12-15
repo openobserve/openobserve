@@ -20018,7 +20018,6 @@
         "searchOneFieldDesc": "Ejecuta {call}"
       },
       "strayKeyword": "El servidor ignora {word} entre el nombre del stream y WHERE. Elimínalo o mueve la condición al WHERE.",
-      "joinLongRange": "Un JOIN sobre más de 1 hora puede quedarse sin memoria. Reduce el rango de tiempo si la consulta falla.",
       "partialResults": "El resultado se truncó en el límite de filas, así que faltan algunas filas. Añade un LIMIT o acota la consulta.",
       "allFieldsNote": "Los campos fuera del esquema del stream se almacenan en {column}. Usa json_get_str({column}, 'field').",
       "maybeInAll": "Este campo puede estar almacenado en {column}"

@@ -748,11 +748,6 @@ export function hasMultipleStatements(sql: string): boolean {
   return end >= 0 && tokens.slice(end + 1).some((tok) => !isPunct(tok, ";"));
 }
 
-export function sqlJoinKeyword(sql: string): { start: number; end: number } | null {
-  const tok = tokenize(sql).find((t) => t.kind === "word" && t.text.toLowerCase() === "join");
-  return tok ? { start: tok.start, end: tok.end } : null;
-}
-
 // The alias of a single FROM target, lower-cased: `t a`, `t AS a` or `t "a"`.
 function fromAlias(fromClause: string): string | null {
   const tokens = tokenize(fromClause);

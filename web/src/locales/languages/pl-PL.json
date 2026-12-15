@@ -20018,7 +20018,6 @@
         "searchOneFieldDesc": "Uruchamia {call}"
       },
       "strayKeyword": "Serwer ignoruje {word} między nazwą strumienia a WHERE. Usuń go lub przenieś warunek do WHERE.",
-      "joinLongRange": "JOIN obejmujący ponad 1 godzinę może spowodować brak pamięci. Jeśli zapytanie się nie powiedzie, zawęź zakres czasu.",
       "partialResults": "Wynik został obcięty na limicie wierszy, więc brakuje niektórych wierszy. Dodaj LIMIT lub zawęź zapytanie.",
       "allFieldsNote": "Pola spoza schematu strumienia są przechowywane w {column}. Użyj json_get_str({column}, 'field').",
       "maybeInAll": "To pole może być przechowywane w {column}"

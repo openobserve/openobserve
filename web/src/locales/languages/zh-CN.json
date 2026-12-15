@@ -20018,7 +20018,6 @@
         "searchOneFieldDesc": "运行 {call}"
       },
       "strayKeyword": "服务器会忽略数据流名称与 WHERE 之间的 {word}。请将其移除，或将条件移入 WHERE。",
-      "joinLongRange": "超过 1 小时的 JOIN 可能导致内存不足。如果查询失败，请缩小时间范围。",
       "partialResults": "结果在行数上限处被截断，因此缺少部分行。请添加 LIMIT 或缩小查询范围。",
       "allFieldsNote": "数据流 schema 之外的字段存储在 {column} 中。使用 json_get_str({column}, 'field')。",
       "maybeInAll": "此字段可能存储在 {column} 中"

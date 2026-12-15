@@ -870,12 +870,13 @@ import {
   fieldValuesCondition,
   insertWhereCondition,
   replaceOwnCondition,
+  strayKeywordBeforeWhere,
   withAllFieldRefs,
   withFieldUnits,
 } from "@/utils/traces/tracesSql";
 import { allFieldRef, withAllFieldInserts } from "@/utils/traces/tracesAllFields";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { offsetRange, tracesSqlGuards } from "@/utils/traces/tracesSqlErrors";
+import { offsetRange } from "@/utils/traces/tracesSqlErrors";
 import { looksLikeSqlStatement, staysSqlStatement } from "@/utils/query/freeTextFilter";
 import { nlSqlToTracesFilter } from "@/plugins/traces/utils/nlSqlToTracesFilter";
 import { chartInterval } from "./metrics/latencyHeatmap";
@@ -1122,17 +1123,15 @@ export default defineComponent({
       streamName: computed(() => searchObj.data.stream.selectedStream?.value),
       externalErrors: toRef(searchObj.data, "sqlSyntaxErrorRanges"),
       sqlChecks: (text) => {
-        const { startTime, endTime } = searchObj.data.datetime;
-        return tracesSqlGuards(text, endTime - startTime).map((guard) => ({
-          ...offsetRange(text, guard.start, guard.end),
-          error:
-            guard.kind === "strayKeyword"
-              ? t("traces.sqlMode.strayKeyword", { word: guard.word })
-              : t("traces.sqlMode.joinLongRange"),
-          ...(guard.kind === "joinLongRange" ? { severity: "warning" as const } : {}),
-        }));
+        const stray = strayKeywordBeforeWhere(text);
+        if (!stray) return [];
+        return [
+          {
+            ...offsetRange(text, stray.start, stray.end),
+            error: t("traces.sqlMode.strayKeyword", { word: stray.word }),
+          },
+        ];
       },
-      recheckOn: () => searchObj.data.datetime.endTime - searchObj.data.datetime.startTime,
     });
 
     const queryEditorBoxRef = ref<HTMLElement | null>(null);

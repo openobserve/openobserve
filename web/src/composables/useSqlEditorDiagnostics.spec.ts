@@ -15,7 +15,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick, ref } from "vue";
-import { flushPromises } from "@vue/test-utils";
 import type { SqlErrorRange } from "@/utils/query/sqlDiagnostics";
 
 const validateSql = vi.fn();
@@ -187,7 +186,7 @@ describe("useSqlEditorDiagnostics — page checks in SQL mode", () => {
     error: "x",
   };
 
-  function setupChecks(sqlMode: boolean, recheckOn = ref(0)) {
+  function setupChecks(sqlMode: boolean) {
     const markers = ref<SqlErrorRange[]>([]);
     const text = ref(`SELECT * FROM "a" AND WHERE b = 1`);
     const sqlChecks = vi.fn().mockReturnValue([CHECK_RANGE]);
@@ -202,7 +201,6 @@ describe("useSqlEditorDiagnostics — page checks in SQL mode", () => {
       query: text,
       streamName: ref("a"),
       sqlChecks,
-      recheckOn,
     });
     return { diag, markers, sqlChecks, text };
   }
@@ -225,63 +223,6 @@ describe("useSqlEditorDiagnostics — page checks in SQL mode", () => {
     const { diag, markers } = setupChecks(true);
     await diag.onBlur();
     expect(markers.value).toEqual([syntax]);
-  });
-
-  it("re-runs the checks when the time range changes, so a stale JOIN warning goes", async () => {
-    const range = ref(3 * 3600);
-    const { diag, markers, sqlChecks } = setupChecks(true, range);
-    await diag.onBlur();
-    expect(markers.value).toEqual([CHECK_RANGE]);
-    sqlChecks.mockReturnValue([]);
-    range.value = 15 * 60;
-    await flushPromises();
-    expect(markers.value).toEqual([]);
-  });
-
-  it("drops an older check's result once a newer check has started", async () => {
-    const range = ref(1);
-    const { diag, markers, sqlChecks } = setupChecks(true, range);
-    sqlChecks.mockReturnValue([]);
-    let finishOld: (r: unknown) => void = () => {};
-    validateSql.mockReturnValueOnce(new Promise((r) => (finishOld = r)));
-    const old = diag.onBlur();
-    range.value = 2;
-    await flushPromises();
-    finishOld({
-      startLineNumber: 1,
-      startColumn: 1,
-      endLineNumber: 1,
-      endColumn: 2,
-      message: "stale",
-    });
-    await old;
-    expect(markers.value).toEqual([]);
-  });
-
-  it("drops a check's result once the SQL was edited while it ran", async () => {
-    const { diag, markers, text } = setupChecks(true);
-    let finish: (r: unknown) => void = () => {};
-    validateSql.mockReturnValueOnce(new Promise((r) => (finish = r)));
-    const pending = diag.onBlur();
-    text.value = `SELECT * FROM "a"`;
-    finish({
-      startLineNumber: 1,
-      startColumn: 1,
-      endLineNumber: 1,
-      endColumn: 2,
-      message: "stale",
-    });
-    await pending;
-    expect(markers.value).toEqual([]);
-  });
-
-  it("does not check on a time change in filter mode", async () => {
-    const range = ref(1);
-    const { sqlChecks } = setupChecks(false, range);
-    range.value = 2;
-    await flushPromises();
-    expect(sqlChecks).not.toHaveBeenCalled();
-    expect(validateSql).not.toHaveBeenCalled();
   });
 
   it("skips the checks in filter mode", async () => {
