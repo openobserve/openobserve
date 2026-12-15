@@ -304,7 +304,15 @@ async fn search_as(
     let trace_id_move = trace_id.to_string();
     let user_email_move = user_email.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, kind, exact_grid).await
+        search_in_cluster(
+            &trace_id_move,
+            req,
+            &user_email_move,
+            &nodes,
+            kind,
+            exact_grid,
+        )
+        .await
     });
     tokio::pin!(query_task);
 
