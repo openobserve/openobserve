@@ -25442,7 +25442,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Saat dilimi ara...",
-      "noTimezonesFound": "Saat dilimi bulunamadı"
+      "noTimezonesFound": "Saat dilimi bulunamadı",
+      "previousYear": "Önceki yıl",
+      "nextYear": "Sonraki yıl"
     },
     "pagination": {
       "pagination": "Sayfalama",

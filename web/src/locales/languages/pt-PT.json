@@ -25442,7 +25442,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Pesquisar fuso horário...",
-      "noTimezonesFound": "Nenhum fuso horário encontrado"
+      "noTimezonesFound": "Nenhum fuso horário encontrado",
+      "previousYear": "Ano anterior",
+      "nextYear": "Ano seguinte"
     },
     "pagination": {
       "pagination": "Paginação",
