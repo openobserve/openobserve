@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 import { generateSqlQuery } from "./alertQueryBuilder";
 import {
+  isCounterLike,
   aggsFor,
   buildEventFill,
   buildMetricFill,
@@ -437,7 +438,10 @@ describe("alertIntents", () => {
     expect(compareSql("app", {})).toBe(`SELECT count(*) AS events FROM "app"`);
     expect(fill.values["query_condition.multi_time_range"]).toMatchObject([{ offSet: "1w" }]);
     // The server keys the per-window input on a leading marker.
-    expect(fill.values["query_condition.vrl_function"]).toBe(compareFunction(3));
+    // An empty past window, such as on a new stream, holds it unless the user says otherwise.
+    expect(fill.values["query_condition.vrl_function"]).toBe(compareFunction(3, true));
+    const off = buildEventFill("compareLastWeek", {}, { stream: "app", id, needsBaseline: false });
+    expect(off.values["query_condition.vrl_function"]).toBe(compareFunction(2));
     expect(compareFunction(3).startsWith("#ResultArray#\n")).toBe(true);
     expect(compareFunction(3)).toContain("previous * 3.0");
     // Saved as shown: the server appends no `.` line, and the factor reads back from either form.
@@ -896,6 +900,8 @@ describe("intentAlertName", () => {
       "duration_p95_per_service",
     ],
     ["compareLastWeek", { values: ["ERROR"], factor: 3 }, "app", "logs", "error_log_3x_last_week"],
+    ["ratio", { values: ["5xx"] }, "http_requests", "metrics", "http_5xx_error_rate"],
+    ["ratio", { values: ["error"] }, "http_requests", "metrics", "http_error_rate"],
     ["anyEvent", { values: [] }, "k8s_events", "logs", "k8s_events_each_log"],
     [
       "metricAbove",
@@ -925,5 +931,22 @@ describe("intentAlertName", () => {
       metrics: streamType === "metrics",
     });
     expect(intentAlertName(d, streamType)).toBe(name);
+  });
+});
+
+describe("isCounterLike", () => {
+  it.each([
+    ["requests", "counter", true],
+    ["requests_total", "unknown", true],
+    ["latency_count", "summary", true],
+    ["latency_bucket", "histogram", true],
+    ["memory_usage", "gauge", false],
+    ["memory_usage", "unknown", false],
+    ["memory_usage", undefined, false],
+    ["latency", "summary", false],
+    ["latency_max", "histogram", false],
+    ["build_info", "info", false],
+  ])("%s declared %s is read as a rate: %s", (name, type, rate) => {
+    expect(isCounterLike({ name, metrics_meta: { metric_type: type } })).toBe(rate);
   });
 });

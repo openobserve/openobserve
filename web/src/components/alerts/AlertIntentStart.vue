@@ -552,6 +552,7 @@ import {
   aggsFor,
   buildEventFill,
   buildMetricFill,
+  compareRule,
   defaultAgg,
   demote,
   describeIntent,
@@ -600,6 +601,8 @@ const props = defineProps<{
   streamType: string;
   streamName: string;
   columns: readonly { value: string; type?: string }[];
+  /** The stream's fields are on their way; `columns` may still be the last stream's. */
+  columnsLoading?: boolean;
   metricStreams: readonly MetricStreamInfo[];
   periodMinutes: number;
   anomalyAvailable: boolean;
@@ -751,6 +754,7 @@ const measureCandidates = computed(() =>
 const rankingSettled = computed(() => {
   if (orgAlerts.isPending.value && orgAlerts.fetchStatus.value !== "idle") return false;
   if (isMetrics.value) return !props.streamName || !!series.value[props.streamName];
+  if (props.columnsLoading) return false;
   const sample = sampleSearch.state.value;
   if (!props.columns.length || sample === "failed") return true;
   if (sample !== "ready") return false;
@@ -772,11 +776,13 @@ const lastHour = () => {
   return { startTime: end - SHAPE_WINDOW_US, endTime: end };
 };
 watch(
-  () => `${props.streamType}/${props.streamName}/${props.columns.length}`,
+  () =>
+    `${props.streamType}/${props.streamName}/${props.columnsLoading ? "" : props.columns.length}`,
   () => {
     sampleSearch.cancel();
     shapeSearch.cancel();
-    if (isMetrics.value || !props.streamName || !props.columns.length) return;
+    if (isMetrics.value || !props.streamName || props.columnsLoading || !props.columns.length)
+      return;
     sampleSearch.run({
       sql: `SELECT * FROM "${props.streamName.replace(/"/g, '""')}"`,
       streamType: props.streamType,
@@ -1145,7 +1151,13 @@ const fillFor = (id: IntentId): IntentFill =>
         },
         { periodMinutes: props.periodMinutes },
       )
-    : buildEventFill(id, slots, { stream: props.streamName, id: getUUID });
+    : buildEventFill(id, slots, {
+        stream: props.streamName,
+        id: getUUID,
+        // Another pick in the sentence keeps the user's answer to "only once the past window has data".
+        needsBaseline: compareRule(String(read("query_condition.vrl_function") ?? ""))
+          ?.needsBaseline,
+      });
 
 const wantsGroup = (id: IntentId) =>
   ["countWhere", "percentile", "metricAbove", "ratio"].includes(id);

@@ -1187,7 +1187,7 @@ import { getIntlLocale, localeFileMap } from "@/locales";
 import { applyColumnFix, unknownColumnFix } from "@/utils/alerts/sqlErrorFix";
 import { countComparisonOptions } from "@/utils/alerts/countComparison";
 import { dataNoun, formatNumber, joinListMore, valueRangeText } from "@/utils/alerts/alertCopy";
-import { metricPromql } from "@/utils/alerts/alertIntents";
+import { isCounterLike, metricPromql } from "@/utils/alerts/alertIntents";
 import {
   isSpanDurationMeasure,
   SPAN_DURATION_FIELD,
@@ -1662,7 +1662,7 @@ export default defineComponent({
           !groupByLabels.value.length &&
           !fv("query_condition.conditions.conditions")?.length &&
           [undefined, null, "", 1].includes(fv("query_condition.aggregation.having.value")));
-      if (type.toLowerCase() === "gauge") {
+      if (!isCounterLike({ name: stream, metrics_meta: { metric_type: type } })) {
         if (!ownDefault || props.beingUpdated || props.isSeeding) return;
         rateDefault = "";
         emit("update:promqlQuery", "");

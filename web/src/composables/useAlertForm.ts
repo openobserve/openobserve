@@ -1209,10 +1209,20 @@ export function useAlertForm(
     });
   };
 
+  const streamFieldsLoading = ref(false);
+  let streamFieldsRun = 0;
   const updateStreamFields = async (stream_name: any) => {
     let streamCols: any = [];
 
-    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true);
+    const run = ++streamFieldsRun;
+    streamFieldsLoading.value = true;
+    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true).finally(
+      () => {
+        if (run === streamFieldsRun) streamFieldsLoading.value = false;
+      },
+    );
+    // A slower answer for a stream picked before this one is stale.
+    if (run !== streamFieldsRun) return;
 
     if (streamsData && Array.isArray(streamsData.schema)) {
       streamCols = streamsData.schema
@@ -3545,6 +3555,7 @@ export function useAlertForm(
     triggerCols,
     selectedDestinations,
     originalStreamFields,
+    streamFieldsLoading,
     isAggregationEnabled,
     isEditorOpen,
 

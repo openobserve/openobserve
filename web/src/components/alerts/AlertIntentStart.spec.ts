@@ -20,7 +20,7 @@ import { set } from "lodash-es";
 import AlertIntentStart from "@/components/alerts/AlertIntentStart.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
-import type { IntentFill } from "@/utils/alerts/alertIntents";
+import { compareFunction, compareRule, type IntentFill } from "@/utils/alerts/alertIntents";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import { ALERT_FORM_CONTEXT_KEY } from "@/components/alerts/alertFormContext";
@@ -91,6 +91,7 @@ const mountStep = (stream: "metrics" | "logs" = "metrics", formContext?: object)
   const shown = ref(true);
   const active = ref<string | null>(null);
   const applied = ref(false);
+  const columnsLoading = ref(false);
   const fills: IntentFill[] = [];
   const Host = defineComponent({
     setup() {
@@ -105,6 +106,7 @@ const mountStep = (stream: "metrics" | "logs" = "metrics", formContext?: object)
                 stream === "logs"
                   ? [{ value: "reason", type: "Utf8" }]
                   : [{ value: "host" }, { value: "value" }],
+              columnsLoading: columnsLoading.value,
               metricStreams: [{ name: "m", metrics_meta: { metric_type: "gauge" } }],
               periodMinutes: 10,
               anomalyAvailable: false,
@@ -137,10 +139,39 @@ const mountStep = (stream: "metrics" | "logs" = "metrics", formContext?: object)
     shown.value = true;
     await flushPromises();
   };
-  return { wrapper, select, toggleStep, fills, values };
+  return { wrapper, select, toggleStep, fills, values, columnsLoading };
 };
 
 describe("AlertIntentStart", () => {
+  it("a chip pressed before the stream's fields load still gets its suggestion", async () => {
+    const { wrapper, select, fills, columnsLoading } = mountStep("logs");
+    columnsLoading.value = true;
+    await flushPromises();
+    await wrapper.find('[data-test="add-alert-intent-countWhere"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="add-alert-intent-loading"]').exists()).toBe(true);
+    expect(fills).toHaveLength(0);
+    columnsLoading.value = false;
+    await flushPromises();
+    expect(select("field").props("modelValue")).toBe("reason");
+    expect(fills).toHaveLength(1);
+  });
+
+  it("another pick keeps the answer to firing while last week has no data", async () => {
+    const { wrapper, select, fills, values } = mountStep("logs");
+    await flushPromises();
+    await wrapper.find('[data-test="add-alert-intent-compareLastWeek"]').trigger("click");
+    await flushPromises();
+    const path = "query_condition.vrl_function";
+    expect(compareRule(String(fills.at(-1)?.values[path]))?.needsBaseline).toBe(true);
+    set(values, path, compareFunction(2));
+    await flushPromises();
+    select("value").vm.$emit("update:modelValue", ["Pulled"]);
+    select("value").vm.$emit("close");
+    await flushPromises();
+    expect(compareRule(String(fills.at(-1)?.values[path]))?.needsBaseline).toBe(false);
+  });
+
   describe("while the searches for its suggestions still run", () => {
     let finish = () => {};
     beforeEach(() => {

@@ -18,6 +18,7 @@
 
 import type { ValueCount } from "@/composables/alerts/useStreamDiscovery";
 import type { AnomalyIntervalUnit } from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.schema";
+import { CARD_KIND, resolveCardKind } from "@/utils/metrics/metricDefaults";
 import type { SeriesLabels } from "./promqlNoSeries";
 import { promqlByLabels, sqlGroupByLabels } from "./queryGroupLabels";
 
@@ -190,14 +191,14 @@ const NEAR_TIE = 0.9;
 // A name word on more than this share of the labels (a namespace like k8s_) names no one entity.
 const ENTITY_TOKEN_MAX_SHARE = 0.25;
 
-/**
- * Intents offered for a stream type; the "unusual" ones only where anomaly detection is usable, and no
- * other starter under When unusual, whose fill would switch the alert back to scheduled or real-time.
- */
 /** The Alert Type (`is_real_time`) a starter runs as. */
 export const intentCheck = (id: IntentId): "true" | "false" | "anomaly" =>
   id === "anyEvent" ? "true" : ANOMALY_INTENTS.has(id) ? "anomaly" : "false";
 
+/**
+ * Intents offered for a stream type; the "unusual" ones only where anomaly detection is usable, and no
+ * other starter under When unusual, whose fill would switch the alert back to scheduled or real-time.
+ */
 export function intentsFor(
   streamType: string,
   opts: { anomaly: boolean; howItChecks?: string; bucket?: boolean },
@@ -602,7 +603,7 @@ const countFill = (intent: IntentId, extra: Record<string, unknown> = {}): Inten
 export function buildEventFill(
   intent: IntentId,
   slots: IntentSlots,
-  ctx: { stream: string; id: () => string },
+  ctx: { stream: string; id: () => string; needsBaseline?: boolean },
 ): IntentFill {
   const conditions = conditionsFor(slots, ctx.id);
   const filters = {
@@ -668,7 +669,10 @@ export function buildEventFill(
         "query_condition.type": "sql",
         "query_condition.sql": compareSql(ctx.stream, slots),
         "query_condition.multi_time_range": [{ offSet: "1w", uuid: ctx.id() }],
-        "query_condition.vrl_function": compareFunction(slots.factor ?? DEFAULT_FACTOR),
+        "query_condition.vrl_function": compareFunction(
+          slots.factor ?? DEFAULT_FACTOR,
+          ctx.needsBaseline ?? true,
+        ),
         "trigger_condition.operator": ">=",
         "trigger_condition.threshold": 1,
       },
@@ -1435,12 +1439,16 @@ export function intentAlertName(d: IntentDescription, streamType: string): strin
     unusualVolume: [values || subject, noun, "volume_unusual"],
     compareLastWeek: [values || subject, noun, `${d.factor ?? DEFAULT_FACTOR}x_last_week`],
     metricAbove: [subject, ...measured],
-    ratio: [subject.split("_")[0], values, "error_rate"],
+    ratio: [subject.split("_")[0], values, /(^|_)errors?$/.test(values) ? "rate" : "error_rate"],
     unusualChange: [subject, "unusual_change"],
   };
   return [...parts[d.intent], per].filter(Boolean).join("_");
 }
 
-/** True for counters and histogram/summary members, which are read as a rate. */
-export const isCounterLike = (stream: MetricStreamInfo | undefined): boolean =>
-  (stream?.metrics_meta?.metric_type ?? "counter").toLowerCase() !== "gauge";
+/** True for a metric that only grows (a counter, or a histogram's or summary's count, sum and buckets), which
+ * is read as a rate. The Metrics page's own rules decide, so an unknown type keeps its value. */
+export const isCounterLike = (stream: MetricStreamInfo | undefined): boolean => {
+  if (!stream) return false;
+  const kind = resolveCardKind(stream.name, stream.metrics_meta?.metric_type);
+  return kind === CARD_KIND.COUNTER_RATE || kind === CARD_KIND.CLASSIC_HISTOGRAM_BUCKETS;
+};

@@ -520,14 +520,16 @@ describe("QueryConfig.vue", () => {
 
   describe("a new alert on a counter metric", () => {
     it.each([
-      ["counter", "rate(node_cpu_seconds_total[10m])"],
-      ["gauge", undefined],
-    ])("on a %s first reads %s", async (metricType, promql) => {
-      streamFixtures.node_cpu_seconds_total = {
+      ["node_cpu_seconds_total", "counter", "rate(node_cpu_seconds_total[10m])"],
+      ["node_load", "gauge", undefined],
+      ["node_load", "unknown", undefined],
+      ["node_load", "summary", undefined],
+    ])("%s, a %s, first reads %s", async (name, metricType, promql) => {
+      streamFixtures[name] = {
         schema: [{ name: "value" }],
         metrics_meta: { metric_type: metricType },
       };
-      await setQCProps({ streamType: "metrics", streamName: "node_cpu_seconds_total" });
+      await setQCProps({ streamType: "metrics", streamName: name });
       await flushPromises();
       expect(wrapper.emitted("update:promqlQuery")?.at(-1)?.[0]).toBe(promql);
       expect(wrapper.emitted("update:tab")?.at(-1)?.[0]).toBe(promql ? "promql" : undefined);

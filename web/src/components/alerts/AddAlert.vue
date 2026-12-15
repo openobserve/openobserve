@@ -445,6 +445,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :stream-type="formData.stream_type"
                   :stream-name="formData.stream_name"
                   :columns="originalStreamFields"
+                  :columns-loading="streamFieldsLoading || isFetchingStreams"
                   :metric-streams="schemaList"
                   :period-minutes="Number(formData.trigger_condition.period) || 10"
                   :anomaly-available="isAnomalyDetectionEnabled && !anomalyLicenseLocked"
