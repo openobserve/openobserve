@@ -854,7 +854,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="block"
       preset="load-error"
       data-test="metrics-visualize-load-error"
-      @action="visualizeLoadFailed = false"
+      @action="retryVisualize"
     />
 
     <!-- VISUALIZE mode — the query-driven workspace. Mounts the constrained
@@ -904,7 +904,6 @@ import {
   defineComponent,
   onBeforeUnmount,
   onErrorCaptured,
-  nextTick,
   onMounted,
   ref,
   watch,
@@ -1007,6 +1006,7 @@ import { operandStreamsOf, type MetricCard as MetricCardModel } from "@/utils/me
 import analytics from "@/services/product_analytics";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
 
 // Visualize mode only: keeps the panel editor off the Explore first load.
 const MetricsVisualize = defineAsyncComponent({
@@ -1784,7 +1784,9 @@ export default defineComponent({
 
     // The mounted Visualize pane — the toolbar's refresh drives its runQuery in
     // visualize mode.
-    const visualizeRef = ref<any>(null);
+    const visualizeRef = ref<InstanceType<typeof import("./MetricsVisualize.vue").default> | null>(
+      null,
+    );
     const isVisualizePending = computed(
       () => mode.value === "visualize" && (visualizeRef.value?.isRunQueryPending ?? false),
     );
@@ -1805,7 +1807,10 @@ export default defineComponent({
     });
 
     const visualizeBlob = computed(() => {
-      const pd = visualizeRef.value?.dashboardPanelData;
+      // While the lazy pane loads, its seed is the chart.
+      const pd =
+        visualizeRef.value?.dashboardPanelData ??
+        (visualizeSeed.value && { data: visualizeSeed.value });
       if (!pd?.data?.queries?.[0]?.query) return "";
       return encodeMetricsConfig(getMetricsConfig(pd));
     });
@@ -1815,12 +1820,7 @@ export default defineComponent({
       void selectedDate.value;
       if (mode.value !== "visualize") return window.location.href;
       const url = new URL(window.location.href);
-      // While the lazy pane loads, its seed is the chart to share.
-      const blob =
-        visualizeBlob.value ||
-        (visualizeSeed.value
-          ? encodeMetricsConfig(getMetricsConfig({ data: visualizeSeed.value }))
-          : "");
+      const blob = visualizeBlob.value;
       if (blob) url.searchParams.set("metrics_data", blob);
       else url.searchParams.delete("metrics_data");
       // A shared chart shows the window it was shared with, so a relative range is frozen.
@@ -2254,8 +2254,6 @@ export default defineComponent({
     let writtenBlob = "";
     const syncVisualizeUrl = () => {
       if (route.name !== "metrics") return;
-      // While the lazy pane loads, the ref holds its placeholder; a deep link's blob must stay.
-      if (mode.value === "visualize" && !visualizeRef.value?.dashboardPanelData) return;
       const blob = mode.value === "visualize" ? visualizeBlob.value : "";
       if (String(blob) === String(route.query.metrics_data ?? "")) return;
       writtenBlob = blob;
@@ -2268,11 +2266,7 @@ export default defineComponent({
     };
     const debouncedSyncVisualizeUrl = debounce(syncVisualizeUrl, 300);
     watch(
-      () => [
-        mode.value,
-        mode.value === "visualize" ? visualizeBlob.value : "",
-        !!visualizeRef.value?.dashboardPanelData,
-      ],
+      () => [mode.value, mode.value === "visualize" ? visualizeBlob.value : ""],
       debouncedSyncVisualizeUrl,
     );
 
@@ -2620,8 +2614,9 @@ export default defineComponent({
         return;
       }
       if (mode.value !== "visualize") return;
-      // A seeded pane runs its query on mount, so a refresh would only repeat it.
-      if (kind === "refresh" && visualizeSeed.value && !queuedVisualize.size) return;
+      // A refresh right after a Run, or after the run a seeded pane makes on mount, would only repeat it.
+      const last = [...queuedVisualize.keys()].at(-1) ?? (visualizeSeed.value ? "run" : "");
+      if (kind === "refresh" && last === "run") return;
       queuedVisualize.delete(kind);
       queuedVisualize.set(kind, call);
     };
@@ -2631,9 +2626,8 @@ export default defineComponent({
         if (!onUserRun || !queuedVisualize.size) return;
         const calls = [...queuedVisualize.values()];
         queuedVisualize.clear();
-        // Same two ticks the pane waits on mount before its panel editor can run.
-        await nextTick();
-        await nextTick();
+        // A task, not a tick: the pane's own first run must start before the queued calls.
+        await new Promise((resolve) => setTimeout(resolve));
         // One at a time: a history pick hands its time range over before the next run reads it.
         for (const call of calls) {
           const pane = visualizeRef.value;
@@ -2646,23 +2640,36 @@ export default defineComponent({
       callVisualize("run", (pane) => pane.onUserRun?.(selectedDate.value, ...extra));
     // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued calls.
     const visualizeLoadFailed = ref(false);
+    const visualizeRetry = lazyPartRetry();
     onErrorCaptured((_err, instance) => {
       const type = instance?.$.type;
       if (type === AddToDashboard) {
         convertDialogOpen.value = false;
         convertDialogMounted.value = false;
-        showErrorNotification(t("common.errorOccurred"));
+        showErrorNotification(t("emptyState.loadError.reloadPage"));
       }
       if (type !== MetricsVisualize) return;
       visualizeLoadFailed.value = true;
       queuedVisualize.clear();
+      visualizeRetry.failed(type);
     });
+    const retryVisualize = () => {
+      visualizeRetry.retry(MetricsVisualize);
+      visualizeLoadFailed.value = false;
+    };
     watch(mode, (m) => {
-      if (m !== "visualize") queuedVisualize.clear();
+      if (m !== "visualize") {
+        queuedVisualize.clear();
+        // The pane clears its seed on mount; left before that, the old chart would open on the next visit.
+        onVisualizeSeedConsumed();
+      }
       visualizeLoadFailed.value = false;
     });
     // A re-seeded remount in the same mode loads the pane again.
-    watch(visualizeMount, () => (visualizeLoadFailed.value = false));
+    watch(visualizeMount, () => {
+      queuedVisualize.clear();
+      visualizeLoadFailed.value = false;
+    });
 
     /** An explicit Run in Visualize — the only Visualize run that writes history. */
     const onVisualizeRun = () => runVisualize();
@@ -2952,6 +2959,7 @@ export default defineComponent({
       visualizeMount,
       visualizeRef,
       visualizeLoadFailed,
+      retryVisualize,
       isVisualizePending,
       visualizeRunTooltip,
       isAutoRunAvailable,

@@ -473,6 +473,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <AddToDashboard
+      v-if="!dashboardDialogFailed"
       v-model:open="dashboardDialogOpen"
       :dashboard-panel-data="dashboardPanel"
       :default-panel-title="dashboardPanelTitle"
@@ -1346,12 +1347,15 @@ export default defineComponent({
     // The dialog's chunk loads with this view, so its failure is told on the click that needs it.
     const dashboardDialogFailed = ref(false);
     onErrorCaptured((_err, instance) => {
-      if (instance?.$.type === AddToDashboard) dashboardDialogFailed.value = true;
-    });
-    watch([dashboardDialogOpen, dashboardDialogFailed], ([open, failed]) => {
-      if (!open || !failed) return;
+      if (instance?.$.type !== AddToDashboard) return;
+      dashboardDialogFailed.value = true;
+      if (!dashboardDialogOpen.value) return;
       dashboardDialogOpen.value = false;
-      toast({ variant: "error", message: t("common.errorOccurred") });
+      toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+    });
+    // A click after a failed load mounts the dialog again, which loads it again.
+    watch(dashboardDialogOpen, (open) => {
+      if (open) dashboardDialogFailed.value = false;
     });
 
     /** The focused chart as a panel: its queries, filters and topk cap included. */
@@ -1518,6 +1522,7 @@ export default defineComponent({
       select,
       addFilter,
       dashboardDialogOpen,
+      dashboardDialogFailed,
       dashboardPanel,
       dashboardPanelTitle,
       openAddToDashboard,
