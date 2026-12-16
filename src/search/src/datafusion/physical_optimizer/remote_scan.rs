@@ -22,12 +22,11 @@ use datafusion::{
         tree_node::{Transformed, TreeNode, TreeNodeRecursion, TreeNodeRewriter, TreeNodeVisitor},
     },
     config::ConfigOptions,
-    physical_expr::{PhysicalExpr, expressions::Column as PhysicalColumn},
     physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{
         ChildrenPropertiesMode, Distribution, ExecutionPlan, ExecutionPlanProperties, Partitioning,
         ReplaceChildrenOptions,
-        aggregates::{AggregateExec, AggregateMode, PhysicalGroupBy},
+        aggregates::{AggregateExec, AggregateMode},
         coalesce_partitions::CoalescePartitionsExec,
         repartition::RepartitionExec,
         sorts::sort_preserving_merge::SortPreservingMergeExec,
@@ -372,25 +371,8 @@ pub fn wrap_partial_reduce_for_aggregate(
 
     // Partial output is already expanded per grouping set; re-applying the sets would
     // double the subtotals, so merge on the group columns plus `__grouping_id` like Final.
-    let partial_schema = input.schema();
-    let group_exprs: Vec<(Arc<dyn PhysicalExpr>, String)> = agg
-        .group_expr()
-        .as_final()
-        .expr()
-        .iter()
-        .map(|(_, name)| {
-            let idx = partial_schema.index_of(name)?;
-            Ok((
-                Arc::new(PhysicalColumn::new(name, idx)) as Arc<dyn PhysicalExpr>,
-                name.clone(),
-            ))
-        })
-        .collect::<Result<_>>()?;
-    let hash_exprs: Vec<Arc<dyn PhysicalExpr>> = group_exprs
-        .iter()
-        .map(|(expr, _)| Arc::clone(expr))
-        .collect();
-    let new_group_by = PhysicalGroupBy::new_single(group_exprs);
+    let new_group_by = agg.group_expr().as_final();
+    let hash_exprs = new_group_by.input_exprs();
     let reduce_input: Arc<dyn ExecutionPlan> = if !hash_exprs.is_empty() {
         let num_partitions = input.output_partitioning().partition_count();
         Arc::new(RepartitionExec::try_new(
@@ -520,11 +502,13 @@ mod tests {
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         functions_aggregate::count::count_udaf,
         physical_expr::{
+            PhysicalExpr,
             aggregate::{AggregateExprBuilder, AggregateFunctionExpr},
-            expressions::Literal,
+            expressions::{Column as PhysicalColumn, Literal},
         },
         physical_optimizer::{PhysicalOptimizerRule, sanity_checker::check_plan_tree_sanity},
         physical_plan::{
+            aggregates::PhysicalGroupBy,
             collect, displayable,
             empty::EmptyExec,
             expressions::{col, lit},
@@ -1338,7 +1322,11 @@ mod tests {
             vec![batch(vec!["a", "b"], vec![1, 2])],
             vec![batch(vec!["c"], vec![4])],
         ];
-        let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(2));
+        // Production disables migrated aggregates (exec.rs); the bug only doubled totals there.
+        let config = SessionConfig::new()
+            .with_target_partitions(2)
+            .set_bool("datafusion.execution.enable_migration_aggregate", false);
+        let ctx = SessionContext::new_with_config(config);
         ctx.register_table(
             "t",
             Arc::new(MemTable::try_new(Arc::clone(&schema), partitions).unwrap()),
@@ -1410,6 +1398,20 @@ mod tests {
                 "| b | 0 | 1 |",
                 "| c | 0 | 1 |",
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_partial_reduce_grouping_sets_same_name_group_columns() {
+        let rows = grouping_set_rows_with_partial_reduce(
+            "SELECT a.k AS ka, b.k AS kb, min(a.v) AS mv FROM t a \
+             CROSS JOIN (SELECT 'literal' AS k) b \
+             GROUP BY GROUPING SETS ((a.k), (a.k, b.k)) HAVING grouping(b.k) = 1",
+        )
+        .await;
+        assert_eq!(
+            rows,
+            vec!["| a  |    | 1  |", "| b  |    | 2  |", "| c  |    | 4  |",]
         );
     }
 }
