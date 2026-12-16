@@ -16,7 +16,6 @@
 //! Rejected ingest requests shown by the first-event diagnosis, and the gate that picks them.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::infra::config::ORGANIZATIONS;
 
@@ -24,7 +23,7 @@ pub const MAX_ORG_KEY_LEN: usize = 256;
 /// Path and token name are cut to this many characters so an entry stays under 256 bytes.
 pub const MAX_FIELD_LEN: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectionReason {
     InvalidCredentials,
@@ -56,7 +55,7 @@ impl RejectionReason {
 }
 
 /// One rejection cause of an org; never holds a secret, a header or body bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IngestRejection {
     /// Unix time in microseconds when this reason was first seen; never refreshed.
     pub first_seen: i64,
@@ -86,7 +85,7 @@ impl IngestRejection {
 }
 
 /// `tracked` is false when the org has user data, for which no rejection is ever stored.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentRejections {
     pub tracked: bool,
     pub list: Vec<IngestRejection>,

@@ -238,7 +238,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       }}</span
                     >
                     <span class="text-text-secondary flex items-center gap-1 text-xs">
-                      <OTimeCell :value="score.timestamp" unit="us" mode="absolute" />
+                      <OTimeCell
+                        :value="score.timestamp"
+                        unit="us"
+                        mode="absolute"
+                        :format="LLM_EVENT_TIME_FORMAT"
+                        :timezone="store.state.timezone"
+                      />
                       <template v-if="multiScope">
                         <span>·</span>
                         <span>{{ t(`onlineEvals.quality.scopes.${score.targetScope}`) }}</span>
@@ -278,12 +284,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, nextTick, ref, toRef, watch } from "vue";
+import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -350,6 +358,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
 
 const {
   scoresQuery,

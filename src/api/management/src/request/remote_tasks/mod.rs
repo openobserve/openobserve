@@ -698,7 +698,7 @@ pub async fn list_remote_tasks(
         .await
         {
             Ok(list) => list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
         }
     };
     match remote_tasks::list(&org_id).await {

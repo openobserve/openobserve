@@ -18,7 +18,9 @@
 import { ref } from "vue";
 
 const mockGetStreams = vi.fn();
-vi.mock("@/composables/useStreams", () => ({ default: () => ({ getStreams: mockGetStreams }) }));
+vi.mock("@/composables/useStreams", () => ({
+  default: () => ({ getStreams: mockGetStreams, getStream: async () => ({ schema: [] }) }),
+}));
 vi.mock("vuex", async (importOriginal) => ({
   ...((await importOriginal()) as any),
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),

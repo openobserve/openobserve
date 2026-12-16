@@ -134,6 +134,30 @@ describe("ExperimentsPage empty state", () => {
   });
 });
 
+describe("ExperimentsPage selected run", () => {
+  it("opens the experiment named by ?selected= in place of the list", async () => {
+    route.query = { selected: "one" };
+
+    mount(ExperimentsPage, {
+      global: {
+        stubs: {
+          OPageLayout: { template: `<main><slot /></main>` },
+          ExperimentBrowser: true,
+          OEmptyState: true,
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(replace).toHaveBeenCalledWith({
+      name: "aiExperimentDetail",
+      params: { id: "one" },
+      query: { org_identifier: "acme" },
+    });
+    expect(push).not.toHaveBeenCalled();
+  });
+});
+
 describe("ExperimentsPage loading", () => {
   it("shows a shaped skeleton while the first load runs, not a text placeholder", async () => {
     const service = (await import("@/services/llm-experiments.service")).default;
@@ -256,6 +280,73 @@ describe("ExperimentsPage live rows", () => {
     expect(calls()).toBe(afterMount + 1);
 
     wrapper.unmount();
+    vi.useRealTimers();
+  });
+
+  it("keeps polling a running row after a poll fails", async () => {
+    vi.useFakeTimers();
+    queryClient.clear();
+    const service = (await import("@/services/llm-experiments.service")).default;
+    const running = makeExperiment({ id: "one", status: "running" });
+    vi.mocked(service.list)
+      .mockReset()
+      .mockResolvedValueOnce([running])
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue([running]);
+    route.query = {};
+
+    const wrapper = mount(ExperimentsPage, {
+      global: {
+        stubs: {
+          OPageLayout: { template: `<main><slot /></main>` },
+          ExperimentBrowser: true,
+          OEmptyState: true,
+        },
+      },
+    });
+    await flushPromises();
+    const calls = () => vi.mocked(service.list).mock.calls.length;
+    const afterMount = calls();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls()).toBe(afterMount + 1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls()).toBeGreaterThan(afterMount + 1);
+
+    wrapper.unmount();
+    vi.useRealTimers();
+  });
+
+  it("starts no poll once the page is left, even when the last poll fails after it", async () => {
+    vi.useFakeTimers();
+    queryClient.clear();
+    const service = (await import("@/services/llm-experiments.service")).default;
+    const running = makeExperiment({ id: "one", status: "running" });
+    let failPoll: (error: Error) => void = () => {};
+    vi.mocked(service.list)
+      .mockReset()
+      .mockResolvedValueOnce([running])
+      .mockImplementationOnce(() => new Promise((_, reject) => (failPoll = reject)))
+      .mockResolvedValue([running]);
+    route.query = {};
+
+    const wrapper = mount(ExperimentsPage, {
+      global: {
+        stubs: {
+          OPageLayout: { template: `<main><slot /></main>` },
+          ExperimentBrowser: true,
+          OEmptyState: true,
+        },
+      },
+    });
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const calls = vi.mocked(service.list).mock.calls.length;
+
+    wrapper.unmount();
+    failPoll(new Error("cancelled"));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(vi.mocked(service.list).mock.calls.length).toBe(calls);
     vi.useRealTimers();
   });
 

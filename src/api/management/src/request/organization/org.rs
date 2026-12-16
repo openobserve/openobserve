@@ -26,7 +26,8 @@ use db::user::is_root_user;
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions},
+    auth::{UserEmail, try_check_permissions},
+    authz::unavailable,
     organization::{self, get_passcode, get_rum_token, update_passcode, update_rum_token},
     overview,
 };
@@ -181,9 +182,10 @@ pub async fn organizations(
         #[cfg(feature = "enterprise")]
         let (owner_email, owner_first_name) = {
             use o2_openfga::config::get_config as get_openfga_config;
-            if is_root_user
-                || !get_openfga_config().enabled
-                || check_permissions(
+            let may_read_users = if is_root_user || !get_openfga_config().enabled {
+                true
+            } else {
+                match try_check_permissions(
                     &org.identifier,
                     &org.identifier,
                     user_id,
@@ -195,7 +197,17 @@ pub async fn organizations(
                     false,
                 )
                 .await
-            {
+                {
+                    Ok(allowed) => allowed,
+                    Err(err) => {
+                        return openobserve_core::authz::unavailable::unavailable_response(
+                            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                            err,
+                        );
+                    }
+                }
+            };
+            if may_read_users {
                 (owner_email, owner_first_name)
             } else {
                 (String::new(), String::new())
@@ -394,34 +406,6 @@ pub async fn org_summary(Path(org_id): Path<String>) -> impl IntoResponse {
     Json(org_summary)
 }
 
-/// GetOrganizationOverview
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/overview",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "GetOrganizationOverview",
-    summary = "Get organization overview",
-    description = "Returns the streams, alerts, pipelines and license limits sections the Overview page needs in one call. Each section carries its own status (ok, error, locked or forbidden), so one failing section never fails the response, and results only include objects the caller may see. Responses are cached briefly per caller.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("top" = Option<u32>, Query, description = "Rows per list (top streams per type, firing alerts). Default 5, clamped to 1..20."),
-        ("refresh" = Option<bool>, Query, description = "Set true (or 1) to skip the short-lived cache and rebuild now."),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Summary", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn org_overview(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -439,10 +423,19 @@ pub async fn org_overview(
     let scope = match overview::resolve_scope(&org_id, &user_email.user_id).await {
         Ok(scope) => scope,
         Err(e) => {
+            if let Some(outage) = unavailable::list_unavailable(&e) {
+                return unavailable::unavailable_response(
+                    unavailable::SITE_PERMISSION_CHECK,
+                    outage,
+                );
+            }
             log::error!("[overview] failed to resolve permissions for {org_id}: {e}");
             return match overview::scope_unavailable(&org_id, &user_email.user_id, top_n).await {
-                Some(degraded) => Json(degraded).into_response(),
-                None => MetaHttpResponse::forbidden("Forbidden"),
+                Ok(Some(degraded)) => Json(degraded).into_response(),
+                Ok(None) => MetaHttpResponse::forbidden("Forbidden"),
+                Err(outage) => {
+                    unavailable::unavailable_response(unavailable::SITE_PERMISSION_CHECK, outage)
+                }
             };
         }
     };
@@ -713,20 +706,23 @@ pub async fn create_org(
     };
 
     if let Some(oid) = req.make_billed_member_of.as_ref()
-        && !check_permissions(
-            oid,
-            oid,
-            &user_email.user_id,
-            "billing_group",
-            "POST",
-            None,
-            true,
-            false,
-            false,
+        && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            try_check_permissions(
+                oid,
+                oid,
+                &user_email.user_id,
+                "billing_group",
+                "POST",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Forbidden",
         )
-        .await
     {
-        return MetaHttpResponse::forbidden("Forbidden");
+        return res;
     };
 
     let result =

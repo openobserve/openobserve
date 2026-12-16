@@ -582,11 +582,9 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
     }
 
     if !settings.index_fields_updated_at.is_empty() {
-        let indexed = settings
-            .full_text_search_keys
-            .iter()
-            .chain(settings.index_fields.iter())
-            .cloned()
+        let indexed = get_stream_setting_fts_fields(&Some(&*settings))
+            .into_iter()
+            .chain(settings.index_fields.iter().cloned())
             .collect::<HashSet<_>>();
         settings
             .index_fields_updated_at
@@ -1274,6 +1272,33 @@ mod tests {
             assert!(err.to_string().ends_with("Data discarded."), "{err}");
         }
         assert!(check_stream_key_len("org", StreamType::Logs, "s").is_ok());
+    }
+
+    #[test]
+    fn all_values_is_a_derived_fts_field() {
+        let mut settings = StreamSettings {
+            full_text_search_keys: vec!["custom".into()],
+            index_all_values: true,
+            index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), 100)].into_iter().collect(),
+            ..Default::default()
+        };
+        normalize_stream_settings(&mut settings);
+        assert_eq!(settings.full_text_search_keys, ["custom"]);
+        assert_eq!(
+            settings.index_fields_updated_at.get(ALL_VALUES_COL_NAME),
+            Some(&100)
+        );
+        assert!(refuse_reserved_fields(&settings).is_ok());
+
+        let mut illegal = settings.clone();
+        illegal
+            .full_text_search_keys
+            .push(ALL_VALUES_COL_NAME.into());
+        assert!(refuse_reserved_fields(&illegal).is_err());
+
+        settings.index_all_values = false;
+        normalize_stream_settings(&mut settings);
+        assert!(settings.index_fields_updated_at.is_empty());
     }
 
     #[test]

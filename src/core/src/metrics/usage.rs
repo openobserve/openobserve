@@ -34,7 +34,7 @@ use config::meta::{
 };
 use dashmap::DashMap;
 #[cfg(feature = "enterprise")]
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 use promql::{ast::visitor::walk_expr, utils::metric_name};
 use promql_parser::{parser::Expr, util::ExprVisitor};
 use serde::Serialize;
@@ -42,6 +42,8 @@ use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use utoipa::ToSchema;
 
+#[cfg(feature = "enterprise")]
+use crate::authz::unavailable::AuthzUnavailable;
 use crate::{
     alerts::alert::is_alert_permitted,
     dashboards::{is_dashboard_permitted, prom_variables::PromVariableQuery},
@@ -493,7 +495,7 @@ async fn load_access(
         &model("folders"),
         sources.dashboard_folders(),
     )
-    .await;
+    .await?;
     let alert_folders = folder_access(
         org_id,
         user_id,
@@ -502,7 +504,7 @@ async fn load_access(
         &model("alert_folders"),
         sources.alert_folders(),
     )
-    .await;
+    .await?;
     let individual = |permission: &'static str, object_type: String| async move {
         crate::authz::list_objects_for_user(org_id, user_id, permission, &object_type).await
     };
@@ -516,11 +518,12 @@ async fn load_access(
         alert_folders,
         dashboards: individual("GET_INDIVIDUAL_FROM_ROLE", "dashboard".to_string()).await?,
         alerts,
-        pipelines_listable: route_allows(org_id, user_id, role, &[org_id, "pipelines"], "").await,
+        pipelines_listable: route_allows(org_id, user_id, role, &[org_id, "pipelines"], "").await?,
         pipelines: individual("GET", model("pipelines")).await?,
     })
 }
 
+/// An outage on any folder fails the whole answer instead of hiding the folder.
 #[cfg(feature = "enterprise")]
 async fn folder_access(
     org_id: &str,
@@ -529,15 +532,15 @@ async fn folder_access(
     route: &[&str],
     folder_type: &str,
     folders: HashSet<String>,
-) -> HashMap<String, FolderAccess> {
+) -> Result<HashMap<String, FolderAccess>, AuthzUnavailable> {
     futures::stream::iter(folders)
         .map(|folder| async move {
-            let list = route_allows(org_id, user_id, role, route, &folder).await;
-            let get = list && folder_get(org_id, user_id, role, folder_type, &folder).await;
-            (folder, FolderAccess { list, get })
+            let list = route_allows(org_id, user_id, role, route, &folder).await?;
+            let get = list && folder_get(org_id, user_id, role, folder_type, &folder).await?;
+            Ok((folder, FolderAccess { list, get }))
         })
         .buffer_unordered(FOLDER_CHECKS_IN_FLIGHT)
-        .collect()
+        .try_collect()
         .await
 }
 
@@ -549,13 +552,13 @@ async fn route_allows(
     role: &config::meta::user::UserRole,
     path: &[&str],
     folder: &str,
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     let Some(route) =
         o2_openfga::meta::route_permissions::resolve_permission(path, "GET", org_id, folder, None)
     else {
-        return false;
+        return Ok(false);
     };
-    crate::authz::check_permissions(
+    crate::authz::try_check_permissions(
         user_id,
         crate::auth::AuthExtractor {
             auth: String::new(),
@@ -583,8 +586,8 @@ async fn folder_get(
     role: &config::meta::user::UserRole,
     folder_type: &str,
     folder: &str,
-) -> bool {
-    crate::authz::check_permissions(
+) -> Result<bool, AuthzUnavailable> {
+    crate::authz::try_check_permissions(
         user_id,
         crate::auth::AuthExtractor {
             auth: String::new(),

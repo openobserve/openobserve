@@ -1630,8 +1630,8 @@ async fn every_resolve_ends_the_acknowledgement() {
                 .map(|e| serde_json::to_value(e).unwrap()["type"].to_string())
                 .collect();
             assert!(
-                kinds.contains(&"\"AckEndedByPageResolve\"".to_string())
-                    && !kinds.contains(&"\"Reopened\"".to_string()),
+                kinds.iter().any(|k| k == "\"AckEndedByPageResolve\"")
+                    && !kinds.iter().any(|k| k == "\"Reopened\""),
                 "{surface:?}: the timeline says why the ack ended: {kinds:?}"
             );
             assert_eq!(page(&f.owner).await.state, ResponseState::Resolved);

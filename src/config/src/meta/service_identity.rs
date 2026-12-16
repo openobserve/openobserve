@@ -154,7 +154,7 @@ impl FromStr for EnvSource {
 }
 
 /// What an env override targets; precedence is service > where > cluster.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum OverrideScope {
     Service,
@@ -492,7 +492,7 @@ impl WhereSummaryRecord {
 }
 
 /// One `service_identity_rules` row: an env override, or its tombstone.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Override {
     pub rule_key: String,
     pub org_id: String,
@@ -514,7 +514,7 @@ pub struct Override {
 }
 
 /// The body of `PUT /service_identity/overrides`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct OverrideWrite {
     pub scope: OverrideScope,
     #[serde(default)]

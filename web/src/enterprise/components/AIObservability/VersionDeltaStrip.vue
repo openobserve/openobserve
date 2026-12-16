@@ -29,65 +29,72 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   ("regressed/improved") depending on `associative`.
 -->
 <template>
-  <!-- Even grid (matches the page's KpiCardRow layout + gap-2.5) rather than
-       flex-wrap, so the metric cells align in columns instead of stretching. -->
-  <div
-    class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
+  <!-- A narrow page holds three cards a row, so labels and values keep their width. -->
+  <KpiCardRow
+    :columns="result.metrics.length"
+    class="@max-4xl/page:grid-cols-3!"
     data-test="version-delta-strip"
   >
-    <OCard
+    <div
       v-for="metric in result.metrics"
       :key="metric.key"
-      class="rounded-surface! border-border-default bg-surface-panel border"
+      class="bg-card-glass-bg rounded-default border-border-default flex min-w-0 flex-col gap-1 border px-3.5 py-2.5 max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
       :data-test="`version-delta-strip-cell-${metric.key}`"
     >
-      <OCardSection role="body" class="flex flex-col gap-1 p-3!">
-        <span class="text-text-secondary text-xs">{{ metricLabel(metric.key) }}</span>
-
+      <div class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0">
+        <OTruncatedText as="div" class="text-2xs text-text-secondary leading-normal font-semibold">
+          {{ metricLabel(metric.key) }}
+        </OTruncatedText>
         <span
-          class="text-text-body text-sm"
-          :data-test="`version-delta-strip-values-${metric.key}`"
+          class="rounded-default bg-surface-subtle text-text-secondary inline-flex h-6 w-6 shrink-0 items-center justify-center"
         >
-          <span class="text-accent font-medium">{{ formatValue(metric.key, metric.a) }}</span>
-          <span class="text-text-muted"> / </span>
-          <span class="text-series-b font-medium">{{ formatValue(metric.key, metric.b) }}</span>
+          <OIcon :name="METRIC_ICONS[metric.key]" size="sm" />
         </span>
-
-        <span
-          class="inline-flex items-center gap-1 text-sm font-semibold"
-          :class="deltaColorClass(metric)"
-          :data-test="`version-delta-strip-delta-${metric.key}`"
-        >
-          <template v-if="metric.ci">
-            <OTooltip :content="raw(tooltipText(metric))" side="top">
-              <span :data-test="`version-delta-strip-delta-value-${metric.key}`">{{
-                formatDelta(metric)
-              }}</span>
-            </OTooltip>
-          </template>
-          <template v-else>
-            <span :data-test="`version-delta-strip-delta-value-${metric.key}`">{{
-              formatDelta(metric)
-            }}</span>
-          </template>
+      </div>
+      <div
+        class="flex items-baseline gap-[0.2rem]"
+        :data-test="`version-delta-strip-values-${metric.key}`"
+      >
+        <span class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg">
+          {{ formatValue(metric.key, metric.b) }}
+        </span>
+        <span class="sr-only">{{ formatValue(metric.key, metric.a) }}</span>
+      </div>
+      <span
+        class="text-2xs inline-flex flex-wrap items-baseline gap-1"
+        :class="deltaColorClass(metric)"
+        :data-test="`version-delta-strip-delta-${metric.key}`"
+      >
+        <OTooltip v-if="metric.ci" :content="raw(tooltipText(metric))" side="top">
           <span
-            v-if="metric.verdict === 'insufficient'"
-            class="text-2xs text-text-muted font-normal"
-            :data-test="`version-delta-strip-indicative-${metric.key}`"
+            class="font-semibold"
+            :data-test="`version-delta-strip-delta-value-${metric.key}`"
+            >{{ formatDelta(metric) }}</span
           >
-            {{ t("aiObservability.deltaStrip.insufficientLabel") }}
-          </span>
+        </OTooltip>
+        <span v-else class="font-semibold">{{ formatDelta(metric) }}</span>
+        <span class="text-text-secondary">{{
+          t("aiObservability.deltaStrip.vsValue", { value: formatValue(metric.key, metric.a) })
+        }}</span>
+        <span
+          v-if="metric.verdict === 'insufficient'"
+          class="text-text-muted"
+          :data-test="`version-delta-strip-indicative-${metric.key}`"
+        >
+          {{ t("aiObservability.deltaStrip.insufficientLabel") }}
         </span>
-      </OCardSection>
-    </OCard>
-  </div>
+      </span>
+    </div>
+  </KpiCardRow>
 </template>
 
 <script setup lang="ts">
+import { formatCost } from "@/utils/llmUtils";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OCard from "@/lib/core/Card/OCard.vue";
-import OCardSection from "@/lib/core/Card/OCardSection.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import KpiCardRow from "@/components/common/KpiCardRow.vue";
 import type {
   CompareResult,
   MetricKey,
@@ -95,11 +102,22 @@ import type {
 } from "@/plugins/traces/versionCompare/compareResult";
 import { formatMicros } from "@/plugins/traces/versionCompare/formatDuration";
 
-defineProps<{ result: CompareResult }>();
+defineProps<{
+  result: CompareResult;
+}>();
 
 const { t } = useI18nTyped();
 
 const metricLabel = (key: MetricKey) => t(`aiObservability.deltaStrip.metricLabel.${key}`);
+
+const METRIC_ICONS: Record<MetricKey, string> = {
+  volume: "account-tree",
+  errorRate: "error",
+  p50: "schedule",
+  p95: "schedule",
+  p99: "schedule",
+  cost: "payments",
+};
 
 const PERCENT_KEYS: MetricKey[] = ["errorRate"];
 const MS_KEYS: MetricKey[] = ["p50", "p95", "p99"];
@@ -110,7 +128,7 @@ function formatValue(key: MetricKey, value: number): string {
   // p50/p95/p99 arrive in MICROSECONDS (span `duration` unit) — humanize to
   // µs/ms/s/m rather than printing the raw µs count as a giant "ms" number.
   if (MS_KEYS.includes(key)) return formatMicros(value);
-  if (COST_KEYS.includes(key)) return `$${value.toFixed(4)}`;
+  if (COST_KEYS.includes(key)) return `$${formatCost(value)}`;
   return value.toFixed(1);
 }
 
@@ -120,8 +138,9 @@ function formatDelta(metric: MetricResult): string {
   return `${sign}${metric.deltaPct.toFixed(1)}%`;
 }
 
-// Every metric here reads "up = worse", so direction alone decides the colour.
+// Up is worse for every metric but traffic, which is neither good nor bad.
 function deltaColorClass(metric: MetricResult): string {
+  if (metric.key === "volume") return "text-text-secondary";
   const dir = metric.deltaPct ?? metric.b - metric.a;
   if (dir > 0) return "text-error-600"; // rose → worse
   if (dir < 0) return "text-success-600"; // fell → better
@@ -144,7 +163,7 @@ function tooltipText(metric: MetricResult): string {
         : t("aiObservability.deltaStrip.tooltip.boundSlower", {
             value: formatMicros(Math.abs(v)),
           });
-    if (COST_KEYS.includes(metric.key)) return `$${v.toFixed(4)}`;
+    if (COST_KEYS.includes(metric.key)) return v < 0 ? `-$${formatCost(-v)}` : `$${formatCost(v)}`;
     return v.toFixed(4);
   };
   const range = t("aiObservability.deltaStrip.tooltip.ciRange", {

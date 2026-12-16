@@ -134,7 +134,7 @@ async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 
     });
     if (response.ok()) {
       const body = await response.json().catch(() => null);
-      const total = Number(body?.total ?? 0);
+      const total = Number(body?.hits?.[0]?.zo_sql_num ?? 0);
       if (total >= minRows) return total;
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -155,6 +155,13 @@ async function waitForStats(request, org, stream, timeoutMs = 180000) {
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   throw new Error(`no stats for ${org}/${stream} within ${timeoutMs} ms`);
+}
+
+async function logsStreamExists(request, org, name) {
+  const response = await request.get(`${apiBase()}/api/${org}/streams?type=logs`, { headers: getAuthHeaders() });
+  expect(response.ok(), `stream list: ${response.status()}`).toBe(true);
+  const body = await response.json();
+  return (body.list || []).some((entry) => entry.name === name);
 }
 
 function estimateMb(entry, windowUs, retentionDays = 0) {
@@ -241,6 +248,13 @@ function rerunWindowRows({ recent, older, errors, infos }) {
   return rows;
 }
 
+function messageRows(stream, newestUs, count = 3) {
+  return Array.from({ length: count }, (_, i) => ({
+    _timestamp: newestUs - i * 1e6,
+    message: `${stream} row ${i}`,
+  }));
+}
+
 function serviceCountRows(counts) {
   const nowUs = Date.now() * 1000;
   return Object.entries(counts).flatMap(([service, count]) =>
@@ -310,6 +324,8 @@ module.exports = {
   columnOfCsv,
   waitForSearchable,
   waitForStats,
+  logsStreamExists,
+  messageRows,
   estimateMb,
   readConfig,
 };

@@ -7,6 +7,7 @@ import OTruncatedText from "../Typography/OTruncatedText.vue";
 import OTooltip from "../../overlay/Tooltip/OTooltip.vue";
 import { formatDataAge, formatRefreshFailed } from "@/utils/formatters";
 import type { RefreshButtonProps, RefreshButtonEmits } from "./ORefreshButton.types";
+import { ageSeconds, relativeAge, stalenessDotClass, stalenessTitle } from "./refreshAge";
 
 const { t } = useI18nTyped();
 
@@ -32,45 +33,19 @@ const emit = defineEmits<RefreshButtonEmits>();
 const relativeTime = ref("");
 let intervalId: ReturnType<typeof setInterval> | null = null;
 
-const diffSeconds = (): number => {
-  if (!props.lastRunAt) return Infinity;
-  return Math.floor((Date.now() - props.lastRunAt) / 1000);
-};
-
-const getRelativeTime = (ts: number): string => {
-  const sec = Math.floor((Date.now() - ts) / 1000);
-  if (sec < 5) return t("refreshButton.justNow");
-  if (sec < 60) return t("refreshButton.secondsAgo", { sec });
-  const min = Math.floor(sec / 60);
-  if (min < 60) return t("refreshButton.minutesAgo", { min });
-  return t("refreshButton.hoursAgo", { h: Math.floor(min / 60) });
-};
+const diffSeconds = (): number => ageSeconds(props.lastRunAt);
 
 const updateRelativeTime = () => {
   if (!props.lastRunAt) {
     relativeTime.value = "";
     return;
   }
-  relativeTime.value = getRelativeTime(props.lastRunAt);
+  relativeTime.value = relativeAge(t, ageSeconds(props.lastRunAt));
 };
 
-// green < 30s, amber 30s–5min, red > 5min
-const dotColor = computed(() => {
-  if (props.loading) return "bg-refresh-dot-idle";
-  const s = diffSeconds();
-  if (s === Infinity) return "bg-refresh-dot-idle";
-  if (s < 30) return "bg-refresh-dot-fresh";
-  if (s < 300) return "bg-refresh-dot-stale";
-  return "bg-refresh-dot-critical";
-});
+const dotColor = computed(() => stalenessDotClass(diffSeconds(), props.loading));
 
-const dotTitle = computed(() => {
-  const s = diffSeconds();
-  if (s === Infinity) return t("refreshButton.notYetRefreshed");
-  if (s < 30) return t("refreshButton.dataFresh");
-  if (s < 300) return t("refreshButton.dataGettingStale");
-  return t("refreshButton.dataStale");
-});
+const dotTitle = computed(() => stalenessTitle(t, diffSeconds()));
 
 const clockAge = computed(() =>
   props.ageFormat === "clock" && props.lastRunAt

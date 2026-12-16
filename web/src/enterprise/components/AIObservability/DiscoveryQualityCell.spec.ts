@@ -43,44 +43,44 @@ const tone = issue("Tone", "poor", { kind: "categorical", categories: ["good", "
 const grounded = issue("Grounded", false, { kind: "boolean", value: true });
 
 const cases = [
-  ["numeric minimum", relevance, "Relevance 0.20 (healthy ≥ 0.7)"],
-  ["numeric maximum", hallucinations, "Hallucinations 3.00 (healthy ≤ 2)"],
+  ["numeric minimum", relevance, "Relevance 0.20 · fails, needs at least 0.7"],
+  ["numeric maximum", hallucinations, "Hallucinations 3.00 · fails, needs at most 2"],
   [
     "numeric score just below its healthy threshold",
     issue("Relevance", 0.69999, { kind: "numeric", direction: "gte", value: 0.7 }),
-    "Relevance 0.69999 (healthy ≥ 0.7)",
+    "Relevance 0.69999 · fails, needs at least 0.7",
   ],
   [
     "numeric score below a tiny healthy threshold",
     issue("Relevance", 7e-22, { kind: "numeric", direction: "gte", value: 7.0000001e-22 }),
-    "Relevance 7E-22 (healthy ≥ 7.0000001E-22)",
+    "Relevance 7E-22 · fails, needs at least 7.0000001E-22",
   ],
-  ["categorical", tone, "Tone: poor (healthy: good, great)"],
-  ["boolean", grounded, "Grounded: false (healthy: true)"],
+  ["categorical", tone, "Tone poor · fails, needs good, great"],
+  ["boolean", grounded, "Grounded false · fails, needs true"],
   [
     "repeating numeric score",
     issue("Relevance", 2 / 3, { kind: "numeric", direction: "gte", value: 0.7 }),
-    "Relevance 0.67 (healthy ≥ 0.7)",
+    "Relevance 0.67 · fails, needs at least 0.7",
   ],
   [
     "numeric score far below its healthy threshold",
     issue("Relevance", 0.123456, { kind: "numeric", direction: "gte", value: 0.7 }),
-    "Relevance 0.12 (healthy ≥ 0.7)",
+    "Relevance 0.12 · fails, needs at least 0.7",
   ],
   [
     "numeric score just above its healthy maximum",
     issue("Hallucinations", 2.0000123456, { kind: "numeric", direction: "lte", value: 2 }),
-    "Hallucinations 2.00001 (healthy ≤ 2)",
+    "Hallucinations 2.00001 · fails, needs at most 2",
   ],
   [
     "numeric score a float step below its healthy threshold",
     issue("Relevance", 0.7 - 2 ** -53, { kind: "numeric", direction: "gte", value: 0.7 }),
-    "Relevance 0.6999999999999998 (healthy ≥ 0.7)",
+    "Relevance 0.6999999999999998 · fails, needs at least 0.7",
   ],
   [
     "tiny numeric score",
     issue("Relevance", 0.000324, { kind: "numeric", direction: "gte", value: 0.001 }),
-    "Relevance 0.00032 (healthy ≥ 0.001)",
+    "Relevance 0.00032 · fails, needs at least 0.001",
   ],
 ] as const;
 

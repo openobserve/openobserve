@@ -59,9 +59,13 @@ const makeRouter = (query: Record<string, unknown>) => {
   };
 };
 
+const hostOptions = vi.hoisted(() => ({
+  goToPage: undefined as undefined | ((page: number) => boolean),
+}));
+
 const Host = defineComponent({
   setup() {
-    useLogsUrlSync();
+    useLogsUrlSync({ goToPage: hostOptions.goToPage });
     return () => h("div");
   },
 });
@@ -86,6 +90,7 @@ describe("useLogsUrlSync (4c C7b URL timing)", () => {
   };
 
   beforeEach(async () => {
+    hostOptions.goToPage = undefined;
     resetLogsAutoRunForTests(store as any);
     resetLogsUrlForTests();
     resetPermalinkForTests();
@@ -298,6 +303,49 @@ describe("useLogsUrlSync (4c C7b URL timing)", () => {
       complete(41);
       expect(sharedPageNotice.value).toEqual({ page: 3, lastPage: null });
       expect(sharedPage.value).toBeNull();
+    });
+
+    it("opens the shared page itself once the link's first run completes", async () => {
+      const goToPage = vi.fn(() => true);
+      hostOptions.goToPage = goToPage;
+      wrapper.unmount();
+      wrapper = mount(Host, { global: { provide: { store }, plugins: [i18n] } });
+      const token = mintInitOrigin().token;
+      sharedPage.value = 3;
+      noteGridQuery(token, 41);
+      searchObj.meta.executed = { complete: true } as any;
+      complete(41);
+      expect(goToPage).toHaveBeenCalledWith(3);
+      expect(sharedPageNotice.value).toBeNull();
+      expect(sharedPage.value).toBeNull();
+    });
+
+    it("offers the notice instead when the grid cannot open the page", async () => {
+      hostOptions.goToPage = vi.fn(() => false);
+      wrapper.unmount();
+      wrapper = mount(Host, { global: { provide: { store }, plugins: [i18n] } });
+      const token = mintInitOrigin().token;
+      sharedPage.value = 3;
+      noteGridQuery(token, 41);
+      searchObj.meta.executed = { complete: true } as any;
+      complete(41);
+      expect(sharedPageNotice.value).toEqual({ page: 3, lastPage: null });
+    });
+
+    it("offers the last page rather than opening a page past the end", async () => {
+      const goToPage = vi.fn(() => true);
+      hostOptions.goToPage = goToPage;
+      wrapper.unmount();
+      wrapper = mount(Host, { global: { provide: { store }, plugins: [i18n] } });
+      const token = mintInitOrigin().token;
+      sharedPage.value = 9;
+      noteGridQuery(token, 41);
+      searchObj.meta.executed = { complete: true } as any;
+      searchObj.communicationMethod = "streaming";
+      searchObj.data.queryResults = { hits: [], pagination: [{}, {}] } as any;
+      complete(41);
+      expect(goToPage).not.toHaveBeenCalled();
+      expect(sharedPageNotice.value).toEqual({ page: 9, lastPage: null });
     });
 
     it("is not offered when that run failed or was partial, nor for another run", () => {

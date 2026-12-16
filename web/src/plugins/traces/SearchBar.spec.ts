@@ -1001,7 +1001,9 @@ describe("SearchBar", () => {
       await flushPromises();
 
       expect(pinBtn().exists()).toBe(true);
-      expect(pinBtn().attributes("title")).toBe("search.pinToToolbar");
+      expect(pinBtn().findComponent({ name: "OTooltip" }).props("content")).toBe(
+        "search.pinToToolbar",
+      );
       expect(pinBtn().findComponent({ name: "OIcon" }).props("name")).toBe("keep-outline");
       expect(pinnedBtn().exists()).toBe(false);
     });
@@ -1020,7 +1022,9 @@ describe("SearchBar", () => {
       expect(item.emitted("select")).toBeUndefined();
       expect(searchObjInstance.meta.showHistogram).toBe(true);
       expect(pinnedBtn().exists()).toBe(true);
-      expect(pinBtn().attributes("title")).toBe("search.unpinFromToolbar");
+      expect(pinBtn().findComponent({ name: "OTooltip" }).props("content")).toBe(
+        "search.unpinFromToolbar",
+      );
       expect(pinBtn().findComponent({ name: "OIcon" }).props("name")).toBe("keep");
       expect(menuItem().exists()).toBe(true);
 
@@ -1407,8 +1411,7 @@ describe("SearchBar", () => {
 
       await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
 
-      expect(wrapper.emitted("searchdata")).toBeTruthy();
-      expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      expect(wrapper.emitted("searchdata")).toEqual([["run"]]);
     });
 
     it("moves focus from Run to Cancel and back as the run starts and ends", async () => {
@@ -1452,15 +1455,16 @@ describe("SearchBar", () => {
       expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(false);
     });
 
-    it("should not emit searchdata when searchObj.loading is true", async () => {
+    it("emits searchdata during a load so Cmd+Enter restarts the run with the new text", async () => {
       searchObjInstance.loading = true;
       wrapper = mountSearchBar({ isLoading: false });
       await flushPromises();
 
-      await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
+      (wrapper.vm as any).searchData();
+      await wrapper.vm.$nextTick();
 
-      // The searchData method guards on loading == false
-      expect(wrapper.emitted("searchdata")).toBeFalsy();
+      expect(wrapper.emitted("searchdata")).toBeTruthy();
+      searchObjInstance.loading = false;
     });
 
     it("should emit searchdata when searchData() is called directly", async () => {
@@ -1859,6 +1863,27 @@ describe("SearchBar", () => {
       );
       expect(rows[2][4]).toBe("a,b");
       expect(toastMock).not.toHaveBeenCalled();
+    });
+
+    it("exports a typed SQL result as its table shows it: no hidden columns, exact-ns end_time", async () => {
+      downloadFileMock.mockReturnValue(true);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.data.queryResults.sql = `SELECT trace_id, end_time FROM "default" LIMIT 1`;
+      searchObjInstance.data.queryResults.hits = [
+        { _timestamp: 1, trace_id: "t-1", end_time: 1, _end_time_ns: "1764000000123604922" },
+      ];
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).downloadLogs();
+
+      const [fileName, csv] = downloadFileMock.mock.calls[0];
+      expect(fileName).toBe("traces-data.csv");
+      expect(csvToRows(csv)).toEqual([
+        ["trace_id", "end_time"],
+        ["t-1", "1764000000123604922"],
+      ]);
+      delete searchObjInstance.data.queryResults.sql;
     });
 
     it("should not download or throw when there are no hits", async () => {
@@ -2464,8 +2489,7 @@ describe("SearchBar", () => {
         userChangedValue: true,
       });
 
-      expect(wrapper.emitted("searchdata")).toBeTruthy();
-      expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      expect(wrapper.emitted("searchdata")).toEqual([[]]);
     });
 
     it("should NOT emit searchdata for a programmatic date change (userChangedValue false) in live mode", async () => {
@@ -2507,6 +2531,28 @@ describe("SearchBar", () => {
         relative_period: "1h",
       });
       expect(analytics.track).not.toHaveBeenCalledWith("Button Click", expect.anything());
+    });
+
+    it("discards queued absolute changes on Run without a loading transition", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: true });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        const bar = wrapper.vm as any;
+        await bar.updateDateTime({
+          startTime: 10,
+          endTime: 20,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        bar.cancelPendingDateRun();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("tracks a debounced user absolute change in live mode as traces_time_range_changed", async () => {
@@ -3848,11 +3894,10 @@ describe("SearchBar", () => {
       expect(editorDiagnostics.last).toEqual([
         expect.objectContaining({ startLine: 1, column: 25, endColumn: 28 }),
       ]);
-      expect(editorDiagnostics.last[0].severity).toBeUndefined();
       searchObjInstance.meta.sqlMode = false;
     });
 
-    it("warns about a JOIN over more than one hour on blur", async () => {
+    it("flags nothing on a JOIN over a long range on blur", async () => {
       searchObjInstance.meta.sqlMode = true;
       searchObjInstance.data.editorValue = `SELECT * FROM "default" c JOIN "default" p ON c.a = p.a`;
       searchObjInstance.data.datetime.startTime = 0;
@@ -3862,9 +3907,7 @@ describe("SearchBar", () => {
       await flushPromises();
       await (wrapper.vm as any).onQueryEditorBlur();
       await flushPromises();
-      expect(editorDiagnostics.last).toEqual([
-        expect.objectContaining({ severity: "warning", column: 27, endColumn: 31 }),
-      ]);
+      expect(editorDiagnostics.last).toEqual([]);
       searchObjInstance.meta.sqlMode = false;
     });
 
@@ -4002,6 +4045,25 @@ describe("SearchBar", () => {
       expect(searchObjInstance.searchApplied).toBe(false);
       expect(searchObjInstance.data.queryResults.hits?.length ?? 0).toBe(0);
       expect(wrapper.emitted("searchdata")).toBeUndefined();
+    });
+
+    it("Reset Filters in SQL Mode drops the SQL run's count, so no 0 count shows before a run", async () => {
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = true;
+      searchObjInstance.data.groupsRequest = null;
+      searchObjInstance.data.editorValue = `SELECT * FROM "default"`;
+      searchObjInstance.data.queryResults = {
+        hits: [{ span_id: "s1" }],
+        total: 1,
+        sql: "x",
+      } as any;
+      searchObjInstance.searchApplied = true;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      (wrapper.vm as any).resetFilters();
+      expect(searchObjInstance.searchApplied).toBe(false);
+      expect(searchObjInstance.data.queryResults.total).toBeUndefined();
+      searchObjInstance.meta.sqlMode = false;
     });
 
     it("Reset Filters keeps a shown span search applied when no Group by ran", async () => {
@@ -4634,23 +4696,134 @@ describe("SearchBar", () => {
       ]);
     });
 
-    it("waits for Run on a date change even with auto-run on", async () => {
-      store.state.zoConfig = { auto_query_enabled: true };
-      searchObjInstance.meta.liveMode = true;
-      searchObjInstance.meta.sqlMode = true;
-      wrapper = mountSearchBar();
-      await flushPromises();
-      searchObjInstance.data.datetime.relativeTimePeriod = "15m";
+    describe("a time change with auto-run on", () => {
+      const ran = `SELECT * FROM "default" WHERE a = 1`;
 
-      await (wrapper.vm as any).updateDateTime({
-        startTime: 0,
-        endTime: 0,
-        relativeTimePeriod: "1h",
-        valueType: "relative",
-        userChangedValue: true,
+      const mountAutoRun = async () => {
+        store.state.zoConfig = { auto_query_enabled: true };
+        searchObjInstance.meta.liveMode = true;
+        searchObjInstance.data.datetime.relativeTimePeriod = "15m";
+        wrapper = mountSearchBar();
+        await flushPromises();
+      };
+
+      const mountSql = async (text: string, lastRun: string | null, lastRunInSql = true) => {
+        searchObjInstance.meta.sqlMode = lastRunInSql;
+        searchObjInstance.data.editorValue = lastRun;
+        searchObjInstance.meta.lastRunSignature =
+          lastRun === null ? null : tracesSearchRunSignature(searchObjInstance);
+        searchObjInstance.data.appliedEditorValue = lastRun;
+        searchObjInstance.meta.sqlMode = true;
+        searchObjInstance.data.editorValue = text;
+        await mountAutoRun();
+      };
+
+      const pickAbsolute = () =>
+        (wrapper.vm as any).updateDateTime({
+          startTime: 1000,
+          endTime: 2000,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+
+      const pickPeriod = (userChangedValue = true) =>
+        (wrapper.vm as any).updateDateTime({
+          startTime: 0,
+          endTime: 0,
+          relativeTimePeriod: "1h",
+          valueType: "relative",
+          userChangedValue,
+        });
+
+      it("re-runs the SQL that ran last", async () => {
+        await mountSql(ran, ran);
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
       });
 
-      expect(wrapper.emitted("searchdata")).toBeUndefined();
+      it("runs an untouched pre-filled SELECT", async () => {
+        searchObjInstance.meta.searchMode = "spans";
+        searchObjInstance.data.editorValue = "service_name = 'api'";
+        searchObjInstance.data.appliedEditorValue = "service_name = 'api'";
+        await mountAutoRun();
+        await pinnedBtn().trigger("click");
+        await flushPromises();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      });
+
+      it.each([
+        ["edited since the last run", `${ran} AND b = 2`, ran],
+        ["never run", ran, null],
+        ["empty", "", ""],
+      ])("waits for Run when the SQL is %s", async (_name, text, applied) => {
+        await mountSql(text, applied);
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("waits for Run when the same text was last run, and blocked, in the Traces view", async () => {
+        await mountSql(ran, ran, false);
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("re-runs once after an absolute range settles", async () => {
+        await mountSql(ran, ran);
+        vi.useFakeTimers();
+        await pickAbsolute();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+        vi.advanceTimersByTime(2500);
+        vi.useRealTimers();
+        expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      });
+
+      it("runs nothing more once the page drops the waiting absolute range", async () => {
+        await mountSql(ran, ran);
+        vi.useFakeTimers();
+        await pickAbsolute();
+        (wrapper.vm as any).cancelPendingDateRun();
+        vi.advanceTimersByTime(2500);
+        vi.useRealTimers();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("waits for Run when the SQL is edited before an absolute range settles", async () => {
+        await mountSql(ran, ran);
+        vi.useFakeTimers();
+        await pickAbsolute();
+        searchObjInstance.data.editorValue = `${ran} AND b = 2`;
+        vi.advanceTimersByTime(2500);
+        vi.useRealTimers();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("drops a filter's pending absolute-range search when SQL mode turns on", async () => {
+        searchObjInstance.meta.searchMode = "spans";
+        searchObjInstance.data.editorValue = "service_name = 'api'";
+        await mountAutoRun();
+        vi.useFakeTimers();
+        await pickAbsolute();
+        await pinnedBtn().trigger("click");
+        expect(searchObjInstance.meta.sqlMode).toBe(true);
+        vi.advanceTimersByTime(2500);
+        vi.useRealTimers();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("waits for Run when the live mode toggle is off", async () => {
+        await mountSql(ran, ran);
+        searchObjInstance.meta.liveMode = false;
+        await pickPeriod();
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
+
+      it("runs nothing when the page, not the user, sets the time", async () => {
+        await mountSql(ran, ran);
+        await pickPeriod(false);
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      });
     });
 
     it("turns SQL mode off on Reset", async () => {

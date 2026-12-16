@@ -33,7 +33,7 @@ export class LogsToolbarPinsPage {
     };
     this.tracesMetricsPinnedControl = '[data-test="traces-search-bar-metrics-pinned-btn"]';
 
-    // The pin button's title is the only rendered signal of pin state.
+    // Pin state shows only in the logs pin button's title and the traces pin button's aria-label.
     this.pinTitle = { pinned: 'Unpin from toolbar', unpinned: 'Pin to toolbar' };
 
     // Pin toggles, inside the More menu.
@@ -304,8 +304,9 @@ export class LogsToolbarPinsPage {
 
   async expectTracesPinState(key, pinned) {
     await this.openTracesMoreMenu();
+    // Traces pin toggles label themselves through OTooltip, which sets aria-label.
     await expect(this.page.locator(this.tracesPinToggle[key])).toHaveAttribute(
-      'title',
+      'aria-label',
       pinned ? this.pinTitle.pinned : this.pinTitle.unpinned,
     );
     await this.page.keyboard.press('Escape');

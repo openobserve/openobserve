@@ -23,22 +23,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <ODropdown v-model:open="open" :side="side" align="end">
     <template #trigger>
-      <!-- Compact mode is a button GROUP, not a lone icon: the caret segment is
-           what tells you this opens a menu rather than firing an action. -->
-      <OButtonGroup v-if="compact" radius="sm" :data-test="dataTest">
-        <!-- In split mode this segment is its OWN action (annotate now); `.stop`
-             keeps the click from reaching the dropdown trigger wrapper. -->
+      <!-- `.stop` keeps the click inside a table row from also opening the row. -->
+      <OButton
+        v-if="compact && !splitAction"
+        :variant="variant"
+        :size="compactSize"
+        :loading="busy"
+        :aria-label="label"
+        :data-test="dataTest"
+        @click.stop
+      >
+        <OIcon name="fact-check" size="sm" />
+        <OTooltip side="bottom" :content="label" />
+      </OButton>
+      <!-- Split: the icon is its own action (annotate now), so the caret is what says a menu opens. -->
+      <OButtonGroup v-else-if="compact" radius="sm" :data-test="dataTest">
+        <!-- `.stop` keeps the click from reaching the dropdown trigger wrapper. -->
         <OButton
           :variant="variant"
-          size="icon-xs"
+          :size="compactSize"
           :loading="busy"
-          :aria-label="splitAction ? actionLabel : label"
-          @click.stop.prevent="splitAction && emit('action')"
+          :aria-label="actionLabel"
+          @click.stop.prevent="emit('action')"
         >
           <OIcon name="fact-check" size="sm" />
-          <OTooltip v-if="splitAction" side="bottom" :content="actionLabel" />
+          <OTooltip side="bottom" :content="actionLabel" />
         </OButton>
-        <OButton :variant="variant" size="icon-xs" tabindex="-1" aria-hidden="true">
+        <OButton :variant="variant" :size="compactSize" tabindex="-1" aria-hidden="true">
           <OIcon :name="open ? 'expand-less' : 'expand-more'" size="xs" />
         </OButton>
         <OTooltip side="bottom" :content="label" />
@@ -57,88 +68,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <div class="min-w-64 py-1">
-      <!-- The queue list is one SECTION of the menu, not the whole menu: naming
-           it says what picking a row does, and leaves room for the menu's other
-           entries to read as siblings rather than strays. -->
-      <ODropdownGroup :label="t('aiObservability.discovery.addToQueueMenu.sectionTitle')">
-        <span
-          v-if="loading"
-          class="text-text-secondary block px-3 py-2 text-xs"
-          data-test="add-to-queue-menu-loading"
-        >
-          {{ t("aiObservability.discovery.addToQueueMenu.loading") }}
-        </span>
-
-        <span
-          v-else-if="!queues.length"
-          class="text-text-secondary block px-3 py-2 text-xs"
-          data-test="add-to-queue-menu-empty"
-        >
-          {{ t("aiObservability.discovery.addToQueueMenu.noQueues") }}
-        </span>
-
-        <template v-else>
-          <ODropdownItem
-            v-for="queue in queues"
-            :key="queue.id"
-            :disabled="!accepts(queue)"
-            :data-test="`add-to-queue-menu-item-${queue.id}`"
-            @select="onSelect(queue)"
-          >
-            <span class="flex min-w-0 flex-col">
-              <OTruncatedText class="font-medium">{{ raw(queue.name) }}</OTruncatedText>
-              <span class="text-text-secondary text-2xs">
-                {{
-                  accepts(queue)
-                    ? t("aiObservability.discovery.addToQueueMenu.dimensions", {
-                        count: queue.scoreConfigs.length,
-                      })
-                    : t("aiObservability.discovery.addToQueueMenu.accepts", {
-                        types: refTypeList(queue),
-                      })
-                }}
-              </span>
-            </span>
-          </ODropdownItem>
-        </template>
-      </ODropdownGroup>
-
-      <ODropdownSeparator />
-
-      <!-- The way out of the menu: no queue fits, or one needs editing. -->
-      <ODropdownItem
-        icon-left="format-list-bulleted"
-        data-test="add-to-queue-menu-manage"
-        @select="manageQueues"
-      >
-        {{ t("aiObservability.discovery.addToQueueMenu.manageQueues") }}
-      </ODropdownItem>
+      <AddToQueueMenuItems
+        :scope="scope"
+        :queues="queues"
+        :loading="loading"
+        @select="onSelect"
+        @manage="open = false"
+      />
     </div>
   </ODropdown>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { useRouter } from "vue-router";
-import { useStore } from "vuex";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import type { I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import type { DropdownSide } from "@/lib/overlay/Dropdown/ODropdown.types";
-import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import type { ButtonSize, ButtonVariant } from "@/lib/core/Button/OButton.types";
 import type { DiscoveryScope } from "@/services/llm-discovery.service";
 import type { LlmQueue } from "@/services/llm-queues.service";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import AddToQueueMenuItems from "./AddToQueueMenuItems.vue";
 
 defineOptions({ name: "AddToQueueMenu" });
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     /** Scope of the rows being enqueued — decides which queues accept them. */
     scope: DiscoveryScope;
@@ -149,8 +106,10 @@ const props = withDefaults(
     variant?: ButtonVariant;
     /** Size of the labelled trigger; a table footer passes "sm" to match its other bulk actions. */
     size?: ButtonSize;
-    /** Compact trigger: an icon + caret button group; `label` becomes its tooltip. */
+    /** Compact trigger: one icon button, or an icon + caret group with `splitAction`; `label` is its tooltip and aria-label. */
     compact?: boolean;
+    /** Segment size of the compact trigger; a page header passes "icon-toolbar" to match its buttons. */
+    compactSize?: "icon-xs" | "icon-toolbar";
     /** Which way the menu opens — "top" only where the trigger sits at the page foot. */
     side?: DropdownSide;
     /** Split the compact trigger: the icon fires `action`, the caret opens the menu. */
@@ -165,6 +124,7 @@ const props = withDefaults(
     variant: "outline",
     size: "sm-toolbar",
     compact: false,
+    compactSize: "icon-xs",
     side: "bottom",
     splitAction: false,
     actionLabel: undefined,
@@ -178,10 +138,6 @@ const emit = defineEmits<{
   (_e: "action"): void;
 }>();
 
-const { t } = useI18nTyped();
-const router = useRouter();
-const store = useStore();
-
 const open = ref(false);
 
 // Queues load on first open, never on page load.
@@ -189,32 +145,8 @@ watch(open, (isOpen) => {
   if (isOpen) emit("open");
 });
 
-// A queue with no declared ref types accepts traces (the backend default).
-function refTypes(queue: LlmQueue): string[] {
-  return queue.allowedRefTypes.length ? queue.allowedRefTypes : ["trace"];
-}
-
-function accepts(queue: LlmQueue): boolean {
-  return refTypes(queue).includes(props.scope);
-}
-
-function refTypeList(queue: LlmQueue) {
-  return raw(refTypes(queue).join(", "));
-}
-
 function onSelect(queue: LlmQueue) {
-  if (!accepts(queue)) return;
   open.value = false;
   emit("select", queue);
-}
-
-// Navigation lives here, not in an emit, so every host of this menu (Discovery,
-// the trace views) reaches Queues the same way without wiring it again.
-function manageQueues() {
-  open.value = false;
-  router.push({
-    name: "aiQueues",
-    query: { org_identifier: store.state.selectedOrganization?.identifier ?? "" },
-  });
 }
 </script>

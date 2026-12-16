@@ -15,6 +15,12 @@ const mockRouteQuery: Record<string, string> = {};
 const mockRouterReplace = vi.fn(() => Promise.resolve());
 const mockTimeRange = ref({ startTime: 1_700_000_000_000_000, endTime: 1_700_000_900_000_000 });
 
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
+});
+
 vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
   default: { listAgents: (...args: any[]) => mockListAgents(...args) },
 }));
@@ -30,6 +36,10 @@ vi.mock("vue-router", () => ({
 
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),
+}));
+// The saved AI scope is stamped with the app store's org; vuex is mocked here, so the store is too.
+vi.mock("@/stores", () => ({
+  default: { state: { selectedOrganization: { identifier: "test-org" } } },
 }));
 
 vi.mock("vue-i18n", () => ({
@@ -87,6 +97,10 @@ const at = (name: string, stream: string, env: string, version: string) => ({
   version,
 });
 
+// The default stream is picked from a separate 24 h agents read; these count the page window's reads.
+const windowAgentReads = () =>
+  mockListAgents.mock.calls.filter(([, start]) => start === mockTimeRange.value.startTime).length;
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
@@ -128,7 +142,7 @@ describe("AgentBehaviorPage — scope", () => {
     expect(panel.props("agentEnv")).toBe("production");
     expect(panel.props("agentVersion")).toBe("2");
     expect(panel.props("sourceStream")).toBe("s_prod");
-    expect(mockListAgents).toHaveBeenCalledTimes(1);
+    expect(windowAgentReads()).toBe(1);
   });
 
   it("withholds the stream from the panel until the scope is settled", async () => {
@@ -153,16 +167,17 @@ describe("AgentBehaviorPage — scope", () => {
     expect(wrapper.findComponent({ name: "AiNoAgentIdentityBanner" }).exists()).toBe(true);
   });
 
-  it("settles the scope again when the user picks a window without agents", async () => {
-    mockListAgents.mockResolvedValueOnce({ agents: [at("omp", "s_prod", "production", "2")] });
+  it("opens on the window's first agent, and settles the scope again for a picked window without agents", async () => {
+    mockListAgents.mockResolvedValue({ agents: [at("omp", "llm_traces", "production", "2")] });
     const wrapper = mount(AgentBehaviorPage);
     await flushPromises();
     const panel = () => wrapper.findComponent({ name: "AgentBehaviorPanel" });
     expect(panel().props("agentFilter")).toBe("omp");
-    expect(panel().props("sourceStream")).toBe("s_prod");
+    expect(panel().props("sourceStream")).toBe("llm_traces");
+    expect(wrapper.findComponent({ name: "AiNoAgentIdentityBanner" }).exists()).toBe(false);
 
     // A day earlier: no agents there, so the page falls back to Stream mode.
-    mockListAgents.mockResolvedValueOnce({ agents: [] });
+    mockListAgents.mockResolvedValue({ agents: [] });
     mockTimeRange.value = {
       startTime: 1_699_913_600_000_000,
       endTime: 1_699_914_500_000_000,
@@ -172,7 +187,7 @@ describe("AgentBehaviorPage — scope", () => {
       .vm.$emit("date-change", { userChangedValue: true });
     await flushPromises();
 
-    expect(mockListAgents).toHaveBeenCalledTimes(2);
+    expect(windowAgentReads()).toBe(1);
     expect(panel().props("agentFilter")).toBe("");
     expect(panel().props("sourceStream")).toBe("llm_traces");
     expect(wrapper.findComponent({ name: "AiNoAgentIdentityBanner" }).exists()).toBe(true);
@@ -186,6 +201,30 @@ describe("AgentBehaviorPage — scope", () => {
       .findComponent({ name: "AiPageShell" })
       .vm.$emit("date-change", { userChangedValue: false });
     await flushPromises();
-    expect(mockListAgents).toHaveBeenCalledTimes(1);
+    expect(windowAgentReads()).toBe(1);
+  });
+
+  // Before, the default stream landing after the read replaced the user's pick.
+  it("keeps a stream picked while the default stream is being looked up", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: [
+        { name: "busy", settings: { is_llm_stream: true } },
+        { name: "picked", settings: { is_llm_stream: true } },
+      ],
+    });
+    const dayRead = Promise.withResolvers<{ agents: ReturnType<typeof at>[] }>();
+    mockListAgents.mockImplementation((_org: string, start: number) =>
+      start === mockTimeRange.value.startTime ? Promise.resolve({ agents: [] }) : dayRead.promise,
+    );
+    const wrapper = mount(AgentBehaviorPage);
+    await flushPromises();
+
+    wrapper.findComponent({ name: "AiScopeBar" }).vm.$emit("update:activeStream", "picked");
+    dayRead.resolve({ agents: [at("omp", "busy", "production", "2")] });
+    await flushPromises();
+
+    expect(wrapper.findComponent({ name: "AgentBehaviorPanel" }).props("sourceStream")).toBe(
+      "picked",
+    );
   });
 });

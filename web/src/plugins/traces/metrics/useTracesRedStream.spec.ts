@@ -103,8 +103,8 @@ describe("useTracesRedStream", () => {
     ]);
   });
 
-  it("replaces with each later chunk of one partition of a streaming aggregate", () => {
-    expect(runWith([meta(true), hits([{ t: 1 }]), hits([{ t: 2 }])])).toEqual([{ t: 2 }]);
+  it("joins the hits chunks of one partition of a streaming aggregate", () => {
+    expect(runWith([meta(true), hits([{ t: 1 }]), hits([{ t: 2 }])])).toEqual([{ t: 1 }, { t: 2 }]);
   });
 
   it("ignores a superseded run and cancels it", () => {

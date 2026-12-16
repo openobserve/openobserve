@@ -1,12 +1,6 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 <template>
-  <OPageLayout
-    bleed
-    :title="t('aiObservability.nav.prompts')"
-    icon="edit"
-    :subtitle="t('aiObservability.promptManagement.subtitle')"
-    data-test="prompts-page"
-  >
+  <OPageLayout bleed :title="t('aiObservability.nav.prompts')" icon="edit" data-test="prompts-page">
     <template #actions>
       <OButton
         v-if="canManageSettings"
@@ -69,7 +63,7 @@
       >
         <template #toolbar>
           <div
-            class="@container/prompt-toolbar flex min-w-0 flex-1 flex-wrap items-center gap-2 gap-y-1.5 max-md:contents"
+            class="@container/prompt-toolbar flex min-w-0 flex-1 basis-80 flex-wrap items-center gap-2 gap-y-1.5 max-md:contents"
           >
             <OToggleGroup
               :model-value="statusFilter"
@@ -87,7 +81,7 @@
                 >{{ option.label }}</OToggleGroupItem
               >
             </OToggleGroup>
-            <div class="min-w-56 flex-1 max-md:min-w-40">
+            <div class="min-w-40 flex-1 basis-56">
               <OInput
                 v-model="search"
                 class="w-full"
@@ -128,13 +122,13 @@
           </div>
         </template>
         <template #toolbar-trailing>
-          <ORefreshButton
-            layout="inline"
-            variant="outline"
-            :loading="refreshing || promptQuery.isFetching.value"
+          <AiRefreshControls
+            shortcut-id="aiPromptsRefresh"
+            data-test="prompt"
+            :is-loading="refreshing || promptQuery.isFetching.value"
             :last-run-at="promptQuery.dataUpdatedAt.value"
-            data-test="prompt-refresh"
-            @click="refresh"
+            :cancellable="false"
+            @refresh="refresh"
           />
         </template>
 
@@ -144,7 +138,7 @@
         <template #empty>
           <OEmptyState
             size="hero"
-            preset="no-prompts"
+            :preset="orgHasNoPrompts ? 'no-prompts' : 'no-prompts-in-folder'"
             :filtered="hasFilters"
             data-test="prompt-empty-state"
             @action="(id) => (id === 'clear-filters' ? clearFilters() : openCreate())"
@@ -218,12 +212,9 @@
         <template #cell-actions="{ row }">
           <ODropdown side="bottom" align="end" @click.stop>
             <template #trigger>
-              <OButton
-                variant="ghost"
-                size="icon-xs"
-                icon-left="more-vert"
-                :title="t('aiObservability.promptManagement.promptActions')"
-              />
+              <OButton variant="ghost" size="icon-xs" icon-left="more-vert">
+                <OTooltip :content="t('aiObservability.promptManagement.promptActions')" />
+              </OButton>
             </template>
             <ODropdownItem v-if="row.status === 'active'" @select="openEdit(row)">{{
               t("aiObservability.promptManagement.createNewVersion")
@@ -251,6 +242,7 @@
       @updated="replacePrompt"
       @edit="openEditorForVersion"
       @open-playground="openPlayground"
+      @create-experiment="createExperiment"
     >
       <template #traffic="{ version }">
         <PromptTrafficPanel
@@ -299,6 +291,9 @@
 </template>
 
 <script setup lang="ts">
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { computed, ref, watch } from "vue";
 import analytics from "@/services/product_analytics";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
@@ -310,7 +305,6 @@ import {
 } from "@/services/llm-prompts.service.queries";
 import { llmPromptKeys } from "@/services/llm-prompts.service.querykeys";
 import { folderKeys } from "@/services/common.querykeys";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
@@ -348,6 +342,7 @@ import PromptSettingsDrawer from "./PromptSettingsDrawer.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import PromptTrafficPanel from "./PromptTrafficPanel.vue";
 import { storePromptPlaygroundHandoff } from "./promptPlaygroundHandoff";
+import { aiExperimentCreateRoute } from "@/enterprise/views/AIObservability/experimentRoutes";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
@@ -423,6 +418,15 @@ const filteredPrompts = computed(() => {
 });
 
 const hasFilters = computed(() => Boolean(search.value || statusFilter.value !== "active"));
+const promptFolderCount = computed(() => {
+  const folders: unknown = store.state.organizationData?.foldersByType?.prompts;
+  return Array.isArray(folders) ? folders.length : null;
+});
+// An empty list proves the org has no prompts only when it spans every folder.
+const orgHasNoPrompts = computed(
+  () =>
+    prompts.value.length === 0 && (folderScope.value === "all" || promptFolderCount.value === 1),
+);
 function clearFilters() {
   search.value = "";
   statusFilter.value = "active";
@@ -442,6 +446,9 @@ const columns: OTableColumnDef[] = [
     header: t("aiObservability.promptManagement.name"),
     accessorKey: "name",
     sortable: true,
+    size: 180,
+    minSize: 136,
+    meta: { flex: true },
   },
   {
     id: "description",
@@ -451,18 +458,22 @@ const columns: OTableColumnDef[] = [
     resizable: true,
     hideable: true,
     size: 280,
+    minSize: 90,
+    meta: { flex: true },
   },
   {
     id: "tags",
     hideable: true,
     header: t("aiObservability.promptManagement.tags"),
     accessorKey: "tags",
+    size: 92,
   },
   {
     id: "labels",
     hideable: true,
     header: t("aiObservability.promptManagement.labels"),
     accessorKey: "labels",
+    size: 132,
   },
   {
     id: "latestVersion",
@@ -470,6 +481,7 @@ const columns: OTableColumnDef[] = [
     header: t("aiObservability.promptManagement.latest"),
     accessorKey: "latestVersion",
     sortable: true,
+    size: 76,
   },
   {
     id: "status",
@@ -477,6 +489,7 @@ const columns: OTableColumnDef[] = [
     header: t("aiObservability.promptManagement.status"),
     accessorKey: "status",
     sortable: true,
+    size: 96,
   },
   {
     id: "updatedAt",
@@ -484,6 +497,7 @@ const columns: OTableColumnDef[] = [
     header: t("aiObservability.promptManagement.updated"),
     accessorKey: "updatedAt",
     sortable: true,
+    size: 100,
   },
   { id: "actions", isAction: true, header: raw(""), accessorKey: "entityId", size: 48 },
 ];
@@ -528,6 +542,15 @@ function errorText(error: unknown, fallback: string): string {
   }
   return error instanceof Error ? error.message : fallback;
 }
+
+useShortcuts([
+  {
+    id: "aiPromptsRefresh",
+    handler: () => {
+      if (!isInputFocused()) refresh();
+    },
+  },
+]);
 
 async function refresh() {
   refreshing.value = true;
@@ -734,6 +757,17 @@ function openPlayground(version: PromptVersion) {
     provenance: { type: "prompt", label: `${prompt.name}@v${version.version}` },
   });
   router.push({ name: "aiPlayground", query: { org_identifier: orgId.value, from: "prompt" } });
+}
+
+// Opens the create form on this version; the route exists only in enterprise builds.
+function createExperiment(version: PromptVersion) {
+  const prompt = selectedPrompt.value;
+  if (!prompt || !router.hasRoute("aiExperimentCreate")) return;
+  router.push(
+    aiExperimentCreateRoute(orgId.value, {
+      query: { prompt: prompt.entityId, prompt_version: String(version.version) },
+    }),
+  );
 }
 
 watch(

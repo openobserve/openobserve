@@ -98,22 +98,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
     ),
     ("ent", "POST", "/api/license/refresh", "200", JSON, "object"),
     (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "image/png",
-        "binary",
-    ),
-    (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "application/zip",
-        "binary",
-    ),
-    (
         "ent",
         "PUT",
         "/api/{org_id}/query_manager/cancel",
@@ -348,12 +332,7 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
         "/api/{org_id}/dashboards/{dashboard_id}/public_links/{link_id}/resume",
     ),
     ("all", "POST", "/api/{org_id}/status_pages/{id}/rotate_slug"),
-    ("all", "DELETE", "/api/{org_id}/synthetics/locations/{id}"),
 ];
-
-/// Stubs that answer 403 in every build outside cloud, so they document no success response.
-const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] =
-    &[("oss", "GET", "/api/{org_id}/starter_packs/catalog")];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
 const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
@@ -361,62 +340,6 @@ const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "request",
-        &["keys"],
-        &["keys"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "200",
-        &["expires_in", "mode", "urls"],
-        &["expires_in", "mode", "urls"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens",
-        "request",
-        &["name"],
-        &["name"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens/rotate",
-        "request",
-        &["name"],
-        &[],
-    ),
-    (
-        "all",
-        "PATCH",
-        "/api/{org_id}/synthetics/agent-tokens/{name}",
-        "request",
-        &["enabled"],
-        &["enabled"],
-    ),
-    (
-        "all",
-        "PUT",
-        "/api/{org_id}/synthetics/locations/{id}",
-        "request",
-        &["enabled", "label"],
-        &["label"],
-    ),
-    (
-        "ent",
-        "POST",
-        "/api/{org_id}/traces/agent_signals/compare",
-        "request",
-        &["a", "b"],
-        &["a", "b"],
-    ),
     (
         "all",
         "POST",
@@ -1415,19 +1338,12 @@ fn published_operations_keep_their_contract() {
             .push(route);
     }
     let exempt = reasoned_entries(RATELIMIT_EXEMPT);
-    let forbidden: BTreeSet<String> = ALWAYS_FORBIDDEN
-        .iter()
-        .filter(|(edition, ..)| edition_applies(edition))
-        .map(|(_, method, path)| format!("{method} {path}"))
-        .collect();
     let mut found = BTreeSet::new();
     for published in published_ops(&spec) {
         let route = format!("{} {}", published.method, published.path);
         let is_exempt = exempt.contains(route.as_str());
         for rule in broken_rules(&published, &declared, &routes, is_exempt) {
-            if !(rule == "response" && forbidden.contains(&route)) {
-                found.insert(format!("{rule} {route}"));
-            }
+            found.insert(format!("{rule} {route}"));
         }
     }
     let (_, baseline) = split_baseline();
@@ -1595,7 +1511,7 @@ fn success_responses_match_their_handlers() {
             media["schema"]
         );
     }
-    let floor = build_floor(18, 31, 31);
+    let floor = build_floor(16, 29, 29);
     assert!(
         checked >= floor,
         "only {checked} of {floor} contract rows checked"
@@ -1748,31 +1664,8 @@ fn bodyless_handlers_document_no_body() {
         }
     }
     assert!(
-        checked >= build_floor(5, 5, 5),
+        checked >= build_floor(4, 4, 4),
         "only {checked} routes checked"
-    );
-}
-
-#[test]
-fn unsupported_stubs_document_their_403() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let mut checked = 0;
-    for (edition, method, path) in ALWAYS_FORBIDDEN {
-        let Some(op) = row_op(&ops, edition, method, path) else {
-            continue;
-        };
-        checked += 1;
-        let responses = op["responses"].as_object().unwrap();
-        assert!(responses.contains_key("403"), "{method} {path}: no 403");
-        assert!(
-            !responses.keys().any(|status| status.starts_with('2')),
-            "{method} {path}: the stub never succeeds"
-        );
-    }
-    assert!(
-        checked >= build_floor(1, 0, 0),
-        "only {checked} stubs checked"
     );
 }
 
@@ -1817,7 +1710,7 @@ fn bodies_name_the_fields_their_handlers_use() {
         let needed = sorted_names(needed.map(|name| name.as_str().unwrap().to_string()));
         assert_eq!(needed, *required, "{method} {path} {side}: {schema}");
     }
-    let floor = build_floor(9, 11, 11);
+    let floor = build_floor(3, 4, 4);
     assert!(
         checked >= floor,
         "only {checked} of {floor} body rows checked"

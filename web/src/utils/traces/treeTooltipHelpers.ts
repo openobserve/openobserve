@@ -22,8 +22,7 @@ import { gt, raw } from "@/types/i18n";
 
 /**
  * Emphasise a metric label. The markup lives here rather than in the message so
- * the translations stay plain text (same rationale as `chip()` in
- * `alerts/anomalySummaryGenerator.ts`).
+ * the translations stay plain text.
  */
 const bold = (value: string) => `<strong>${value}</strong>`;
 

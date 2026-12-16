@@ -22,6 +22,7 @@ import ExperimentBrowser from "./ExperimentBrowser.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { makeExperiment } from "@/enterprise/views/AIObservability/experimentTestFixtures";
 import type { ExperimentScoreSummary } from "@/services/llm-experiments.service";
+import type { LlmDataset } from "@/services/llm-datasets.service";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { createStore } from "vuex";
 import { writeEditorDraft } from "@/utils/drafts/editorDraftStore";
@@ -42,13 +43,13 @@ const toast = vi.fn();
 const compareExperiments = vi.fn();
 vi.mock("@/services/llm-experiments.service", () => ({
   default: {
-    clone: (...a: any[]) => cloneExperiment(...a),
-    setBaseline: (...a: any[]) => setBaseline(...a),
-    clearBaseline: (...a: any[]) => clearBaseline(...a),
-    compare: (...a: any[]) => compareExperiments(...a),
+    clone: (...a: unknown[]) => cloneExperiment(...a),
+    setBaseline: (...a: unknown[]) => setBaseline(...a),
+    clearBaseline: (...a: unknown[]) => clearBaseline(...a),
+    compare: (...a: unknown[]) => compareExperiments(...a),
   },
 }));
-vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (...a: any[]) => toast(...a) }));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (...a: unknown[]) => toast(...a) }));
 // No disclosure is the healthy answer, so a rising "% true" is a regression.
 vi.mock("@/services/online-evals.service", () => ({
   default: {
@@ -73,6 +74,17 @@ vi.mock("vue-i18n", () => ({
 
 const store = createStore({
   state: { selectedOrganization: { identifier: "acme" }, userInfo: { email: "me@x.io" } },
+});
+
+const dataset = (id: string, name: string): LlmDataset => ({
+  id,
+  name,
+  description: null,
+  globalVersion: 1,
+  writeVersion: 1,
+  itemCount: 0,
+  tags: [],
+  sources: { trace: 0, annotation: 0, manual: 0 },
 });
 
 const experiment = (id: string, datasetId: string, createdAt: number) =>
@@ -196,7 +208,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [running, experiment("done", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -232,14 +244,14 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [scoring],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
 
     const cell = wrapper.get('[data-test="cell-status-scoring"]');
-    expect(cell.text()).toContain("Scoring");
-    expect(cell.text()).not.toContain("Completed");
+    expect(cell.text()).toContain("aiObservability.experiments.statusLabel.scoring");
+    expect(cell.text()).not.toContain("statusLabel.completed");
     expect(cell.text()).not.toContain("task execution finished");
   });
 
@@ -252,7 +264,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -271,7 +283,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -296,7 +308,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [],
-        datasets: [] as any,
+        datasets: [],
         loading: true,
       },
       global: { stubs, plugins: [store] },
@@ -308,7 +320,7 @@ describe("ExperimentBrowser", () => {
       "ai-experiment-dataset-filter",
       "ai-experiment-name-search",
       "ai-experiment-compare",
-      "ai-experiment-refresh",
+      "ai-experiment-refresh-btn",
     ]) {
       expect(wrapper.find(`[data-test="${control}"]`).exists()).toBe(true);
     }
@@ -321,7 +333,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
         loading: true,
       },
       global: { stubs, plugins: [store] },
@@ -340,12 +352,12 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
 
-    await wrapper.get('[data-test="ai-experiment-refresh"]').trigger("click");
+    await wrapper.get('[data-test="ai-experiment-refresh-btn"]').trigger("click");
     expect(wrapper.emitted("refresh")).toHaveLength(1);
   });
 
@@ -354,10 +366,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("alpha", "dataset-a", 1), experiment("beta", "dataset-b", 2)],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -373,6 +382,24 @@ describe("ExperimentBrowser", () => {
     expect(wrapper.find('[data-test="ai-experiment-row-alpha"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="ai-experiment-row-beta"]').exists()).toBe(false);
     expect(wrapper.find("button input, button button").exists()).toBe(false);
+  });
+
+  it("draws a search that matches no experiment as the shared no-results state", async () => {
+    const wrapper = mount(ExperimentBrowser, {
+      props: {
+        orgId: "acme",
+        experiments: [experiment("alpha", "dataset-a", 1)],
+        datasets: [dataset("dataset-a", "Dataset A")],
+      },
+      global: { stubs, plugins: [store] },
+    });
+
+    await wrapper.get('[data-test="ai-experiment-name-search"]').setValue("zzz");
+    await flushPromises();
+
+    const empty = wrapper.find('[data-test="ai-experiments-empty-filtered"]');
+    expect(empty.classes()).toContain("o2-empty-state--hero");
+    expect(empty.text()).toContain("aiObservability.experiments.emptyFiltered");
   });
 
   it("calls clearBaseline when the pin is clicked on the current baseline", async () => {
@@ -398,7 +425,7 @@ describe("ExperimentBrowser", () => {
             scoreSummaries,
           }),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -423,7 +450,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("old", "dataset-a", 1)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -449,7 +476,7 @@ describe("ExperimentBrowser", () => {
             isBaseline: true,
           }),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -475,7 +502,7 @@ describe("ExperimentBrowser", () => {
             isBaseline: true,
           }),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -501,10 +528,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("alpha", "dataset-a", 1), experiment("beta", "dataset-b", 2)],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -535,7 +559,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [row],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -557,17 +581,14 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [first, second],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
       },
       global: { stubs, plugins: [store] },
     });
 
     expect(wrapper.find('[data-test="cell-score:safety-first"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="cell-score:quality-second"]').exists()).toBe(false);
-    expect(wrapper.get('[data-test="cell-score:quality-first"]').text()).toBe("0.800");
+    expect(wrapper.get('[data-test="cell-score:quality-first"]').text()).toBe("0.8");
     expect(wrapper.get('[data-test="cell-score:safety-second"]').text()).toBe("100% true");
   });
 
@@ -580,7 +601,7 @@ describe("ExperimentBrowser", () => {
           experiment("two", "dataset-a", 2),
           experiment("three", "dataset-a", 3),
         ],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -608,7 +629,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as any,
+        datasets: [dataset("dataset-a", "Dataset A")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -630,10 +651,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-b", 2)],
-        datasets: [
-          { id: "dataset-a", name: "Dataset A" },
-          { id: "dataset-b", name: "Dataset B" },
-        ] as any,
+        datasets: [dataset("dataset-a", "Dataset A"), dataset("dataset-b", "Dataset B")],
       },
       global: { stubs, plugins: [store] },
     });
@@ -662,7 +680,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as never,
+        datasets: [dataset("dataset-a", "Dataset A")] as never,
       },
       global: { stubs, plugins: [store] },
     });
@@ -688,7 +706,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [experiment("one", "dataset-a", 1), experiment("two", "dataset-a", 2)],
-        datasets: [{ id: "dataset-a", name: "Dataset A" }] as never,
+        datasets: [dataset("dataset-a", "Dataset A")] as never,
       },
       global: { stubs, plugins: [store] },
     });
@@ -717,7 +735,7 @@ describe("ExperimentBrowser", () => {
       }),
     ];
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [row], datasets: [] as any },
+      props: { orgId: "acme", experiments: [row], datasets: [] },
       global: { stubs, plugins: [store] },
     });
 
@@ -745,7 +763,7 @@ describe("ExperimentBrowser", () => {
     });
     const pr = makeExperiment({ id: "pr", name: "pr", createdAt: 2, scoreSummaries: leak(23) });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -771,7 +789,7 @@ describe("ExperimentBrowser", () => {
     });
     const pr = makeExperiment({ id: "pr", name: "pr", createdAt: 2, scoreSummaries: leak(23) });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await wrapper.get('[data-test="ai-experiment-name-search"]').setValue("pr");
@@ -797,7 +815,7 @@ describe("ExperimentBrowser", () => {
       props: {
         orgId: "acme",
         experiments: [rerun("r2", 2, 18), rerun("r1", 1, 15)],
-        datasets: [] as any,
+        datasets: [],
       },
       global: { stubs, plugins: [store] },
     });
@@ -840,7 +858,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: leak(23),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, dsv11], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, dsv11], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -886,7 +904,7 @@ describe("ExperimentBrowser", () => {
       clientScoreSummaries: clientLeak(23),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -894,8 +912,11 @@ describe("ExperimentBrowser", () => {
     const column = "score:client:cfg-leak:ci_leak";
     const columns = wrapper.findComponent(stubs.OTable).props("columns") as OTableColumnDef[];
     const header = columns.find((entry) => entry.id === column);
+    // The header keeps the short name and its client mark; the tooltip names the key.
     expect(header?.header).toBe("experimentsAtScale.clientScore leak");
-    expect(header?.meta?.headerTooltip).toBe("experimentsAtScale.clientScoreTooltip ci_leak");
+    expect(header?.meta?.headerTooltip).toBe(
+      "experimentsAtScale.clientScore leak — experimentsAtScale.clientScoreTooltip ci_leak",
+    );
     expect(wrapper.get(`[data-test="cell-${column}-sdk-pr"]`).text()).toContain("41% true");
 
     const outcome = wrapper.get('[data-test="ai-experiment-outcome-sdk-pr"]').text();
@@ -944,7 +965,7 @@ describe("ExperimentBrowser", () => {
           flaky("f4", 5, 23),
           flaky("f5", 6, 0, "cancelled"),
         ],
-        datasets: [] as any,
+        datasets: [],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -956,7 +977,7 @@ describe("ExperimentBrowser", () => {
     expect(outcome).toContain("experimentsAtScale.outcome.regressed");
     expect(outcome).toContain("leak −10.7");
     expect(wrapper.get('[data-test="ai-experiment-newer-rerun-f4"]').text()).toContain(
-      "experimentsAtScale.newerRerun Cancelled",
+      "experimentsAtScale.newerRerun aiObservability.experiments.statusLabel.cancelled",
     );
     expect(wrapper.get('[data-test="ai-experiment-spread-f4-leak"]').text()).toContain(
       "experimentsAtScale.spread 4 ",
@@ -985,7 +1006,7 @@ describe("ExperimentBrowser", () => {
           makeExperiment({ id: "pr", name: "pr", metadata: { "git.pr": "181" } }),
           makeExperiment({ id: "hand", name: "hand", createdAt: 2 }),
         ],
-        datasets: [] as any,
+        datasets: [],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -1026,7 +1047,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: [...leak(23), tone],
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, partial], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, partial], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -1065,7 +1086,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: latency(0),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, fast], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, fast], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -1088,7 +1109,7 @@ describe("ExperimentBrowser", () => {
       taskOutcomes: { total: 10, succeeded: 0, failed: 10, pending: 0, skipped: 0 },
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [allErr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [allErr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();
@@ -1099,6 +1120,30 @@ describe("ExperimentBrowser", () => {
     expect(
       wrapper.get('[data-test="ai-experiment-baseline-allerr"]').attributes("disabled"),
     ).toBeDefined();
+  });
+
+  it("keeps the execution reason beside the task failures of a failed run", async () => {
+    const failed = makeExperiment({
+      id: "failed",
+      name: "failed",
+      createdAt: 1,
+      status: "execution_failed",
+      executionStatus: "execution_failed",
+      executionStatusReason: "dataset not found",
+      taskOutcomes: { total: 4, succeeded: 1, failed: 3, pending: 0, skipped: 0 },
+    });
+    const wrapper = mount(ExperimentBrowser, {
+      props: { orgId: "acme", experiments: [failed], datasets: [] },
+      global: { stubs, plugins: [store] },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-test="ai-experiment-status-reason-failed"]').text()).toContain(
+      "dataset not found",
+    );
+    expect(wrapper.get('[data-test="ai-experiment-task-failures-failed"]').text()).toContain(
+      "experimentsAtScale.tasksFailed 3 4",
+    );
   });
 
   // The row numbers follow the data, so the data must be in section order.
@@ -1112,7 +1157,7 @@ describe("ExperimentBrowser", () => {
           makeExperiment({ id: "hand", name: "hand", createdAt: 3 }),
           makeExperiment({ id: "pr2", name: "pr2", createdAt: 2, metadata: { "git.pr": "2" } }),
         ],
-        datasets: [] as any,
+        datasets: [],
         syncUrl: true,
       },
       global: { stubs, plugins: [store] },
@@ -1145,7 +1190,7 @@ describe("ExperimentBrowser", () => {
       scoreSummaries: leak(23),
     });
     const wrapper = mount(ExperimentBrowser, {
-      props: { orgId: "acme", experiments: [base, pr], datasets: [] as any },
+      props: { orgId: "acme", experiments: [base, pr], datasets: [] },
       global: { stubs, plugins: [store] },
     });
     await flushPromises();

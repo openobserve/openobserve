@@ -3,7 +3,8 @@
     <!-- The graph's own legend lives in the canvas, so switching Graph/Tree never resizes this row. -->
     <div
       data-test="service-graph-toolbar"
-      class="flex flex-wrap items-center gap-2 gap-y-1 p-1.5 pb-0"
+      class="flex flex-wrap items-center gap-2 gap-y-1"
+      :class="pageEdge ? 'px-page-edge pt-1.5' : 'p-1.5 pb-0'"
     >
       <!-- Stream selector (hidden when a parent drives selection, e.g. the
            Agent Graph page which selects by agent). -->
@@ -387,6 +388,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** A full-bleed page: the toolbar sits on the page's edge, in line with the scope row above. */
+    pageEdge: {
+      type: Boolean,
+      default: false,
+    },
     // Same idea as `hideStreamSelector`: the standalone Service Graph page
     // renders the search box in its own subnav row beside the stream picker,
     // so the built-in one must not render twice.
@@ -525,6 +531,26 @@ export default defineComponent({
 
     const chartRendererRef = ref<any>(null);
     const graphContainerRef = ref<HTMLElement | null>(null);
+    // clientWidth is not reactive, so the layout tracks the container through an observer; whole pixels stop sub-pixel rebuilds.
+    const containerWidth = ref(0);
+    let containerObserver: ResizeObserver | null = null;
+    const measureContainer = (el: HTMLElement) => {
+      const width = Math.round(el.clientWidth);
+      if (width !== containerWidth.value) containerWidth.value = width;
+    };
+    watch(
+      graphContainerRef,
+      (el) => {
+        containerObserver?.disconnect();
+        containerObserver = null;
+        if (!el) return;
+        measureContainer(el);
+        if (typeof ResizeObserver === "undefined") return;
+        containerObserver = new ResizeObserver(() => measureContainer(el));
+        containerObserver.observe(el);
+      },
+      { immediate: true, flush: "post" },
+    );
 
     const searchFilter = ref("");
 
@@ -811,7 +837,7 @@ export default defineComponent({
     // A focus view opens its side panel, so the graph is laid out in the width beside it and drawn
     // there at full size; a redraw keeps it there with no pan or zoom.
     const networkCanvas = () => {
-      const chartWidth = graphContainerRef.value?.clientWidth || 1200;
+      const chartWidth = containerWidth.value || 1200;
       return {
         width: props.focusNode ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
         height: graphContainerRef.value?.clientHeight || 700,
@@ -864,6 +890,7 @@ export default defineComponent({
               graphContainerRef.value?.clientHeight || 700,
               // Agent highlighting (tint/size/ping) only on the Agent Graph page.
               props.agentHighlight,
+              canvas.chartWidth,
             )
           : convertServiceGraphToNetwork(
               filteredGraphData.value,
@@ -1655,8 +1682,18 @@ export default defineComponent({
     );
 
     let unmounted = false;
+    // The in-flight topology request, aborted by Cancel and on unmount.
+    let loadController: AbortController | null = null;
+    const cancel = () => {
+      loadController?.abort();
+      loadController = null;
+      loading.value = false;
+    };
     onBeforeUnmount(() => {
       unmounted = true;
+      containerObserver?.disconnect();
+      containerObserver = null;
+      cancel();
       edgeHover.dispose();
       // Clear any pending tooltip setup
       if (pendingTooltipSetup) {
@@ -1696,6 +1733,8 @@ export default defineComponent({
 
       loading.value = true;
       error.value = null;
+      const controller = new AbortController();
+      loadController = controller;
 
       // Clear cache to force chart regeneration with fresh data
       lastChartOptions = null;
@@ -1726,6 +1765,7 @@ export default defineComponent({
           around: props.around,
           incidents: props.incidents,
           aroundIncidents: props.incidents && props.aroundIncidents,
+          signal: controller.signal,
         });
         const raw: TopologyResponse = response?.data ?? {};
         const { nodes, edges } = mapTopologyResponse(raw);
@@ -1771,6 +1811,7 @@ export default defineComponent({
         lastRunAt.value = Date.now();
         loadedInputs = inputs;
       } catch (err: any) {
+        if (controller.signal.aborted) return;
         console.error("Failed to load service graph:", err);
         emit("load-failed", err.response?.status);
 
@@ -1790,7 +1831,10 @@ export default defineComponent({
             err.response?.data?.message || err.message || t("traces.serviceGraph.errorLoadFailed");
         }
       } finally {
-        loading.value = false;
+        if (loadController === controller) {
+          loadController = null;
+          loading.value = false;
+        }
       }
       if (!unmounted && loadInputsKey() !== inputs) await loadServiceGraph();
     };
@@ -2035,6 +2079,7 @@ export default defineComponent({
     // unwraps refs, which would hand the parent a non-reactive snapshot).
     expose({
       refresh: loadServiceGraph,
+      cancel,
       loading,
       lastRunAt,
       onStreamFilterChange,

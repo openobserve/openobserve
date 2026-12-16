@@ -41,9 +41,9 @@ use crate::alerts::incident_links::{Listed, listed_in_window, overlay, services_
 use crate::authz::{
     StreamAccessChecker, check_each,
     list::{
-        AuthzUnavailable, Bypass, Identity, LegacyChecks, ListCaller, ListMode, ObjectRef,
-        ObjectsQuery, OrgWideCheck, SITE_SERVICE_GRAPH, Scope, ShadowComparison, StreamAnswer,
-        StreamSet, answer_in_mode_with, request_wide_answers, scoped_type_answers,
+        AfterError, AuthzUnavailable, Bypass, Identity, LegacyChecks, ListCaller, ListMode,
+        ObjectRef, ObjectsQuery, OrgWideCheck, SITE_SERVICE_GRAPH, Scope, ShadowComparison,
+        StreamAnswer, StreamSet, answer_in_mode_with, request_wide_answers, scoped_type_answers,
     },
 };
 
@@ -256,36 +256,6 @@ pub fn trace_stream_object<'a>(stream: &'a str, placeholder: &str) -> Option<Obj
 }
 
 /// GetEdgeTrend (Enterprise)
-#[utoipa::path(
-    get,
-    path = "/{org_id}/traces/service_graph/edge/history",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "GetServiceGraphEdgeTrend",
-    summary = "Get latency trend for a specific service graph edge",
-    description = "Returns per-step request, error and client latency points for a client→server edge (default: last 24 hours). Only the trace streams the user may read are included.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("client_service" = Option<String>, Query, description = "Source service name"),
-        ("server_service" = Option<String>, Query, description = "Target service name"),
-        ("start_time" = Option<i64>, Query, description = "Start time (microseconds)"),
-        ("end_time" = Option<i64>, Query, description = "End time (microseconds)"),
-        ("stream_name" = Option<String>, Query, description = "Trace stream filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::EdgeTrendResponse),
-        (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days), or a service or stream name the metrics query cannot quote", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, or the user may not read the requested trace stream or any trace stream"),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-        (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
-            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg(feature = "enterprise")]
 pub async fn get_edge_history(
     org_id: &str,
@@ -488,7 +458,7 @@ async fn listed_incidents(
     if query.incidents != Some(true) {
         return Ok(None);
     }
-    let allowed = crate::auth::check_permissions(
+    let allowed = crate::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -499,7 +469,11 @@ async fn listed_incidents(
         false,
         false,
     )
-    .await;
+    .await
+    .map_err(|e| {
+        use crate::authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response};
+        unavailable_response(SITE_PERMISSION_CHECK, e)
+    })?;
     if let Some(refusal) = incidents_refusal(allowed) {
         return Err(refusal);
     }
@@ -864,7 +838,7 @@ async fn legacy_trace_stream_set<'s>(
         .filter(|stream| stream.as_str() != placeholder)
         .map(|stream| (StreamType::Traces, stream.clone()))
         .collect();
-    Some(check_each(checker, user_id, org_id, wanted).await)
+    Some(check_each(checker, user_id, org_id, wanted, AfterError::Continue).await)
 }
 
 /// `None` when the user may read no requested stream, which the handlers answer with 403.
@@ -1509,7 +1483,7 @@ mod tests {
             )
         };
         checker.fail_stream_read_once(user, "other");
-        assert_eq!(read().await, Ok(Some(vec!["sel".into()])));
+        assert_eq!(read().await, Err(UnavailableReason::Timeout.into()));
 
         checker.set_list_mode(user, ListMode::On);
         checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
@@ -2074,20 +2048,15 @@ mod tests {
     fn graph_routes_document_the_authz_unavailable_response() {
         use utoipa::Path;
 
-        for operation in [
-            __path_get_current_topology::operation(),
-            __path_get_edge_history::operation(),
-        ] {
-            let docs = serde_json::to_value(operation).unwrap();
-            let unavailable = &docs["responses"]["503"];
-            assert!(unavailable["headers"]["Retry-After"].is_object());
-            assert!(unavailable["headers"]["X-O2-Authz"].is_object());
-            let schema = &unavailable["content"]["application/json"]["schema"];
-            assert_eq!(
-                schema["properties"]["error_code"]["example"],
-                "authz_unavailable"
-            );
-        }
+        let docs = serde_json::to_value(__path_get_current_topology::operation()).unwrap();
+        let unavailable = &docs["responses"]["503"];
+        assert!(unavailable["headers"]["Retry-After"].is_object());
+        assert!(unavailable["headers"]["X-O2-Authz"].is_object());
+        let schema = &unavailable["content"]["application/json"]["schema"];
+        assert_eq!(
+            schema["properties"]["error_code"]["example"],
+            "authz_unavailable"
+        );
     }
 
     #[test]
