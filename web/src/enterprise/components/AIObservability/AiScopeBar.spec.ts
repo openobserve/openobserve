@@ -351,16 +351,17 @@ describe("AiScopeBar", () => {
     ]);
   });
 
-  it("hides Env when the data has a single env", () => {
+  it("keeps Env and Version for an agent with a single env and version", () => {
     const scope = makeScope({ agents: ref([agent("solo", "prod", "1", 1)]) });
     const w = mountBar(
       { filterMode: "agent", selectedAgentName: "solo", selectedEnv: "prod" },
       scope,
     );
-    expect(select(w, "aiObservability.scope.env")).toBeUndefined();
+    expect(optionValues(w, "aiObservability.scope.env")).toEqual(["prod"]);
+    expect(optionValues(w, "aiObservability.scope.version")).toEqual([ALL_AGENTS_VALUE, "1"]);
   });
 
-  it("shows Version only for a picked agent with more than one version, unless the page opts out", () => {
+  it("shows Version in agent mode unless the page opts out", () => {
     const props = { filterMode: "agent", selectedAgentName: "checkout", selectedEnv: "prod" };
     expect(optionValues(mountBar(props), "aiObservability.scope.version")).toEqual([
       ALL_AGENTS_VALUE,
@@ -374,11 +375,14 @@ describe("AiScopeBar", () => {
   });
 
   it("an env pick on the picked agent moves to that env on every version", async () => {
-    const w = mountBar({ filterMode: "agent", selectedAgentName: "checkout", selectedEnv: "prod" });
+    const scope = makeScope();
+    const w = mountBar(
+      { filterMode: "agent", selectedAgentName: "checkout", selectedEnv: "prod" },
+      scope,
+    );
     select(w, "aiObservability.scope.env")?.vm.$emit("update:modelValue", "staging");
     await w.vm.$nextTick();
-    expect(w.emitted("update:selectedEnv")?.at(-1)).toEqual(["staging"]);
-    expect(w.emitted("update:selectedVersion")?.at(-1)).toEqual([ALL_AGENTS_VALUE]);
+    expect(scope.selectAgentByScope).toHaveBeenCalledWith("staging", "checkout", "", "llm");
     expect(w.emitted("agent-pick")).toHaveLength(1);
   });
 
@@ -458,6 +462,30 @@ describe("AiScopeBar", () => {
       ]);
       expect(w.find('[data-test="sessions-list-stream-selector"]').exists()).toBe(false);
       expect(w.find('[data-test="sessions-list-stream-count"]').exists()).toBe(false);
+    });
+
+    it("runs Env → Agent → Version → Stream in agent mode, the env narrowing the agents", () => {
+      const w = toggleBar({
+        filterMode: "agent",
+        selectedAgentName: "search",
+        selectedEnv: "prod",
+      });
+      const order = w
+        .findAll('[data-test^="sessions-list-cascade-"]')
+        .map((e) => e.attributes("data-test"));
+      expect(order).toEqual([
+        "sessions-list-cascade-env",
+        "sessions-list-cascade-agent",
+        "sessions-list-cascade-version",
+        "sessions-list-cascade-stream",
+      ]);
+      expect(optionValues(w, "aiObservability.scope.env")).toEqual(["prod", "staging"]);
+      const staging = toggleBar({
+        filterMode: "agent",
+        selectedAgentName: "checkout",
+        selectedEnv: "staging",
+      });
+      expect(optionValues(staging, "aiObservability.scope.agent")).toEqual(["checkout"]);
     });
 
     it("offers the agent's streams only when it writes to more than one", () => {
