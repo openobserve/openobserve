@@ -19999,7 +19999,6 @@
       "empty": "Keine Spans entsprechen diesem Filter im ausgewählten Zeitraum",
       "loadFailed": "Die Gruppen konnten nicht geladen werden"
     },
-    "nlNeedsSql": "Diese Frage benötigt SQL; öffnen Sie sie in Logs",
     "scope": {
       "label": "Bereich",
       "all": "Alle Spans",

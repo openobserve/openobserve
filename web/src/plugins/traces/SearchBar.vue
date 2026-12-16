@@ -1107,11 +1107,16 @@ export default defineComponent({
     const isAiEnabled = computed(
       () => config.isEnterprise === "true" && Boolean(store.state.zoConfig.ai_enabled),
     );
-    const toTracesFilter = (sql: string): string | null => {
+    const toTracesFilter = (sql: string): string => {
       if (searchObj.meta.sqlMode) return sql;
       const filter = nlSqlToTracesFilter(sql, tracesParser.value);
-      if (filter === null) toast({ message: t("traces.nlNeedsSql"), variant: "warning" });
-      return filter;
+      if (filter !== null) return filter;
+      // The assistant wrote this statement, so the checks that tell typed SQL from prose do not apply.
+      if (searchObj.meta.searchMode === "spans") {
+        noteFilterText(searchObj.data.editorValue);
+        takeTypedSql(sql);
+      }
+      return sql;
     };
 
     const {
