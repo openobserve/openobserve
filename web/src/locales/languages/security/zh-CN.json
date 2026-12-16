@@ -456,6 +456,13 @@
         "action": "操作",
         "object": "对象",
         "host": "主机"
+      },
+      "response": {
+        "inCase": "所属案例",
+        "waiting": "响应等待批准 | {n} 个响应等待批准",
+        "running": "响应运行中",
+        "unavailable": "响应未加载",
+        "open": "未解决"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "概览",
         "alerts": "告警",
         "timeline": "时间线",
-        "analysis": "分析"
+        "analysis": "分析",
+        "response": "响应"
       },
       "detections": "此案件中的检测",
       "noDetections": "尚未记录检测",
@@ -868,7 +876,40 @@
       "showAllEntities": "显示所有 {label}",
       "moreEntitiesHidden": "还有 {n} 个",
       "showFewerEntities": "显示更少",
-      "linkedIncidentTip": "已升级为 {n} 个事件"
+      "linkedIncidentTip": "已升级为 {n} 个事件",
+      "response": {
+        "analyzing": "分析中",
+        "analyzingFor": "分析中 · {elapsed}",
+        "analysisFailed": "分析失败",
+        "needsApproval": "需要批准",
+        "responseRunning": "响应运行中",
+        "responseFailed": "响应失败",
+        "responseUnavailable": "响应未加载",
+        "countFailed": "无法加载“需要批准”的数量。",
+        "statusFailed": "无法加载响应状态。",
+        "waitingTip": "需要批准：{n}",
+        "closeWaiting": "等待批准的响应将被拒绝。",
+        "closePlanning": "正在规划中的响应在计划就绪后将被拒绝。",
+        "closeRunning": "运行中的响应将继续完成。"
+      },
+      "analysis": {
+        "off": "此处无法进行分析：{reason}",
+        "running": "分析运行中 · {elapsed}",
+        "runningNote": "您可以继续工作；结果将显示在此处。",
+        "stage": "第 {n} 步，共 {total} 步：{stage}",
+        "stop": "停止",
+        "failed": "分析已停止，没有结果。",
+        "earlier": "更早的分析",
+        "report": "报表",
+        "state": {
+          "running": "运行中",
+          "waiting_input": "等待回答",
+          "completed": "已完成",
+          "failed": "失败",
+          "cancelled": "已取消"
+        },
+        "stepRunning": "运行中"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

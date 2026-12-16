@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "Ten incydent został eskalowany ze sprawy {case}. Jego analiza i reakcje pochodzą ze sprawy, więc prace wykonane tam są widoczne tutaj.",
+          "linked": "Sprawa {case} jest powiązana z tym incydentem. Jej reakcja jest tutaj wyświetlana obok uruchomień samego incydentu; analiza na tej stronie dotyczy tego incydentu.",
+          "theCase": "sprawa bezpieczeństwa",
+          "open": "Otwórz sprawę",
+          "loading": "Ładowanie analizy sprawy…",
+          "failed": "Nie udało się wczytać analizy sprawy.",
+          "sourceLoading": "Ładowanie analizy…",
+          "sourceFailed": "Nie udało się sprawdzić, czy ten incydent został otwarty przez sprawę bezpieczeństwa, więc nie pokazano analizy."
+        },
         "reanalyzingFresh": "Ponowna analiza od zera…",
         "reanalyzingBuildOnPrevious": "Kontynuowanie na podstawie poprzedniego raportu…",
         "resumingFrom": "Wznawianie od „{step}”…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "Wątek analizy",
         "live": "Na żywo",
+        "fromCase": "Ze sprawy",
+        "fromCaseNote": "Ta analiza należy do sprawy. Otwórz sprawę, aby o nią zapytać lub przeprowadzić analizę ponownie.",
         "saved": "Zapisany",
         "stepCount": "{count} krok | {count} kroków",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "Okno",
         "servicesLabel": "Usługi",
         "inThisIncident": "W tym incydencie",
+        "inThisCase": "W tej sprawie",
         "firedOnce": "Wyzwolony raz",
         "span": "{start} do {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "Sprawdzenie wypada gorzej. Zaproponuj zmianę, która cofa zatwierdzone kroki.",
       "planChanged": "Plan się zmienił; przejrzyj go ponownie",
       "approveFailed": "Nie udało się zapisać zatwierdzenia. Spróbuj ponownie.",
+      "keepBlockingStopped": "Zatwierdzono. Automatyczne blokowanie zostało jednocześnie zatrzymane, więc kolejne adresy IP będą wymagały zatwierdzenia.",
       "declineFailed": "Nie udało się odrzucić żądania. Spróbuj ponownie.",
       "cancelFailed": "Nie udało się anulować uruchomienia. Spróbuj ponownie.",
       "replanFailed": "Nie udało się zażądać nowego planu. Spróbuj ponownie.",
@@ -38359,7 +38373,12 @@
       "onRunPage": "Zatwierdzenia są wyświetlane na stronie uruchomienia w OpenObserve. Skonfiguruj Slack, aby otrzymywać je także w Slacku.",
       "lapsesAt": "Wygasa o {time}",
       "lapsesOn": "Wygasa {time}",
+      "lapsesLeft": "{when} · pozostało {left}",
       "decline": "Odrzuć",
+      "declineReasonLabel": "Dlaczego odrzucić?",
+      "declineReasonPlaceholder": "Co powinno się stać zamiast tego lub dlaczego zmiana nie jest potrzebna",
+      "declineReasonTimeline": "Podaj powód. Trafi on na oś czasu.",
+      "declineReasonRequired": "Podaj powód.",
       "askDifferent": "Poproś o inny plan",
       "approve": "Zatwierdź i kontynuuj",
       "noteLabel": "Co nowy plan powinien zrobić inaczej?",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "Zobacz ten przebieg | Zobacz najnowszy przebieg",
       "heldWhilePlanning": "Podczas analizy podjęło próbę zmiany, więc to wywołanie zostało wstrzymane i nie wykonane: {tools}. | Podczas analizy podjęło próbę {count} zmian, więc te wywołania zostały wstrzymane i nie wykonane: {tools}.",
       "declined": "To żądanie zostało odrzucone. Nic nie zostało zmienione.",
+      "declinedReason": "Podany powód: {reason}",
       "correctPlan": "Popraw ten plan",
       "partialFix": "Częściowa poprawka",
       "partialFixLeaves": "Pozostaje niewykonane: {text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCP",
         "startsFrom": "Uruchamiany przez",
         "approval": "Zatwierdzenie",
-        "savedBy": "Zapisane przez"
+        "savedBy": "Zapisane przez",
+        "standing": "Stałe zatwierdzenia"
       },
       "kind": {
         "person": "Osoba go uruchamia"
@@ -38600,6 +38621,127 @@
       "run": "Uruchomienie",
       "runLocked": "{run} to bieżące uruchomienie tego incydentu. Nowe uruchomienie może rozpocząć się po jego zakończeniu.",
       "empty": "Żadne AutoResolve nie zostało uruchomione dla tego incydentu i żadne nie jest zapisane dla jego alertów."
+    },
+    "response": {
+      "case": {
+        "note": "Jedno uruchomienie na sprawę w danym momencie. Najpierw pyta, zanim cokolwiek zmieni.",
+        "newRun": "Nowe uruchomienie dla tej sprawy",
+        "loadFailed": "Nie udało się wczytać AutoResolve dla tej sprawy.",
+        "runLocked": "{run} to bieżące uruchomienie tej sprawy. Nowe uruchomienie można rozpocząć po jego zakończeniu.",
+        "related": "Zapisane AutoResolve dla wykryć tej sprawy",
+        "emptyTitle": "Brak AutoResolve dla wykryć tej sprawy.",
+        "empty": "AutoResolve szuka przyczyny, gdy wykrycie zostanie wyzwolone, i pyta, zanim cokolwiek zmieni. Przypisz jedno do wykrycia, aby zobaczyć tutaj reakcje."
+      },
+      "noAccess": "Nie możesz wyświetlić reakcji dla tej sprawy. Poproś administratora o dostęp do podglądu AutoResolve.",
+      "sharedNote": "Udostępnione w sprawie bezpieczeństwa. Jedno aktywne uruchomienie naraz. Pyta, zanim cokolwiek zmieni.",
+      "linkedCase": "Ze sprawy {case}",
+      "attach": "Przypisz jedno",
+      "moreDetections": "i jeszcze {n} wykrycie | i jeszcze {n} wykryć",
+      "noun": {
+        "ip": "IP | IP",
+        "user": "użytkownik | użytkownicy",
+        "host": "host | hosty",
+        "other": "adres lub użytkownik | adresy i użytkownicy"
+      },
+      "keep": {
+        "label": "Także {verb} nowe {nouns} w ten sam sposób na każdej otwartej sprawie, bez pytania",
+        "hint": "To samo narzędzie {mcp} i ten sam cel · aż do zatrzymania",
+        "verb": "obsługuj"
+      },
+      "status": {
+        "proposed": "Oczekuje na zatwierdzenie",
+        "approved": "Zatwierdzono",
+        "submitted": "Zmiana przesłana · oczekiwanie na weryfikację uruchomienia",
+        "blocked": "Zablokowane · {ago} temu",
+        "declined": "Odrzucono",
+        "failed": "Niepowodzenie",
+        "elsewhere": "Zablokowane w sprawie {title}",
+        "elsewhereHeld": "Obsługiwane w sprawie {title} · {state}",
+        "elsewhereHandled": "Obsługiwane w sprawie {title}",
+        "held": {
+          "waiting": "oczekiwanie na zatwierdzenie",
+          "planning": "planowanie",
+          "submitted": "zmiana przesłana"
+        },
+        "skipped": "Pominięto · na liście dozwolonych {list}",
+        "viewRun": "Wyświetl uruchomienie",
+        "unblock": "Odblokuj"
+      },
+      "entitiesTitle": "Adresy i użytkownicy w reakcjach",
+      "notInResponse": "{n} inny wpis w tej sprawie nie ma jeszcze reakcji. | {n} innych wpisów w tej sprawie nie ma jeszcze reakcji.",
+      "elsewhereOne": "Brak potrzeby reakcji dla {value}",
+      "elsewhereWhy": "Zostało zablokowane o {time} w sprawie {case}. Jego wyzwolenia w tej sprawie pochodzą sprzed tego momentu, więc nic tu nie zaproponowano. Nowe ataki po blokadzie zostałyby ponownie sprawdzone.",
+      "elsewhereMany": "Brak potrzeby reakcji dla {n} {nouns} | Brak potrzeby reakcji dla {n} {nouns}",
+      "elsewhereManyWhy": "Każde zostało zablokowane w innej sprawie, a jego wyzwolenia tutaj pochodzą sprzed tej blokady, więc nic tu nie zaproponowano. Nowe ataki po blokadzie zostałyby ponownie sprawdzone.",
+      "earlierRuns": "Wcześniejsze uruchomienia",
+      "skippedOne": "Pominięto {value} · na liście dozwolonych {list}",
+      "skippedWhy": "Reakcje pomijają wpisy na liście dozwolonych w organizacji, więc nie rozpoczęto dla niego uruchomienia. Aby umożliwić jego zablokowanie, usuń je z tej listy dozwolonych. | Reakcje pomijają wpisy na liście dozwolonych w organizacji, więc nie rozpoczęto dla nich uruchomienia. Aby umożliwić ich zablokowanie, usuń je z tych list dozwolonych w organizacji.",
+      "openAllowlists": "Otwórz listy dozwolonych",
+      "noRun": "Brak uruchomienia",
+      "linkedNote": "Uruchomienia tego incydentu i reakcja jego powiązanej sprawy | Uruchomienia tego incydentu i reakcje jego powiązanych spraw",
+      "linkedEmpty": "Brak jeszcze uruchomienia AutoResolve w tej sprawie.",
+      "thisIncident": "Ten incydent",
+      "skippedMany": "Pominięto {n} adres lub użytkownika · na listach dozwolonych | Pominięto {n} adresów i użytkowników · na listach dozwolonych",
+      "run": {
+        "standingReason": "Wymaga zatwierdzenia: {reason}",
+        "folds": "Plan zaktualizowano raz po pojawieniu się nowych wpisów | Plan zaktualizowano {n} razy po pojawieniu się nowych wpisów",
+        "covers": "Obejmuje {n} {nouns}: {values} | Obejmuje {n} {nouns}: {values}",
+        "actsOn": "Działa na {n} {nouns} | Działa na {n} {nouns}",
+        "actsOnWarning": "Ten plan działa także na {n} {nouns} z poniższej listy. Zatwierdzenie zmieni również ten element. | Ten plan działa także na {n} {nouns} z poniższej listy. Zatwierdzenie zmieni również te elementy.",
+        "targetsUnchecked": "Nie udało się sprawdzić celów. Elementy, które osoba odrzuciła, odblokowała lub dodała do listy dozwolonych, nie są oznaczone, więc przeczytaj kroki przed zatwierdzeniem.",
+        "started": "{by} · rozpoczęto {ago} temu",
+        "steps": "Kroki",
+        "approvedBy": "Zatwierdzone przez {name}",
+        "nothingChanged": "Nic nie zostało zmienione.",
+        "startAgain": "Uruchom ponownie"
+      },
+      "standing": {
+        "title": "Automatyczne blokowanie nowych {nouns} · zatwierdzone przez {by} · {count}",
+        "scope": "To samo narzędzie {mcp} i ten sam cel, w dowolnej otwartej sprawie, dopóki ktoś tego nie zatrzyma.",
+        "blocked": "Zablokowano {n} {nouns} | Zablokowano {n} {nouns}",
+        "noneYet": "jeszcze nie zablokowano żadnych {nouns}",
+        "listTitle": "Blokuje nowe {nouns} w ten sam sposób w dowolnej otwartej sprawie",
+        "grantLine": "{mcp} · narzędzie: {tool} · cel: {target} · zatwierdzone przez {by} w dniu {at} · {count}",
+        "stop": "Zatrzymaj",
+        "stopAll": "Zatrzymaj dla wszystkich spraw",
+        "confirmTitle": "Zatrzymać automatyczne blokowanie nowych {nouns} dla wszystkich spraw?",
+        "confirmBody": "To zatrzymuje automatyczne blokowanie we wszystkich otwartych sprawach, nie tylko w tej. Po tym nie rozpocznie się żadna nowa blokada; już zatwierdzona zostanie dokończona. Elementy już zablokowane pozostaną zablokowane.",
+        "stopFailed": "Nie udało się zatrzymać automatycznego blokowania."
+      },
+      "target": {
+        "declined": "Odrzucone przez osobę",
+        "unblocked": "Odblokowane przez osobę",
+        "allowlisted": "Na liście dozwolonych {list}",
+        "elsewhere": "Wstrzymane w sprawie {title}",
+        "blocked": "Już zablokowane w sprawie {title}",
+        "other": "Nie jest jednym z elementów przekazanych temu uruchomieniu"
+      },
+      "unblock": {
+        "title": "Odblokować {value}?",
+        "body": "{value} trafia teraz na listę dozwolonych \"Unblocked by AutoResolve\", więc nigdy więcej nie zostanie automatycznie zablokowane. AutoResolve planuje następnie zmianę, która usuwa blokadę, a osoba uprawniona do zatwierdzenia tej zmiany zatwierdza ją, tak jak każdą zmianę.",
+        "reason": "Dlaczego odblokować?",
+        "undo": "Aby ponownie umożliwić jego blokowanie, usuń je z tej listy dozwolonych w sekcji Bezpieczeństwo › Detekcje › Dostrajanie.",
+        "start": "Rozpocznij odblokowanie",
+        "failed": "Nie udało się rozpocząć odblokowania."
+      },
+      "event": {
+        "proposed": "Zaproponowano reakcję dla {values}",
+        "proposedNone": "Zaproponowano reakcję",
+        "approved": "Reakcja zatwierdzona przez {by}",
+        "autoApproved": "Reakcja automatycznie zatwierdzona na podstawie stałej zgody użytkownika {by}",
+        "declined": "Reakcja odrzucona przez {by}",
+        "declinedWithReason": "Reakcja odrzucona przez {by}: “{reason}”",
+        "caseClosed": "Reakcja odrzucona: sprawa zamknięta",
+        "lapsed": "Reakcja wygasła: nikt nie zatwierdził jej na czas",
+        "stopped": "Automatyczne blokowanie zatrzymane przez {by}",
+        "skipped": "Pominięto {values} · na liście dozwolonych {list}",
+        "failed": "Reakcja nie powiodła się dla {values}",
+        "failedNone": "Reakcja nie powiodła się",
+        "worked": "Zablokowano {values}",
+        "workedNone": "Reakcja powiodła się",
+        "ended": "Reakcja zakończona",
+        "covers": "obejmuje {n} {nouns} | obejmuje {n} {nouns}"
+      }
     }
   },
   "autoInvestigate": {
