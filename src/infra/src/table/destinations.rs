@@ -159,6 +159,22 @@ pub async fn get_on<C: ConnectionTrait>(
         .and_then(|row| decode_models(vec![row]).pop()))
 }
 
+/// [`get_on`] with the row locked until the caller's transaction ends, so a check its write
+/// depends on cannot read a row another save is about to replace.
+pub async fn get_for_update_on<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    name: &str,
+) -> Result<Option<destinations::Destination>, Error> {
+    let row = Entity::find()
+        .filter(Column::Org.eq(org_id))
+        .filter(Column::Name.eq(name))
+        .lock_exclusive()
+        .one(db)
+        .await?;
+    Ok(row.and_then(|model| decode_models(vec![(model, None)]).pop()))
+}
+
 /// Whether a row exists under this name, decodable by this binary or not.
 pub async fn exists_row(org_id: &str, name: &str) -> Result<bool, Error> {
     exists_row_on(get_orm_client_ro().await, org_id, name).await

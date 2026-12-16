@@ -1336,6 +1336,15 @@ impl ProcessChannels {
     }
 }
 
+/// What one pipeline destination batch came back with; both texts are safe to show.
+#[cfg(feature = "enterprise")]
+enum BatchSent {
+    /// The receiver's body, capped.
+    Delivered(String),
+    /// Why the batch was not delivered.
+    Failed(String),
+}
+
 async fn join_node_tasks(
     mut tasks: tokio::task::JoinSet<NodeTaskOutput>,
     cancel: Option<&CancellationToken>,
@@ -3081,12 +3090,12 @@ async fn process_destination_node(
             let sent =
                 send_pipeline_batch(&metadata, &dest.name, &endpoint, &data, timeout).await?;
             match sent {
-                Ok(body) => {
+                BatchSent::Delivered(body) => {
                     channels
                         .send_output(&metadata, &node.id, &body.into())
                         .await;
                 }
-                Err(error) => {
+                BatchSent::Failed(error) => {
                     let data_copy: Vec<_> = data.into_iter().map(|v| v.as_ref().clone()).collect();
                     if let Err(send_err) = channels
                         .error_sender
@@ -3113,8 +3122,7 @@ async fn process_destination_node(
     Ok(data_count)
 }
 
-/// One batch to pipeline destination `name`, its header refs resolved for this send only: the
-/// echoed body or the error text, neither showing a fetched value.
+/// One batch to pipeline destination `name`, its header refs resolved for this send only.
 #[cfg(feature = "enterprise")]
 async fn send_pipeline_batch(
     metadata: &ProcessMetadata,
@@ -3122,52 +3130,33 @@ async fn send_pipeline_batch(
     endpoint: &config::meta::destinations::Endpoint,
     data: &[std::sync::Arc<Value>],
     timeout: std::time::Duration,
-) -> Result<Result<String, String>, anyhow::Error> {
+) -> Result<BatchSent, anyhow::Error> {
     use crate::alerts::notifications::secret_headers;
-    let resolved = secret_headers::resolve(&metadata.org_id, name, endpoint).await;
-    match resolved {
-        Err(refused) => Ok(Err(refused.to_string())),
-        Ok(None) => post_pipeline_batch(metadata, endpoint, data, timeout).await,
+    match secret_headers::resolve(&metadata.org_id, name, endpoint).await {
+        Err(refused) => Ok(BatchSent::Failed(refused.to_string())),
+        Ok(None) => post_pipeline_batch(metadata, endpoint, None, data, timeout).await,
         Ok(Some((sent, redactor))) => {
-            post_redacted(
-                metadata,
-                &sent,
-                &std::sync::Arc::new(redactor),
-                data,
-                timeout,
-            )
-            .await
+            post_pipeline_batch(metadata, &sent, Some(&redactor), data, timeout).await
         }
     }
 }
 
-/// [`post_pipeline_batch`] with `redactor`'s values hidden from what it returns and logs.
-#[cfg(feature = "enterprise")]
-async fn post_redacted(
-    metadata: &ProcessMetadata,
-    endpoint: &config::meta::destinations::Endpoint,
-    redactor: &std::sync::Arc<infra::redact::Redactor>,
-    data: &[std::sync::Arc<Value>],
-    timeout: std::time::Duration,
-) -> Result<Result<String, String>, anyhow::Error> {
-    use crate::alerts::notifications::secret_headers;
-    let posted = post_pipeline_batch(metadata, endpoint, data, timeout);
-    let posted = secret_headers::scoped(redactor, posted).await?;
-    Ok(posted
-        .map(|body| redactor.redact(&body))
-        .map_err(|error| redactor.redact(&error)))
-}
-
+/// Posts one batch; `redactor` hides the values `endpoint` carries in what comes back.
 #[cfg(feature = "enterprise")]
 async fn post_pipeline_batch(
     metadata: &ProcessMetadata,
     endpoint: &config::meta::destinations::Endpoint,
+    redactor: Option<&infra::redact::Redactor>,
     data: &[std::sync::Arc<Value>],
     timeout: std::time::Duration,
-) -> Result<Result<String, String>, anyhow::Error> {
+) -> Result<BatchSent, anyhow::Error> {
+    let hidden = |text: String| match redactor {
+        Some(redactor) => redactor.redact(&text),
+        None => text,
+    };
     let client = match destination_http_client(endpoint, timeout) {
         Ok(client) => client,
-        Err(e) => return Ok(Err(e)),
+        Err(e) => return Ok(BatchSent::Failed(hidden(e))),
     };
     let op_fmt = endpoint.output_format.clone().unwrap_or_default();
     let mut req = destination_request(&client, &endpoint.method, &endpoint.url)
@@ -3186,15 +3175,15 @@ async fn post_pipeline_batch(
         },
         None => send.await,
     };
-    match res {
-        Err(e) => Ok(Err(e.to_string())),
-        Ok(res) if !res.status().is_success() => {
-            Ok(Err(
-                http_step_error(res, metadata.status_only_http_errors).await
-            ))
+    Ok(match res {
+        Err(e) => BatchSent::Failed(hidden(e.to_string())),
+        Ok(res) if !res.status().is_success() => BatchSent::Failed(
+            http_step_error(res, metadata.status_only_http_errors, redactor).await,
+        ),
+        Ok(res) => {
+            BatchSent::Delivered(read_body_capped(res, DESTINATION_BODY_ECHO_LIMIT, redactor).await)
         }
-        Ok(res) => Ok(Ok(read_body_capped(res, DESTINATION_BODY_ECHO_LIMIT).await)),
-    }
+    })
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -3229,12 +3218,16 @@ fn destination_request(
 /// A failed HTTP step's error; a test run gets the status only, as its response never shows the
 /// body.
 #[cfg(any(feature = "enterprise", test))]
-async fn http_step_error(res: reqwest::Response, status_only: bool) -> String {
+async fn http_step_error(
+    res: reqwest::Response,
+    status_only: bool,
+    redactor: Option<&infra::redact::Redactor>,
+) -> String {
     let status = res.status();
     if status_only {
         return format!("The HTTP step answered with HTTP {}", status.as_u16());
     }
-    let body = read_body_capped(res, DESTINATION_BODY_ECHO_LIMIT).await;
+    let body = read_body_capped(res, DESTINATION_BODY_ECHO_LIMIT, redactor).await;
     format!(
         "Error status : {} ; body : {body}",
         status.canonical_reason().unwrap_or(status.as_str())
@@ -3242,13 +3235,19 @@ async fn http_step_error(res: reqwest::Response, status_only: bool) -> String {
 }
 
 /// Empty for a peer only the operator allowlist admits, since node outputs and errors reach users.
+/// With a `redactor` it reads past `limit`, so a value the cut would split is hidden whole.
 #[cfg(any(feature = "enterprise", test))]
-async fn read_body_capped(mut res: reqwest::Response, limit: usize) -> String {
+async fn read_body_capped(
+    mut res: reqwest::Response,
+    limit: usize,
+    redactor: Option<&infra::redact::Redactor>,
+) -> String {
     if config::utils::ssrf_guard::admitted_only_by_allowlist(&res) {
         return String::new();
     }
+    let read_to = if redactor.is_some() { limit * 2 } else { limit };
     let mut buf = Vec::new();
-    while buf.len() < limit {
+    while buf.len() < read_to {
         match res.chunk().await {
             Ok(Some(chunk)) => buf.extend_from_slice(&chunk),
             Ok(None) => break,
@@ -3256,6 +3255,7 @@ async fn read_body_capped(mut res: reqwest::Response, limit: usize) -> String {
         }
     }
     let text = String::from_utf8_lossy(&buf);
+    let text = redactor.map_or_else(|| text.to_string(), |r| r.redact(&text));
     config::meta::db_normalizer::truncate_at_boundary(&text, limit).to_string()
 }
 
@@ -5988,7 +5988,7 @@ mod tests {
         let client = destination_http_client(&endpoint, std::time::Duration::from_secs(5)).unwrap();
         let res = client.post(&endpoint.url).send().await.unwrap();
         assert!(res.status().is_success());
-        read_body_capped(res, 4096).await
+        read_body_capped(res, 4096, None).await
     }
 
     #[test]
@@ -6041,7 +6041,7 @@ mod tests {
         let res = reqwest::get(format!("http://127.0.0.1:{port}/"))
             .await
             .unwrap();
-        let body = read_body_capped(res, 4097).await;
+        let body = read_body_capped(res, 4097, None).await;
         assert_eq!(body.len(), 4096);
         assert!(body.chars().all(|c| c == 'é'));
     }
@@ -6058,7 +6058,7 @@ mod tests {
                 let base = crate::ssrf_test_support::secret_server().await;
                 for (status_only, shown) in [(true, "500"), (false, "secret")] {
                     let res = reqwest::get(format!("{base}/fail")).await.unwrap();
-                    let error = http_step_error(res, status_only).await;
+                    let error = http_step_error(res, status_only, None).await;
                     assert!(error.contains(shown), "{error}");
                     assert_eq!(error.contains("secret"), !status_only, "{error}");
                 }
@@ -6492,14 +6492,18 @@ mod tests {
         let send = || send_pipeline_batch(&metadata, "pipe", &endpoint, &data, timeout);
 
         let (sent, audits) = licensed(fetch_audits(send())).await;
-        let error = sent.unwrap().expect_err("hooks.invalid never answers");
+        let Ok(BatchSent::Failed(error)) = sent else {
+            panic!("hooks.invalid never answers");
+        };
         assert_eq!(audits.len(), 1, "one fetch per batch: {audits:?}");
         assert_eq!(audits[0]["object_id"], "pipe");
         assert_eq!(audits[0]["slot"], "headers.Authorization");
         assert!(!error.contains("key-1234"), "{error}");
 
         let (sent, audits) = unlicensed(fetch_audits(send())).await;
-        let error = sent.unwrap().expect_err("the store is off");
+        let Ok(BatchSent::Failed(error)) = sent else {
+            panic!("the store is off");
+        };
         assert!(error.contains("store_disabled"), "{error}");
         assert!(audits.is_empty());
 
@@ -6515,21 +6519,23 @@ mod tests {
     async fn a_workflow_destination_with_a_ref_and_skip_tls_sends_nothing() {
         use config::meta::destinations::{Destination, Endpoint, Module};
         let endpoint = Endpoint {
-            url: "https://example.com/ingest".to_string(),
+            url: "https://1.1.1.1/ingest".to_string(),
             headers: Some([("X-Key".to_string(), "{{secrets.K}}".to_string())].into()),
             skip_tls_verify: true,
             ..Default::default()
         };
+        let name = format!("refpipe_{}", config::ider::ksuid());
+        let key = format!("org-1/{name}");
         common::infra::config::DESTINATIONS.insert(
-            "org-1/refpipe".to_string(),
+            key.clone(),
             Destination {
                 org_id: "org-1".to_string(),
-                name: "refpipe".to_string(),
+                name: name.clone(),
                 module: Module::Pipeline { endpoint },
                 ..Default::default()
             },
         );
-        let executable = ExecutablePipeline::new_from_workflow(&destination_workflow("refpipe"))
+        let executable = ExecutablePipeline::new_from_workflow(&destination_workflow(&name))
             .await
             .expect("workflow must build");
         let result = executable
@@ -6541,6 +6547,7 @@ mod tests {
             )
             .await
             .expect("run must complete");
+        common::infra::config::DESTINATIONS.remove(&key);
         let messages: Vec<String> = result.errors["d1"]
             .errors
             .iter()
@@ -6553,37 +6560,132 @@ mod tests {
         assert!(!result.outputs.contains_key("d1"));
     }
 
-    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_value_the_echo_cap_would_split_is_hidden_whole() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let _ = sock.read(&mut [0u8; 4096]).await;
+                let body = format!("{}key-1234 tail", "a".repeat(4090));
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                let _ = sock.write_all(head.as_bytes()).await;
+                // The cut lands between two chunks, inside the value.
+                let _ = sock.write_all(&body.as_bytes()[..4096]).await;
+                let _ = sock.flush().await;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                let _ = sock.write_all(&body.as_bytes()[4096..]).await;
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let redactor = infra::redact::Redactor::for_attempt(["key-1234"]);
+        let res = reqwest::get(&url).await.unwrap();
+        let shown = read_body_capped(res, 4096, Some(&redactor)).await;
+        assert!(
+            shown.len() <= 4096 && !shown.contains("key-"),
+            "{}",
+            &shown[4080..]
+        );
+        let res = reqwest::get(&url).await.unwrap();
+        let plain = read_body_capped(res, 4096, None).await;
+        assert!(
+            plain.ends_with("key-12"),
+            "without values the cut stays where it was"
+        );
+    }
+
+    /// Linux only: the client trusts the test certificate through `SSL_CERT_FILE`.
+    #[cfg(all(feature = "enterprise", target_os = "linux"))]
     #[test]
-    fn a_receiver_that_echoes_a_resolved_header_never_sees_it_in_the_run_record() {
+    fn a_saved_pipeline_ref_goes_out_resolved_and_its_echo_is_hidden() {
+        let cert_path = match std::env::var_os("O2_SSRF_ISOLATED_TEST") {
+            Some(_) => std::env::var("SSL_CERT_FILE").unwrap(),
+            None => std::env::temp_dir()
+                .join(format!("o2-pipe-tls-{}.pem", std::process::id()))
+                .display()
+                .to_string(),
+        };
         crate::ssrf_test_support::isolated(
             concat!(
                 module_path!(),
-                "::a_receiver_that_echoes_a_resolved_header_never_sees_it_in_the_run_record"
+                "::a_saved_pipeline_ref_goes_out_resolved_and_its_echo_is_hidden"
             ),
-            &[("ZO_SSRF_ALLOW_LOOPBACK", "true")],
-            || async {
-                let base = crate::ssrf_test_support::echo_server().await;
-                let redactor = Arc::new(infra::redact::Redactor::for_attempt(["key-1234"]));
-                let data = [Arc::new(json::json!({"k": "v"}))];
-                let timeout = std::time::Duration::from_secs(5);
-                for path in ["/ok", "/fail"] {
-                    let endpoint = config::meta::destinations::Endpoint {
-                        url: format!("{base}{path}"),
-                        headers: Some([("x-key".to_string(), "key-1234".to_string())].into()),
-                        ..Default::default()
-                    };
-                    let metadata = dummy_metadata(0);
-                    let sent = post_redacted(&metadata, &endpoint, &redactor, &data, timeout);
-                    let shown = match sent.await.unwrap() {
-                        Ok(body) | Err(body) => body,
-                    };
-                    assert!(
-                        shown.contains("invalid token [REDACTED]") && !shown.contains("key-1234"),
-                        "{path}: {shown}"
-                    );
-                }
+            &[
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("SSL_CERT_FILE", &cert_path),
+            ],
+            || saved_pipeline_ref_case(cert_path.clone()),
+        );
+    }
+
+    #[cfg(all(feature = "enterprise", target_os = "linux"))]
+    async fn saved_pipeline_ref_case(cert_path: String) {
+        use config::meta::destinations::{Destination, Endpoint, Module};
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, fetch_audits, licensed, local_secret, meta_store,
+        };
+
+        use crate::alerts::destinations::save_by;
+        if !meta_store().await {
+            return;
+        }
+        let (base, seen) =
+            crate::ssrf_test_support::tls_echo_server(std::path::Path::new(&cert_path)).await;
+        let org = format!("pt_{}", config::ider::ksuid().to_lowercase());
+        let host = base.trim_start_matches("https://").to_string();
+        local_secret(&org, "PIPE_KEY", "key-1234", &[host.as_str()]).await;
+        let row = Destination {
+            org_id: org.clone(),
+            name: "pipe".to_string(),
+            module: Module::Pipeline {
+                endpoint: Endpoint {
+                    url: format!("{base}/ingest"),
+                    headers: Some(
+                        [("x-key".to_string(), "{{secrets.PIPE_KEY}}".to_string())].into(),
+                    ),
+                    ..Default::default()
+                },
             },
+            ..Default::default()
+        };
+        let denied = licensed(as_member(save_by("", row.clone(), true, "u"))).await;
+        assert!(matches!(
+            denied,
+            Err(db::alerts::destinations::DestinationError::SecretRef(
+                "use_denied"
+            ))
+        ));
+        let stored = || infra::table::destinations::get(&org, "pipe");
+        assert!(
+            stored().await.unwrap().is_none(),
+            "a refused save writes nothing"
+        );
+        licensed(as_admin(save_by("", row, true, "u")))
+            .await
+            .unwrap();
+        let Some(Destination {
+            module: Module::Pipeline { endpoint },
+            ..
+        }) = stored().await.unwrap()
+        else {
+            panic!("the saved pipeline row");
+        };
+
+        let mut metadata = dummy_metadata(0);
+        metadata.org_id = org.clone();
+        let data = [Arc::new(json::json!({"k": "v"}))];
+        let timeout = std::time::Duration::from_secs(5);
+        let send = send_pipeline_batch(&metadata, "pipe", &endpoint, &data, timeout);
+        let (sent, audits) = licensed(fetch_audits(send)).await;
+        assert_eq!(seen.lock().unwrap().clone(), ["key-1234"], "sent resolved");
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        let Ok(BatchSent::Failed(error)) = sent else {
+            panic!("the receiver answers 401");
+        };
+        assert!(
+            error.contains("invalid token [REDACTED]") && !error.contains("key-1234"),
+            "{error}"
         );
     }
 }
