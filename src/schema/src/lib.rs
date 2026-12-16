@@ -22,8 +22,8 @@ use anyhow::Result;
 use arrow_schema::{Field, Schema};
 use common::meta::{authz::Authz, stream::SchemaEvolution};
 use config::{
-    ALL_VALUES_COL_NAME, ID_COL_NAME, INDEX_FIELD_NAME_FOR_ALL, O2_INGEST_TS_COL_NAME,
-    ORIGINAL_DATA_COL_NAME, TIMESTAMP_COL_NAME,
+    ALL_VALUES_COL_NAME, ID_COL_NAME, O2_INGEST_TS_COL_NAME, ORIGINAL_DATA_COL_NAME,
+    TIMESTAMP_COL_NAME,
     cluster::LOCAL_NODE_ID,
     get_config,
     ider::SnowflakeIdGenerator,
@@ -304,7 +304,7 @@ async fn persist_stream_settings(
         .collect::<HashSet<_>>();
     let previous_settings = unwrap_stream_settings(schema);
 
-    normalize_stream_settings(&mut settings, previous_settings.as_ref(), now_micros());
+    normalize_stream_settings(&mut settings);
 
     let required_fields = required_uds_fields(stream_type);
     if !settings.defined_schema_fields.is_empty() {
@@ -544,11 +544,16 @@ fn enabled_partition_fields(settings: &StreamSettings) -> impl Iterator<Item = &
 }
 
 /// Make stream settings internally consistent before validation and persistence.
-fn normalize_stream_settings(
-    settings: &mut StreamSettings,
-    previous: Option<&StreamSettings>,
-    now: i64,
-) {
+fn normalize_stream_settings(settings: &mut StreamSettings) {
+    if settings.index_all_values {
+        settings
+            .full_text_search_keys
+            .push(ALL_VALUES_COL_NAME.into());
+    } else {
+        settings
+            .full_text_search_keys
+            .retain(|field| field != ALL_VALUES_COL_NAME);
+    }
     dedup_preserve_order(&mut settings.full_text_search_keys);
     dedup_preserve_order(&mut settings.index_fields);
     dedup_preserve_order(&mut settings.bloom_filter_fields);
@@ -578,6 +583,7 @@ fn normalize_stream_settings(
         .cloned()
         .collect::<Vec<_>>();
     if !missing_index.is_empty() {
+        let now = now_micros();
         for field in &missing_index {
             settings.index_fields_updated_at.insert(field.clone(), now);
         }
@@ -594,24 +600,6 @@ fn normalize_stream_settings(
         settings
             .index_fields_updated_at
             .retain(|field, _| indexed.contains(field));
-    }
-
-    // When switching back, older _all indexes may lack terms from the regular FTS fields.
-    let field = if settings.index_all_values {
-        ALL_VALUES_COL_NAME
-    } else {
-        INDEX_FIELD_NAME_FOR_ALL
-    };
-    let since = previous
-        .filter(|s| s.index_all_values == settings.index_all_values)
-        .and_then(|s| s.index_fields_updated_at.get(field))
-        .copied()
-        .filter(|ts| *ts > 0);
-    if settings.index_all_values || previous.is_some_and(|s| s.index_all_values) || since.is_some()
-    {
-        settings
-            .index_fields_updated_at
-            .insert(field.into(), since.unwrap_or(now));
     }
 }
 
@@ -633,8 +621,9 @@ fn refuse_reserved_fields(
             "be used for bloom filter"
         } else if settings.partition_keys.iter().any(|p| p.field == reserved) {
             "be used as partition key"
-        } else if lists(&settings.full_text_search_keys) {
-            // `_all_values` is searched through `index_all_values` alone, and `_original` never is.
+        } else if lists(&settings.full_text_search_keys)
+            && (reserved != ALL_VALUES_COL_NAME || !settings.index_all_values)
+        {
             "be used for full text search"
         } else {
             continue;
@@ -1298,23 +1287,24 @@ mod tests {
     }
 
     #[test]
-    fn all_values_cutoff_follows_enablement() {
-        let mut previous = None;
-        for (enabled, now, field, since) in [
-            (true, 100, ALL_VALUES_COL_NAME, 100),
-            (true, 200, ALL_VALUES_COL_NAME, 100),
-            (false, 300, INDEX_FIELD_NAME_FOR_ALL, 300),
-            (true, 400, ALL_VALUES_COL_NAME, 400),
-        ] {
-            let mut settings = StreamSettings {
-                index_all_values: enabled,
-                ..Default::default()
-            };
-            normalize_stream_settings(&mut settings, previous.as_ref(), now);
-            assert_eq!(settings.index_fields_updated_at.len(), 1);
-            assert_eq!(settings.index_fields_updated_at[field], since);
-            previous = Some(settings);
-        }
+    fn all_values_follows_the_stream_setting() {
+        let mut settings = StreamSettings {
+            full_text_search_keys: vec!["message".into()],
+            index_all_values: true,
+            ..Default::default()
+        };
+        normalize_stream_settings(&mut settings);
+        normalize_stream_settings(&mut settings);
+        assert_eq!(
+            settings.full_text_search_keys,
+            ["message", ALL_VALUES_COL_NAME]
+        );
+        assert!(refuse_reserved_fields(&settings).is_ok());
+
+        settings.index_all_values = false;
+        normalize_stream_settings(&mut settings);
+        assert_eq!(settings.full_text_search_keys, ["message"]);
+        assert!(settings.index_fields_updated_at.is_empty());
     }
 
     #[test]
@@ -1331,7 +1321,7 @@ mod tests {
             .index_fields_updated_at
             .insert("removed".to_string(), 200);
 
-        normalize_stream_settings(&mut settings, None, 300);
+        normalize_stream_settings(&mut settings);
 
         assert_eq!(settings.index_fields, vec!["a", "b"]);
         assert_eq!(settings.bloom_filter_fields, vec!["b"]);

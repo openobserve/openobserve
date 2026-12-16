@@ -18,7 +18,7 @@ use std::sync::Arc;
 use ::datafusion::{physical_plan::ExecutionPlan, prelude::SessionContext};
 use arrow_schema::Schema;
 use config::{
-    ALL_VALUES_COL_NAME, INDEX_FIELD_NAME_FOR_ALL,
+    ALL_VALUES_COL_NAME,
     meta::{inverted_index::IndexOptimizeMode, stream::StreamType},
 };
 use datafusion::physical_optimizer::PhysicalOptimizerRule;
@@ -86,33 +86,19 @@ pub(super) fn apply_index_rules(
     let index_optimizer_rule_ref = Arc::new(Mutex::new(index_mode));
     let index_fields: HashSet<String> = settings.index_fields.iter().cloned().collect();
 
-    let logs = settings
-        .settings
-        .as_ref()
-        .filter(|_| stream_type == StreamType::Logs);
-    let index_all_values = logs.is_some_and(|s| s.index_all_values);
-    let since = logs
-        .and_then(|s| s.index_fields_updated_at.get(ALL_VALUES_COL_NAME))
-        .copied();
-    let all_values_only = index_all_values
-        && !settings.fts_index_disabled
-        && since.is_some_and(|ts| ts > 0 && ts <= time_range.0)
-        && settings.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME);
-    let fts_fields: &[String] = if all_values_only {
-        &[ALL_VALUES_COL_NAME.to_string()]
+    // _all_values can omit long strings, so its terms cannot prune LIKE on the original field.
+    let (fts_fields, like_fields) = if !settings.fts_index_disabled
+        && let Some(field) = settings
+            .fts_fields
+            .iter()
+            .find(|f| *f == ALL_VALUES_COL_NAME)
+    {
+        (std::slice::from_ref(field), HashSet::new())
     } else {
-        &settings.fts_fields
-    };
-    // Files before a switch can have different terms in the shared _all index.
-    let stale = (index_all_values && !all_values_only)
-        || logs
-            .and_then(|s| s.index_fields_updated_at.get(INDEX_FIELD_NAME_FOR_ALL))
-            .is_some_and(|ts| *ts > time_range.0);
-    // A length limit can exclude the original field from _all_values.
-    let like_fields = if all_values_only || stale {
-        HashSet::new()
-    } else {
-        settings.fts_fields_indexed_since(time_range.0)
+        (
+            settings.fts_fields.as_slice(),
+            settings.fts_fields_indexed_since(time_range.0),
+        )
     };
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
@@ -120,7 +106,7 @@ pub(super) fn apply_index_rules(
         fts_fields.to_vec(),
         index_condition_ref.clone(),
     );
-    if settings.fts_index_disabled || stale {
+    if settings.fts_index_disabled {
         index_rule = index_rule.without_match_all();
     }
     let original_plan = Arc::clone(&plan);
@@ -179,15 +165,8 @@ pub(super) fn apply_index_rules(
         index_condition_ref.lock().take();
     }
 
-    let mut condition = index_condition_ref.lock().take();
-    if all_values_only
-        && let Some(condition) = condition.as_mut()
-        && condition.get_schema_fields().contains(ALL_VALUES_COL_NAME)
-    {
-        condition.fts_indexed_since = since;
-    }
     let index = IndexPlan {
-        condition,
+        condition: index_condition_ref.lock().take(),
         mode: index_optimizer_rule_ref.lock().take(),
     };
     Ok((plan, index))
@@ -388,7 +367,6 @@ mod tests {
                     value: "timeout".to_string(),
                 }],
                 fts_fields: vec!["message".to_string()],
-                ..Default::default()
             })
         );
         assert!(index.scan_condition().is_some());
@@ -397,57 +375,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn match_all_requires_a_known_all_values_cutoff() {
+    async fn all_values_is_the_only_match_all_input() {
         let mut settings = settings_with_fts_added_at(None, 0);
+        settings.settings.as_mut().unwrap().index_all_values = true;
         settings.fts_fields.push(ALL_VALUES_COL_NAME.into());
-        let start = BASE_TIME.timestamp_micros() + 100;
+        let range = (BASE_TIME.timestamp_micros(), i64::MAX);
         let sql = "SELECT count(*) FROM default WHERE match_all('timeout')";
-        for since in [None, Some(start + 1), Some(start)] {
-            let stored = settings.settings.as_mut().unwrap();
-            stored.index_all_values = true;
-            stored.index_fields_updated_at = since
-                .map(|ts| (ALL_VALUES_COL_NAME.into(), ts))
-                .into_iter()
-                .collect();
-            let (plan, index) =
-                plan_with_settings(sql, (start, start + 10), &settings, &index_on()).await;
-            if since == Some(start) {
-                let condition = index.condition.unwrap();
-                assert_eq!(condition.fts_fields, [ALL_VALUES_COL_NAME]);
-                assert_eq!(condition.fts_indexed_since, since);
-            } else {
-                assert!(index.condition.is_none());
-                assert!(plan_text(&plan).contains("message@"));
-            }
-        }
-    }
+        let (_, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
+        assert_eq!(index.condition.unwrap().fts_fields, [ALL_VALUES_COL_NAME]);
+        let (scan, _) = plan_with_settings(sql, range, &settings, &IndexInfo::default()).await;
+        let text = plan_text(&scan);
+        assert!(
+            text.contains("_all_values@") && !text.contains("message@"),
+            "{text}"
+        );
 
-    #[tokio::test]
-    async fn all_values_cannot_prune_like_on_a_possibly_omitted_field() {
-        let mut settings = settings_with_fts_added_at(None, 0);
-        let start = BASE_TIME.timestamp_micros() + 100;
-        settings.fts_fields.push(ALL_VALUES_COL_NAME.into());
-        let stored = settings.settings.as_mut().unwrap();
-        stored.index_all_values = true;
-        stored
-            .index_fields_updated_at
-            .insert(config::ALL_VALUES_COL_NAME.to_string(), start);
         let sql = "SELECT count(*) FROM default WHERE message LIKE '%timeout%'";
-        for range in [(start, start + 1), (start - 1, start + 1)] {
-            let (plan, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
-            assert!(index.condition.is_none());
-            assert!(plan_text(&plan).contains("LIKE %timeout%"));
-        }
-        let stored = settings.settings.as_mut().unwrap();
-        stored.index_all_values = false;
-        stored.index_fields_updated_at = [(INDEX_FIELD_NAME_FOR_ALL.to_string(), start)]
-            .into_iter()
-            .collect();
-        for (from, indexed) in [(start - 1, false), (start, true)] {
-            let (_, index) =
-                plan_with_settings(sql, (from, start + 1), &settings, &index_on()).await;
-            assert_eq!(index.condition.is_some(), indexed);
-        }
+        let (_, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
+        assert!(index.condition.is_none());
     }
 
     #[tokio::test]
@@ -504,7 +449,6 @@ mod tests {
                 conditions: vec![Condition::Equal("service".to_string(), "auth".to_string(),)],
                 // filter back evaluates match_all over every FTS field, even one added late
                 fts_fields: vec!["message".to_string()],
-                ..Default::default()
             })
         );
         assert!(plan_text(&plan).contains("LIKE %timeout%"));

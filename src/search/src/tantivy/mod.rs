@@ -87,13 +87,11 @@ pub async fn tantivy_search(
         .drain(..)
         .map(|f| (f.key.clone(), f))
         .collect::<HashMap<_, _>>();
-    // A mixed file indexes more than _all_values, so even an in-range row can be a false hit.
-    let fts_since = index_condition.as_ref().and_then(|c| c.fts_indexed_since);
     let index_file_names = file_list_map
         .iter()
         .filter_map(|(_, f)| {
             scan_stats.compressed_size += f.meta.index_size;
-            if f.meta.index_size > 0 && fts_since.is_none_or(|since| f.meta.min_ts >= since) {
+            if f.meta.index_size > 0 {
                 to_tantivy_name(&f.key).map(|ttv_file| (ttv_file, f.clone()))
             } else {
                 None

@@ -128,7 +128,6 @@ impl PhysicalOptimizerRule for IndexRule {
             *self.index_condition.lock() = Some(IndexCondition {
                 conditions: vec![Condition::All()],
                 fts_fields: self.fts_fields.clone(),
-                ..Default::default()
             });
         }
 
