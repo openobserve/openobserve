@@ -33,7 +33,12 @@ const panelStub = vi.hoisted(() => () => ({
     name: "ServiceGraphNodeSidePanel",
     props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
     emits: ["close", "view-traces"],
-    template: '<div data-test="overview-service-panel-stub" />',
+    methods: {
+      breaks() {
+        throw new Error("a bug inside the panel");
+      },
+    },
+    template: '<div data-test="overview-service-panel-stub" @click="breaks" />',
   },
 }));
 vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
@@ -1065,6 +1070,28 @@ describe("OverviewTab", () => {
       });
     });
 
+    it("keeps the service panel open when something inside it throws, and closes it on its close event", async () => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
+      } as any);
+      const errorHandler = vi.fn();
+      wrapper = mount(OverviewTab, {
+        global: { plugins: [i18n, store, router], config: { errorHandler } },
+      });
+      await flushPromises();
+      await wrapper.find('[data-test="overview-service-card-checkout"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-test="overview-service-panel-stub"]').trigger("click");
+      expect(errorHandler).toHaveBeenCalled();
+      const panel = wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" });
+      expect(panel.props("visible")).toBe(true);
+
+      panel.vm.$emit("close");
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" }).exists()).toBe(false);
+      expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
+    });
+
     it("reports a failed service panel chunk to the app error handler and keeps the cards working", async () => {
       // A fresh module graph, so this OverviewTab has not cached the panel an earlier test loaded.
       vi.resetModules();
@@ -1077,6 +1104,7 @@ describe("OverviewTab", () => {
         vi.mocked(freshGraph.getCurrentTopology).mockResolvedValue({
           data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
         } as never);
+        const toast = vi.spyOn(await import("@/lib/feedback/Toast/useToast"), "toast");
         const { default: FreshOverview } = await import("./OverviewTab.vue");
         const errorHandler = vi.fn();
         wrapper = mount(FreshOverview, {
@@ -1094,6 +1122,7 @@ describe("OverviewTab", () => {
           expect.stringContaining("async component loader"),
         );
         expect(wrapper.find('[data-test="overview-service-panel-stub"]').exists()).toBe(false);
+        expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
         expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
         expect(wrapper.find(card).exists()).toBe(true);
       } finally {

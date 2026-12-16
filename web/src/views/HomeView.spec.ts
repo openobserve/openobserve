@@ -175,7 +175,15 @@ vi.mock("@/composables/assistant", async () => {
 // Shared so the failed-chunk test can put the stub back after its throwing mock.
 const usageStub = vi.hoisted(() => () => ({
   __esModule: true,
-  default: { name: "UsageTab", template: '<div data-test="usage-tab-stub" />' },
+  default: {
+    name: "UsageTab",
+    methods: {
+      breaks() {
+        throw new Error("a bug inside the tab");
+      },
+    },
+    template: '<div data-test="usage-tab-stub" @click="breaks" />',
+  },
 }));
 vi.mock("@/views/UsageTab.vue", usageStub);
 vi.mock("@/views/PinnedDashboardTab.vue", () => ({
@@ -1550,6 +1558,69 @@ describe("HomeView", () => {
       await settle();
       expect(has("home-skeleton-stub")).toBe(false);
       expect(has("home-tab-load-error")).toBe(false);
+      expect(has("usage-tab-stub")).toBe(true);
+    });
+
+    it("counts a failure after Retry against the same tab, which then reloads the page", async () => {
+      const failed = vi.fn();
+      const retry = vi.fn();
+      wrapper = await mountFresh(vi.fn(), async () => {
+        vi.doMock("@/utils/lazyPartRetry", () => ({ lazyPartRetry: () => ({ failed, retry }) }));
+      });
+      try {
+        wrapper.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", "usage");
+        await settle();
+        await wrapper.get('[data-test="o2-empty-state-action-retry"]').trigger("click");
+        await settle();
+        expect(failed).toHaveBeenCalledTimes(2);
+        expect(retry).toHaveBeenCalledWith(failed.mock.calls[1][0]);
+      } finally {
+        vi.doUnmock("@/utils/lazyPartRetry");
+      }
+    });
+
+    it("shows the skeleton until a slow Usage tab arrives", async () => {
+      let arrive = () => {};
+      const slow = new Promise<void>((resolve) => (arrive = resolve));
+      wrapper = await mountFresh(vi.fn(), async () => {
+        chunk.fails = false;
+      });
+      vi.doMock("@/views/UsageTab.vue", async () => {
+        await slow;
+        return usageStub();
+      });
+      wrapper.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", "usage");
+      await flushPromises();
+      expect(has("home-skeleton-stub")).toBe(true);
+      arrive();
+      await settle();
+      expect(has("home-skeleton-stub")).toBe(false);
+      expect(has("usage-tab-stub")).toBe(true);
+    });
+
+    it("keeps a working tab on screen when something inside it throws", async () => {
+      chunk.fails = false;
+      const errorHandler = vi.fn();
+      wrapper = await mountFresh(errorHandler);
+      wrapper.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", "usage");
+      await settle();
+      await wrapper.get('[data-test="usage-tab-stub"]').trigger("click");
+      expect(errorHandler).toHaveBeenCalled();
+      expect(has("home-tab-load-error")).toBe(false);
+      expect(has("usage-tab-stub")).toBe(true);
+    });
+
+    it("shows the load error in the first-data layout too, and Retry loads Usage", async () => {
+      setFlag(true);
+      panel.layout = "none";
+      wrapper = await mountFresh();
+      wrapper.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", "usage");
+      await settle();
+      expect(has("first-data-panel-stub")).toBe(true);
+      expect(has("home-tab-load-error")).toBe(true);
+      chunk.fails = false;
+      await wrapper.get('[data-test="o2-empty-state-action-retry"]').trigger("click");
+      await settle();
       expect(has("usage-tab-stub")).toBe(true);
     });
 

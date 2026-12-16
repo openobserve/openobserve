@@ -196,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="block"
               preset="load-error"
               data-test="home-tab-load-error"
-              @action="tabLoadFailed = false"
+              @action="retryTab"
             />
             <UsageTab v-else />
           </div>
@@ -229,7 +229,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="block"
               preset="load-error"
               data-test="home-tab-load-error"
-              @action="tabLoadFailed = false"
+              @action="retryTab"
             />
             <UsageTab v-else />
           </div>
@@ -242,7 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="block"
               preset="load-error"
               data-test="home-tab-load-error"
-              @action="tabLoadFailed = false"
+              @action="retryTab"
             />
             <PinnedDashboardTab
               v-else
@@ -303,6 +303,7 @@ import HomeNoDataState from "@/views/HomeNoDataState.vue";
 import SampleDataHomeBanner from "@/components/sampleData/SampleDataHomeBanner.vue";
 import HomeViewSkeleton from "@/components/shared/HomeViewSkeleton.vue";
 import { warmSharedPanelCode } from "@/views/home/useWarmSharedPanelCode";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
 
 // Only the Usage and pinned tabs draw charts, so their chart code loads when one of them opens.
 const UsageTab = defineAsyncComponent({
@@ -690,11 +691,18 @@ export default defineComponent({
 
     // A tab chunk that failed to load (offline, or removed by a deploy) shows the load error, not a skeleton that never ends.
     const tabLoadFailed = ref(false);
+    const tabRetry = lazyPartRetry();
     onErrorCaptured((_err, instance) => {
       const type = instance?.$.type;
-      if (type === UsageTab || type === PinnedDashboardTab) tabLoadFailed.value = true;
+      if (type !== UsageTab && type !== PinnedDashboardTab) return;
+      tabLoadFailed.value = true;
+      tabRetry.failed(type);
     });
     watch(activeHomeTab, () => (tabLoadFailed.value = false));
+    const retryTab = () => {
+      tabRetry.retry(activeHomeTab.value === "usage" ? UsageTab : PinnedDashboardTab);
+      tabLoadFailed.value = false;
+    };
 
     watch(activeHomeTab, (val) => {
       const auto = autoTab === val;
@@ -969,6 +977,7 @@ export default defineComponent({
 
     return {
       tabLoadFailed,
+      retryTab,
       threadId,
       threadAskedOnHome,
       threadHandoff,

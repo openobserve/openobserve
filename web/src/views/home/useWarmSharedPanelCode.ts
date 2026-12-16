@@ -31,6 +31,8 @@ const loadSharedPanelCode = () =>
     import("@/services/short_url"),
     // Metrics cards draw through it at once; importing echarts/core here would split new echarts chunks.
     import("@/components/dashboards/panels/ChartRenderer.vue"),
+    // Home's service cards open it; a second click while it loads would cancel the first.
+    import("@/plugins/traces/ServiceGraphNodeSidePanel.vue"),
   ]);
 
 // Home no longer loads the panel code other pages share, so fetch it when idle and a menu click does not wait for it.

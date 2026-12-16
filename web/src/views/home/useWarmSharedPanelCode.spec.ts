@@ -15,21 +15,32 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Every other module that the warm-up fetches; a missing one makes a menu click wait again.
+const OTHERS = [
+  "@/components/AutoRefreshInterval.vue",
+  "@/components/DateTimePickerDashboard.vue",
+  "@/components/dashboards/tabs/AddTab.vue",
+  "@/components/alerts/CreateAlertAction.vue",
+  "@/composables/dashboard/useDashboardSaveConflict",
+  "@/composables/useLoading",
+  "@/composables/dashboard/useCancelQuery",
+  "@/lib/core/Button/OButtonGroup.vue",
+  "@/utils/query/sqlIdentifiers",
+  "@/services/short_url",
+  "@/plugins/traces/ServiceGraphNodeSidePanel.vue",
+];
+const fetched = new Set<string>();
 const loads = { psr: 0, odate: 0, echarts: 0, failOdate: false };
-vi.mock("@/components/AutoRefreshInterval.vue", () => ({ default: {} }));
-vi.mock("@/components/DateTimePickerDashboard.vue", () => ({ default: {} }));
-vi.mock("@/components/dashboards/tabs/AddTab.vue", () => ({ default: {} }));
-vi.mock("@/components/alerts/CreateAlertAction.vue", () => ({ default: {} }));
-vi.mock("@/composables/dashboard/useDashboardSaveConflict", () => ({}));
-vi.mock("@/composables/useLoading", () => ({}));
-vi.mock("@/composables/dashboard/useCancelQuery", () => ({}));
-vi.mock("@/lib/core/Button/OButtonGroup.vue", () => ({ default: {} }));
-vi.mock("@/utils/query/sqlIdentifiers", () => ({}));
-vi.mock("@/services/short_url", () => ({}));
 
 // A fresh module per test: the once-per-session flag lives at module level.
 const freshWarm = async () => {
   vi.resetModules();
+  fetched.clear();
+  for (const path of OTHERS)
+    vi.doMock(path, () => {
+      fetched.add(path);
+      return { default: {} };
+    });
   vi.doMock("@/components/dashboards/PanelSchemaRenderer.vue", () => {
     loads.psr++;
     return { default: {} };
@@ -79,6 +90,7 @@ describe("warmSharedPanelCode", () => {
     await vi.dynamicImportSettled();
     expect(loads.psr).toBe(1);
     expect(loads.odate).toBe(1);
+    expect([...fetched].sort()).toEqual([...OTHERS].sort());
     // Metrics cards need the echarts chart renderer at once after a click from Home.
     expect(loads.echarts).toBe(1);
   });

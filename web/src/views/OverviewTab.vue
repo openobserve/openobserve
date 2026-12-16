@@ -1820,7 +1820,7 @@ const closeServicePanel = () => {
 onErrorCaptured((_err, instance) => {
   if (instance?.$.type !== ServiceGraphNodeSidePanel) return;
   closeServicePanel();
-  toast({ variant: "error", message: t("common.errorOccurred") });
+  toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
 });
 
 const goToIncident = (inc: any) => {
