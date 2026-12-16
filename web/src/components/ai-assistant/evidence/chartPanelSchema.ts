@@ -15,6 +15,7 @@
 
 import { MAX_CHART_POINTS } from "@/composables/assistant/pure";
 import { getColorPalette, getDistinctSeriesColors } from "@/utils/dashboard/colorPalette";
+import { uiIntlLocale } from "@/utils/formatters";
 
 import { seriesLabel, type ChartSeries } from "./chartSeries";
 
@@ -66,6 +67,21 @@ export function chartDecimals(chart: ChartSeries): number {
   if (finite.every(Number.isInteger)) return 0;
   const smallest = Math.min(...finite.filter((y) => y !== 0).map(Math.abs));
   return Math.min(MAX_DECIMALS, Math.max(2, Math.ceil(-Math.log10(smallest)) + 1));
+}
+
+/** Each series' legend label and newest value, as text the canvas legend cannot give assistive tech. */
+export function chartSummary(chart: ChartSeries): { label: string; value: string }[] {
+  const labels = uniqueLabels(chart);
+  const format = new Intl.NumberFormat(uiIntlLocale(), {
+    maximumFractionDigits: chartDecimals(chart),
+  });
+  return chart.series.map((line, index) => {
+    const value = line.points.at(-1)?.[1];
+    return {
+      label: labels[index],
+      value: typeof value === "number" && Number.isFinite(value) ? format.format(value) : "—",
+    };
+  });
 }
 
 /** A line panel fed by injected data, so it never runs a query; the title is only its accessible name. */

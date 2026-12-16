@@ -27,6 +27,7 @@ import {
   chartDecimals,
   chartInjectedData,
   chartPanelSchema,
+  chartSummary,
 } from "./chartPanelSchema";
 import type { ChartSeries } from "./chartSeries";
 
@@ -189,6 +190,28 @@ describe("chartDecimals", () => {
       (y) => getUnitValue(y, "default", "", chartDecimals(tiny)).value,
     );
     expect(shown).toEqual(["0.00000010", "0.00000020"]);
+  });
+});
+
+describe("chartSummary", () => {
+  it("lists each legend label with its newest value as text", () => {
+    const chart: ChartSeries = {
+      xUnit: "us",
+      series: [
+        {
+          name: 'p95{service="checkout"}',
+          points: [
+            [T0, 310],
+            [T0 + STEP, 1240],
+          ],
+        },
+        { name: 'p95{service="checkout"}', points: [[T0, 0.0034]] },
+      ],
+    };
+    expect(chartSummary(chart)).toEqual([
+      { label: "checkout", value: "1,240" },
+      { label: "checkout (2)", value: "0.0034" },
+    ]);
   });
 });
 

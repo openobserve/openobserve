@@ -45,6 +45,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :allow-alert-creation="false"
       />
     </div>
+    <ul class="sr-only" data-test="assistant-chart-summary">
+      <li v-for="entry in summary" :key="entry.label">
+        {{ raw(`${entry.label}: ${entry.value}`) }}
+      </li>
+    </ul>
     <div
       v-if="query"
       class="border-border-subtle bg-surface-subtle flex min-w-0 items-center gap-2 border-t py-1.5 ps-3 pe-1.5"
@@ -151,7 +156,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf } from "@/utils/assistant/explorerRoutes";
 import { copyToClipboard } from "@/utils/clipboard";
 
-import { chartInjectedData, chartPanelSchema } from "./chartPanelSchema";
+import { chartInjectedData, chartPanelSchema, chartSummary } from "./chartPanelSchema";
 import { metricOf, promqlMetric } from "./chartSeries";
 import { explorerLabel, languageLabel, rangeText } from "./evidenceText";
 
@@ -205,6 +210,7 @@ const panelSchema = computed(() => {
   void store?.state?.theme;
   return props.chart ? chartPanelSchema(props.chart, groupName.value) : null;
 });
+const summary = computed(() => (props.chart ? chartSummary(props.chart) : []));
 const injectedData = computed(() =>
   props.chart ? chartInjectedData(props.chart, props.query) : null,
 );
