@@ -360,7 +360,15 @@ pub(crate) fn apply_custom_template_plain(
     // Substitute endpoint metadata variables (e.g., credential_assignmentGroup,
     // credential_priority)
     for (key, value) in ctx.metadata.iter() {
-        resp = resp.replace(&format!("{{{}}}", key), value);
+        // A store value in a JSON body is escaped; plain metadata keeps its legacy raw insert.
+        let stored =
+            !is_email && looks_like_json(tpl) && super::secret_headers::holds_sent_value(value);
+        let value = if stored {
+            json_string_contents(value)
+        } else {
+            value.clone()
+        };
+        resp = resp.replace(&format!("{{{}}}", key), &value);
     }
 
     // ── Group variables, LAST (M-4) ─────────────────────────────────────────
@@ -977,6 +985,32 @@ mod golden {
         let out =
             apply_custom_template(r#"{"ch":"{channel}","env":"{env}"}"#, &fixture_ctx(), false);
         assert_eq!(out, GOLDEN_META);
+    }
+
+    #[tokio::test]
+    async fn a_store_value_in_metadata_stays_valid_json_and_plain_metadata_stays_raw() {
+        use std::sync::Arc;
+
+        use crate::alerts::notifications::secret_headers::scoped;
+        let mut ctx = fixture_ctx();
+        ctx.metadata = vec![
+            ("routing_key".into(), "pd\"key-1234".into()),
+            ("team".into(), "a\"b".into()),
+        ];
+        let tpl = r#"{"routing_key":"{routing_key}","team":"{team}"}"#;
+        let redactor = Arc::new(infra::redact::Redactor::for_attempt(["pd\"key-1234"]));
+        let out = scoped(&redactor, async { apply_custom_template(tpl, &ctx, false) }).await;
+        assert_eq!(out, r#"{"routing_key":"pd\"key-1234","team":"a"b"}"#);
+        let text = scoped(&redactor, async {
+            apply_custom_template("{routing_key}", &ctx, false)
+        });
+        assert_eq!(
+            text.await,
+            "pd\"key-1234",
+            "a text body gets the value as written"
+        );
+        let unsent = apply_custom_template(tpl, &ctx, false);
+        assert_eq!(unsent, r#"{"routing_key":"pd"key-1234","team":"a"b"}"#);
     }
 
     /// Diagnostic companion to `golden_scalars`: proves JSON escaping is alive

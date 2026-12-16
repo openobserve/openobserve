@@ -304,7 +304,10 @@ async fn send_with_secrets(
     };
     let redactor = std::sync::Arc::new(redactor);
     let sent = send_routed(org_id, &with_values, subject, ctx);
-    match secret_headers::scoped(&redactor, sent).await {
+    let sent = secret_headers::scoped(&redactor, sent).await;
+    // Resolved metadata must not outlive its send: the caller may render this ctx again.
+    ctx.metadata.clear();
+    match sent {
         Ok(mut outcome) => {
             outcome.response = redactor.redact(&outcome.response);
             Ok(outcome)
