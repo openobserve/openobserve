@@ -15,6 +15,7 @@
 
 import type { RouteLocationRaw } from "vue-router";
 import type { ResourceHit, ResourceKind } from "@/ts/interfaces/resources";
+import { newPaletteIntent } from "@/utils/paletteIntent";
 import { syntheticsResultsRoute } from "@/utils/synthetics/routes";
 import { CREATION_ACTIONS, type CreationAction, type CreationActionId } from "./creationActions";
 
@@ -181,12 +182,11 @@ export function isStreamPick(page: string, stream: unknown): boolean {
   return streamPick?.page === page && streamPick.stream === stream;
 }
 
-let intentSerial = 0;
 const creationById = Object.fromEntries(
   CREATION_ACTIONS.map((action) => [action.id, action]),
 ) as Record<CreationActionId, CreationAction>;
 export function creationRoute(kind: CreationActionId, org: string): RouteLocationRaw {
-  return creationById[kind].route(org, `${Date.now().toString(36)}-${++intentSerial}`);
+  return creationById[kind].route(org, newPaletteIntent());
 }
 export function recentVisitRoute(visit: RecentVisit, org: string): RouteLocationRaw | null {
   if (visit.kind === "page")

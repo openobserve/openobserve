@@ -481,6 +481,7 @@ import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 export default defineComponent({
   name: "PageLogStream",
   components: {
@@ -531,6 +532,13 @@ export default defineComponent({
       useLicenseLock("continuous_profiling");
     // a remembered profiles tab must not reopen a locked feature
     if (profilesLocked.value && viewState.streamType === "profiles") viewState.streamType = "logs";
+    // Command K opens a named type; Profiles only where the toggle is live.
+    const linkedType = (type: unknown) =>
+      ["logs", "metrics", "traces", "metadata"].includes(String(type)) ||
+      (type === "profiles" && !!store.state.zoConfig?.profiling_enabled && !profilesLocked.value)
+        ? String(type)
+        : null;
+    viewState.streamType = linkedType(router.currentRoute.value.query.type) ?? viewState.streamType;
     const filterQuery = ref(viewState.filterQuery);
     const duplicateStreamList: Ref<any[]> = ref([]);
     const selectedStreamType = ref(viewState.streamType);
@@ -1382,6 +1390,17 @@ export default defineComponent({
       streamActiveTab.value = tab;
       onChangeStreamFilter(tab);
     };
+
+    watchPaletteOption(
+      router,
+      () => router.currentRoute.value.query,
+      "type",
+      (type) => {
+        const linked = linkedType(type);
+        if (linked && linked !== selectedStreamType.value) filterLogStreamByTab(linked);
+      },
+      { immediate: true, routeName: () => router.currentRoute.value.name },
+    );
 
     // The org config, with its license states, can land after this page mounted.
     watch(profilesLocked, (locked) => {

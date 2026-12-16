@@ -246,4 +246,20 @@ describe("AssistantToolsetForm type step in the URL", () => {
     expect(router.currentRoute.value.query).toMatchObject({ kind: "skill" });
     expect(w.find('[data-test="ai-toolset-skill-template"]').exists()).toBe(true);
   });
+
+  it("follows another preset or kind picked while the Add form is open", async () => {
+    const { w, router } = await mountForm({ action: "add", kind: "mcp" });
+    const url = () =>
+      (w.find('[data-test="ai-toolset-mcp-url"] input').element as HTMLInputElement).value;
+    expect(url()).toBe("");
+    await router.push({
+      path: "/settings/ai_toolsets",
+      query: { action: "add", preset: "datadog" },
+    });
+    await settle();
+    expect(url()).toBe("https://mcp.datadoghq.com/api/mcp");
+    await router.push({ path: "/settings/ai_toolsets", query: { action: "add", kind: "skill" } });
+    await settle();
+    expect(w.find('[data-test="ai-toolset-skill-template"]').exists()).toBe(true);
+  });
 });

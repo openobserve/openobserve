@@ -49,6 +49,32 @@ describe("creation actions", () => {
     });
   });
 
+  it("opens the toolset and online-eval forms through the URL their pages read", () => {
+    expect(creationRoute("ai-toolset", "acme")).toMatchObject({
+      name: "aiToolsets",
+      query: { org_identifier: "acme", action: "add" },
+    });
+    expect(creationRoute("eval:job", "acme")).toMatchObject({
+      name: "aiEvaluations",
+      query: { tab: "jobs", action: "add" },
+    });
+    expect(creationRoute("eval:scorer", "acme")).toMatchObject({
+      query: { tab: "scorers", action: "add" },
+    });
+    expect(creationRoute("eval:score-config", "acme")).toMatchObject({
+      query: { tab: "scoreConfigs", action: "add" },
+    });
+    // Both pages derive the open form from the route itself, so a repeat pick needs no mount.
+    for (const id of ["ai-toolset", "eval:job", "eval:scorer", "eval:score-config"])
+      expect(action(id).mountOnly, id).toBeUndefined();
+  });
+
+  it("hosts each create row on the page row its form lives on", () => {
+    expect(action("eval:job").page).toBe("aiEvaluations:jobs");
+    expect(action("ai-toolset").page).toBe("aiToolsets:");
+    expect(action("oncall-team").onCallWrite).toBe(true);
+  });
+
   it("opens a fresh intent each time so a repeat pick re-fires the host page", () => {
     const first = creationRoute("function", "acme") as { query: { palette_intent: string } };
     const second = creationRoute("function", "acme") as { query: { palette_intent: string } };
