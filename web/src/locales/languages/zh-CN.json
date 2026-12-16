@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "此事件由案例 {case} 升级而来。其分析和响应来自该案例，因此在那里完成的工作会显示在这里。",
+          "linked": "案例 {case} 已关联到此事件。其响应会显示在这里，与此事件自身的运行并列；本页面上的分析属于此事件自身。",
+          "theCase": "一个安全案例",
+          "open": "打开案例",
+          "loading": "正在加载该案例的分析…",
+          "failed": "无法加载该案例的分析。",
+          "sourceLoading": "正在加载分析…",
+          "sourceFailed": "无法检查是否有安全案例发起了此事件，因此未显示分析。"
+        },
         "reanalyzingFresh": "正在从头重新分析…",
         "reanalyzingBuildOnPrevious": "正在基于上一份报告继续分析…",
         "resumingFrom": "正在从“{step}”继续…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "调查线程",
         "live": "实时",
+        "fromCase": "来自案例",
+        "fromCaseNote": "此分析属于该案例。请打开该案例以就此提问或重新分析。",
         "saved": "已保存",
         "stepCount": "{count} 步 | {count} 步",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "时间窗口",
         "servicesLabel": "服务",
         "inThisIncident": "本事件中",
+        "inThisCase": "在此案例中",
         "firedOnce": "已触发 1 次",
         "span": "{start} 至 {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "检查结果显示更差。请提出一项可回退已批准步骤的变更。",
       "planChanged": "计划已变更；请重新查看",
       "approveFailed": "无法保存批准。请重试。",
+      "keepBlockingStopped": "已批准。自动封禁已同时停止，因此之后的 IP 需要请求批准。",
       "declineFailed": "无法拒绝该请求。请重试。",
       "cancelFailed": "无法取消此次运行。请重试。",
       "replanFailed": "无法请求新计划。请重试。",
@@ -38359,7 +38373,12 @@
       "onRunPage": "审批会显示在 OpenObserve 的运行页面上。设置 Slack 后，也可以在 Slack 中接收。",
       "lapsesAt": "将于 {time} 失效",
       "lapsesOn": "失效时间：{time}",
+      "lapsesLeft": "{when} · 剩余 {left}",
       "decline": "拒绝",
+      "declineReasonLabel": "为何拒绝？",
+      "declineReasonPlaceholder": "应改为做什么，或为什么不需要更改",
+      "declineReasonTimeline": "请说明原因。原因会记录在时间线上。",
+      "declineReasonRequired": "请说明原因。",
       "askDifferent": "请求其他方案",
       "approve": "批准并继续",
       "noteLabel": "新方案应做出哪些不同调整？",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "查看那次运行 | 查看最新运行",
       "heldWhilePlanning": "调查期间，它尝试进行更改，因此该调用被暂缓执行：{tools}。 | 调查期间，它尝试进行 {count} 项更改，因此这些调用被暂缓执行：{tools}。",
       "declined": "此请求已被拒绝。未做任何更改。",
+      "declinedReason": "已给出的原因：{reason}",
       "correctPlan": "修正此方案",
       "partialFix": "部分修复",
       "partialFixLeaves": "未完成项：{text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCP",
         "startsFrom": "启动来源",
         "approval": "审批",
-        "savedBy": "保存者"
+        "savedBy": "保存者",
+        "standing": "长期批准"
       },
       "kind": {
         "person": "由人启动"
@@ -38600,6 +38621,127 @@
       "run": "运行",
       "runLocked": "{run} 是该事件的当前运行。结束后可开始新运行。",
       "empty": "此事件尚未运行过 AutoResolve，其告警也没有保存任何 AutoResolve。"
+    },
+    "response": {
+      "case": {
+        "note": "每个案例同一时间只能有一个运行。它会在做出任何更改前先询问。",
+        "newRun": "为此案例新建运行",
+        "loadFailed": "无法加载此案例的 AutoResolve。",
+        "runLocked": "{run} 是该案例的实时运行。运行结束后才能开始新的运行。",
+        "related": "此案例各检测项已保存的 AutoResolve",
+        "emptyTitle": "此案例的检测项尚无 AutoResolve。",
+        "empty": "AutoResolve 会在检测项触发时查找原因，并在做出任何更改前先询问。为检测项附加一个 AutoResolve，即可在此获得响应。"
+      },
+      "noAccess": "您无法查看此案例的响应。请向管理员申请 AutoResolve 查看权限。",
+      "sharedNote": "已与安全案例共享。同一时间只能有一个实时运行。它会在做出任何更改前先询问。",
+      "linkedCase": "来自案例 {case}",
+      "attach": "附加一个",
+      "moreDetections": "以及另外 {n} 个检测项 | 以及另外 {n} 个检测项",
+      "noun": {
+        "ip": "IP | IP",
+        "user": "用户 | 用户",
+        "host": "主机 | 主机",
+        "other": "地址或用户 | 地址或用户"
+      },
+      "keep": {
+        "label": "还会以相同方式{verb}任何未结案例上的新{nouns}，无需询问",
+        "hint": "相同的 {mcp} 工具和目标 · 直到您将其停止",
+        "verb": "处理"
+      },
+      "status": {
+        "proposed": "等待批准",
+        "approved": "已批准",
+        "submitted": "更改已提交 · 等待该运行的检查",
+        "blocked": "已阻止 · {ago}前",
+        "declined": "已拒绝",
+        "failed": "失败",
+        "elsewhere": "已在案例 {title} 中阻止",
+        "elsewhereHeld": "正在案例 {title} 中处理 · {state}",
+        "elsewhereHandled": "正在案例 {title} 中处理",
+        "held": {
+          "waiting": "等待批准",
+          "planning": "规划中",
+          "submitted": "更改已提交"
+        },
+        "skipped": "已跳过 · 在允许列表中 {list}",
+        "viewRun": "查看运行",
+        "unblock": "解除封禁"
+      },
+      "entitiesTitle": "响应中的地址和用户",
+      "notInResponse": "{n} 个其他条目在此案例中尚无响应。 | {n} 个其他条目在此案例中尚无响应。",
+      "elsewhereOne": "无需对 {value} 采取响应",
+      "elsewhereWhy": "它已在案例 {case} 中于 {time} 被封禁。它在此案例中的触发均早于该时间，因此此处未提出任何方案。封禁之后的新攻击将再次接受检查。",
+      "elsewhereMany": "无需对 {n} 个 {nouns} 采取响应 | 无需对 {n} 个 {nouns} 采取响应",
+      "elsewhereManyWhy": "它们各自已在另一个案例中被封禁，并且它们在此处的触发均早于那次封禁，因此此处未提出任何方案。封禁之后的新攻击将再次接受检查。",
+      "earlierRuns": "较早的运行",
+      "skippedOne": "已跳过 {value} · 在允许列表中 {list}",
+      "skippedWhy": "响应会排除组织允许列表中的条目，因此未为其启动运行。若要允许将其封禁，请将其从该允许列表中移除。 | 响应会排除组织允许列表中的条目，因此未为它们启动运行。若要允许将其封禁，请将它们从这些允许列表中移除。",
+      "openAllowlists": "打开允许列表",
+      "noRun": "无运行",
+      "linkedNote": "此事件的运行及其关联案例的响应 | 此事件的运行及其各关联案例的响应",
+      "linkedEmpty": "此案例尚无 AutoResolve 运行。",
+      "thisIncident": "此事件",
+      "skippedMany": "已跳过 {n} 个地址或用户 · 在允许列表中 | 已跳过 {n} 个地址和用户 · 在允许列表中",
+      "run": {
+        "standingReason": "需要审批：{reason}",
+        "folds": "有新项加入，计划已更新一次 | 有新项加入，计划已更新 {n} 次",
+        "covers": "涵盖 {n} 个 {nouns}：{values} | 涵盖 {n} 个 {nouns}：{values}",
+        "actsOn": "作用于 {n} 个 {nouns} | 作用于 {n} 个 {nouns}",
+        "actsOnWarning": "此计划还会作用于下方标记的 {n} 个 {nouns}。批准将一并更改它。 | 此计划还会作用于下方标记的 {n} 个 {nouns}。批准将一并更改它们。",
+        "targetsUnchecked": "无法检查目标。人工拒绝、解除封禁或加入允许列表的实体未作标记，因此请在批准前阅读步骤。",
+        "started": "{by} · 已于 {ago} 前开始",
+        "steps": "步骤",
+        "approvedBy": "由 {name} 批准",
+        "nothingChanged": "未做任何更改。",
+        "startAgain": "重新开始"
+      },
+      "standing": {
+        "title": "自动封禁新 {nouns} · 由 {by} 批准 · {count}",
+        "scope": "相同的 {mcp} 工具和目标，适用于任何未关闭的案例，直至有人停止。",
+        "blocked": "已封禁 {n} 个 {nouns} | 已封禁 {n} 个 {nouns}",
+        "noneYet": "尚未封禁任何 {nouns}",
+        "listTitle": "在任何未关闭的案例中以相同方式封禁新 {nouns}",
+        "grantLine": "{mcp} · 工具：{tool} · 目标：{target} · 由 {by} 于 {at} 批准 · {count}",
+        "stop": "停止",
+        "stopAll": "对所有案例停止",
+        "confirmTitle": "要对所有案例停止自动封禁新 {nouns} 吗？",
+        "confirmBody": "这会停止所有未关闭案例中的自动封禁，而不仅是此案例。此后不会启动新的封禁；已批准的一项会执行完毕。已封禁的对象保持封禁状态。",
+        "stopFailed": "无法停止自动封禁。"
+      },
+      "target": {
+        "declined": "已由人工拒绝",
+        "unblocked": "已由人工解除封禁",
+        "allowlisted": "在允许列表 {list} 中",
+        "elsewhere": "保留在案例 {title} 中",
+        "blocked": "已在案例 {title} 中封禁",
+        "other": "不是本次运行给定的目标"
+      },
+      "unblock": {
+        "title": "解除对 {value} 的封禁？",
+        "body": "{value} 现在会被加入允许列表 \"Unblocked by AutoResolve\"，因此不会再被自动封禁。随后 AutoResolve 会规划移除该封禁的变更，由有权批准该变更的人员批准，就像任何变更一样。",
+        "reason": "为何解除封禁？",
+        "undo": "若要允许再次封禁它，请在安全 › 检测 › 调优中将其从该允许列表移除。",
+        "start": "开始解除阻止",
+        "failed": "解除阻止无法启动。"
+      },
+      "event": {
+        "proposed": "已为 {values} 提议响应",
+        "proposedNone": "已提议响应",
+        "approved": "响应已由 {by} 批准",
+        "autoApproved": "响应已根据 {by} 的长期批准自动批准",
+        "declined": "响应已被 {by} 拒绝",
+        "declinedWithReason": "响应已被 {by} 拒绝：“{reason}”",
+        "caseClosed": "响应被拒绝：案例已关闭",
+        "lapsed": "响应已失效：无人及时批准",
+        "stopped": "自动阻止已由 {by} 停止",
+        "skipped": "已跳过 {values} · 位于允许列表 {list}",
+        "failed": "{values} 的响应失败",
+        "failedNone": "响应失败",
+        "worked": "已阻止 {values}",
+        "workedNone": "响应成功",
+        "ended": "响应已结束",
+        "covers": "覆盖 {n} 个 {nouns} | 覆盖 {n} 个 {nouns}"
+      }
     }
   },
   "autoInvestigate": {

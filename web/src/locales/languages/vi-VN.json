@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "Sự cố này được chuyển cấp từ vụ việc {case}. Phân tích và phản hồi của nó đến từ vụ việc, vì vậy công việc được thực hiện ở đó sẽ hiển thị tại đây.",
+          "linked": "Vụ việc {case} được liên kết với sự cố này. Phản hồi của vụ việc hiển thị tại đây bên cạnh các lượt chạy của chính sự cố này; phân tích trên trang này là của chính sự cố này.",
+          "theCase": "một vụ việc bảo mật",
+          "open": "Mở vụ việc",
+          "loading": "Đang tải phân tích của vụ việc…",
+          "failed": "Không thể tải phân tích của vụ việc.",
+          "sourceLoading": "Đang tải phân tích…",
+          "sourceFailed": "Không thể kiểm tra xem một vụ việc bảo mật có khởi tạo sự cố này hay không, nên không có phân tích nào được hiển thị."
+        },
         "reanalyzingFresh": "Đang phân tích lại từ đầu…",
         "reanalyzingBuildOnPrevious": "Đang xây dựng dựa trên báo cáo trước đó…",
         "resumingFrom": "Tiếp tục từ “{step}”…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "Luồng điều tra",
         "live": "Trực tiếp",
+        "fromCase": "Từ vụ việc",
+        "fromCaseNote": "Phân tích này thuộc về vụ việc. Hãy mở vụ việc để hỏi về phân tích hoặc phân tích lại.",
         "saved": "Đã lưu",
         "stepCount": "{count} bước | {count} bước",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "Khung thời gian",
         "servicesLabel": "Dịch vụ",
         "inThisIncident": "Trong sự cố này",
+        "inThisCase": "Trong vụ việc này",
         "firedOnce": "Đã kích hoạt một lần",
         "span": "{start} đến {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "Bước kiểm tra cho thấy tệ hơn. Đề xuất một thay đổi hoàn tác các bước đã được duyệt.",
       "planChanged": "Kế hoạch đã thay đổi; hãy xem lại",
       "approveFailed": "Không thể lưu phê duyệt. Hãy thử lại.",
+      "keepBlockingStopped": "Đã phê duyệt. Chặn tự động đã được dừng cùng lúc, vì vậy các IP sau này sẽ yêu cầu phê duyệt.",
       "declineFailed": "Không thể từ chối yêu cầu. Hãy thử lại.",
       "cancelFailed": "Không thể hủy lần chạy. Hãy thử lại.",
       "replanFailed": "Không thể yêu cầu kế hoạch mới. Hãy thử lại.",
@@ -38359,7 +38373,12 @@
       "onRunPage": "Các phê duyệt hiển thị trên trang lần chạy trong OpenObserve. Hãy thiết lập Slack để cũng nhận chúng trong Slack.",
       "lapsesAt": "Hết hạn lúc {time}",
       "lapsesOn": "Hết hạn {time}",
+      "lapsesLeft": "{when} · còn {left}",
       "decline": "Từ chối",
+      "declineReasonLabel": "Tại sao từ chối?",
+      "declineReasonPlaceholder": "Điều gì nên xảy ra thay thế, hoặc tại sao không cần thay đổi",
+      "declineReasonTimeline": "Hãy nêu lý do. Lý do này sẽ được ghi vào dòng thời gian.",
+      "declineReasonRequired": "Hãy nêu lý do.",
       "askDifferent": "Yêu cầu một kế hoạch khác",
       "approve": "Phê duyệt và tiếp tục",
       "noteLabel": "Kế hoạch mới nên làm gì khác?",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "Xem lần chạy đó | Xem lần chạy mới nhất",
       "heldWhilePlanning": "Trong khi điều tra, nó đã thử một thay đổi, nên lệnh gọi đó đã bị giữ lại và không được chạy: {tools}. | Trong khi điều tra, nó đã thử {count} thay đổi, nên các lệnh gọi đó đã bị giữ lại và không được chạy: {tools}.",
       "declined": "Yêu cầu này đã bị từ chối. Không có gì bị thay đổi.",
+      "declinedReason": "Lý do đã nêu: {reason}",
       "correctPlan": "Điều chỉnh kế hoạch này",
       "partialFix": "Sửa một phần",
       "partialFixLeaves": "Còn lại chưa xử lý: {text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCP",
         "startsFrom": "Bắt đầu từ",
         "approval": "Phê duyệt",
-        "savedBy": "Được lưu bởi"
+        "savedBy": "Được lưu bởi",
+        "standing": "Phê duyệt thường trực"
       },
       "kind": {
         "person": "Một người khởi chạy nó"
@@ -38600,6 +38621,127 @@
       "run": "Lượt chạy",
       "runLocked": "{run} là lượt chạy trực tiếp của sự cố này. Có thể bắt đầu lượt chạy mới khi lượt này kết thúc.",
       "empty": "Chưa có AutoResolve nào chạy trên sự cố này và không có AutoResolve nào được lưu cho các cảnh báo của sự cố."
+    },
+    "response": {
+      "case": {
+        "note": "Mỗi vụ việc chỉ có một lượt chạy tại một thời điểm. AutoResolve hỏi trước khi thay đổi bất cứ điều gì.",
+        "newRun": "Lượt chạy mới cho vụ việc này",
+        "loadFailed": "Không thể tải AutoResolve cho vụ việc này.",
+        "runLocked": "{run} là lượt chạy trực tiếp của vụ việc này. Có thể bắt đầu lượt chạy mới khi lượt này kết thúc.",
+        "related": "Các AutoResolve đã lưu cho các phát hiện của vụ việc này",
+        "emptyTitle": "Không có AutoResolve nào cho các phát hiện của vụ việc này.",
+        "empty": "AutoResolve tìm nguyên nhân khi một phát hiện kích hoạt và hỏi trước khi thay đổi bất cứ điều gì. Gắn một AutoResolve vào một phát hiện để nhận phản hồi tại đây."
+      },
+      "noAccess": "Bạn không thể xem phản hồi cho vụ việc này. Hãy nhờ quản trị viên cấp quyền xem AutoResolve.",
+      "sharedNote": "Được chia sẻ với vụ việc bảo mật. Mỗi lần chỉ một lượt chạy trực tiếp. Hệ thống hỏi trước khi thay đổi bất cứ điều gì.",
+      "linkedCase": "Từ vụ việc {case}",
+      "attach": "Gắn một AutoResolve",
+      "moreDetections": "và {n} phát hiện khác | và {n} phát hiện khác",
+      "noun": {
+        "ip": "IP | IP",
+        "user": "người dùng | người dùng",
+        "host": "máy chủ | máy chủ",
+        "other": "địa chỉ hoặc người dùng | địa chỉ và người dùng"
+      },
+      "keep": {
+        "label": "Đồng thời {verb} {nouns} mới theo cùng cách trên bất kỳ vụ việc đang mở nào, không cần hỏi",
+        "hint": "Cùng công cụ {mcp} và mục tiêu · cho đến khi bạn dừng nó",
+        "verb": "xử lý"
+      },
+      "status": {
+        "proposed": "Đang chờ phê duyệt",
+        "approved": "Đã phê duyệt",
+        "submitted": "Đã gửi thay đổi · đang chờ bước kiểm tra của lượt chạy",
+        "blocked": "Đã bị chặn · {ago} trước",
+        "declined": "Đã từ chối",
+        "failed": "Thất bại",
+        "elsewhere": "Đã bị chặn trong vụ việc {title}",
+        "elsewhereHeld": "Đang được xử lý trong vụ việc {title} · {state}",
+        "elsewhereHandled": "Đang được xử lý trong vụ việc {title}",
+        "held": {
+          "waiting": "đang chờ phê duyệt",
+          "planning": "đang lập kế hoạch",
+          "submitted": "đã gửi thay đổi"
+        },
+        "skipped": "Đã bỏ qua · có trong danh sách cho phép {list}",
+        "viewRun": "Xem lần chạy",
+        "unblock": "Bỏ chặn"
+      },
+      "entitiesTitle": "Địa chỉ và người dùng trong phản hồi",
+      "notInResponse": "{n} mục khác trong trường hợp này chưa có phản hồi. | {n} mục khác trong trường hợp này chưa có phản hồi.",
+      "elsewhereOne": "Không cần phản hồi cho {value}",
+      "elsewhereWhy": "Nó đã bị chặn lúc {time} trong trường hợp {case}. Các lần kích hoạt của nó trong trường hợp này diễn ra trước thời điểm đó, nên không có gì được đề xuất ở đây. Các cuộc tấn công mới sau khi chặn sẽ được kiểm tra lại.",
+      "elsewhereMany": "Không cần phản hồi cho {n} {nouns} | Không cần phản hồi cho {n} {nouns}",
+      "elsewhereManyWhy": "Mỗi mục đã bị chặn trong một trường hợp khác, và các lần kích hoạt của nó ở đây diễn ra trước lần chặn đó, nên không có gì được đề xuất ở đây. Các cuộc tấn công mới sau khi chặn sẽ được kiểm tra lại.",
+      "earlierRuns": "Các lần chạy trước",
+      "skippedOne": "Đã bỏ qua {value} · có trong danh sách cho phép {list}",
+      "skippedWhy": "Phản hồi bỏ qua các mục có trong danh sách cho phép của tổ chức, nên không có lần chạy nào được bắt đầu cho mục đó. Để cho phép chặn, hãy xóa mục đó khỏi danh sách cho phép đó. | Phản hồi bỏ qua các mục có trong danh sách cho phép của tổ chức, nên không có lần chạy nào được bắt đầu cho mục đó. Để cho phép chặn, hãy xóa mục đó khỏi danh sách cho phép đó.",
+      "openAllowlists": "Mở danh sách cho phép",
+      "noRun": "Không có lần chạy",
+      "linkedNote": "Các lần chạy của sự cố này và phản hồi của trường hợp được liên kết | Các lần chạy của sự cố này và phản hồi của trường hợp được liên kết",
+      "linkedEmpty": "Chưa có lần chạy AutoResolve nào cho trường hợp này.",
+      "thisIncident": "Sự cố này",
+      "skippedMany": "Đã bỏ qua {n} địa chỉ hoặc người dùng · có trong danh sách cho phép | Đã bỏ qua {n} địa chỉ hoặc người dùng · có trong danh sách cho phép",
+      "run": {
+        "standingReason": "Cần phê duyệt: {reason}",
+        "folds": "Kế hoạch đã được cập nhật một lần với các mục mới đến | Kế hoạch đã được cập nhật {n} lần với các mục mới đến",
+        "covers": "Bao gồm {n} {nouns}: {values} | Bao gồm {n} {nouns}: {values}",
+        "actsOn": "Tác động đến {n} {nouns} | Tác động đến {n} {nouns}",
+        "actsOnWarning": "Kế hoạch này cũng tác động đến {n} {nouns} được đánh dấu bên dưới. Việc phê duyệt cũng sẽ thay đổi các mục đó. | Kế hoạch này cũng tác động đến {n} {nouns} được đánh dấu bên dưới. Việc phê duyệt cũng sẽ thay đổi các mục đó.",
+        "targetsUnchecked": "Không thể kiểm tra các mục tiêu. Các thực thể mà một người đã từ chối, bỏ chặn hoặc thêm vào danh sách cho phép sẽ không được đánh dấu, vì vậy hãy đọc các bước trước khi phê duyệt.",
+        "started": "{by} · đã bắt đầu {ago} trước",
+        "steps": "Các bước",
+        "approvedBy": "Được phê duyệt bởi {name}",
+        "nothingChanged": "Không có gì bị thay đổi.",
+        "startAgain": "Bắt đầu lại"
+      },
+      "standing": {
+        "title": "Tự động chặn {nouns} mới · được phê duyệt bởi {by} · {count}",
+        "scope": "Cùng công cụ {mcp} và mục tiêu, trên mọi trường hợp đang mở, cho đến khi có người dừng nó.",
+        "blocked": "Đã chặn {n} {nouns} | Đã chặn {n} {nouns}",
+        "noneYet": "chưa chặn {nouns} nào",
+        "listTitle": "Chặn {nouns} mới theo cùng cách trên mọi trường hợp đang mở",
+        "grantLine": "{mcp} · công cụ: {tool} · mục tiêu: {target} · được phê duyệt bởi {by} vào {at} · {count}",
+        "stop": "Dừng",
+        "stopAll": "Dừng cho mọi trường hợp",
+        "confirmTitle": "Dừng tự động chặn {nouns} mới cho mọi trường hợp?",
+        "confirmBody": "Thao tác này dừng nó trên tất cả các trường hợp đang mở, không chỉ trường hợp này. Không có lần chặn mới nào bắt đầu sau thời điểm này; một lần chặn đã được phê duyệt sẽ hoàn tất. Những mục đã bị chặn vẫn bị chặn.",
+        "stopFailed": "Không thể dừng việc tự động chặn."
+      },
+      "target": {
+        "declined": "Bị một người từ chối",
+        "unblocked": "Được một người bỏ chặn",
+        "allowlisted": "Có trong danh sách cho phép {list}",
+        "elsewhere": "Được giữ trong trường hợp {title}",
+        "blocked": "Đã bị chặn trong trường hợp {title}",
+        "other": "Không thuộc các mục được giao cho lần chạy này"
+      },
+      "unblock": {
+        "title": "Bỏ chặn {value}?",
+        "body": "{value} hiện được thêm vào danh sách cho phép \"Unblocked by AutoResolve\", nên nó sẽ không bao giờ bị chặn tự động nữa. Sau đó AutoResolve lên kế hoạch cho thay đổi gỡ bỏ chặn, và người có thể phê duyệt thay đổi đó sẽ phê duyệt, giống như mọi thay đổi khác.",
+        "reason": "Vì sao bỏ chặn?",
+        "undo": "Để cho phép chặn lại, hãy xóa nó khỏi danh sách cho phép đó trong Bảo mật › Phát hiện › Tinh chỉnh.",
+        "start": "Bắt đầu bỏ chặn",
+        "failed": "Không thể bắt đầu bỏ chặn."
+      },
+      "event": {
+        "proposed": "Đã đề xuất phản hồi cho {values}",
+        "proposedNone": "Đã đề xuất phản hồi",
+        "approved": "Phản hồi được {by} phê duyệt",
+        "autoApproved": "Phản hồi được tự động phê duyệt theo phê duyệt thường trực của {by}",
+        "declined": "Phản hồi bị {by} từ chối",
+        "declinedWithReason": "Phản hồi bị {by} từ chối: “{reason}”",
+        "caseClosed": "Phản hồi bị từ chối: vụ việc đã đóng",
+        "lapsed": "Phản hồi hết hạn: không ai phê duyệt kịp thời",
+        "stopped": "Chặn tự động đã được dừng bởi {by}",
+        "skipped": "Đã bỏ qua {values} · có trong danh sách cho phép {list}",
+        "failed": "Phản hồi thất bại cho {values}",
+        "failedNone": "Phản hồi thất bại",
+        "worked": "Đã chặn {values}",
+        "workedNone": "Phản hồi thành công",
+        "ended": "Phản hồi đã kết thúc",
+        "covers": "bao gồm {n} {nouns} | bao gồm {n} {nouns}"
+      }
     }
   },
   "autoInvestigate": {

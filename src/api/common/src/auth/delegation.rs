@@ -223,6 +223,8 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     // Run on an incident trigger's proposal.
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("run")], POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("standing"), Lit("stop")], POST),
 ];
 
 /// An AutoResolve turn's reads and its run's internal routes; no approve, decline or settings route.

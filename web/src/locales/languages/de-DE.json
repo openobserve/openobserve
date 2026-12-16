@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "Dieser Vorfall wurde aus Fall {case} eskaliert. Seine Analyse und Reaktionen stammen aus dem Fall, daher wird dort Erledigtes hier angezeigt.",
+          "linked": "Fall {case} ist mit diesem Vorfall verknüpft. Seine Reaktion wird hier neben den eigenen Läufen dieses Vorfalls angezeigt; die Analyse auf dieser Seite gehört zu diesem Vorfall selbst.",
+          "theCase": "ein Sicherheitsfall",
+          "open": "Fall öffnen",
+          "loading": "Analyse des Falls wird geladen…",
+          "failed": "Die Analyse des Falls konnte nicht geladen werden.",
+          "sourceLoading": "Analyse wird geladen…",
+          "sourceFailed": "Es konnte nicht geprüft werden, ob ein Sicherheitsfall diesen Vorfall eröffnet hat, daher wird keine Analyse angezeigt."
+        },
         "reanalyzingFresh": "Erneute Analyse von Grund auf …",
         "reanalyzingBuildOnPrevious": "Aufbauend auf dem vorherigen Bericht …",
         "resumingFrom": "Wird ab „{step}“ fortgesetzt…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "Untersuchungs-Thread",
         "live": "Live",
+        "fromCase": "Aus dem Fall",
+        "fromCaseNote": "Diese Analyse gehört zum Fall. Öffnen Sie den Fall, um dazu Fragen zu stellen oder erneut zu analysieren.",
         "saved": "Gespeichert",
         "stepCount": "{count} Schritt | {count} Schritte",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "Zeitfenster",
         "servicesLabel": "Services",
         "inThisIncident": "In diesem Vorfall",
+        "inThisCase": "In diesem Fall",
         "firedOnce": "Einmal ausgelöst",
         "span": "{start} bis {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "Die Prüfung meldet eine Verschlechterung. Schlage eine Änderung vor, die die genehmigten Schritte rückgängig macht.",
       "planChanged": "Der Plan hat sich geändert; bitte erneut prüfen",
       "approveFailed": "Die Genehmigung konnte nicht gespeichert werden. Versuchen Sie es erneut.",
+      "keepBlockingStopped": "Genehmigt. Die automatische Blockierung wurde gleichzeitig beendet, daher werden spätere IPs um Genehmigung bitten.",
       "declineFailed": "Die Anfrage konnte nicht abgelehnt werden. Versuchen Sie es erneut.",
       "cancelFailed": "Der Lauf konnte nicht abgebrochen werden. Versuchen Sie es erneut.",
       "replanFailed": "Ein neuer Plan konnte nicht angefordert werden. Versuchen Sie es erneut.",
@@ -38359,7 +38373,12 @@
       "onRunPage": "Genehmigungen werden auf der Laufseite in OpenObserve angezeigt. Richten Sie Slack ein, um sie auch in Slack zu erhalten.",
       "lapsesAt": "Verfällt um {time}",
       "lapsesOn": "Verfällt {time}",
+      "lapsesLeft": "{when} · noch {left}",
       "decline": "Ablehnen",
+      "declineReasonLabel": "Warum ablehnen?",
+      "declineReasonPlaceholder": "Was sollte stattdessen passieren oder warum ist keine Änderung nötig?",
+      "declineReasonTimeline": "Geben Sie einen Grund an. Er wird in der Zeitleiste angezeigt.",
+      "declineReasonRequired": "Geben Sie einen Grund an.",
       "askDifferent": "Anderen Plan anfordern",
       "approve": "Genehmigen und fortfahren",
       "noteLabel": "Was soll der neue Plan anders machen?",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "Diesen Lauf anzeigen | Den neuesten Lauf anzeigen",
       "heldWhilePlanning": "Bei der Untersuchung wurde eine Änderung versucht, daher wurde dieser Aufruf zurückgehalten und nicht ausgeführt: {tools}. | Bei der Untersuchung wurden {count} Änderungen versucht, daher wurden diese Aufrufe zurückgehalten und nicht ausgeführt: {tools}.",
       "declined": "Diese Anfrage wurde abgelehnt. Es wurde nichts geändert.",
+      "declinedReason": "Angegebener Grund: {reason}",
       "correctPlan": "Diesen Plan korrigieren",
       "partialFix": "Teilweise Behebung",
       "partialFixLeaves": "Nicht erledigt: {text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCPs",
         "startsFrom": "Startet von",
         "approval": "Genehmigung",
-        "savedBy": "Gespeichert von"
+        "savedBy": "Gespeichert von",
+        "standing": "Dauerhafte Genehmigungen"
       },
       "kind": {
         "person": "Eine Person startet den Lauf"
@@ -38600,6 +38621,127 @@
       "run": "Lauf",
       "runLocked": "{run} ist der Live-Lauf dieses Vorfalls. Ein neuer Lauf kann beginnen, wenn er endet.",
       "empty": "Für diesen Vorfall wurde kein AutoResolve ausgeführt, und für seine Alarme ist keines gespeichert."
+    },
+    "response": {
+      "case": {
+        "note": "Ein Lauf pro Fall gleichzeitig. Er fragt nach, bevor er etwas ändert.",
+        "newRun": "Neuer Lauf für diesen Fall",
+        "loadFailed": "AutoResolve für diesen Fall konnte nicht geladen werden.",
+        "runLocked": "{run} ist der Live-Lauf dieses Falls. Ein neuer Lauf kann gestartet werden, wenn er endet.",
+        "related": "Gespeicherte AutoResolve-Läufe für die Erkennungen dieses Falls",
+        "emptyTitle": "Kein AutoResolve für die Erkennungen dieses Falls.",
+        "empty": "AutoResolve sucht nach der Ursache, wenn eine Erkennung ausgelöst wird, und fragt nach, bevor es etwas ändert. Ordnen Sie einer Erkennung ein AutoResolve zu, um hier Reaktionen zu erhalten."
+      },
+      "noAccess": "Sie können die Reaktionen für diesen Fall nicht sehen. Bitten Sie einen Administrator um Ansichtsberechtigung für AutoResolve.",
+      "sharedNote": "Mit dem Sicherheitsfall gemeinsam genutzt. Immer nur ein Live-Lauf gleichzeitig. Er fragt nach, bevor er etwas ändert.",
+      "linkedCase": "Aus Fall {case}",
+      "attach": "Eines zuordnen",
+      "moreDetections": "und {n} weitere Erkennung | und {n} weitere Erkennungen",
+      "noun": {
+        "ip": "IP | IPs",
+        "user": "Benutzer | Benutzer",
+        "host": "Host | Hosts",
+        "other": "Adresse oder Benutzer | Adressen und Benutzer"
+      },
+      "keep": {
+        "label": "Außerdem {verb} Sie neue {nouns} in jedem offenen Fall genauso ohne Nachfrage.",
+        "hint": "Dasselbe {mcp}-Tool und Ziel · bis Sie es stoppen",
+        "verb": "behandeln"
+      },
+      "status": {
+        "proposed": "Wartet auf Genehmigung",
+        "approved": "Genehmigt",
+        "submitted": "Änderung übermittelt · wartet auf die Prüfung des Laufs",
+        "blocked": "Blockiert · vor {ago}",
+        "declined": "Abgelehnt",
+        "failed": "Fehlgeschlagen",
+        "elsewhere": "Blockiert in Fall {title}",
+        "elsewhereHeld": "Wird in Fall {title} bearbeitet · {state}",
+        "elsewhereHandled": "Wird in Fall {title} bearbeitet",
+        "held": {
+          "waiting": "wartet auf Genehmigung",
+          "planning": "in Planung",
+          "submitted": "Änderung übermittelt"
+        },
+        "skipped": "Übersprungen · auf Allowlist {list}",
+        "viewRun": "Lauf anzeigen",
+        "unblock": "Entsperren"
+      },
+      "entitiesTitle": "Adressen und Benutzer in Reaktionen",
+      "notInResponse": "{n} weiterer Eintrag in diesem Fall hat noch keine Reaktion. | {n} weitere Einträge in diesem Fall haben noch keine Reaktion.",
+      "elsewhereOne": "Keine Reaktion für {value} erforderlich",
+      "elsewhereWhy": "Es wurde um {time} in Fall {case} blockiert. Seine Auslösungen in diesem Fall stammen von vor diesem Zeitpunkt, daher wurde hier nichts vorgeschlagen. Neue Angriffe nach der Blockierung würden erneut geprüft.",
+      "elsewhereMany": "Keine Reaktion für {n} {nouns} erforderlich | Keine Reaktion für {n} {nouns} erforderlich",
+      "elsewhereManyWhy": "Jedes wurde in einem anderen Fall blockiert, und seine Auslösungen hier stammen von vor dieser Blockierung, daher wurde hier nichts vorgeschlagen. Neue Angriffe nach einer Blockierung würden erneut geprüft.",
+      "earlierRuns": "Frühere Läufe",
+      "skippedOne": "Übersprungen {value} · auf Allowlist {list}",
+      "skippedWhy": "Reaktionen lassen Einträge auf einer Organisations-Allowlist aus, daher wurde kein Lauf dafür gestartet. Damit er blockiert werden kann, entfernen Sie ihn aus dieser Allowlist. | Reaktionen lassen Einträge auf einer Organisations-Allowlist aus, daher wurde kein Lauf dafür gestartet. Damit sie blockiert werden können, entfernen Sie sie aus diesen Allowlists.",
+      "openAllowlists": "Allowlists öffnen",
+      "noRun": "Kein Lauf",
+      "linkedNote": "Die Läufe dieses Vorfalls und die Reaktion des verknüpften Falls | Die Läufe dieses Vorfalls und die Reaktionen der verknüpften Fälle",
+      "linkedEmpty": "Noch kein AutoResolve-Lauf für diesen Fall.",
+      "thisIncident": "Dieser Vorfall",
+      "skippedMany": "Übersprungen {n} Adresse oder Benutzer · auf Allowlists | Übersprungen {n} Adressen und Benutzer · auf Allowlists",
+      "run": {
+        "standingReason": "Genehmigung erforderlich: {reason}",
+        "folds": "Plan einmal mit neuen Eingängen aktualisiert | Plan {n} Mal mit neuen Eingängen aktualisiert",
+        "covers": "Deckt {n} {nouns} ab: {values} | Deckt {n} {nouns} ab: {values}",
+        "actsOn": "Wirkt auf {n} {nouns} | Wirkt auf {n} {nouns}",
+        "actsOnWarning": "Dieser Plan wirkt auch auf die unten markierten {n} {nouns}. Die Genehmigung ändert es ebenfalls. | Dieser Plan wirkt auch auf die unten markierten {n} {nouns}. Die Genehmigung ändert sie ebenfalls.",
+        "targetsUnchecked": "Ziele konnten nicht geprüft werden. Entitäten, die eine Person abgelehnt, entsperrt oder auf die Allowlist gesetzt hat, sind nicht markiert; lesen Sie daher die Schritte, bevor Sie genehmigen.",
+        "started": "{by} · vor {ago} gestartet",
+        "steps": "Schritte",
+        "approvedBy": "Genehmigt von {name}",
+        "nothingChanged": "Es wurde nichts geändert.",
+        "startAgain": "Erneut starten"
+      },
+      "standing": {
+        "title": "Blockiert neue {nouns} automatisch · genehmigt von {by} · {count}",
+        "scope": "Gleiches {mcp}-Tool und Ziel, in jedem offenen Fall, bis jemand es stoppt.",
+        "blocked": "{n} {nouns} blockiert | {n} {nouns} blockiert",
+        "noneYet": "noch keine {nouns} blockiert",
+        "listTitle": "Blockiert neue {nouns} in jedem offenen Fall auf dieselbe Weise",
+        "grantLine": "{mcp} · Tool: {tool} · Ziel: {target} · genehmigt von {by} am {at} · {count}",
+        "stop": "Stoppen",
+        "stopAll": "Für alle Fälle stoppen",
+        "confirmTitle": "Automatisches Blockieren neuer {nouns} für alle Fälle stoppen?",
+        "confirmBody": "Dadurch wird es in allen offenen Fällen gestoppt, nicht nur in diesem. Danach beginnt keine neue Blockierung; eine bereits genehmigte wird abgeschlossen. Bereits blockierte bleiben blockiert.",
+        "stopFailed": "Automatisches Blockieren konnte nicht gestoppt werden."
+      },
+      "target": {
+        "declined": "Von einer Person abgelehnt",
+        "unblocked": "Von einer Person entsperrt",
+        "allowlisted": "Auf Allowlist {list}",
+        "elsewhere": "In Fall {title} zurückgehalten",
+        "blocked": "Bereits in Fall {title} blockiert",
+        "other": "Nicht eines der Elemente, die diesem Lauf übergeben wurden"
+      },
+      "unblock": {
+        "title": "{value} entsperren?",
+        "body": "{value} wird jetzt auf die Allowlist \"Unblocked by AutoResolve\" gesetzt, sodass es nie wieder automatisch blockiert wird. AutoResolve plant dann die Änderung, die die Blockierung aufhebt, und jemand, der diese Änderung genehmigen kann, genehmigt sie wie jede andere Änderung.",
+        "reason": "Warum entsperren?",
+        "undo": "Um es wieder blockieren zu können, entfernen Sie es in Sicherheit › Erkennungen › Tuning aus dieser Allowlist.",
+        "start": "Entsperren starten",
+        "failed": "Das Entsperren konnte nicht gestartet werden."
+      },
+      "event": {
+        "proposed": "Reaktion vorgeschlagen für {values}",
+        "proposedNone": "Reaktion vorgeschlagen",
+        "approved": "Reaktion genehmigt von {by}",
+        "autoApproved": "Reaktion automatisch genehmigt gemäß der Dauerfreigabe von {by}",
+        "declined": "Reaktion abgelehnt von {by}",
+        "declinedWithReason": "Reaktion abgelehnt von {by}: „{reason}“",
+        "caseClosed": "Reaktion abgelehnt: Fall geschlossen",
+        "lapsed": "Reaktion abgelaufen: Niemand hat sie rechtzeitig genehmigt",
+        "stopped": "Automatische Blockierung gestoppt von {by}",
+        "skipped": "Übersprungen {values} · auf Zulassungsliste {list}",
+        "failed": "Reaktion fehlgeschlagen für {values}",
+        "failedNone": "Reaktion fehlgeschlagen",
+        "worked": "Blockiert {values}",
+        "workedNone": "Reaktion erfolgreich",
+        "ended": "Reaktion beendet",
+        "covers": "umfasst {n} {nouns} | umfasst {n} {nouns}"
+      }
     }
   },
   "autoInvestigate": {

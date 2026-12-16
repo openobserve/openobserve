@@ -148,7 +148,7 @@ pub fn on_analysis_ended(org: &str, analysis_run_id: &str) {
 pub(crate) async fn awaited(org: &str, incident_id: Option<&str>) -> Option<String> {
     let incident_id = incident_id?;
     match alert_incidents::get_rw(org, incident_id).await {
-        Ok(incident) => incident.and_then(|i| i.rca_run_id),
+        Ok(incident) => incident.and_then(|i| awaited_of(i.security_case, i.rca_run_id)),
         Err(e) => {
             log::warn!("[autoresolve] {org}: incident {incident_id} not read, so no wait: {e}");
             None
@@ -641,6 +641,11 @@ fn state_of(state: AnalysisRunState, analysis: Analysis) -> AnalysisState {
     AnalysisState::Ended((state == AnalysisRunState::Completed).then_some(analysis))
 }
 
+/// A security case's run never waits: blocking the entities it names needs no root cause.
+fn awaited_of(security_case: bool, rca_run_id: Option<String>) -> Option<String> {
+    rca_run_id.filter(|_| !security_case)
+}
+
 #[cfg(test)]
 mod tests {
     use infra::table::autoresolve_runs::NewRun;
@@ -928,5 +933,13 @@ mod tests {
             let state = state_of(ended, found());
             assert_eq!(state, AnalysisState::Ended(None), "{ended:?}");
         }
+    }
+
+    #[test]
+    fn only_an_ops_incident_makes_its_run_wait_for_its_analysis() {
+        let analysis = || Some(ANALYSIS.to_string());
+        assert_eq!(awaited_of(false, analysis()), analysis());
+        assert_eq!(awaited_of(true, analysis()), None, "a security case");
+        assert_eq!(awaited_of(false, None), None);
     }
 }

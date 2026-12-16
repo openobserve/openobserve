@@ -38,7 +38,7 @@ use super::{
 };
 
 /// The requester of a run no person started.
-const SYSTEM_REQUESTER: &str = "system";
+pub(super) const SYSTEM_REQUESTER: &str = "system";
 
 /// One firing: what fired, when, and what the planning turn is told about it.
 pub(crate) struct Firing {
@@ -117,7 +117,7 @@ pub(crate) trait RunStarter: Send + Sync {
 /// The production [RunStarter]; the SysRcaAgent is ensured and the incident read once per
 /// firing, and only when an AutoResolve is about to start.
 #[derive(Default)]
-struct LiveStarter {
+pub(super) struct LiveStarter {
     identity: OnceCell<String>,
     awaited: OnceCell<Option<String>>,
     asks_in: OnceCell<ApprovalChannel>,
@@ -428,7 +428,7 @@ async fn sys_rca_identity(org: &str) -> Result<String, AutoResolveError> {
 
 /// The keys RCA's alert context uses, plus when it fired, the condition that matched, and the
 /// query with the fields it reads.
-fn alert_context(alert: &Alert, fired_at_us: i64) -> Value {
+pub(super) fn alert_context(alert: &Alert, fired_at_us: i64) -> Value {
     let condition = &alert.trigger_condition;
     let query = &alert.query_condition;
     json!({

@@ -25,6 +25,7 @@ use infra::{
     },
 };
 use o2_enterprise::enterprise::super_cluster::queue::{Message, MessageType};
+use sea_orm::TransactionTrait;
 
 pub(crate) async fn process(msg: Message) -> Result<()> {
     match msg.message_type {
@@ -91,6 +92,9 @@ async fn add(msg: Message) -> Result<()> {
 }
 
 async fn update(msg: Message) -> Result<()> {
+    if msg.key.starts_with(ai_grants::REPLICATED_STANDING_KEY) {
+        return merge_standing(msg).await;
+    }
     let org_user: OrgUserPut = json::from_slice(&msg.value.unwrap())?;
     if db_org_users::get(&org_user.org_id, &org_user.email)
         .await
@@ -204,6 +208,36 @@ async fn delete(msg: Message) -> Result<()> {
         forget_grants(Some(org_id), user_email).await;
     }
     let _ = delete_from_db_coordinator(&msg.key, false, true, None).await;
+    Ok(())
+}
+
+/// A saved AutoResolve's standing approvals as another region holds them, merged by their stop
+/// marks under the row lock Stop takes, so a late message never brings back a stopped grant.
+async fn merge_standing(msg: Message) -> Result<()> {
+    let keys: Vec<&str> = msg.key.split('/').collect();
+    let (Some(org_id), Some(autoresolve_id)) = (keys.get(3), keys.get(4)) else {
+        return Err(Error::Message(format!(
+            "Invalid standing approvals: {}",
+            msg.key
+        )));
+    };
+    let grants: Option<Vec<ai_grants::Model>> = msg
+        .value
+        .as_deref()
+        .and_then(|v| json::from_slice::<Vec<json::Value>>(v).ok())
+        .and_then(|list| list.iter().map(ai_grants::from_json).collect());
+    let Some(grants) = grants else {
+        return Err(Error::Message(format!(
+            "Invalid standing approvals: {}",
+            msg.key
+        )));
+    };
+    let db = infra::db::get_orm_client_rw().await;
+    let txn = db.begin().await?;
+    infra::table::autoresolve::locked(&txn, org_id, autoresolve_id).await?;
+    let (scope, prefix) = (ai_grants::SCOPE_AUTORESOLVE, format!("{autoresolve_id}:"));
+    ai_grants::merge_scoped_with(&txn, org_id, scope, &prefix, &grants).await?;
+    txn.commit().await?;
     Ok(())
 }
 

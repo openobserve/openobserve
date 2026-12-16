@@ -456,6 +456,13 @@
         "action": "Действие",
         "object": "Объект",
         "host": "Хост"
+      },
+      "response": {
+        "inCase": "В кейсе",
+        "waiting": "Реагирование ожидает одобрения | {n} реагирований ожидают одобрения",
+        "running": "Реагирование выполняется",
+        "unavailable": "Реагирование не загружено",
+        "open": "Открыто"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Обзор",
         "alerts": "Оповещения",
         "timeline": "Хронология",
-        "analysis": "Анализ"
+        "analysis": "Анализ",
+        "response": "Реагирование"
       },
       "detections": "Детекции в этом кейсе",
       "noDetections": "Детекции пока не зафиксированы",
@@ -868,7 +876,40 @@
       "showAllEntities": "Показать все {label}",
       "moreEntitiesHidden": "и ещё {n}",
       "showFewerEntities": "Показать меньше",
-      "linkedIncidentTip": "Эскалирован в {n} инцидентов"
+      "linkedIncidentTip": "Эскалирован в {n} инцидентов",
+      "response": {
+        "analyzing": "Анализ",
+        "analyzingFor": "Анализ · {elapsed}",
+        "analysisFailed": "Анализ не удался",
+        "needsApproval": "Требует одобрения",
+        "responseRunning": "Реагирование выполняется",
+        "responseFailed": "Реагирование не удалось",
+        "responseUnavailable": "Реагирование не загружено",
+        "countFailed": "Не удалось загрузить счётчик «Требует одобрения».",
+        "statusFailed": "Не удалось загрузить статусы реагирования.",
+        "waitingTip": "Требует одобрения: {n}",
+        "closeWaiting": "Реагирование, ожидающее одобрения, будет отклонено.",
+        "closePlanning": "Реагирование, которое планируется, будет отклонено, когда его план будет готов.",
+        "closeRunning": "Выполняемое реагирование будет завершено."
+      },
+      "analysis": {
+        "off": "Анализ недоступен здесь: {reason}",
+        "running": "Анализ выполняется · {elapsed}",
+        "runningNote": "Вы можете продолжать работу; результат появится здесь.",
+        "stage": "Шаг {n} из {total}: {stage}",
+        "stop": "Остановить",
+        "failed": "Анализ остановлен без результата.",
+        "earlier": "Предыдущие анализы",
+        "report": "Отчёт",
+        "state": {
+          "running": "Выполняется",
+          "waiting_input": "Ожидает ответа",
+          "completed": "Завершено",
+          "failed": "Не удалось",
+          "cancelled": "Отменено"
+        },
+        "stepRunning": "выполняется"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
