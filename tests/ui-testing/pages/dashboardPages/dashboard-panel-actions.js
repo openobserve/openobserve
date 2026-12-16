@@ -1193,6 +1193,7 @@ export default class DashboardactionPage {
             name: String(s.name),
             min,
             max,
+            zeroY: min <= 0 && max >= 0 ? axis.toGlobalCoord(axis.dataToCoord(0)) : null,
             labelsShown: axis.model.get(["axisLabel", "show"]) !== false,
           });
         }
@@ -1232,11 +1233,14 @@ export default class DashboardactionPage {
     );
   }
 
-  /** Every cell shares one Y range that dips below zero. */
-  async waitForTrellisSharedRangeBelowZero(cellCount, message = "trellis cells never shared one Y range below zero") {
+  /** Cells laid out in one row share a Y range below zero and draw zero on the same pixel row. */
+  async waitForTrellisSharedZeroLine(cellCount, message = "trellis cells never drew one shared zero line") {
     return this.waitForTrellisValueAxes(
       cellCount,
-      (cells) => cells.every((cell) => cell.min === cells[0].min && cell.max === cells[0].max) && cells[0].min < 0,
+      (cells) =>
+        cells.every((cell) => cell.min === cells[0].min && cell.max === cells[0].max) &&
+        cells[0].min < 0 &&
+        cells.every((cell) => cell.zeroY !== null && Math.abs(cell.zeroY - cells[0].zeroY) <= 1),
       message,
     );
   }
@@ -1326,19 +1330,32 @@ export default class DashboardactionPage {
   }
 
   /** No numeric label overlaps the painted text `title`. */
-  async expectNoValueLabelOverText(title) {
-    const texts = (await this.getChartPaintedTexts()) ?? [];
-    const titleBox = texts.find((t) => t.text === title);
-    expect(titleBox, `"${title}" is painted`).toBeTruthy();
-    const onTitle = texts.filter((t) => CHART_NUMBER_LABEL.test(t.text) && boxesOverlap(t, titleBox));
-    expect(onTitle, `no value label is painted over "${title}"`).toEqual([]);
+  async expectNoValueLabelOverText(title, timeout = 30000) {
+    await expect
+      .poll(
+        async () => {
+          const texts = (await this.getChartPaintedTexts()) ?? [];
+          const titleBox = texts.find((t) => t.text === title);
+          if (!titleBox) return [`"${title}" is not painted`];
+          return texts.filter((t) => CHART_NUMBER_LABEL.test(t.text) && boxesOverlap(t, titleBox)).map((t) => t.text);
+        },
+        { message: `no value label is painted over "${title}"`, timeout },
+      )
+      .toEqual([]);
   }
 
   /** The trellis cell `cellName` shows more than one distinct non-zero value tick. */
-  async expectTrellisCellTicksDistinct(cellName) {
-    const labels = (await this.getTrellisValueAxisLabels())?.[cellName] ?? [];
-    const nonZero = labels.filter((label) => !CHART_ZERO_LABEL.test(label));
-    expect(new Set(nonZero).size, `the ${cellName} cell's ticks read as distinct numbers: ${labels}`).toBeGreaterThan(1);
+  async expectTrellisCellTicksDistinct(cellName, timeout = 30000) {
+    let labels = [];
+    await expect
+      .poll(
+        async () => {
+          labels = (await this.getTrellisValueAxisLabels())?.[cellName] ?? [];
+          return new Set(labels.filter((label) => !CHART_ZERO_LABEL.test(label))).size;
+        },
+        { message: `the ${cellName} cell's ticks read as distinct numbers`, timeout },
+      )
+      .toBeGreaterThan(1);
     return labels;
   }
 

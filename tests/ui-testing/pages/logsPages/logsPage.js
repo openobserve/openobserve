@@ -7964,6 +7964,15 @@ export class LogsPage {
     }
 
     /**
+     * Assert the Drill down histogram canvas comes to fill its strip's width
+     * @param {string} message
+     * @param {number} [timeout=15000]
+     */
+    async expectDrillDownCanvasFitsStrip(message, timeout = 15000) {
+        await expect.poll(() => this.isDrillDownCanvasFittingStrip(), { message, timeout }).toBe(true);
+    }
+
+    /**
      * Assert the Drill down Selected and Baseline chips are both shown
      */
     async expectDrillDownChipsVisible() {

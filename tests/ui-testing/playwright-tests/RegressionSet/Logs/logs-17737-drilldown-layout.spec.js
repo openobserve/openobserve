@@ -57,10 +57,7 @@ test.describe("Drill down layout (#17737)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
-      const canvasFitsPlot = () => pm.logsPage.isDrillDownCanvasFittingStrip();
-      await expect
-        .poll(canvasFitsPlot, { message: "the histogram fills its strip", timeout: 15000 })
-        .toBe(true);
+      await pm.logsPage.expectDrillDownCanvasFitsStrip("the histogram fills its strip");
       const { plot: openWidth } = await pm.logsPage.getDrillDownStripWidths();
 
       await pm.logsPage.toggleDimensionSidebar();
@@ -69,11 +66,9 @@ test.describe("Drill down layout (#17737)", () => {
           message: "collapsing the field list widens the strip",
         })
         .toBeGreaterThan(openWidth + 50);
-      await expect
-        .poll(canvasFitsPlot, {
-          message: "after the collapse the histogram redraws to the wider strip",
-        })
-        .toBe(true);
+      await pm.logsPage.expectDrillDownCanvasFitsStrip(
+        "after the collapse the histogram redraws to the wider strip",
+      );
 
       await pm.logsPage.toggleDimensionSidebar();
       await expect
@@ -81,11 +76,9 @@ test.describe("Drill down layout (#17737)", () => {
           message: "expanding the field list narrows the strip again",
         })
         .toBeLessThan(openWidth + 10);
-      await expect
-        .poll(canvasFitsPlot, {
-          message: "after the expand the histogram redraws to the narrower strip",
-        })
-        .toBe(true);
+      await pm.logsPage.expectDrillDownCanvasFitsStrip(
+        "after the expand the histogram redraws to the narrower strip",
+      );
     },
   );
 

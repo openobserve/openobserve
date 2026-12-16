@@ -101,7 +101,7 @@ test.describe(
       });
     });
 
-    test("Shared puts a negative cell on the shared zero line and keeps the max label off the first title", async ({
+    test("Shared mode draws the negative cell's zero line at the same height as the others, with no value label over the first title", async ({
       page,
     }) => {
       const pm = new PageManager(page);
@@ -111,7 +111,7 @@ test.describe(
       );
 
       const cells =
-        await pm.dashboardPanelActions.waitForTrellisSharedRangeBelowZero(2);
+        await pm.dashboardPanelActions.waitForTrellisSharedZeroLine(2);
       testLogger.info("Shared trellis value axes", { cells });
       await pm.dashboardPanelActions.expectNoValueLabelOverText(cells[0].name);
     });
