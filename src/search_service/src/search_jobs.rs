@@ -40,6 +40,7 @@ use crate::{
     grpc_search::{GrpcOutput, grpc_search},
     grpc_server::generate_result_path,
     input::{CacheMode, SearchInput},
+    sql::Sql,
 };
 
 /// Why a running job stopped before its search finished.
@@ -120,7 +121,7 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
 async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
     let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
-    let raw_streams = job_raw_streams(job, &req).await?;
+    let raw_streams = job_raw_streams(job, &req).await;
     if req.query.size <= 0 {
         req.query.size = config::get_config().limit.query_default_limit;
     }
@@ -171,10 +172,7 @@ async fn wait_for_stop(job: &Job) -> Result<Stop, anyhow::Error> {
 }
 
 /// Audits each raw read; the pipeline keeps the streams it is handed.
-async fn job_raw_streams(
-    job: &Job,
-    req: &search::Request,
-) -> Result<search::RawStreams, infra::errors::Error> {
+async fn job_raw_streams(job: &Job, req: &search::Request) -> search::RawStreams {
     crate::raw_streams::resolve_and_audit(
         &job.trace_id,
         &job.org_id,
@@ -188,7 +186,7 @@ async fn job_raw_streams(
 /// Parses the job request with named zones pinned at the job end, so partitions share one offset.
 fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     let mut req: search::Request = json::from_str(&job.payload)?;
-    crate::sql::Sql::normalize_query(&mut req.query)?;
+    Sql::prepare_query(&mut req.query)?;
     Ok(req)
 }
 

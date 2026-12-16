@@ -93,9 +93,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
+import { formatCost } from "@/utils/llmUtils";
 import { computed } from "vue";
+import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
-import { formatDate } from "@/utils/date";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import type { SessionTraceRow } from "./composables/useSessions";
@@ -122,11 +124,16 @@ const props = withDefaults(
 );
 
 const { t } = useI18nTyped();
+const store = useStore();
 
 // start_time is nanoseconds; ms = nanos / 1_000_000 (matches SessionsList).
 const timeLabel = computed(() =>
   props.turn.startTimeMicros
-    ? formatDate(Math.floor(props.turn.startTimeMicros / 1_000_000), "HH:mm:ss")
+    ? timestampToTimezoneDate(
+        Math.floor(props.turn.startTimeMicros / 1_000_000),
+        store.state.timezone || "UTC",
+        "HH:mm:ss",
+      )
     : "—",
 );
 
@@ -134,7 +141,7 @@ const userText = computed(
   () => props.userText || props.turn.turnUserMessage || t("traces.sessionDetail.noUserMessage"),
 );
 
-const costLabel = computed(() => `$${props.turn.cost.toFixed(4)}`);
+const costLabel = computed(() => `$${formatCost(props.turn.cost)}`);
 
 const latencyLabel = computed(() => {
   if (!props.turn.durationNanos) return "—";

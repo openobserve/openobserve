@@ -110,10 +110,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     name="name"
                     :label="t('aiToolset.name')"
                     required
-                    :readonly="isEdit"
-                    :disabled="isEdit"
+                    :readonly="nameLocked"
+                    :disabled="nameLocked"
                     data-test="ai-toolset-name-input"
-                  />
+                  >
+                    <template v-if="renameNeeded" #label-end>
+                      <OTooltip :content="t('assistant.toolsets.clashTip')">
+                        <OTag
+                          variant="warning-soft"
+                          :label="t('assistant.toolsets.clash')"
+                          tabindex="0"
+                          data-test="ai-toolset-name-clash"
+                        />
+                      </OTooltip>
+                    </template>
+                  </OFormInput>
                   <p
                     v-if="agentName && (isEdit || aiToolsetNameRegex.test(typedName))"
                     class="text-text-secondary text-xs"
@@ -121,6 +132,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   >
                     {{ t("assistant.toolsets.form.agentName", { agent: agentName }) }}
                   </p>
+                  <OBanner v-if="renamed" variant="warning" data-test="ai-toolset-rename-warning">{{
+                    t("assistant.toolsets.form.renameWarning")
+                  }}</OBanner>
                 </div>
                 <OFormSelect
                   v-if="isEdit"
@@ -418,6 +432,8 @@ import { useAssistantLeaveGuard, type LeaveGuard } from "@/composables/assistant
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
@@ -533,7 +549,9 @@ const kindOptions = [
 
 const taken = computed(
   () =>
-    new Set(props.existing.filter((row) => row.id !== props.editId).map((row) => row.agentName)),
+    new Set(
+      props.existing.filter((row) => row.id !== props.editId).map((row) => agentNameOf(row.name)),
+    ),
 );
 const loaded = ref<ToolsetFormValues | null>(null);
 // The edited toolset as loaded, so a draft left over an older copy is flagged as changed on the server.
@@ -552,6 +570,7 @@ const form = useOForm<ToolsetFormValues>({
   schema: makeToolsetFormSchema(t as never, {
     isTaken: (agent) => taken.value.has(agent),
     editing: isEdit,
+    storedName: () => loaded.value?.name,
     mergeSecrets: props.mergeSecrets,
     missingSecretOk: (): boolean => {
       const stored = loaded.value?.mcp;
@@ -576,7 +595,23 @@ const skillContent = form.useStore((s) => s.values.skill.content ?? "");
 const typedName = form.useStore((s) => s.values.name);
 const submitted = form.useStore((s) => s.submissionAttempts > 0);
 
-const agentName = computed(() => (typedName.value ? agentNameOf(typedName.value) : ""));
+const editedRow = computed(() => props.existing.find((row) => row.id === props.editId));
+// Only a colliding toolset may be renamed; the server refuses any other rename.
+const renameNeeded = computed(
+  () =>
+    (record.data.value as { rename_needed?: unknown } | undefined)?.rename_needed === true ||
+    !!editedRow.value?.renameNeeded,
+);
+const nameLocked = computed(() => isEdit && !renameNeeded.value);
+const renamed = computed(
+  () => renameNeeded.value && !!loaded.value && typedName.value !== loaded.value.name,
+);
+const agentName = computed(() => {
+  if (!typedName.value) return "";
+  return !renamed.value && editedRow.value
+    ? editedRow.value.agentName
+    : agentNameOf(typedName.value);
+});
 const store = useStore();
 // AutoResolve runs an approved change through the MCP with this credential (enterprise, feature on).
 const writeHeadersOn = computed(
@@ -874,14 +909,15 @@ function backToTypes() {
   void pushToolsetForm(router, queryWithTile(null));
 }
 
-/** A saved toolset's name and type are locked, so its draft never changes them. */
+/** A saved toolset's type is locked, and so is its name unless it collides, so its draft never changes them. */
 async function applyDraft(
   draft: ToolsetDraft,
   { notKeptPaths }: { notKeptPaths: string[] },
 ): Promise<void> {
   const current = values.value;
   const next = toolsetFormOfDraft(draft);
-  if (isEdit) Object.assign(next, { name: current.name, kind: current.kind });
+  if (isEdit)
+    Object.assign(next, { name: nameLocked.value ? current.name : next.name, kind: current.kind });
   form.reset(next);
   preset.value = presetById((next.mcp.extra.preset as { id?: unknown } | undefined)?.id);
   if (!isEdit) {
@@ -964,6 +1000,7 @@ async function save(values: ToolsetFormValues): Promise<void> {
         description: values.description ?? "",
         data,
         region_only,
+        ...(renamed.value && { name: values.name }),
         ...(stored?.updated_at !== undefined && { base_updated_at: stored.updated_at }),
       };
       await update.mutateAsync({ id: props.editId, body });

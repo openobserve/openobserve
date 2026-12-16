@@ -1,0 +1,290 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// What useAlertForm saves once the real AddAlert drives it; the pure helpers are in useAlertForm.spec.ts.
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import AddAlert from "@/components/alerts/AddAlert.vue";
+import store from "@/test/unit/helpers/store";
+import i18n from "@/locales";
+import alertsService from "@/services/alerts";
+import { normalizePrefill } from "@/utils/alerts/alertPrefill";
+import { ALERT_PREFILL_KEY } from "@/utils/alerts/alertPrefillStorage";
+import config from "@/aws-exports";
+import { buildPrefillFromAssistant } from "@/utils/alerts/prefill/fromAssistant";
+
+const SERDE_COLUMN = "cost___serde_json__private__number";
+
+vi.mock("@/composables/useStreams", () => ({
+  default: () => ({
+    getStream: vi.fn().mockResolvedValue({
+      schema: [
+        { name: "level", type: "Utf8" },
+        { name: "cost___serde_json__private__number", type: "Utf8" },
+      ],
+    }),
+    getStreams: vi.fn().mockResolvedValue({ list: [{ name: "app_logs" }] }),
+  }),
+}));
+vi.mock("@/composables/useFunctions", () => ({
+  default: () => ({ getAllFunctions: vi.fn().mockResolvedValue({ functions: [] }) }),
+}));
+vi.mock("@/composables/useParser", () => ({
+  default: () => ({
+    sqlParser: async () => ({
+      astify: vi.fn(() => ({ columns: [] })),
+      parse: vi.fn(),
+      sqlify: vi.fn(),
+    }),
+  }),
+}));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn(() => vi.fn()) }));
+vi.mock("@/services/search", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), {
+    default: { search: vi.fn(() => Promise.resolve({ data: {} })) },
+  });
+});
+vi.mock("@/services/alerts", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), {
+    default: {
+      create_by_alert_id: vi.fn(() => Promise.resolve({ data: {} })),
+      update_by_alert_id: vi.fn(() => Promise.resolve({ data: {} })),
+      generate_sql: vi.fn(() => Promise.resolve({ data: { sql: "SELECT * FROM app_logs" } })),
+      listByFolderId: vi.fn(() => Promise.resolve({ data: { list: [] } })),
+    },
+  });
+});
+vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
+vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn() }) }));
+
+const route = vi.hoisted(() => ({
+  value: { query: {} as Record<string, string>, params: {}, name: "addAlert", path: "/alerts/add" },
+}));
+vi.mock("vue-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-router")>()),
+  useRouter: () => ({
+    currentRoute: route,
+    push: vi.fn(),
+    replace: vi.fn(),
+    resolve: () => ({ href: "" }),
+  }),
+  useRoute: () => route.value,
+}));
+
+// AlertSettings and QueryConfig stay real, so what they write to the form on load counts too.
+const stubs = {
+  QueryEditor: true,
+  Advanced: true,
+  PreviewAlert: true,
+  CompareWithPast: true,
+  AnomalyDetectionConfig: true,
+  AnomalyAlerting: true,
+  JsonEditor: true,
+  InlineSelectFolderDropdown: true,
+  OPageHeader: true,
+};
+
+const HOLD_INPUT = '[data-test="alert-settings-pending-period-input"]';
+
+const savedAlert = (over: Record<string, unknown> = {}) => ({
+  id: "alert-1",
+  name: "errors_alert",
+  stream_type: "logs",
+  stream_name: "app_logs",
+  is_real_time: false,
+  pending_period_sec: 0,
+  query_condition: {
+    type: "custom",
+    conditions: null,
+    sql: "",
+    promql: "",
+    promql_condition: null,
+    aggregation: null,
+    vrl_function: "",
+    multi_time_range: [],
+  },
+  trigger_condition: {
+    period: 10,
+    operator: ">=",
+    frequency: 10,
+    threshold: 3,
+    silence: 10,
+    frequency_type: "minutes",
+    timezone: "UTC",
+  },
+  destinations: ["email"],
+  context_attributes: {},
+  description: "",
+  row_template: "",
+  row_template_type: "String",
+  enabled: true,
+  ...over,
+});
+
+const filterOn = (column: string) => ({
+  version: 2,
+  conditions: {
+    filterType: "group",
+    logicalOperator: "AND",
+    groupId: "g1",
+    conditions: [
+      {
+        filterType: "condition",
+        id: "c1",
+        logicalOperator: "AND",
+        column,
+        operator: "=",
+        value: "error",
+      },
+    ],
+  },
+});
+
+describe("useAlertForm in the alert page", () => {
+  let wrapper: any;
+
+  beforeEach(() => {
+    route.value.query = {};
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    sessionStorage.clear();
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  const open = async (props: Record<string, unknown> = {}) => {
+    wrapper = mount(AddAlert, {
+      global: { provide: { store }, plugins: [i18n], stubs },
+      props: {
+        modelValue: {},
+        isUpdated: false,
+        destinations: [{ name: "email" }],
+        ...props,
+      } as any,
+    });
+    await flushPromises();
+  };
+  const openSaved = (over: Record<string, unknown> = {}) =>
+    open({ isUpdated: true, modelValue: savedAlert(over) });
+  const save = async () => {
+    await wrapper.vm.form.handleSubmit();
+    await flushPromises();
+  };
+  const updated = () => vi.mocked(alertsService.update_by_alert_id).mock.calls.at(-1)?.[1] as any;
+
+  it.each([
+    [300, "5"],
+    [7200, "2"],
+  ])("shows and saves the %i s hold an assistant draft carries", async (seconds, shown) => {
+    const isEnterprise = config.isEnterprise;
+    onTestFinished(() => {
+      config.isEnterprise = isEnterprise;
+    });
+    config.isEnterprise = "true";
+    route.value.query = { prefill: "assistant" };
+    const base = savedAlert({ name: "ai_alert" });
+    const proposal = {
+      ...base,
+      pending_period_sec: seconds,
+      query_condition: { type: "custom", conditions: filterOn("level") },
+    };
+    sessionStorage.setItem(
+      ALERT_PREFILL_KEY,
+      JSON.stringify(
+        normalizePrefill(buildPrefillFromAssistant(proposal as any, "errors in app_logs")),
+      ),
+    );
+    await open();
+    await vi.waitFor(() => expect(wrapper.vm.formData.name).toBe("ai_alert"));
+    await flushPromises();
+
+    // Teleported into its section, so it is read from the DOM rather than the component tree.
+    const hold = wrapper.element.querySelector(HOLD_INPUT);
+    expect((hold.matches("input") ? hold : hold.querySelector("input")).value).toBe(shown);
+    await save();
+    const sent = vi.mocked(alertsService.create_by_alert_id).mock.calls[0][1] as any;
+    expect(sent.pending_period_sec).toBe(seconds);
+  });
+
+  it("takes the filled-in SQL out again when the SQL tab was only looked at", async () => {
+    await openSaved({
+      query_condition: { ...savedAlert().query_condition, conditions: filterOn("level") },
+    });
+    const sql = () => wrapper.vm.formData.query_condition.sql;
+    wrapper.vm.form.setFieldValue("query_condition.type", "sql");
+    await vi.waitFor(() => expect(sql()).toBe("SELECT _timestamp FROM app_logs"));
+    wrapper.vm.form.setFieldValue("query_condition.type", "custom");
+    await flushPromises();
+    await save();
+    expect(updated().query_condition.sql).toBe("");
+  });
+
+  it("keeps filled-in SQL the user changed when they leave the SQL tab", async () => {
+    await openSaved({
+      query_condition: { ...savedAlert().query_condition, conditions: filterOn("level") },
+    });
+    const sql = () => wrapper.vm.formData.query_condition.sql;
+    wrapper.vm.form.setFieldValue("query_condition.type", "sql");
+    await vi.waitFor(() => expect(sql()).toBe("SELECT _timestamp FROM app_logs"));
+    wrapper.vm.form.setFieldValue("query_condition.sql", "SELECT _timestamp FROM app_logs ");
+    wrapper.vm.form.setFieldValue("query_condition.type", "custom");
+    await flushPromises();
+    expect(sql()).toBe("SELECT _timestamp FROM app_logs ");
+  });
+
+  it.each(["0 0 9 * * * *", "0 0 9 * * 1-5", "0 0 9 * * SUN", " @daily "])(
+    "saves an untouched alert on the cron %s as it was",
+    async (cron) => {
+      await openSaved({
+        trigger_condition: { ...savedAlert().trigger_condition, frequency_type: "cron", cron },
+      });
+      await save();
+      expect(updated().trigger_condition.cron).toBe(cron);
+    },
+  );
+
+  it("saves a filter on a column the field picker hides", async () => {
+    await openSaved({
+      query_condition: { ...savedAlert().query_condition, conditions: filterOn(SERDE_COLUMN) },
+    });
+    await save();
+    expect(JSON.stringify(updated()?.query_condition.conditions)).toContain(SERDE_COLUMN);
+  });
+
+  it("keeps an aggregation added in the JSON when the server refuses that save", async () => {
+    await openSaved();
+    vi.mocked(alertsService.update_by_alert_id).mockRejectedValueOnce({
+      response: { status: 500 },
+    });
+    wrapper.vm.streams.logs = [{ name: "app_logs" }];
+    const json = wrapper.vm.jsonEditorData;
+    const aggregation = {
+      function: "avg",
+      group_by: [],
+      having: { column: "level", operator: ">", value: 5 },
+    };
+    await wrapper.vm.saveAlertJson(
+      JSON.stringify({ ...json, query_condition: { ...json.query_condition, aggregation } }),
+    );
+    await flushPromises();
+    expect(wrapper.vm.validationErrors).toEqual([]);
+    expect(updated().query_condition.aggregation).toMatchObject(aggregation);
+
+    expect(wrapper.vm.getAlertPayload().query_condition.aggregation).toMatchObject(aggregation);
+  });
+});

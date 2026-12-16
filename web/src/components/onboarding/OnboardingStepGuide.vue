@@ -232,7 +232,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="mt-8"
           data-test="onboarding-step-guide-explore"
         >
-          <OnboardingFirstData :title="successTitle" :result="result" :route="guide.route" />
+          <OnboardingFirstData
+            :title="successTitle"
+            :result="result"
+            :route="guide.route"
+            :ai="guide.firstSource === 'llm'"
+          />
           <HeardFromPrompt :org="org" class="mt-3" />
         </section>
       </div>

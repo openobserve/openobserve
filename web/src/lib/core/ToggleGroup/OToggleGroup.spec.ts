@@ -182,6 +182,14 @@ describe("OToggleGroup", () => {
       expect(itemAt(wrapper, "a").attributes("draggable")).toBe("true");
     });
 
+    it("overlays the grip on hover instead of giving it layout space when reorderGrip is hover", () => {
+      const inline = itemAt(mountGroup({ reorderable: true }, ITEMS), "a");
+      expect(inline.find("span.absolute[aria-hidden='true']").exists()).toBe(false);
+      const hover = itemAt(mountGroup({ reorderable: true, reorderGrip: "hover" }, ITEMS), "a");
+      expect(hover.classes()).toContain("group/otoggle");
+      expect(hover.find("span.absolute[aria-hidden='true']").classes()).toContain("opacity-0");
+    });
+
     it("never marks a disabled item draggable", () => {
       const wrapper = mountGroup({ reorderable: true }, [
         { value: "a", label: "A" },

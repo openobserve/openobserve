@@ -217,12 +217,12 @@ test.describe("Alerts Stream Switching Regression", () => {
 
     await setupToQueryConfig('logs', TEST_LOG_STREAM);
 
-    // Switch to SQL tab and open the query editor dialog
+    // Switch to SQL tab: it opens on the builder's SQL for the same stream, which the typed query replaces
     await pm.alertsPage.clickSqlTab();
+    await pm.alertsPage.expectSqlTabSeededFromBuilder(TEST_LOG_STREAM);
     await pm.alertsPage.clickOpenFullEditor();
 
-    // Type SQL query into the editor and run it
-    await pm.alertsPage.typeInQueryEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
+    await pm.alertsPage.replaceQueryInEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
     await pm.alertsPage.clickRunQueryButton();
 
     // Close editor dialog (scoped to dialog to avoid ambiguity with wizard back button)
@@ -232,10 +232,9 @@ test.describe("Alerts Stream Switching Regression", () => {
     // PRIMARY: Chart is not blank after SQL mode (Bug #11571: "blank table instead of line")
     await pm.alertsPage.expectPreviewChartNotBlank();
 
-    // SECONDARY: No "preview not available" message
-    const notAvailableMsg = pm.alertsPage.getPreviewNotAvailableMessage();
-    const msgVisible = await notAvailableMsg.isVisible({ timeout: 3000 }).catch(() => false);
-    expect(msgVisible).toBe(false);
+    // SECONDARY: neither the removed "not available" copy nor the current "write a query" placeholder replaces the chart
+    await expect(pm.alertsPage.getPreviewNotAvailableMessage()).toHaveCount(0);
+    await expect(pm.alertsPage.getPreviewAwaitingQueryPlaceholder()).toHaveCount(0);
 
     // TERTIARY: No chart error
     await pm.alertsPage.expectNoChartError();
@@ -263,10 +262,11 @@ test.describe("Alerts Stream Switching Regression", () => {
 
     await setupToQueryConfig('logs', TEST_LOG_STREAM);
 
-    // Switch to SQL mode, open editor, type query, run
+    // Switch to SQL mode, open editor, replace the builder seed with the query, run
     await pm.alertsPage.clickSqlTab();
+    await pm.alertsPage.expectSqlTabSeededFromBuilder(TEST_LOG_STREAM);
     await pm.alertsPage.clickOpenFullEditor();
-    await pm.alertsPage.typeInQueryEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
+    await pm.alertsPage.replaceQueryInEditor(`SELECT histogram(_timestamp, interval '1 minute') as zo_sql_ts, COUNT(*) as zo_sql_value FROM "${TEST_LOG_STREAM}" GROUP BY zo_sql_ts ORDER BY zo_sql_ts`);
     await pm.alertsPage.clickRunQueryButton();
 
     // PRIMARY: Close the editor dialog and verify chart survives (the core of Bug #11573)
@@ -446,17 +446,8 @@ test.describe("Alerts Stream Switching Regression", () => {
     const alertName = await pm.alertsPage.getAlertName();
     testLogger.info(`Saving alert: ${alertName}`);
 
-    // Select destination using POM locator
-    const destDropdown = pm.alertsPage.getAlertDestinationsSelectLocator();
-    await destDropdown.waitFor({ state: 'visible', timeout: 10000 });
-    await destDropdown.click();
-    await page.waitForTimeout(1000);
-
-    const destMenu = pm.alertsPage.getAlertDestinationsSelectPopover();
-    await expect(destMenu).toBeVisible({ timeout: 5000 });
-    const firstDest = pm.alertsPage.getFirstAlertDestinationOption();
-    await expect(firstDest).toBeVisible({ timeout: 5000 });
-    await firstDest.click();
+    // The destination beforeAll created, by name: a "first available" pick could be another spec's, deleted mid-run.
+    await pm.alertsPage.selectDestinationByName(DESTINATION_NAME);
     testLogger.info(`Selected destination`);
     await page.waitForTimeout(500);
     await pm.alertsPage.getBodyLocator().click({ position: { x: 10, y: 10 } });

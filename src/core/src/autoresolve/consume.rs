@@ -31,7 +31,7 @@ use infra::table::{
     autoresolve_steps::{self, ConsumePins, NewStep},
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
 };
-use o2_enterprise::enterprise::ai::toolsets::{AutoResolveConnection, push::normalize_tool_name};
+use o2_enterprise::enterprise::ai::toolsets::AutoResolveConnection;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
@@ -97,7 +97,7 @@ impl Lookups {
                 );
                 None
             })
-            .filter(|c| normalize_tool_name(&c.name) == key);
+            .filter(|c| c.key == key);
         let caller_allowed = match &caller {
             Some(c) => run_connection_ids(run)?.contains(&c.id),
             None => false,
@@ -270,9 +270,7 @@ async fn decide(
         return fail_step(txn, run, &chosen, next, removed).await;
     };
     // The model still calls the key it was given, which a rename moved off the approved connection.
-    if req.connection == next.connection_name
-        && normalize_tool_name(&conn.name) != next.connection_name
-    {
+    if req.connection == next.connection_name && conn.key != next.connection_name {
         return fail_step(txn, run, &chosen, next, PIN_MOVED.to_string()).await;
     }
     if same_call(next, caller_id, req) {
@@ -453,7 +451,7 @@ fn held_step(
         seq,
         kind: StepKind::Change.as_str().to_string(),
         connection_id: caller.id.clone(),
-        connection_name: normalize_tool_name(&caller.name),
+        connection_name: caller.key.clone(),
         tool: req.tool.clone(),
         arguments: req.arguments.to_string(),
         refs: "[]".to_string(),
@@ -848,6 +846,7 @@ mod tests {
         Github(Some(AutoResolveConnection {
             id: "c1".into(),
             name: "github".into(),
+            key: "github".into(),
             url: URL.into(),
             read_headers: HashMap::from([("Authorization".into(), "R".into())]),
             write_headers: HashMap::from([("Authorization".into(), "W".into())]),
@@ -1058,6 +1057,7 @@ mod tests {
         let get_head = || call("get_head", json!({"repo": "x"}));
         let renamed = Github(github(FP).0.map(|c| AutoResolveConnection {
             name: "github-prod".into(),
+            key: "github-prod".into(),
             ..c
         }));
         let cases = [

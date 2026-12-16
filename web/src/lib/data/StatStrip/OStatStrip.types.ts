@@ -71,6 +71,8 @@ export interface StatItem {
    * display (not a clickable filter) — e.g. a "Total" tile. Defaults to true.
    */
   selectable?: boolean;
+  /** What a filter chip counts; leads its tooltip, above what clicking it does. */
+  description?: I18nText;
   /** data-test hook for the tile root. */
   dataTest?: string;
 }

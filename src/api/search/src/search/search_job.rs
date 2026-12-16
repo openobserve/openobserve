@@ -494,18 +494,16 @@ pub async fn get_job_result(
 
         if let Some(msg) = model.error_message {
             MetaHttpResponse::internal_error(format!("job_id: {job_id} error: {msg}",))
-        } else if model.result_path.is_none() || model.cluster.is_none() {
-            MetaHttpResponse::not_found(format!(
-                "[Job_Id: {job_id}] don't have result_path or cluster"
-            ))
-        } else {
-            let path = model.result_path.unwrap();
-            let cluster = model.cluster.unwrap();
+        } else if let (Some(path), Some(cluster)) = (model.result_path, model.cluster) {
             let response = get_result(&path, &cluster, from, size).await;
             if let Err(e) = response {
                 return MetaHttpResponse::internal_error(e);
             }
             Json(response.unwrap()).into_response()
+        } else {
+            MetaHttpResponse::not_found(format!(
+                "[Job_Id: {job_id}] don't have result_path or cluster"
+            ))
         }
     }
 

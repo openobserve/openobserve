@@ -277,7 +277,11 @@ fn all_values_of(record: &Map<String, Value>, max_len: usize) -> String {
             !DERIVED.contains(&k.as_str())
                 && (max_len == 0 || v.as_str().is_none_or(|s| s.len() <= max_len))
         })
-        .map(|(_, v)| v)
+        // a JSON-escaped string would glue `\n` to the next word and hide it from the tokenizer
+        .map(|(_, v)| match v {
+            Value::String(s) => Cow::Borrowed(s.as_str()),
+            v => Cow::Owned(v.to_string()),
+        })
         .join(" ")
 }
 

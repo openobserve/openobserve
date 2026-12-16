@@ -500,34 +500,6 @@ pub async fn get_system_templates(Path(org_id): Path<String>) -> Response {
     MetaHttpResponse::json(templates)
 }
 
-/// PreviewTemplate
-#[utoipa::path(
-    post,
-    path = "/{org_id}/alerts/templates/preview",
-    context_path = "/api",
-    tag = "Templates",
-    operation_id = "PreviewTemplate",
-    summary = "Preview an alert template",
-    description = "Renders a draft content-template definition for a chosen channel against a deterministic synthetic \
-                   sample, returning both the real wire payload the send path would produce and a normalized preview \
-                   model for card rendering. Uses the exact same resolve/render code path as sending a live \
-                   notification, so the preview is guaranteed to match production output for the same input.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(PreviewRequest), description = "Preview request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = openobserve_core::alerts::notifications::preview::PreviewResponse),
-        (status = 400, description = "Error",   content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn preview_template(
     Path(_org_id): Path<String>,
     Json(req): Json<PreviewRequest>,

@@ -16,7 +16,7 @@
 // @vitest-environment jsdom
 //
 
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick, reactive, type Component, type SetupContext } from "vue";
 
@@ -72,8 +72,8 @@ const OTabsStub = {
 };
 
 const OTabStub = {
-  props: ["name", "label", "icon", "suffixIcon"],
-  template: '<b :data-tab="name" :data-suffix="suffixIcon" />',
+  props: ["name"],
+  template: '<b :data-tab="name"><slot /></b>',
 };
 
 async function mountShell() {
@@ -152,12 +152,8 @@ const ALL_ITEM_KEYS = [
   "datasets",
 ];
 
-// Listed in the rail foot's Tools menu, not as a group.
+// The rail's last group, below the others.
 const CONFIGURE_KEYS = ["llmProviders", "agentMapping"];
-
-function configureItemsOf(wrapper: Shell) {
-  return (wrapper.vm as any).$.setupState.configureItems as Array<{ key: string; to: any }>;
-}
 
 // The first import transforms the shell's whole import graph; pay for it once, outside a test's timeout.
 beforeAll(() => import("./Index.vue"), 30_000);
@@ -192,11 +188,12 @@ describe("AIObservabilityShell — OSS builds (isEnterprise and isCloud both fal
   it("drops every Enterprise-only item, the footer and the Tools menu instead of locking them", async () => {
     const wrapper = await mountShell();
     const keys = itemsOf(wrapper).map((i) => i.key);
-    for (const key of ALL_ITEM_KEYS.filter((k) => !OSS_ITEM_KEYS.includes(k))) {
+    for (const key of [...ALL_ITEM_KEYS, ...CONFIGURE_KEYS].filter(
+      (k) => !OSS_ITEM_KEYS.includes(k),
+    )) {
       expect(keys, key).not.toContain(key);
     }
     expect(itemsOf(wrapper).some((i) => i.locked)).toBe(false);
-    expect(configureItemsOf(wrapper)).toEqual([]);
     expect((wrapper.vm as any).$.setupState.footerItem).toBeUndefined();
   });
 
@@ -222,11 +219,12 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     mockIsEnterprise = "true";
     const wrapper = await mountShell();
     const groups = groupsOf(wrapper);
-    expect(groups.map((g) => g.label)).toEqual(ALL_GROUP_LABELS);
+    expect(groups.map((g) => g.label)).toEqual([
+      ...ALL_GROUP_LABELS,
+      "aiObservability.sections.configure",
+    ]);
     expect(groups[0].items.map((i) => i.key)).toEqual(MONITOR_KEYS);
-    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
-    expect(configureItemsOf(wrapper).map((i) => i.key)).toEqual(CONFIGURE_KEYS);
-    expect(wrapper.find('[data-test="ai-rail-tools"]').exists()).toBe(true);
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual([...ALL_ITEM_KEYS, ...CONFIGURE_KEYS]);
     expect(itemsOf(wrapper).every((i) => !i.locked)).toBe(true);
   });
 
@@ -234,7 +232,7 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     mockIsCloud = "true";
     const wrapper = await mountShell();
     const groups = groupsOf(wrapper);
-    expect(groups).toHaveLength(3);
+    expect(groups).toHaveLength(4);
     expect(groups[0].items.map((i) => i.key)).toEqual(MONITOR_KEYS);
     expect(itemsOf(wrapper).every((i) => !i.locked)).toBe(true);
   });
@@ -248,15 +246,12 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     expect(wrapper.find('[data-test="online-evals-disabled"]').exists()).toBe(false);
   });
 
-  it("lights Tools on a Configure page, kept under its Settings route name", async () => {
+  it("lists Configure pages as rail rows, kept under their Settings route name", async () => {
     mockIsEnterprise = "true";
     mockRoute.name = "genAiAgentMapping";
     const wrapper = await mountShell();
     expect(wrapper.findComponent(SectionRailStub).props("activeKey")).toBe("agentMapping");
-    expect(configureItemsOf(wrapper).find((i) => i.key === "agentMapping")!.to.name).toBe(
-      "genAiAgentMapping",
-    );
-    expect((wrapper.vm as any).$.setupState.configureActive).toBe(true);
+    expect(item(wrapper, "agentMapping").to.name).toBe("genAiAgentMapping");
   });
 
   it("pins Playground to the rail's foot and lights it on its page", async () => {
@@ -308,7 +303,6 @@ describe("AIObservabilityShell — tabs of a rail item", () => {
     const wrapper = await mountShell();
     expect((wrapper.vm as any).$.setupState.activeItemHeader).toEqual({
       title: "aiObservability.nav.costUsage",
-      subtitle: "aiObservability.itemSubtitle.costUsage",
       icon: "paid",
     });
   });
@@ -429,5 +423,48 @@ describe("AIObservabilityShell — Explain questions from the routed page", () =
     expect(wrapper.find('[data-test="a"]').exists()).toBe(true);
     expect(warn.mock.calls.flat().join(" ")).not.toMatch(/Extraneous non-emits event listeners/);
     warn.mockRestore();
+  });
+});
+
+describe("AIObservabilityShell — section rail on a tablet", () => {
+  const original = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = original;
+    window.localStorage.clear();
+  });
+
+  const atWidth = (px: number) => {
+    window.matchMedia = vi.fn((query: string) => {
+      const rem = Number(/min-width:\s*([\d.]+)rem/.exec(query)?.[1] ?? 0);
+      return {
+        matches: px >= rem * 16,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      };
+    });
+  };
+  const railCollapsed = (wrapper: Shell) =>
+    wrapper.findComponent(SectionRailStub).props("collapsed");
+
+  it("folds the rail to its icons on a tablet and lets the toggle open it without remembering", async () => {
+    atWidth(800);
+    const wrapper = await mountShell();
+    expect(railCollapsed(wrapper)).toBe(true);
+
+    wrapper.findComponent(SectionRailStub).vm.$emit("update:collapsed", false);
+    await nextTick();
+    expect(railCollapsed(wrapper)).toBe(false);
+    expect(window.localStorage.getItem("o2-ai-rail-collapsed")).toBeNull();
+  });
+
+  it("keeps the remembered open rail on a desktop", async () => {
+    atWidth(1440);
+    const wrapper = await mountShell();
+    expect(railCollapsed(wrapper)).toBe(false);
   });
 });

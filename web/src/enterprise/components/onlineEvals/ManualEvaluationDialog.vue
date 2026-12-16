@@ -11,15 +11,12 @@
     @update:open="emit('update:open', $event)"
     @click:secondary="emit('update:open', false)"
   >
-    <div class="flex flex-col gap-5">
-      <div class="flex flex-col gap-1">
-        <p class="text-text-body text-sm">
-          {{ t("onlineEvals.manualEvaluation.description") }}
-        </p>
-        <p class="text-text-secondary text-xs break-all">
-          {{ targetLabel }}: <span class="font-mono">{{ targetId }}</span>
-        </p>
-      </div>
+    <div class="flex flex-col gap-4">
+      <ODescriptionList>
+        <ODescriptionItem :label="targetLabel">
+          <span class="font-mono break-all">{{ targetId }}</span>
+        </ODescriptionItem>
+      </ODescriptionList>
 
       <OBanner v-if="loadError" variant="error-soft" dense data-test="manual-evaluation-jobs-error">
         {{ loadError }}
@@ -39,7 +36,7 @@
         }}
       </OBanner>
 
-      <OForm :id="formId" :form="form" class="flex flex-col gap-5">
+      <OForm :id="formId" :form="form" class="flex flex-col gap-4">
         <OFormSelect
           name="jobId"
           :label="t('onlineEvals.manualEvaluation.jobLabel')"
@@ -50,7 +47,11 @@
           required
           size="md"
           data-test="manual-evaluation-job-select"
-        />
+        >
+          <template #tooltip>
+            <OTooltip :content="t('onlineEvals.manualEvaluation.description')" max-width="20rem" />
+          </template>
+        </OFormSelect>
       </OForm>
     </div>
   </ODialog>
@@ -71,6 +72,9 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import {
   makeManualEvaluationDialogSchema,

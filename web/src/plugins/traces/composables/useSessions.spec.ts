@@ -10,6 +10,10 @@ const mockSessionsList = vi.fn();
 const mockSessionsDetails = vi.fn();
 const mockExecuteQuery = vi.fn();
 const mockCancelAll = vi.fn();
+const mockRunCancellable = vi.fn(
+  (request: (ctx: { signal: AbortSignal; traceparent: string }) => Promise<unknown>) =>
+    request({ signal: new AbortController().signal, traceparent: "00-tp" }),
+);
 const mockStoreState = {
   selectedOrganization: { identifier: "test-org" },
   zoConfig: { sql_base64_enabled: false },
@@ -25,8 +29,10 @@ vi.mock("@/services/sessions", () => ({
 vi.mock("./useLLMStreamQuery", () => ({
   useLLMStreamQuery: vi.fn(() => ({
     executeQuery: mockExecuteQuery,
+    runCancellable: mockRunCancellable,
     cancelAll: mockCancelAll,
   })),
+  isCancelledRequest: (e: { name?: string } | null) => e?.name === "CanceledError",
 }));
 
 vi.mock("vuex", () => ({
@@ -40,7 +46,12 @@ vi.mock("@/utils/zincutils", () => ({
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { useSessions, chunkTurnsBySpans, SESSION_TURNS_PAGE_SIZE } from "./useSessions";
+import {
+  useSessions,
+  chunkTurnsBySpans,
+  PartialSpansError,
+  SESSION_TURNS_PAGE_SIZE,
+} from "./useSessions";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -194,6 +205,23 @@ describe("useSessions — fetchPage: field mapping", () => {
     expect(hasMore.value).toBe(true);
   });
 
+  it("drops the last page's rows and count when a read fails, so the pager matches the error", async () => {
+    mockSessionsList.mockResolvedValueOnce({
+      data: { hits: [{ session_id: "s1" }], total: 21, has_more: true },
+    });
+    const { sessions, total, hasMore, error, fetchPage } = useSessions();
+    await fetchPage("stream", 1000, 2000, 0, 20);
+    expect(total.value).toBe(21);
+
+    mockSessionsList.mockRejectedValueOnce({ response: { status: 400, data: { message: "bad" } } });
+    await fetchPage("stream", 1000, 2000, 0, 20);
+
+    expect(error.value).toBe("bad");
+    expect(sessions.value).toEqual([]);
+    expect(total.value).toBe(0);
+    expect(hasMore.value).toBe(false);
+  });
+
   it("sets hasLoadedOnce=true after successful fetch", async () => {
     mockSessionsList.mockResolvedValue({ data: { hits: [], total: 0 } });
 
@@ -296,6 +324,44 @@ describe("useSessions — fetchPage: filters", () => {
     rejectFirst(new Error("boom"));
     await p1;
     expect(error.value).toBeNull();
+  });
+
+  it("sends the list request with its own trace id, so Cancel can stop it on the server", async () => {
+    mockSessionsList.mockResolvedValue({ data: { hits: [], total: 0 } });
+    await useSessions().fetchPage("stream", 1000, 2000, 0, 25);
+    expect(mockRunCancellable).toHaveBeenCalledWith(expect.any(Function), { onServer: true });
+    expect(mockSessionsList).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: expect.any(AbortSignal), traceparent: "00-tp" }),
+    );
+  });
+
+  it("Cancel drops the in-flight list and keeps the rows already shown", async () => {
+    mockSessionsList.mockResolvedValueOnce({
+      data: { hits: [{ session_id: "kept" }], total: 1, has_more: false },
+    });
+    const s = useSessions();
+    await s.fetchPage("stream", 1000, 2000, 0, 25);
+    let resolveLate!: (v: unknown) => void;
+    mockSessionsList.mockImplementationOnce(() => new Promise((r) => (resolveLate = r)));
+    const late = s.fetchPage("stream", 1000, 2000, 0, 25);
+    expect(s.loading.value).toBe(true);
+
+    s.cancelAll();
+    expect(s.loading.value).toBe(false);
+    expect(mockCancelAll).toHaveBeenCalledTimes(1);
+    resolveLate({ data: { hits: [{ session_id: "late" }], total: 1, has_more: false } });
+    await late;
+    expect(s.sessions.value.map((r) => r.sessionId)).toEqual(["kept"]);
+  });
+
+  it("does not report an aborted list request as an error", async () => {
+    mockSessionsList.mockRejectedValueOnce(
+      Object.assign(new Error("canceled"), { name: "CanceledError" }),
+    );
+    const s = useSessions();
+    await s.fetchPage("stream", 1000, 2000, 0, 25);
+    expect(s.error.value).toBeNull();
+    expect(s.loading.value).toBe(false);
   });
 });
 
@@ -415,6 +481,8 @@ describe("useSessions — fetchSession: empty API response", () => {
       endTime: 2000,
       from: 0,
       size: 1000,
+      signal: expect.any(AbortSignal),
+      traceparent: "00-tp",
     });
   });
 });
@@ -755,6 +823,32 @@ describe("useSessions — fetchSessionSpans", () => {
 
     expect(mockExecuteQuery.mock.calls.length).toBeGreaterThan(1);
     expect(rows.map((r) => r.trace_id)).toEqual(turns.map((t) => t.traceId));
+  });
+});
+
+describe("useSessions — fetchSessionSpans when some queries fail", () => {
+  const turns = [
+    { traceId: "t-a", spanCount: 1500 },
+    { traceId: "t-b", spanCount: 1500 },
+  ];
+
+  it("returns the spans that loaded and names only the turns whose query failed", async () => {
+    mockExecuteQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes("'t-a'")) throw new Error("500");
+      return [{ trace_id: "t-b" }];
+    });
+    const { fetchSessionSpans } = useSessions();
+    const error = await fetchSessionSpans("default", turns, 1000, 2000).catch((e) => e);
+    expect(error).toBeInstanceOf(PartialSpansError);
+    expect(error.rows).toEqual([{ trace_id: "t-b" }]);
+    expect(error.failedTraceIds).toEqual(["t-a"]);
+  });
+
+  it("rejects with the query's own error when every query fails", async () => {
+    const cause = new Error("500");
+    mockExecuteQuery.mockRejectedValue(cause);
+    const { fetchSessionSpans } = useSessions();
+    await expect(fetchSessionSpans("default", turns, 1000, 2000)).rejects.toBe(cause);
   });
 });
 

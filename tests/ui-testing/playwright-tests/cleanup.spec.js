@@ -117,6 +117,10 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupStreams([/^e2e_pe_traces_/], ['default'], { streamType: 'traces' });
     await pm.apiCleanup.cleanupStreams([/^e2e_pe_gauge_/], [], { streamType: 'metrics' });
 
+    // Alerts-Form specs (alerts-form-*.spec.js) seed per-run log streams, a sink stream and a gauge metric under e2e_afs_.
+    await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], ['default']);
+    await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], [], { streamType: 'metrics' });
+
 
     // Clean up all reports owned by automation user
     await pm.apiCleanup.cleanupReports();
@@ -372,6 +376,8 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_logs_panel$/,            // dashboard-config-logs.spec.js seed stream (rows scoped by run_id, re-seeded each run)
         /^e2e_trellis_yaxis$/,         // dashboard-config-trellis-y-axis.spec.js seed stream (re-seeded each test)
         /^e2e_hostmap$/,               // dashboard-config-hostmap.spec.js seed stream (re-seeded each test)
+        /^e2e_trellis17500_/,          // dashboard-17500-trellis-axis-labels.spec.js (#17500) narrow/shared/sparse streams
+        /^e2e_17737_/,                 // logs-17737-drilldown-layout.spec.js (#17737) Drill down log stream
         /^sanitylogstream_/,           // sanitylogstream_61hj, etc.
         /^test\d+$/,                   // test1, test2, test3, etc.
         /^stress_test/,                // stress_test*, stress_test_<runId>_w0, stress_test1, etc.

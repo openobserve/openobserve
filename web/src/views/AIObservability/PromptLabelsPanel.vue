@@ -14,15 +14,17 @@
       data-test="prompt-label-table"
     >
       <template #toolbar>
-        <div class="flex min-w-0 flex-1 items-center justify-between gap-3">
-          <OBanner
-            variant="info"
-            icon="info-outline"
-            dense
-            class="min-w-0 flex-1"
-            :content="t('aiObservability.promptManagement.labelsHelp')"
+        <div class="flex min-w-0 flex-1 items-center justify-end gap-2">
+          <span
+            tabindex="0"
+            role="img"
+            class="text-text-secondary inline-flex"
+            :aria-label="t('aiObservability.promptManagement.labelsHelp')"
             data-test="prompt-labels-help"
-          />
+          >
+            <OIcon name="info-outline" size="sm" />
+            <OTooltip :content="t('aiObservability.promptManagement.labelsHelp')" />
+          </span>
           <OButton
             v-if="!editing && !readOnly"
             variant="outline"
@@ -160,7 +162,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";

@@ -297,9 +297,7 @@ impl<'a> PartitionedSearch<'a> {
         };
 
         vrl.apply(res, &self.input.trace_id)?;
-        if !self.input.req.query.track_total_hits {
-            res.total = res.hits.len();
-        }
+        res.total = res.hits.len();
         Ok(())
     }
 

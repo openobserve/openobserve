@@ -216,6 +216,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :title="t('onboarding.firstData.title')"
             :result="result"
             route="onboarding-agent"
+            :ai="focus === 'llm'"
           />
         </div>
         <OnboardingStepFooter quiet />

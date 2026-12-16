@@ -112,14 +112,14 @@ describe("streamSearch (WT-02)", () => {
     });
   });
 
-  it("keeps only the last chunk of a streaming aggregate, which resends the whole result", async () => {
+  it("joins the hits chunks of one streaming aggregate partition", async () => {
     const { stream, emit, end } = fakeStream();
     const pending = streamSearch(stream, request(), "t1");
     emit("search_response_metadata", { results: { streaming_aggs: true, hits: [] } });
     emit("search_response_hits", { results: { hits: [{ n: 3 }] } });
     emit("search_response_hits", { results: { hits: [{ n: 7 }] } });
     end();
-    await expect(pending).resolves.toMatchObject({ hits: [{ n: 7 }] });
+    await expect(pending).resolves.toMatchObject({ hits: [{ n: 3 }, { n: 7 }] });
   });
 
   it("keeps a streaming aggregate's result when a later chunk carries no hits", async () => {

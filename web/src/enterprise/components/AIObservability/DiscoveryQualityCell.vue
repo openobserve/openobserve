@@ -70,14 +70,18 @@ export function formatDiscoveryIssue(issue: LlmDiscoveryIssue, t: TranslateFn) {
   const { healthy } = issue;
   const name = raw(issue.scoreConfigName);
   if (healthy.kind === "numeric") {
-    return t("aiObservability.discovery.quality.numericIssue", {
+    // Direction flips per judge, so the line names it in words, not a ≥/≤ sign.
+    const key =
+      healthy.direction === "gte"
+        ? "aiObservability.discovery.quality.failsAtLeast"
+        : "aiObservability.discovery.quality.failsAtMost";
+    return t(key, {
       name,
       value: raw(
         typeof issue.value === "number"
           ? formatFailingScore(issue.value, healthy)
           : String(issue.value),
       ),
-      operator: raw(healthy.direction === "gte" ? "≥" : "≤"),
       threshold: raw(formatExact(healthy.value)),
     });
   }
