@@ -24,7 +24,7 @@ use datafusion::{
     },
     config::ConfigOptions,
     physical_optimizer::PhysicalOptimizerRule,
-    physical_plan::ExecutionPlan,
+    physical_plan::{ExecutionPlan, empty::EmptyExec},
 };
 
 use self::cache_point::{CachePoint, find_cache_point};
@@ -111,13 +111,18 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
             cached_files.len()
         );
 
-        // A window is cached as one row per group, so the merge must not stop at memory limits.
-        let input = merge_states(
-            id,
-            node,
-            Arc::clone(&self.cache_point.final_aggregate),
-            self.target_partitions,
-        )?;
+        // A complete hit reads only window files, so nothing is planned below it. A window is
+        // cached as one row per group, so the merge must not stop at memory limits.
+        let input = if slice.is_complete_hit() {
+            Arc::new(EmptyExec::new(node.schema()).with_partitions(0)) as _
+        } else {
+            merge_states(
+                id,
+                node,
+                Arc::clone(&self.cache_point.final_aggregate),
+                self.target_partitions,
+            )?
+        };
         let plan = Arc::new(StreamingAggsExec::new(slice.clone(), cached_files, input)) as _;
         Ok(Transformed::new(plan, true, TreeNodeRecursion::Stop))
     }
@@ -253,6 +258,7 @@ mod tests {
         let text = displayable(plan.as_ref()).indent(false).to_string();
         assert!(text.contains("cache_strategy=complete_hit"), "{text}");
         assert!(text.contains("slice_only=true"), "{text}");
+        assert!(!text.contains("AggregateStateMergeExec"), "{text}");
         // The last slice still finds the hit's file in the search state.
         assert_eq!((exec_files(&plan), state.files().len()), (Some(0), 1));
 
