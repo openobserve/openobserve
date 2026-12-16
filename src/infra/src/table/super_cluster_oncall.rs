@@ -584,6 +584,7 @@ async fn put_event_in<C: ConnectionTrait>(
         channel: Set(channel),
         delivered: Set(event.delivered),
         templates: Set(super::oncall_responses::templates_json(event)),
+        devices: Set(super::oncall_responses::devices_json(event)),
     }
     .insert(conn)
     .await?;
@@ -1009,6 +1010,48 @@ mod tests {
              `is_delivery_of` lets the next tick send it again"
         );
         assert_eq!(rows[0].at, 200);
+    }
+
+    /// A3 Q3: a replicated push delivery keeps its device answers on insert and on rewrite.
+    #[tokio::test]
+    async fn test_a_replicated_push_delivery_keeps_its_device_answers() {
+        use config::meta::oncall::PushedDevice;
+
+        let answer = |status: &str| {
+            vec![PushedDevice {
+                registration_id: "d_1".into(),
+                device_name: "Pixel 8".into(),
+                status: status.into(),
+            }]
+        };
+        let push = |at: i64, delivered: bool, status: &str| ResponseEvent {
+            channel: Some(Channel::Push),
+            devices: answer(status),
+            ..a_delivery(at, delivered)
+        };
+        let stored = |rows: &[oncall_response_events::Model]| -> Vec<PushedDevice> {
+            serde_json::from_str(rows[0].devices.as_deref().unwrap_or("[]")).unwrap()
+        };
+        let db = db().await;
+
+        put_event_in(&db, "resp_1", &push(100, false, "unavailable"))
+            .await
+            .unwrap();
+        let rows = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(stored(&rows), answer("unavailable"));
+
+        put_event_in(&db, "resp_1", &push(200, true, "accepted"))
+            .await
+            .unwrap();
+        let rows = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(stored(&rows), answer("accepted"));
     }
 
     /// The revision has to be allocated by the database, not by a clock.

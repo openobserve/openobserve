@@ -81,6 +81,8 @@ export type Channel =
   | "slack"
   | "sms"
   | "voice"
+  /** A notification to the person's OpenObserve mobile app, shown as "Mobile app". */
+  | "push"
   /** An existing alert Destination — Slack, Teams, or any HTTP endpoint. */
   | "webhook"
   /** A channel from a newer release; shown so the row survives, never delivered. */
@@ -130,7 +132,11 @@ export type ResponseEventKind =
    * "This was dampened" is the one thing a smoothed record must not hide — the
    * responder has to see that the condition came back and nobody was woken.
    */
-  | "flapped";
+  | "flapped"
+  /** A phone reported that a page reached it or rang (storage id 14). */
+  | "device_receipt"
+  /** The push licence is running out, so phones may soon stop ringing (storage id 15). */
+  | "push_stops_warning";
 
 /**
  * Why this team was paged. The owner fixes the thing; an impacted team contains
@@ -675,6 +681,74 @@ export interface MemberReachability {
   would_a_page_land: boolean;
   /** A finished sentence. Render verbatim. */
   why_not?: string | null;
+  push: PushSummary;
+}
+
+/** One member's phones in the org, counted. */
+export interface PushSummary {
+  devices: number;
+  /** Phones a page by push reaches. */
+  verified: number;
+  not_loud: number;
+  signed_out: number;
+  /** Reachable phones not seen for over 30 days. */
+  stale: number;
+  /** Micros; the earliest sign-out among phones still signed in. */
+  signs_out_at: number | null;
+}
+
+/** One device's answer to a push send; the id is never shown. */
+export interface PushedDevice {
+  registration_id: string;
+  device_name: string;
+  /** The relay's word; `accepted` means it was sent. */
+  status: string;
+}
+
+/** `GET /oncall/my/devices` and `/oncall/members/{email}/devices`: one phone, no secrets. */
+export interface DeviceView {
+  registration_id: string;
+  install_id: string;
+  /** 1 iOS, 2 Android. */
+  platform: number;
+  device_type: "phone" | "tablet" | string;
+  device_name: string;
+  os_version?: string | null;
+  app_version?: string | null;
+  sound: string;
+  /** 1 P1–P2, 2 every page, 3 never. */
+  ring_through: number;
+  critical_alerts: boolean;
+  enabled: boolean;
+  /** Micros. */
+  verified_at?: number | null;
+  disabled_reason?: string | null;
+  last_seen_at?: number | null;
+  created_at: number;
+  stale: boolean;
+  not_loud: boolean;
+  /** Micros; `null` once the app is signed out. */
+  signs_out_at: number | null;
+}
+
+export interface DeviceList {
+  devices: DeviceView[];
+}
+
+/** `GET /oncall/push/relay`: the relay's deployment-wide notices, for org admins. */
+export interface RelayStatus {
+  /** Micros; set while the push licence is in its grace period. */
+  push_stops_at: number | null;
+  /** Set while the relay refuses this server's clock; `at` is micros. */
+  clock_skew: { at: number; secs: number } | null;
+  /** Set while the relay refuses this server's protocol revision. */
+  update_needed: boolean;
+}
+
+/** `POST /oncall/my/devices/{install_id}/test`. */
+export interface DeviceTestSent {
+  test_id: string;
+  relay_status: string;
 }
 
 export interface TeamReachability {
@@ -682,6 +756,10 @@ export interface TeamReachability {
   team_name: string;
   /** One `false` here explains every unreachable row beneath it. */
   smtp_configured: boolean;
+  /** The deployment can page by the mobile app at all. */
+  push_on: boolean;
+  /** Why push is off; null exactly when `push_on` is true. */
+  push_off: "not_set_up" | "needs_licence" | null;
   members: MemberReachability[];
   reachable: number;
   total: number;
@@ -1168,6 +1246,8 @@ export interface DeliveryRecord {
   delivered?: boolean | null;
   /** The template each destination rendered with; absent on rows written before it was recorded. */
   templates?: SentTemplate[];
+  /** A push send: what each of the person's phones answered. */
+  devices?: PushedDevice[];
 }
 
 /** `GET /oncall/responses/{id}/deliveries`. `total` is exact; `deliveries` is a page. */
@@ -1252,6 +1332,29 @@ export interface OnCallTeamContext {
   policy?: OnCallPolicy;
   on_call?: OnCallPosition[];
   schedule?: OnCallSchedule | null;
+}
+
+/** `POST /oncall/my/devices/pairing` — the code is shown once; only its hash is stored. */
+export interface PairingCreated {
+  code_id: string;
+  pairing_code: string;
+  /** The QR payload `O2PAIR1 <server> <code>`, read only by the app's scanner. */
+  qr_payload: string;
+  /** Micros. */
+  expires_at: number;
+}
+
+/** `GET /oncall/my/devices/pairing/{code_id}` — never the match number. */
+export interface PairingStatus {
+  status: "waiting" | "pending_approval" | "approved" | "expired" | "burned";
+  /** Present once a phone has claimed the code. */
+  device_name?: string;
+  os_version?: string;
+}
+
+/** The body of a refused pairing call, such as `wrong_number` or `too_many_codes`. */
+export interface PairingRefusalBody {
+  error: string;
 }
 
 /** `GET /oncall/contacts/{email}` — the caller's own phone and whether a code can be sent to it. */
