@@ -1673,14 +1673,18 @@ describe("AppSessions.vue", () => {
       expect(wrapper.vm.sessionsSummary.deviceCounts).toEqual({ desktop: 1, mobile: 2, tablet: 0 });
     });
 
-    it("leaves the _rumdata user agent in place when the replay row has none", async () => {
+    it("leaves the _rumdata user agent in place when the replay row has none or an empty one", async () => {
       mockStreams.getStream.mockResolvedValueOnce({ schema: uaSchema });
       wrapper.vm.schemaMapping = {};
       await wrapper.vm.getStreamFields();
       vi.mocked(searchService.search).mockImplementation(async (params: any) => {
         const sql = params?.query?.query?.sql ?? "";
         if (sql.includes('FROM "_sessionreplay"')) {
-          return { data: { hits: [{ session_id: "iphone-1", start_time: 1, end_time: 2 }] } };
+          return {
+            data: {
+              hits: [{ session_id: "iphone-1", start_time: 1, end_time: 2, device_family: "" }],
+            },
+          };
         }
         const hits = sql.includes("GROUP BY session_id")
           ? [rumHit("iphone-1", { os: "iOS", device_family: "iPhone" }, { has_replay: 1 })]
@@ -1692,6 +1696,7 @@ describe("AppSessions.vue", () => {
       await flushPromises();
 
       expect(wrapper.vm.enrichedRows[0].device_type).toBe("mobile");
+      expect(wrapper.vm.enrichedRows[0].device_family).toBe("iPhone");
     });
 
     it("marks a session as having a replay only when session_has_replay is true", async () => {

@@ -1824,6 +1824,25 @@ describe("SessionViewer.vue — server-clock query windows (Risk 3)", () => {
     wrapper.unmount();
   });
 
+  it("does not stretch the events window past 30 days when the device clock is far off", async () => {
+    const yearUs = 365 * 86_400_000_000;
+    vi.mocked(searchService.search).mockResolvedValueOnce({
+      data: {
+        hits: [
+          {
+            ...sessionLookupRow,
+            start_time: sessionLookupRow.start_time - yearUs / 1000,
+            max_ts: maxTs,
+          },
+        ],
+      },
+    } as any);
+    const wrapper = await mountLoaded();
+
+    expect(windowsBy(150)[0].startTime).toBe(minTs - 60_000_000 - 30 * 86_400_000_000);
+    wrapper.unmount();
+  });
+
   it("hands the Traces tab the events' arrival window, not the device-clock bounds", async () => {
     vi.mocked(searchService.search).mockResolvedValueOnce({
       data: { hits: [{ ...sessionLookupRow, max_ts: maxTs }] },
