@@ -42251,7 +42251,6 @@
       "rest": "一覧のどのパターンにも含まれない行: サンプルの {share}",
       "countFailed": "行数を数えられませんでした: {message}",
       "matched": "過去 7 日間でこの条件に一致する行は {count} 行です (ストリームの {share}) | 過去 7 日間でこの条件に一致する行は {count} 行です (ストリームの {share})",
-      "viewInLogs": "Logs で表示",
       "dayValue": "{count} 行 | {count} 行",
       "estimate": "≈ {count}"
     }

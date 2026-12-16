@@ -42251,7 +42251,6 @@
       "rest": "Righe in nessun pattern elencato: {share} del campione",
       "countFailed": "Impossibile contare le righe: {message}",
       "matched": "{count} riga soddisfa questa condizione negli ultimi 7 giorni ({share} dello stream) | {count} righe soddisfano questa condizione negli ultimi 7 giorni ({share} dello stream)",
-      "viewInLogs": "Visualizza in Logs",
       "dayValue": "{count} riga | {count} righe",
       "estimate": "≈ {count}"
     }

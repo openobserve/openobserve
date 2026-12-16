@@ -42251,7 +42251,6 @@
       "rest": "صفوف خارج الأنماط المدرجة: {share} من العينة",
       "countFailed": "تعذّر عدّ الصفوف: {message}",
       "matched": "{count} صف يطابق هذا الشرط في آخر 7 أيام ({share} من التدفق) | {count} صفوف تطابق هذا الشرط في آخر 7 أيام ({share} من التدفق)",
-      "viewInLogs": "عرض في Logs",
       "dayValue": "{count} صف | {count} صفوف",
       "estimate": "≈ {count}"
     }

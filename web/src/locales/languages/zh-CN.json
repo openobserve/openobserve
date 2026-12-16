@@ -42251,7 +42251,6 @@
       "rest": "不属于所列模式的行：占样本的 {share}",
       "countFailed": "无法统计行数：{message}",
       "matched": "最近 7 天有 {count} 行匹配此条件（占数据流的 {share}） | 最近 7 天有 {count} 行匹配此条件（占数据流的 {share}）",
-      "viewInLogs": "在日志中查看",
       "dayValue": "{count} 行 | {count} 行",
       "estimate": "≈ {count}"
     }

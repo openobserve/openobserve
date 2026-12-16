@@ -42251,7 +42251,6 @@
       "rest": "목록의 어느 패턴에도 속하지 않는 행: 샘플의 {share}",
       "countFailed": "행을 세지 못했습니다: {message}",
       "matched": "최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share}) | 최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share})",
-      "viewInLogs": "Logs에서 보기",
       "dayValue": "{count}개 행 | {count}개 행",
       "estimate": "≈ {count}"
     }

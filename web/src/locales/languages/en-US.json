@@ -42326,7 +42326,6 @@
       "rest": "Rows in no listed pattern: {share} of the sample",
       "countFailed": "Could not count the rows: {message}",
       "matched": "{count} row matches this condition in the last 7 days ({share} of the stream) | {count} rows match this condition in the last 7 days ({share} of the stream)",
-      "viewInLogs": "View in Logs",
       "dayValue": "{count} row | {count} rows",
       "estimate": "≈ {count}"
     }

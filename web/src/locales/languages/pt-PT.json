@@ -42251,7 +42251,6 @@
       "rest": "Linhas em nenhum padrão listado: {share} da amostra",
       "countFailed": "Não foi possível contar as linhas: {message}",
       "matched": "{count} linha corresponde a esta condição nos últimos 7 dias ({share} do stream) | {count} linhas correspondem a esta condição nos últimos 7 dias ({share} do stream)",
-      "viewInLogs": "Ver em Logs",
       "dayValue": "{count} linha | {count} linhas",
       "estimate": "≈ {count}"
     }

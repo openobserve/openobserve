@@ -42251,7 +42251,6 @@
       "rest": "Lignes hors des motifs listés : {share} de l'échantillon",
       "countFailed": "Impossible de compter les lignes : {message}",
       "matched": "{count} ligne correspond à cette condition sur les 7 derniers jours ({share} du flux) | {count} lignes correspondent à cette condition sur les 7 derniers jours ({share} du flux)",
-      "viewInLogs": "Voir dans Logs",
       "dayValue": "{count} ligne | {count} lignes",
       "estimate": "≈ {count}"
     }

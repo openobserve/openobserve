@@ -42251,7 +42251,6 @@
       "rest": "Zeilen in keinem aufgeführten Muster: {share} der Stichprobe",
       "countFailed": "Die Zeilen konnten nicht gezählt werden: {message}",
       "matched": "{count} Zeile entspricht dieser Bedingung in den letzten 7 Tagen ({share} des Streams) | {count} Zeilen entsprechen dieser Bedingung in den letzten 7 Tagen ({share} des Streams)",
-      "viewInLogs": "In Logs anzeigen",
       "dayValue": "{count} Zeile | {count} Zeilen",
       "estimate": "≈ {count}"
     }

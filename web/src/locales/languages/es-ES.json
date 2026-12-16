@@ -42251,7 +42251,6 @@
       "rest": "Filas en ningún patrón listado: {share} de la muestra",
       "countFailed": "No se pudieron contar las filas: {message}",
       "matched": "{count} fila cumple esta condición en los últimos 7 días ({share} del stream) | {count} filas cumplen esta condición en los últimos 7 días ({share} del stream)",
-      "viewInLogs": "Ver en Logs",
       "dayValue": "{count} fila | {count} filas",
       "estimate": "≈ {count}"
     }

@@ -42251,7 +42251,6 @@
       "rest": "Listelenen hiçbir kalıba girmeyen satırlar: örneklemin {share} kadarı",
       "countFailed": "Satırlar sayılamadı: {message}",
       "matched": "Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı) | Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı)",
-      "viewInLogs": "Logs'ta görüntüle",
       "dayValue": "{count} satır | {count} satır",
       "estimate": "≈ {count}"
     }

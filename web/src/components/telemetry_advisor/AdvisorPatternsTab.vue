@@ -121,12 +121,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OTooltip side="left" :content="t('telemetryAdvisor.values.viewRecords')" />
             </OButton>
           </template>
-          <template #expansion="{ row }">
+          <template #expansion>
             <section
               class="flex flex-col gap-2 px-4 py-3"
               data-test="telemetry-advisor-patterns-detail"
             >
-              <OText variant="mono" as="h3" class="break-all">{{ row.template }}</OText>
               <OBanner
                 v-if="count.state.value === 'error'"
                 variant="warning"
@@ -158,25 +157,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="telemetry-advisor-patterns-chart"
                 />
               </template>
-              <div class="flex gap-2">
-                <OButton
-                  variant="outline"
-                  size="sm"
-                  icon-left="search"
-                  data-test="telemetry-advisor-patterns-detail-logs"
-                  @click="openLogs(row)"
-                >
-                  {{ t("telemetryAdvisor.patterns.viewInLogs") }}
-                </OButton>
-                <OButton
-                  variant="outline"
-                  size="sm"
-                  data-test="telemetry-advisor-patterns-detail-drop"
-                  @click="openDrop(row.target)"
-                >
-                  {{ t("telemetryAdvisor.actions.drop") }}
-                </OButton>
-              </div>
             </section>
           </template>
           <template #empty>
@@ -200,7 +180,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </OTable>
         <OText
-          v-if="patterns.length"
+          v-if="patterns.length && restShare >= 0.01"
           variant="meta"
           as="p"
           data-test="telemetry-advisor-patterns-rest"

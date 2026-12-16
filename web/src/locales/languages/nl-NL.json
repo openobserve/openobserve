@@ -42251,7 +42251,6 @@
       "rest": "Rijen in geen enkel vermeld patroon: {share} van de steekproef",
       "countFailed": "Kan de rijen niet tellen: {message}",
       "matched": "{count} rij voldoet aan deze voorwaarde in de laatste 7 dagen ({share} van de stream) | {count} rijen voldoen aan deze voorwaarde in de laatste 7 dagen ({share} van de stream)",
-      "viewInLogs": "Bekijken in Logs",
       "dayValue": "{count} rij | {count} rijen",
       "estimate": "≈ {count}"
     }

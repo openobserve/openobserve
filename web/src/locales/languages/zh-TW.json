@@ -42246,7 +42246,6 @@
       "rest": "不屬於所列模式的列：占樣本的 {share}",
       "countFailed": "無法計算列數：{message}",
       "matched": "最近 7 天有 {count} 列符合此條件（占資料流的 {share}） | 最近 7 天有 {count} 列符合此條件（占資料流的 {share}）",
-      "viewInLogs": "在日誌中檢視",
       "dayValue": "{count} 列 | {count} 列",
       "estimate": "≈ {count}"
     }

@@ -42251,7 +42251,6 @@
       "rest": "Các hàng không thuộc mẫu nào được liệt kê: {share} của mẫu lấy",
       "countFailed": "Không thể đếm các hàng: {message}",
       "matched": "{count} hàng khớp với điều kiện này trong 7 ngày qua ({share} của luồng) | {count} hàng khớp với điều kiện này trong 7 ngày qua ({share} của luồng)",
-      "viewInLogs": "Xem trong Logs",
       "dayValue": "{count} hàng | {count} hàng",
       "estimate": "≈ {count}"
     }
