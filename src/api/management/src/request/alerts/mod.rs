@@ -3253,19 +3253,17 @@ pub async fn delete_alert_bulk(
     let mut deleted = Vec::with_capacity(req.ids.len());
 
     let client = get_orm_client_rw().await;
-    let mut ids = req.ids.into_iter();
-    for id in ids.by_ref() {
+    for id in req.ids {
         // already checked this is valid, so ok to unwrap
         let alert_id = Ksuid::from_str(&id).unwrap();
         let mut parents = None;
-        let mut outage = None;
         let is_regular_alert = alert::get_by_id(client, &org_id, alert_id).await.is_ok();
         let mut kind = if is_regular_alert {
             ObjectType::Alert
         } else {
             ObjectType::AnomalyDetection
         };
-        let mut result = if is_regular_alert {
+        let result = if is_regular_alert {
             match alert::delete_by_id_user(client, &org_id, alert_id).await {
                 Ok(()) => Ok(()),
                 Err(AlertError::AlertReferencedByComposites {
@@ -3335,8 +3333,11 @@ pub async fn delete_alert_bulk(
             match bulk_delete_conflict(&org_id, &_user_id, &id, parents).await {
                 Ok(conflict) => conflicts.push(conflict),
                 Err(unavailable) => {
-                    outage = Some(unavailable);
-                    result = Err(unavailable.to_string());
+                    let res = openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        unavailable,
+                    );
+                    return bulk_change(&org_id, ChangeAction::Delete, deleted).attach(res);
                 }
             }
         }
@@ -3351,16 +3352,7 @@ pub async fn delete_alert_bulk(
                 err = Some(e);
             }
         }
-        // Stop on an outage but still report the ids already deleted.
-        if let Some(unavailable) = outage {
-            openobserve_core::authz::unavailable::unavailable(
-                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                unavailable,
-            );
-            break;
-        }
     }
-    unsuccessful.extend(ids);
 
     let change = bulk_change(&org_id, ChangeAction::Delete, deleted);
     change.attach(MetaHttpResponse::json(serde_json::json!({
