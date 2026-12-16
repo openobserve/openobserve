@@ -386,8 +386,6 @@ export interface PipelineView {
   not_offered: string | null;
   auto: PipelinePlan | null;
   auto_blocked: string | null;
-  /** The condition of the pipeline the Advisor writes, when it writes one. */
-  auto_text: string | null;
 }
 
 export type FleetTargetClass = "exclusive" | "shared" | "unresolved";
