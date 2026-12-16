@@ -333,6 +333,28 @@ describe("createFilterAssist — tidying the filter before it runs", () => {
     expect(failed.hint).not.toHaveBeenCalled();
   });
 
+  it("adds no hint to a clicked list left empty, where Monaco already says there are no suggestions", async () => {
+    const fake = setup("zone = 'eu'", [], async () => []);
+    fake.moveTo(9, "mouse");
+    await settle();
+    const list = await fake.assist.provide(fake.model as any, fake.at(9) as any, {});
+    expect(list?.suggestions).toEqual([]);
+    expect(fake.hint).not.toHaveBeenCalledWith("no values for zone");
+  });
+
+  it("keeps the hint when typing narrows a list Monaco opened by itself, which it hides once empty", async () => {
+    const fake = setup("zone = ", [], async () => []);
+    await fake.assist.provide(fake.model as any, fake.at(7) as any, {});
+    fake.hint.mockClear();
+    await fake.assist.provide(
+      fake.model as any,
+      fake.at(7) as any,
+      {},
+      { triggerKind: monaco.languages.CompletionTriggerKind.TriggerForIncompleteCompletions },
+    );
+    expect(fake.hint).toHaveBeenCalledWith("no values for zone");
+  });
+
   it("turns word and selection highlights off while chips are drawn and back on when none are", () => {
     const fake = setup("level = 'error'");
     fake.assist.sync();

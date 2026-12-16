@@ -63,7 +63,7 @@ export interface FilterAssistOptions {
   filterMode: () => boolean;
   say: Say;
   /** Restyles the open list: no kind icons, no typed-letter marks after a move into a part, tick boxes in a tick list. */
-  setListState: (state: { assisted: boolean; entered: boolean; ticks: boolean }) => void;
+  setListState: (state: { entered: boolean; ticks: boolean }) => void;
   /** The editor's own key options, put back while a statement is typed. */
   sqlKeyOptions: () => Record<string, unknown>;
   /** The editor's clock rows for recent searches matching the text, listed after the filter rows. */
@@ -122,6 +122,8 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   // In a statement typing keeps the SQL menus; the assist answers only a list it opened, and typing that refines it.
   let openedVersion = -1;
   let ownsList = false;
+  // Monaco answers an empty list it was asked for with "No suggestions."; a list it opened by itself just closes.
+  let askedList = false;
   // The tick list the menu shows, valid while the text is the version it was made for.
   let openTicks: { version: number; done: Extract<Action, { name: "done" }> } | null = null;
   // Set while this file edits the text, so its own caret moves are not read as the user's.
@@ -382,11 +384,12 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       context?.triggerKind ===
         monaco.languages.CompletionTriggerKind.TriggerForIncompleteCompletions;
     const asked = version === openedVersion || refining;
+    if (!refining) askedList = version === openedVersion;
     const plan =
       region && (region.keyword === null || asked) && planList(raw, caret, version, region);
-    if (plan) return listAt(target, position, token, plan);
+    if (plan) return listAt(target, position, token, plan, askedList);
     ownsList = false;
-    options.setListState({ assisted: false, entered: false, ticks: false });
+    options.setListState({ entered: false, ticks: false });
     enterTakesRow(false);
     return null;
   };
@@ -411,9 +414,11 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     position: MonacoEditor.Position,
     token: any,
     plan: NonNullable<ReturnType<typeof planList>>,
+    askedFor: boolean,
   ) => {
     const { raw, caret, version, entered, region, found, wanted } = plan;
     let { rows } = plan;
+    let empty: string | undefined;
     if (wanted.size) {
       const { done, all } = await lookupValues(wanted, found);
       if (token?.isCancellationRequested || target.getVersionId() !== version)
@@ -422,13 +427,12 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
         const loaded = (f: string, t: string) => found.get(`${f}\u0000${t}`) ?? [];
         rows = menuAt(menuInput(raw, caret, entered, loaded, region));
         // A failed lookup says nothing; an empty one names the window it searched, as the editor does.
-        const empty = [...wanted].find(([key]) => found.get(key)?.length === 0)?.[1].field;
-        if (!rows && empty) options.hint(options.emptyValues(empty));
+        empty = [...wanted].find(([key]) => found.get(key)?.length === 0)?.[1].field;
       } else refillWhenLoaded(all, version, caret, entered);
     }
     const ticks = !!rows?.some((row) => row.kind.startsWith("tick"));
     ownsList = true;
-    options.setListState({ assisted: true, entered, ticks });
+    options.setListState({ entered, ticks });
     enterTakesRow(region.keyword !== null);
     const list = rows?.find((row) => row.then?.name === "tick" || row.then?.name === "done")?.then;
     openTicks =
@@ -436,10 +440,10 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
         ? { version, done: { ...list, name: "done" } }
         : null;
     const items = (rows ?? []).map((row, index) => itemOf(row, index, raw, caret, target));
-    return {
-      suggestions: entered || ticks ? items : [...items, ...options.recents(target, position)],
-      incomplete: true,
-    };
+    const suggestions = entered || ticks ? items : [...items, ...options.recents(target, position)];
+    if (!rows && empty && !(askedFor && !suggestions.length))
+      options.hint(options.emptyValues(empty));
+    return { suggestions, incomplete: true };
   };
 
   // Monaco never asks again on its own, so a list waiting on values is reopened once they land.
@@ -762,7 +766,7 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       collection.clear();
       contextKey.set(false);
       editor.updateOptions(EDITOR_HIGHLIGHTS);
-      options.setListState({ assisted: false, entered: false, ticks: false });
+      options.setListState({ entered: false, ticks: false });
     },
   };
 }
