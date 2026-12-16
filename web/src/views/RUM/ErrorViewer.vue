@@ -79,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // would silently drop it from the cache and bring back the refetch-on-return.
 defineOptions({ name: "ErrorViewer" });
 
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import ErrorHeader from "@/components/rum/errorTracking/view/ErrorHeader.vue";
@@ -131,13 +131,34 @@ const BREADCRUMBS_AFTER = 5;
 /** Fallback analysis window when the page is opened without one (deep link). */
 const DEFAULT_ANALYSIS_SPAN_US = 86_400_000_000;
 
-onActivated(() => {
+const loadSafely = () => {
   // Each stage already degrades on its own; this only stops an unexpected
   // rejection surfacing as an unhandled promise.
   load().catch(() => {
     isLoading.value = [];
   });
+};
+
+// Set while the page is on screen; a hidden page loads on activation.
+let viewerActive = false;
+onDeactivated(() => {
+  viewerActive = false;
 });
+onActivated(() => {
+  viewerActive = true;
+  loadSafely();
+});
+
+// A link to another error while this page is open (the Service Versions drawer) reuses the page.
+watch(
+  () => [router.currentRoute.value.params?.id, router.currentRoute.value.query?.timestamp],
+  ([id, timestamp], [previousId, previousTimestamp]) => {
+    if (!viewerActive || router.currentRoute.value.name !== "ErrorViewer") return;
+    if (id === previousId && timestamp === previousTimestamp) return;
+    cancelAll();
+    loadSafely();
+  },
+);
 
 // Leaving frees the searches this page started; the server holds a work-group
 // slot until each request completes, so abandoned runs starve the next view.

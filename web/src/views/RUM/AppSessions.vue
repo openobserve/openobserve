@@ -814,6 +814,28 @@ function urlFilterSignature(query: LocationQuery | Record<string, unknown>): str
   return JSON.stringify(["query", "from", "to", "period"].map((k) => String(query[k] ?? "")));
 }
 
+const isEvidenceLink = (query: LocationQuery) => query.type === "service_versions";
+
+// The list's next URL write replaces the entry instead of adding one.
+let replaceNextUrlWrite = false;
+function runReplacingUrl() {
+  replaceNextUrlWrite = true;
+  try {
+    getSessions();
+  } finally {
+    replaceNextUrlWrite = false;
+  }
+}
+
+// An evidence link re-applies its filter, and the run replaces the link's history entry, so Back leaves the
+// list and Forward survives.
+function applyEvidenceLink() {
+  lastAppliedUrlFilter = urlFilterSignature(router.currentRoute.value.query);
+  restoreUrlQueryParams();
+  syncDateTimeFromSession();
+  runReplacingUrl();
+}
+
 onBeforeMount(() => {
   restoreUrlQueryParams();
   lastAppliedUrlFilter = urlFilterSignature(router.currentRoute.value.query);
@@ -823,7 +845,8 @@ onMounted(async () => {
   if (router.currentRoute.value.name === "Sessions") {
     isMounted.value = true;
     await getStreamFields();
-    getSessions();
+    if (isEvidenceLink(router.currentRoute.value.query)) runReplacingUrl();
+    else getSessions();
   }
 });
 
@@ -854,7 +877,13 @@ onDeactivated(releaseInFlightSearches);
 // first activation is skipped — otherwise entering the tab would fire the query chain
 // twice, which is exactly the duplicate load this page was just fixed for.
 let activatedBefore = false;
+// Set while the list is on screen, so a link to the open list re-applies at once.
+let sessionsActive = false;
+onDeactivated(() => {
+  sessionsActive = false;
+});
 onActivated(() => {
+  sessionsActive = true;
   if (!activatedBefore) {
     activatedBefore = true;
     return;
@@ -865,6 +894,10 @@ onActivated(() => {
     enteredFromHandoff &&
     signature !== lastAppliedUrlFilter
   ) {
+    if (isEvidenceLink(router.currentRoute.value.query)) {
+      applyEvidenceLink();
+      return;
+    }
     lastAppliedUrlFilter = signature;
     restoreUrlQueryParams();
     syncDateTimeFromSession();
@@ -1754,20 +1787,24 @@ const router = useRouter();
 const { openSessionHeatmap, openingSessionId: heatmapOpening } = useSessionHeatmap();
 
 // A RUM tab switch pushes Performance's range, so only a handoff may replace the list's own: Product
-// Analytics, or a link from outside RUM (for example Service Versions evidence) that brings its own filter.
+// Analytics, or a Service Versions evidence link, which names itself.
 let enteredFromHandoff = false;
-const isRumPath = (path: string) => path === "/rum" || path.startsWith("/rum/");
 const stopEntryTracking = router.afterEach((to, from) => {
   if (to.name === "Sessions") {
-    const fromAnalytics = from.matched.some((r) => r.name === PA_ROUTES.shell);
-    const bringsFilter = Boolean(
-      to.query.query || to.query.period || (to.query.from && to.query.to),
-    );
     enteredFromHandoff =
-      fromAnalytics || (from.matched.length > 0 && !isRumPath(from.path) && bringsFilter);
+      from.matched.some((r) => r.name === PA_ROUTES.shell) || isEvidenceLink(to.query);
   }
 });
 onBeforeUnmount(stopEntryTracking);
+// A second evidence link to the open list (the drawer over Sessions) changes only its query.
+watch(
+  () => router.currentRoute.value.query.t,
+  (nonce, previous) => {
+    if (!sessionsActive || router.currentRoute.value.name !== "Sessions") return;
+    if (!nonce || nonce === previous || !isEvidenceLink(router.currentRoute.value.query)) return;
+    applyEvidenceLink();
+  },
+);
 
 const { shareUrl } = useRum();
 const shareButtonRef = ref<InstanceType<typeof ShareButton> | null>(null);
@@ -1902,7 +1939,8 @@ function updateUrlQueryParams() {
 
   query["org_identifier"] = store.state.selectedOrganization.identifier;
   lastAppliedUrlFilter = urlFilterSignature(query);
-  router.push({ query });
+  if (replaceNextUrlWrite) router.replace({ query });
+  else router.push({ query });
 }
 
 const getStarted = () => {

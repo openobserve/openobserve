@@ -2305,13 +2305,32 @@ watch(
       await loadPageData();
     } else if (serviceLinked()) {
       restoreUrlQueryParams();
-    } else {
-      // An evidence link is a click to see its spans, so it runs even over a staged edit.
-      restoreUrlQueryParams();
-      await loadPageData({ forceRun: true });
+    } else if (fromEvidence()) {
+      await applyEvidenceLink();
     }
   },
 );
+
+// Service Versions evidence names itself, so the page can treat the link as a click to see its spans.
+const fromEvidence = () => router.currentRoute.value.query.type === "service_versions";
+
+// The link runs even over a staged edit or an open Drill down, and its run replaces the link's history
+// entry, so Back leaves the page and Forward survives.
+async function applyEvidenceLink() {
+  drillDownHeldBySql.value = false;
+  drillDownPending.value = false;
+  if (drillDownActive.value) {
+    searchResultRef.value?.closeDrillDown?.();
+    drillDownActive.value = false;
+  }
+  restoreUrlQueryParams();
+  replaceNextUrlWrite = true;
+  try {
+    await loadPageData({ forceRun: true });
+  } finally {
+    replaceNextUrlWrite = false;
+  }
+}
 
 /** `leftOrg`: the org an org switch left; a URL still on that org is the page's own sync, not a shared link. */
 async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
@@ -2554,7 +2573,9 @@ onActivated(async () => {
   }
 
   if (reloaded) return;
-  if (queryChanged) {
+  if (queryChanged && fromEvidence()) {
+    await applyEvidenceLink();
+  } else if (queryChanged) {
     restoreUrlQueryParams();
     await loadPageData();
   } else if (rerunSearch) {

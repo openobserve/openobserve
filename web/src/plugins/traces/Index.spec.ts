@@ -1336,7 +1336,7 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
     });
 
-    it("re-applies a Service Versions evidence link on the open page from its nonce and runs it", async () => {
+    it("re-applies a Service Versions evidence link on the open page, closes Drill down and replaces the entry", async () => {
       mockSearchObj.meta.liveMode = false;
       const current = ref({
         query: { stream: "default", tab: "service-graph" } as Record<string, string>,
@@ -1361,7 +1361,10 @@ describe("Index.vue (Main Traces Page)", () => {
       });
       await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
       await flushPromises();
+      (wrapper.vm as any).drillDownActive = true;
       mockFetchQueryDataWithHttpStream.mockClear();
+      routerPushSpy.mockClear();
+      routerReplaceSpy.mockClear();
       current.value = {
         ...current.value,
         query: {
@@ -1370,13 +1373,51 @@ describe("Index.vue (Main Traces Page)", () => {
           from: "5",
           to: "9",
           query: btoa("span_status = 'ERROR'"),
+          type: "service_versions",
           t: "1",
         },
       };
       await vi.waitFor(() => expect(mockSearchObj.data.editorValue).toBe("span_status = 'ERROR'"));
       expect(mockSearchObj.data.datetime).toMatchObject({ startTime: 5, endTime: 9 });
       expect(mockSearchObj.meta.searchMode).toBe("spans");
+      expect((wrapper.vm as any).drillDownActive).toBe(false);
       await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+      // The run's URL write replaces the link's entry, so Back leaves the page and Forward survives.
+      expect(routerReplaceSpy).toHaveBeenCalled();
+      expect(routerPushSpy).not.toHaveBeenCalled();
+      const written = routerReplaceSpy.mock.calls.at(-1)![0] as { query: Record<string, string> };
+      expect(written.query.t).toBeUndefined();
+      expect(written.query.type).toBeUndefined();
+    });
+
+    it("leaves a nonce link that is not evidence or the assistant alone on the open page", async () => {
+      const current = ref({
+        query: { stream: "default", tab: "spans" } as Record<string, string>,
+        name: "traces",
+        path: "/traces",
+      });
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      mockGetStreams.mockClear();
+      current.value = { ...current.value, query: { ...current.value.query, t: "7" } };
+      await flushPromises();
+      expect(mockGetStreams).not.toHaveBeenCalled();
     });
 
     describe("with the page kept alive", () => {
@@ -1453,6 +1494,36 @@ describe("Index.vue (Main Traces Page)", () => {
         await flushPromises();
         expect(mockSearchObj.data.editorValue).toBe(text);
         expect(page.sqlAwaitingRun).toBe(true);
+      });
+
+      it("runs a Service Versions link to the hidden page over its earlier results with auto-run off", async () => {
+        const { current, show } = await mountCached();
+        mockSearchObj.meta.searchMode = "spans";
+        mockSearchObj.data.editorValue = "duration > 1";
+        mockSearchObj.data.appliedEditorValue = "duration > 1";
+        mockSearchObj.data.queryResults = { hits: [{ trace_id: "old" }] } as any;
+        show.value = false;
+        await flushPromises();
+        current.value = {
+          query: {
+            stream: "default",
+            tab: "spans",
+            from: "5",
+            to: "9",
+            query: btoa("span_status = 'ERROR'"),
+            type: "service_versions",
+            t: "2",
+          },
+          name: "traces",
+          path: "/traces",
+        } as any;
+        mockFetchQueryDataWithHttpStream.mockClear();
+        routerPushSpy.mockClear();
+        show.value = true;
+        await flushPromises();
+        expect(mockSearchObj.data.editorValue).toBe("span_status = 'ERROR'");
+        await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+        expect(routerPushSpy).not.toHaveBeenCalled();
       });
 
       it("loads a link to the hidden page once, on activation", async () => {

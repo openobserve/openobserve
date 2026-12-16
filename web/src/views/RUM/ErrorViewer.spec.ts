@@ -26,8 +26,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, VueWrapper } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { defineComponent, h, KeepAlive, nextTick, ref } from "vue";
 import { createStore } from "vuex";
 import { createRouter, createWebHistory } from "vue-router";
 import i18n from "@/locales";
@@ -669,6 +669,28 @@ describe("ErrorViewer.vue", () => {
 
     it("keeps the timestamp-only lookup when the route has no id", async () => {
       expect(await lookupSql(undefined)).not.toContain("error_id");
+    });
+  });
+
+  describe("A link to another error while the page is open", () => {
+    it("reloads the error when the route id changes on the open page", async () => {
+      mockSearchService.search.mockResolvedValue({ data: { hits: [mockErrorData] } });
+      const current = ref({
+        name: "ErrorViewer",
+        params: { id: "e1" } as Record<string, string>,
+        query: { timestamp: "1640995200000000" } as Record<string, string>,
+      });
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue(current as any);
+      const Host = defineComponent({ setup: () => () => h(KeepAlive, null, [h(ErrorViewer)]) });
+      wrapper = mount(Host, { global: { plugins: [store, router, i18n] } });
+      await flushPromises();
+      mockSearchService.search.mockClear();
+      current.value = { ...current.value, params: { id: "e2" } };
+      await flushPromises();
+      const sqls = mockSearchService.search.mock.calls.map(
+        (call: any[]) => call[0].query.query.sql,
+      );
+      expect(sqls.some((sql: string) => sql.includes("error_id='e2'"))).toBe(true);
     });
   });
 

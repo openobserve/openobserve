@@ -1771,16 +1771,24 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
     wrapper.unmount();
   });
 
-  it("re-runs the list with the filter a link from outside RUM brings (Service Versions evidence)", async () => {
+  const evidence = (from: string, to: string, text: string, t: string) => ({
+    org_identifier: "o",
+    from,
+    to,
+    query: btoa(text),
+    type: "service_versions",
+    t,
+  });
+
+  it("re-runs the list with a Service Versions link from outside RUM, replacing its entry", async () => {
     const { wrapper, router } = await mountKept();
     show.value = false;
     await flushPromises();
     await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
-    await router.push({
-      name: "Sessions",
-      query: { org_identifier: "o", from: "300", to: "400", query: btoa("version='v2'") },
-    });
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='v2'", "1") });
     const before = vi.mocked(searchService.search).mock.calls.length;
+    const push = vi.spyOn(router, "push");
+    const replace = vi.spyOn(router, "replace");
     show.value = true;
     await flushPromises();
     expect(mockSessionState.data.editorValue).toBe("version='v2'");
@@ -1790,6 +1798,55 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
       valueType: "absolute",
     });
     expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalled();
+    expect(router.currentRoute.value.query.t).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("re-runs the list with a Service Versions link opened inside RUM", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({
+      name: "rumPerformanceSummary",
+      query: { org_identifier: "o", period: "1h" },
+    });
+    await router.push({ name: "Sessions", query: evidence("500", "600", "version='v3'", "1") });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v3'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  it("re-runs the open list for a Service Versions link from the drawer over it", async () => {
+    const { wrapper, router } = await mountKept();
+    await flushPromises();
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    await router.push({ name: "Sessions", query: evidence("700", "800", "version='v4'", "9") });
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v4'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    expect(router.currentRoute.value.query.t).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("keeps the list's own filter for an unmarked link from outside RUM", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({
+      name: "Sessions",
+      query: { org_identifier: "o", from: "300", to: "400", query: btoa("x='y'") },
+    });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).not.toBe("x='y'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBe(before);
     wrapper.unmount();
   });
 

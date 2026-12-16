@@ -1,6 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import { armWhere, traceEvidence, rumEvidence, errorDetails, serviceErrors } from "./deepLinks";
+import {
+  armWhere,
+  traceEvidence,
+  rumEvidence,
+  errorDetails,
+  serviceErrors,
+  rumPageSessions,
+} from "./deepLinks";
 import type { CompareArm, CompareResponse, Endpoint } from "@/services/service_versions";
 const arm: CompareArm = { version: "v'2", start_time: 1000000, end_time: 2000000 };
 const endpoint: Endpoint = {
@@ -62,21 +69,21 @@ describe("evidence links", () => {
     expect(sql(url)).toContain("error_message = 'can''t'");
   });
 });
-describe("trace link nonce", () => {
+describe("evidence mark", () => {
   const params = (url: string | undefined) => new URL(url!, "http://localhost").searchParams;
-  it("stamps trace links with a nonce so an open Traces page re-applies them", () => {
-    expect(params(traceEvidence("org", "checkout", arm, "env:prod", endpoint)).get("t")).toMatch(
-      /^\d+$/,
-    );
-    expect(params(serviceErrors("org", "checkout", arm, "env:prod", "s")).get("t")).toMatch(
-      /^\d+$/,
-    );
+  it("marks trace and Sessions links so an open page re-applies and runs them", () => {
+    for (const url of [
+      traceEvidence("org", "checkout", arm, "env:prod", endpoint),
+      serviceErrors("org", "checkout", arm, "env:prod", "s"),
+      rumEvidence("org", "checkout", arm, { error_type: "TypeError", error_message: "m" }),
+      rumPageSessions("org", "checkout", arm, "/docs/:id"),
+    ]) {
+      expect(params(url).get("type")).toBe("service_versions");
+      expect(params(url).get("t")).toMatch(/^\d+$/);
+    }
   });
-  it("leaves RUM links without a nonce", () => {
-    const url = rumEvidence("org", "checkout", arm, {
-      error_type: "TypeError",
-      error_message: "m",
-    });
+  it("leaves Error details unmarked, since its path names the error", () => {
+    const url = errorDetails("org", { error_message: "m", sample_error_id: "e1", sample_ts: 1 });
     expect(params(url).has("t")).toBe(false);
   });
 });
