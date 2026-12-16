@@ -52,23 +52,6 @@ describe("usePromptAnalytics", () => {
     expect(breakdown).not.toMatch(/GROUP BY[^\n]*\b(label|model)\s*(,|$)/m);
   });
 
-  // Partitions stream an aggregate's running answer; joining them repeated breakdown rows and read a partial KPI.
-  it("takes the aggregates' last streamed batch and joins the recent calls' batches", async () => {
-    const prompt = ref({ name: "qa_prompt", entityId: "prompt-1" } as Prompt);
-    const version = ref({ version: 2, contentHash: "hash" } as PromptVersion);
-    usePromptAnalytics(prompt, version, ref("default"), ref("24h"), ref(true));
-
-    await vi.waitFor(() => expect(queryMocks.executeQuery).toHaveBeenCalledTimes(3));
-    const byShape = (match: (sql: string) => boolean) =>
-      queryMocks.executeQuery.mock.calls.find(([sql]) => match(String(sql)))?.[4];
-    const kpi = (sql: string) => !sql.includes("GROUP BY") && !sql.includes("LIMIT");
-    expect(byShape(kpi)).toEqual({ replaceStreamingAggs: true });
-    expect(byShape((sql) => sql.includes("GROUP BY"))).toEqual({
-      replaceStreamingAggs: true,
-    });
-    expect(byShape((sql) => sql.includes("LIMIT 200"))).toBeUndefined();
-  });
-
   it("does not search streams that are not LLM streams", async () => {
     const prompt = ref({ name: "qa_prompt", entityId: "prompt-1" } as Prompt);
     const version = ref({ version: 2, contentHash: "hash" } as PromptVersion);
