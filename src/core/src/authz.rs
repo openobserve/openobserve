@@ -1518,29 +1518,8 @@ pub async fn check_cipher_key_permissions_multi(
     }
 }
 
-#[cfg(feature = "enterprise")]
-pub async fn denied_cipher_keys(
-    org_id: &str,
-    user_id: &str,
-    sqls: &[&str],
-) -> Result<Vec<String>, String> {
-    let keys_used = cipher_keys_used(sqls)?;
-    Ok(denied_named_cipher_keys(org_id, user_id, &keys_used).await)
-}
-
 /// The named cipher keys `user_id` may not read; a user that cannot be loaded may read none.
-/// An OpenFGA outage denies every key; [`try_denied_named_cipher_keys`] keeps it apart.
-#[cfg(feature = "enterprise")]
-pub async fn denied_named_cipher_keys(org_id: &str, user_id: &str, keys: &[String]) -> Vec<String> {
-    try_denied_named_cipher_keys(org_id, user_id, keys)
-        .await
-        .unwrap_or_else(|err| {
-            list::record_error_denial(err.reason);
-            keys.to_vec()
-        })
-}
-
-/// [`denied_named_cipher_keys`] that answers an OpenFGA outage as an error.
+/// An OpenFGA outage is an error, never a deny.
 #[cfg(feature = "enterprise")]
 pub async fn try_denied_named_cipher_keys(
     org_id: &str,

@@ -3816,6 +3816,25 @@ describe("AlertList - ODialog/ODrawer migration", () => {
         wrapper.find('[data-test="alerts-composite-reference-parent-parent-1"]').exists(),
       ).toBe(true);
     });
+
+    it("drops the alerts a 503 bulk delete reports as already deleted", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      wrapper.vm.filteredResults[0].selected = true;
+      wrapper.vm.filteredResults[1].selected = true;
+      await wrapper.vm.$nextTick();
+      const [deleted, kept] = wrapper.vm.selectedAlerts.map((alert: AlertV2) => alert.alert_id);
+      alertsSvc.bulkDelete.mockRejectedValueOnce({
+        response: { status: 503, data: { successful: [deleted] } },
+      });
+
+      await wrapper.vm.bulkDeleteAlerts();
+      await flushPromises();
+
+      const ids = wrapper.vm.filteredResults.map((alert: AlertV2) => alert.alert_id);
+      expect(ids).not.toContain(deleted);
+      expect(ids).toContain(kept);
+    });
   }, 15000);
 
   /**

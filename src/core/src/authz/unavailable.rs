@@ -134,12 +134,23 @@ pub fn unavailable(site: Site, err: AuthzUnavailable) -> AuthzUnavailable {
 }
 
 pub fn authz_unavailable_response(err: AuthzUnavailable) -> Response {
+    authz_unavailable_response_with(err, serde_json::Map::new())
+}
+
+/// [`authz_unavailable_response`] with `extra` fields merged into its body.
+pub fn authz_unavailable_response_with(
+    err: AuthzUnavailable,
+    extra: serde_json::Map<String, serde_json::Value>,
+) -> Response {
     log::debug!("[authz] answering 503: {err}");
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "code": 503,
         "error_code": "authz_unavailable",
         "message": "Permission service unavailable, try again",
     });
+    if let Some(fields) = body.as_object_mut() {
+        fields.extend(extra);
+    }
     (
         StatusCode::SERVICE_UNAVAILABLE,
         [
