@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use config::{datafusion::request::Request, meta::cluster::NodeInfo};
+use config::meta::cluster::NodeInfo;
 use datafusion::{
     common::{
         Result, TableReference,
@@ -47,6 +47,7 @@ use crate::{
             utils::is_place_holder_or_empty,
         },
         physical_plan::empty_exec::NewEmptyExec,
+        request::Request,
     },
     sql::Sql,
 };

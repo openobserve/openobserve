@@ -25,7 +25,6 @@ use config::{
         search,
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
-        streaming_aggs::StreamingAggsSlice,
     },
     utils::time::now_micros,
 };
@@ -40,6 +39,7 @@ use usage_reporting::report_request_usage_stats;
 
 use crate::{
     LeaderInfo, SEARCH_SERVER,
+    datafusion::{physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request},
     input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
@@ -119,7 +119,7 @@ pub(crate) async fn search(
 
     let query: SearchQuery = in_req.query.clone().try_into()?;
     let req_query = query.clone();
-    let mut request = config::datafusion::request::Request::new(
+    let mut request = Request::new(
         trace_id.clone(),
         org_id.to_string(),
         stream_type,

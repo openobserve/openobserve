@@ -17,7 +17,6 @@ use std::sync::Arc;
 
 use ::datafusion::arrow::record_batch::RecordBatch;
 use config::{
-    datafusion::request::Request,
     meta::search,
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{arrow::record_batches_to_json_rows, json},
@@ -28,6 +27,7 @@ use proto::cluster_rpc::SearchQuery;
 use crate::{
     QueryTracker,
     cluster::{SearchResult, flight},
+    datafusion::request::Request,
     sql::Sql,
     utils::is_default_query_limit_exceeded,
 };

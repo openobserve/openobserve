@@ -13,14 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
-
-use crate::meta::{
+use config::meta::{
     search::{RawStreams, default_use_cache},
     self_reporting::protected_streams::{ProtectedReader, current_reader},
     stream::StreamType,
-    streaming_aggs::StreamingAggsSlice,
 };
+use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
+
+use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice;
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -206,10 +206,10 @@ impl From<FlightSearchRequest> for cluster_rpc::FlightSearchRequest {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::self_reporting::protected_streams::as_reader;
     use proto::cluster_rpc::{IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
 
     use super::*;
-    use crate::meta::self_reporting::protected_streams::as_reader;
 
     fn make_flight_request() -> FlightSearchRequest {
         FlightSearchRequest {

@@ -13,13 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::{
-    search::Interval,
-    sql::OrderBy,
-    streaming_aggs::{SliceSource, WindowFile},
-};
+use config::meta::{search::Interval, sql::OrderBy};
 
 use super::discovery::{CacheDiscoveryResult, CacheEntry, TimeRange};
+use crate::datafusion::physical_plan::streaming_aggs_exec::state::{SliceSource, WindowFile};
 
 /// The time slices of a streaming aggregation: slices read from cache files and slices to run.
 #[derive(Debug, Clone, Default)]

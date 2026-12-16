@@ -20,7 +20,6 @@ use std::{
 };
 
 use arrow::{array::RecordBatch, datatypes::SchemaRef};
-use config::meta::streaming_aggs::{StreamingAggsState, WindowFile};
 use datafusion::{
     common::Result,
     execution::{RecordBatchStream, SendableRecordBatchStream},
@@ -35,6 +34,7 @@ use crate::datafusion::physical_plan::streaming_aggs_exec::{
         generate_aggregation_cache_file_name, get_cache_file_path,
     },
     merge::cache_buf::CacheBuf,
+    state::{StreamingAggsState, WindowFile},
 };
 
 pub(crate) struct MonitorStream {
@@ -190,15 +190,9 @@ mod tests {
     };
 
     use super::*;
-    use crate::datafusion::physical_plan::streaming_aggs_exec::files::remove_query_local_files;
 
     fn state(id: &str, dir: &str) -> Arc<StreamingAggsState> {
-        let state = StreamingAggsState::new(
-            id.to_string(),
-            dir.to_string(),
-            None,
-            remove_query_local_files,
-        );
+        let state = StreamingAggsState::new(id.to_string(), dir.to_string(), None);
         Arc::new(state)
     }
 

@@ -33,7 +33,6 @@ use config::{
             CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
         },
         self_reporting::usage::{RequestStats, UsageType},
-        streaming_aggs::{StreamingAggsSlice, StreamingAggsState},
     },
     utils::time::now_micros,
 };
@@ -52,6 +51,9 @@ pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
     cache::rows::RowsCacheKey,
     cluster::{self, UsageReport, search_role},
+    datafusion::physical_plan::streaming_aggs_exec::state::{
+        StreamingAggsSlice, StreamingAggsState,
+    },
     input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
@@ -590,7 +592,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(2);
         let resolved = resolved(None, Some(2));
         let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
-        let state = super::StreamingAggsState::new("s".into(), String::new(), None, |_| {});
+        let state = super::StreamingAggsState::new("s".into(), String::new(), None);
         run.streaming = Some(super::Arc::new(state));
 
         let rows = |n: usize| Response {

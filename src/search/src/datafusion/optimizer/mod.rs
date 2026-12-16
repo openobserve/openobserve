@@ -25,7 +25,6 @@ pub mod utils;
 
 use std::{collections::HashMap, sync::Arc};
 
-use config::datafusion::request::Request;
 use datafusion::{
     common::{Result, TableReference},
     execution::context::SQLOptions,
@@ -96,6 +95,7 @@ use crate::{
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
         },
+        request::Request,
     },
     sql::Sql,
 };
@@ -332,10 +332,7 @@ mod tests {
         util::pretty::pretty_format_batches,
     };
     use arrow_schema::{DataType, Field, Fields, Schema};
-    use config::meta::{
-        stream::StreamType,
-        streaming_aggs::{SliceSource, StreamingAggsSlice, StreamingAggsState, WindowFile},
-    };
+    use config::meta::stream::StreamType;
     use datafusion::{
         common::tree_node::{TreeNode, TreeNodeRecursion},
         datasource::MemTable,
@@ -360,7 +357,10 @@ mod tests {
             remote_scan::RemoteScanRule,
             stream_aggregate::cache_point::tests::plan_cache_point,
         },
-        physical_plan::streaming_aggs_exec::exec::StreamingAggsExec,
+        physical_plan::streaming_aggs_exec::{
+            exec::StreamingAggsExec,
+            state::{SliceSource, StreamingAggsSlice, StreamingAggsState, WindowFile},
+        },
         udf::time::histogram,
     };
 
@@ -868,7 +868,7 @@ mod tests {
         let streaming_aggs = streaming.then(|| {
             let id = "plan_with_every_rule".to_string();
             StreamingAggsSlice {
-                state: Arc::new(StreamingAggsState::new(id, String::new(), None, |_| {})),
+                state: Arc::new(StreamingAggsState::new(id, String::new(), None)),
                 source: SliceSource::Run(WindowFile::Skip),
                 slice_only: false,
             }

@@ -17,6 +17,8 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use super::files::remove_query_local_files;
+
 /// How a slice that runs the query keeps its window state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowFile {
@@ -47,23 +49,15 @@ pub struct StreamingAggsState {
     /// Search-time redaction the cache key was built with; every slice must still match it.
     pub redaction_digest: Option<String>,
     files: Mutex<Files>,
-    /// Deletes window files; the disk cache that knows their location lives above this crate.
-    remove_files: fn(&[String]),
 }
 
 impl StreamingAggsState {
-    pub fn new(
-        id: String,
-        cache_dir: String,
-        redaction_digest: Option<String>,
-        remove_files: fn(&[String]),
-    ) -> Self {
+    pub fn new(id: String, cache_dir: String, redaction_digest: Option<String>) -> Self {
         Self {
             id,
             cache_dir,
             redaction_digest,
             files: Mutex::new(Files::default()),
-            remove_files,
         }
     }
 
@@ -89,7 +83,7 @@ impl Drop for StreamingAggsState {
     fn drop(&mut self) {
         let query_local = std::mem::take(&mut self.files.get_mut().query_local);
         if !query_local.is_empty() {
-            (self.remove_files)(&query_local);
+            remove_query_local_files(&query_local);
         }
     }
 }

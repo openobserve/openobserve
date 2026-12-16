@@ -15,7 +15,7 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use config::{datafusion::request::Request, meta::sql::TableReferenceExt};
+use config::meta::sql::TableReferenceExt;
 use datafusion::{arrow::datatypes::Metadata, prelude::SessionContext};
 use infra::errors::Result;
 
@@ -28,7 +28,7 @@ use super::{
     physical_optimizer::context::PhysicalOptimizerContext,
     sort_order::FileSortOrder,
 };
-use crate::sql::Sql;
+use crate::{datafusion::request::Request, sql::Sql};
 
 pub struct SearchContextBuilder {
     pub target_partitions: usize,

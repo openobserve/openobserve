@@ -15,14 +15,14 @@
 
 use std::sync::Arc;
 
-use config::{
-    datafusion::request::Request,
-    meta::{cluster::NodeInfo, streaming_aggs::StreamingAggsSlice},
-};
+use config::meta::cluster::NodeInfo;
 use datafusion::{common::TableReference, physical_optimizer::PhysicalOptimizerRule};
 use hashbrown::HashMap;
 
-use crate::datafusion::physical_optimizer::stream_aggregate::StreamingAggsRule;
+use crate::datafusion::{
+    physical_optimizer::stream_aggregate::StreamingAggsRule,
+    physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request,
+};
 
 pub enum PhysicalOptimizerContext {
     RemoteScan(RemoteScanContext),

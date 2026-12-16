@@ -15,7 +15,6 @@
 
 use std::{fmt::Debug, sync::Arc};
 
-use config::meta::streaming_aggs::{SliceSource, StreamingAggsSlice};
 use datafusion::{
     common::{
         Result, internal_err,
@@ -35,7 +34,10 @@ use super::{
     merge::cache_buf::CacheBuf,
     stream::{cached_file_stream::CachedFileStream, monitor_stream::MonitorStream},
 };
-use crate::datafusion::distributed::remote_scan::remote_scan_exec::RemoteScanExec;
+use crate::datafusion::{
+    distributed::remote_scan::remote_scan_exec::RemoteScanExec,
+    physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsSlice},
+};
 
 #[derive(Debug)]
 pub struct StreamingAggsExec {
@@ -226,13 +228,15 @@ fn collect_remote_partial_errs(plan: &Arc<dyn ExecutionPlan>) -> Result<Vec<Arc<
 #[cfg(test)]
 mod tests {
     use arrow::datatypes::{DataType, Field, Schema};
-    use config::meta::streaming_aggs::{StreamingAggsState, WindowFile};
     use datafusion::physical_plan::{
         ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec,
     };
     use futures::StreamExt;
 
     use super::*;
+    use crate::datafusion::physical_plan::streaming_aggs_exec::state::{
+        StreamingAggsState, WindowFile,
+    };
 
     fn exec(files: usize, complete_hit: bool) -> StreamingAggsExec {
         let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
@@ -244,12 +248,7 @@ mod tests {
             SliceSource::Run(WindowFile::Skip)
         };
         let slice = StreamingAggsSlice {
-            state: Arc::new(StreamingAggsState::new(
-                "exec".into(),
-                String::new(),
-                None,
-                |_| {},
-            )),
+            state: Arc::new(StreamingAggsState::new("exec".into(), String::new(), None)),
             source,
             slice_only: false,
         };

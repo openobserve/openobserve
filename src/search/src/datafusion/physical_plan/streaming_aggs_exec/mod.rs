@@ -17,4 +17,5 @@ pub mod exec;
 pub mod files;
 pub(crate) mod merge;
 pub mod partition;
+pub mod state;
 mod stream;

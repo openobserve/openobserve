@@ -17,7 +17,6 @@ pub mod cache_point;
 
 use std::sync::Arc;
 
-use config::meta::streaming_aggs::SliceSource;
 use datafusion::{
     common::{
         DataFusionError, Result,
@@ -33,6 +32,7 @@ use crate::datafusion::{
     physical_optimizer::context::StreamingAggregationContext,
     physical_plan::streaming_aggs_exec::{
         exec::StreamingAggsExec, merge::aggregate_state_merge_exec::merge_states,
+        state::SliceSource,
     },
 };
 
@@ -135,22 +135,21 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::streaming_aggs::{StreamingAggsSlice, StreamingAggsState, WindowFile};
     use datafusion::physical_plan::{collect, displayable};
 
     use super::{
         cache_point::tests::{admission_ctx, physical_plan},
         *,
     };
-    use crate::datafusion::physical_optimizer::remote_scan::RemoteScanRule;
+    use crate::datafusion::{
+        physical_optimizer::remote_scan::RemoteScanRule,
+        physical_plan::streaming_aggs_exec::state::{
+            StreamingAggsSlice, StreamingAggsState, WindowFile,
+        },
+    };
 
     fn state(id: &str) -> Arc<StreamingAggsState> {
-        Arc::new(StreamingAggsState::new(
-            id.to_string(),
-            String::new(),
-            None,
-            |_| {},
-        ))
+        Arc::new(StreamingAggsState::new(id.to_string(), String::new(), None))
     }
 
     fn rule(

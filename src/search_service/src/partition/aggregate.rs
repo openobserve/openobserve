@@ -21,9 +21,7 @@ use ::search::datafusion::{
         CachePoint, find_cache_point, has_time_dependent_function,
     },
     physical_plan::streaming_aggs_exec::{
-        files::{
-            create_aggregation_cache_file_path, get_aggregation_cache_key, remove_query_local_files,
-        },
+        files::{create_aggregation_cache_file_path, get_aggregation_cache_key},
         partition::{
             discovery::{CacheDiscoveryResult, discover_cache_for_query},
             partition_optimizer::generate_optimal_partitions,
@@ -31,14 +29,9 @@ use ::search::datafusion::{
     },
 };
 use config::{
-    TIMESTAMP_COL_NAME,
-    datafusion::request::Request,
-    ider,
-    meta::{
-        search::{
-            self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
-        },
-        streaming_aggs::{SliceSource, StreamingAggsState},
+    TIMESTAMP_COL_NAME, ider,
+    meta::search::{
+        self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
     },
     utils::{
         sql::is_explain_query,
@@ -49,7 +42,11 @@ use datafusion::common::TableReference;
 use infra::errors::Error;
 
 use crate::{
-    datafusion::physical_optimizer::sdr_redact::redaction_digest,
+    datafusion::{
+        physical_optimizer::sdr_redact::redaction_digest,
+        physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsState},
+        request::Request,
+    },
     input::{CacheMode, SearchInput},
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
@@ -230,12 +227,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     // A window still taking late data must not be cached for other queries.
     let settled_before = now_micros() - second_micros(config::get_config().limit.cache_delay_secs);
     let slices = partition_strategy.into_slices(ctx.sql_order_by, cache_interval, settled_before);
-    let state = StreamingAggsState::new(
-        streaming_id,
-        cache_file_path,
-        digest,
-        remove_query_local_files,
-    );
+    let state = StreamingAggsState::new(streaming_id, cache_file_path, digest);
     Ok(Some(StreamingAggsRun {
         state: Arc::new(state),
         slices,
@@ -314,8 +306,7 @@ mod tests {
         let check = |state: Option<&StreamingAggsState>| {
             check_streaming_redaction("org", StreamType::Logs, state, &streams, &raw)
         };
-        let with_digest =
-            |digest| StreamingAggsState::new("sdr".into(), String::new(), digest, |_| {});
+        let with_digest = |digest| StreamingAggsState::new("sdr".into(), String::new(), digest);
 
         assert!(check(None).is_ok());
         let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));

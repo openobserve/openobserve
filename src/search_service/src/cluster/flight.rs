@@ -19,7 +19,6 @@ use arrow::array::RecordBatch;
 use async_recursion::async_recursion;
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::Request,
     get_config,
     meta::{
         cluster::{IntoArcVec, Node, Role, RoleGroup},
@@ -61,6 +60,7 @@ use crate::{
         physical_optimizer::context::{
             PhysicalOptimizerContext, RemoteScanContext, StreamingAggregationContext,
         },
+        request::Request,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
