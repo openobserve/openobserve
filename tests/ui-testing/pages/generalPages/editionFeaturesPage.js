@@ -259,7 +259,7 @@ export class EditionFeaturesPage {
     await item.click();
     await expect(
       this.dialog,
-      `"${name}" should close the dialog and open Home's AI tab; it routes in-app only when Autobot is available for the org`,
+      `"${name}" should close the dialog and open Home's AI tab; it routes in-app only when ${BRAND.autobot} is available for the org`,
     ).toBeHidden({ timeout: 10000 });
     // Home drops its home_tab query on mount, so the open panel is the stable proof, not the URL.
     await expect(this.homeAiPanel, `"${name}" should open Home's AI tab`).toBeVisible({ timeout: 15000 });
