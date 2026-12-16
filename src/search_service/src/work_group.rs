@@ -64,9 +64,14 @@ impl QueueAdmission<'_> {
         if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
             return Ok(None);
         }
-        dist_lock::lock_with_trace_id(self.trace_id, self.locker_key, secs)
-            .await
-            .map_err(|e| Error::Message(e.to_string()))
+        // Keep dist_lock's ~12 KiB future out of every search future state machine.
+        Box::pin(dist_lock::lock_with_trace_id(
+            self.trace_id,
+            self.locker_key,
+            secs,
+        ))
+        .await
+        .map_err(|e| Error::Message(e.to_string()))
     }
 
     async fn unlock(&self, lock: Option<dist_lock::Locker>) -> Result<()> {
@@ -127,14 +132,19 @@ pub async fn check_work_group(
     let locker = if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
         None
     } else {
-        infra::dist_lock::lock_with_trace_id(trace_id, &locker_key, timeout)
-            .await
-            .map_err(|e| {
-                metrics::QUERY_PENDING_NUMS
-                    .with_label_values(&[org_id])
-                    .dec();
-                Error::Message(e.to_string())
-            })?
+        // Keep dist_lock's ~12 KiB future out of every search future state machine.
+        Box::pin(infra::dist_lock::lock_with_trace_id(
+            trace_id,
+            &locker_key,
+            timeout,
+        ))
+        .await
+        .map_err(|e| {
+            metrics::QUERY_PENDING_NUMS
+                .with_label_values(&[org_id])
+                .dec();
+            Error::Message(e.to_string())
+        })?
     };
 
     let took_wait = stop_watch.record_split("queue_wait").as_millis() as usize;
@@ -554,4 +564,22 @@ fn canceled_in_queue(trace_id: &str) -> Error {
     Error::ErrorCode(ErrorCodes::SearchCancelQuery(format!(
         "[trace_id {trace_id}] search->cluster: waiting in queue was canceled"
     )))
+}
+
+#[cfg(all(test, not(feature = "enterprise")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_check_work_group_future_stays_compact() {
+        let max_size = if cfg!(debug_assertions) { 4096 } else { 2048 };
+        let reg = crate::searcher::Searcher::new().register_follower("default", "trace-size-check");
+        let mut stop_watch = TookWatcher::new();
+        let fut = check_work_group(reg.tracker(), "default", 30, &mut stop_watch, "logs");
+        assert!(
+            std::mem::size_of_val(&fut) <= max_size,
+            "check_work_group future grew to {} bytes (max {max_size})",
+            std::mem::size_of_val(&fut)
+        );
+    }
 }

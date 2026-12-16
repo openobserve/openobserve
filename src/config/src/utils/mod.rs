@@ -52,3 +52,5 @@ pub mod sysinfo;
 pub mod time;
 pub mod took_watcher;
 pub mod util;
+
+pub use util::CacheAligned;

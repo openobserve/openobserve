@@ -1192,7 +1192,8 @@ async fn check_and_create_org(
             Err(AuthError::NotFound("Organization not found".to_string()))
         } else if is_root_user(user_id)
             && ingestion_routes::is_ingestion_write(method, path, route)
-            && openobserve_core::organization::check_and_create_org(org_id)
+            // Keep save_org's ~21 KiB future off every authenticated HTTP request.
+            && Box::pin(openobserve_core::organization::check_and_create_org(org_id))
                 .await
                 .inspect_err(|error| {
                     log::warn!("Failed to auto-create organization '{org_id}': {error}");
@@ -3402,7 +3403,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
         JWKS.write().await.insert(
             format!("{}{}", dex.dex_url, dex.dex_keys_ep_suffix),
             CachedJwks {
-                content: TEST_DEX_JWKS.to_string(),
+                content: std::sync::Arc::from(TEST_DEX_JWKS),
                 fetched_at: Utc::now(),
                 max_age: std::time::Duration::from_secs(3600),
                 ..Default::default()
@@ -4549,5 +4550,38 @@ CN5lTowpVXP2OIiiNTGa75Fj
                 assert_eq!(result.user_email, member, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn test_auth_hot_path_futures_stay_compact() {
+        let max_org = if cfg!(debug_assertions) { 4096 } else { 1024 };
+        let max_auth = if cfg!(debug_assertions) { 6144 } else { 2048 };
+        let org_fut = check_and_create_org("u", &Method::GET, "/default/logs", None);
+        assert!(
+            std::mem::size_of_val(&org_fut) <= max_org,
+            "check_and_create_org future grew to {} bytes (max {max_org})",
+            std::mem::size_of_val(&org_fut)
+        );
+
+        let req_data = RequestData {
+            method: Method::GET,
+            uri: Uri::from_static("/api/default/_search"),
+            headers: HeaderMap::new(),
+            route: None,
+        };
+        let auth_info = AuthExtractor::bypass(String::new(), String::new());
+        let auth_fut = authorize_validated(
+            &req_data,
+            "u",
+            "",
+            &auth_info,
+            "/default/_search",
+            TokenValidationResponse::default(),
+        );
+        assert!(
+            std::mem::size_of_val(&auth_fut) <= max_auth,
+            "authorize_validated future grew to {} bytes",
+            std::mem::size_of_val(&auth_fut)
+        );
     }
 }

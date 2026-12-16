@@ -164,7 +164,7 @@ pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra
                     results,
                     streaming_aggs,
                     ..
-                }) => merge_chunk(&mut merged, results, streaming_aggs),
+                }) => merge_chunk(&mut merged, *results, streaming_aggs),
                 Ok(StreamResponses::Done) => break,
                 Ok(StreamResponses::Cancelled) => {
                     if let Some(res) = merged.as_mut() {
@@ -206,7 +206,7 @@ async fn collect_query_chunks(
                 if idx >= per_query.len() {
                     per_query.resize(idx + 1, None);
                 }
-                merge_chunk(&mut per_query[idx], results, streaming_aggs);
+                merge_chunk(&mut per_query[idx], *results, streaming_aggs);
             }
             Ok(StreamResponses::Done) => break,
             Ok(StreamResponses::Cancelled) => cancelled = true,
@@ -289,10 +289,10 @@ mod tests {
         hits: Vec<json::Value>,
     ) -> Result<StreamResponses, QueryError> {
         Ok(StreamResponses::SearchResponse {
-            results: Response {
+            results: Box::new(Response {
                 query_index: Some(query_index),
                 ..chunk(hits, 1)
-            },
+            }),
             streaming_aggs: false,
             streaming_id: None,
             time_offset: config::meta::search::TimeOffset {

@@ -1757,10 +1757,10 @@ async fn search_streaming(
             {
                 Ok(resp) => {
                     let res = StreamResponses::PromqlResponse {
-                        data: config::meta::promql::QueryResult {
+                        data: Box::new(config::meta::promql::QueryResult {
                             result_type: resp.value.get_type().to_string(),
                             result: resp.value,
-                        },
+                        }),
                         warnings: resp.warnings,
                         trace_id: Some(req_trace_id.clone()),
                     };

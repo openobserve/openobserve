@@ -19,7 +19,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use config::{RwHashMap, metrics};
+use config::{RwHashMap, metrics, utils::CacheAligned};
 use dashmap::mapref::entry::Entry;
 
 use super::recency::{EvictedKeys, Recency, now_secs};
@@ -32,7 +32,7 @@ pub struct BytesCache {
     evicting: parking_lot::Mutex<()>,
     evicted: EvictedKeys,
     max_bytes: usize,
-    current_memory: AtomicI64,
+    current_memory: CacheAligned<AtomicI64>,
 }
 
 impl BytesCache {
@@ -43,7 +43,7 @@ impl BytesCache {
             evicting: parking_lot::Mutex::new(()),
             evicted: EvictedKeys::new(),
             max_bytes,
-            current_memory: AtomicI64::new(0),
+            current_memory: CacheAligned::new(AtomicI64::new(0)),
         }
     }
 
@@ -297,5 +297,16 @@ mod tests {
             "entry should be evicted immediately"
         );
         assert_eq!(cache.current_memory.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn test_current_memory_isolated_on_own_cache_line() {
+        assert_eq!(std::mem::align_of::<CacheAligned<AtomicI64>>(), 64);
+        assert_eq!(std::mem::size_of::<CacheAligned<AtomicI64>>(), 64);
+        let cache = BytesCache::new(100, "test".to_string());
+        let mem_line = std::ptr::addr_of!(cache.current_memory) as usize / 64;
+        assert_ne!(mem_line, std::ptr::addr_of!(cache.max_bytes) as usize / 64);
+        assert_ne!(mem_line, std::ptr::addr_of!(cache.readers) as usize / 64);
+        assert_ne!(mem_line, std::ptr::addr_of!(cache.evicting) as usize / 64);
     }
 }
