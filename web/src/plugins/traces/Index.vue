@@ -86,11 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @filter-builder-growth="filterBuilderGrowth = $event"
               @drill-down="onDrillDownTab"
               :drill-down-analyzing="drillDownAnalyzing"
-              :no-streams-in-org="
-                streamListLoaded &&
-                !searchObj.loadingStream &&
-                searchObj.data.stream.streamLists.length === 0
-              "
+              :no-streams-in-org="noStreamsInOrg"
               :drill-down-active="drillDownActive || drillDownHeldBySql"
               @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
@@ -107,13 +103,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="activeTab === 'service-graph' && config.isEnterprise == 'true'"
               class="h-full overflow-hidden"
             >
+              <div v-if="noStreamsInOrg" class="h-full overflow-auto">
+                <TracesFirstDataPanel @detected="onFirstDataDetected" />
+              </div>
               <ServiceGraph
+                v-else-if="!searchObj.loadingStream || searchObj.data.stream.streamLists.length"
                 ref="serviceGraphRef"
                 class="h-full"
                 @view-traces="handleServiceGraphViewTraces"
                 @request:stream-change="onChildStreamChangeRequest"
                 @jump-to-stream-data="onJumpToPanelStreamData"
               />
+              <ServiceGraphLoading v-else />
             </div>
 
             <!-- Services Catalog Tab Content -->
@@ -223,27 +224,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template #after>
                   <div class="h-full pb-2.5">
                     <!-- No trace streams in org yet -->
-                    <FirstDataPanel
+                    <TracesFirstDataPanel
                       v-if="
                         !searchObj.loadingStream &&
                         searchObj.data.stream.streamLists.length === 0 &&
                         !searchObj.loading
                       "
-                      v-slot="{ layout, statusLine }"
-                      signal="traces"
-                      variant="full"
-                      status-in-slot
                       @detected="onFirstDataDetected"
-                    >
-                      <TracesNoDataState
-                        :alternatives-only="layout === 'panel'"
-                        data-test="traces-no-streams-in-org-text"
-                      >
-                        <template v-if="layout === 'status'" #status>
-                          <component :is="statusLine" />
-                        </template>
-                      </TracesNoDataState>
-                    </FirstDataPanel>
+                    />
                     <div
                       v-else-if="
                         searchObj.data.errorMsg !== '' && !searchObj.loading && !sqlAwaitingRun
@@ -484,6 +472,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { unescapeSqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { buildFunctionArgs } from "@/utils/query/sqlCompletion";
 import {
+  h,
   ref,
   onDeactivated,
   onActivated,
@@ -601,7 +590,8 @@ import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue"
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import { tracesPickerStreams } from "@/plugins/traces/tracesPickerStreams";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
-import TracesNoDataState from "@/plugins/traces/TracesNoDataState.vue";
+import TracesFirstDataPanel from "@/plugins/traces/TracesFirstDataPanel.vue";
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
@@ -646,7 +636,22 @@ const StreamFieldPanel = defineAsyncComponent(
   () => import("@/components/common/fieldPanel/StreamFieldPanel.vue"),
 );
 const SearchResult = defineAsyncComponent(() => import("./SearchResult.vue"));
-const ServiceGraph = defineAsyncComponent(() => import("./ServiceGraph.vue"));
+const importServiceGraph = () => import("./ServiceGraph.vue");
+const ServiceGraphLoading = () =>
+  h(
+    "div",
+    {
+      class: "flex h-full items-center justify-center",
+      "data-test": "traces-service-graph-loading",
+    },
+    h(OSpinner, { size: "lg" }),
+  );
+// One spinner covers the stream list and then the chunk, so no blank pane shows between them.
+const ServiceGraph = defineAsyncComponent({
+  loader: importServiceGraph,
+  loadingComponent: ServiceGraphLoading,
+  delay: 0,
+});
 const ServicesCatalog = defineAsyncComponent(() => import("./ServicesCatalog.vue"));
 
 const FIELD_PANEL_CAPABILITIES: FieldPanelCapabilities = {
@@ -876,6 +881,12 @@ let pageLoaded = false;
 let pendingLanding: { run: boolean } | null = null;
 // Only a list this page loaded can prove the org empty; a pending or failed fetch keeps Run.
 const streamListLoaded = ref(false);
+const noStreamsInOrg = computed(
+  () =>
+    streamListLoaded.value &&
+    !searchObj.loadingStream &&
+    searchObj.data.stream.streamLists.length === 0,
+);
 // The view (stream, mode, query) whose results last landed; a failed re-run of the same view keeps them on screen.
 let lastSettledViewKey = "";
 // The page the rows on screen were read with; a failed refresh puts the pager back on it with them.
@@ -2407,6 +2418,8 @@ async function initializePage() {
   }
   holdDrillDownFromUrl();
   restoreUrlQueryParams();
+  // The graph mounts only after the stream list, so its chunk downloads alongside it.
+  if (activeTab.value === "service-graph") importServiceGraph().catch(() => {});
   // A handoff URL from Service Graph / Services Catalog (or a bookmark of one)
   // carries a prebuilt filter; apply it before the first query runs.
   applyHandoffFilter();

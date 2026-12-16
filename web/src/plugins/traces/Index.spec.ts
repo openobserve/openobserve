@@ -263,9 +263,11 @@ vi.mock("@/composables/useBreakpoint", async () => {
   };
 });
 
+// Set by suites whose view follows the stream list, so the page sees its own writes as it does in the app.
+let reactiveSearchObj = false;
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({
-    searchObj: mockSearchObj,
+    searchObj: reactiveSearchObj ? reactive(mockSearchObj) : mockSearchObj,
     resetSearchObj: mockResetSearchObj,
     getUrlQueryParams: vi.fn(() => ({})),
     applyUrlListState: mockApplyUrlListState,
@@ -805,6 +807,13 @@ describe("Index.vue (Main Traces Page)", () => {
   });
 
   describe("In-page tab rendering", () => {
+    beforeEach(() => {
+      reactiveSearchObj = true;
+    });
+    afterEach(() => {
+      reactiveSearchObj = false;
+    });
+
     const mountIndex = () =>
       mount(Index, {
         attachTo: node,
@@ -991,6 +1000,13 @@ describe("Index.vue (Main Traces Page)", () => {
   });
 
   describe("search bar while the org has no trace stream", () => {
+    beforeEach(() => {
+      reactiveSearchObj = true;
+    });
+    afterEach(() => {
+      reactiveSearchObj = false;
+    });
+
     const mountIndex = () =>
       mount(Index, {
         attachTo: node,
@@ -1010,17 +1026,11 @@ describe("Index.vue (Main Traces Page)", () => {
     // SearchBar is an async component, so its stub declares no props and the values land as attributes.
     const noStreams = () =>
       wrapper.findComponent({ name: "search-bar" }).attributes("no-streams-in-org");
-    // This suite's searchObj is a plain object, so the slot that renders the bar is re-run by hand.
-    const rerender = async () => {
-      wrapper.findComponent({ name: "search-bar" }).vm.$parent?.$forceUpdate();
-      await flushPromises();
-    };
 
     it("tells the search bar once the stream list has loaded empty", async () => {
       mockGetStreams.mockResolvedValue({ list: [] });
       wrapper = mountIndex();
       await flushPromises();
-      await rerender();
 
       expect(mockSearchObj.loadingStream).toBe(false);
       expect(noStreams()).toBe("true");
@@ -1030,7 +1040,6 @@ describe("Index.vue (Main Traces Page)", () => {
       mockGetStreams.mockReturnValue(new Promise(() => {}));
       wrapper = mountIndex();
       await flushPromises();
-      await rerender();
 
       expect(mockSearchObj.loadingStream).toBe(true);
       expect(noStreams()).toBe("false");
@@ -1040,7 +1049,6 @@ describe("Index.vue (Main Traces Page)", () => {
       mockGetStreams.mockRejectedValue(new Error("stream list unavailable"));
       wrapper = mountIndex();
       await flushPromises();
-      await rerender();
 
       expect(mockSearchObj.loadingStream).toBe(false);
       expect(mockSearchObj.data.stream.streamLists).toEqual([]);
@@ -1051,11 +1059,10 @@ describe("Index.vue (Main Traces Page)", () => {
       mockGetStreams.mockResolvedValue({ list: [] });
       wrapper = mountIndex();
       await flushPromises();
-      await rerender();
       expect(noStreams()).toBe("true");
 
-      mockSearchObj.data.stream.streamLists = [{ label: "default", value: "default" }];
-      await rerender();
+      reactive(mockSearchObj).data.stream.streamLists = [{ label: "default", value: "default" }];
+      await nextTick();
 
       expect(noStreams()).toBe("false");
     });
