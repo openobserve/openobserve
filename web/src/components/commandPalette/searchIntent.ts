@@ -1,0 +1,131 @@
+import type { I18nKey, TranslateFn } from "@/types/i18n";
+import type { CreationActionId } from "./creationActions";
+import type { PalettePage } from "./palettePages";
+
+/** Words people type for a page that its label does not carry, kept apart from the rows' own data. */
+export interface Intent {
+  keywords?: string[];
+  /** A query that equals one of these lists the row with every other row of the topic. */
+  topics?: string[];
+  /** Title of the page the row belongs to, shown beside it when it is found through a topic. */
+  via?: I18nKey;
+}
+
+const MCP: Intent = { topics: ["mcp"], via: "iam.mcpServerLabel" };
+
+/** Intent per palette page id: a table row, a rail row or an ingestion row. */
+export const PAGE_INTENT: Record<string, Intent> = {
+  "mcpServer:": {
+    topics: ["mcp"],
+    keywords: ["model context protocol", "ai agent", "coding agent"],
+  },
+  "mcpServer:connected": MCP,
+  "mcpServer:policy": MCP,
+  "recommendedMcp:": { topics: ["mcp"] },
+  "aiToolsets:": { keywords: ["mcp", "tools", "skills", "agent tools"] },
+  "serviceAccounts:": {
+    keywords: ["api key", "api keys", "token", "tokens", "credentials", "bot"],
+  },
+  "ingestionTokens:": {
+    keywords: [
+      "api key",
+      "api keys",
+      "token",
+      "passcode",
+      "credentials",
+      "ingest key",
+      "send data",
+    ],
+  },
+  "invitations:": {
+    keywords: ["invite", "invites", "teammate", "teammates", "colleague", "member", "add user"],
+  },
+  "iam:": { keywords: ["user", "users", "people", "members", "accounts"] },
+  "roles:": { keywords: ["rbac", "permission", "permissions", "access control", "privilege"] },
+  "groups:": { keywords: ["team", "teams"] },
+  "quota:": { keywords: ["rate limit", "ratelimit", "limit", "limits", "throttle"] },
+  "organizations:": { keywords: ["tenant", "tenants", "workspace", "org"] },
+  "domainManagement:": {
+    keywords: ["saml", "oidc", "single sign on", "sign in", "login", "identity provider", "idp"],
+  },
+  "orgDomainMapping:": { keywords: ["email domain", "sso"] },
+  "passwordPolicy:": { keywords: ["password", "complexity", "expiry"] },
+  "cipherKeys:": { keywords: ["encryption", "kms", "crypto"] },
+  "secrets:": { keywords: ["vault", "secret", "external vault"] },
+  "regexPatterns:": {
+    keywords: ["pii", "redact", "redaction", "mask", "sensitive", "anonymize", "gdpr", "scrub"],
+  },
+  "announcementBanners:": { keywords: ["banner", "notice", "maintenance notice"] },
+  "license:": { keywords: ["subscription", "entitlement"] },
+  "storageSettings:": { keywords: ["bucket", "s3", "object storage", "byob", "blob"] },
+  "query_management:": { keywords: ["running queries", "cancel query", "kill query"] },
+  "nodes:": { keywords: ["cluster", "querier", "ingester", "compactor", "router"] },
+  "slack:": { keywords: ["slack app", "chat", "bot"] },
+  "telephonySettings:": { keywords: ["twilio", "sms", "phone"] },
+  "logstreams:": {
+    keywords: ["retention", "ttl", "schema", "fields", "partition", "data retention", "fts"],
+  },
+  "alertList:": { keywords: ["alarm", "alarms", "monitor", "monitors", "rule", "rules"] },
+  "alertDestinations:": { keywords: ["webhook", "channels", "notify", "receivers"] },
+  "alertTemplates:": { keywords: ["message format", "notification template", "payload"] },
+  "sloList:": { keywords: ["error budget", "sli", "objective", "burn rate"] },
+  "incidentList:": { keywords: ["outage", "incidents", "postmortem"] },
+  "downtimes:": { keywords: ["mute", "silence", "maintenance", "maintenance window", "snooze"] },
+  "onCallPolicies:": { keywords: ["escalation", "oncall", "on call", "pager", "rotation"] },
+  "onCallResponses:": { keywords: ["oncall", "on call", "pager", "escalation"] },
+  "synthetics:": { keywords: ["uptime", "ping", "probe", "availability", "http check"] },
+  "traces:": { keywords: ["latency", "apm", "tracing", "distributed tracing"] },
+  "metrics:": { keywords: ["promql", "prometheus", "time series", "timeseries"] },
+  "logs:": { keywords: ["search", "query", "explore", "log search"] },
+  "pipelines:": { keywords: ["etl", "transform", "routing", "enrichment"] },
+  "functionList:": { keywords: ["vrl", "transform", "javascript", "script"] },
+  "dashboards:": { keywords: ["charts", "graphs", "panels", "visualize"] },
+  "reports:": { keywords: ["pdf", "scheduled report", "email report"] },
+  "frontendMonitoring:": { keywords: ["frontend", "browser", "web vitals", "session replay"] },
+  "billings:": { keywords: ["invoice", "invoices", "payment", "pricing", "plan", "cost"] },
+  "plans:": { keywords: ["upgrade", "pricing", "subscription"] },
+  "ingestion:": { keywords: ["send data", "onboard", "onboarding", "integrate", "collector"] },
+  "fleet:": { keywords: ["agents", "collectors", "install agent"] },
+  "infraKubernetes:": {
+    topics: ["kubernetes", "k8s"],
+    keywords: ["k8s", "kube", "cluster", "containers"],
+  },
+  "infraHosts:": { keywords: ["servers", "vm", "machines", "cpu"] },
+  "about:": { keywords: ["version", "build", "release", "info"] },
+};
+
+/** Intent per create action, so `new` and its synonyms reach the noun people type. */
+export const CREATE_INTENT: Partial<Record<CreationActionId, string[]>> = {
+  dashboard: ["chart", "charts", "graph", "panel"],
+  alert: ["alarm", "monitor", "rule", "notify"],
+  "alert:scheduled": ["alarm", "monitor", "rule"],
+  "alert:realtime": ["alarm", "monitor", "rule"],
+  "alert:anomaly": ["ml", "baseline"],
+  "alert:destination": ["slack", "pagerduty", "webhook", "notify", "channel"],
+  "alert:template": ["message format", "payload"],
+  function: ["vrl", "transform", "script"],
+  pipeline: ["etl", "route", "transform", "enrichment"],
+  downtime: ["mute", "silence", "maintenance", "snooze"],
+  slo: ["sli", "error budget", "objective"],
+  report: ["pdf", "email report", "schedule"],
+  workflow: ["automation", "runbook"],
+  enrichment: ["lookup", "csv", "reference data"],
+  "cipher-key": ["encryption", "kms"],
+  "oncall-team": ["pager", "oncall", "rotation", "escalation"],
+  "llm-provider": ["openai", "anthropic", "model", "ollama"],
+  "pipeline:destination": ["sink", "export", "forward"],
+  role: ["permission", "rbac", "access control"],
+  banner: ["announcement", "notice"],
+  "ai-toolset": ["mcp", "skill", "tool", "integration", "model context protocol"],
+};
+
+/** Adds the curated words, topics and topic sub text to the rows that have them. */
+export function applyIntent(pages: Map<string, PalettePage>, t: TranslateFn) {
+  for (const [id, intent] of Object.entries(PAGE_INTENT)) {
+    const page = pages.get(id);
+    if (!page) continue;
+    page.keywords = [...(page.keywords ?? []), ...(intent.keywords ?? [])];
+    page.topics = [...(page.topics ?? []), ...(intent.topics ?? [])];
+    if (intent.via) page.topicSub = String(t(intent.via));
+  }
+}

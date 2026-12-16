@@ -36434,6 +36434,7 @@
     "placeholder": "Search names and IDs",
     "pages": "Pages",
     "actions": "Create",
+    "opensInMetaOrg": "Opens in the {org} organization",
     "newScheduledAlert": "New scheduled alert",
     "newRealtimeAlert": "New realtime alert",
     "newAlertDestination": "New alert destination",

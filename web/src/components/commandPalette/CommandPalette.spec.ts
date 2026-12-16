@@ -10,6 +10,7 @@ import resources from "@/services/resources";
 import type { ResourceSearchResponse } from "@/ts/interfaces/resources";
 import config from "@/aws-exports";
 import { templatesQuery } from "@/services/alert_templates.queries";
+import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import CommandPalette from "./CommandPalette.vue";
 import enUS from "@/locales/languages/en-US.json";
 
@@ -29,6 +30,30 @@ vi.mock("@/composables/useHomeAiTab", async () => {
   };
 });
 vi.mock("@/composables/assistant", () => ({ openAssistant: autobot.open }));
+const orgSwitch = vi.hoisted(() => ({ confirmed: vi.fn() }));
+vi.mock("@/utils/organizationSwitch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/organizationSwitch")>()),
+  switchOrganizationConfirmed: orgSwitch.confirmed,
+}));
+// The trial's own rule is pinned in its spec; here the palette only has to ask it.
+const trial = vi.hoisted(() => ({ blocked: new Set<string>() }));
+vi.mock("@/composables/useTrialPaywall", () => ({
+  useTrialPaywall: () => ({
+    isPaywalled: (to: { name?: string }) => trial.blocked.has(String(to.name)),
+  }),
+}));
+const recents = vi.hoisted(() => ({ items: [] as unknown[] }));
+vi.mock("./useRecentlyViewed", async (importOriginal) => {
+  const { computed, ref } = await import("vue");
+  return {
+    ...(await importOriginal<typeof import("./useRecentlyViewed")>()),
+    useRecentlyViewed: () => ({
+      items: computed(() => recents.items),
+      storageFailed: ref(false),
+      clear: vi.fn(),
+    }),
+  };
+});
 const wrappers: ReturnType<typeof mount>[] = [];
 const result: ResourceSearchResponse = {
   hits: Array.from({ length: 6 }, (_, i) => ({
@@ -102,9 +127,13 @@ beforeEach(() => {
   store.state.zoConfig.synthetics_enabled = true;
   store.state.zoConfig.features = {};
   store.state.selectedOrganization.identifier = "acme";
+  fullConfigLoad.loadedOrg = "acme";
+  fullConfigLoad.failedOrg = "";
   store.state.userInfo = { ...store.state.userInfo, email: "alice@example.invalid" };
   vi.mocked(resources.search).mockResolvedValue(result);
   autobot.available = true;
+  trial.blocked.clear();
+  recents.items = [];
 });
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount());
@@ -688,6 +717,19 @@ describe("Command K palette", () => {
     expect(wrapper.emitted("update:open")).toBeUndefined();
     expect(router.currentRoute.value.name).toBe("home");
   });
+  it("closes the palette when the picked row is the page already open", async () => {
+    const { wrapper, router } = await setup();
+    const row = () =>
+      document.querySelector<HTMLElement>('[data-test="command-entry-functionList:"]')!;
+    row().click();
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("functionList");
+    expect(wrapper.emitted("update:open")).toHaveLength(1);
+    row().click();
+    await flushPromises();
+    expect(wrapper.emitted("update:open")).toHaveLength(2);
+    expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
+  });
 });
 
 describe("Command K pages table and create rows", () => {
@@ -802,11 +844,21 @@ describe("Command K pages table and create rows", () => {
 
   it("ranks matches and shows at most eight page rows, and the All count agrees", async () => {
     await setupRail();
-    await search("settings");
+    await search("se");
     const rows = pageRows();
     expect(rows).toHaveLength(8);
+    expect(typeChip("all").textContent).toContain(`${rows.length + createRows().length}+`);
+  });
+
+  it("shows the whole section when the query is its title, with an exact count", async () => {
+    await setupRail();
+    await search("settings");
+    const rows = pageRows();
+    expect(rows.length).toBeGreaterThan(8);
     expect(rows[0]).toBe(`${enUS.menu.settings} › ${enUS.menu.allSettings}`);
-    expect(typeChip("all").textContent).toContain("8+");
+    expect(rows).toContain(`${enUS.menu.settings} › ${enUS.settings.cipherKeys}`);
+    expect(typeChip("all").textContent).toContain(String(rows.length + createRows().length));
+    expect(typeChip("all").textContent).not.toContain("+");
   });
 
   it("opens the Settings page for settings and the alerts list for alerts, not a tab of either", async () => {
@@ -823,7 +875,7 @@ describe("Command K pages table and create rows", () => {
     await setupRail();
     const value = () =>
       typeChip("all").querySelector('[data-test="o-stat-card-value"]')?.textContent?.trim();
-    await search("settings");
+    await search("se");
     expect(value()).toBe(`${pageRows().length + createRows().length}+`);
     await search("cipher");
     expect(value()).toBe(String(pageRows().length + createRows().length));
@@ -889,6 +941,147 @@ describe("Command K pages table and create rows", () => {
     expect(createRows()).toEqual([]);
   });
 
+  it("finds a page by the name of a choice inside it, with the host's parent as sub text", async () => {
+    const { router } = await setupRail([...railNames, ...hostRoutes, "mcpServer"]);
+    const input = await search("antigravity");
+    const row = document.querySelector<HTMLElement>(
+      '[data-test="command-entry-mcpServer:client=antigravity"]',
+    );
+    expect(pageRows()[0]).toContain("MCP Server › Antigravity");
+    expect(row?.textContent).toContain("IAM");
+    expect(row?.getAttribute("href")).toContain("client=antigravity");
+    key(input, "Enter");
+    await flushPromises();
+    expect(router.currentRoute.value).toMatchObject({
+      name: "mcpServer",
+      query: { client: "antigravity" },
+    });
+  });
+
+  // jsdom's selector engine drops an attribute value holding `&`, so the entry is found by scan.
+  const entryById = (id: string) =>
+    [...document.querySelectorAll("[data-test]")].find(
+      (el) => el.getAttribute("data-test") === `command-entry-${id}`,
+    ) ?? null;
+
+  it("hides the destination types while the cached template list is empty", async () => {
+    const { queryClient } = await import("@/composables/query/queryClient");
+    const names = [...railNames, ...hostRoutes];
+    await setupRail(names);
+    await search("pagerduty");
+    expect(entryById("alertDestinations:action=add&type=pagerduty")).not.toBeNull();
+    queryClient.setQueryData(templatesQuery("acme").queryKey, []);
+    try {
+      wrappers.splice(0).forEach((w) => w.unmount());
+      document.body.innerHTML = "";
+      await setupRail(names);
+      await search("pagerduty");
+      expect(entryById("alertDestinations:action=add&type=pagerduty")).toBeNull();
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  describe("search intelligence", () => {
+    const withMcp = () => setupRail([...railNames, ...hostRoutes, "mcpServer", "alertList"]);
+    const askRow = () =>
+      document.querySelector<HTMLElement>('[data-test="command-entry-ask-autobot"]');
+    const groupOrder = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="group"]')].map((g) =>
+        g.getAttribute("aria-label"),
+      );
+
+    it("reads a leading verb of intent as the noun that follows it", async () => {
+      await withMcp();
+      await search("connect claude");
+      expect(pageRows()[0]).toContain("MCP Server › Claude Code");
+      for (const verb of ["make", "setup", "set up", "add", "create", "new"]) {
+        await search(`${verb} alert`);
+        expect(createRows(), verb).toContain(enUS.alerts.add);
+      }
+    });
+
+    it("lists the create actions ahead of the pages while a verb leads the query", async () => {
+      await withMcp();
+      await search("make alert");
+      expect(groupOrder().slice(0, 2)).toEqual([
+        enUS.commandPalette.actions,
+        enUS.commandPalette.pages,
+      ]);
+      await search("alert");
+      expect(groupOrder().slice(0, 2)).toEqual([
+        enUS.commandPalette.pages,
+        enUS.commandPalette.actions,
+      ]);
+    });
+
+    it("finds the toolset creation and the MCP page for add mcp", async () => {
+      await withMcp();
+      await search("add mcp");
+      expect(createRows()).toContain(enUS.assistant.toolsets.add);
+      expect(pageRows()[0]).toContain("MCP Server");
+    });
+
+    it("lists every row of the mcp topic, naming the page a bare tab belongs to", async () => {
+      await withMcp();
+      await search("mcp");
+      const rows = pageRows();
+      expect(rows.length).toBeGreaterThanOrEqual(14);
+      const policy = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-mcpServer:policy"]',
+      );
+      expect(policy?.textContent).toContain("IAM › Policy");
+      expect(policy?.textContent).toContain("MCP Server");
+      await search("polic");
+      expect(
+        document.querySelector('[data-test="command-entry-mcpServer:policy"]')?.textContent,
+      ).not.toContain("MCP Server");
+    });
+
+    it("tolerates one typo when nothing else matched", async () => {
+      await withMcp();
+      await search("allerts");
+      expect(pageRows()).toContain(`${enUS.menu.reliability} › ${enUS.alerts.allAlerts}`);
+      await search("zzzzzz");
+      expect(pageRows()).toEqual([]);
+    });
+
+    it("puts the Ask row first for a question, even while pages match", async () => {
+      await withMcp();
+      await search("how do I add a service account");
+      expect(document.querySelector('[role="option"]')).toBe(askRow());
+      expect(activeOption()).toBe(askRow());
+      await search("serviceaccounts");
+      expect(askRow()).toBeNull();
+      await search("alerts");
+      expect(askRow()).toBeNull();
+    });
+
+    it("does not read a command of four words as a question to the assistant", async () => {
+      await withMcp();
+      await search("create a new alert");
+      expect(createRows()).toContain(enUS.alerts.add);
+      expect(askRow()).toBeNull();
+      expect(document.querySelector('[role="option"]')).not.toBe(askRow());
+      expect(activeOption()).not.toBe(askRow());
+    });
+
+    it("lists the actions first only when the noun after the verb found an action", async () => {
+      await withMcp();
+      await search("add zzz");
+      expect(groupOrder()).not.toContain(enUS.commandPalette.actions);
+      await search("add alert");
+      expect(groupOrder()[0]).toBe(enUS.commandPalette.actions);
+    });
+
+    it("keeps the Ask row off while the assistant is unavailable", async () => {
+      autobot.available = false;
+      await withMcp();
+      await search("how do I add a service account");
+      expect(askRow()).toBeNull();
+    });
+  });
+
   it("hides New alert while the cached template list is empty", async () => {
     const { queryClient } = await import("@/composables/query/queryClient");
     queryClient.setQueryData(templatesQuery("acme").queryKey, []);
@@ -900,5 +1093,357 @@ describe("Command K pages table and create rows", () => {
     } finally {
       queryClient.clear();
     }
+  });
+
+  describe("pages only the meta org shows", () => {
+    const metaRows = ["license", "nodes", "quota"];
+    const hostsWithBanner = [...railNames, ...hostRoutes, "announcementBannerEditor"];
+    const memberOf = (...identifiers: string[]) => {
+      store.state.organizations = identifiers.map((identifier) => ({
+        identifier,
+        name: identifier,
+      }));
+    };
+    const row = (name: string) =>
+      document.querySelector<HTMLElement>(`[data-test="command-entry-${name}:"]`);
+    beforeEach(() => {
+      store.state.zoConfig.meta_org = "_meta";
+      orgSwitch.confirmed.mockResolvedValue("switched");
+    });
+    afterEach(() => {
+      delete store.state.organizations;
+    });
+
+    it("lists them for a meta-org member in another org, with the hint and a meta-org link", async () => {
+      memberOf("acme", "_meta");
+      await setupRail(hostsWithBanner);
+      for (const name of metaRows) {
+        await search(name);
+        expect(row(name), name).not.toBeNull();
+        expect(row(name)?.textContent).toContain("Opens in the _meta organization");
+        expect(row(name)?.getAttribute("href")).toContain("org_identifier=_meta");
+      }
+    });
+
+    it("names the meta org as the switcher does, and falls back to its identifier", async () => {
+      store.state.organizations = [
+        { identifier: "acme", name: "Acme" },
+        { identifier: "_meta", name: "Platform team" },
+      ];
+      await setupRail(hostsWithBanner);
+      await search("license");
+      expect(row("license")?.textContent).toContain("Opens in the Platform team organization");
+      wrappers.splice(0).forEach((w) => w.unmount());
+      document.body.innerHTML = "";
+      store.state.organizations = [{ identifier: "acme", name: "Acme" }, { identifier: "_meta" }];
+      await setupRail(hostsWithBanner);
+      await search("license");
+      expect(row("license")?.textContent).toContain("Opens in the _meta organization");
+    });
+
+    it("hides them from a user who does not belong to the meta org", async () => {
+      memberOf("acme");
+      await setupRail(hostsWithBanner);
+      for (const name of metaRows) {
+        await search(name);
+        expect(row(name), name).toBeNull();
+      }
+    });
+
+    it("hides them while no meta org is configured", async () => {
+      memberOf("acme", "_meta");
+      store.state.zoConfig.meta_org = "";
+      await setupRail(hostsWithBanner);
+      await search("license");
+      expect(row("license")).toBeNull();
+    });
+
+    it("lists them as plain rows inside the meta org", async () => {
+      memberOf("acme", "_meta");
+      store.state.selectedOrganization.identifier = "_meta";
+      fullConfigLoad.loadedOrg = "_meta";
+      await setupRail(hostsWithBanner);
+      await search("license");
+      expect(row("license")).not.toBeNull();
+      expect(row("license")?.textContent).not.toContain("Opens in the");
+      expect(row("license")?.getAttribute("href")).toContain("org_identifier=_meta");
+    });
+
+    it("switches through the full flow and goes on to the page, closing the palette first", async () => {
+      memberOf("acme", "_meta");
+      const { wrapper } = await setupRail(hostsWithBanner);
+      await search("license");
+      row("license")!.click();
+      await flushPromises();
+      expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
+      expect(orgSwitch.confirmed).toHaveBeenCalledTimes(1);
+      const [, org, target, options] = orgSwitch.confirmed.mock.calls[0];
+      expect(org).toMatchObject({ identifier: "_meta" });
+      expect(target).toMatchObject({ name: "license", query: { org_identifier: "_meta" } });
+      expect(options).toEqual({ followTarget: true });
+    });
+
+    it("opens a new tab at the meta-org URL on Ctrl+Enter, without switching", async () => {
+      memberOf("acme", "_meta");
+      await setupRail(hostsWithBanner);
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      const input = await search("license");
+      key(input, "Enter", { ctrlKey: true });
+      await flushPromises();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(String(open.mock.calls[0][0])).toContain("org_identifier=_meta");
+      expect(orgSwitch.confirmed).not.toHaveBeenCalled();
+      open.mockRestore();
+    });
+
+    it("carries the hint to the create command its page hosts", async () => {
+      memberOf("acme", "_meta");
+      await setupRail(hostsWithBanner);
+      await search("banner");
+      const create = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-create:banner"]',
+      );
+      expect(create).not.toBeNull();
+      expect(create?.textContent).toContain("Opens in the _meta organization");
+      expect(create?.getAttribute("href")).toContain("org_identifier=_meta");
+    });
+  });
+
+  describe("roles", () => {
+    it("drops New team once the on-call page has seen a 403, as that page does", async () => {
+      const { useOnCallPermissions, resetOnCallPermissions } =
+        await import("@/composables/useOnCallPermissions");
+      let perms!: ReturnType<typeof useOnCallPermissions>;
+      wrappers.push(
+        mount(
+          defineComponent({
+            setup() {
+              perms = useOnCallPermissions();
+              return () => h("div");
+            },
+          }),
+          { global: { plugins: [store] } },
+        ),
+      );
+      store.state.zoConfig.oncall_enabled = true;
+      const names = [...railNames, ...hostRoutes, "onCallTeams"];
+      try {
+        await setupRail(names);
+        await search(enUS.commandPalette.newOnCallTeam);
+        expect(createRows()).toEqual([enUS.commandPalette.newOnCallTeam]);
+        perms.noteConfigurationDenied({ response: { status: 403 } });
+        await search(enUS.commandPalette.newOnCallTeam);
+        expect(createRows()).toEqual([]);
+      } finally {
+        resetOnCallPermissions();
+        delete store.state.zoConfig.oncall_enabled;
+      }
+    });
+  });
+
+  describe("trial paywall", () => {
+    it("locks the rows of a page the expired trial redirects, and drops the create rows it hosts", async () => {
+      trial.blocked.add("cipherKeys");
+      await setupRail();
+      await search("cipher");
+      const locked = document.querySelector<HTMLElement>('[data-test="command-entry-cipherKeys:"]');
+      expect(locked?.getAttribute("aria-disabled")).toBe("true");
+      expect(locked?.querySelector('[data-test="o-listbox-option-meta"]')?.textContent).toContain(
+        "needs a plan",
+      );
+      expect(createRows()).not.toContain(enUS.cipherKey.add);
+      await wrappers.pop()!.unmount();
+      trial.blocked.clear();
+      await setupRail();
+      await search("cipher");
+      expect(createRows()).toContain(enUS.cipherKey.add);
+    });
+
+    it("drops a create row whose own destination is redirected while its host page is open", async () => {
+      const names = [...railNames, ...hostRoutes, "importFunction"];
+      const links = [...railNames, "functionList"];
+      await setupRail(names, links);
+      await search("import function");
+      expect(createRows()).toContain(enUS.function.import.title);
+      await wrappers.pop()!.unmount();
+      trial.blocked.add("importFunction");
+      await setupRail(names, links);
+      await search("import function");
+      expect(createRows()).not.toContain(enUS.function.import.title);
+    });
+  });
+
+  describe("recent visits", () => {
+    const visit = (id: string, name: string) => ({
+      kind: "page",
+      id,
+      name,
+      route_ref: { page: id },
+      visited_at_us: 1,
+    });
+    const recentRows = () => [
+      ...document.querySelectorAll<HTMLElement>(
+        `section[aria-label="${enUS.commandPalette.recent}"] [role="option"]`,
+      ),
+    ];
+
+    it("keeps only the visits whose page the palette still lists and unlocked", async () => {
+      recents.items = [
+        visit("logs", "Logs"),
+        visit("dashboards", "Dashboards"),
+        visit("users", "Users"),
+      ];
+      await setupRail(undefined, ["home", "logs", "alertList"]);
+      expect(recentRows().map((row) => row.textContent?.trim())).toEqual(["Logs"]);
+      await wrappers[0].unmount();
+      wrappers.pop();
+      trial.blocked.add("logs");
+      await setupRail(undefined, ["home", "logs", "alertList"]);
+      expect(recentRows()).toHaveLength(0);
+    });
+
+    it("resolves the Users visit through the IAM row", async () => {
+      recents.items = [visit("users", "Users")];
+      await setupRail([...railNames, ...hostRoutes, "users"], ["home", "iam", "settings"]);
+      const [row] = recentRows();
+      expect(row.textContent?.trim()).toBe("Users");
+      expect(row.querySelector("svg, [data-test*=icon]")).not.toBeNull();
+    });
+  });
+
+  describe("states of the page list", () => {
+    it("lists nothing, and resolves no route, while the palette is closed", async () => {
+      const { router } = await setupRail();
+      await wrappers[0].setProps({ open: false });
+      await flushPromises();
+      const resolve = vi.spyOn(router, "resolve");
+      store.state.zoConfig.cipher_keys_enabled = true;
+      await flushPromises();
+      expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it("waits for the selected org's config before listing pages", async () => {
+      fullConfigLoad.loadedOrg = "other";
+      await setupRail();
+      expect(document.querySelector('[data-test="command-palette-pages-loading"]')).not.toBeNull();
+      expect(pageRows()).toEqual([]);
+      fullConfigLoad.loadedOrg = "acme";
+      await flushPromises();
+      expect(document.querySelector('[data-test="command-palette-pages-loading"]')).toBeNull();
+      expect(pageRows().length).toBeGreaterThan(0);
+    });
+
+    it("lists pages after a failed config load, with whatever config there is", async () => {
+      fullConfigLoad.loadedOrg = "";
+      fullConfigLoad.failedOrg = "acme";
+      await setupRail();
+      expect(pageRows().length).toBeGreaterThan(0);
+    });
+
+    it("shows a loading row while the rail has no links yet", async () => {
+      await setupRail(undefined, []);
+      expect(
+        document.querySelector('[data-test="command-palette-pages-loading"]')?.textContent,
+      ).toBe(enUS.rum.analytics.exclusions.pagesLoading);
+      expect(document.body.textContent).not.toContain(enUS.commandPalette.emptyHelp);
+    });
+
+    it("says No matches offline when the local sections have none", async () => {
+      const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      try {
+        vi.mocked(resources.search).mockRejectedValue(new Error("offline"));
+        await setupRail();
+        await search("zzzqqq");
+        expect(document.body.textContent).toContain(enUS.commandPalette.offline);
+        expect(document.body.textContent).toContain("No matches");
+      } finally {
+        online.mockRestore();
+      }
+    });
+  });
+
+  describe("locked rows", () => {
+    it("reads the reason out next to the lock icon", async () => {
+      const view = defineComponent({ setup: () => () => h("div") });
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: "/functions", name: "functionList", component: view },
+          { path: "/", name: "home", component: view },
+        ],
+      });
+      await router.push("/");
+      await router.isReady();
+      const wrapper = mount(CommandPalette, {
+        attachTo: document.body,
+        props: {
+          open: true,
+          flat: true,
+          links: [
+            {
+              name: "functionList",
+              title: raw("Functions"),
+              icon: "code",
+              link: "/functions",
+              locked: true,
+              lockedMessage: raw("Needs the enterprise edition"),
+            },
+          ],
+        },
+        global: { plugins: [store, i18n, router] },
+      });
+      wrappers.push(wrapper);
+      await flushPromises();
+      const locked = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-functionList:"]',
+      );
+      expect(locked?.querySelector('[data-test="o-listbox-option-meta"]')?.textContent).toBe(
+        "Needs the enterprise edition",
+      );
+    });
+
+    it("says why a license-locked row is locked, without a message of its own", async () => {
+      const { wrapper } = await setup();
+      store.state.zoConfig.features = { pipelines: "locked" };
+      await wrapper.setProps({
+        flat: false,
+        links: [
+          {
+            name: "functionList",
+            title: raw("Functions"),
+            icon: "code",
+            link: "/functions",
+            licenseLocked: true,
+          },
+        ],
+      });
+      await flushPromises();
+      const locked = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-functionList:"]',
+      );
+      expect(locked?.querySelector('[data-test="o-listbox-option-meta"]')?.textContent).toBe(
+        enUS.featureLock.bannerMessageGeneric,
+      );
+    });
+  });
+
+  describe("create rows with an add flow of their own", () => {
+    it("lists the toolset and online-eval rows with their host page", async () => {
+      store.state.zoConfig.online_evals_enabled = true;
+      try {
+        const names = [...railNames, ...hostRoutes, "aiEvaluations", "ai"];
+        await setupRail(names, [...railNames, "aiObservability"]);
+        await search("toolset");
+        expect(createRows()).toEqual([enUS.assistant.toolsets.add]);
+        await search("eval job");
+        expect(createRows()).toEqual([enUS.onlineEvals.job.createTitle]);
+        await search("score config");
+        expect(createRows()).toEqual([enUS.onlineEvals.scoreConfig.createTitle]);
+        await search("scorer");
+        expect(createRows()).toEqual([enUS.onlineEvals.scorerTypeDialog.title]);
+      } finally {
+        delete store.state.zoConfig.online_evals_enabled;
+      }
+    });
   });
 });

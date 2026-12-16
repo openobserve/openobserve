@@ -29,7 +29,11 @@ export type CreationActionId =
   | "llm-provider"
   | "pipeline:destination"
   | "role"
-  | "banner";
+  | "banner"
+  | "ai-toolset"
+  | "eval:job"
+  | "eval:scorer"
+  | "eval:score-config";
 
 /** Opens an existing page's own create flow. Each one lists only while the page it opens is listed and unlocked. */
 export interface CreationAction {
@@ -39,10 +43,12 @@ export interface CreationAction {
   page: string;
   /** The route the action opens; `intent` is a fresh nonce so a repeat pick re-fires the host page's watcher. */
   route: (_org: string, _intent: string) => RouteLocationRaw;
-  /** Shown while the search is empty, as the first four always were. */
+  /** Listed in the browse view; every other action needs a typed query. */
   core?: boolean;
   /** Needs an alert template: the list disables its New alert button while the org has none. */
   needsTemplate?: boolean;
+  /** The page closes its create flow after an observed 403, so the action follows it. */
+  onCallWrite?: boolean;
   /** The host page opens its dialog only when it mounts, so the row is hidden while that page is the current one. */
   mountOnly?: boolean;
 }
@@ -211,6 +217,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     label: named("commandPalette.newOnCallTeam"),
     page: "onCallTeams:",
     route: plain("onCallTeams", { action: "add" }),
+    onCallWrite: true,
   },
   {
     id: "llm-provider",
@@ -236,5 +243,29 @@ export const CREATION_ACTIONS: CreationAction[] = [
     label: named("announcements.settings.addBanner"),
     page: "announcementBanners:",
     route: plain("announcementBannerEditor"),
+  },
+  {
+    id: "ai-toolset",
+    label: named("assistant.toolsets.add"),
+    page: "aiToolsets:",
+    route: plain("aiToolsets", { action: "add" }),
+  },
+  {
+    id: "eval:job",
+    label: named("onlineEvals.job.createTitle"),
+    page: "aiEvaluations:jobs",
+    route: plain("aiEvaluations", { tab: "jobs", action: "add" }),
+  },
+  {
+    id: "eval:scorer",
+    label: named("onlineEvals.scorerTypeDialog.title"),
+    page: "aiEvaluations:scorers",
+    route: plain("aiEvaluations", { tab: "scorers", action: "add" }),
+  },
+  {
+    id: "eval:score-config",
+    label: named("onlineEvals.scoreConfig.createTitle"),
+    page: "aiEvaluations:scoreConfigs",
+    route: plain("aiEvaluations", { tab: "scoreConfigs", action: "add" }),
   },
 ];

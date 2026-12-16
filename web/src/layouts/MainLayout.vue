@@ -330,8 +330,7 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
-import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
+import { switchOrganizationConfirmed, toOrganizationOption } from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
 import SlackIcon from "@/components/icons/SlackIcon.vue";
 import ManagementIcon from "@/components/icons/ManagementIcon.vue";
@@ -1341,35 +1340,31 @@ export default defineComponent({
     }
 
     const updateOrganization = async () => {
-      // The assistant settles running answers first; Cancel keeps the current org.
-      if ((await assistantOrgSwitch()) === "cancel") {
-        selectedOrg.value = store.state.selectedOrganization;
-        return;
-      }
       const targetOrg = { ...selectedOrg.value };
       const keepCurrent = () => {
         const current = store.state.selectedOrganization;
         selectedOrg.value =
           orgOptions.value.find((org) => org.identifier === current?.identifier) ?? current;
       };
-      // Re-picking the current org switches nothing, so it must not ask to discard the page's edits.
-      if (targetOrg.identifier === store.state.selectedOrganization?.identifier)
-        return keepCurrent();
-      // Asked before anything is committed: the switch unmounts the page, and its edits cannot be brought back.
-      if (!(await confirmLeave())) return keepCurrent();
       const queryParams =
         router.currentRoute.value.path.indexOf(".logs") > -1 ? router.currentRoute.value.query : {};
-      const switched = await switchOrganization({ store, router, resetStreams }, targetOrg, {
-        path: router.currentRoute.value.path,
-        query: {
-          ...queryParams,
-          org_identifier: targetOrg.identifier,
+      const outcome = await switchOrganizationConfirmed(
+        { store, router, resetStreams },
+        targetOrg,
+        {
+          path: router.currentRoute.value.path,
+          query: {
+            ...queryParams,
+            org_identifier: targetOrg.identifier,
+          },
         },
-      });
-      if (!switched) {
-        releaseLeave();
-        return keepCurrent();
+      );
+      // Cancel at the assistant's prompt keeps the store's own org object.
+      if (outcome === "cancelled") {
+        selectedOrg.value = store.state.selectedOrganization;
+        return;
       }
+      if (outcome === "kept") return keepCurrent();
       if (
         Object.prototype.hasOwnProperty.call(
           store.state.zoConfig,
@@ -1379,27 +1374,6 @@ export default defineComponent({
         store.state.organizationData.isDataIngested == false
       ) {
         await verifyStreamExist();
-      }
-    };
-
-    const assistantOrgSwitch = async (): Promise<"proceed" | "cancel"> => {
-      const next = selectedOrg.value?.identifier;
-      const email = store.state.userInfo?.email;
-      if (!next || next === store.state.selectedOrganization?.identifier || !email)
-        return "proceed";
-      // A chunk that fails to load after a deploy must not strand the selector on an org the store never took.
-      try {
-        const [{ assistantLifecycle }, { computeUserOrgKey }] = await Promise.all([
-          import("@/composables/assistant"),
-          import("@/utils/userOrgKey"),
-        ]);
-        const userOrgKey = await computeUserOrgKey(email, next);
-        const invoker = document.querySelector<HTMLElement>(
-          '[data-test="navbar-organizations-select-trigger"]',
-        );
-        return await assistantLifecycle.onOrgSwitch({ org: next, userOrgKey }, { invoker });
-      } catch {
-        return "proceed";
       }
     };
 
