@@ -37,7 +37,7 @@ const STREAM_TYPES: ReadonlySet<string> = new Set(["logs", "metrics", "traces"])
 const CLAUSE_END =
   /^(?:(?:group\s+by|order\s+by|limit|having|fetch\s+(?:first|next)|window\s+\w+\s+as)\b|offset\s+\d)/i;
 
-const SET_OPERATION = /^(?:union|(?:intersect|except)\s+(?:all|distinct|select|\())/i;
+const SET_OPERATION = /^(?:union\b|(?:intersect|except)\s+(?:all|distinct|select|\())/i;
 
 const FROM_STREAM = /^from\s+["'`]?([^"'`\s,()]+)["'`]?/i;
 

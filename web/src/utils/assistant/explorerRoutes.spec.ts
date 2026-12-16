@@ -174,6 +174,15 @@ describe("explorerTarget", () => {
     expect(b64DecodeUnicode(route.query!.query)).toBe(filter);
   });
 
+  it.each(["union_id = 5", "SELECT * FROM t WHERE union_id = 5"])(
+    "keeps a filter on a field that starts with union: %s",
+    (text) => {
+      const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+      expect(route.query).not.toHaveProperty("sql_mode");
+      expect(b64DecodeUnicode(route.query!.query)).toBe("union_id = 5");
+    },
+  );
+
   it("opens a WHERE that holds a subquery in SQL Mode, since a filter cannot run one", () => {
     const text =
       'SELECT * FROM "t" WHERE trace_id IN (SELECT trace_id FROM "t" WHERE duration > 9)';
