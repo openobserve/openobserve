@@ -922,7 +922,7 @@ async function openSession(): Promise<void> {
     return;
   }
   // The events' window, so the Traces tab lists the calls the breadcrumbs show.
-  rumWindowUs.value = serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
+  rumWindowUs.value = eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
   openEventSeek();
   getSessionSegments();
   getSessionEvents();
@@ -961,6 +961,19 @@ const serverWindowUs = (headUs: number, tailUs: number) => {
   const minTs = Number(sessionState.data.selectedSession?.min_ts);
   if (minTs > 0 && upperTs > 0) return { start: minTs - headUs, end: upperTs + tailUs };
   return routeRangeUs();
+};
+
+// A replay that reached the server late leaves its events before the arrival bounds, so the window spans the event time too.
+const eventsWindowUs = (headUs: number, tailUs: number) => {
+  const arrival = serverWindowUs(headUs, tailUs);
+  const session = sessionState.data.selectedSession;
+  const startUs = Number(session?.start_time) * 1000;
+  const endUs = Number(session?.end_time) * 1000;
+  if (!(startUs > 0 && endUs > 0) || !(Number(session?.min_ts) > 0 && upperTs > 0)) return arrival;
+  return {
+    start: Math.min(arrival.start, startUs - headUs),
+    end: Math.max(arrival.end, endUs + tailUs),
+  };
 };
 
 const retryOptions = () => ({
@@ -1663,9 +1676,13 @@ const runLivePoll = async () => {
 };
 
 // Polls look a minute behind the bound so a row that arrived late is still found; the dedup drops what was already seen.
-const liveWindowUs = (cursorUs: number, headUs: number): QueryWindow => {
+const liveWindowUs = (
+  cursorUs: number,
+  headUs: number,
+  openingWindow = serverWindowUs,
+): QueryWindow => {
   const nowUs = Date.now() * 1000;
-  const from = cursorUs > 0 ? cursorUs - LIVE_OVERLAP_US : serverWindowUs(headUs, 0).start;
+  const from = cursorUs > 0 ? cursorUs - LIVE_OVERLAP_US : openingWindow(headUs, 0).start;
   return { start: from, end: Math.max(nowUs, upperTs) + LIVE_OVERLAP_US };
 };
 
@@ -1689,11 +1706,16 @@ const pollManifest = async () => {
 };
 
 const pollEvents = async () => {
-  const hits = await fetchEventPages(rumEventsSql(), liveWindowUs(lastEventsTs, EVENTS_TAIL_US));
+  const hits = await fetchEventPages(
+    rumEventsSql(),
+    liveWindowUs(lastEventsTs, EVENTS_TAIL_US, eventsWindowUs),
+  );
   if (cancelled) return;
-  const failed = await fetchFailedRequests(liveWindowUs(lastEventsTs, EVENTS_TAIL_US));
+  const failed = await fetchFailedRequests(
+    liveWindowUs(lastEventsTs, EVENTS_TAIL_US, eventsWindowUs),
+  );
   if (cancelled) return;
-  const logs = await fetchErrorLogPages(liveWindowUs(lastLogsTs, EVENTS_TAIL_US));
+  const logs = await fetchErrorLogPages(liveWindowUs(lastLogsTs, EVENTS_TAIL_US, eventsWindowUs));
   if (cancelled) return;
   const changed = addRumEvents([...hits, ...failed]);
   if (addErrorLogs(logs) || changed) publishEvents();
@@ -2150,8 +2172,8 @@ const getSessionEvents = () => {
   isLoading.value.push(true);
   eventsLoading.value = true;
   Promise.all([
-    fetchEventPages(rumEventsSql(), serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
-    fetchFailedRequests(serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
+    fetchEventPages(rumEventsSql(), eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
+    fetchFailedRequests(eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
   ])
     .then(([hits, failed]: [any[], any[]]) => {
       // Test the SOURCE field, not the rendered value: user_email is filled with
@@ -2176,7 +2198,7 @@ const getSessionEvents = () => {
 
 const getSessionErrorLogs = () => {
   isLoading.value.push(true);
-  fetchErrorLogPages(serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US))
+  fetchErrorLogPages(eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US))
     .then((hits: any[]) => {
       addErrorLogs(hits);
       publishEvents();

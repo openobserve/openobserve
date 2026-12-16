@@ -1801,6 +1801,29 @@ describe("SessionViewer.vue — server-clock query windows (Risk 3)", () => {
     wrapper.unmount();
   });
 
+  it("searches events from the event time too when the replay arrived long after them", async () => {
+    const lateMin = minTs + 10 * 60 * 1_000_000;
+    const lateMax = maxTs + 10 * 60 * 1_000_000;
+    vi.mocked(searchService.search).mockResolvedValueOnce({
+      data: { hits: [{ ...sessionLookupRow, zo_sql_timestamp: lateMin, max_ts: lateMax }] },
+    } as any);
+    const wrapper = await mountLoaded();
+
+    expect(windowsBy(150)[0]).toEqual({
+      startTime: sessionLookupRow.start_time * 1000 - 60_000_000,
+      endTime: lateMax + 60_000_000,
+    });
+    for (const window of windowsBy(1000)) {
+      expect(window).toEqual({ startTime: lateMin - 1_000_000, endTime: lateMax + 1_000_000 });
+    }
+    const sidebar = wrapper.findComponent({ name: "PlayerEventsSidebar" });
+    expect(sidebar.props("rumWindowUs")).toEqual({
+      start: sessionLookupRow.start_time * 1000 - 60_000_000,
+      end: lateMax + 60_000_000,
+    });
+    wrapper.unmount();
+  });
+
   it("hands the Traces tab the events' arrival window, not the device-clock bounds", async () => {
     vi.mocked(searchService.search).mockResolvedValueOnce({
       data: { hits: [{ ...sessionLookupRow, max_ts: maxTs }] },
