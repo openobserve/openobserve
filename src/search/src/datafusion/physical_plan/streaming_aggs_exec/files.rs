@@ -20,12 +20,13 @@ use std::{
 };
 
 use arrow::{
-    array::{Array, ArrayRef, AsArray, RecordBatch, RecordBatchOptions, StringViewBuilder},
+    array::{ArrayRef, RecordBatch, RecordBatchOptions},
     compute::cast,
     datatypes::{DataType, Field, SchemaRef},
     ipc::{reader::FileReader as ArrowFileReader, writer::FileWriter as ArrowFileWriter},
 };
 use config::utils::record_batch_ext::RecordBatchExt;
+use flight::encoder::ChunkCoalescer;
 use hashbrown::HashMap;
 use infra::cache::file_data::disk;
 use tokio::sync::mpsc;
@@ -106,12 +107,7 @@ pub fn cache_record_batches_to_disk(
 
     let batches_num = records.len();
     let rows_num = records.iter().map(|r| r.num_rows()).sum::<usize>();
-    let batches = records
-        .iter()
-        .map(|r| Arc::new(gc_string_view_batch(r)))
-        .collect::<Vec<Arc<RecordBatch>>>();
-
-    let data = match serialize_record_batches(schema, batches) {
+    let data = match serialize_record_batches(schema, records) {
         Ok(data) => data,
         Err(e) => {
             log::error!("[streaming_id: {streaming_id}] Failed to serialize record batches: {e:?}",);
@@ -148,15 +144,26 @@ pub fn cache_record_batches_to_disk(
 fn serialize_record_batches(
     schema: SchemaRef,
     batches: Vec<Arc<RecordBatch>>,
-) -> arrow::error::Result<Vec<u8>> {
+) -> std::io::Result<Vec<u8>> {
     let mut buffer = Cursor::new(Vec::new());
-    let mut writer = ArrowFileWriter::try_new(&mut buffer, &schema)?;
+    let mut writer =
+        ArrowFileWriter::try_new(&mut buffer, &schema).map_err(std::io::Error::other)?;
 
+    // Coalescing also compacts string views that point into large shared buffers (#8280).
+    let mut coalescer = ChunkCoalescer::new();
     for batch in batches {
-        writer.write(&batch)?;
+        for chunk in coalescer
+            .push_batch(Arc::unwrap_or_clone(batch))
+            .map_err(std::io::Error::other)?
+        {
+            writer.write(&chunk).map_err(std::io::Error::other)?;
+        }
+    }
+    for chunk in coalescer.finish().map_err(std::io::Error::other)? {
+        writer.write(&chunk).map_err(std::io::Error::other)?;
     }
 
-    writer.finish()?;
+    writer.finish().map_err(std::io::Error::other)?;
     Ok(buffer.into_inner())
 }
 
@@ -345,67 +352,6 @@ fn needs_recursive_cast(from_type: &DataType, to_type: &DataType) -> bool {
     }
 }
 
-/// Compacts string views that point into large shared buffers before they are written, as
-/// DataFusion does (apache/datafusion#11587).
-fn gc_string_view_batch(batch: &RecordBatch) -> RecordBatch {
-    let new_columns: Vec<ArrayRef> = batch
-        .columns()
-        .iter()
-        .map(|c| {
-            // Try to re-create the `StringViewArray` to prevent holding the underlying buffer too
-            // long.
-            let Some(s) = c.as_string_view_opt() else {
-                return Arc::clone(c);
-            };
-
-            // Fast path: if the data buffers are empty, we can return the original array
-            if s.data_buffers().is_empty() {
-                return Arc::clone(c);
-            }
-
-            let ideal_buffer_size: usize = s
-                .views()
-                .iter()
-                .map(|v| {
-                    let len = (*v as u32) as usize;
-                    if len > 12 { len } else { 0 }
-                })
-                .sum();
-
-            // We don't use get_buffer_memory_size here, because gc is for the contents of the
-            // data buffers, not views and nulls.
-            let actual_buffer_size = s.data_buffers().iter().map(|b| b.capacity()).sum::<usize>();
-
-            // Re-creating the array copies data and can be time consuming.
-            // We only do it if the array is sparse
-            if actual_buffer_size > (ideal_buffer_size * 2) {
-                // We set the block size to `ideal_buffer_size` so that the new StringViewArray only
-                // has one buffer, which accelerate later concat_batches. See https://github.com/apache/arrow-rs/issues/6094 for more details.
-                let mut builder = StringViewBuilder::with_capacity(s.len());
-                if ideal_buffer_size > 0 {
-                    builder = builder.with_fixed_block_size(ideal_buffer_size as u32);
-                }
-
-                for v in s.iter() {
-                    builder.append_option(v);
-                }
-
-                let gc_string = builder.finish();
-
-                debug_assert!(gc_string.data_buffers().len() <= 1); // buffer count can be 0 if the `ideal_buffer_size` is 0
-
-                Arc::new(gc_string)
-            } else {
-                Arc::clone(c)
-            }
-        })
-        .collect();
-    let mut options = RecordBatchOptions::new();
-    options = options.with_row_count(Some(batch.num_rows()));
-    RecordBatch::try_new_with_options(batch.schema(), new_columns, &options)
-        .expect("Failed to re-create the gc'ed record batch")
-}
-
 pub fn create_aggregation_cache_file_path(
     org_id: &str,
     stream_type: &str,
@@ -484,12 +430,38 @@ pub fn get_aggregation_cache_key(
 #[cfg(test)]
 mod tests {
     use arrow::{
-        array::{BinaryArray, Float64Array, Int32Array, ListArray, StringArray, StructArray},
+        array::{
+            Array, BinaryArray, Float64Array, Int32Array, ListArray, StringArray, StringViewArray,
+            StructArray,
+        },
         buffer::OffsetBuffer,
         datatypes::{Fields, Schema},
     };
 
     use super::*;
+
+    #[test]
+    fn test_serialize_compacts_sparse_string_views() {
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "s",
+            DataType::Utf8View,
+            false,
+        )]));
+        let values = (0..10_000).map(|i| format!("a long string value number {i}"));
+        let column = Arc::new(StringViewArray::from_iter_values(values)) as ArrayRef;
+        let full = RecordBatch::try_new(schema.clone(), vec![column]).unwrap();
+        let tiny = full.slice(0, 10);
+
+        let full_size = serialize_record_batches(schema.clone(), vec![Arc::new(full)])
+            .unwrap()
+            .len();
+        let data = serialize_record_batches(schema.clone(), vec![Arc::new(tiny)]).unwrap();
+        assert!(data.len() * 20 < full_size, "{} vs {full_size}", data.len());
+
+        let reader = ArrowFileReader::try_new(Cursor::new(data), None).unwrap();
+        let rows = reader.map(|batch| batch.unwrap().num_rows()).sum::<usize>();
+        assert_eq!(rows, 10);
+    }
 
     #[test]
     fn timezone_aggregation_cache_key_excludes_legacy() {
