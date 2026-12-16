@@ -132,17 +132,19 @@ pub async fn get_latest_sessions(
         }
     }
 
-    let trace_id = get_or_create_trace_id(&headers, &Span::none());
     let http_span = if cfg.common.should_create_span() {
         tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/session",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = trace_id.clone()
+            trace_id = tracing::field::Empty
         )
     } else {
         Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = super::check_stream_permissions(&org_id, &stream_name, user_id).await {
@@ -465,17 +467,19 @@ pub async fn get_session_details(
         }
     }
 
-    let trace_id = get_or_create_trace_id(&headers, &Span::none());
     let http_span = if cfg.common.should_create_span() {
         tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/session/details",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = trace_id.clone()
+            trace_id = tracing::field::Empty
         )
     } else {
         Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     let session_id = match query.get("session_id") {
