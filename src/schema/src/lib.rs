@@ -803,15 +803,14 @@ pub async fn check_for_schema(
 
     // if need_insert_new_latest, create a new version with start_dt = now
     if need_insert_new_latest {
-        _ = handle_diff_schema(
+        // The version stored at record_ts stays older than latest (picked by start time), so
+        // merge the widened schema at now too; handle_diff_schema's cache check would skip it.
+        let _ = db::schema::merge_with_change(
             org_id,
             stream_name,
             stream_type,
-            is_new,
             &inferred_schema,
-            now_micros(),
-            stream_schema_map,
-            is_derived,
+            Some(now_micros()),
         )
         .await?;
     }
@@ -1972,5 +1971,64 @@ mod tests {
         let stream_type = StreamType::Logs;
         let value_iter = record_val.into_iter();
         infer_json_schema_from_map("test", stream_type, value_iter).unwrap();
+    }
+
+    /// Latest is picked by start time, so a back-filled widening must also store a
+    /// widened version at now, or readers cast new data to the old narrower type.
+    #[tokio::test]
+    async fn backfilled_widening_keeps_the_latest_schema_widened() {
+        infra::db::create_table().await.unwrap();
+        let org_name = format!("backfill_{}", now_micros());
+        let stream_name = "backfill_widening";
+        let now = now_micros();
+        let backfilled = now - 48 * 60 * 60 * 1_000_000;
+
+        let mut map: HashMap<String, SchemaCache> = HashMap::new();
+        let current: json::Value =
+            json::from_str(&format!(r#"{{"code": 200, "_timestamp": {now}}}"#)).unwrap();
+        let (evolution, _) = check_for_schema(
+            &org_name,
+            stream_name,
+            StreamType::Logs,
+            &mut map,
+            vec![current.as_object().unwrap()],
+            now,
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(evolution.is_schema_changed);
+
+        let backfill: json::Value =
+            json::from_str(&format!(r#"{{"code": "E0", "_timestamp": {backfilled}}}"#)).unwrap();
+        check_for_schema(
+            &org_name,
+            stream_name,
+            StreamType::Logs,
+            &mut map,
+            vec![backfill.as_object().unwrap()],
+            backfilled,
+            false,
+        )
+        .await
+        .unwrap();
+
+        let latest = infra::schema::get_from_db(&org_name, stream_name, StreamType::Logs)
+            .await
+            .unwrap();
+        assert_eq!(
+            latest.field_with_name("code").unwrap().data_type(),
+            &DataType::Utf8,
+            "the latest schema version must carry the widened type"
+        );
+        let start_dt = latest
+            .metadata()
+            .get("start_dt")
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or_default();
+        assert!(
+            start_dt > backfilled,
+            "a widened version at now must exist, latest starts at {start_dt}"
+        );
     }
 }
