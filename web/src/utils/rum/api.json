@@ -112,7 +112,8 @@
         "show_legends": true,
         "legends_position": null,
         "base_map": { "type": "osm" },
-        "map_view": { "zoom": 1, "lat": 0, "lng": 0 }
+        "map_view": { "zoom": 1, "lat": 0, "lng": 0 },
+        "decimals": 0
       },
       "queryType": "sql",
       "queries": [

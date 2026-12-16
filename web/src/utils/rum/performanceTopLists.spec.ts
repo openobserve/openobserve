@@ -37,4 +37,21 @@ describe("RUM Performance top lists", () => {
     const sql = panelSql(apiDashboard, "Top Error Resources");
     expect(sql).toMatch(/where \(.*resource_status_code = 0.*\) and service in/);
   });
+
+  it.each([
+    ["Top Error Resources", apiDashboard],
+    ["Top Error Views", errorsDashboard],
+    ["Errors by Time", errorsDashboard],
+  ])("shows the %s counts as whole numbers", (title, dashboard) => {
+    const panel = (dashboard as any).panels.find((p: any) => p.title === title);
+    expect(panel.config.decimals).toBe(0);
+  });
+
+  it.each(["Top Slowest Resources", "Top Heaviest Resources"])(
+    "keeps decimals on %s, which averages a duration or size",
+    (title) => {
+      const panel = (apiDashboard as any).panels.find((p: any) => p.title === title);
+      expect(panel.config.decimals).toBeUndefined();
+    },
+  );
 });
