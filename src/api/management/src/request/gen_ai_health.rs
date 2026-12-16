@@ -58,6 +58,7 @@ pub const MAX_AGENT_NAMES: usize = 10;
 const LLM_SPAN_COLUMN: &str = "gen_ai_operation_name";
 const AGENT_NAME_COLUMN: &str = "gen_ai_agent_name";
 const AGENT_ID_COLUMN: &str = "gen_ai_agent_id";
+const ROOT_AGENT_COLUMN: &str = config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN;
 const AGENT_ENV_COLUMN: &str = "gen_ai_agent_env";
 const AGENT_VERSION_COLUMN: &str = "gen_ai_agent_version";
 const TOKENS_COLUMN: &str = "gen_ai_usage_total_tokens";
@@ -72,7 +73,8 @@ pub struct DataHealthQuery {
     pub start_time: i64,
     /// Window end, microseconds.
     pub end_time: i64,
-    /// Only spans of this agent name (`gen_ai_agent_name`); ignored when `agent_id` is set.
+    /// Only spans of this agent name, subagents included when the stream stores a root agent;
+    /// ignored when `agent_id` is set.
     #[serde(default)]
     pub agent: Option<String>,
     /// Only spans of this agent id (`gen_ai_agent_id`). Agents that emit only an id are
@@ -247,7 +249,8 @@ fn check_pred(id: CheckId, cols: &Columns, pricing_enabled: bool) -> Pred {
         }
         CheckId::UnpricedModels => Pred::Never,
         CheckId::MissingAgentIdentity => {
-            let present: Vec<String> = [AGENT_NAME_COLUMN, AGENT_ID_COLUMN]
+            // A span that rolls up to a root agent has an identity even with no agent of its own.
+            let present: Vec<String> = [AGENT_NAME_COLUMN, AGENT_ID_COLUMN, ROOT_AGENT_COLUMN]
                 .into_iter()
                 .filter(|c| cols.has(c))
                 .map(blank)
@@ -283,8 +286,8 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 /// The LLM-span and scope predicates every check query shares; `None` when the stream has no
 /// LLM spans in scope at all (a scope column or the operation column is absent).
 ///
-/// The agent is matched on `gen_ai_agent_id` when an id is given, else on its name, as the
-/// Insights panels do.
+/// The agent is matched on `gen_ai_agent_id` when an id is given, else on its name (and its
+/// subagents'), as the Insights panels do.
 fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
     if !cols.has(LLM_SPAN_COLUMN) {
         return None;
@@ -302,12 +305,28 @@ fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
         let Some(value) = value else {
             continue;
         };
-        if !cols.has(column) {
+        // A destination may hold only spans whose root is known, so its owner column can be absent.
+        let root_only = column == AGENT_NAME_COLUMN && cols.has(ROOT_AGENT_COLUMN);
+        if !cols.has(column) && !root_only {
             return None;
         }
-        preds.push(format!("{column} = {}", quote_sql_string(value)));
+        preds.push(scope_pred(cols, column, quote_sql_string(value)));
     }
     Some(preds.join(" AND "))
+}
+
+/// Mirrors `buildAgentTraceFilter`: a name also selects spans that name it as their root
+/// agent, and spans stored before that column existed still match by name.
+fn scope_pred(cols: &Columns, column: &str, literal: String) -> String {
+    if column == AGENT_NAME_COLUMN && cols.has(ROOT_AGENT_COLUMN) {
+        if !cols.has(column) {
+            return format!("{ROOT_AGENT_COLUMN} = {literal}");
+        }
+        return format!(
+            "({ROOT_AGENT_COLUMN} = {literal} OR ({ROOT_AGENT_COLUMN} IS NULL AND {column} = {literal}))"
+        );
+    }
+    format!("{column} = {literal}")
 }
 
 /// The one window-wide search behind the checks: per-model unpriced `spans`/`tokens` rows, each
@@ -1280,6 +1299,62 @@ mod tests {
         // A stream without the id column has none of that agent's spans.
         q.agent_id = Some("a23ca1dd38a1ff350".into());
         assert!(base_where(&cols(&["gen_ai_operation_name", "gen_ai_agent_name"]), &q).is_none());
+    }
+
+    #[test]
+    fn an_agent_name_scopes_on_its_rollup_when_the_stream_stores_a_root_agent() {
+        let mut q = query();
+        q.agent = Some("claude-code".into());
+        let mut with_root = FULL.to_vec();
+        with_root.push("gen_ai_root_agent_name");
+        assert_eq!(
+            base_where(&cols(&with_root), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND (gen_ai_root_agent_name = 'claude-code' OR \
+             (gen_ai_root_agent_name IS NULL AND gen_ai_agent_name = 'claude-code'))"
+        );
+        // A stream stored before the column existed matches on the name alone.
+        assert_eq!(
+            base_where(&cols(FULL), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND gen_ai_agent_name = 'claude-code'"
+        );
+        // A destination with roots but no owner column scopes on the root alone.
+        assert_eq!(
+            base_where(
+                &cols(&["gen_ai_operation_name", "gen_ai_root_agent_name"]),
+                &q
+            )
+            .unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND gen_ai_root_agent_name = 'claude-code'"
+        );
+        // An id is stable and names one agent: it never rolls up.
+        q.agent_id = Some("agent-1".into());
+        assert_eq!(
+            base_where(&cols(&with_root), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND gen_ai_agent_id = 'agent-1'"
+        );
+    }
+
+    #[test]
+    fn a_span_with_a_root_agent_has_an_agent_identity() {
+        let with_root = cols(&[
+            "gen_ai_operation_name",
+            "gen_ai_agent_name",
+            "gen_ai_agent_id",
+            "gen_ai_root_agent_name",
+        ]);
+        let Pred::Sql(sql) = check_pred(CheckId::MissingAgentIdentity, &with_root, true) else {
+            panic!("the check reads the identity columns");
+        };
+        assert!(
+            sql.ends_with("AND (gen_ai_root_agent_name IS NULL OR gen_ai_root_agent_name = '')"),
+            "{sql}"
+        );
+        // Without the column nothing changes: only the name and id decide.
+        let without = cols(&["gen_ai_operation_name", "gen_ai_agent_name"]);
+        assert_eq!(
+            check_pred(CheckId::MissingAgentIdentity, &without, true),
+            Pred::Sql("(gen_ai_agent_name IS NULL OR gen_ai_agent_name = '')".into())
+        );
     }
 
     #[test]

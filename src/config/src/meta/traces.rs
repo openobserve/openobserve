@@ -34,33 +34,6 @@ pub const GEN_AI_SPAN_ROLE_COLUMN: &str = "gen_ai_span_role";
 /// name their main agent here and their own agent in `gen_ai_agent_name`.
 pub const GEN_AI_ROOT_AGENT_NAME_COLUMN: &str = "gen_ai_root_agent_name";
 
-/// How a span's usage and cost take part in totals. Ingest decides it from the span's emitter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GenAiSpanRole {
-    /// One model call; its usage and cost are its own.
-    Call,
-    /// Rolls up its descendants' usage (agent, workflow, chain).
-    Aggregate,
-    /// Encloses one call and carries at most a copy of its usage.
-    Wrapper,
-    /// The same call is reported by another span.
-    Duplicate,
-    /// Not a model call: tool, retrieval, guardrail, unclassified.
-    Other,
-}
-
-impl GenAiSpanRole {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Call => "call",
-            Self::Aggregate => "aggregate",
-            Self::Wrapper => "wrapper",
-            Self::Duplicate => "duplicate",
-            Self::Other => "other",
-        }
-    }
-}
-
 /// Required fields for the new (gen_ai_*) schema. If any are missing, the
 /// query is rejected with a clear error.
 pub const REQUIRED_GEN_AI_FIELDS: &[&str] = &[
@@ -286,6 +259,33 @@ pub const ALL_INFER_FIELDS: [&str; 9] = [
     INFER_SELF_PORT,
     INFER_SELF_IP,
 ];
+
+/// How a span's usage and cost take part in totals. Ingest decides it from the span's emitter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenAiSpanRole {
+    /// One model call; its usage and cost are its own.
+    Call,
+    /// Rolls up its descendants' usage (agent, workflow, chain).
+    Aggregate,
+    /// Encloses one call and carries at most a copy of its usage.
+    Wrapper,
+    /// The same call is reported by another span.
+    Duplicate,
+    /// Not a model call: tool, retrieval, guardrail, unclassified.
+    Other,
+}
+
+impl GenAiSpanRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Call => "call",
+            Self::Aggregate => "aggregate",
+            Self::Wrapper => "wrapper",
+            Self::Duplicate => "duplicate",
+            Self::Other => "other",
+        }
+    }
+}
 
 pub mod session {
     use std::collections::HashSet;

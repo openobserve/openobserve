@@ -63,14 +63,27 @@ describe("llmAgentFilter", () => {
 
   it("selects a named agent together with its subagents when the stream stores the root agent", () => {
     const agent = { ...agentWithId, id: null, tracks_subagents: true };
-    expect(buildAgentTraceFilter(agent, "default")).toBe(
-      "(gen_ai_root_agent_name = 'support-agent' OR " +
-        "(gen_ai_root_agent_name IS NULL AND gen_ai_agent_name = 'support-agent')) " +
-        `AND ${ENV_LESS}`,
+    const byName =
+      "(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') " +
+      "AND gen_ai_agent_id = 'support-agent'))";
+    const rolledUp = `(gen_ai_root_agent_name = 'support-agent' OR (gen_ai_root_agent_name IS NULL AND ${byName}))`;
+    expect(buildAgentTraceFilter(agent, "default")).toBe(`${rolledUp} AND ${ENV_LESS}`);
+    // Each optional column is tracked on its own: no owner column drops only the name fallback.
+    expect(buildAgentTraceFilter({ ...agent, has_owner_column: false }, "default")).toBe(
+      `gen_ai_root_agent_name = 'support-agent' AND ${ENV_LESS}`,
     );
-    // An agent with a stable id keeps its id predicate.
+    // No env column drops only the env-less clause and keeps the legacy name fallback.
+    expect(buildAgentTraceFilter({ ...agent, has_env_column: false }, "default")).toBe(rolledUp);
+    // Neither column: the root alone.
+    expect(
+      buildAgentTraceFilter(
+        { ...agent, has_owner_column: false, has_env_column: false },
+        "default",
+      ),
+    ).toBe("gen_ai_root_agent_name = 'support-agent'");
+    // Agents scope by name, so one with an id rolls up the same way.
     expect(buildAgentTraceFilter({ ...agentWithId, tracks_subagents: true }, "default")).toBe(
-      `gen_ai_agent_id = 'agent-123' AND ${ENV_LESS}`,
+      `${rolledUp} AND ${ENV_LESS}`,
     );
   });
 

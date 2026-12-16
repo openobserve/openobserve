@@ -65,6 +65,20 @@ pub fn map_to_gen_ai_operation_name(
     _resource_attributes: &HashMap<String, json::Value>,
     scope: Option<&ScopeInfo<'_>>,
 ) -> &'static str {
+    // Claude Code names the operation in the span name, which no attribute can override; a
+    // tool's child spans are plain spans.
+    if let Some(kind) = scope
+        .and_then(|s| s.span_name)
+        .and_then(emitter::claude_code_span_kind)
+    {
+        return match kind {
+            "llm_request" => "chat",
+            "tool" => "execute_tool",
+            "interaction" => "invoke_agent",
+            _ => "span",
+        };
+    }
+
     // Priority 0: Vercel AI SDK operation id, so a wrapper span is never classified as a call.
     if let Some(op) = vercel_operation_id(attributes, scope).and_then(map_vercel_operation_id) {
         return op;
@@ -93,19 +107,6 @@ pub fn map_to_gen_ai_operation_name(
             "embedding" => return "embeddings",
             _ => {}
         }
-    }
-
-    // Claude Code names the operation in the span name; a tool's child spans are plain spans.
-    if let Some(kind) = scope
-        .and_then(|s| s.span_name)
-        .and_then(emitter::claude_code_span_kind)
-    {
-        return match kind {
-            "llm_request" => "chat",
-            "tool" => "execute_tool",
-            "interaction" => "invoke_agent",
-            _ => "span",
-        };
     }
 
     // VoltAgent: `span.type` names the span's role; the agent root has none of its own.
@@ -234,14 +235,16 @@ pub fn map_to_gen_ai_operation_name(
     "span"
 }
 
-/// Whether a span is an LLM span: a shared marker key, or an emitter identified by its scope
-/// or span name alone (Vercel AI SDK scope `ai`, VoltAgent, Claude Code).
+/// Whether a span is an LLM span: a dotted marker key (raw OTLP attributes are never
+/// flattened), or an emitter identified by its scope or span name alone.
 pub fn is_llm_trace(
     attributes: &HashMap<String, json::Value>,
     scope_name: Option<&str>,
     span_name: &str,
 ) -> bool {
-    config::meta::gen_ai::has_llm_span_marker(|key| attributes.contains_key(key))
+    config::meta::gen_ai::LLM_SPAN_MARKER_KEYS
+        .iter()
+        .any(|key| attributes.contains_key(*key))
         || matches!(scope_name, Some("ai" | emitter::VOLTAGENT_SCOPE))
         || emitter::claude_code_span_kind(span_name).is_some()
 }
@@ -731,6 +734,15 @@ mod tests {
             ("prompt", "y"),
         ]);
         assert!(!is_llm_trace(&attrs, None, "GET /"));
+    }
+
+    #[test]
+    fn test_is_llm_trace_ignores_stored_forms_of_marker_keys() {
+        // `tool.name` is stored as `tool_name`; on a raw span that key is any app's own.
+        for key in ["tool_name", "agent_name", "input_value"] {
+            let attrs = make_attributes(vec![(key, "x")]);
+            assert!(!is_llm_trace(&attrs, None, "GET /"), "{key}");
+        }
     }
 
     #[test]

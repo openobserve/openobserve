@@ -126,15 +126,6 @@ static LLM_SPAN_MARKER_KEYS_FLATTENED: std::sync::LazyLock<Vec<String>> =
             .collect()
     });
 
-/// Whether a span or record carries an LLM marker key, dotted (raw OTLP attributes) or
-/// flattened (stored records).
-pub fn has_llm_span_marker(contains_key: impl Fn(&str) -> bool) -> bool {
-    LLM_SPAN_MARKER_KEYS.iter().any(|key| contains_key(key))
-        || LLM_SPAN_MARKER_KEYS_FLATTENED
-            .iter()
-            .any(|key| contains_key(key))
-}
-
 /// Org-level fallback mapping for normalizing Gen-AI agent identity.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct GenAiAgentMappingConfig {
@@ -351,6 +342,15 @@ pub fn strip_harness(text: &str, patterns: &[CompiledHarnessPattern]) -> Harness
         None
     };
     HarnessStripped { text, hidden, only }
+}
+
+/// Whether a span or record carries an LLM marker key, dotted (raw OTLP attributes) or
+/// flattened (stored records).
+pub fn has_llm_span_marker(contains_key: impl Fn(&str) -> bool) -> bool {
+    LLM_SPAN_MARKER_KEYS.iter().any(|key| contains_key(key))
+        || LLM_SPAN_MARKER_KEYS_FLATTENED
+            .iter()
+            .any(|key| contains_key(key))
 }
 
 impl GenAiAgentMappingConfig {

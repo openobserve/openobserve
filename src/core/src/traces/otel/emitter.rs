@@ -28,123 +28,6 @@ use super::extractors::usage::{
 /// Instrumentation scope of VoltAgent's tracer (`@voltagent/core`).
 pub const VOLTAGENT_SCOPE: &str = "@voltagent/core";
 
-/// The span fields detection and profiles read.
-#[derive(Clone, Copy)]
-pub struct SpanView<'a> {
-    pub attributes: &'a HashMap<String, json::Value>,
-    pub scope: &'a str,
-    pub name: &'a str,
-}
-
-impl SpanView<'_> {
-    fn str(&self, key: &str) -> Option<&str> {
-        self.attributes.get(key).and_then(|v| v.as_str())
-    }
-
-    fn has(&self, key: &str) -> bool {
-        self.attributes.contains_key(key)
-    }
-
-    fn has_prefix(&self, prefix: &str) -> bool {
-        self.attributes.keys().any(|k| k.starts_with(prefix))
-    }
-}
-
-/// Who produced a span.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Emitter {
-    ClaudeCode,
-    VercelAi,
-    Langfuse,
-    OpenInference,
-    OpenLlmetry,
-    VoltAgent,
-    Logfire,
-    PydanticAi,
-    Pipecat,
-    /// Plain OTel GenAI semconv, and every emitter not listed above.
-    Semconv,
-}
-
-/// Claude Code names every span `claude_code.<kind>`; returns the kind (`llm_request`, `tool`, …).
-pub fn claude_code_span_kind(span_name: &str) -> Option<&str> {
-    span_name.strip_prefix("claude_code.")
-}
-
-/// Detects the emitter once per span; first match wins.
-pub fn detect(span: &SpanView<'_>) -> Emitter {
-    if claude_code_span_kind(span.name).is_some() {
-        Emitter::ClaudeCode
-    } else if span.has("ai.operationId") || (span.scope == "ai" && span.name.starts_with("ai.")) {
-        // The legacy `ai.*` shape; `@ai-sdk/otel`'s semconv integration (also scope `ai`)
-        // names spans `chat …` / `invoke_agent …` and falls to `Semconv`.
-        Emitter::VercelAi
-    } else if span.has("langfuse.observation.type") {
-        Emitter::Langfuse
-    } else if span.has("openinference.span.kind")
-        || span.scope.starts_with("openinference.instrumentation")
-        || span.scope.starts_with("@arizeai/openinference")
-    {
-        Emitter::OpenInference
-    } else if span.has("llm.request.type") || span.has("traceloop.span.kind") {
-        Emitter::OpenLlmetry
-    } else if span.scope == VOLTAGENT_SCOPE {
-        Emitter::VoltAgent
-    } else if span.scope.starts_with("logfire.") {
-        Emitter::Logfire
-    } else if span.scope == "pydantic-ai" {
-        Emitter::PydanticAi
-    } else if span.scope == "pipecat" {
-        Emitter::Pipecat
-    } else {
-        Emitter::Semconv
-    }
-}
-
-/// Whether an emitter's input count includes cache read and write tokens, when the counts on
-/// the span do not settle it (see `Usage::normalize`).
-pub enum InputCache {
-    Included,
-    Excluded,
-    /// Included, except on the listed raw-count paths.
-    ExcludedOn(&'static [RawCountPath]),
-}
-
-/// A path that passes the provider's raw input count, which excludes cache.
-pub struct RawCountPath {
-    /// Instrumentation scope; empty matches any.
-    pub scope: &'static str,
-    /// Span name; empty matches any.
-    pub span_name: &'static str,
-    /// Lowercase substrings of the provider or model.
-    pub provider_or_model: &'static [&'static str],
-}
-
-/// How to read one emitter's spans.
-pub struct Profile {
-    pub emitter: Emitter,
-    /// Usage keys; tables tried in order, the first positive value per field wins.
-    pub usage: &'static [&'static [UsageKey]],
-    pub input_cache: InputCache,
-    /// Emitter-reported USD cost keys, after the common `gen_ai.usage.cost`.
-    pub cost: &'static [CostKey],
-    /// Tried before the generic model, provider, session and tool-name key lists.
-    pub model_keys: &'static [&'static str],
-    pub provider_keys: &'static [&'static str],
-    pub session_keys: &'static [&'static str],
-    pub tool_name_keys: &'static [&'static str],
-}
-
-/// Agent identity an emitter reports outside the `gen_ai.agent.*` attributes.
-pub struct EmitterAgent {
-    /// The innermost agent that made the span, when the span says which.
-    pub name: Option<String>,
-    /// The top-level agent of the run; the span's usage rolls up to it.
-    pub root: String,
-    /// An id that names one run of an agent, never an agent.
-    pub run_id: Option<String>,
-}
-
 const ANTHROPIC: &[&str] = &["anthropic", "claude"];
 
 /// OTel GenAI semconv keys, including the renamed and deprecated spellings emitters still send.
@@ -410,6 +293,18 @@ static LOGFIRE: Profile = Profile {
     tool_name_keys: &[],
 };
 
+/// llama-index methods that wrap the inner `chat`/`complete` call, which alone carries the data.
+const LLAMA_INDEX_WRAPPER_METHODS: &[&str] = &[
+    "predict",
+    "apredict",
+    "stream",
+    "astream",
+    "structured_predict",
+    "astructured_predict",
+    "predict_and_call",
+    "apredict_and_call",
+];
+
 /// Operations whose spans roll up their descendants' usage.
 const AGGREGATE_OPERATIONS: &[&str] = &["invoke_agent", "invoke_workflow", "chain", "task"];
 
@@ -422,6 +317,58 @@ const VERCEL_ROOT_OPERATION_IDS: &[&str] = &[
     "ai.embed",
     "ai.embedMany",
 ];
+
+/// Keys naming the provider or the model, in any emitter's spelling.
+const PROVIDER_OR_MODEL_KEYS: &[&str] = &[
+    "gen_ai.provider.name",
+    "gen_ai.system",
+    "llm.provider",
+    "llm.system",
+    "ai.model.provider",
+    "gen_ai.request.model",
+    "gen_ai.response.model",
+    "llm.model_name",
+    "ai.model.id",
+    "model",
+];
+
+/// The span fields detection and profiles read.
+#[derive(Clone, Copy)]
+pub struct SpanView<'a> {
+    pub attributes: &'a HashMap<String, json::Value>,
+    pub scope: &'a str,
+    pub name: &'a str,
+}
+
+impl SpanView<'_> {
+    fn str(&self, key: &str) -> Option<&str> {
+        self.attributes.get(key).and_then(|v| v.as_str())
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.attributes.contains_key(key)
+    }
+
+    fn has_prefix(&self, prefix: &str) -> bool {
+        self.attributes.keys().any(|k| k.starts_with(prefix))
+    }
+}
+
+/// Who produced a span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Emitter {
+    ClaudeCode,
+    VercelAi,
+    Langfuse,
+    OpenInference,
+    OpenLlmetry,
+    VoltAgent,
+    Logfire,
+    PydanticAi,
+    Pipecat,
+    /// Plain OTel GenAI semconv, and every emitter not listed above.
+    Semconv,
+}
 
 impl Emitter {
     pub fn profile(self) -> &'static Profile {
@@ -440,37 +387,69 @@ impl Emitter {
     }
 }
 
+/// How to read one emitter's spans.
+pub struct Profile {
+    pub emitter: Emitter,
+    /// Usage keys; tables tried in order, the first positive value per field wins.
+    pub usage: &'static [&'static [UsageKey]],
+    pub input_cache: InputCache,
+    /// Emitter-reported USD cost keys, after the common `gen_ai.usage.cost`.
+    pub cost: &'static [CostKey],
+    /// Tried before the generic model, provider, session and tool-name key lists.
+    pub model_keys: &'static [&'static str],
+    pub provider_keys: &'static [&'static str],
+    pub session_keys: &'static [&'static str],
+    pub tool_name_keys: &'static [&'static str],
+}
+
 impl Profile {
     /// Usage in the stored convention.
     pub fn usage(&self, span: &SpanView<'_>) -> Usage {
+        // A Claude Code span with none of its own counts may carry the spec's, whose input
+        // includes cache.
+        let spec_counts = self.emitter == Emitter::ClaudeCode
+            && !CLAUDE_CODE_USAGE
+                .iter()
+                .any(|UsageKey(key, _)| span.has(key));
+        let native = if spec_counts {
+            RawUsage::read(span.attributes, &[SEMCONV_USAGE])
+        } else {
+            self.native_raw(span)
+        };
+        // Langfuse details only fill what the emitter did not report; the convention is the
+        // one of whichever report supplied the input.
+        let raw = match span.attributes.get("langfuse.observation.usage_details") {
+            Some(details) => native.filled_from(read_langfuse_usage(details)),
+            None => native,
+        };
+        let native_input = native.has_input();
+        Usage::normalize(raw, || {
+            spec_counts || !native_input || self.input_includes_cache(span)
+        })
+    }
+
+    /// Counts under the emitter's own keys, as it reported them.
+    fn native_raw(&self, span: &SpanView<'_>) -> RawUsage {
         let mut raw = RawUsage::read(span.attributes, self.usage);
-        match self.emitter {
-            Emitter::Langfuse => {
-                if let Some(details) = span.attributes.get("langfuse.observation.usage_details") {
-                    let blob = read_langfuse_usage(details);
-                    if !blob.is_empty() {
-                        raw = blob;
-                    }
-                }
+        if self.emitter == Emitter::VercelAi {
+            // v7 Legacy writes `inputTokenDetails.*`, and its `inputTokens` is the total
+            // including them; the era, not the provider, fixes the convention.
+            if raw.uncached_input.unwrap_or(0) == 0
+                && (span.has("ai.usage.inputTokenDetails.cacheReadTokens")
+                    || span.has("ai.usage.inputTokenDetails.cacheWriteTokens"))
+                && let Some(input) = raw.input.filter(|input| *input > 0)
+            {
+                let cache = raw
+                    .cache_read
+                    .unwrap_or(0)
+                    .saturating_add(raw.cache_write.unwrap_or(0));
+                raw.uncached_input = Some(input.saturating_sub(cache));
             }
-            Emitter::VercelAi => {
-                // v7 Legacy writes `inputTokenDetails.*`, and its `inputTokens` is the total
-                // including them; the era, not the provider, fixes the convention.
-                if raw.uncached_input.is_none()
-                    && (span.has("ai.usage.inputTokenDetails.cacheReadTokens")
-                        || span.has("ai.usage.inputTokenDetails.cacheWriteTokens"))
-                    && let Some(input) = raw.input
-                {
-                    let cache = raw.cache_read.unwrap_or(0) + raw.cache_write.unwrap_or(0);
-                    raw.uncached_input = Some(input - cache);
-                }
-                if let Some(metadata) = span.attributes.get("ai.response.providerMetadata") {
-                    read_vercel_provider_metadata(metadata, &mut raw);
-                }
+            if let Some(metadata) = span.attributes.get("ai.response.providerMetadata") {
+                read_vercel_provider_metadata(metadata, &mut raw);
             }
-            _ => {}
         }
-        Usage::normalize(raw, || self.input_includes_cache(span))
+        raw
     }
 
     fn input_includes_cache(&self, span: &SpanView<'_>) -> bool {
@@ -484,9 +463,7 @@ impl Profile {
     /// Emitter-reported cost in USD, keyed like pricing output; empty when none.
     pub fn cost(&self, span: &SpanView<'_>) -> HashMap<String, f64> {
         let mut cost = read_cost(span.attributes, &[COMMON_COST, self.cost]);
-        if self.emitter == Emitter::Langfuse
-            && let Some(details) = span.attributes.get("langfuse.observation.cost_details")
-        {
+        if let Some(details) = span.attributes.get("langfuse.observation.cost_details") {
             read_langfuse_cost(details, &mut cost);
         }
         cost
@@ -532,6 +509,12 @@ impl Profile {
             // span, which alone carries messages and usage.
             Emitter::OpenInference
                 if is_call
+                    && span.scope.ends_with("llama_index")
+                    && span
+                        .name
+                        .rsplit('.')
+                        .next()
+                        .is_some_and(|method| LLAMA_INDEX_WRAPPER_METHODS.contains(&method))
                     && !reported
                     && !span.has_prefix("llm.input_messages.")
                     && !span.has_prefix("llm.prompts.") =>
@@ -553,6 +536,25 @@ impl Profile {
     }
 }
 
+/// Whether an emitter's input count includes cache read and write tokens, when the counts on
+/// the span do not settle it (see `Usage::normalize`).
+pub enum InputCache {
+    Included,
+    Excluded,
+    /// Included, except on the listed raw-count paths.
+    ExcludedOn(&'static [RawCountPath]),
+}
+
+/// A path that passes the provider's raw input count, which excludes cache.
+pub struct RawCountPath {
+    /// Instrumentation scope; empty matches any.
+    pub scope: &'static str,
+    /// Span name; empty matches any.
+    pub span_name: &'static str,
+    /// Lowercase substrings of the provider or model.
+    pub provider_or_model: &'static [&'static str],
+}
+
 impl RawCountPath {
     fn matches(&self, span: &SpanView<'_>) -> bool {
         (self.scope.is_empty() || span.scope == self.scope)
@@ -562,6 +564,51 @@ impl RawCountPath {
                 .filter_map(|k| span.str(k))
                 .map(str::to_ascii_lowercase)
                 .any(|v| self.provider_or_model.iter().any(|n| v.contains(n)))
+    }
+}
+
+/// Agent identity an emitter reports outside the `gen_ai.agent.*` attributes.
+pub struct EmitterAgent {
+    /// The innermost agent that made the span, when the span says which.
+    pub name: Option<String>,
+    /// The top-level agent of the run; the span's usage rolls up to it.
+    pub root: String,
+    /// An id that names one run of an agent, never an agent.
+    pub run_id: Option<String>,
+}
+
+/// Claude Code names every span `claude_code.<kind>`; returns the kind (`llm_request`, `tool`, …).
+pub fn claude_code_span_kind(span_name: &str) -> Option<&str> {
+    span_name.strip_prefix("claude_code.")
+}
+
+/// Detects the emitter once per span; first match wins.
+pub fn detect(span: &SpanView<'_>) -> Emitter {
+    if claude_code_span_kind(span.name).is_some() {
+        Emitter::ClaudeCode
+    } else if span.has("ai.operationId") || (span.scope == "ai" && span.name.starts_with("ai.")) {
+        // The legacy `ai.*` shape; `@ai-sdk/otel`'s semconv integration (also scope `ai`)
+        // names spans `chat …` / `invoke_agent …` and falls to `Semconv`.
+        Emitter::VercelAi
+    } else if span.has("langfuse.observation.type") {
+        Emitter::Langfuse
+    } else if span.has("openinference.span.kind")
+        || span.scope.starts_with("openinference.instrumentation")
+        || span.scope.starts_with("@arizeai/openinference")
+    {
+        Emitter::OpenInference
+    } else if span.has("llm.request.type") || span.has("traceloop.span.kind") {
+        Emitter::OpenLlmetry
+    } else if span.scope == VOLTAGENT_SCOPE {
+        Emitter::VoltAgent
+    } else if span.scope.starts_with("logfire.") {
+        Emitter::Logfire
+    } else if span.scope == "pydantic-ai" {
+        Emitter::PydanticAi
+    } else if span.scope == "pipecat" {
+        Emitter::Pipecat
+    } else {
+        Emitter::Semconv
     }
 }
 
@@ -578,28 +625,19 @@ fn claude_code_agent(span: &SpanView<'_>, resource: &HashMap<String, json::Value
     let name = match (claude_code_span_kind(span.name), &run_id) {
         // Only these spans carry `agent_id` when a subagent made them.
         (Some("llm_request" | "tool" | "interaction"), None) => Some(root.clone()),
-        (Some("llm_request"), Some(_)) => span.str("query_source_safe").and_then(|source| {
-            let kind = source.strip_prefix("agent.")?;
-            Some(kind.strip_prefix("builtin.").unwrap_or(kind).to_string())
-        }),
+        (Some("llm_request"), Some(_)) => span
+            .str("query_source_safe")
+            .and_then(|source| match source {
+                "agent.custom" => Some("custom"),
+                _ => source
+                    .strip_prefix("agent.builtin.")
+                    .filter(|kind| !kind.is_empty()),
+            })
+            .map(str::to_string),
         _ => None,
     };
     EmitterAgent { name, root, run_id }
 }
-
-/// Keys naming the provider or the model, in any emitter's spelling.
-const PROVIDER_OR_MODEL_KEYS: &[&str] = &[
-    "gen_ai.provider.name",
-    "gen_ai.system",
-    "llm.provider",
-    "llm.system",
-    "ai.model.provider",
-    "gen_ai.request.model",
-    "gen_ai.response.model",
-    "llm.model_name",
-    "ai.model.id",
-    "model",
-];
 
 #[cfg(test)]
 mod tests {
@@ -714,6 +752,7 @@ mod tests {
         for (source, expected) in [
             ("agent.builtin.general-purpose", Some("general-purpose")),
             ("agent.custom", Some("custom")),
+            ("agent.teammate.reviewer", None),
             ("compact", None),
         ] {
             assert_eq!(

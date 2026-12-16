@@ -44,6 +44,10 @@ pub enum UsageField {
     CacheWriteAdded,
     /// Reasoning tokens, a subset of `Output`.
     Reasoning,
+    /// Output tokens other than reasoning (audio, …).
+    OutputParts,
+    /// Output tokens excluding reasoning and the other parts, which are reported beside it.
+    OutputBase,
 }
 
 /// An attribute key and the count it carries.
@@ -77,22 +81,26 @@ impl CostField {
 #[derive(Clone, Copy, Debug)]
 pub struct CostKey(pub &'static str, pub CostField);
 
-/// Counts as the emitter reported them; zero means not reported.
+/// Counts as an emitter reported them: `Some(0)` is a reported zero, `None` is absent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RawUsage {
     pub input: Option<i64>,
     pub uncached_input: Option<i64>,
     pub output: Option<i64>,
+    pub output_base: Option<i64>,
     pub total: Option<i64>,
     pub cache_read: Option<i64>,
     pub cache_write: Option<i64>,
     pub cache_read_added: Option<i64>,
     pub cache_write_added: Option<i64>,
     pub reasoning: Option<i64>,
+    pub output_parts: Option<i64>,
+    /// Set by a merge: the cache counts sit outside the input, as the input's report counted.
+    pub cache_outside_input: bool,
 }
 
 impl RawUsage {
-    /// The first positive value per field, trying `tables` in order.
+    /// The first positive value per field, else a reported zero, trying `tables` in order.
     pub fn read(attributes: &HashMap<String, json::Value>, tables: &[&[UsageKey]]) -> Self {
         let mut raw = Self::default();
         for UsageKey(key, field) in tables.iter().flat_map(|t| t.iter()) {
@@ -103,27 +111,73 @@ impl RawUsage {
         raw
     }
 
-    /// Sets `field` unless it already has a value; zero and negative values are not reports.
+    /// Reports `value` for `field`; a later positive value replaces a zero, never another
+    /// positive one. Negative values are not reports.
     pub fn set(&mut self, field: UsageField, value: i64) {
-        if value <= 0 {
+        if value < 0 {
             return;
         }
         let slot = match field {
             UsageField::Input => &mut self.input,
             UsageField::UncachedInput => &mut self.uncached_input,
             UsageField::Output => &mut self.output,
+            UsageField::OutputBase => &mut self.output_base,
             UsageField::Total => &mut self.total,
             UsageField::CacheRead => &mut self.cache_read,
             UsageField::CacheWrite => &mut self.cache_write,
             UsageField::CacheReadAdded => &mut self.cache_read_added,
             UsageField::CacheWriteAdded => &mut self.cache_write_added,
             UsageField::Reasoning => &mut self.reasoning,
+            UsageField::OutputParts => &mut self.output_parts,
         };
-        slot.get_or_insert(value);
+        if slot.is_none_or(|v| v == 0 && value > 0) {
+            *slot = Some(value);
+        }
     }
 
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
+    /// Whether an input count, in either form, was reported; an explicit zero is one.
+    pub fn has_input(&self) -> bool {
+        self.input.is_some() || self.uncached_input.is_some()
+    }
+
+    /// Fills each field `self` lacks from `other`; a reported field of `self`, zero included,
+    /// wins. Input and its cache dialect come from one report, so the convention is its own.
+    pub fn filled_from(self, other: Self) -> Self {
+        let source = if !self.has_input() && other.has_input() {
+            &other
+        } else {
+            &self
+        };
+        Self {
+            input: source.input,
+            uncached_input: source.uncached_input,
+            output: self.output.or(other.output),
+            // A reported native output total already counts the parts.
+            output_base: if self.output.is_some() {
+                None
+            } else {
+                self.output_base.or(other.output_base)
+            },
+            total: self.total.or(other.total),
+            cache_read: reported(self.cache_read, self.cache_read_added)
+                .or(reported(other.cache_read, other.cache_read_added)),
+            cache_write: reported(self.cache_write, self.cache_write_added)
+                .or(reported(other.cache_write, other.cache_write_added)),
+            cache_read_added: None,
+            cache_write_added: None,
+            reasoning: self.reasoning.or(other.reasoning),
+            output_parts: self.output_parts.or(other.output_parts),
+            cache_outside_input: source.cache_is_outside_input(),
+        }
+    }
+
+    /// Whether the cache counts are outside the input count: set by a merge, or only the
+    /// dialect's own cache keys were reported.
+    fn cache_is_outside_input(&self) -> bool {
+        let positive = |v: Option<i64>| v.filter(|v| *v > 0);
+        self.cache_outside_input
+            || (positive(self.cache_read).is_none() && positive(self.cache_read_added).is_some())
+            || (positive(self.cache_write).is_none() && positive(self.cache_write_added).is_some())
     }
 }
 
@@ -137,19 +191,36 @@ pub struct Usage {
     pub cache_read: Option<i64>,
     pub cache_write: Option<i64>,
     pub reasoning: Option<i64>,
+    /// Output tokens other than reasoning (audio, …) reported without an output count.
+    pub output_parts: Option<i64>,
 }
 
 impl Usage {
     /// Normalises `raw`. `input_includes_cache` is the profile's rule; it is asked only when the
     /// counts themselves do not settle the question.
     pub fn normalize(raw: RawUsage, input_includes_cache: impl FnOnce() -> bool) -> Self {
-        let cache_read = raw.cache_read.or(raw.cache_read_added);
-        let cache_write = raw.cache_write.or(raw.cache_write_added);
-        let cache = cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
-        let added_only = (raw.cache_read.is_none() && raw.cache_read_added.is_some())
-            || (raw.cache_write.is_none() && raw.cache_write_added.is_some());
+        // The reported counts are rebuilt first, with their explicit zeros: the convention
+        // check below needs a zero uncached count and the rebuilt output. Zeros are dropped last.
+        let hidden = raw
+            .reasoning
+            .unwrap_or(0)
+            .saturating_add(raw.output_parts.unwrap_or(0));
+        let reported_output = raw
+            .output
+            .or_else(|| raw.output_base.map(|base| base.saturating_add(hidden)));
+        let added_only = raw.cache_is_outside_input();
+        let cache_read = reported(raw.cache_read, raw.cache_read_added);
+        let cache_write = reported(raw.cache_write, raw.cache_write_added);
+        // Counts are summed saturating: stored counts are Int64 and a sum cannot wrap.
+        let cache = cache_read
+            .unwrap_or(0)
+            .saturating_add(cache_write.unwrap_or(0));
 
-        let input = match (raw.input, raw.uncached_input) {
+        // A zero input total never overrides a positive uncached count of the same report.
+        let input_total = raw
+            .input
+            .filter(|input| *input > 0 || raw.uncached_input.is_none_or(|u| u == 0));
+        let input = match (input_total, raw.uncached_input) {
             (Some(input), uncached) => {
                 let includes = if cache == 0 {
                     true
@@ -158,31 +229,40 @@ impl Usage {
                     false
                 } else if uncached == Some(input) {
                     false
-                } else if uncached.is_some_and(|u| u + cache == input) {
+                } else if uncached.is_some_and(|u| u.saturating_add(cache) == input) {
                     true
-                } else if raw
-                    .total
-                    .is_some_and(|t| t == input + raw.output.unwrap_or(0) + cache)
-                {
+                } else if raw.total.is_some_and(|t| {
+                    t == input
+                        .saturating_add(reported_output.unwrap_or(0))
+                        .saturating_add(cache)
+                }) {
                     false
                 } else {
                     input_includes_cache()
                 };
-                Some(if includes { input } else { input + cache })
+                Some(if includes {
+                    input
+                } else {
+                    input.saturating_add(cache)
+                })
             }
-            (None, Some(uncached)) => Some(uncached + cache),
+            (None, Some(uncached)) => Some(uncached.saturating_add(cache)),
             (None, None) => None,
         };
 
-        let computed_total = (input.is_some() || raw.output.is_some())
-            .then(|| input.unwrap_or(0) + raw.output.unwrap_or(0));
+        // A count of zero is not stored.
+        let positive = |v: Option<i64>| v.filter(|v| *v > 0);
+        let (input, output) = (positive(input), positive(reported_output));
+        let computed_total = (input.is_some() || output.is_some())
+            .then(|| input.unwrap_or(0).saturating_add(output.unwrap_or(0)));
         Self {
             input,
-            output: raw.output,
-            total: raw.total.max(computed_total),
-            cache_read,
-            cache_write,
-            reasoning: raw.reasoning,
+            output,
+            total: positive(raw.total).max(computed_total),
+            cache_read: positive(cache_read),
+            cache_write: positive(cache_write),
+            reasoning: positive(raw.reasoning),
+            output_parts: positive(raw.output_parts),
         }
     }
 
@@ -192,7 +272,37 @@ impl Usage {
 
     /// Cache read plus cache write, the part of `input` billed at cache rates.
     pub fn cache(&self) -> i64 {
-        self.cache_read.unwrap_or(0) + self.cache_write.unwrap_or(0)
+        self.cache_read
+            .unwrap_or(0)
+            .saturating_add(self.cache_write.unwrap_or(0))
+    }
+
+    /// Output tokens no visible text accounts for: reasoning plus the other reported parts.
+    pub fn hidden_output(&self) -> i64 {
+        self.reasoning
+            .unwrap_or(0)
+            .saturating_add(self.output_parts.unwrap_or(0))
+    }
+
+    /// Cache and output parts are parts of input and output, so each bounds its total from
+    /// below. Applied after estimation, so a part never stands in for a missing total.
+    pub fn with_lower_bounds(mut self) -> Self {
+        let cache = self.cache();
+        if cache > 0 {
+            self.input = Some(self.input.unwrap_or(0).max(cache));
+        }
+        let hidden = self.hidden_output();
+        if hidden > 0 {
+            self.output = Some(self.output.unwrap_or(0).max(hidden));
+        }
+        if self.input.is_some() || self.output.is_some() {
+            let sum = self
+                .input
+                .unwrap_or(0)
+                .saturating_add(self.output.unwrap_or(0));
+            self.total = self.total.max(Some(sum));
+        }
+        self
     }
 }
 
@@ -219,27 +329,32 @@ pub fn read_langfuse_usage(value: &json::Value) -> RawUsage {
                 .iter()
                 .filter(|(k, _)| k.starts_with(prefix) && !skip.contains(&k.as_str()))
                 .filter_map(|(_, v)| extract_i64(v))
-                .sum()
+                .fold(0, i64::saturating_add)
         };
         let cache_keys = ["input_cache_read", "input_cache_creation"];
         raw.set(
             UsageField::UncachedInput,
-            input + detail_sum("input_", &cache_keys),
+            input.saturating_add(detail_sum("input_", &cache_keys)),
         );
+        // The base excludes its details; they stay separate so a merge can rebuild the total
+        // from the merged parts without counting another report's reasoning twice.
+        if let Some(output) = int("output") {
+            raw.set(UsageField::OutputBase, output);
+        }
         raw.set(
-            UsageField::Output,
-            int("output").unwrap_or(0) + detail_sum("output_", &[]),
+            UsageField::OutputParts,
+            detail_sum("output_", &["output_reasoning"]),
         );
-        raw.set(
-            UsageField::CacheReadAdded,
-            int("input_cache_read").unwrap_or(0),
-        );
-        raw.set(
-            UsageField::CacheWriteAdded,
-            int("input_cache_creation").unwrap_or(0),
-        );
-        raw.set(UsageField::Reasoning, int("output_reasoning").unwrap_or(0));
-        raw.set(UsageField::Total, int("total").unwrap_or(0));
+        for (field, key) in [
+            (UsageField::CacheReadAdded, "input_cache_read"),
+            (UsageField::CacheWriteAdded, "input_cache_creation"),
+            (UsageField::Reasoning, "output_reasoning"),
+            (UsageField::Total, "total"),
+        ] {
+            if let Some(v) = int(key) {
+                raw.set(field, v);
+            }
+        }
         return raw;
     }
 
@@ -343,8 +458,7 @@ pub fn read_vercel_provider_metadata(value: &json::Value, raw: &mut RawUsage) {
     }
 }
 
-/// The first positive USD value per cost field, trying `tables` in order. A partial report gets
-/// its `total` from the parts.
+/// The first positive USD value per cost field, trying `tables` in order.
 pub fn read_cost(
     attributes: &HashMap<String, json::Value>,
     tables: &[&[CostKey]],
@@ -382,6 +496,12 @@ pub fn read_langfuse_cost(value: &json::Value, cost: &mut HashMap<String, f64>) 
     }
 }
 
+/// One cache count from its two slots: a positive value, else a reported zero, else absent.
+fn reported(plain: Option<i64>, added: Option<i64>) -> Option<i64> {
+    let positive = |v: Option<i64>| v.filter(|v| *v > 0);
+    positive(plain).or(positive(added)).or(plain).or(added)
+}
+
 /// A USD amount: a number, a numeric string, or a string with a `USD` suffix (Quarkus writes
 /// `Cost.toString()`, e.g. `0.00123USD`). Other currencies are not converted.
 fn usd(value: &json::Value) -> Option<f64> {
@@ -404,6 +524,10 @@ mod tests {
         let mut r = RawUsage::default();
         f(&mut r);
         r
+    }
+
+    fn never_asked() -> bool {
+        panic!("the counts settle it")
     }
 
     #[test]
@@ -523,6 +647,194 @@ mod tests {
         });
         let u = Usage::normalize(read_langfuse_usage(&anthropic), || panic!("settled"));
         assert_eq!(u.input, Some(1000));
+    }
+
+    #[test]
+    fn a_native_field_wins_and_langfuse_fills_only_the_gaps() {
+        let details = json::json!({
+            "input": 200, "output": 100, "input_cache_read": 700, "input_cache_creation": 100
+        });
+        let langfuse = read_langfuse_usage(&details);
+        // Native cache miss and write; Langfuse supplies the read: the counts settle it.
+        let native = raw(|r| {
+            r.input = Some(200);
+            r.cache_write = Some(100);
+        });
+        let u = Usage::normalize(native.filled_from(langfuse), never_asked);
+        assert_eq!(
+            (u.input, u.cache_read, u.cache_write),
+            (Some(1000), Some(700), Some(100))
+        );
+        // A native count that already includes its cache is not raised by Langfuse's.
+        let native = raw(|r| {
+            r.input = Some(1000);
+            r.cache_read = Some(700);
+        });
+        let u = Usage::normalize(native.filled_from(langfuse), || true);
+        assert_eq!((u.input, u.cache_write), (Some(1000), Some(100)));
+        // Conflicting Langfuse counts never replace native ones.
+        let native = raw(|r| {
+            r.input = Some(200);
+            r.output = Some(100);
+            r.cache_read = Some(700);
+            r.cache_write = Some(100);
+        });
+        let conflicting = read_langfuse_usage(&json::json!({
+            "input": 400, "output": 160, "input_cache_read": 700, "input_cache_creation": 100
+        }));
+        let u = Usage::normalize(native.filled_from(conflicting), never_asked);
+        assert_eq!((u.input, u.output), (Some(1000), Some(100)));
+        // With nothing native, Langfuse's report is taken whole.
+        assert_eq!(
+            Usage::normalize(RawUsage::default().filled_from(langfuse), never_asked),
+            Usage::normalize(langfuse, never_asked)
+        );
+    }
+
+    #[test]
+    fn reasoning_is_merged_once_and_added_to_the_other_output_parts() {
+        let audio = read_langfuse_usage(&json::json!({
+            "input": 10, "output_audio": 40, "output_reasoning": 5
+        }));
+        // Native reasoning wins over Langfuse's; audio is a separate part.
+        let native = raw(|r| r.reasoning = Some(7));
+        let u = Usage::normalize(native.filled_from(audio), || true);
+        assert_eq!((u.reasoning, u.output_parts), (Some(7), Some(40)));
+        assert_eq!(u.hidden_output(), 47);
+        assert_eq!(u.with_lower_bounds().output, Some(47));
+    }
+
+    #[test]
+    fn langfuse_output_details_alone_are_parts_not_an_output_count() {
+        let details = json::json!({ "input": 10, "output_audio": 40, "output_reasoning": 7 });
+        let u = Usage::normalize(read_langfuse_usage(&details), || true);
+        assert_eq!(
+            (u.output, u.output_parts, u.reasoning),
+            (None, Some(40), Some(7))
+        );
+        assert_eq!(u.with_lower_bounds().output, Some(47));
+        // Beside a base count they are added back into it.
+        let details = json::json!({ "input": 10, "output": 5, "output_audio": 40 });
+        let u = Usage::normalize(read_langfuse_usage(&details), || true);
+        assert_eq!((u.output, u.output_parts), (Some(45), Some(40)));
+    }
+
+    #[test]
+    fn an_explicit_zero_is_a_report_that_wins_but_stores_no_count() {
+        let langfuse = read_langfuse_usage(&json::json!({
+            "input": 400, "output": 160, "input_cache_read": 700, "input_cache_creation": 100
+        }));
+        // Native cache write 0 is not replaced by Langfuse's 100.
+        let native = raw(|r| {
+            r.set(UsageField::Input, 200);
+            r.set(UsageField::Output, 100);
+            r.set(UsageField::CacheRead, 700);
+            r.set(UsageField::CacheWrite, 0);
+        });
+        let u = Usage::normalize(native.filled_from(langfuse), never_asked);
+        assert_eq!(
+            (u.input, u.cache_write, u.output),
+            (Some(900), None, Some(100))
+        );
+        // A later positive value replaces a zero within one report, never the reverse.
+        let mut r = RawUsage::default();
+        r.set(UsageField::Input, 0);
+        r.set(UsageField::Input, 5);
+        r.set(UsageField::Input, 0);
+        assert_eq!(r.input, Some(5));
+        // Zero input with no cache is as unreported as before; beside a cache it is cached.
+        let zero = raw(|r| r.set(UsageField::Input, 0));
+        assert_eq!(Usage::normalize(zero, never_asked), Usage::default());
+        let cached = raw(|r| {
+            r.set(UsageField::Input, 0);
+            r.set(UsageField::CacheRead, 1000);
+        });
+        assert_eq!(Usage::normalize(cached, never_asked).input, Some(1000));
+        // A native zero input wins over Langfuse's count.
+        assert!(zero.filled_from(langfuse).has_input());
+        assert_eq!(
+            Usage::normalize(zero.filled_from(langfuse), never_asked).input,
+            Some(800)
+        );
+    }
+
+    #[test]
+    fn the_convention_is_decided_from_the_reported_counts_with_their_zeros() {
+        // A fully cached prompt: a reported zero uncached count settles that input includes it.
+        let cached = raw(|r| {
+            r.set(UsageField::Input, 700);
+            r.set(UsageField::UncachedInput, 0);
+            r.set(UsageField::CacheRead, 700);
+        });
+        let u = Usage::normalize(cached, never_asked);
+        assert_eq!((u.input, u.cache_read), (Some(700), Some(700)));
+        // The output rebuilt from Langfuse's parts is the one the total is checked against.
+        let native = raw(|r| {
+            r.set(UsageField::Input, 300);
+            r.set(UsageField::CacheWrite, 100);
+            r.set(UsageField::Total, 450);
+        });
+        let langfuse = read_langfuse_usage(&json::json!({
+            "input": 300, "input_cache_creation": 100, "output": 20, "output_audio": 30
+        }));
+        let u = Usage::normalize(native.filled_from(langfuse), never_asked);
+        assert_eq!(
+            (u.input, u.output, u.total),
+            (Some(400), Some(50), Some(450))
+        );
+    }
+
+    #[test]
+    fn a_zero_input_total_does_not_mask_a_reported_cache_miss() {
+        let miss = raw(|r| {
+            r.set(UsageField::Input, 0);
+            r.set(UsageField::UncachedInput, 300);
+            r.set(UsageField::CacheReadAdded, 700);
+        });
+        assert_eq!(Usage::normalize(miss, never_asked).input, Some(1000));
+        // Without an uncached count the zero still means a fully cached prompt.
+        let cached = raw(|r| {
+            r.set(UsageField::Input, 0);
+            r.set(UsageField::CacheRead, 700);
+        });
+        assert_eq!(Usage::normalize(cached, never_asked).input, Some(700));
+    }
+
+    #[test]
+    fn borrowed_input_keeps_the_convention_of_its_own_report() {
+        // Native cache outside its (absent) input; Langfuse's OpenAI input includes cache.
+        let native = raw(|r| r.set(UsageField::CacheReadAdded, 700));
+        let langfuse = read_langfuse_usage(&json::json!({
+            "prompt_tokens": 1000, "completion_tokens": 100
+        }));
+        let u = Usage::normalize(native.filled_from(langfuse), || true);
+        assert_eq!((u.input, u.cache_read), (Some(1000), Some(700)));
+        // The other way round, native input outside the cache keeps its own convention.
+        let native = raw(|r| {
+            r.set(UsageField::Input, 300);
+            r.set(UsageField::CacheReadAdded, 700);
+        });
+        let u = Usage::normalize(native.filled_from(langfuse), || true);
+        assert_eq!(u.input, Some(1000));
+    }
+
+    #[test]
+    fn a_borrowed_output_base_is_rebuilt_from_the_merged_parts() {
+        let langfuse = read_langfuse_usage(&json::json!({
+            "input": 10, "output": 20, "output_audio": 40, "output_reasoning": 5
+        }));
+        let native = raw(|r| r.set(UsageField::Reasoning, 7));
+        let u = Usage::normalize(native.filled_from(langfuse), || true);
+        assert_eq!(
+            (u.output, u.reasoning, u.output_parts),
+            (Some(67), Some(7), Some(40))
+        );
+        // A native output total wins; the audio it lacks stays a lower bound.
+        let native = raw(|r| r.set(UsageField::Output, 30));
+        let u = Usage::normalize(native.filled_from(langfuse), || true).with_lower_bounds();
+        assert_eq!(u.output, Some(45));
+        // Alone, the report rebuilds as before: base plus every detail.
+        assert_eq!(Usage::normalize(langfuse, || true).output, Some(65));
     }
 
     #[test]

@@ -27,6 +27,11 @@ export function agentOptionKey(agent: GenAiAgentListItem): string {
   }/${agent.version ?? ""}`;
 }
 
+/** Whether the agent's filter also selects its subagents: its stream stores the root agent. */
+export function rollsUpSubagents(agent: GenAiAgentListItem | null | undefined): boolean {
+  return !!agent && agent.tracks_subagents === true;
+}
+
 /**
  * Build the source-stream agent predicate for LLM Insights queries.
  * Returns the bare predicate (no leading `AND`/`WHERE`) so call sites can splice
@@ -46,11 +51,15 @@ export function buildAgentTraceFilter(
   const name = sqlLiteral(agent.name);
   // An id-only agent is listed under its id as the name, and ingest writes no name onto its spans.
   const byName = `(gen_ai_agent_name = ${name} OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = ${name}))`;
-  const clauses = [
-    agent.tracks_subagents
-      ? `(gen_ai_root_agent_name = ${name} OR (gen_ai_root_agent_name IS NULL AND ${byName}))`
-      : byName,
-  ];
+  let identity = byName;
+  if (rollsUpSubagents(agent)) {
+    // A destination holding only subagent spans may have no owner column to name.
+    identity =
+      agent.has_owner_column === false
+        ? `gen_ai_root_agent_name = ${name}`
+        : `(gen_ai_root_agent_name = ${name} OR (gen_ai_root_agent_name IS NULL AND ${byName}))`;
+  }
+  const clauses = [identity];
   // env/version filter on the CANONICAL columns the registry writes back onto
   // every discovered span (gen_ai_agent_env / gen_ai_agent_version) — stable
   // regardless of which source attribute the value came from, mirroring how the
@@ -59,12 +68,13 @@ export function buildAgentTraceFilter(
     clauses.push(`gen_ai_agent_version = ${sqlLiteral(agent.version)}`);
   }
   // An env-less registry row is its own variant, separate from the same version's env'd rows; "All" envs adds no env clause.
-  if (agent.env !== ALL_AGENTS_VALUE)
-    clauses.push(
-      agent.env
-        ? `gen_ai_agent_env = ${sqlLiteral(agent.env)}`
-        : "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')",
-    );
+  if (agent.env !== ALL_AGENTS_VALUE) {
+    if (agent.env) {
+      clauses.push(`gen_ai_agent_env = ${sqlLiteral(agent.env)}`);
+    } else if (agent.has_env_column !== false) {
+      clauses.push("(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')");
+    }
+  }
   return clauses.join(" AND ");
 }
 

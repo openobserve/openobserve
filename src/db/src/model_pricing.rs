@@ -75,6 +75,21 @@ struct MergedEntry {
     merged: Arc<Vec<CachedModelPricing>>,
 }
 
+/// A pricing definition selected for a model name, with how its pattern matched.
+#[derive(Clone, Debug)]
+pub struct DefinitionMatch {
+    pub definition: ModelPricingDefinition,
+    pub match_kind: MatchKind,
+}
+
+/// Result of a cost calculation, including the selected tier name for logging.
+pub struct CostResult {
+    pub cost: HashMap<String, f64>,
+    pub tier_name: String,
+    pub tier_index: Option<usize>,
+    pub prices: HashMap<String, f64>,
+}
+
 // ── Cache helpers ─────────────────────────────────────────────────────────────
 
 /// Build a sorted, compiled entry list from raw definitions (skips disabled / bad regex).
@@ -246,49 +261,6 @@ fn source_priority(source: &PricingSource) -> u8 {
     }
 }
 
-/// The entry ranking highest for `model_name`; `best` stays unless an entry outranks it.
-fn best_entry<'a>(
-    entries: &'a [CachedModelPricing],
-    model_name: &str,
-    span_ts_micros: Option<i64>,
-    mut best: Option<(&'a CachedModelPricing, MatchKind)>,
-) -> Option<(&'a CachedModelPricing, MatchKind)> {
-    // Rank: higher is better. Source priority is inverted (lower number = higher precedence),
-    // and a missing valid_from means "valid for all time" — treated as i64::MIN so that an
-    // entry with an explicit valid_from is preferred when available.
-    let rank = |entry: &CachedModelPricing, kind: MatchKind| {
-        (
-            std::cmp::Reverse(source_priority(&entry.definition.source)),
-            kind,
-            entry.definition.valid_from.unwrap_or(i64::MIN),
-        )
-    };
-
-    for entry in entries {
-        // If valid_from is set, it must be <= span timestamp
-        if let (Some(span_ts), Some(valid_from)) = (span_ts_micros, entry.definition.valid_from)
-            && valid_from > span_ts
-        {
-            continue;
-        }
-        let Some(kind) = MatchKind::of(&entry.compiled_regex, model_name) else {
-            continue;
-        };
-        // Strictly better only, so ties keep the earlier entry.
-        if best.is_none_or(|(b, b_kind)| rank(entry, kind) > rank(b, b_kind)) {
-            best = Some((entry, kind));
-        }
-    }
-    best
-}
-
-/// A pricing definition selected for a model name, with how its pattern matched.
-#[derive(Clone, Debug)]
-pub struct DefinitionMatch {
-    pub definition: ModelPricingDefinition,
-    pub match_kind: MatchKind,
-}
-
 /// Sync lookup: find the best matching pricing definition from pre-loaded entries.
 ///
 /// When `span_ts_micros` is Some, only definitions where `valid_from <= span_ts` are
@@ -320,14 +292,6 @@ pub fn find_pricing_sync_at(
         definition: entry.definition.clone(),
         match_kind,
     })
-}
-
-/// Result of a cost calculation, including the selected tier name for logging.
-pub struct CostResult {
-    pub cost: HashMap<String, f64>,
-    pub tier_name: String,
-    pub tier_index: Option<usize>,
-    pub prices: HashMap<String, f64>,
 }
 
 /// Calculate cost using a model pricing definition.
@@ -582,6 +546,42 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), anyhow::Error> {
     // The empty model id marks an org deletion, which watchers evict without a reload.
     infra::coordinator::emit_delete(&format!("{WATCHER_PREFIX}{org_id}/")).await?;
     Ok(())
+}
+
+/// The entry ranking highest for `model_name`; `best` stays unless an entry outranks it.
+fn best_entry<'a>(
+    entries: &'a [CachedModelPricing],
+    model_name: &str,
+    span_ts_micros: Option<i64>,
+    mut best: Option<(&'a CachedModelPricing, MatchKind)>,
+) -> Option<(&'a CachedModelPricing, MatchKind)> {
+    // Rank: higher is better. Source priority is inverted (lower number = higher precedence),
+    // and a missing valid_from means "valid for all time" — treated as i64::MIN so that an
+    // entry with an explicit valid_from is preferred when available.
+    let rank = |entry: &CachedModelPricing, kind: MatchKind| {
+        (
+            std::cmp::Reverse(source_priority(&entry.definition.source)),
+            kind,
+            entry.definition.valid_from.unwrap_or(i64::MIN),
+        )
+    };
+
+    for entry in entries {
+        // If valid_from is set, it must be <= span timestamp
+        if let (Some(span_ts), Some(valid_from)) = (span_ts_micros, entry.definition.valid_from)
+            && valid_from > span_ts
+        {
+            continue;
+        }
+        let Some(kind) = MatchKind::of(&entry.compiled_regex, model_name) else {
+            continue;
+        };
+        // Strictly better only, so ties keep the earlier entry.
+        if best.is_none_or(|(b, b_kind)| rank(entry, kind) > rank(b, b_kind)) {
+            best = Some((entry, kind));
+        }
+    }
+    best
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
