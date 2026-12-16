@@ -44,11 +44,15 @@ pub mod work_group;
 use std::sync::LazyLock as Lazy;
 
 use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
-use config::meta::{
-    cluster::RoleGroup,
-    search::Response,
-    sql::{OrderBy, TableReferenceExt, resolve_stream_names_with_type},
-    stream::StreamType,
+use config::{
+    meta::{
+        cluster::RoleGroup,
+        function::RESULT_ARRAY,
+        search::Response,
+        sql::{OrderBy, TableReferenceExt, resolve_stream_names_with_type},
+        stream::StreamType,
+    },
+    utils::base64,
 };
 use infra::errors::Error;
 #[cfg(feature = "enterprise")]
@@ -64,7 +68,6 @@ use crate::{
         stream_files::{ScannedStream, approx_stream_file, collect_stream_files},
     },
     streaming::collect::{FailOn, collect_chunks, collect_multi},
-    vrl::is_result_array,
 };
 
 // search manager
@@ -81,7 +84,9 @@ pub async fn search(mut input: SearchInput) -> Result<Response, Error> {
 /// runs over the whole window, as partitions would run it one partition at a time.
 #[tracing::instrument(name = "service:search:search_by_partitions", skip_all)]
 pub async fn search_by_partitions(mut input: SearchInput) -> Result<Response, Error> {
-    input.mode = if is_result_array(input.req.query.query_fn.as_deref()) {
+    let query_fn = input.req.query.query_fn.as_deref().unwrap_or_default();
+    let vrl = base64::decode_url(query_fn).unwrap_or_else(|_| query_fn.to_string());
+    input.mode = if RESULT_ARRAY.is_match(vrl.trim()) {
         log::info!(
             "[trace_id {}] search by partitions runs the whole window for a result array VRL",
             input.trace_id
