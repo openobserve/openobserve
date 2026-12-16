@@ -322,6 +322,9 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         MemoryConsumer::DataFusionFileStat => {
             search::datafusion::storage::file_statistics_cache::GLOBAL_CACHE.memory_size()
         }
+        MemoryConsumer::DataFusionFileMeta => {
+            search::datafusion::storage::file_metadata_cache::GLOBAL_CACHE.memory_size()
+        }
         MemoryConsumer::MetricsBlocksCache => {
             metrics::promql::INDEX_BLOCKS_CACHE_METRICS.used.get() as usize
         }

@@ -22,10 +22,10 @@ use std::{
 };
 
 use arrow::{
-    array::{ArrayRef, RecordBatch},
+    array::{Array, ArrayRef, AsArray, PrimitiveArray, RecordBatch},
     compute::{SortOptions, interleave_record_batch},
-    datatypes::SchemaRef,
-    row::{RowConverter, Rows, SortField},
+    datatypes::{ArrowPrimitiveType, DataType, Float64Type, Int64Type, SchemaRef, UInt64Type},
+    row::{RowConverter, SortField},
 };
 use datafusion::{
     common::{Result, internal_err},
@@ -37,10 +37,118 @@ pub struct TopKHeapStream {
     schema: SchemaRef,
     stream: SendableRecordBatchStream,
     limit: usize,
-    topk_heap: BinaryHeap<HeapRow>,
+    state: TopKState,
     record_batch_registry: RecordBatchRegistry,
     sort_column_index: usize,
-    row_converter: RowConverter,
+    finished: bool,
+}
+
+impl TopKHeapStream {
+    pub fn new(
+        schema: SchemaRef,
+        stream: SendableRecordBatchStream,
+        sort_field: String,
+        options: SortOptions,
+        limit: usize,
+    ) -> Result<Self> {
+        let Some(sort_column_index) = schema.fields().iter().position(|f| {
+            f.name() == &sort_field || f.name().split('[').next().unwrap_or("") == sort_field
+        }) else {
+            return internal_err!("TopKHeapStream: sort field {sort_field} not found in schema");
+        };
+
+        let sort_field_ref = &schema.fields()[sort_column_index];
+        let state = TopKState::try_new(sort_field_ref.data_type(), options, limit)?;
+
+        Ok(Self {
+            schema,
+            stream,
+            limit,
+            state,
+            record_batch_registry: RecordBatchRegistry::new(),
+            sort_column_index,
+            finished: false,
+        })
+    }
+
+    fn process_batch(&mut self, batch: RecordBatch) -> Result<()> {
+        if batch.num_rows() == 0 || self.limit == 0 {
+            return Ok(());
+        }
+
+        let sort_column = batch.column(self.sort_column_index);
+        let mut entry = self.record_batch_registry.register_entry(batch.clone());
+        self.state.process_column(
+            sort_column,
+            self.limit,
+            &mut self.record_batch_registry,
+            &mut entry,
+        )?;
+        self.record_batch_registry.submit_entry(entry);
+        Ok(())
+    }
+
+    fn heap_to_record_batch(&mut self) -> Result<Option<RecordBatch>> {
+        let sorted_rows = self.state.drain_sorted_indices();
+        if sorted_rows.is_empty() {
+            return Ok(None);
+        }
+
+        let mut record_batches = Vec::with_capacity(self.record_batch_registry.store.len());
+        let mut batch_id_array_pos = HashMap::with_capacity(self.record_batch_registry.store.len());
+        for (batch_pos, (batch_id, batch)) in self.record_batch_registry.store.iter().enumerate() {
+            record_batches.push(&batch.record_batch);
+            batch_id_array_pos.insert(*batch_id, batch_pos);
+        }
+
+        let indices: Vec<_> = sorted_rows
+            .iter()
+            .map(|&(batch_id, row_id)| (batch_id_array_pos[&batch_id], row_id))
+            .collect();
+
+        let output = interleave_record_batch(&record_batches, &indices)?;
+        self.record_batch_registry.store.clear();
+        Ok(Some(output))
+    }
+}
+
+impl Stream for TopKHeapStream {
+    type Item = Result<RecordBatch>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.finished {
+            return Poll::Ready(None);
+        }
+        loop {
+            match self.stream.poll_next_unpin(cx) {
+                Poll::Ready(Some(Ok(batch))) => {
+                    if let Err(e) = self.process_batch(batch) {
+                        self.finished = true;
+                        return Poll::Ready(Some(Err(e)));
+                    }
+                }
+                Poll::Ready(None) => {
+                    self.finished = true;
+                    return Poll::Ready(self.heap_to_record_batch().transpose());
+                }
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Some(Err(e))) => {
+                    self.finished = true;
+                    return Poll::Ready(Some(Err(e)));
+                }
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, Some(1))
+    }
+}
+
+impl RecordBatchStream for TopKHeapStream {
+    fn schema(&self) -> SchemaRef {
+        Arc::clone(&self.schema)
+    }
 }
 
 struct RecordBatchRegistry {
@@ -74,9 +182,9 @@ impl RecordBatchRegistry {
             let Some(uses) = entry.uses.checked_sub(1) else {
                 panic!("underflow of uses for batch {id}");
             };
+            entry.uses = uses;
 
             if uses == 0 {
-                // remove the record batch from the registry
                 self.store.remove(&id).expect("cannot remove batch {id}");
             }
         } else {
@@ -101,21 +209,250 @@ impl RecordBatchEntry {
     }
 }
 
+enum TopKState {
+    Primitive(PrimitiveHeap),
+    Generic(GenericHeap),
+}
+
+impl TopKState {
+    fn try_new(data_type: &DataType, options: SortOptions, limit: usize) -> Result<Self> {
+        let kind = match data_type {
+            DataType::Int64 => Some(PrimitiveKind::Int64),
+            DataType::UInt64 => Some(PrimitiveKind::UInt64),
+            DataType::Float64 => Some(PrimitiveKind::Float64),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return Ok(Self::Primitive(PrimitiveHeap {
+                kind,
+                options,
+                heap: BinaryHeap::with_capacity(limit),
+            }));
+        }
+        let sort_field = SortField::new_with_options(data_type.clone(), options);
+        let row_converter = RowConverter::new(vec![sort_field])?;
+        Ok(Self::Generic(GenericHeap {
+            row_converter,
+            heap: BinaryHeap::with_capacity(limit),
+        }))
+    }
+
+    fn process_column(
+        &mut self,
+        sort_column: &ArrayRef,
+        limit: usize,
+        registry: &mut RecordBatchRegistry,
+        entry: &mut RecordBatchEntry,
+    ) -> Result<()> {
+        match self {
+            Self::Primitive(heap) => heap.process_column(sort_column, limit, registry, entry),
+            Self::Generic(heap) => heap.process_column(sort_column, limit, registry, entry),
+        }
+    }
+
+    fn drain_sorted_indices(&mut self) -> Vec<(u32, usize)> {
+        match self {
+            Self::Primitive(heap) => std::mem::take(&mut heap.heap)
+                .into_sorted_vec()
+                .into_iter()
+                .map(|row| (row.batch_id, row.row_id))
+                .collect(),
+            Self::Generic(heap) => std::mem::take(&mut heap.heap)
+                .into_sorted_vec()
+                .into_iter()
+                .map(|row| (row.batch_id, row.row_id))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PrimitiveKind {
+    Int64,
+    UInt64,
+    Float64,
+}
+
+struct PrimitiveHeap {
+    kind: PrimitiveKind,
+    options: SortOptions,
+    heap: BinaryHeap<PrimitiveHeapRow>,
+}
+
+impl PrimitiveHeap {
+    fn process_column(
+        &mut self,
+        sort_column: &ArrayRef,
+        limit: usize,
+        registry: &mut RecordBatchRegistry,
+        entry: &mut RecordBatchEntry,
+    ) -> Result<()> {
+        let desc = self.options.descending;
+        match self.kind {
+            PrimitiveKind::Int64 => {
+                let Some(array) = sort_column.as_primitive_opt::<Int64Type>() else {
+                    return internal_err!(
+                        "TopKHeapStream: expected Int64 sort column, got {}",
+                        sort_column.data_type()
+                    );
+                };
+                self.push_array(array, |v| encode_i64_key(v, desc), limit, registry, entry);
+            }
+            PrimitiveKind::UInt64 => {
+                let Some(array) = sort_column.as_primitive_opt::<UInt64Type>() else {
+                    return internal_err!(
+                        "TopKHeapStream: expected UInt64 sort column, got {}",
+                        sort_column.data_type()
+                    );
+                };
+                self.push_array(array, |v| encode_u64_key(v, desc), limit, registry, entry);
+            }
+            PrimitiveKind::Float64 => {
+                let Some(array) = sort_column.as_primitive_opt::<Float64Type>() else {
+                    return internal_err!(
+                        "TopKHeapStream: expected Float64 sort column, got {}",
+                        sort_column.data_type()
+                    );
+                };
+                self.push_array(array, |v| encode_f64_key(v, desc), limit, registry, entry);
+            }
+        }
+        Ok(())
+    }
+
+    fn push_array<T: ArrowPrimitiveType>(
+        &mut self,
+        array: &PrimitiveArray<T>,
+        encode: impl Fn(T::Native) -> u64,
+        limit: usize,
+        registry: &mut RecordBatchRegistry,
+        entry: &mut RecordBatchEntry,
+    ) {
+        const VALID_TAG: u8 = 1;
+        let null_tag = if self.options.nulls_first { 0 } else { u8::MAX };
+        let values = array.values();
+        if array.null_count() == 0 {
+            for (row_index, &val) in values.iter().enumerate() {
+                self.push_row((VALID_TAG, encode(val)), row_index, limit, registry, entry);
+            }
+        } else {
+            for (row_index, &val) in values.iter().enumerate() {
+                let key = if array.is_valid(row_index) {
+                    (VALID_TAG, encode(val))
+                } else {
+                    (null_tag, 0)
+                };
+                self.push_row(key, row_index, limit, registry, entry);
+            }
+        }
+    }
+
+    #[inline]
+    fn push_row(
+        &mut self,
+        key: (u8, u64),
+        row_index: usize,
+        limit: usize,
+        registry: &mut RecordBatchRegistry,
+        entry: &mut RecordBatchEntry,
+    ) {
+        if self.heap.len() < limit {
+            entry.uses += 1;
+            self.heap.push(PrimitiveHeapRow {
+                key,
+                row_id: row_index,
+                batch_id: entry.id,
+            });
+        } else if let Some(mut top) = self.heap.peek_mut()
+            && key < top.key
+        {
+            if top.batch_id != entry.id {
+                entry.uses += 1;
+                registry.remove_use_from_entry(top.batch_id);
+            }
+            top.key = key;
+            top.row_id = row_index;
+            top.batch_id = entry.id;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PrimitiveHeapRow {
+    // `(tag, ordered_key)` mirrors Arrow `RowConverter`: 0=nulls_first, 1=valid, 255=nulls_last.
+    key: (u8, u64),
+    row_id: usize,
+    batch_id: u32,
+}
+
+impl PartialEq for PrimitiveHeapRow {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for PrimitiveHeapRow {}
+
+impl PartialOrd for PrimitiveHeapRow {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PrimitiveHeapRow {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.key.cmp(&other.key)
+    }
+}
+
+struct GenericHeap {
+    row_converter: RowConverter,
+    heap: BinaryHeap<HeapRow>,
+}
+
+impl GenericHeap {
+    fn process_column(
+        &mut self,
+        sort_column: &ArrayRef,
+        limit: usize,
+        registry: &mut RecordBatchRegistry,
+        entry: &mut RecordBatchEntry,
+    ) -> Result<()> {
+        let converted_rows = self
+            .row_converter
+            .convert_columns(std::slice::from_ref(sort_column))?;
+        for row_index in 0..sort_column.len() {
+            let row = converted_rows.row(row_index);
+            let row_bytes = row.as_ref();
+            if self.heap.len() < limit {
+                entry.uses += 1;
+                self.heap.push(HeapRow {
+                    sort_value: row_bytes.to_vec(),
+                    row_id: row_index,
+                    batch_id: entry.id,
+                });
+            } else if let Some(mut top) = self.heap.peek_mut()
+                && row_bytes < top.sort_value.as_slice()
+            {
+                if top.batch_id != entry.id {
+                    entry.uses += 1;
+                    registry.remove_use_from_entry(top.batch_id);
+                }
+                top.sort_value.clear();
+                top.sort_value.extend_from_slice(row_bytes);
+                top.row_id = row_index;
+                top.batch_id = entry.id;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 struct HeapRow {
     sort_value: Vec<u8>,
     row_id: usize,
     batch_id: u32,
-}
-
-impl HeapRow {
-    fn with_new_row(mut self, new_row_bytes: &[u8], row_id: usize, batch_id: u32) -> Self {
-        self.sort_value.clear();
-        self.sort_value.extend_from_slice(new_row_bytes);
-        self.row_id = row_id;
-        self.batch_id = batch_id;
-        self
-    }
 }
 
 impl PartialEq for HeapRow {
@@ -134,164 +471,32 @@ impl PartialOrd for HeapRow {
 
 impl Ord for HeapRow {
     fn cmp(&self, other: &Self) -> Ordering {
-        // For min-heap behavior to get top-K largest values
-        // We want smallest values at the top of the heap so we can pop them
-        // RowConverter produces lexicographically sortable byte arrays
         self.sort_value.cmp(&other.sort_value)
     }
 }
 
-impl TopKHeapStream {
-    pub fn new(
-        schema: SchemaRef,
-        stream: SendableRecordBatchStream,
-        sort_field: String,
-        descending: bool,
-        limit: usize,
-    ) -> Result<Self> {
-        // Find the index of the sort column
-        // also handle cases where the sort fields are not alias and can be names as count(*)[count]
-        let Some(sort_column_index) = schema.fields().iter().position(|f| {
-            f.name() == &sort_field || f.name().split('[').next().unwrap_or("") == sort_field
-        }) else {
-            return internal_err!("TopKHeapStream: sort field {sort_field} not found in schema");
-        };
-
-        // Create RowConverter for the sort column with proper sort options
-        let sort_field_ref = &schema.fields()[sort_column_index];
-        let sort_options = if descending {
-            SortOptions::default().desc()
-        } else {
-            SortOptions::default().asc()
-        };
-        let sort_field =
-            SortField::new_with_options(sort_field_ref.data_type().clone(), sort_options);
-        let row_converter = RowConverter::new(vec![sort_field])?;
-
-        Ok(Self {
-            schema,
-            stream,
-            limit,
-            record_batch_registry: RecordBatchRegistry::new(),
-            topk_heap: BinaryHeap::new(),
-            sort_column_index,
-            row_converter,
-        })
-    }
-
-    fn convert_sort_column(&mut self, array: &ArrayRef) -> Result<Rows> {
-        // Direct conversion - simpler and avoids persistent memory
-        Ok(self
-            .row_converter
-            .convert_columns(std::slice::from_ref(array))?)
-    }
-
-    fn process_batch(&mut self, batch: RecordBatch) -> Result<()> {
-        if batch.num_rows() == 0 {
-            return Ok(());
-        }
-
-        let sort_column = batch.column(self.sort_column_index);
-        let mut entry = self.record_batch_registry.register_entry(batch.clone());
-
-        // Convert all sort values at once - gets cleaned up automatically
-        let converted_rows = self.convert_sort_column(sort_column)?;
-        for row_index in 0..batch.num_rows() {
-            // Get row from converted batch
-            let row_ref = converted_rows.row(row_index);
-
-            if self.topk_heap.len() < self.limit {
-                // Heap not full - create new row
-                let new_row = HeapRow {
-                    sort_value: row_ref.as_ref().to_vec(),
-                    row_id: row_index,
-                    batch_id: entry.id,
-                };
-                entry.uses += 1;
-                self.topk_heap.push(new_row);
-            } else if let Some(heap_top) = self.topk_heap.peek() {
-                let should_replace =
-                    row_ref.as_ref().cmp(heap_top.sort_value.as_slice()) == Ordering::Less;
-                if should_replace {
-                    let popped_row = self.topk_heap.pop().unwrap();
-                    // Update batch tracking
-                    if popped_row.batch_id.ne(&entry.id) {
-                        entry.uses += 1;
-                        self.record_batch_registry
-                            .remove_use_from_entry(popped_row.batch_id);
-                    }
-                    // Reuse the Vec<u8> memory - this is the key optimization
-                    let reused_row = popped_row.with_new_row(row_ref.as_ref(), row_index, entry.id);
-                    self.topk_heap.push(reused_row);
-                }
-            }
-        }
-
-        self.record_batch_registry.submit_entry(entry);
-        Ok(())
-    }
-
-    fn heap_to_record_batch(&mut self) -> Result<Option<RecordBatch>> {
-        if self.topk_heap.is_empty() {
-            return Ok(None);
-        }
-
-        // Convert heap to sorted vec
-        // Since the heap is already having elements which are bit flipped in row converter
-        // we do not need to resort the final results outside.
-        let sorted_rows = std::mem::take(&mut self.topk_heap).into_sorted_vec();
-
-        let mut record_batches = Vec::new();
-        let mut batch_id_array_pos = HashMap::new();
-        for (batch_pos, (batch_id, batch)) in self.record_batch_registry.store.iter().enumerate() {
-            record_batches.push(&batch.record_batch);
-            batch_id_array_pos.insert(*batch_id, batch_pos);
-        }
-
-        let indices: Vec<_> = sorted_rows
-            .iter()
-            .map(|row| (batch_id_array_pos[&row.batch_id], row.row_id))
-            .collect();
-
-        Ok(Some(interleave_record_batch(&record_batches, &indices)?))
-    }
+#[inline]
+fn encode_i64_key(value: i64, descending: bool) -> u64 {
+    let ordered = (value as u64) ^ (1u64 << 63);
+    if descending { !ordered } else { ordered }
 }
 
-impl Stream for TopKHeapStream {
-    type Item = Result<RecordBatch>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match self.stream.poll_next_unpin(cx) {
-            Poll::Ready(Some(Ok(batch))) => {
-                // Process the batch incrementally with heap
-                if let Err(e) = self.process_batch(batch) {
-                    return Poll::Ready(Some(Err(e)));
-                }
-
-                // Return empty batch to indicate progress
-                let schema = self.schema.clone();
-                let empty_batch = RecordBatch::new_empty(schema);
-                Poll::Ready(Some(Ok(empty_batch)))
-            }
-            Poll::Ready(None) => {
-                // Stream is finished, return final top-K result
-                Poll::Ready(self.heap_to_record_batch().transpose())
-            }
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(e))),
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.stream.size_hint()
-    }
+#[inline]
+fn encode_u64_key(value: u64, descending: bool) -> u64 {
+    if descending { !value } else { value }
 }
 
-impl RecordBatchStream for TopKHeapStream {
-    /// Get the schema
-    fn schema(&self) -> SchemaRef {
-        Arc::clone(&self.schema)
-    }
+#[inline]
+fn encode_f64_key(value: f64, descending: bool) -> u64 {
+    // IEEE 754 totalOrder bit-flip: negative floats invert all bits, non-negative flip sign bit.
+    let bits = value.to_bits();
+    let mask = if (bits >> 63) != 0 {
+        u64::MAX
+    } else {
+        1u64 << 63
+    };
+    let ordered = bits ^ mask;
+    if descending { !ordered } else { ordered }
 }
 
 #[cfg(test)]
@@ -300,8 +505,8 @@ mod tests {
 
     use arrow::{
         array::{
-            Array, BooleanArray, Float32Array, Int32Array, Int64Array, StringArray,
-            TimestampMillisecondArray,
+            Array, BooleanArray, Float32Array, Float64Array, Int32Array, Int64Array, StringArray,
+            TimestampMillisecondArray, UInt64Array,
         },
         datatypes::{DataType, Field, Schema, TimeUnit},
         util::pretty::pretty_format_batches,
@@ -383,8 +588,8 @@ mod tests {
             schema.clone(),
             stream,
             "count".to_string(),
-            true, // descending
-            5,    // limit
+            SortOptions::default().desc(),
+            5, // limit
         )
         .unwrap();
 
@@ -453,8 +658,8 @@ mod tests {
             schema.clone(),
             stream,
             "value".to_string(),
-            false, // ascending
-            5,     // limit
+            SortOptions::default().asc(),
+            5, // limit
         )
         .unwrap();
 
@@ -525,8 +730,8 @@ mod tests {
             schema.clone(),
             stream,
             "score".to_string(),
-            true, // descending
-            2,    // limit to 2
+            SortOptions::default().desc(),
+            2, // limit to 2
         )
         .unwrap();
 
@@ -624,8 +829,8 @@ mod tests {
             schema.clone(),
             stream,
             "score".to_string(),
-            true, // descending
-            5,    // all 5 rows
+            SortOptions::default().desc(),
+            5, // all 5 rows
         )
         .unwrap();
 
@@ -746,8 +951,8 @@ mod tests {
             schema.clone(),
             stream,
             "value".to_string(),
-            true, // descending
-            3,    // limit to 3, but we have 6 batches
+            SortOptions::default().desc(),
+            3, // limit to 3, but we have 6 batches
         )
         .unwrap();
 
@@ -810,8 +1015,14 @@ mod tests {
         let stream: SendableRecordBatchStream =
             Box::pin(RecordBatchStreamAdapter::new(schema.clone(), input));
 
-        let mut topk_stream =
-            TopKHeapStream::new(schema, stream, "count".to_string(), true, 5).unwrap();
+        let mut topk_stream = TopKHeapStream::new(
+            schema,
+            stream,
+            "count".to_string(),
+            SortOptions::default().desc(),
+            5,
+        )
+        .unwrap();
 
         let mut err = None;
         while let Some(result) = topk_stream.next().await {
@@ -833,7 +1044,363 @@ mod tests {
         let stream: SendableRecordBatchStream =
             Box::pin(TestRecordBatchStream::new(schema.clone(), vec![]));
 
-        let res = TopKHeapStream::new(schema, stream, "missing".to_string(), true, 5);
+        let res = TopKHeapStream::new(
+            schema,
+            stream,
+            "missing".to_string(),
+            SortOptions::default().desc(),
+            5,
+        );
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_registry_frees_entry_when_multiple_uses_decrement_to_zero() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(Int64Array::from(vec![1, 2, 3]))],
+        )
+        .unwrap();
+        let mut registry = RecordBatchRegistry::new();
+        let mut entry = registry.register_entry(batch);
+        let id = entry.id;
+        entry.uses = 3;
+        registry.submit_entry(entry);
+
+        registry.remove_use_from_entry(id);
+        assert_eq!(registry.store[&id].uses, 2);
+        registry.remove_use_from_entry(id);
+        assert_eq!(registry.store[&id].uses, 1);
+        registry.remove_use_from_entry(id);
+        assert!(!registry.store.contains_key(&id));
+    }
+
+    #[test]
+    fn test_topk_heap_evicts_multi_use_batch_from_registry() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("name", DataType::Utf8, false),
+            Field::new("count", DataType::Int64, false),
+        ]));
+        let batch1 = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(vec!["a", "b", "c"])),
+                Arc::new(Int64Array::from(vec![1, 2, 3])),
+            ],
+        )
+        .unwrap();
+        let batch2 = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(vec!["d", "e", "f"])),
+                Arc::new(Int64Array::from(vec![10, 20, 30])),
+            ],
+        )
+        .unwrap();
+
+        let stream: SendableRecordBatchStream =
+            Box::pin(TestRecordBatchStream::new(schema.clone(), vec![]));
+        let mut topk = TopKHeapStream::new(
+            schema,
+            stream,
+            "count".to_string(),
+            SortOptions::default().desc(),
+            2,
+        )
+        .unwrap();
+
+        topk.process_batch(batch1).unwrap();
+        assert_eq!(topk.record_batch_registry.store.len(), 1);
+        assert_eq!(topk.record_batch_registry.store[&0].uses, 2);
+
+        topk.process_batch(batch2).unwrap();
+        assert!(!topk.record_batch_registry.store.contains_key(&0));
+        assert_eq!(topk.record_batch_registry.store.len(), 1);
+        assert_eq!(topk.record_batch_registry.store[&1].uses, 2);
+    }
+
+    #[tokio::test]
+    async fn test_primitive_topk_table_driven_i64_u64_f64_with_nulls() {
+        let i64_schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, true)]));
+        for (descending, expected) in [
+            (false, vec![None, Some(i64::MIN), Some(-5), Some(0)]),
+            (true, vec![None, Some(i64::MAX), Some(10), Some(0)]),
+        ] {
+            let batch = RecordBatch::try_new(
+                i64_schema.clone(),
+                vec![Arc::new(Int64Array::from(vec![
+                    Some(10),
+                    Some(-5),
+                    None,
+                    Some(i64::MAX),
+                    Some(0),
+                    Some(i64::MIN),
+                ]))],
+            )
+            .unwrap();
+            let stream: SendableRecordBatchStream =
+                Box::pin(TestRecordBatchStream::new(i64_schema.clone(), vec![batch]));
+            let mut topk = TopKHeapStream::new(
+                i64_schema.clone(),
+                stream,
+                "v".to_string(),
+                SortOptions {
+                    descending,
+                    nulls_first: true,
+                },
+                4,
+            )
+            .unwrap();
+            let out = topk.next().await.unwrap().unwrap();
+            assert!(topk.next().await.is_none());
+            let got: Vec<Option<i64>> = out.column(0).as_primitive::<Int64Type>().iter().collect();
+            assert_eq!(got, expected, "i64 descending={descending}");
+        }
+
+        let u64_schema = Arc::new(Schema::new(vec![Field::new("v", DataType::UInt64, true)]));
+        for (descending, expected) in [
+            (false, vec![None, Some(0), Some(5)]),
+            (true, vec![None, Some(u64::MAX), Some(100)]),
+        ] {
+            let batch = RecordBatch::try_new(
+                u64_schema.clone(),
+                vec![Arc::new(UInt64Array::from(vec![
+                    Some(100),
+                    Some(5),
+                    None,
+                    Some(u64::MAX),
+                    Some(0),
+                ]))],
+            )
+            .unwrap();
+            let stream: SendableRecordBatchStream =
+                Box::pin(TestRecordBatchStream::new(u64_schema.clone(), vec![batch]));
+            let mut topk = TopKHeapStream::new(
+                u64_schema.clone(),
+                stream,
+                "v".to_string(),
+                SortOptions {
+                    descending,
+                    nulls_first: true,
+                },
+                3,
+            )
+            .unwrap();
+            let out = topk.next().await.unwrap().unwrap();
+            let got: Vec<Option<u64>> = out.column(0).as_primitive::<UInt64Type>().iter().collect();
+            assert_eq!(got, expected, "u64 descending={descending}");
+        }
+
+        let f64_schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Float64, true)]));
+        for (descending, expected) in [
+            (
+                false,
+                vec![None, Some(f64::NEG_INFINITY), Some(-2.5), Some(-0.0)],
+            ),
+            (true, vec![None, Some(f64::INFINITY), Some(3.5), Some(0.0)]),
+        ] {
+            let batch = RecordBatch::try_new(
+                f64_schema.clone(),
+                vec![Arc::new(Float64Array::from(vec![
+                    Some(3.5),
+                    Some(-2.5),
+                    None,
+                    Some(f64::INFINITY),
+                    Some(f64::NEG_INFINITY),
+                    Some(0.0),
+                    Some(-0.0),
+                ]))],
+            )
+            .unwrap();
+            let stream: SendableRecordBatchStream =
+                Box::pin(TestRecordBatchStream::new(f64_schema.clone(), vec![batch]));
+            let mut topk = TopKHeapStream::new(
+                f64_schema.clone(),
+                stream,
+                "v".to_string(),
+                SortOptions {
+                    descending,
+                    nulls_first: true,
+                },
+                4,
+            )
+            .unwrap();
+            let out = topk.next().await.unwrap().unwrap();
+            let got: Vec<Option<u64>> = out
+                .column(0)
+                .as_primitive::<Float64Type>()
+                .iter()
+                .map(|v| v.map(f64::to_bits))
+                .collect();
+            let want: Vec<Option<u64>> = expected.iter().map(|v| v.map(f64::to_bits)).collect();
+            assert_eq!(got, want, "f64 descending={descending}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_topk_heap_size_hint_and_column_type_mismatch_errors() {
+        let declared = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, false)]));
+        let actual = Arc::new(Schema::new(vec![Field::new("v", DataType::Utf8, false)]));
+        let mismatched_batch =
+            RecordBatch::try_new(actual, vec![Arc::new(StringArray::from(vec!["oops"]))]).unwrap();
+        let stream: SendableRecordBatchStream = Box::pin(RecordBatchStreamAdapter::new(
+            declared.clone(),
+            futures::stream::iter(vec![Ok(mismatched_batch)]),
+        ));
+        let mut topk = TopKHeapStream::new(
+            declared,
+            stream,
+            "v".to_string(),
+            SortOptions::default().desc(),
+            2,
+        )
+        .unwrap();
+        assert_eq!(topk.size_hint(), (0, Some(1)));
+
+        let err = topk.next().await.unwrap().unwrap_err();
+        assert!(matches!(err, DataFusionError::Internal(_)), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn test_primitive_heap_matches_row_converter_all_sort_options() {
+        let arrays: [(&str, ArrayRef); 3] = [
+            (
+                "i64",
+                Arc::new(Int64Array::from(vec![
+                    Some(10),
+                    None,
+                    Some(i64::MIN),
+                    Some(i64::MAX),
+                    Some(0),
+                    None,
+                    Some(-7),
+                ])),
+            ),
+            (
+                "u64",
+                Arc::new(UInt64Array::from(vec![
+                    Some(10),
+                    None,
+                    Some(0),
+                    Some(u64::MAX),
+                    Some(5),
+                    None,
+                ])),
+            ),
+            (
+                "f64",
+                Arc::new(Float64Array::from(vec![
+                    Some(3.5),
+                    None,
+                    Some(f64::NEG_INFINITY),
+                    Some(f64::INFINITY),
+                    Some(-0.0),
+                    Some(0.0),
+                    Some(f64::NAN),
+                    None,
+                ])),
+            ),
+        ];
+
+        for (label, array) in arrays {
+            let schema = Arc::new(Schema::new(vec![Field::new(
+                "v",
+                array.data_type().clone(),
+                true,
+            )]));
+            let batch = RecordBatch::try_new(schema.clone(), vec![Arc::clone(&array)]).unwrap();
+            for descending in [false, true] {
+                for nulls_first in [false, true] {
+                    let options = SortOptions {
+                        descending,
+                        nulls_first,
+                    };
+                    let limit = 4;
+
+                    let stream: SendableRecordBatchStream = Box::pin(TestRecordBatchStream::new(
+                        schema.clone(),
+                        vec![batch.clone()],
+                    ));
+                    let mut prim = TopKHeapStream::new(
+                        schema.clone(),
+                        stream,
+                        "v".to_string(),
+                        options,
+                        limit,
+                    )
+                    .unwrap();
+                    let prim_out = prim.next().await.unwrap().unwrap();
+
+                    let row_converter = RowConverter::new(vec![SortField::new_with_options(
+                        array.data_type().clone(),
+                        options,
+                    )])
+                    .unwrap();
+                    let mut generic = GenericHeap {
+                        row_converter,
+                        heap: BinaryHeap::with_capacity(limit),
+                    };
+                    let mut registry = RecordBatchRegistry::new();
+                    let mut entry = registry.register_entry(batch.clone());
+                    generic
+                        .process_column(&array, limit, &mut registry, &mut entry)
+                        .unwrap();
+                    registry.submit_entry(entry);
+                    let generic_indices: Vec<(usize, usize)> = generic
+                        .heap
+                        .into_sorted_vec()
+                        .into_iter()
+                        .map(|r| (0, r.row_id))
+                        .collect();
+                    let generic_out = interleave_record_batch(&[&batch], &generic_indices).unwrap();
+
+                    assert_eq!(
+                        pretty_format_batches(&[prim_out]).unwrap().to_string(),
+                        pretty_format_batches(&[generic_out]).unwrap().to_string(),
+                        "{label} descending={descending} nulls_first={nulls_first}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_desc_nulls_last_with_1000_null_groups_keeps_non_null_winner() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("name", DataType::Utf8, false),
+            Field::new("max_v", DataType::Int64, true),
+        ]));
+        let mut names: Vec<String> = (0..1000).map(|i| format!("null_g{i}")).collect();
+        let mut vals: Vec<Option<i64>> = vec![None; 1000];
+        names.push("winner".to_string());
+        vals.push(Some(7));
+
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(names)),
+                Arc::new(Int64Array::from(vals)),
+            ],
+        )
+        .unwrap();
+
+        let options = SortOptions {
+            descending: true,
+            nulls_first: false,
+        };
+        for limit in [1usize, 1000usize] {
+            let stream: SendableRecordBatchStream = Box::pin(TestRecordBatchStream::new(
+                schema.clone(),
+                vec![batch.clone()],
+            ));
+            let mut topk =
+                TopKHeapStream::new(schema.clone(), stream, "max_v".to_string(), options, limit)
+                    .unwrap();
+            let out = topk.next().await.unwrap().unwrap();
+            assert_eq!(out.num_rows(), limit);
+            assert_eq!(out.column(0).as_string::<i32>().value(0), "winner");
+            assert_eq!(out.column(1).as_primitive::<Int64Type>().value(0), 7);
+        }
     }
 }

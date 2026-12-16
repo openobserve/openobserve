@@ -108,6 +108,7 @@ pub(super) fn get_sparse(
     out: &mut Vec<u64>,
 ) -> Result<()> {
     out.clear();
+    out.reserve(len);
     let mut left = len;
     while left > 0 {
         let chunk = left.min(CHUNK);
@@ -152,10 +153,10 @@ fn get_chunk(body: &[u8], pos: &mut usize, len: usize, out: &mut Vec<u64>) -> Re
     if head & SPARSE == 0 {
         ensure!(width <= 64, "invalid packed width");
         let data = take(body, pos, (len * width).div_ceil(8))?;
-        if width == 0 {
-            out.resize(out.len() + len, 0);
-        } else {
-            out.extend((0..len).map(|i| read_bits(data, i * width, width)));
+        let start = out.len();
+        out.resize(start + len, 0);
+        if width > 0 {
+            unpack_bits(data, width, &mut out[start..start + len]);
         }
         return Ok(());
     }
@@ -165,31 +166,150 @@ fn get_chunk(body: &[u8], pos: &mut usize, len: usize, out: &mut Vec<u64>) -> Re
         len == CHUNK || mask >> len == 0,
         "sparse bitmap outside chunk"
     );
-    let data = take(body, pos, (mask.count_ones() as usize * width).div_ceil(8))?;
+    let count = mask.count_ones() as usize;
+    let data = take(body, pos, (count * width).div_ceil(8))?;
     let start = out.len();
     out.resize(start + len, 0);
+    let mut values = [0u64; CHUNK];
+    unpack_bits(data, width, &mut values[..count]);
+    let dst = &mut out[start..start + len];
     let mut rest = mask;
-    let mut j = 0;
-    while rest != 0 {
-        out[start + rest.trailing_zeros() as usize] = read_bits(data, j * width, width);
+    for &value in &values[..count] {
+        dst[rest.trailing_zeros() as usize] = value;
         rest &= rest - 1;
-        j += 1;
     }
     Ok(())
+}
+
+/// Callers guarantee `1 <= width <= 64` and `data.len() == (dst.len() * width).div_ceil(8)`.
+fn unpack_bits(data: &[u8], width: usize, dst: &mut [u64]) {
+    match width {
+        1 => unpack_w1(data, dst),
+        2 => unpack_w2(data, dst),
+        4 => unpack_w4(data, dst),
+        8 => {
+            for (slot, &b) in dst.iter_mut().zip(data) {
+                *slot = u64::from(b);
+            }
+        }
+        16 => {
+            let (chunks, _) = data.as_chunks::<2>();
+            for (slot, chunk) in dst.iter_mut().zip(chunks) {
+                *slot = u64::from(u16::from_le_bytes(*chunk));
+            }
+        }
+        32 => {
+            let (chunks, _) = data.as_chunks::<4>();
+            for (slot, chunk) in dst.iter_mut().zip(chunks) {
+                *slot = u64::from(u32::from_le_bytes(*chunk));
+            }
+        }
+        64 => {
+            let (chunks, _) = data.as_chunks::<8>();
+            for (slot, chunk) in dst.iter_mut().zip(chunks) {
+                *slot = u64::from_le_bytes(*chunk);
+            }
+        }
+        _ => unpack_general(data, width, dst),
+    }
+}
+
+fn unpack_w1(data: &[u8], dst: &mut [u64]) {
+    let len = dst.len();
+    let (chunks, rem) = dst.as_chunks_mut::<8>();
+    for (chunk, &b) in chunks.iter_mut().zip(data) {
+        for (bit, slot) in chunk.iter_mut().enumerate() {
+            *slot = u64::from((b >> bit) & 1);
+        }
+    }
+    if !rem.is_empty() {
+        let b = data[len / 8];
+        for (bit, slot) in rem.iter_mut().enumerate() {
+            *slot = u64::from((b >> bit) & 1);
+        }
+    }
+}
+
+fn unpack_w2(data: &[u8], dst: &mut [u64]) {
+    let len = dst.len();
+    let (chunks, rem) = dst.as_chunks_mut::<4>();
+    for (chunk, &b) in chunks.iter_mut().zip(data) {
+        chunk[0] = u64::from(b & 0x3);
+        chunk[1] = u64::from((b >> 2) & 0x3);
+        chunk[2] = u64::from((b >> 4) & 0x3);
+        chunk[3] = u64::from(b >> 6);
+    }
+    if !rem.is_empty() {
+        let b = data[len / 4];
+        for (i, slot) in rem.iter_mut().enumerate() {
+            *slot = u64::from((b >> (i * 2)) & 0x3);
+        }
+    }
+}
+
+fn unpack_w4(data: &[u8], dst: &mut [u64]) {
+    let len = dst.len();
+    let (chunks, rem) = dst.as_chunks_mut::<2>();
+    for (chunk, &b) in chunks.iter_mut().zip(data) {
+        chunk[0] = u64::from(b & 0xf);
+        chunk[1] = u64::from(b >> 4);
+    }
+    if let Some(last) = rem.first_mut() {
+        *last = u64::from(data[len / 2] & 0xf);
+    }
+}
+
+/// Streams 8-byte words into a 128-bit accumulator; `width` is in `1..=63`.
+fn unpack_general(data: &[u8], width: usize, dst: &mut [u64]) {
+    let mask = (1u64 << width) - 1;
+    let width_u32 = width as u32;
+    let mut acc = 0u128;
+    let mut avail = 0u32;
+    let mut rest = data;
+    for slot in dst {
+        if avail < width_u32 {
+            if let Some((head, tail)) = rest.split_first_chunk::<8>() {
+                acc |= u128::from(u64::from_le_bytes(*head)) << avail;
+                avail += 64;
+                rest = tail;
+            } else {
+                for &b in rest {
+                    acc |= u128::from(b) << avail;
+                    avail += 8;
+                }
+                rest = &[];
+            }
+        }
+        *slot = (acc as u64) & mask;
+        acc >>= width_u32;
+        avail -= width_u32;
+    }
 }
 
 /// Callers guarantee `bit + width <= data.len() * 8` and `1 <= width <= 64`.
 #[inline]
 fn read_bits(data: &[u8], bit: usize, width: usize) -> u64 {
     let byte = bit >> 3;
-    let word = if let Some(window) = data.get(byte..byte + 16) {
-        u128::from_le_bytes(window.try_into().expect("16-byte window"))
+    let shift = bit & 7;
+    let value = if shift + width <= 64 {
+        if let Some(window) = data.get(byte..byte + 8) {
+            u64::from_le_bytes(window.try_into().expect("8-byte window")) >> shift
+        } else {
+            let mut acc = 0u64;
+            for (i, &b) in data[byte..].iter().enumerate() {
+                acc |= u64::from(b) << (i * 8);
+            }
+            acc >> shift
+        }
+    } else if let Some(window) = data.get(byte..byte + 16) {
+        (u128::from_le_bytes(window.try_into().expect("16-byte window")) >> shift) as u64
     } else {
-        let mut tail = [0u8; 16];
-        tail[..data.len() - byte].copy_from_slice(&data[byte..]);
-        u128::from_le_bytes(tail)
+        let mut acc = 0u128;
+        for (i, &b) in data[byte..].iter().enumerate() {
+            acc |= u128::from(b) << (i * 8);
+        }
+        (acc >> shift) as u64
     };
-    let value = (word >> (bit & 7)) as u64;
     if width == 64 {
         value
     } else {
@@ -243,5 +363,74 @@ mod tests {
         let valid = [&[SPARSE | 1][..], &(1u64 << 9).to_le_bytes(), &[1]].concat();
         get_sparse(&valid, &mut 0, 10, &mut decoded).unwrap();
         assert_eq!(decoded[9], 1);
+    }
+
+    #[test]
+    fn sparse_pack_all_bit_widths_and_short_tails() {
+        let mut decoded = Vec::new();
+        let mut encoded = Vec::new();
+
+        // Empty sequence round-trips without consuming bytes.
+        put_sparse(std::iter::empty(), &mut encoded);
+        assert!(encoded.is_empty());
+        let mut pos = 0;
+        get_sparse(&encoded, &mut pos, 0, &mut decoded).unwrap();
+        assert!(decoded.is_empty());
+        assert_eq!(pos, 0);
+
+        let lengths: Vec<usize> = (1..=17).chain([31, 32, 33, 63, 64, 65, 130]).collect();
+        for width in 0u32..=64 {
+            let mask = if width == 0 {
+                0
+            } else if width == 64 {
+                u64::MAX
+            } else {
+                (1u64 << width) - 1
+            };
+            let high_bit = if width == 0 { 0 } else { 1u64 << (width - 1) };
+            for &len in &lengths {
+                // Dense chunk with exact target bit width (element 0 guarantees the width).
+                let dense: Vec<u64> = (0..len)
+                    .map(|i| {
+                        if i == 0 {
+                            mask
+                        } else if i.is_multiple_of(3) {
+                            high_bit
+                        } else {
+                            ((i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)) & mask
+                        }
+                    })
+                    .collect();
+                encoded.clear();
+                put_sparse(dense.iter().copied(), &mut encoded);
+                pos = 0;
+                get_sparse(&encoded, &mut pos, len, &mut decoded).unwrap();
+                assert_eq!(
+                    (&decoded, pos),
+                    (&dense, encoded.len()),
+                    "dense width={width} len={len}"
+                );
+
+                // Sparse chunk (mostly zeros) exercising the bitmap scatter path.
+                let sparse: Vec<u64> = (0..len)
+                    .map(|i| {
+                        if i == 0 || i == len - 1 || i.is_multiple_of(19) {
+                            mask ^ ((i as u64) & (mask >> 1))
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+                encoded.clear();
+                put_sparse(sparse.iter().copied(), &mut encoded);
+                pos = 0;
+                get_sparse(&encoded, &mut pos, len, &mut decoded).unwrap();
+                assert_eq!(
+                    (&decoded, pos),
+                    (&sparse, encoded.len()),
+                    "sparse width={width} len={len}"
+                );
+            }
+        }
     }
 }

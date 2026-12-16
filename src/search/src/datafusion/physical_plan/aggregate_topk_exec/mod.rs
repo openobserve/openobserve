@@ -15,6 +15,7 @@
 
 use std::{fmt::Debug, sync::Arc};
 
+use arrow::compute::SortOptions;
 use datafusion::{
     common::{Result, internal_err, tree_node::TreeNodeRecursion},
     execution::{SendableRecordBatchStream, TaskContext},
@@ -37,6 +38,7 @@ pub struct AggregateTopkExec {
     target_partitions: usize,
     sort_field: String,
     descending: bool,
+    nulls_first: bool,
     limit: u64,
 }
 
@@ -46,6 +48,7 @@ impl AggregateTopkExec {
         input: Arc<dyn ExecutionPlan>,
         sort_field: &str,
         descending: bool,
+        nulls_first: bool,
         limit: u64,
     ) -> Result<Self> {
         // Partial or no cache: cached partitions + input partitions
@@ -69,6 +72,7 @@ impl AggregateTopkExec {
             target_partitions,
             sort_field,
             descending,
+            nulls_first,
             limit,
         })
     }
@@ -105,6 +109,10 @@ impl AggregateTopkExec {
         self.descending
     }
 
+    pub fn nulls_first(&self) -> bool {
+        self.nulls_first
+    }
+
     pub fn limit(&self) -> u64 {
         self.limit
     }
@@ -116,14 +124,15 @@ impl DisplayAs for AggregateTopkExec {
             DisplayFormatType::Default | DisplayFormatType::Verbose => {
                 write!(
                     f,
-                    "AggregateTopkExec: target_partitions={}, limit={}, descending={}",
-                    self.target_partitions, self.limit, self.descending
+                    "AggregateTopkExec: target_partitions={}, limit={}, descending={}, nulls_first={}",
+                    self.target_partitions, self.limit, self.descending, self.nulls_first
                 )
             }
             DisplayFormatType::TreeRender => {
                 _ = writeln!(f, "target_partitions={}", self.target_partitions);
                 _ = writeln!(f, "limit={}", self.limit);
                 _ = writeln!(f, "descending={}", self.descending);
+                _ = writeln!(f, "nulls_first={}", self.nulls_first);
                 Ok(())
             }
         }
@@ -161,6 +170,7 @@ impl ExecutionPlan for AggregateTopkExec {
             children[0].clone(),
             &self.sort_field,
             self.descending,
+            self.nulls_first,
             self.limit,
         )?))
     }
@@ -179,6 +189,10 @@ impl ExecutionPlan for AggregateTopkExec {
         let can_use_top_k_heap = cfg.search.aggregation_topk_heap_enabled
             && self.limit <= cfg.search.aggregation_topk_heap_max_limit;
 
+        let options = SortOptions {
+            descending: self.descending,
+            nulls_first: self.nulls_first,
+        };
         let pinned_stream: SendableRecordBatchStream = if can_use_top_k_heap {
             // we use inflated limit here to calculate topK values on partial aggregation results
             // such that we mimize the risk of losing counts. Having a large limit ensures we take
@@ -188,7 +202,7 @@ impl ExecutionPlan for AggregateTopkExec {
                 self.input.schema(),
                 self.input.execute(partition, Arc::clone(&context))?,
                 self.sort_field.clone(),
-                self.descending,
+                options,
                 inflated_limit,
             )?)
         } else {
@@ -196,7 +210,7 @@ impl ExecutionPlan for AggregateTopkExec {
                 self.input.schema(),
                 self.input.execute(partition, context)?,
                 self.sort_field.clone(),
-                self.descending,
+                options,
                 self.limit,
             ))
         };

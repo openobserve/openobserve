@@ -3439,6 +3439,8 @@ pub struct AggregateTopkExecNode {
     pub descending: bool,
     #[prost(uint64, tag = "3")]
     pub limit: u64,
+    #[prost(bool, optional, tag = "4")]
+    pub nulls_first: ::core::option::Option<bool>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StreamingAggsExecNode {

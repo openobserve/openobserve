@@ -57,9 +57,10 @@ message DeduplicationExecNode {
 }
 
 message AggregateTopkExecNode {
-  string  sort_field = 1;
-  bool    descending = 2;
-  uint64       limit = 3;
+  string        sort_field = 1;
+  bool          descending = 2;
+  uint64             limit = 3;
+  optional bool nulls_first = 4;
 }
 
 message StreamingAggsExecNode {

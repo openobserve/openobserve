@@ -18,10 +18,11 @@ use std::sync::{Arc, LazyLock as Lazy};
 use datafusion::{
     arrow::{
         array::{ArrayRef, AsArray, BooleanArray, StringArrayType},
+        buffer::BooleanBuffer,
         compute::can_cast_types,
         datatypes::DataType,
     },
-    common::{exec_err, plan_err},
+    common::{ScalarValue, exec_err, plan_err},
     error::{DataFusionError, Result},
     logical_expr::{
         ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
@@ -33,6 +34,8 @@ use crate::datafusion::udf::{
     MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
     STR_MATCH_UDF_NAME,
 };
+
+const ASCII_LINEAR_THRESHOLD: usize = 16;
 
 /// Implementation of str_match
 pub static STR_MATCH_UDF: Lazy<ScalarUDF> = Lazy::new(|| ScalarUDF::from(StrMatchUdf::new(false)));
@@ -50,7 +53,7 @@ struct StrMatchUdf {
 impl StrMatchUdf {
     fn new(case_insensitive: bool) -> Self {
         Self {
-            signature: Signature::user_defined(Volatility::Stable),
+            signature: Signature::user_defined(Volatility::Immutable),
             case_insensitive,
         }
     }
@@ -115,6 +118,126 @@ impl ScalarUDFImpl for StrMatchUdf {
     }
 }
 
+enum StrMatcher {
+    Empty,
+    Exact(memchr::memmem::Finder<'static>),
+    AsciiIgnoreCase {
+        needle_lower: Vec<u8>,
+        first_upper: u8,
+        finder: memchr::memmem::Finder<'static>,
+    },
+    UnicodeIgnoreCase {
+        finder: memchr::memmem::Finder<'static>,
+        needle_is_non_ascii: bool,
+    },
+}
+
+impl StrMatcher {
+    fn new(needle: &str, case_insensitive: bool) -> Self {
+        if needle.is_empty() {
+            return Self::Empty;
+        }
+        if !case_insensitive {
+            return Self::Exact(memchr::memmem::Finder::new(needle.as_bytes()).into_owned());
+        }
+        if needle.is_ascii() {
+            let needle_lower = needle.to_ascii_lowercase().into_bytes();
+            let first_upper = needle_lower[0].to_ascii_uppercase();
+            let finder = memchr::memmem::Finder::new(&needle_lower).into_owned();
+            Self::AsciiIgnoreCase {
+                needle_lower,
+                first_upper,
+                finder,
+            }
+        } else {
+            let lower = needle.to_lowercase();
+            let needle_is_non_ascii = !lower.is_ascii();
+            Self::UnicodeIgnoreCase {
+                finder: memchr::memmem::Finder::new(lower.as_bytes()).into_owned(),
+                needle_is_non_ascii,
+            }
+        }
+    }
+
+    fn is_match(&self, haystack: &str) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Exact(finder) => finder.find(haystack.as_bytes()).is_some(),
+            Self::AsciiIgnoreCase {
+                needle_lower,
+                first_upper,
+                finder,
+            } => {
+                // Non-ASCII haystacks (e.g. 'K' -> 'k') need full Unicode case folding.
+                if !haystack.is_ascii() {
+                    return finder.find(haystack.to_lowercase().as_bytes()).is_some();
+                }
+                if needle_lower.len() >= ASCII_LINEAR_THRESHOLD {
+                    if needle_lower.len() > haystack.len() {
+                        return false;
+                    }
+                    return finder
+                        .find(haystack.to_ascii_lowercase().as_bytes())
+                        .is_some();
+                }
+                contains_ascii_ignore_case(haystack.as_bytes(), needle_lower, *first_upper)
+            }
+            Self::UnicodeIgnoreCase {
+                finder,
+                needle_is_non_ascii,
+            } => {
+                if *needle_is_non_ascii && haystack.is_ascii() {
+                    return false;
+                }
+                finder.find(haystack.to_lowercase().as_bytes()).is_some()
+            }
+        }
+    }
+
+    fn match_array<'a, S: StringArrayType<'a>>(&self, haystack: S) -> BooleanArray {
+        match self {
+            Self::Empty => BooleanArray::new(
+                BooleanBuffer::new_set(haystack.len()),
+                haystack.nulls().cloned(),
+            ),
+            Self::Exact(finder) => {
+                collect_bool_array(haystack, |s| finder.find(s.as_bytes()).is_some())
+            }
+            Self::AsciiIgnoreCase {
+                needle_lower,
+                first_upper,
+                finder,
+            } => {
+                let mut scratch = Vec::new();
+                collect_bool_array(haystack, |s| {
+                    // Non-ASCII haystacks (e.g. 'K' -> 'k') need full Unicode case folding.
+                    if !s.is_ascii() {
+                        return finder.find(s.to_lowercase().as_bytes()).is_some();
+                    }
+                    if needle_lower.len() >= ASCII_LINEAR_THRESHOLD {
+                        if needle_lower.len() > s.len() {
+                            return false;
+                        }
+                        scratch.clear();
+                        scratch.extend(s.bytes().map(|b| b.to_ascii_lowercase()));
+                        return finder.find(&scratch).is_some();
+                    }
+                    contains_ascii_ignore_case(s.as_bytes(), needle_lower, *first_upper)
+                })
+            }
+            Self::UnicodeIgnoreCase {
+                finder,
+                needle_is_non_ascii,
+            } => collect_bool_array(haystack, |s| {
+                if *needle_is_non_ascii && s.is_ascii() {
+                    return false;
+                }
+                finder.find(s.to_lowercase().as_bytes()).is_some()
+            }),
+        }
+    }
+}
+
 fn str_match_impl(args: &[ColumnarValue], case_insensitive: bool) -> Result<ColumnarValue> {
     if args.len() != 2 {
         return Err(DataFusionError::SQL(
@@ -125,8 +248,6 @@ fn str_match_impl(args: &[ColumnarValue], case_insensitive: bool) -> Result<Colu
         ));
     }
 
-    // Parquet pushdown replaces constant or missing columns with scalars.
-    let haystack = args[0].clone().into_array(1)?;
     let needle = match &args[1] {
         ColumnarValue::Scalar(needle) => needle.try_as_str().flatten(),
         ColumnarValue::Array(_) => None,
@@ -139,42 +260,87 @@ fn str_match_impl(args: &[ColumnarValue], case_insensitive: bool) -> Result<Colu
             None,
         ));
     };
-    let mut needle = needle.to_string();
 
-    // pre-compute the needle
-    if case_insensitive {
-        needle.make_ascii_lowercase();
-    };
-
-    let finder = memchr::memmem::Finder::new(needle.as_bytes());
-    let array = match haystack.data_type() {
-        DataType::Utf8 => str_match_array(haystack.as_string::<i32>(), &finder, case_insensitive),
-        DataType::LargeUtf8 => {
-            str_match_array(haystack.as_string::<i64>(), &finder, case_insensitive)
+    let matcher = StrMatcher::new(needle, case_insensitive);
+    match &args[0] {
+        // Parquet pushdown replaces constant or missing columns with scalars.
+        ColumnarValue::Scalar(sv) => {
+            let haystack = match sv {
+                ScalarValue::Utf8(s) | ScalarValue::LargeUtf8(s) | ScalarValue::Utf8View(s) => {
+                    s.as_deref()
+                }
+                ScalarValue::Null => None,
+                other => {
+                    return exec_err!(
+                        "str_match expects a string haystack, got {}",
+                        other.data_type()
+                    );
+                }
+            };
+            Ok(ColumnarValue::Scalar(ScalarValue::Boolean(
+                haystack.map(|h| matcher.is_match(h)),
+            )))
         }
-        DataType::Utf8View => str_match_array(haystack.as_string_view(), &finder, case_insensitive),
-        other => return exec_err!("str_match expects a string haystack, got {other}"),
-    };
-    Ok(ColumnarValue::from(Arc::new(array) as ArrayRef))
+        ColumnarValue::Array(haystack) => {
+            let array = match haystack.data_type() {
+                DataType::Utf8 => matcher.match_array(haystack.as_string::<i32>()),
+                DataType::LargeUtf8 => matcher.match_array(haystack.as_string::<i64>()),
+                DataType::Utf8View => matcher.match_array(haystack.as_string_view()),
+                other => return exec_err!("str_match expects a string haystack, got {other}"),
+            };
+            Ok(ColumnarValue::from(Arc::new(array) as ArrayRef))
+        }
+    }
 }
 
-fn str_match_array<'a, S: StringArrayType<'a>>(
+fn collect_bool_array<'a, S: StringArrayType<'a>>(
     haystack: S,
-    finder: &memchr::memmem::Finder<'_>,
-    case_insensitive: bool,
+    mut predicate: impl FnMut(&str) -> bool,
 ) -> BooleanArray {
-    haystack
-        .iter()
-        .map(|haystack| {
-            haystack.map(|haystack| {
-                if case_insensitive {
-                    finder.find(haystack.to_lowercase().as_bytes()).is_some()
-                } else {
-                    finder.find(haystack.as_bytes()).is_some()
-                }
-            })
+    let values = if haystack.null_count() == 0 {
+        BooleanBuffer::collect_bool(haystack.len(), |i| predicate(haystack.value(i)))
+    } else {
+        BooleanBuffer::collect_bool(haystack.len(), |i| {
+            haystack.is_valid(i) && predicate(haystack.value(i))
         })
-        .collect()
+    };
+    BooleanArray::new(values, haystack.nulls().cloned())
+}
+
+fn contains_ascii_ignore_case(haystack: &[u8], needle_lower: &[u8], first_upper: u8) -> bool {
+    let needle_len = needle_lower.len();
+    if needle_len > haystack.len() {
+        return false;
+    }
+    let first_lower = needle_lower[0];
+    let search_end = haystack.len() - needle_len + 1;
+    let search_slice = &haystack[..search_end];
+    if needle_len == 1 {
+        return if first_lower == first_upper {
+            memchr::memchr(first_lower, search_slice).is_some()
+        } else {
+            memchr::memchr2(first_lower, first_upper, search_slice).is_some()
+        };
+    }
+
+    let tail = &needle_lower[1..];
+    let mut offset = 0;
+    while offset < search_end {
+        let found = if first_lower == first_upper {
+            memchr::memchr(first_lower, &search_slice[offset..])
+        } else {
+            memchr::memchr2(first_lower, first_upper, &search_slice[offset..])
+        };
+        let Some(pos) = found else {
+            return false;
+        };
+        let start = offset + pos;
+        if haystack[start + 1..start + needle_len].eq_ignore_ascii_case(tail) {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -188,7 +354,6 @@ mod tests {
             datatypes::{Field, Schema},
             record_batch::RecordBatch,
         },
-        common::ScalarValue,
         datasource::MemTable,
         prelude::{ParquetReadOptions, SessionConfig, SessionContext},
     };
@@ -512,5 +677,179 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_str_match_ignore_case_table_driven_across_string_types() {
+        type StrMatchCase<'a> = (
+            &'a str,
+            &'a str,
+            bool,
+            &'a [Option<&'a str>],
+            &'a [Option<bool>],
+        );
+        let cases: &[StrMatchCase<'_>] = &[
+            (
+                "ascii_case_fold",
+                "ErRoR",
+                true,
+                &[
+                    Some("fatal error occurred"),
+                    Some("ERROR"),
+                    Some("eRrOr!"),
+                    Some("ok"),
+                    Some("err"),
+                    Some(""),
+                    None,
+                ],
+                &[
+                    Some(true),
+                    Some(true),
+                    Some(true),
+                    Some(false),
+                    Some(false),
+                    Some(false),
+                    None,
+                ],
+            ),
+            (
+                "ascii_repeated_prefix",
+                "AaB",
+                true,
+                &[Some("aaaaab"), Some("AAAB"), Some("aaac"), Some("ab")],
+                &[Some(true), Some(true), Some(false), Some(false)],
+            ),
+            (
+                "ascii_single_char_letter_and_digit",
+                "X",
+                true,
+                &[Some("x"), Some("X"), Some("abcXdef"), Some("abc"), None],
+                &[Some(true), Some(true), Some(true), Some(false), None],
+            ),
+            (
+                "ascii_non_letter_first_byte",
+                "/Api/V1",
+                true,
+                &[
+                    Some("GET /api/v1/logs"),
+                    Some("GET /API/V1"),
+                    Some("/api/v2"),
+                    Some("/api/"),
+                ],
+                &[Some(true), Some(true), Some(false), Some(false)],
+            ),
+            (
+                "ascii_needle_longer_than_haystack",
+                "long_needle",
+                true,
+                &[Some("short"), Some(""), Some("LONG_NEEDLE"), None],
+                &[Some(false), Some(false), Some(true), None],
+            ),
+            (
+                "empty_needle_preserves_nulls",
+                "",
+                true,
+                &[Some("abc"), Some(""), None],
+                &[Some(true), Some(true), None],
+            ),
+            (
+                "unicode_non_ascii_needle_ignore_case",
+                "CAFÉ",
+                true,
+                &[
+                    Some("welcome to café"),
+                    Some("CAFÉ"),
+                    Some("cafe"),
+                    Some("ascii only"),
+                    None,
+                ],
+                &[Some(true), Some(true), Some(false), Some(false), None],
+            ),
+            (
+                "unicode_kelvin_sign_folds_to_ascii_k",
+                "k",
+                true,
+                &[Some("K"), Some("temp 300K"), Some("abc"), None],
+                &[Some(true), Some(true), Some(false), None],
+            ),
+            (
+                "long_ascii_needle_uses_linear_finder",
+                "AAAAAAAAAAAAAAAAAB",
+                true,
+                &[
+                    Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"),
+                    Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"),
+                    Some("short"),
+                    None,
+                ],
+                &[Some(true), Some(false), Some(false), None],
+            ),
+            (
+                "case_sensitive_with_utf8_and_nulls",
+                "Error",
+                false,
+                &[
+                    Some("Error 500"),
+                    Some("error 500"),
+                    Some("café Error"),
+                    None,
+                ],
+                &[Some(true), Some(false), Some(true), None],
+            ),
+        ];
+
+        for &(name, needle, case_insensitive, rows, expected) in cases {
+            let expected_arr = BooleanArray::from(expected.to_vec());
+            let arrays: [(&str, ArrayRef); 3] = [
+                (
+                    "Utf8",
+                    Arc::new(StringArray::from_iter(rows.iter().copied())),
+                ),
+                (
+                    "LargeUtf8",
+                    Arc::new(LargeStringArray::from_iter(rows.iter().copied())),
+                ),
+                (
+                    "Utf8View",
+                    Arc::new(StringViewArray::from_iter(rows.iter().copied())),
+                ),
+            ];
+            for (kind, array) in arrays {
+                let args = [
+                    ColumnarValue::Array(array),
+                    ColumnarValue::Scalar(ScalarValue::Utf8(Some(needle.to_string()))),
+                ];
+                let ColumnarValue::Array(out) = str_match_impl(&args, case_insensitive).unwrap()
+                else {
+                    panic!("{name}/{kind}: expected array output");
+                };
+                assert_eq!(out.as_boolean(), &expected_arr, "{name}/{kind}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_str_match_volatility_is_immutable() {
+        assert_eq!(
+            StrMatchUdf::new(false).signature().volatility,
+            Volatility::Immutable
+        );
+        assert_eq!(
+            StrMatchUdf::new(true).signature().volatility,
+            Volatility::Immutable
+        );
+    }
+
+    #[test]
+    fn test_str_match_ignore_case_scalar_unicode_kelvin_sign() {
+        let args = [
+            ColumnarValue::Scalar(ScalarValue::Utf8(Some("K".to_string()))),
+            ColumnarValue::Scalar(ScalarValue::Utf8(Some("k".to_string()))),
+        ];
+        let result = str_match_impl(&args, true).unwrap();
+        assert_eq!(
+            result.into_array(1).unwrap().as_boolean(),
+            &BooleanArray::from(vec![Some(true)])
+        );
     }
 }

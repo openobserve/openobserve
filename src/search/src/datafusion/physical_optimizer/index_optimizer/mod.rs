@@ -596,7 +596,10 @@ mod tests {
         let state = SessionStateBuilder::new()
             .with_config(SessionConfig::new().with_target_partitions(12))
             .with_runtime_env(Arc::new(RuntimeEnvBuilder::new().build().unwrap()))
-            .with_optimizer_rule(Arc::new(RewriteLikeToStrMatch::new(index_fields.clone())))
+            .with_optimizer_rule(Arc::new(RewriteLikeToStrMatch::new(
+                index_fields.clone(),
+                HashMap::new(),
+            )))
             .with_physical_optimizer_rule(Arc::new(RemoteScanRule::new_test(file_id_lists, false)))
             .with_physical_optimizer_rule(Arc::new(LeaderIndexOptimizerRule::new(index_fields)))
             .with_default_features()

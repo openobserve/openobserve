@@ -311,14 +311,29 @@ impl TreeNodeRewriter for RemoteScanRewriter {
                         remote_scan_input,
                         self.remote_scan_nodes.get_remote_node(&table_name),
                     )?);
-                let output_partitioning =
-                    Partitioning::RoundRobinBatch(input.output_partitioning().partition_count());
-                let repartition = Arc::new(RepartitionExec::try_new(
-                    remote_scan_or_partial_reduce,
-                    output_partitioning,
-                )?);
+                let new_child = match node.downcast_ref::<RepartitionExec>() {
+                    Some(repart) => match repart.partitioning() {
+                        Partitioning::Hash(_, target)
+                            if remote_scan_or_partial_reduce
+                                .output_partitioning()
+                                .partition_count()
+                                < *target =>
+                        {
+                            Arc::new(RepartitionExec::try_new(
+                                remote_scan_or_partial_reduce,
+                                Partitioning::RoundRobinBatch(
+                                    input.output_partitioning().partition_count(),
+                                ),
+                            )?)
+                        }
+                        _ => remote_scan_or_partial_reduce,
+                    },
+                    // CoalescePartitionsExec collapses all partitions to 1; fanning out first is
+                    // wasted.
+                    None => remote_scan_or_partial_reduce,
+                };
                 let new_node = node.replace_children(
-                    vec![repartition],
+                    vec![new_child],
                     ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
                 )?;
                 self.is_changed = true;
@@ -1342,5 +1357,75 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn test_coalesce_partitions_attaches_remote_scan_directly() {
+        let (ctx, plan) = cluster_plan("SELECT count(*) FROM t").await;
+        let display = displayable(plan.as_ref()).indent(false).to_string();
+        if let Err(e) = check_plan_tree_sanity(&plan, &ctx.state().config_options().optimizer) {
+            panic!("{e}\n{display}");
+        }
+        let mut saw_coalesce_over_remote = false;
+        plan.apply(|node| {
+            if node.name() == "CoalescePartitionsExec" {
+                let child = node.children()[0];
+                assert_ne!(
+                    child.name(),
+                    "RepartitionExec",
+                    "redundant RepartitionExec under CoalescePartitionsExec:\n{display}"
+                );
+                if child.name() == "RemoteScanExec" {
+                    saw_coalesce_over_remote = true;
+                }
+            }
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        assert!(
+            saw_coalesce_over_remote,
+            "expected CoalescePartitionsExec directly over RemoteScanExec:\n{display}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_hash_repartition_skips_round_robin_when_nodes_cover_target() {
+        // cluster_plan has 3 nodes; target_partitions = 2 means nodes >= target.
+        let (ctx, plan) = cluster_plan_with(
+            "SELECT event_name, count(*) FROM t GROUP BY event_name",
+            SessionConfig::new().with_target_partitions(2),
+        )
+        .await;
+        let display = displayable(plan.as_ref()).indent(false).to_string();
+        if let Err(e) = check_plan_tree_sanity(&plan, &ctx.state().config_options().optimizer) {
+            panic!("{e}\n{display}");
+        }
+        let mut saw_hash_over_remote = false;
+        plan.apply(|node| {
+            if node.name() == "RemoteScanExec" {
+                return Ok(TreeNodeRecursion::Jump);
+            }
+            if let Some(repart) = node.downcast_ref::<RepartitionExec>() {
+                assert!(
+                    !matches!(repart.partitioning(), Partitioning::RoundRobinBatch(_)),
+                    "unexpected RoundRobinBatch RepartitionExec in leader plan:\n{display}"
+                );
+                if matches!(repart.partitioning(), Partitioning::Hash(_, 2)) {
+                    let child = node.children()[0];
+                    assert_eq!(
+                        child.name(),
+                        "RemoteScanExec",
+                        "expected Hash RepartitionExec directly over RemoteScanExec:\n{display}"
+                    );
+                    saw_hash_over_remote = true;
+                }
+            }
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        assert!(
+            saw_hash_over_remote,
+            "expected Hash RepartitionExec over RemoteScanExec:\n{display}"
+        );
     }
 }

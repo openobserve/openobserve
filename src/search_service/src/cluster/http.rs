@@ -21,7 +21,7 @@ use config::{
     meta::search,
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{
-        arrow::record_batches_to_json_rows,
+        arrow::record_batches_to_json_rows_with_limit,
         json::{self, get_int_value},
     },
 };
@@ -77,15 +77,12 @@ pub async fn search(
     // hits
     if !merge_batches.is_empty() {
         let batches_query_ref: Vec<&RecordBatch> = merge_batches.iter().collect();
-        let mut json_rows = record_batches_to_json_rows(&batches_query_ref)
-            .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-
-        // Check if query limit exceeded, if so truncate and do not truncate if query is a limit
-        // query
+        let total_rows: usize = batches_query_ref.iter().map(|b| b.num_rows()).sum();
         let default_query_limit = config::get_config().limit.query_default_limit as usize;
-        if is_default_query_limit_exceeded(json_rows.len(), &sql) {
-            json_rows.truncate(default_query_limit);
-        }
+        let limit =
+            is_default_query_limit_exceeded(total_rows, &sql).then_some(default_query_limit);
+        let json_rows = record_batches_to_json_rows_with_limit(&batches_query_ref, limit)
+            .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
 
         // The engine runs the request's VRL on each chunk, after the sort and before the page cut.
         let rows = json_rows.into_iter().filter(|v| !v.is_empty());

@@ -61,12 +61,16 @@ use crate::{
     datafusion::{
         datasource::{listing_adapter::ListingTableAdapter, uniontable::NewUnionTable},
         sort_order::FileSortOrder,
-        storage::file_statistics_cache,
+        storage::{file_metadata_cache, file_statistics_cache},
     },
     index::IndexCondition,
 };
 
 pub const DATAFUSION_MIN_MEM: usize = 1024 * 1024 * 256; // 256MB
+const PARQUET_METADATA_SIZE_HINT: usize = 64 * 1024;
+const REPARTITION_FILE_MIN_SIZE: usize = 8 * 1024 * 1024;
+const ROWS_PER_SCAN_PARTITION: u64 = 65_536;
+const BYTES_PER_SCAN_PARTITION: u64 = 4 * 1024 * 1024;
 
 pub(crate) fn create_session_config(
     sort_order: FileSortOrder,
@@ -91,7 +95,8 @@ pub(crate) fn create_session_config(
 
     config.options_mut().execution.parquet.pushdown_filters =
         cfg.search.feature_pushdown_filter_enabled;
-    // config = config.set_bool("datafusion.execution.parquet.reorder_filters", true);
+    config.options_mut().execution.parquet.reorder_filters =
+        cfg.search.feature_pushdown_filter_enabled;
 
     // any declared order: chain non-overlapping files into ordered partitions instead of sorting
     if sort_order.is_sorted() {
@@ -100,13 +105,14 @@ pub(crate) fn create_session_config(
             .execution
             .split_file_groups_by_statistics = true;
     }
-    // hash-sorted only: timestamp-ordered sessions still want the round-robin exchange
+    // hash-sorted only: unordered and timestamp-ordered sessions still allow round-robin fan-out
     if sort_order == FileSortOrder::HashTimestampAsc {
         config
             .options_mut()
             .optimizer
             .enable_round_robin_repartition = false;
     }
+    config.options_mut().optimizer.repartition_file_min_size = REPARTITION_FILE_MIN_SIZE;
 
     // When set to true, skips verifying that the schema produced by planning the input of
     // `LogicalPlan::Aggregate` exactly matches the schema of the input plan.
@@ -155,14 +161,29 @@ pub async fn create_runtime_env(trace_id: &str, memory_limit: usize) -> Result<R
     let cfg = get_config();
     let mut builder =
         RuntimeEnvBuilder::new().with_object_store_registry(Arc::new(object_store_registry));
-    let file_stat_cache_size = memory_budget().quota(MemoryConsumer::DataFusionFileStat);
-    if file_stat_cache_size > 0 {
-        let cache_config = CacheManagerConfig::default();
-        let cache_config = cache_config
+    let stat_limit = file_statistics_cache::FileStatisticsCache::quota_bytes();
+    let meta_limit = file_metadata_cache::FileMetadataCache::quota_bytes();
+    // Always install CacheManagerConfig so zero quotas disable DF's 70 MiB per-runtime defaults.
+    let mut cache_config = CacheManagerConfig::default();
+    if stat_limit > 0 {
+        cache_config = cache_config
             .with_file_statistics_cache(Some(file_statistics_cache::GLOBAL_CACHE.clone()))
-            .with_file_statistics_cache_limit(file_stat_cache_size);
-        builder = builder.with_cache_manager(cache_config);
+            .with_file_statistics_cache_limit(stat_limit);
+    } else {
+        cache_config = cache_config
+            .with_file_statistics_cache(None)
+            .with_file_statistics_cache_limit(0);
     }
+    if meta_limit > 0 {
+        cache_config = cache_config
+            .with_file_metadata_cache(Some(file_metadata_cache::GLOBAL_CACHE.clone()))
+            .with_metadata_cache_limit(meta_limit);
+    } else {
+        cache_config = cache_config
+            .with_file_metadata_cache(None)
+            .with_metadata_cache_limit(0);
+    }
+    builder = builder.with_cache_manager(cache_config);
 
     let memory_size = std::cmp::max(DATAFUSION_MIN_MEM, memory_limit);
     let mem_pool =
@@ -321,6 +342,9 @@ pub fn register_builtin_udfs(ctx: &SessionContext) {
     ctx.register_udf(super::udf::fulltext::match_all::FUZZY_MATCH_ALL_UDF.clone());
     ctx.register_udaf(AggregateUDF::from(
         super::udaf::summary_percentile::SummaryPercentile::new(),
+    ));
+    ctx.register_udaf(AggregateUDF::from(
+        super::udf::approx_percentile_cont::ApproxPercentileCont::new(),
     ));
     ctx.register_udaf(AggregateUDF::from(
         super::udaf::approx_topk::ApproxTopK::new(),
@@ -506,8 +530,11 @@ impl TableBuilder {
         target_partitions: usize,
     ) -> Result<Arc<dyn TableProvider>> {
         let ScanPart { key, files } = part;
+        let part_target_partitions = clamp_scan_partitions(target_partitions, &files);
         let file_format: Arc<dyn DataFusionFileFormat> = match key.format {
-            FileFormat::Parquet => Arc::new(ParquetFormat::default()),
+            FileFormat::Parquet => Arc::new(
+                ParquetFormat::default().with_metadata_size_hint(Some(PARQUET_METADATA_SIZE_HINT)),
+            ),
             FileFormat::Vortex => {
                 let vortex_session = VortexSession::default().with_tokio();
                 if self.sort_order.is_sorted() {
@@ -576,7 +603,7 @@ impl TableBuilder {
             self.sort_order,
             index_condition,
             key.timestamp_filter,
-            target_partitions,
+            part_target_partitions,
         )?;
         if self.file_stat_cache.is_some() {
             table = table.with_cache(self.file_stat_cache.clone());
@@ -611,6 +638,28 @@ impl fmt::Display for ScanKey {
         }
         Ok(())
     }
+}
+
+/// Clamps scan partitions to file volume while enforcing the `DATAFUSION_MIN_PARTITIONS` floor.
+fn clamp_scan_partitions(target_partitions: usize, files: &[FileKey]) -> usize {
+    let min = config::DATAFUSION_MIN_PARTITIONS;
+    let max = target_partitions.max(min);
+    if files.is_empty() {
+        return min;
+    }
+    let total_rows: u64 = files.iter().map(|f| f.meta.records.max(0) as u64).sum();
+    let total_bytes: u64 = files
+        .iter()
+        .map(|f| f.meta.original_size.max(f.meta.compressed_size).max(0) as u64)
+        .sum();
+    let estimated = if total_rows == 0 && total_bytes == 0 {
+        files.len()
+    } else {
+        let by_rows = total_rows.div_ceil(ROWS_PER_SCAN_PARTITION) as usize;
+        let by_bytes = total_bytes.div_ceil(BYTES_PER_SCAN_PARTITION) as usize;
+        by_rows.max(by_bytes)
+    };
+    estimated.clamp(min, max)
 }
 
 /// The partitions and memory a query session gets: 0 partitions means `cpu_num`, the work group
@@ -698,6 +747,15 @@ mod tests {
         assert_eq!(
             config.options().execution.parquet.pushdown_filters,
             get_config().search.feature_pushdown_filter_enabled
+        );
+        assert_eq!(
+            config.options().execution.parquet.reorder_filters,
+            get_config().search.feature_pushdown_filter_enabled
+        );
+        assert!(config.options().optimizer.enable_round_robin_repartition);
+        assert_eq!(
+            config.options().optimizer.repartition_file_min_size,
+            REPARTITION_FILE_MIN_SIZE
         );
         // Join dynamic filter pushdown must stay disabled: its runtime filter can't cross our
         // distributed RemoteScan/Flight boundary and breaks our custom join rewrites.
@@ -1170,6 +1228,42 @@ mod tests {
             let actual_partitions = ctx.state().config().target_partitions();
             assert!(actual_partitions >= config::DATAFUSION_MIN_PARTITIONS);
 
+            Ok(())
+        }
+
+        #[test]
+        fn test_clamp_scan_partitions() {
+            let file_with = |records: i64, size: i64| {
+                let mut f = FileKey::from_file_name("a.parquet");
+                f.meta.records = records;
+                f.meta.original_size = size;
+                f
+            };
+            // Floor of 2 always holds even for 0 files, 1 tiny file, or target_partitions < 2.
+            assert_eq!(clamp_scan_partitions(24, &[]), 2);
+            assert_eq!(clamp_scan_partitions(1, &[file_with(10, 100)]), 2);
+            assert_eq!(clamp_scan_partitions(24, &[file_with(1_000, 100_000)]), 2);
+            // 49 small files (400k rows, 20 MiB) scale down instead of using all 24 partitions.
+            let small_files: Vec<FileKey> = (0..49).map(|_| file_with(8_163, 400_000)).collect();
+            assert_eq!(clamp_scan_partitions(24, &small_files), 7);
+            // Large single file still gets full target_partitions.
+            assert_eq!(
+                clamp_scan_partitions(24, &[file_with(2_000_000, 200 * 1024 * 1024)]),
+                24
+            );
+            // Metadata-less files fall back to file count, clamped to [2, target].
+            let empty_meta: Vec<FileKey> = (0..5).map(|_| file_with(0, 0)).collect();
+            assert_eq!(clamp_scan_partitions(24, &empty_meta), 5);
+            assert_eq!(clamp_scan_partitions(24, &[file_with(0, 0)]), 2);
+        }
+
+        #[tokio::test]
+        async fn test_create_runtime_env_attaches_global_file_metadata_cache() -> Result<()> {
+            let runtime_env = create_runtime_env("test", DATAFUSION_MIN_MEM).await?;
+            assert_eq!(
+                runtime_env.cache_manager.get_file_metadata_cache().name(),
+                "FileMetadataCache"
+            );
             Ok(())
         }
     }

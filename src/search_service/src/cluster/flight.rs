@@ -34,7 +34,7 @@ use datafusion::{
     common::TableReference,
     physical_plan::{collect, visit_execution_plan},
 };
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashMap;
 use infra::{
     cluster,
     errors::{Error, ErrorCodes, Result},
@@ -612,48 +612,20 @@ pub async fn partition_file_by_hash(
         if !node.is_querier() {
             continue;
         }
-        node_idx.insert(&node.name, idx);
+        node_idx.insert(node.name.as_str(), idx);
         idx += 1;
     }
-    let mut partitions = vec![Vec::new(); idx];
     if idx == 0 {
-        return partitions;
+        return Vec::new();
     }
-
-    // Build the allowed set from the selected querier nodes.  When all online
-    // queriers are selected this degrades to the normal global-ring behaviour.
-    // When only a subset is selected (e.g. max_nodes_per_query=3, strategy=org)
-    // the ring walk skips nodes outside the subset, so every file maps to one
-    // of the selected nodes without any fallback-to-0 imbalance.
-    let allowed: HashSet<String> = node_idx.keys().map(|s| s.to_string()).collect();
-
-    for fk in file_id_list {
-        let node_name = cluster::get_node_from_consistent_hash_within(
-            &fk.id.to_string(),
-            &Role::Querier,
-            group,
-            &allowed,
-        )
-        .await;
-        let idx = match node_name {
-            Some(node_name) => match node_idx.get(&node_name) {
-                Some(idx) => *idx,
-                None => {
-                    log::warn!("partition_file_by_hash: {node_name} not found in node_idx");
-                    0
-                }
-            },
-            None => {
-                log::warn!(
-                    "partition_file_by_hash: {} can't get a node from consistent hashing",
-                    fk.id
-                );
-                0
-            }
-        };
-        partitions[idx].push(fk.id);
-    }
-    partitions
+    cluster::partition_ids_by_consistent_hash(
+        file_id_list.into_iter().map(|fk| fk.id),
+        &Role::Querier,
+        group,
+        &node_idx,
+        idx,
+    )
+    .await
 }
 
 #[tracing::instrument(name = "service:search:cluster:flight:get_file_id_lists", skip_all)]
@@ -759,5 +731,49 @@ mod tests {
         // total = 400, avg = 200, so 2 files per partition
         let total_ids: Vec<i64> = parts.iter().flatten().cloned().collect();
         assert_eq!(total_ids.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_partition_file_by_hash_matches_single_item_lookup() {
+        use hashbrown::HashSet;
+
+        cluster::reset_consistent_hash().await;
+        let nodes: Vec<Node> = (0..5)
+            .map(|i| Node {
+                name: format!("querier-hash-test-{i}"),
+                role: vec![Role::Querier],
+                ..Node::default()
+            })
+            .collect();
+        for node in &nodes {
+            cluster::add_node_to_consistent_hash(
+                node,
+                &Role::Querier,
+                Some(RoleGroup::Interactive),
+            )
+            .await;
+        }
+        // Test with a subset of nodes (skipping node 1 and node 4).
+        let subset = vec![nodes[0].clone(), nodes[2].clone(), nodes[3].clone()];
+        let allowed: HashSet<String> = subset.iter().map(|n| n.name.clone()).collect();
+        let files: Vec<FileId> = (1..=200).map(|i| make_file_id(i, 100)).collect();
+
+        let got =
+            partition_file_by_hash(files.clone(), &subset, Some(RoleGroup::Interactive)).await;
+
+        let mut expected = vec![Vec::new(); subset.len()];
+        for fk in &files {
+            let name = cluster::get_node_from_consistent_hash_within(
+                &fk.id.to_string(),
+                &Role::Querier,
+                Some(RoleGroup::Interactive),
+                &allowed,
+            )
+            .await
+            .unwrap();
+            let bucket = subset.iter().position(|n| n.name == name).unwrap();
+            expected[bucket].push(fk.id);
+        }
+        assert_eq!(got, expected);
     }
 }

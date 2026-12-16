@@ -99,6 +99,12 @@ pub struct DataFusion {
     )]
     pub file_stat_ratio: u32,
     #[env_config(
+        name = "ZO_MEMORY_RATIO_DATAFUSION_FILE_META",
+        default = 2,
+        help = "Share of the memory budget for the DataFusion Parquet file metadata cache on queriers: an integer 0-100."
+    )]
+    pub file_meta_ratio: u32,
+    #[env_config(
         name = "ZO_MEMORY_RATIO_STREAMING_AGGS_CACHE",
         default = 1,
         help = "Share of the memory budget for the streaming aggs cache metadata (cache file lists and partition plans) on queriers: an integer 0-100."
@@ -315,6 +321,7 @@ fn consumer_setting(
         }
         MemoryConsumer::FileMemoryCache => memory.file_cache.ratio,
         MemoryConsumer::DataFusionFileStat => memory.datafusion.file_stat_ratio,
+        MemoryConsumer::DataFusionFileMeta => memory.datafusion.file_meta_ratio,
         MemoryConsumer::MetricsBlocksCache => memory.metrics.blocks_ratio,
         MemoryConsumer::IndexFooterCache => memory.index.footer_ratio,
         MemoryConsumer::LabelCache => memory.metrics.label_ratio,
@@ -568,6 +575,7 @@ mod tests {
             (DataFusionPool, ""),
             (FileMemoryCache, "50"),
             (DataFusionFileStat, "5"),
+            (DataFusionFileMeta, "2"),
             (MetricsBlocksCache, "5"),
             (IndexFooterCache, "5"),
             (LabelCache, "5"),

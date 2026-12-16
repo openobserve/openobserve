@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    collections::BTreeMap,
     ops::Bound,
     sync::{Arc, LazyLock as Lazy},
     time::Duration,
@@ -171,6 +172,42 @@ pub async fn get_node_from_consistent_hash_within(
         }
     }
     None
+}
+
+/// Partitions integer IDs into `num_buckets` buckets using a single consistent-hash ring read lock.
+pub async fn partition_ids_by_consistent_hash(
+    ids: impl IntoIterator<Item = i64>,
+    role: &Role,
+    group: Option<RoleGroup>,
+    node_idx: &HashMap<&str, usize>,
+    num_buckets: usize,
+) -> Vec<Vec<i64>> {
+    let mut partitions = vec![Vec::new(); num_buckets];
+    if num_buckets == 0 {
+        return partitions;
+    }
+    let Some(nodes) = read_consistent_hash_ring(role, group).await else {
+        for id in ids {
+            log::warn!("partition_file_by_hash: {id} can't get a node from consistent hashing");
+            partitions[0].push(id);
+        }
+        return partitions;
+    };
+    let mut buf = [0u8; 20];
+    for id in ids {
+        let key = format_i64_bytes(id, &mut buf);
+        let bucket = match lookup_node_bucket_in_ring(&nodes, key, node_idx) {
+            Some(idx) if idx < num_buckets => idx,
+            _ => {
+                log::warn!("partition_file_by_hash: {id} can't get a node from consistent hashing");
+                0
+            }
+        };
+        if let Some(partition) = partitions.get_mut(bucket) {
+            partition.push(id);
+        }
+    }
+    partitions
 }
 
 /// Returns up to `n` distinct node names starting from the position of `key`
@@ -673,6 +710,63 @@ async fn remove_node_from_consistent_hashes(node: &Node) {
     }
 }
 
+async fn read_consistent_hash_ring(
+    role: &Role,
+    group: Option<RoleGroup>,
+) -> Option<tokio::sync::RwLockReadGuard<'static, BTreeMap<u64, String>>> {
+    match role {
+        Role::Querier => match group {
+            Some(RoleGroup::Interactive) => Some(QUERIER_INTERACTIVE_CONSISTENT_HASH.read().await),
+            Some(RoleGroup::Background) => Some(QUERIER_BACKGROUND_CONSISTENT_HASH.read().await),
+            _ => Some(QUERIER_INTERACTIVE_CONSISTENT_HASH.read().await),
+        },
+        Role::Compactor => Some(COMPACTOR_CONSISTENT_HASH.read().await),
+        Role::FlattenCompactor => Some(FLATTEN_COMPACTOR_CONSISTENT_HASH.read().await),
+        _ => None,
+    }
+}
+
+fn lookup_node_bucket_in_ring(
+    nodes: &BTreeMap<u64, String>,
+    key: &[u8],
+    node_idx: &HashMap<&str, usize>,
+) -> Option<usize> {
+    if nodes.is_empty() {
+        return None;
+    }
+    let hash = config::utils::hash::gxhash::sum64_bytes(key);
+    let mut iter = nodes.lower_bound(Bound::Included(&hash));
+    while let Some((_, name)) = iter.next() {
+        if let Some(&idx) = node_idx.get(name.as_str()) {
+            return Some(idx);
+        }
+    }
+    for name in nodes.values() {
+        if let Some(&idx) = node_idx.get(name.as_str()) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn format_i64_bytes(n: i64, buf: &mut [u8; 20]) -> &[u8] {
+    let mut mag = n.unsigned_abs();
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if n < 0 {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    &buf[i..]
+}
+
 /// Hash entries are keyed by name, so this also drops `node`'s own; the caller re-adds them.
 async fn remove_previous_incarnations(node: &Node) {
     let stale: Vec<Node> = NODES
@@ -876,5 +970,43 @@ mod tests {
         check_nodes_status(&client).await.unwrap();
         assert!(get_node_by_uuid(&uuid).await.is_none());
         assert!(!NODES_HEALTH_CHECK.read().await.contains_key(&uuid));
+    }
+
+    #[test]
+    fn test_format_i64_bytes_matches_to_string() {
+        let mut buf = [0u8; 20];
+        for n in [0, 1, -1, 42, -42, i64::MIN, i64::MAX, 1_000_000_000_000] {
+            assert_eq!(format_i64_bytes(n, &mut buf), n.to_string().as_bytes());
+        }
+    }
+
+    #[test]
+    fn test_lookup_node_bucket_in_ring_matches_clockwise_walk() {
+        let mut ring = BTreeMap::new();
+        let mut h = config::utils::hash::gxhash::new();
+        for node_i in 0..5 {
+            let name = format!("node-q-{node_i}");
+            for v in 0..100 {
+                let hash = h.sum64(&format!("{CONSISTENT_HASH_PRIME}:{name}:{v}"));
+                ring.insert(hash, name.clone());
+            }
+        }
+        // Subset of nodes: only node-q-1 and node-q-3 are allowed.
+        let mut node_idx = HashMap::new();
+        node_idx.insert("node-q-1", 0);
+        node_idx.insert("node-q-3", 1);
+        let mut buf = [0u8; 20];
+        for id in -5..500i64 {
+            let key = format_i64_bytes(id, &mut buf);
+            let got = lookup_node_bucket_in_ring(&ring, key, &node_idx).unwrap();
+            let expected_hash = h.sum64(&id.to_string());
+            let expected_name = ring
+                .range((Bound::Included(&expected_hash), Bound::Unbounded))
+                .map(|(_, n)| n)
+                .chain(ring.values())
+                .find(|n| node_idx.contains_key(n.as_str()))
+                .unwrap();
+            assert_eq!(got, node_idx[expected_name.as_str()], "id={id}");
+        }
     }
 }

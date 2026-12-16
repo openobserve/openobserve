@@ -48,13 +48,17 @@ pub(crate) fn decode_with(
     bits: &mut Vec<u64>,
     to_bits: impl Fn(i64) -> u64,
 ) -> Result<()> {
-    let mut value = unzigzag(get_varint(body, pos)?);
+    let first = unzigzag(get_varint(body, pos)?);
     get_sparse(body, pos, rows - 1, seq)?;
-    bits.push(to_bits(value));
-    for delta in seq.iter() {
-        value = value.wrapping_add(unzigzag(*delta));
-        bits.push(to_bits(value));
+    // Decouple serial prefix sum from float conversion so LLVM vectorizes the output loop.
+    let mut value = first;
+    for slot in seq.iter_mut() {
+        value = value.wrapping_add(unzigzag(*slot));
+        *slot = value as u64;
     }
+    bits.reserve(rows);
+    bits.push(to_bits(first));
+    bits.extend(seq.iter().map(|&v| to_bits(v as i64)));
     Ok(())
 }
 
@@ -109,5 +113,28 @@ mod tests {
         })
         .unwrap();
         assert_eq!(bits, [20, 40, 70]);
+    }
+
+    #[test]
+    fn short_tails_and_append_preserve_exact_bits() {
+        for len in (1usize..=17).chain([63, 64, 65, 130]) {
+            let ints: Vec<i64> = (0..len)
+                .map(|i| {
+                    let sign = if i.is_multiple_of(2) { 1 } else { -1 };
+                    sign * (i as i64 * 17)
+                })
+                .collect();
+            roundtrip(&ints);
+        }
+
+        let ints = [42, 41, 45, 45, 0, -100];
+        let mut body = Vec::new();
+        encode(&ints, &mut body);
+        let mut bits = vec![999u64];
+        let mut seq = vec![1, 2, 3];
+        decode(&body, &mut 0, ints.len(), &mut seq, &mut bits).unwrap();
+        let mut expected = vec![999u64];
+        expected.extend(ints.iter().map(|v| (*v as f64).to_bits()));
+        assert_eq!(bits, expected);
     }
 }

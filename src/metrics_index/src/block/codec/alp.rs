@@ -113,6 +113,8 @@ impl Decoder {
         let count = get_varint(body, pos)?;
         ensure!(count < rows as u64, "too many ALP exceptions");
         self.exceptions.clear();
+        self.exceptions
+            .reserve((count as usize).min(body.len().saturating_sub(*pos) / 9));
         let mut at = 0usize;
         for k in 0..count {
             let gap = get_varint(body, pos)?;
@@ -124,10 +126,16 @@ impl Decoder {
                 .context("ALP exception out of range")?;
             self.exceptions.push((at, get_u64(body, pos)?));
         }
-        let scale = POW10[exponent];
-        int_delta::decode_with(body, pos, rows, seq, bits, |m| (m as f64 / scale).to_bits())?;
-        for (i, b) in &self.exceptions {
-            bits[*i] = *b;
+        let start = bits.len();
+        if exponent == 0 {
+            int_delta::decode(body, pos, rows, seq, bits)?;
+        } else {
+            let scale = POW10[exponent];
+            int_delta::decode_with(body, pos, rows, seq, bits, |m| (m as f64 / scale).to_bits())?;
+        }
+        let out = &mut bits[start..];
+        for &(i, b) in &self.exceptions {
+            out[i] = b;
         }
         Ok(())
     }
@@ -303,5 +311,43 @@ mod tests {
         assert_eq!(to_decimal(0.35f64.to_bits(), 2), Some(35));
         assert_eq!(min_exponent((3.0 / 1e18f64).to_bits()), Some(18));
         assert_eq!(min_exponent(f64::NAN.to_bits()), None);
+    }
+
+    #[test]
+    fn bit_exact_roundtrip_across_exponents_and_lengths() {
+        let mut encoder = Encoder::default();
+        let mut decoder = Decoder::default();
+        let mut seq = Vec::new();
+        let mut out = Vec::new();
+
+        for (exponent, &scale) in POW10.iter().enumerate() {
+            for len in (1usize..=17).chain([64, 65, 130, 513]) {
+                let mut bits: Vec<u64> = (0..len)
+                    .map(|i| {
+                        let mantissa = if i.is_multiple_of(3) {
+                            -((i as i64) * 37 + 1)
+                        } else {
+                            (i as i64) * 19 + 1
+                        };
+                        (mantissa as f64 / scale).to_bits()
+                    })
+                    .collect();
+                if len >= 8 {
+                    bits[len - 1] = (-0.0f64).to_bits();
+                }
+                let mut body = Vec::new();
+                assert!(encoder.encode(&bits, &mut body), "exp={exponent} len={len}");
+                let mut pos = 0;
+                out.clear();
+                decoder
+                    .decode(&body, &mut pos, bits.len(), &mut seq, &mut out)
+                    .unwrap();
+                assert_eq!(
+                    (out.as_slice(), pos),
+                    (bits.as_slice(), body.len()),
+                    "exp={exponent} len={len}"
+                );
+            }
+        }
     }
 }

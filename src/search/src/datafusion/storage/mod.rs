@@ -13,12 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use object_store::path::Path;
-
 pub mod file_list;
+pub mod file_metadata_cache;
 pub mod file_statistics_cache;
 pub mod memory;
 pub mod wal;
+
+use object_store::path::Path;
 
 const TRACE_ID_SEPARATOR: &str = "$$";
 const ACCOUNT_SEPARATOR: &str = "::";

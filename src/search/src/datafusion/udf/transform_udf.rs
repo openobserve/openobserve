@@ -13,8 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    hash::{Hash, Hasher},
+    sync::{Arc, OnceLock},
+};
 
+use bytes::Bytes;
 use config::utils::json;
 use datafusion::{
     arrow::{
@@ -23,43 +29,145 @@ use datafusion::{
     },
     common::cast::as_string_array,
     error::{DataFusionError, Result},
-    logical_expr::{ColumnarValue, ScalarUDF, Volatility},
-    prelude::create_udf,
+    logical_expr::{
+        ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
+    },
 };
 use transform::{QUERY_FUNCTIONS, compile_vrl_function};
 use vector_enrichment::TableRegistry;
-use vrl::compiler::{TargetValueRef, VrlRuntime, runtime::Runtime};
+use vrl::{
+    compiler::{Program, TargetValueRef, TimeZone, VrlRuntime, runtime::Runtime},
+    path::{OwnedSegment, OwnedValuePath, parse_value_path},
+    value::{KeyString, ObjectMap, Secrets, Value as VrlValue},
+};
 
-type FnType = Arc<dyn Fn(&[ColumnarValue]) -> Result<ColumnarValue> + Sync + Send>;
+enum CompileError {
+    MissingRegistry,
+    Compile(String),
+}
 
-fn create_user_df(fn_name: &str, num_args: u8, pow_scalar: FnType) -> ScalarUDF {
-    let mut input_vec = vec![];
-    for _i in 0..num_args {
-        input_vec.push(DataType::Utf8);
+enum ParamPath {
+    Simple(KeyString),
+    Nested(OwnedValuePath),
+}
+
+impl ParamPath {
+    fn parse(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        match parse_value_path(trimmed) {
+            Ok(mut path) => {
+                if matches!(path.segments.as_slice(), [OwnedSegment::Field(_)])
+                    && let Some(OwnedSegment::Field(key)) = path.segments.pop()
+                {
+                    return Self::Simple(key);
+                }
+                Self::Nested(path)
+            }
+            Err(_) => Self::Simple(KeyString::from(trimmed)),
+        }
     }
-    create_udf(
-        fn_name,
-        input_vec,
-        DataType::Utf8,
-        Volatility::Immutable,
-        pow_scalar,
-    )
+}
+
+struct VrlTransformUdf {
+    name: String,
+    signature: Signature,
+    source: String,
+    org_id: String,
+    params_raw: String,
+    params: Arc<[ParamPath]>,
+    // Compile lazily on first invoke so queries that never call a transform pay zero compile cost.
+    compiled: OnceLock<std::result::Result<Arc<Program>, CompileError>>,
+}
+
+impl fmt::Debug for VrlTransformUdf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VrlTransformUdf")
+            .field("name", &self.name)
+            .field("signature", &self.signature)
+            .finish()
+    }
+}
+
+impl PartialEq for VrlTransformUdf {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.signature == other.signature
+            && self.source == other.source
+            && self.org_id == other.org_id
+            && self.params_raw == other.params_raw
+    }
+}
+
+impl Eq for VrlTransformUdf {}
+
+impl Hash for VrlTransformUdf {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.name.hash(state);
+        self.signature.hash(state);
+        self.source.hash(state);
+        self.org_id.hash(state);
+        self.params_raw.hash(state);
+    }
+}
+
+impl ScalarUDFImpl for VrlTransformUdf {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Utf8)
+    }
+
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let arrays = ColumnarValue::values_to_arrays(&args.args)?;
+        let len = arrays.first().map_or(args.number_rows, |a| a.len());
+        let mut cols = Vec::with_capacity(arrays.len());
+        for (j, arg) in arrays.iter().enumerate() {
+            if j >= self.params.len() {
+                return Err(DataFusionError::Execution(format!(
+                    "vrl_transform UDF has no parameter name for argument {j}"
+                )));
+            }
+            cols.push(as_string_array(arg)?);
+        }
+
+        let program =
+            self.compiled
+                .get_or_init(|| match compile_vrl_function(&self.source, &self.org_id) {
+                    Ok(result) => {
+                        let Some(registry) = result.config.get_custom::<TableRegistry>() else {
+                            return Err(CompileError::MissingRegistry);
+                        };
+                        registry.finish_load();
+                        Ok(Arc::new(result.program))
+                    }
+                    Err(err) => Err(CompileError::Compile(err.to_string())),
+                });
+
+        let res_data_vec = match program {
+            Ok(program) => eval_vrl_rows(program, &self.params, &cols, len),
+            Err(CompileError::MissingRegistry) => {
+                return Err(DataFusionError::Execution(
+                    "vrl_transform UDF is missing its enrichment table registry".to_string(),
+                ));
+            }
+            Err(CompileError::Compile(err)) => {
+                log::error!("Error in vrl_transform UDF: {err}");
+                vec![String::new(); len]
+            }
+        };
+        let result = StringArray::from(res_data_vec);
+        Ok(ColumnarValue::from(Arc::new(result) as ArrayRef))
+    }
 }
 
 pub fn get_all_transform(org_id: &str) -> Result<Vec<ScalarUDF>> {
-    // Keys are "{org_id}/{fn_name}" (see get_transforms in pipeline execution),
-    // so the org must be matched as a PREFIX up to the separator.
-    //
-    // This previously used `key().contains(org_id)`, a substring match that
-    // collided three ways: an org whose id prefixed another's ("acme" matching
-    // "acme-prod/..."), an org whose id appeared mid-key ("prod" matching
-    // "acme-prod/..."), and — because the match was not confined to the org
-    // segment at all — an org whose id appeared in any FUNCTION name anywhere
-    // ("parse" matching "otherorg/parse_json"). The result was another
-    // tenant's VRL functions being registered into this org's query context,
-    // and same-named functions from two orgs shadowing each other in
-    // DashMap-iteration order. Mirrors get_all_transform_keys, which was
-    // already correct.
+    // Keys are "{org_id}/{fn_name}" so match org as a prefix up to the separator.
     let org_prefix = format!("{org_id}/");
     let mut udf_list = Vec::new();
     for transform in QUERY_FUNCTIONS.iter() {
@@ -76,6 +184,18 @@ pub fn get_all_transform(org_id: &str) -> Result<Vec<ScalarUDF>> {
     Ok(udf_list)
 }
 
+pub fn apply_vrl_fn(runtime: &mut Runtime, program: Program) -> json::Value {
+    let mut value = VrlValue::from(String::new());
+    let mut metadata = VrlValue::from(BTreeMap::new());
+    let mut secrets = Secrets::new();
+    let mut target = TargetValueRef {
+        value: &mut value,
+        metadata: &mut metadata,
+        secrets: &mut secrets,
+    };
+    resolve_vrl_target(runtime, &mut target, &program, &TimeZone::Local)
+}
+
 fn get_udf_vrl(
     fn_name: String,
     source: &str,
@@ -83,73 +203,84 @@ fn get_udf_vrl(
     num_args: u8,
     org_id: &str,
 ) -> Result<ScalarUDF> {
-    let local_func = source.trim().to_owned();
-    let local_fn_params = params.to_owned();
-    let local_org_id = org_id.to_owned();
+    let udf = VrlTransformUdf {
+        name: fn_name,
+        signature: Signature::exact(
+            vec![DataType::Utf8; num_args as usize],
+            Volatility::Immutable,
+        ),
+        source: source.trim().to_owned(),
+        org_id: org_id.to_owned(),
+        params_raw: params.to_owned(),
+        params: params.split(',').map(ParamPath::parse).collect(),
+        compiled: OnceLock::new(),
+    };
+    Ok(ScalarUDF::new_from_impl(udf))
+}
 
-    let vrl_calc = Arc::new(move |args: &[ColumnarValue]| {
-        let args = ColumnarValue::values_to_arrays(args)?;
-        let len = args[0].len();
-        let in_params = local_fn_params.split(',').collect::<Vec<&str>>();
-        let mut res_data_vec = vec![];
-        let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
+fn eval_vrl_rows(
+    program: &Program,
+    in_params: &[ParamPath],
+    cols: &[&StringArray],
+    len: usize,
+) -> Vec<String> {
+    let mut res_data_vec = Vec::with_capacity(len);
+    let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
+    let mut obj = ObjectMap::new();
+    let mut metadata = VrlValue::from(BTreeMap::new());
+    let mut secrets = Secrets::new();
+    let timezone = TimeZone::Local;
 
-        for i in 0..len {
-            let mut obj_str = String::from("");
-            for (j, arg) in args.iter().enumerate() {
-                let col = as_string_array(&arg)?;
-                let Some(param) = in_params.get(j) else {
-                    return Err(DataFusionError::Execution(format!(
-                        "vrl_transform UDF has no parameter name for argument {j}"
-                    )));
-                };
-                obj_str.push_str(&format!(
-                    " .{param} = \"{}\" \n",
-                    escape_vrl_string_literal(col.value(i))
-                ));
-            }
-            obj_str.push_str(&format!(" \n {}", local_func));
-            match compile_vrl_function(&obj_str, &local_org_id) {
-                Ok(result) => {
-                    let Some(registry) = result.config.get_custom::<TableRegistry>() else {
-                        return Err(DataFusionError::Execution(
-                            "vrl_transform UDF is missing its enrichment table registry"
-                                .to_string(),
-                        ));
-                    };
-                    registry.finish_load();
-                    let result = apply_vrl_fn(&mut runtime, result.program);
-                    if result != json::Value::Null {
-                        res_data_vec.insert(i, json::get_string_value(&result));
-                    } else {
-                        res_data_vec.insert(i, "".to_string());
+    for i in 0..len {
+        obj.clear();
+        let mut target_val = VrlValue::Object(std::mem::take(&mut obj));
+        for (param, col) in in_params.iter().zip(cols) {
+            let val = VrlValue::Bytes(Bytes::copy_from_slice(col.value(i).as_bytes()));
+            match param {
+                ParamPath::Simple(key) => {
+                    if let VrlValue::Object(map) = &mut target_val {
+                        map.insert(key.clone(), val);
                     }
                 }
-                Err(e) => {
-                    log::error!("Error in vrl_transform UDF: {e}");
-                    res_data_vec.insert(i, "".to_string());
+                ParamPath::Nested(path) => {
+                    target_val.insert(path, val);
                 }
             }
         }
-        let result = StringArray::from(res_data_vec);
-        Ok(ColumnarValue::from(Arc::new(result) as ArrayRef))
-    });
+        let mut target = TargetValueRef {
+            value: &mut target_val,
+            metadata: &mut metadata,
+            secrets: &mut secrets,
+        };
+        let result = resolve_vrl_target(&mut runtime, &mut target, program, &timezone);
+        if let VrlValue::Object(reclaimed) = target_val {
+            obj = reclaimed;
+        }
+        if let VrlValue::Object(map) = &mut metadata {
+            map.clear();
+        } else {
+            metadata = VrlValue::from(BTreeMap::new());
+        }
+        secrets = Secrets::new();
+        runtime.clear();
 
-    Ok(create_user_df(fn_name.as_str(), num_args, vrl_calc))
+        if result != json::Value::Null {
+            res_data_vec.push(json::get_string_value(&result));
+        } else {
+            res_data_vec.push(String::new());
+        }
+    }
+    res_data_vec
 }
 
-pub fn apply_vrl_fn(runtime: &mut Runtime, program: vrl::compiler::Program) -> json::Value {
-    let obj_str = String::from("");
-
-    let mut metadata = vrl::value::Value::from(BTreeMap::new());
-    let mut target = TargetValueRef {
-        value: &mut vrl::value::Value::from(obj_str),
-        metadata: &mut metadata,
-        secrets: &mut vrl::value::Secrets::new(),
-    };
-    let timezone = vrl::compiler::TimeZone::Local;
+fn resolve_vrl_target(
+    runtime: &mut Runtime,
+    target: &mut TargetValueRef<'_>,
+    program: &Program,
+    timezone: &TimeZone,
+) -> json::Value {
     let result = match VrlRuntime::default() {
-        VrlRuntime::Ast => runtime.resolve(&mut target, &program, &timezone),
+        VrlRuntime::Ast => runtime.resolve(target, program, timezone),
     };
     match result {
         // A program returning non-UTF-8 bytes, as the decode_* family can, has no JSON form.
@@ -165,28 +296,6 @@ pub fn apply_vrl_fn(runtime: &mut Runtime, program: vrl::compiler::Program) -> j
             json::Value::Null
         }
     }
-}
-
-/// Escapes a row value for interpolation inside a VRL double-quoted string literal.
-fn escape_vrl_string_literal(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    let mut chars = value.chars().peekable();
-    while let Some(c) = chars.next() {
-        // Backslash must be escaped first, or a later escape's own backslash gets re-escaped.
-        match c {
-            // VRL's template scan reads `\\}}` as `\` + `\}}`; a line continuation splits them.
-            '\\' if chars.peek() == Some(&'}') => escaped.push_str("\\\\\\\n"),
-            '\\' => escaped.push_str("\\\\"),
-            '"' => escaped.push_str("\\\""),
-            // An unescaped `{{` opens a template segment.
-            '{' => escaped.push_str("\\{"),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            _ => escaped.push(c),
-        }
-    }
-    escaped
 }
 
 #[cfg(test)]
@@ -450,5 +559,244 @@ mod tests {
             .downcast_ref::<StringArray>()
             .unwrap();
         assert_eq!(out.value(0), payload, "row value must round-trip verbatim");
+    }
+
+    #[tokio::test]
+    async fn vrl_udf_multi_row_batch_isolates_state_and_handles_multi_params() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("a", DataType::Utf8, false),
+            Field::new("b", DataType::Utf8, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(vec!["alpha", "beta", "gamma", "delta"])),
+                Arc::new(StringArray::from(vec!["1", "2", "3", "4"])),
+            ],
+        )
+        .unwrap();
+
+        let udf = get_udf_vrl(
+            "join_upper".to_string(),
+            "x = upcase!(string!(.first))\n. = x + \":\" + string!(.second)",
+            "first, second",
+            2,
+            "org1",
+        )
+        .unwrap();
+
+        let ctx = SessionContext::new();
+        ctx.register_udf(udf);
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        let result = ctx
+            .sql("SELECT join_upper(a, b) FROM t")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        let out = result[0]
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let got: Vec<&str> = (0..out.len()).map(|i| out.value(i)).collect();
+        assert_eq!(got, vec!["ALPHA:1", "BETA:2", "GAMMA:3", "DELTA:4"]);
+    }
+
+    #[tokio::test]
+    async fn vrl_udf_preserves_dotted_parameter_paths() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("name", DataType::Utf8, false),
+            Field::new("role", DataType::Utf8, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(vec!["alice", "bob"])),
+                Arc::new(StringArray::from(vec!["admin", "viewer"])),
+            ],
+        )
+        .unwrap();
+
+        let single = get_udf_vrl(
+            "extract_user".to_string(),
+            ". = .user.name\n.",
+            "user.name",
+            1,
+            "org1",
+        )
+        .unwrap();
+        let multi = get_udf_vrl(
+            "format_user".to_string(),
+            ". = string!(.user.name) + \"/\" + string!(.user.role)\n.",
+            "user.name, user.role",
+            2,
+            "org1",
+        )
+        .unwrap();
+
+        let ctx = SessionContext::new();
+        ctx.register_udf(single);
+        ctx.register_udf(multi);
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        let result = ctx
+            .sql("SELECT extract_user(name), format_user(name, role) FROM t")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        let col0 = as_string_array(result[0].column(0)).unwrap();
+        let col1 = as_string_array(result[0].column(1)).unwrap();
+        assert_eq!(
+            (0..col0.len()).map(|i| col0.value(i)).collect::<Vec<_>>(),
+            vec!["alice", "bob"]
+        );
+        assert_eq!(
+            (0..col1.len()).map(|i| col1.value(i)).collect::<Vec<_>>(),
+            vec!["alice/admin", "bob/viewer"]
+        );
+    }
+
+    #[tokio::test]
+    async fn vrl_udf_compiles_lazily_on_first_invoke() {
+        let broken = get_udf_vrl(
+            "broken_fn".to_string(),
+            "this is not valid vrl {{{",
+            "col1",
+            1,
+            "org1",
+        )
+        .unwrap();
+        let schema = Arc::new(Schema::new(vec![Field::new("log", DataType::Utf8, false)]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(StringArray::from(vec!["x", "y"]))],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(broken);
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        let count = ctx
+            .sql("SELECT count(*) FROM t")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(count[0].num_rows(), 1);
+
+        let invoked = ctx
+            .sql("SELECT broken_fn(log) FROM t")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        let out = as_string_array(invoked[0].column(0)).unwrap();
+        assert_eq!(
+            (0..out.len()).map(|i| out.value(i)).collect::<Vec<_>>(),
+            vec!["", ""]
+        );
+    }
+
+    #[tokio::test]
+    async fn vrl_udf_preserves_index_parameter_path() {
+        match ParamPath::parse("[0]") {
+            ParamPath::Nested(path) => {
+                assert_eq!(path.segments.as_slice(), &[OwnedSegment::Index(0)]);
+            }
+            ParamPath::Simple(_) => panic!("expected Nested path for [0]"),
+        }
+
+        let schema = Arc::new(Schema::new(vec![Field::new("log", DataType::Utf8, false)]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(StringArray::from(vec!["alpha", "beta"]))],
+        )
+        .unwrap();
+        let udf = get_udf_vrl(
+            "idx_upper".to_string(),
+            ". = upcase!(string!(.[0]))\n.",
+            "[0]",
+            1,
+            "org1",
+        )
+        .unwrap();
+
+        let ctx = SessionContext::new();
+        ctx.register_udf(udf);
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        let result = ctx
+            .sql("SELECT idx_upper(log) FROM t")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        let out = as_string_array(result[0].column(0)).unwrap();
+        assert_eq!(
+            (0..out.len()).map(|i| out.value(i)).collect::<Vec<_>>(),
+            vec!["ALPHA", "BETA"]
+        );
+    }
+
+    #[tokio::test]
+    async fn vrl_udf_zero_arg_constant_uses_number_rows() {
+        let udf = get_udf_vrl("const_tag".to_string(), ". = \"ok\"\n.", "", 0, "org1").unwrap();
+
+        let direct = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![],
+                arg_fields: vec![],
+                number_rows: 3,
+                return_field: Arc::new(Field::new("const_tag", DataType::Utf8, true)),
+                config_options: Arc::new(datafusion::config::ConfigOptions::default()),
+            })
+            .unwrap();
+        let ColumnarValue::Array(arr) = direct else {
+            panic!("expected Array result for 0-arg UDF");
+        };
+        let str_arr = as_string_array(&arr).unwrap();
+        assert_eq!(str_arr.len(), 3);
+        assert_eq!(
+            (0..str_arr.len())
+                .map(|i| str_arr.value(i))
+                .collect::<Vec<_>>(),
+            vec!["ok", "ok", "ok"]
+        );
+
+        let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(Int64Array::from(vec![1, 2, 3]))],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(udf);
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        let result = ctx
+            .sql("SELECT const_tag() FROM t")
+            .await
+            .unwrap()
+            .collect()
+            .await
+            .unwrap();
+        let out = as_string_array(result[0].column(0)).unwrap();
+        assert_eq!(
+            (0..out.len()).map(|i| out.value(i)).collect::<Vec<_>>(),
+            vec!["ok", "ok", "ok"]
+        );
     }
 }

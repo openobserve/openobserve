@@ -15,21 +15,26 @@
 
 use arrow::{
     array::{
-        Array, AsArray, BooleanArray, GenericStringArray, Int64Array, RecordBatch, StringViewArray,
-        UInt64Array,
+        Array, AsArray, BooleanArray, Float32Array, Float64Array, GenericStringArray, Int8Array,
+        Int16Array, Int32Array, Int64Array, RecordBatch, StringViewArray, UInt8Array, UInt16Array,
+        UInt32Array, UInt64Array,
     },
-    datatypes::{DataType, FieldRef, Int64Type, UInt64Type},
+    buffer::NullBuffer,
+    datatypes::{
+        DataType, FieldRef, Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type,
+        UInt8Type, UInt16Type, UInt32Type, UInt64Type,
+    },
     error::ArrowError,
 };
 use arrow_json::writer::{EncoderOptions, NullableEncoder, make_encoder};
 
-use super::json::{self, Map as JsonMap, Value};
+use super::json::{self, Map as JsonMap, Number, Value};
 
 /// A result column, read directly when its JSON value needs no encoding.
 struct JsonColumn<'a> {
     name: &'a str,
-    encoder: NullableEncoder<'a>,
-    direct: DirectValue<'a>,
+    nulls: Option<&'a NullBuffer>,
+    kind: ColumnKind<'a>,
 }
 
 impl<'a> JsonColumn<'a> {
@@ -37,92 +42,226 @@ impl<'a> JsonColumn<'a> {
         field: &'a FieldRef,
         array: &'a dyn Array,
         options: &'a EncoderOptions,
-    ) -> Result<Self, ArrowError> {
-        let direct = match array.data_type() {
-            DataType::Utf8 => DirectValue::Utf8(array.as_string::<i32>()),
-            DataType::LargeUtf8 => DirectValue::LargeUtf8(array.as_string::<i64>()),
-            DataType::Utf8View => DirectValue::Utf8View(array.as_string_view()),
-            DataType::Boolean => DirectValue::Boolean(array.as_boolean()),
-            DataType::Int64 => DirectValue::Int64(array.as_primitive::<Int64Type>()),
-            DataType::UInt64 => DirectValue::UInt64(array.as_primitive::<UInt64Type>()),
-            DataType::Float16 | DataType::Float32 | DataType::Float64 => DirectValue::Float,
-            _ => DirectValue::Encoded,
+    ) -> Result<Option<Self>, ArrowError> {
+        let nulls = array.nulls().filter(|n| n.null_count() > 0);
+        let kind = match array.data_type() {
+            DataType::Null => return Ok(None),
+            DataType::Utf8 => ColumnKind::Utf8(array.as_string::<i32>()),
+            DataType::LargeUtf8 => ColumnKind::LargeUtf8(array.as_string::<i64>()),
+            DataType::Utf8View => ColumnKind::Utf8View(array.as_string_view()),
+            DataType::Boolean => ColumnKind::Boolean(array.as_boolean()),
+            DataType::Int8 => ColumnKind::Int8(array.as_primitive::<Int8Type>()),
+            DataType::Int16 => ColumnKind::Int16(array.as_primitive::<Int16Type>()),
+            DataType::Int32 => ColumnKind::Int32(array.as_primitive::<Int32Type>()),
+            DataType::Int64 => ColumnKind::Int64(array.as_primitive::<Int64Type>()),
+            DataType::UInt8 => ColumnKind::UInt8(array.as_primitive::<UInt8Type>()),
+            DataType::UInt16 => ColumnKind::UInt16(array.as_primitive::<UInt16Type>()),
+            DataType::UInt32 => ColumnKind::UInt32(array.as_primitive::<UInt32Type>()),
+            DataType::UInt64 => ColumnKind::UInt64(array.as_primitive::<UInt64Type>()),
+            DataType::Float32 => ColumnKind::Float32(array.as_primitive::<Float32Type>()),
+            DataType::Float64 => ColumnKind::Float64(array.as_primitive::<Float64Type>()),
+            DataType::Float16 => ColumnKind::Float16(make_encoder(field, array, options)?),
+            _ => ColumnKind::Encoded(make_encoder(field, array, options)?),
         };
-        Ok(Self {
+        // Skip all-null columns after validating the encoder so unsupported types still error.
+        if array.null_count() == array.len() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
             name: field.name(),
-            encoder: make_encoder(field, array, options)?,
-            direct,
-        })
+            nulls,
+            kind,
+        }))
+    }
+
+    #[inline]
+    fn is_never_null(&self) -> bool {
+        !matches!(self.kind, ColumnKind::Float16(_) | ColumnKind::Encoded(_))
+            && self.nulls.is_none()
+    }
+
+    #[inline]
+    fn is_null(&self, idx: usize) -> bool {
+        match &self.kind {
+            ColumnKind::Float16(encoder) | ColumnKind::Encoded(encoder) => encoder.is_null(idx),
+            _ => self.nulls.is_some_and(|n| n.is_null(idx)),
+        }
     }
 
     fn value(&mut self, idx: usize, buf: &mut Vec<u8>) -> Result<Value, anyhow::Error> {
-        Ok(match self.direct {
-            DirectValue::Utf8(array) => Value::String(array.value(idx).to_string()),
-            DirectValue::LargeUtf8(array) => Value::String(array.value(idx).to_string()),
-            DirectValue::Utf8View(array) => Value::String(array.value(idx).to_string()),
-            DirectValue::Boolean(array) => Value::Bool(array.value(idx)),
-            DirectValue::Int64(array) => Value::from(array.value(idx)),
-            DirectValue::UInt64(array) => Value::from(array.value(idx)),
-            DirectValue::Float | DirectValue::Encoded => {
+        Ok(match &mut self.kind {
+            ColumnKind::Utf8(array) => Value::String(array.value(idx).to_owned()),
+            ColumnKind::LargeUtf8(array) => Value::String(array.value(idx).to_owned()),
+            ColumnKind::Utf8View(array) => Value::String(array.value(idx).to_owned()),
+            ColumnKind::Boolean(array) => Value::Bool(array.value(idx)),
+            ColumnKind::Int8(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::Int16(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::Int32(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::Int64(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::UInt8(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::UInt16(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::UInt32(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::UInt64(array) => Value::Number(Number::from(array.value(idx))),
+            ColumnKind::Float32(array) => float32_to_value(array.value(idx))?,
+            ColumnKind::Float64(array) => float64_to_value(array.value(idx))?,
+            ColumnKind::Float16(encoder) => {
                 buf.clear();
-                self.encoder.encode(idx, buf);
-                // skips from_slice's second number parse; NaN and infinity arrive as null
-                if matches!(self.direct, DirectValue::Float) && buf != b"null" {
-                    Value::Number(std::str::from_utf8(buf)?.parse()?)
+                encoder.encode(idx, buf);
+                if buf == b"null" {
+                    Value::Null
                 } else {
-                    json::from_slice(buf)?
+                    Value::Number(std::str::from_utf8(buf)?.parse()?)
                 }
+            }
+            ColumnKind::Encoded(encoder) => {
+                buf.clear();
+                encoder.encode(idx, buf);
+                json::from_slice(buf)?
             }
         })
     }
 }
 
-enum DirectValue<'a> {
+enum ColumnKind<'a> {
     Utf8(&'a GenericStringArray<i32>),
     LargeUtf8(&'a GenericStringArray<i64>),
     Utf8View(&'a StringViewArray),
     Boolean(&'a BooleanArray),
+    Int8(&'a Int8Array),
+    Int16(&'a Int16Array),
+    Int32(&'a Int32Array),
     Int64(&'a Int64Array),
+    UInt8(&'a UInt8Array),
+    UInt16(&'a UInt16Array),
+    UInt32(&'a UInt32Array),
     UInt64(&'a UInt64Array),
-    Float,
-    Encoded,
+    Float32(&'a Float32Array),
+    Float64(&'a Float64Array),
+    Float16(NullableEncoder<'a>),
+    Encoded(NullableEncoder<'a>),
 }
 
 /// Converts arrow [`RecordBatch`]es into the JSON objects `arrow_json::ArrayWriter` writes.
 pub fn record_batches_to_json_rows(
     batches: &[&RecordBatch],
 ) -> Result<Vec<JsonMap<String, Value>>, anyhow::Error> {
-    let mut rows = Vec::with_capacity(batches.iter().map(|b| b.num_rows()).sum());
+    record_batches_to_json_rows_with_limit(batches, None)
+}
+
+/// Converts up to `limit` rows from arrow [`RecordBatch`]es into JSON objects.
+pub fn record_batches_to_json_rows_with_limit(
+    batches: &[&RecordBatch],
+    limit: Option<usize>,
+) -> Result<Vec<JsonMap<String, Value>>, anyhow::Error> {
+    if limit == Some(0) {
+        return Ok(Vec::new());
+    }
+    let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+    let target = limit.map_or(total_rows, |l| l.min(total_rows));
+    let mut rows = Vec::with_capacity(target);
     for batch in batches {
-        append_json_rows(batch, &mut rows)?;
+        let remaining = target - rows.len();
+        if limit.is_some() && remaining == 0 {
+            break;
+        }
+        append_json_rows(batch, remaining, &mut rows)?;
     }
     Ok(rows)
 }
 
+#[inline]
+fn float64_to_value(value: f64) -> Result<Value, anyhow::Error> {
+    if !value.is_finite() {
+        return Ok(Value::Null);
+    }
+    let abs = value.abs();
+    // Inside [1e-5, 1e10) (and +/-0.0), zmij and lexical_core emit identical fixed-point decimals.
+    if abs == 0.0 || (1e-5..1e10).contains(&abs) {
+        return Ok(Number::from_f64(value).map_or(Value::Null, Value::Number));
+    }
+    format_scientific_to_number(ryu::Buffer::new().format_finite(value))
+}
+
+#[inline]
+fn float32_to_value(value: f32) -> Result<Value, anyhow::Error> {
+    if !value.is_finite() {
+        return Ok(Value::Null);
+    }
+    let abs = value.abs();
+    let mut ryu_buf = ryu::Buffer::new();
+    let rendered = ryu_buf.format_finite(value);
+    if abs == 0.0 || (1e-5..1e10).contains(&abs) {
+        return Ok(Value::Number(rendered.parse()?));
+    }
+    format_scientific_to_number(rendered)
+}
+
+#[cold]
+fn format_scientific_to_number(rendered: &str) -> Result<Value, anyhow::Error> {
+    let (sign, unsigned) = match rendered.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", rendered),
+    };
+    if let Some((mant, exp)) = unsigned.split_once('e') {
+        if mant.contains('.') {
+            return Ok(Value::Number(rendered.parse()?));
+        }
+        return Ok(Value::Number(format!("{sign}{mant}.0e{exp}").parse()?));
+    }
+    if let Some(frac) = unsigned.strip_prefix("0.") {
+        let zeros = frac.bytes().take_while(|&b| b == b'0').count();
+        let digits = &frac[zeros..];
+        let exp = -(zeros as i32 + 1);
+        return format_mantissa_exp(sign, digits, exp);
+    }
+    let (int_part, frac_part) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let exp = (int_part.len() - 1) as i32;
+    let mut digits = String::with_capacity(unsigned.len());
+    digits.push_str(int_part);
+    if frac_part != "0" {
+        digits.push_str(frac_part);
+    }
+    let trimmed = digits.trim_end_matches('0');
+    format_mantissa_exp(sign, trimmed, exp)
+}
+
+fn format_mantissa_exp(sign: &str, digits: &str, exp: i32) -> Result<Value, anyhow::Error> {
+    let formatted = if digits.len() == 1 {
+        format!("{sign}{digits}.0e{exp}")
+    } else {
+        let (first, rest) = digits.split_at(1);
+        format!("{sign}{first}.{rest}e{exp}")
+    };
+    Ok(Value::Number(formatted.parse()?))
+}
+
 fn append_json_rows(
     batch: &RecordBatch,
+    max_rows: usize,
     rows: &mut Vec<JsonMap<String, Value>>,
 ) -> Result<(), anyhow::Error> {
     let options = EncoderOptions::default();
     let schema = batch.schema();
-    let mut columns = schema
-        .fields()
-        .iter()
-        .zip(batch.columns())
-        .map(|(field, array)| JsonColumn::try_new(field, array.as_ref(), &options))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut columns = Vec::with_capacity(schema.fields().len());
+    for (field, array) in schema.fields().iter().zip(batch.columns()) {
+        if let Some(column) = JsonColumn::try_new(field, array.as_ref(), &options)? {
+            columns.push(column);
+        }
+    }
+    let row_count = batch.num_rows().min(max_rows);
+    let always_valid = columns.iter().filter(|c| c.is_never_null()).count();
+    let mut cap_hint = always_valid;
     let mut buf = Vec::new();
-    for idx in 0..batch.num_rows() {
-        // sized by the non-null cells: wide sparse rows would otherwise hold slots for every column
-        let len = columns.iter().filter(|c| !c.encoder.is_null(idx)).count();
-        let mut row = JsonMap::with_capacity(len);
+    for idx in 0..row_count {
+        let mut row = JsonMap::with_capacity(cap_hint);
         for column in &mut columns {
             // the writer leaves SQL NULL out of the object, it never writes an explicit null
-            if column.encoder.is_null(idx) {
+            if column.is_null(idx) {
                 continue;
             }
-            row.insert(column.name.to_string(), column.value(idx, &mut buf)?);
+            row.insert(column.name.to_owned(), column.value(idx, &mut buf)?);
         }
+        cap_hint = row.len().max(always_valid);
         rows.push(row);
     }
     Ok(())
@@ -688,5 +827,144 @@ mod tests {
         assert_eq!(rows[2].get("f32"), Some(&Value::Null));
         assert!(!rows[3].contains_key("i64"));
         assert_eq!(rows[0]["dup"], "second");
+    }
+
+    #[test]
+    fn test_record_batches_to_json_rows_all_integer_widths_and_floats_match_array_writer() {
+        use arrow::array::{Int8Array, Int16Array, UInt8Array, UInt16Array, UInt32Array};
+
+        let columns: Vec<(&str, ArrayRef)> = vec![
+            (
+                "i8",
+                Arc::new(Int8Array::from(vec![
+                    Some(i8::MIN),
+                    Some(0),
+                    Some(i8::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "i16",
+                Arc::new(Int16Array::from(vec![
+                    Some(i16::MIN),
+                    Some(0),
+                    Some(i16::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "i32",
+                Arc::new(Int32Array::from(vec![
+                    Some(i32::MIN),
+                    Some(0),
+                    Some(i32::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "i64",
+                Arc::new(Int64Array::from(vec![
+                    Some(i64::MIN),
+                    Some(0),
+                    Some(i64::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "u8",
+                Arc::new(UInt8Array::from(vec![
+                    Some(0),
+                    Some(1),
+                    Some(u8::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "u16",
+                Arc::new(UInt16Array::from(vec![
+                    Some(0),
+                    Some(1),
+                    Some(u16::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "u32",
+                Arc::new(UInt32Array::from(vec![
+                    Some(0),
+                    Some(1),
+                    Some(u32::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "u64",
+                Arc::new(UInt64Array::from(vec![
+                    Some(0),
+                    Some(1),
+                    Some(u64::MAX),
+                    None,
+                ])),
+            ),
+            (
+                "f32",
+                Arc::new(Float32Array::from(vec![
+                    Some(0.1),
+                    Some(f32::NAN),
+                    Some(f32::NEG_INFINITY),
+                    None,
+                ])),
+            ),
+            (
+                "f32_edges",
+                Arc::new(Float32Array::from(vec![
+                    Some(1e-6),
+                    Some(9.999999e-6),
+                    Some(1e-5),
+                    Some(1e10),
+                ])),
+            ),
+            (
+                "f64",
+                Arc::new(Float64Array::from(vec![
+                    Some(1e-7),
+                    Some(f64::INFINITY),
+                    Some(-0.0),
+                    None,
+                ])),
+            ),
+            (
+                "f64_sci_edges",
+                Arc::new(Float64Array::from(vec![
+                    Some(-1e-7),
+                    Some(1e-5),
+                    Some(1e10),
+                    Some(1.2345e10),
+                ])),
+            ),
+            (
+                "all_null_int",
+                Arc::new(Int32Array::from(vec![None, None, None, None])),
+            ),
+        ];
+        let batch = RecordBatch::try_from_iter(columns).unwrap();
+        let expected = array_writer_rows(&[&batch]);
+        let got = record_batches_to_json_rows(&[&batch]).unwrap();
+        assert_eq!(got, expected);
+        assert_eq!(
+            json::to_string(&got).unwrap(),
+            json::to_string(&expected).unwrap()
+        );
+    }
+
+    #[test]
+    fn test_record_batches_to_json_rows_with_limit() {
+        let b1 = create_test_batch();
+        let b2 = create_test_batch();
+        let all = record_batches_to_json_rows(&[&b1, &b2]).unwrap();
+        for limit in [0, 1, 3, 4, 6, 10] {
+            let got = record_batches_to_json_rows_with_limit(&[&b1, &b2], Some(limit)).unwrap();
+            assert_eq!(got, all[..limit.min(all.len())], "limit={limit}");
+        }
     }
 }

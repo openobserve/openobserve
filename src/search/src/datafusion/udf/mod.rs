@@ -13,8 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{meta::function::ZoFunction, utils::json};
-
+pub mod approx_percentile_cont;
 pub mod array;
 #[cfg(feature = "enterprise")]
 pub mod cipher_udf;
@@ -25,6 +24,8 @@ pub mod regex;
 pub mod spath_udf;
 pub mod time;
 pub mod transform_udf;
+
+use config::{meta::function::ZoFunction, utils::json};
 
 /// The name of the str_match UDF given to DataFusion.
 pub const STR_MATCH_UDF_NAME: &str = "str_match";

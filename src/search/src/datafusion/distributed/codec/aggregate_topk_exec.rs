@@ -38,6 +38,7 @@ pub fn try_decode(
         inputs[0].clone(),
         &node.sort_field,
         node.descending,
+        node.nulls_first.unwrap_or(false),
         node.limit,
     )?))
 }
@@ -50,6 +51,7 @@ pub fn try_encode(node: Arc<dyn ExecutionPlan>, buf: &mut Vec<u8>) -> Result<()>
         sort_field: node.sort_field().to_string(),
         descending: node.descending(),
         limit: node.limit(),
+        nulls_first: Some(node.nulls_first()),
     };
     let proto = cluster_rpc::PhysicalPlanNode {
         plan: Some(cluster_rpc::physical_plan_node::Plan::AggregateTopk(
@@ -113,6 +115,7 @@ mod tests {
             Arc::new(agg_plan) as Arc<dyn ExecutionPlan>,
             "COUNT(1)",
             false,
+            true,
             10,
         )?);
 
@@ -130,6 +133,7 @@ mod tests {
         // check
         assert_eq!(plan.limit(), plan2.limit());
         assert_eq!(plan.descending(), plan2.descending());
+        assert_eq!(plan.nulls_first(), plan2.nulls_first());
 
         Ok(())
     }
@@ -146,6 +150,7 @@ mod tests {
                     sort_field: "a".to_string(),
                     descending: true,
                     limit: 10,
+                    nulls_first: Some(false),
                 },
             )),
         };

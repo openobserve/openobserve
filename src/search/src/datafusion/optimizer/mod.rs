@@ -76,7 +76,7 @@ use datafusion::{
     prelude::SessionContext,
 };
 use hashbrown::HashSet;
-use infra::schema::get_stream_setting_index_fields;
+use infra::schema::{get_stream_setting_fts_fields, get_stream_setting_index_fields};
 
 #[cfg(feature = "enterprise")]
 use crate::datafusion::optimizer::cipher::{RewriteCipherCall, RewriteCipherKey};
@@ -213,7 +213,11 @@ pub fn generate_optimizer_rules(
         && cfg.search.inverted_index_like_optimizer_enabled
     {
         let index_fields = stream_index_fields(sql);
-        rules.push(Arc::new(RewriteLikeToStrMatch::new(index_fields)));
+        let fts_fields = stream_fts_fields(sql);
+        rules.push(Arc::new(RewriteLikeToStrMatch::new(
+            index_fields,
+            fts_fields,
+        )));
     }
 
     // should after ExtractEquijoinPredicate and PushDownFilter, because LimitJoinRightSide will
@@ -356,6 +360,19 @@ fn stream_index_fields(sql: &Sql) -> HashMap<TableReference, HashSet<String>> {
         index_fields.insert(stream_name.clone(), idx_fields);
     }
     index_fields
+}
+
+fn stream_fts_fields(sql: &Sql) -> HashMap<TableReference, HashSet<String>> {
+    let mut fts_fields = HashMap::new();
+    for (stream_name, schema) in sql.schemas.iter() {
+        let stream_settings = infra::schema::unwrap_stream_settings(schema.schema());
+        let fields = get_stream_setting_fts_fields(&stream_settings)
+            .into_iter()
+            .filter(|field| schema.contains_field(field))
+            .collect::<HashSet<_>>();
+        fts_fields.insert(stream_name.clone(), fields);
+    }
+    fts_fields
 }
 
 #[cfg(test)]

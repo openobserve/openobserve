@@ -86,8 +86,12 @@ impl PhysicalOptimizerRule for AggregateTopkRule {
             let mut visitor = SortLimitVisitor::new(expr_name);
             let _ = plan.visit(&mut visitor);
             if visitor.is_match {
-                let mut rewriter =
-                    AggregateTopkRewriter::new(expr_name, visitor.descending, visitor.limit as u64);
+                let mut rewriter = AggregateTopkRewriter::new(
+                    expr_name,
+                    visitor.descending,
+                    visitor.nulls_first,
+                    visitor.limit as u64,
+                );
                 let plan = plan.rewrite(&mut rewriter)?.data;
                 return Ok(plan);
             }
@@ -110,14 +114,16 @@ impl PhysicalOptimizerRule for AggregateTopkRule {
 pub(crate) struct AggregateTopkRewriter {
     field: String,
     descending: bool,
+    nulls_first: bool,
     limit: u64,
 }
 
 impl AggregateTopkRewriter {
-    pub(crate) fn new(field: &str, descending: bool, limit: u64) -> Self {
+    pub(crate) fn new(field: &str, descending: bool, nulls_first: bool, limit: u64) -> Self {
         Self {
             field: field.to_string(),
             descending,
+            nulls_first,
             limit,
         }
     }
@@ -139,9 +145,13 @@ impl TreeNodeRewriter for AggregateTopkRewriter {
             }
 
             let input_plan = Arc::clone(agg_node);
-            let Ok(agg_plan) =
-                AggregateTopkExec::try_new(input_plan, &self.field, self.descending, self.limit)
-            else {
+            let Ok(agg_plan) = AggregateTopkExec::try_new(
+                input_plan,
+                &self.field,
+                self.descending,
+                self.nulls_first,
+                self.limit,
+            ) else {
                 return Ok(Transformed::no(node));
             };
 
@@ -160,6 +170,7 @@ pub(crate) struct SortLimitVisitor {
     field: String,
     pub(crate) limit: usize,
     pub(crate) descending: bool,
+    pub(crate) nulls_first: bool,
     pub(crate) is_match: bool,
 }
 
@@ -210,6 +221,7 @@ impl<'n> TreeNodeVisitor<'n> for SortLimitVisitor {
                     self.is_match = true;
                     self.limit = expr.fetch().unwrap_or(0);
                     self.descending = sort_expr.options.descending;
+                    self.nulls_first = sort_expr.options.nulls_first;
                     return Ok(TreeNodeRecursion::Stop);
                 }
             }
@@ -229,6 +241,7 @@ impl<'n> TreeNodeVisitor<'n> for SortLimitVisitor {
                     self.is_match = true;
                     self.limit = expr.fetch().unwrap_or(0);
                     self.descending = sort_expr.options.descending;
+                    self.nulls_first = sort_expr.options.nulls_first;
                     return Ok(TreeNodeRecursion::Stop);
                 }
             }
@@ -448,5 +461,61 @@ mod tests {
             })
             .collect();
         assert_eq!(names, vec!["top".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn test_desc_nulls_last_keeps_non_null_winner_with_1000_null_groups() {
+        enable_topk();
+        let mut names: Vec<String> = (0..1000).map(|i| format!("null_g{i}")).collect();
+        let mut values: Vec<Option<i64>> = vec![None; 1000];
+        names.push("winner".to_string());
+        values.push(Some(42));
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("name", DataType::Utf8, false),
+            Field::new("v", DataType::Int64, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(names)),
+                Arc::new(Int64Array::from(values)),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(2));
+        ctx.register_table(
+            "t",
+            Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
+        )
+        .unwrap();
+        let sql =
+            "SELECT name, MAX(v) AS x FROM t GROUP BY name ORDER BY x DESC NULLS LAST LIMIT 1";
+        let plan = ctx
+            .sql(sql)
+            .await
+            .unwrap()
+            .create_physical_plan()
+            .await
+            .unwrap();
+        let plan = AggregateTopkRule::new(1)
+            .optimize(plan, &ConfigOptions::default())
+            .unwrap();
+        assert!(
+            displayable(plan.as_ref())
+                .indent(true)
+                .to_string()
+                .contains("AggregateTopkExec")
+        );
+        let batches = collect(plan, ctx.task_ctx()).await.unwrap();
+        let names: Vec<String> = batches
+            .iter()
+            .flat_map(|b| {
+                let col = cast(b.column(0), &DataType::Utf8).unwrap();
+                let col = col.as_any().downcast_ref::<StringArray>().unwrap();
+                col.iter().flatten().map(String::from).collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(names, vec!["winner".to_string()]);
     }
 }

@@ -79,6 +79,10 @@ impl FileStatisticsCache {
         self.current_memory.load(Ordering::Relaxed).max(0) as usize
     }
 
+    pub fn quota_bytes() -> usize {
+        memory_budget().quota(MemoryConsumer::DataFusionFileStat)
+    }
+
     fn estimate_entry_size(key: &str, value: &CachedFileMetadata) -> usize {
         // The key is charged twice because eviction clones every key into its sort buffer.
         (std::mem::size_of::<String>() + alloc_size(key.len())) * 2
@@ -150,7 +154,7 @@ impl FileStatisticsCache {
             self.release_fingerprint(&old.value.schema_fingerprint);
         }
 
-        let max_bytes = memory_budget().quota(MemoryConsumer::DataFusionFileStat);
+        let max_bytes = Self::quota_bytes();
         if self.current_memory.load(Ordering::Relaxed) > max_bytes as i64 {
             self.evict(max_bytes);
         }
@@ -293,7 +297,7 @@ impl Cache<TableScopedPath, CachedFileMetadata> for FileStatisticsCache {
     }
 
     fn cache_limit(&self) -> usize {
-        memory_budget().quota(MemoryConsumer::DataFusionFileStat)
+        Self::quota_bytes()
     }
 
     fn update_cache_limit(&self, _limit: usize) {
