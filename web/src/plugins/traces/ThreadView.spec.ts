@@ -599,7 +599,7 @@ describe("ThreadView", () => {
       const type = wrapper.get('[data-test="thread-tool-error-type-tool-bad"]');
       expect(type.text()).toContain("—");
       expect(type.find(".thread-tool-body__error").exists()).toBe(false);
-      expect(type.find(".text-text-secondary").text()).toBe("—");
+      expect(type.find(".thread-tool-body__pre .text-text-secondary").text()).toBe("—");
     });
 
     it("lists arguments and result as key: value lines", () => {

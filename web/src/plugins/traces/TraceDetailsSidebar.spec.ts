@@ -15,6 +15,7 @@
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises, type DOMWrapper } from "@vue/test-utils";
+import { h } from "vue";
 
 // Hoisted mock references — available inside vi.mock factories so individual
 // tests can assert against them without re-mocking entire modules.
@@ -2802,7 +2803,14 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
 
   function percentileTooltip(w: ReturnType<typeof mountSidebar>): string | null {
     const tooltip = w.find(DURATION_FACT).findComponent({ name: "OTooltip" });
-    return tooltip.exists() ? String(tooltip.props("content")) : null;
+    if (!tooltip.exists()) return null;
+    // A closed tooltip renders nothing, so render its content slot on its own.
+    const slot = tooltip.vm.$slots.content;
+    if (!slot) return null;
+    const lines = Array.from(mount({ render: () => h("div", slot()) }).element.children).map(
+      (line) => line.textContent ?? "",
+    );
+    return lines.length ? lines.join("\n") : null;
   }
 
   beforeEach(() => {
@@ -2935,7 +2943,7 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
     const w = await mountWith();
     const tooltip = w.find(DURATION_FACT).findComponent({ name: "OTooltip" });
     expect(tooltip.exists()).toBe(true);
-    const lines = String(tooltip.props("content")).split("\n");
+    const lines = percentileTooltip(w)!.split("\n");
     expect(lines).toHaveLength(2);
     for (const part of ["p50 1.00ms", "p75 2.00ms", "p90 4.00ms", "p99 8.00ms", "120 samples"]) {
       expect(lines[1]).toContain(part);
@@ -2949,10 +2957,7 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
   it("formats a large sample count with thousands separators", async () => {
     mockSearch.mockResolvedValue(statsResponse({ n: 45989 }));
     const w = await mountWith();
-    const tooltip = w
-      .findAllComponents({ name: "OTooltip" })
-      .find((c) => String(c.props("content")).includes("p99"));
-    expect(String(tooltip!.props("content"))).toContain("45,989 samples");
+    expect(percentileTooltip(w)).toContain("45,989 samples");
     w.unmount();
   });
 
