@@ -82,6 +82,17 @@ const persistedCredentialMetadata = (
   return metadata;
 };
 
+const persistedCredentialDefaults = (type: string): Record<string, string> => {
+  const fields = getPrebuiltConfig(type)?.credentialFields ?? [];
+  const defaults: Record<string, string> = {};
+  for (const field of fields) {
+    if (field.persistInMetadata === true && field.defaultValue !== undefined) {
+      defaults[`credential_${field.key}`] = field.defaultValue;
+    }
+  }
+  return defaults;
+};
+
 const slackSetupMetadata = (type: string, setup?: SlackSetupMetadata): Record<string, string> => {
   if (type !== "slack" || !setup) return {};
   if (
@@ -357,7 +368,6 @@ export function usePrebuiltDestinations() {
       severity: "error",
       assignment_group: "IT Operations",
       api_key: "sample-api-key",
-      credential_priority: "P3",
       // The rest of the template variable guide. The numeric values are bare
       // digits, so a template may use them unquoted as JSON numbers.
       org_name: orgId,
@@ -394,16 +404,20 @@ export function usePrebuiltDestinations() {
       }
     }
 
-    // Match the server's `{credential_*}` metadata substitution from the save path.
+    // Config defaults fill first, then the value persisted for this destination overrides.
     if (type) {
-      Object.assign(sampleData, persistedCredentialMetadata(type, credentials ?? {}));
+      Object.assign(
+        sampleData,
+        persistedCredentialDefaults(type),
+        persistedCredentialMetadata(type, credentials ?? {}),
+      );
     }
 
     // Replace placeholders in the template with sample data
     let filled = templateBody;
     for (const [key, value] of Object.entries(sampleData)) {
       const regex = new RegExp(`{${key}}`, "g");
-      filled = filled.replace(regex, value);
+      filled = filled.replace(regex, () => value);
     }
 
     return filled;

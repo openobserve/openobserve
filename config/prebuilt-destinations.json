@@ -225,6 +225,7 @@
           "label": "Default Priority",
           "type": "select",
           "required": false,
+          "defaultValue": "P3",
           "hint": "Select the default priority for Opsgenie alerts"
         }
       ],

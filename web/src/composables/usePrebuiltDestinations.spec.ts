@@ -357,6 +357,19 @@ describe("usePrebuiltDestinations", () => {
       expect(body.priority).toBe("P3");
     });
 
+    it("defaults a blank opsgenie priority to P3 in the test body", async () => {
+      mockGetByName.mockResolvedValue({
+        data: { body: '{"priority": "{credential_priority}"}' },
+      });
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 202 } });
+
+      const { testDestination } = usePrebuiltDestinations();
+      await testDestination("opsgenie", { apiKey: "x".repeat(40), priority: "  " });
+
+      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
+      expect(body.priority).toBe("P3");
+    });
+
     describe("with a picked template", () => {
       const contentTemplate = () =>
         mockGetByName.mockResolvedValue({
@@ -1273,6 +1286,19 @@ describe("usePrebuiltDestinations", () => {
         assignment_group: "Platform",
         resolution_code: "Solved",
       });
+    });
+
+    it("inserts credential values literally even when they contain $ patterns", async () => {
+      mockGetByName.mockResolvedValue({
+        data: { body: '{"assignment_group": "{credential_assignmentGroup}"}' },
+      });
+
+      const { generatePreview } = usePrebuiltDestinations();
+      const preview = await generatePreview("servicenow", {
+        assignmentGroup: "Ops $& Team $' $$ $1",
+      });
+
+      expect(JSON.parse(preview)).toEqual({ assignment_group: "Ops $& Team $' $$ $1" });
     });
   });
 
