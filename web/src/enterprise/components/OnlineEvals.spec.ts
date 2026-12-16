@@ -8,7 +8,7 @@ import { onlineEvalKeys } from "@/services/online-evals.service.querykeys";
 import type { QualityScoresParams } from "@/services/online-evals.service";
 
 // An absolute range in the URL, so the window only moves when the test says so.
-const { START, END, DAY, mocks, route, replace, picker } = await vi.hoisted(async () => {
+const { START, END, DAY, mocks, route, replace } = await vi.hoisted(async () => {
   const { reactive } = await import("vue");
   const START = 1_791_100_000_000_000;
   return {
@@ -20,11 +20,17 @@ const { START, END, DAY, mocks, route, replace, picker } = await vi.hoisted(asyn
       scores: vi.fn(),
       timeline: vi.fn(),
       listAgents: vi.fn(),
+      jobsList: vi.fn(),
     },
     route: reactive({ name: "aiEvaluations", query: {} as Record<string, string> }),
     replace: vi.fn(() => Promise.resolve()),
-    picker: { window: { startTime: START, endTime: START + 3_600_000_000 } },
   };
+});
+
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
 });
 
 vi.mock("@/services/online-evals.service", async (importOriginal) => {
@@ -37,7 +43,7 @@ vi.mock("@/services/online-evals.service", async (importOriginal) => {
       providers: { ...actual.default.providers, list: empty },
       scoreConfigs: { ...actual.default.scoreConfigs, list: empty },
       scorers: { ...actual.default.scorers, list: empty },
-      jobs: { ...actual.default.jobs, list: empty },
+      jobs: { ...actual.default.jobs, list: (...args: unknown[]) => mocks.jobsList(...args) },
       quality: { list: mocks.list, scores: mocks.scores, timeline: mocks.timeline },
     },
   };
@@ -60,22 +66,32 @@ vi.mock("vue-router", () => ({
 
 import OnlineEvals from "./OnlineEvals.vue";
 import { useAiDateRange } from "@/enterprise/composables/useAiDateRange";
+import { rememberScope, storedScope } from "@/enterprise/composables/useAgentScope";
 
 const PickerStub = defineComponent({
-  name: "DateTimePickerDashboard",
+  name: "DateTime",
   inheritAttrs: false,
-  props: { modelValue: { type: Object, default: null } },
-  emits: ["update:modelValue"],
-  setup(props, { expose }) {
-    expose({ getConsumableDateTime: () => picker.window });
+  props: {
+    defaultType: { type: String, default: "" },
+    defaultRelativeTime: { type: String, default: "" },
+  },
+  emits: ["on:date-change"],
+  setup(props) {
     return () =>
       h("div", {
         "data-test": "picker-stub",
-        "data-type": props.modelValue?.valueType,
-        "data-period": props.modelValue?.relativeTimePeriod ?? "",
+        "data-type": props.defaultType,
+        "data-period": props.defaultRelativeTime,
       });
   },
 });
+
+const SHARED_DEFAULT = {
+  valueType: "relative" as const,
+  startTime: null,
+  endTime: null,
+  relativeTimePeriod: "15m",
+};
 
 // Lets the test page the score list the way the real table's pager does.
 const ScoresTableStub = defineComponent({
@@ -136,8 +152,7 @@ function mountPage() {
     global: {
       plugins: [store],
       stubs: {
-        DateTimePickerDashboard: PickerStub,
-        AgentScopeCascade: true,
+        DateTime: PickerStub,
         AiLastRefreshed: true,
         OTable: ScoresTableStub,
         QualityDistributionChart: true,
@@ -187,10 +202,11 @@ const cachedPage = (from: number) =>
 enableAutoUnmount(afterEach);
 
 function resetMocks() {
-  picker.window = { startTime: START, endTime: END };
+  useAiDateRange().state.value = { ...SHARED_DEFAULT };
   replace.mockClear();
   mocks.list.mockReset().mockResolvedValue([]);
   mocks.listAgents.mockReset().mockResolvedValue({ agents: [] });
+  mocks.jobsList.mockReset().mockResolvedValue([]);
   mocks.timeline.mockReset().mockResolvedValue({ timeline: [] });
   mocks.scores.mockReset().mockImplementation((_org, _id, params) =>
     Promise.resolve({
@@ -213,22 +229,20 @@ describe("OnlineEvals Quality range", () => {
     resetMocks();
   });
 
-  it("opens Quality at Past 24 Hours, while the shared AI range keeps its 15-minute default", async () => {
+  it("opens Quality on the range shared by every AI page", async () => {
+    useAiDateRange().state.value = { ...SHARED_DEFAULT, relativeTimePeriod: "24h" };
     const wrapper = mountPage();
     await flushPromises();
     const pickerStub = wrapper.find('[data-test="picker-stub"]');
     expect(pickerStub.attributes("data-type")).toBe("relative");
     expect(pickerStub.attributes("data-period")).toBe("24h");
     expect(listWindow()).toBe(DAY);
-    expect(useAiDateRange().state.value.relativeTimePeriod).toBe("15m");
   });
 
-  it("keeps a chosen range in the URL and leaves the LLM Insights and Sessions range alone", async () => {
-    const shared = JSON.stringify(useAiDateRange().state.value);
+  it("keeps a chosen range in the URL and shares it with the other AI pages", async () => {
     const wrapper = mountPage();
     await flushPromises();
-    picker.window = { startTime: START, endTime: START + 7 * DAY };
-    wrapper.findComponent(PickerStub).vm.$emit("update:modelValue", {
+    wrapper.findComponent(PickerStub).vm.$emit("on:date-change", {
       valueType: "relative",
       relativeTimePeriod: "7d",
       startTime: START,
@@ -239,8 +253,39 @@ describe("OnlineEvals Quality range", () => {
     expect(replace).toHaveBeenLastCalledWith({
       query: expect.objectContaining({ tab: "quality", period: "7d" }),
     });
-    expect(JSON.stringify(useAiDateRange().state.value)).toBe(shared);
-    expect(localStorage.getItem("aiObservability:dateRange")).toBeNull();
+    expect(useAiDateRange().state.value).toMatchObject({
+      valueType: "relative",
+      relativeTimePeriod: "7d",
+    });
+  });
+
+  it("keeps Past 24 hours in the URL, so a link reopens on it rather than the shared range", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    wrapper.findComponent(PickerStub).vm.$emit("on:date-change", {
+      valueType: "relative",
+      relativeTimePeriod: "24h",
+      startTime: START,
+      endTime: START + DAY,
+    });
+    await flushPromises();
+    expect(replace).toHaveBeenLastCalledWith({
+      query: expect.objectContaining({ tab: "quality", period: "24h" }),
+    });
+  });
+
+  it("ignores the picker replaying the range it already shows", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const calls = mocks.list.mock.calls.length;
+    wrapper.findComponent(PickerStub).vm.$emit("on:date-change", {
+      valueType: "relative",
+      relativeTimePeriod: "15m",
+      startTime: START,
+      endTime: END,
+    });
+    await flushPromises();
+    expect(mocks.list.mock.calls.length).toBe(calls);
   });
 
   it("reopens at the range in the URL after a reload", async () => {
@@ -257,6 +302,7 @@ describe("OnlineEvals Quality range", () => {
     expect(mocks.list).toHaveBeenLastCalledWith(
       "default",
       expect.objectContaining({ start_time: START, end_time: END }),
+      expect.any(AbortSignal),
     );
   });
 });
@@ -276,9 +322,9 @@ describe("OnlineEvals Quality detail header", () => {
     expect(headers[0].find('[data-test="quality-detail-edit-config"]').exists()).toBe(true);
     expect(headers[0].find('[data-test="picker-stub"]').exists()).toBe(true);
     expect(headers[0].find('[data-test="quality-refresh-btn"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="quality-scope-bar"] agent-scope-cascade-stub').exists()).toBe(
-      true,
-    );
+    expect(
+      wrapper.find('[data-test="quality-scope-bar"] [data-test="quality-agent-selector"]').exists(),
+    ).toBe(true);
   });
 });
 
@@ -313,6 +359,7 @@ describe("OnlineEvals Quality Refresh", () => {
     route.query = { tab: "quality", config: "tox", from: String(START), to: String(END) };
     resetMocks();
   });
+  afterEach(() => vi.useRealTimers());
 
   it("fetches each read once, keeps the scores page, and marks earlier views stale", async () => {
     const wrapper = await openOnSecondPage();
@@ -341,9 +388,44 @@ describe("OnlineEvals Quality Refresh", () => {
     expect(queryClient.getQueryState(otherOrg)?.isInvalidated).toBe(false);
   });
 
-  it("fetches each read once when the Refresh moves the window into a new minute", async () => {
+  it("keeps the shown scores when a Refresh is cancelled after only the hidden stream changed", async () => {
     const wrapper = await openOnSecondPage();
-    picker.window = { startTime: START + 120_000_000, endTime: END + 120_000_000 };
+    // The stream only seeds the one-click dialog; no Quality read is scoped by it.
+    wrapper.findComponent({ name: "AiScopeBar" }).vm.$emit("update:active-stream", "other");
+    mocks.list.mockReturnValue(new Promise(() => {}));
+    const button = () => wrapper.find('[data-test="quality-refresh-btn"]');
+    await button().trigger("click");
+    await flushPromises();
+    expect(button().text()).toContain("Cancel");
+
+    await button().trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="quality-cancelled"]').exists()).toBe(false);
+  });
+
+  it("keeps the stream the other pages chose, not the busiest agent's", async () => {
+    rememberScope({ stream: "chosen", agent: "", env: "", version: "" });
+    mocks.listAgents.mockResolvedValue({
+      agents: [
+        { name: "bot", source_stream: "busiest", source_stream_type: "traces", last_seen: 9 },
+      ],
+    });
+    try {
+      const wrapper = mountPage();
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "AiScopeBar" }).props("activeStream")).toBe("chosen");
+      expect(storedScope()?.stream).toBe("chosen");
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("fetches each read once when the Refresh moves the window into a new minute", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(END / 1000);
+    route.query = { tab: "quality", config: "tox", period: "1h" };
+    const wrapper = await openOnSecondPage();
+    vi.setSystemTime((END + 120_000_000) / 1000);
     await wrapper.find('[data-test="quality-refresh-btn"]').trigger("click");
     await flushPromises();
 
@@ -351,6 +433,7 @@ describe("OnlineEvals Quality Refresh", () => {
     expect(mocks.list).toHaveBeenCalledWith(
       "default",
       expect.objectContaining({ start_time: START + 120_000_000 }),
+      expect.any(AbortSignal),
     );
     expect(scoreCalls()).toEqual([
       expect.objectContaining({ from: 10, start_time: START + 120_000_000 }),
@@ -361,5 +444,49 @@ describe("OnlineEvals Quality Refresh", () => {
     );
     expect(oldWindow.length).toBe(1);
     expect(oldWindow[0].state.isInvalidated).toBe(true);
+  });
+});
+
+describe("OnlineEvals list Cancel", () => {
+  beforeEach(() => {
+    route.query = { tab: "jobs" };
+    resetMocks();
+    queryClient.removeQueries({ queryKey: onlineEvalKeys.all("default") });
+  });
+
+  const jobList = (wrapper: ReturnType<typeof mountPage>) =>
+    wrapper.findComponent({ name: "EvalJobList" });
+
+  it("shows a cancelled first load as cancelled, not as an org with no jobs", async () => {
+    mocks.jobsList.mockReturnValue(new Promise(() => {}));
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(false);
+
+    jobList(wrapper).vm.$emit("cancel");
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(true);
+    expect(jobList(wrapper).props("loading")).toBe(false);
+
+    mocks.jobsList.mockResolvedValue([{ id: "j1", name: "job" }]);
+    jobList(wrapper).vm.$emit("refresh");
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(false);
+    expect(jobList(wrapper).props("rows")).toHaveLength(1);
+  });
+
+  it("keeps the rows of a loaded list when its Refresh is cancelled", async () => {
+    mocks.jobsList.mockResolvedValue([{ id: "j1", name: "job" }]);
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(jobList(wrapper).props("rows")).toHaveLength(1);
+
+    mocks.jobsList.mockReturnValue(new Promise(() => {}));
+    jobList(wrapper).vm.$emit("refresh");
+    await flushPromises();
+    jobList(wrapper).vm.$emit("cancel");
+    await flushPromises();
+    expect(jobList(wrapper).props("cancelled")).toBe(false);
+    expect(jobList(wrapper).props("rows")).toHaveLength(1);
   });
 });

@@ -19,37 +19,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{
-    auth::UserEmail,
-    ingestion::rejections::{RecentRejections, read_rejections},
-};
+use openobserve_core::{auth::UserEmail, ingestion::rejections::read_rejections};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
-/// GetRecentIngestRejections
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ingest/recent_rejections",
-    context_path = "/api",
-    tag = "Ingestion",
-    operation_id = "GetRecentIngestRejections",
-    summary = "Recent rejected ingest requests",
-    description = "One entry per rejection reason seen in the last hour, newest first; tracked is false once the org has data",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = RecentRejections),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Ingestion", "operation": "list"}))
-    )
-)]
 pub async fn recent_rejections(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

@@ -25,11 +25,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     Sessions = `ai-sessions`, Graph = `ai-agent-graph`, LLM =
                     `ai-llm-insights`). Passing the bare prefix reproduces all
                     three unchanged.
-    - `title` / `subtitle` / `icon` — resolved header content (each page owns
+    - `title` / `icon` — resolved header content (each page owns
                     its own i18n keys / icon).
-    - `dateState` — the shared useAiDateRange() state bound to the picker.
+    - `dateState` — the shared useAiDateRange() state bound to the picker; no picker without it.
     - `lastRunAt` / `isLoading` — drive the refresh control.
     - `cancellable` — the refresh control is a Cancel button while loading.
+    - `viewKey` — the page's view inputs for the Cancel rule (useAiCancelView); the body
+                  wraps its data region in AiCancelGate.
 
   The default slot is the page body; `#subnav` is the scope bar / tabs strip.
   `date-change` / `refresh` / `cancel` are forwarded so each page wires its own effects.
@@ -38,28 +40,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OPageLayout
     :data-test="`${dataTest}-page`"
     :title="header?.title ?? title"
-    :subtitle="header?.subtitle ?? subtitle"
     :icon="header?.icon ?? icon"
+    :back="back"
     bleed
     :scroll="false"
     :tabs-below="hasTabs"
   >
     <template v-if="hasTabs" #header-tabs><AiSectionTabs /></template>
+    <template v-if="$slots.title" #title><slot name="title" /></template>
     <template #actions>
-      <!-- Last-refreshed indicator (staleness dot + relative time), left of the
-           picker — the labeled Refresh button carries no timestamp of its own. -->
-      <AiLastRefreshed
-        class="me-1"
-        :last-run-at="lastRunAt"
-        :loading="isLoading"
-        :data-test="`${dataTest}-last-refreshed`"
-      />
-
+      <slot name="actions" :shown-run-at="shownRunAt" />
       <!-- Compare mode (version-compare) makes windows per-version, so the
            page-level picker is disabled and explains why via a tooltip. Wrapping
            in OTooltip even when enabled is harmless — `disabled` on OTooltip
            itself suppresses the bubble in that case. -->
+      <!-- The age leads the date picker, so the picker and Refresh sit together. -->
+      <ORefreshAge
+        v-if="dateState"
+        :last-run-at="shownRunAt"
+        :loading="isLoading"
+        :data-test="`${dataTest}-refresh-age`"
+      />
       <OTooltip
+        v-if="dateState"
         :content="raw(dateDisabledTooltip ?? '')"
         :disabled="!dateDisabled || !dateDisabledTooltip"
       >
@@ -76,37 +79,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :default-relative-time="dateState.relativeTimePeriod ?? ''"
           :disable="dateDisabled"
           :data-test="`${dataTest}-date-time`"
-          class="h-8"
+          trigger-size="sm"
+          class="h-8.5"
           @on:date-change="$emit('date-change', $event)"
         />
       </OTooltip>
-      <!-- Refresh, or the dashboards' Cancel while a `cancellable` page loads.
-           One element for both, so keyboard focus stays on it across the swap. -->
-      <OButton
-        :variant="showCancel ? 'cancel-query' : 'primary'"
-        size="sm-toolbar"
-        :icon-left="showCancel ? undefined : 'refresh'"
-        :disabled="isLoading && !showCancel"
-        :loading="isLoading && !showCancel"
-        :data-test="`${dataTest}-refresh-btn`"
-        @click="showCancel ? $emit('cancel') : $emit('refresh')"
-      >
-        <template v-if="showCancel">
-          <OIcon name="cancel" size="sm" class="md:hidden" />
-          <!-- Both labels share one grid cell: Cancel keeps the Refresh width, so the picker beside it does not shift. -->
-          <span class="grid items-center justify-items-center max-md:sr-only">
-            <span
-              class="invisible col-start-1 row-start-1 flex items-center gap-1.5"
-              aria-hidden="true"
-            >
-              <OIcon name="refresh" size="sm" />{{ t("common.refresh") }}
-            </span>
-            <span class="col-start-1 row-start-1">{{ t("common.cancel") }}</span>
-          </span>
-        </template>
-        <!-- Icon-only on phones so the actions share the title row; sr-only keeps the button named. -->
-        <span v-else class="max-md:sr-only">{{ t("common.refresh") }}</span>
-      </OButton>
+      <!-- A page without a time range refreshes from its toolbar, as the list pages do. -->
+      <AiRefreshControls
+        v-if="dateState"
+        :data-test="dataTest"
+        size="header"
+        :is-loading="isLoading"
+        :last-run-at="lastRunAt"
+        :cancellable="cancellable"
+        shortcut-id="aiPageRefresh"
+        @refresh="$emit('refresh')"
+        @cancel="$emit('cancel')"
+      />
     </template>
 
     <template v-if="$slots.subnav" #subnav><slot name="subnav" /></template>
@@ -115,63 +104,95 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { computed, ref } from "vue";
+import { raw, type I18nText } from "@/types/i18n";
+import { ref } from "vue";
+import { provideAiCancelView, useShownRunAt } from "@/enterprise/composables/useAiCancelView";
 import type { AiDateState } from "@/enterprise/composables/useAiDateRange";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import DateTime from "@/components/DateTime.vue";
+import ORefreshAge from "@/lib/core/RefreshButton/ORefreshAge.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import AiSectionTabs from "./AiSectionTabs.vue";
 import { useAiSectionTabs } from "./aiSectionTabs";
-import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
-import AiLastRefreshed from "./AiLastRefreshed.vue";
+import AiRefreshControls from "./AiRefreshControls.vue";
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
 
-const { t } = useI18nTyped();
 const { hasTabs, header } = useAiSectionTabs();
 
-const props = defineProps<{
-  /** Page prefix — the header derives `${dataTest}-page`,
+const props = withDefaults(
+  defineProps<{
+    /** Page prefix — the header derives `${dataTest}-page`,
       `${dataTest}-date-time`, `${dataTest}-refresh-btn` from it, reproducing
       each page's existing data-test values unchanged. */
-  dataTest: string;
-  /** Resolved page title (each page passes its own t(...) value). */
-  title: I18nText;
-  /** Resolved page subtitle. */
-  subtitle: I18nText;
-  /** OPageHeader icon name. */
-  icon: IconName;
-  /** Shared AI date-range state (useAiDateRange().state) bound to the picker. */
-  dateState: AiDateState;
-  /** Epoch-ms of the last refresh, shown on the refresh control (or null). */
-  lastRunAt: number | null;
-  /** Whether a refresh is in flight — disables + spins the refresh control,
+    dataTest: string;
+    /** Resolved page title (each page passes its own t(...) value). */
+    title: I18nText;
+    /** OPageHeader icon name. */
+    icon: IconName;
+    /** Shared AI date-range state (useAiDateRange().state) bound to the picker. */
+    dateState?: AiDateState;
+    /** Epoch-ms of the last refresh, shown on the refresh control (or null). */
+    lastRunAt: number | null;
+    /** Whether a refresh is in flight — disables + spins the refresh control,
       or turns it into Cancel when `cancellable`. */
-  isLoading: boolean;
-  /** The page handles `cancel`: while loading, the refresh control is an
-      enabled Cancel button. Defaults to false. */
-  cancellable?: boolean;
-  /** Disables the page date-picker (version-compare modes with per-version
+    isLoading: boolean;
+    /** The page handles `cancel`: while loading, the refresh control is an
+      enabled Cancel button. Defaults to true. */
+    cancellable?: boolean;
+    /** Disables the page date-picker (version-compare modes with per-version
       windows: sinceRollout / manual). Defaults to false — every other page
       leaves the picker enabled. */
-  dateDisabled?: boolean;
-  /** Tooltip explaining WHY the picker is disabled. Only shown when
+    dateDisabled?: boolean;
+    /** Tooltip explaining WHY the picker is disabled. Only shown when
       `dateDisabled` is true. */
-  dateDisabledTooltip?: I18nText;
-}>();
+    dateDisabledTooltip?: I18nText;
+    /** Scope, filter and other view inputs of the page itself, for the Cancel rule. */
+    viewKey?: unknown;
+    /** A sub-view of the page: the icon tile becomes the shared header Back button. */
+    back?: { label?: I18nText; onClick: () => void; dataTest?: string };
+  }>(),
+  { cancellable: true, dateState: undefined, viewKey: undefined, back: undefined },
+);
 
-defineEmits<{
+const emit = defineEmits<{
   (e: "date-change", payload: unknown): void;
   (e: "refresh"): void;
   (e: "cancel"): void;
 }>();
 
-const showCancel = computed(() => props.cancellable && props.isLoading);
-
 // Exposed for parity with the per-page usage, which held a `dateTimeRef` to
 // the picker. Pages that need the imperative handle can access it via a
 // template ref on the shell's forwarded picker.
 const dateTimeRef = ref<InstanceType<typeof DateTime> | null>(null);
-defineExpose({ dateTimeRef });
+
+const cancelView = provideAiCancelView({
+  isLoading: () => props.isLoading,
+  // A relative window moves on every Refresh, so its period, not its bounds, is the view.
+  viewKey: () => {
+    const date = props.dateState;
+    const range =
+      date?.valueType === "relative" ? date.relativeTimePeriod : [date?.startTime, date?.endTime];
+    return [range, props.viewKey];
+  },
+  refresh: () => emit("refresh"),
+});
+// The header age follows the Cancel rule, as the Refresh tooltip does.
+const { shownRunAt } = useShownRunAt(
+  () => props.lastRunAt,
+  () => props.isLoading,
+  cancelView,
+);
+
+useShortcuts([
+  {
+    id: "aiPageRefresh",
+    handler: () => {
+      if (!isInputFocused() && !props.isLoading) cancelView.refresh();
+    },
+  },
+]);
+
+defineExpose({ dateTimeRef, cancelled: cancelView.cancelled });
 </script>

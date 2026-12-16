@@ -376,6 +376,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :ai-enabled="isAiEnabled"
                         :stream-doc-time-range="streamDocTimeRange"
                         :query-window-us="queryWindowUs"
+                        :has-full-text-fields="streamHasFullTextFields"
                         @update:datetime="setHistogramDate"
                         @update:scroll="getMoreData"
                         @update:sort="runQueryOnSort"
@@ -557,6 +558,7 @@ import {
   sqlPaging,
 } from "@/utils/traces/tracesSql";
 import { createStreamingHits } from "@/utils/traces/streamingHits";
+import { withSqlTieBreaks } from "./tracesIndex.utils";
 import { fieldsStoredInAll } from "@/utils/traces/tracesAllFields";
 import TracesSqlAwaitingRun from "./components/TracesSqlAwaitingRun.vue";
 import TracesSqlErrorState from "./components/TracesSqlErrorState.vue";
@@ -578,7 +580,7 @@ import {
   type TracesScope,
 } from "@/utils/traces/tracesScope";
 import { isTextType } from "@/utils/traces/tracesGroups";
-import { isAuthoredStatement } from "@/utils/query/freeTextFilter";
+import { isAuthoredStatement, streamTextTarget } from "@/utils/query/freeTextFilter";
 import useTracesFieldSource, {
   buildTracesFieldList,
 } from "@/components/common/fieldPanel/useTracesFieldSource";
@@ -1507,6 +1509,8 @@ async function getQueryData(
     if (searchObj.data.stream.selectedStream.value == "") {
       return false;
     }
+    // This run answers for the time range as it is now, so a search still waiting on it would only repeat this one.
+    if (!isPagination) searchBarRef.value?.cancelPendingDateRun?.();
     if (!isPagination && runBlocked()) {
       // A blocked run answers with its reason, so the Run button no longer waits on it.
       cancelMainSearch();
@@ -1626,6 +1630,7 @@ async function getQueryData(
       dropStaleSelection();
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
     }
+    let sqlPaged = false;
     if (submittedSql && searchObj.meta.searchMode === "spans") {
       const paging = sqlPaging(
         analyzeTracesSql(submittedSql, tracesParser.value),
@@ -1634,6 +1639,7 @@ async function getQueryData(
       );
       queryReq.query.from = paging.from;
       queryReq.query.size = paging.size;
+      sqlPaged = paging.paged;
     }
     const combinedFilter = submittedFilter;
     const historyRun = recordRun && !isPagination ? tracesHistoryRun(queryReq) : null;
@@ -1726,8 +1732,16 @@ async function getQueryData(
       if (!isSpansMode) return null;
       const spansFilter = withScope(combinedFilter, submittedScope);
       const whereClause = spansFilter ? ` WHERE ${spansFilter}` : "";
+      const typedSql = sqlPaged
+        ? withSqlTieBreaks(
+            submittedSql,
+            tracesParser.value,
+            schemaFieldNames,
+            store.state.zoConfig.timestamp_column,
+          )
+        : submittedSql;
       const spansSql =
-        submittedSql ||
+        typedSql ||
         `SELECT * FROM "${selectedStreamName.value}"${whereClause} ORDER BY ${orderByCol} ${sortOrd}${tieBreaks}`;
       return {
         query: {
@@ -2025,6 +2039,7 @@ const showSearchCancelled = () => {
 };
 
 const cancelSearch = () => {
+  searchBarRef.value?.cancelPendingDateRun?.();
   drillDownPending.value = false;
   // Cancel dashboard panel queries (RenderDashboardCharts via usePanelDataLoader)
   window.dispatchEvent(new Event("cancelQuery"));
@@ -2075,6 +2090,7 @@ async function extractFields() {
       searchObj.data.stream.userDefinedSchema = [];
       selectedStreamStats.value = null;
       storesExtraFieldsInAll.value = false;
+      streamHasFullTextFields.value = null;
     }
 
     if (!searchObj.data.stream?.selectedStream?.value) {
@@ -2106,6 +2122,12 @@ async function extractFields() {
       applyQueryRangeLimit(stream.settings);
       // Ingestion packs fields outside a user-defined schema into the _all column.
       storesExtraFieldsInAll.value = (stream.settings?.defined_schema_fields?.length ?? 0) > 0;
+      streamHasFullTextFields.value =
+        streamTextTarget(
+          stream,
+          store.state.zoConfig?.default_fts_keys ?? [],
+          store.state.zoConfig?.quick_mode_num_fields,
+        ).mode === "fts";
       searchObj.data.stream.fieldsInAll = Object.fromEntries(
         fieldsStoredInAll(stream.schema ?? [], stream.settings?.defined_schema_fields ?? []),
       );
@@ -3090,7 +3112,6 @@ const searchData = (source: "run" | "auto" | "landing" = "run") => {
 
   if (activeTab.value === "service-graph" || activeTab.value === "services-catalog") return;
 
-  if (source === "run") searchBarRef.value?.cancelPendingDateRun?.();
   const lookupId =
     source === "run" && searchObj.meta.searchMode === "traces" && !searchObj.meta.sqlMode
       ? exactTraceId(searchObj.data.editorValue?.trim(), tracesParser.value)
@@ -3155,6 +3176,8 @@ const onSqlAddTraceId = () => {
 
 const sqlErrorSuggestions = ref<string[]>([]);
 const storesExtraFieldsInAll = ref(false);
+// Null until the stream's settings load; only false blames missing full-text fields.
+const streamHasFullTextFields = ref<boolean | null>(null);
 const allFieldsColumn = computed(() => store.state.zoConfig?.all_fields_name || "_all");
 const showAllFieldsNote = computed(() => !!searchObj.meta.sqlMode && storesExtraFieldsInAll.value);
 const allFieldsNote = computed(() =>

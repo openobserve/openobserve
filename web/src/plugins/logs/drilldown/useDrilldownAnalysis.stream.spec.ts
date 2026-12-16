@@ -164,6 +164,10 @@ describe("useDrilldownAnalysis over _search_stream", () => {
         content: { results: { hits: [] }, streaming_aggs: true },
       },
       hitsFrame([{ n: 3, traces: 1 }]),
+      {
+        type: "search_response_metadata",
+        content: { results: { hits: [] }, streaming_aggs: true },
+      },
       hitsFrame([{ n: 7, traces: 2 }]),
     ]);
     await flushPromises();

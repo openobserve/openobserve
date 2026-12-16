@@ -20,6 +20,8 @@
  */
 
 import { parseCalendarToken } from "@/utils/dashboard/calendarPeriods";
+import { analyzeTracesSql, resultKeys, resultShape } from "@/utils/traces/tracesSql";
+import { buildResultColumns } from "./composables/useTracesTableColumns";
 
 /** Subset of `searchObj.data.datetime` that the comparison cares about. */
 export interface DatetimeSnapshot {
@@ -137,16 +139,43 @@ export function tracesQueryNotRun(
   return searchObj.meta.lastRunSignature !== tracesSearchRunSignature(searchObj);
 }
 
-/** True when auto-run is off and the search state differs from the last Run, so the edit waits for Run. */
+/** True when the last Run was this query on this stream and in this mode, whatever its time range. */
+export function tracesQueryRanLast(
+  searchObj: Parameters<typeof tracesSearchRunSignature>[0] & {
+    meta: { lastRunSignature?: string | null };
+  },
+): boolean {
+  const lastRun = searchObj.meta.lastRunSignature;
+  if (!lastRun) return false;
+  const queryOf = (signature: string) => JSON.stringify(JSON.parse(signature).slice(0, 3));
+  return queryOf(lastRun) === queryOf(tracesSearchRunSignature(searchObj));
+}
+
+/** True when the state differs from the last Run and auto-run is off, or SQL Mode is on, where an edit waits for Run. */
 export function tracesRunIsStaged(
   searchObj: Parameters<typeof tracesSearchRunSignature>[0] & {
     meta: { liveMode?: boolean; lastRunSignature?: string | null };
   },
   autoQueryEnabled: boolean | undefined,
 ): boolean {
-  const autoRunOn = !!autoQueryEnabled && !!searchObj.meta.liveMode;
+  const autoRunOn = !!autoQueryEnabled && !!searchObj.meta.liveMode && !searchObj.meta.sqlMode;
   const lastRun = searchObj.meta.lastRunSignature;
   return !autoRunOn && !!lastRun && tracesSearchRunSignature(searchObj) !== lastRun;
+}
+
+/** The SQL result table's columns and cell values, so an export holds what it shows; null for whole-span rows. */
+export function tracesSqlExportRows(
+  hits: Record<string, unknown>[],
+  sql: string,
+  parser: unknown,
+): Record<string, unknown>[] | null {
+  const info = analyzeTracesSql(sql, parser);
+  const keys = resultKeys(hits, info.selectNames, info.selectExplicit);
+  if (resultShape(keys, info.selectAll) === "spans") return null;
+  const columns = buildResultColumns(keys);
+  return hits.map((hit) =>
+    Object.fromEntries(columns.map((col: any) => [col.id, col.accessorFn(hit, 0)])),
+  );
 }
 
 /** True when the editor holds an edit since the last applied query; whitespace at either end is not an edit. */

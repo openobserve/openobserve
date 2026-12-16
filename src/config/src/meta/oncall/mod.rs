@@ -19,8 +19,12 @@ pub mod agent;
 pub mod chat;
 pub mod confidence;
 pub mod contact;
+pub mod device;
+pub mod guard;
+pub mod pairing;
 pub mod policy;
 pub mod preset;
+pub mod push;
 pub mod rca;
 pub mod rca_run;
 pub mod response;
@@ -51,6 +55,14 @@ pub use contact::{
     SEND_WINDOW_MICROS, SENDS_PER_NUMBER_PER_WINDOW, SENDS_PER_USER_PER_WINDOW, SendDecision,
     WaitLimit, code_check, code_send_decision, next_counts, to_e164, wait_message,
 };
+pub use device::{
+    DeviceView, PushDevice, REPLACED, RegisterNotice, RegisterPlan, RegisterRefusal,
+    RegisterRequest, STALE_AFTER_MICROS, device_not_loud, device_reachable, open_payload_key,
+    parse_register_request, register_plan, replacement_targets, seal_payload_key, signs_out_at,
+};
+pub use guard::{
+    EscalateSeen, HandoffSeen, Moved, PageMoved, escalate_guard, handoff_guard, handoff_guard_at,
+};
 pub use policy::{
     Admission, AfterRung, BREAKER_OPEN_MICROS, BREAKER_WINDOW_MICROS, CHANNEL_ORDER, Channel,
     ChannelBreaker, DEFAULT_PAGING_PRIORITY, EscalationPolicy, LadderAction, LadderStep,
@@ -64,6 +76,13 @@ pub use preset::{
     PresetDescriptor, PresetError, PresetId, PresetInput, PresetInputKind, PresetSpec,
     RESTRICTED_PRIORITY, RegionGroup, build as build_preset, catalogue as preset_catalogue,
     resolve_anchor as preset_anchor,
+};
+pub use push::{
+    DEFAULT_LOCK_SCREEN, LOCK_SCREEN_CONTENTS, PhoneAckAnswer, PhoneAckRequest, PhoneRefusal,
+    PushSummary, PushedDevice, Receipt, ReceiptCaller, ReceiptDecision, ReceiptEvent, ReceiptFacts,
+    ReceiptRequest, ReceiptTarget, TEST_ID_TTL_MICROS, TestClaims, ack_answer, collect_devices,
+    parse_phone_ack_request, parse_receipt_request, push_reachable, push_summary,
+    pushed_registrations, receipt_decision, record_device,
 };
 pub use rca::{
     BundleItem, BundleRole, EvidenceBundle, MAX_BUNDLE_ITEMS, MAX_OFFERED_ACTIONS, OfferedAction,

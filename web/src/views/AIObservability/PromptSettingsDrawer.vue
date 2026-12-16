@@ -13,9 +13,6 @@
     @click:secondary="requestClose(false)"
   >
     <div v-if="loading" role="status" class="flex flex-col gap-4">
-      <span class="text-text-secondary text-sm">{{
-        t("aiObservability.promptManagement.settingsLoading")
-      }}</span>
       <OSkeleton class="h-12" /><OSkeleton class="h-24" />
     </div>
     <OEmptyState
@@ -29,76 +26,71 @@
       <OFormSelect
         name="protectedLabels"
         :label="t('aiObservability.promptManagement.protectedLabels')"
-        :help-text="t('aiObservability.promptManagement.protectedLabelsHelp')"
         :options="protectedLabelOptions"
         multiple
         searchable
         creatable
         data-test="prompt-settings-protected-labels"
         @create="addProtectedLabel"
-      />
-      <section class="rounded-default border-border-default flex flex-col gap-3 border p-3">
-        <div class="flex items-center justify-between gap-3">
-          <h4 class="text-text-heading m-0 text-sm font-semibold">
-            {{ t("aiObservability.promptManagement.webhook") }}
-          </h4>
-          <OFormSwitch
-            name="webhookEnabled"
-            :label="t('aiObservability.promptManagement.enabled')"
-            data-test="prompt-settings-webhook-enabled"
-          />
-        </div>
-        <template v-if="values.webhookEnabled">
-          <OFormInput
-            name="endpoint"
-            :label="t('aiObservability.promptManagement.endpoint')"
-            :placeholder="raw('https://example.com/openobserve/prompts')"
-            required
-            data-test="prompt-settings-webhook-endpoint"
-          />
-          <OFormSelect
-            name="events"
-            :label="t('aiObservability.promptManagement.subscriptions')"
-            :options="eventOptions"
-            multiple
-            required
-            data-test="prompt-settings-webhook-events"
-          />
-          <div
-            class="rounded-default bg-surface-base border-border-default flex items-center gap-2 border p-3"
-          >
-            <OIcon :name="secretConfigured ? 'lock' : 'lock-open'" size="sm" />
-            <div class="min-w-0 flex-1">
-              <div class="text-text-heading text-xs font-semibold">
-                {{ t("aiObservability.promptManagement.signingSecret") }}
-              </div>
-              <div class="text-text-secondary text-xs">
-                {{
-                  secretConfigured
-                    ? t("aiObservability.promptManagement.secretConfigured")
-                    : t("aiObservability.promptManagement.secretNotConfigured")
-                }}
-              </div>
-            </div>
-          </div>
-          <OFormInput
-            name="secret"
-            type="password"
-            :label="t('aiObservability.promptManagement.rotateSigningSecret')"
-            :help-text="t('aiObservability.promptManagement.rotateSigningSecretHelp')"
-            autocomplete="new-password"
-            data-test="prompt-settings-secret"
+      >
+        <template #tooltip>
+          <OTooltip
+            :content="t('aiObservability.promptManagement.protectedLabelsHelp')"
+            max-width="20rem"
           />
         </template>
-      </section>
-      <p
-        v-if="saveError"
-        role="alert"
-        class="text-status-error-text text-sm"
-        data-test="prompt-settings-save-error"
-      >
+      </OFormSelect>
+      <OFormSwitch
+        name="webhookEnabled"
+        :label="t('aiObservability.promptManagement.webhook')"
+        data-test="prompt-settings-webhook-enabled"
+      />
+      <template v-if="values.webhookEnabled">
+        <OFormInput
+          name="endpoint"
+          :label="t('aiObservability.promptManagement.endpoint')"
+          :placeholder="raw('https://example.com/openobserve/prompts')"
+          required
+          data-test="prompt-settings-webhook-endpoint"
+        />
+        <OFormSelect
+          name="events"
+          :label="t('aiObservability.promptManagement.subscriptions')"
+          :options="eventOptions"
+          multiple
+          required
+          data-test="prompt-settings-webhook-events"
+        />
+        <ODescriptionList>
+          <ODescriptionItem :label="t('aiObservability.promptManagement.signingSecret')">
+            <span class="inline-flex items-center gap-1.5">
+              <OIcon :name="secretConfigured ? 'lock' : 'lock-open'" size="sm" />
+              {{
+                secretConfigured
+                  ? t("aiObservability.promptManagement.secretConfigured")
+                  : t("aiObservability.promptManagement.secretNotConfigured")
+              }}
+            </span>
+          </ODescriptionItem>
+        </ODescriptionList>
+        <OFormInput
+          name="secret"
+          type="password"
+          :label="t('aiObservability.promptManagement.rotateSigningSecret')"
+          autocomplete="new-password"
+          data-test="prompt-settings-secret"
+        >
+          <template #tooltip>
+            <OTooltip
+              :content="t('aiObservability.promptManagement.rotateSigningSecretHelp')"
+              max-width="20rem"
+            />
+          </template>
+        </OFormInput>
+      </template>
+      <OBanner v-if="saveError" variant="error" dense data-test="prompt-settings-save-error">
         {{ saveError }}
-      </p>
+      </OBanner>
     </OForm>
   </ODrawer>
 </template>
@@ -108,6 +100,10 @@ import { computed, ref, watch } from "vue";
 import analytics from "@/services/product_analytics";
 import { useMutation } from "@tanstack/vue-query";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";

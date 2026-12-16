@@ -484,6 +484,49 @@ describe("TracesMetricsDashboard", () => {
       expect(html).toContain("12.00traces/s");
     });
 
+    it.each([
+      ["Rate", "max_rate"],
+      ["Errors", "error_rate"],
+    ])("draws the %s panel's empty buckets as 0 across the whole range", async (title, column) => {
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      const panel = getPanel(wrapper, title);
+      const yColumn = panel.queries[0].fields.y[0].alias;
+      expect(yColumn).toBe(column);
+      const result: any = await convertMultiSQLData(
+        panel,
+        [[{ time_bucket: "2024-01-01T00:00:30", [column]: 7 }]],
+        {
+          state: {
+            theme: "light",
+            timezone: "UTC",
+            zoConfig: { timestamp_column: "_timestamp", max_dashboard_series: 1000 },
+            selectedOrganization: { identifier: "default" },
+          },
+        },
+        { value: { offsetWidth: 800, offsetHeight: 400 } },
+        { value: null },
+        { value: [[{ histogram_interval: 15 }]] },
+        {
+          queries: [
+            {
+              query: "SELECT 1",
+              startTime: 1704067200000000,
+              endTime: 1704067260000000,
+              timeRangeGap: { seconds: 0, periodAsStr: "" },
+              panelQueryIndex: 0,
+            },
+          ],
+        },
+        { height: "400px" },
+        { value: [] },
+        false,
+      );
+      const series = result.options.series[0];
+      expect(series.data.map((point: any[]) => point[1])).toEqual([0, 0, 7, 0, 0]);
+      expect(series.connectNulls).toBe(false);
+    });
+
     it("leaves the Errors panel header and units untouched", async () => {
       await wrapper.vm.loadDashboard();
       await flushPromises();

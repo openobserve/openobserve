@@ -1270,7 +1270,9 @@ mod tests {
         let mut labels = Vec::new();
         texts_of(&test, "plain_text", &mut labels);
         assert!(
-            labels.contains(&"Runbook <!channel> <http://x|y>".to_string()),
+            labels
+                .iter()
+                .any(|l: &String| l == "Runbook <!channel> <http://x|y>"),
             "the linked title is a plain_text button label: {labels:?}"
         );
     }

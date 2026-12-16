@@ -32,13 +32,22 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
   toast: (...args: any[]) => mockToast(...args),
 }));
 
+let mockTimezone: string | undefined;
 vi.mock("vuex", () => ({
-  useStore: vi.fn(() => ({ state: { selectedOrganization: { identifier: "test-org" } } })),
+  useStore: vi.fn(() => ({
+    state: { selectedOrganization: { identifier: "test-org" }, timezone: mockTimezone },
+  })),
 }));
 
 vi.mock("@/types/i18n", async (importOriginal) => {
   const actual: any = await importOriginal();
-  return { ...actual, useI18nTyped: () => ({ t: (key: string) => key }) };
+  return {
+    ...actual,
+    useI18nTyped: () => ({
+      t: (key: string, params?: { time?: string }) =>
+        params?.time ? `${key} ${params.time}` : key,
+    }),
+  };
 });
 
 vi.mock("@/lib/overlay/Drawer/ODrawer.vue", () => ({
@@ -47,7 +56,7 @@ vi.mock("@/lib/overlay/Drawer/ODrawer.vue", () => ({
     props: ["open", "title", "subTitle"],
     emits: ["update:open"],
     template: `<div class="o-drawer" :data-open="open" :data-title="title">
-      <slot /><slot name="footer" /></div>`,
+      <slot name="header-right" /><slot /><slot name="footer" /></div>`,
   },
 }));
 
@@ -95,6 +104,7 @@ function mountDetail(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   mockGetItemVersions.mockReset().mockResolvedValue([]);
   mockToast.mockReset();
+  mockTimezone = undefined;
 });
 
 describe("DatasetItemDetail", () => {
@@ -103,6 +113,21 @@ describe("DatasetItemDetail", () => {
     await flushPromises();
 
     expect(mockGetItemVersions).toHaveBeenCalledWith("test-org", "dataset-1", "item-1");
+  });
+
+  it("dates each version in the org time zone", async () => {
+    mockTimezone = "Asia/Kolkata";
+    const wrapper = mountDetail();
+    await flushPromises();
+
+    const { versionMeta } = (
+      wrapper.vm as unknown as {
+        $: { setupState: { versionMeta: (v: unknown) => string } };
+      }
+    ).$.setupState;
+    expect(versionMeta(item())).toBe(
+      "aiObservability.datasets.detail.itemDetail.versionMeta 2023-11-15 03:43:20",
+    );
   });
 
   it("orders versions newest first, whatever order the API returned them in", async () => {
@@ -130,7 +155,7 @@ describe("DatasetItemDetail", () => {
     ]);
   });
 
-  it("shows no source section for a hand-written golden", async () => {
+  it("shows an em dash for the source of a hand-written golden", async () => {
     const wrapper = mountDetail({
       source: "manual",
       sourceRef: null,
@@ -140,9 +165,17 @@ describe("DatasetItemDetail", () => {
     await flushPromises();
 
     expect((wrapper.vm as any).$.setupState.lineage).toEqual([]);
-    expect(wrapper.find('[data-test="ai-dataset-item-detail-source-section"]').exists()).toBe(
-      false,
+    expect(wrapper.find('[data-test="ai-dataset-item-detail-source-section"]').text()).toContain(
+      "—",
     );
+  });
+
+  it("puts the source kind in the drawer header and leaves the version count to the tab", async () => {
+    const wrapper = mountDetail();
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="ai-dataset-item-detail-source"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-dataset-item-detail-version-pill"]').exists()).toBe(false);
   });
 
   it("pretty-prints metadata, and renders nothing when there is none", async () => {

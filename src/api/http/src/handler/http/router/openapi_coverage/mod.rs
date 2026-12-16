@@ -334,24 +334,12 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
     ("all", "POST", "/api/{org_id}/status_pages/{id}/rotate_slug"),
 ];
 
-/// Stubs that answer 403 in every build outside cloud, so they document no success response.
-const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] =
-    &[("oss", "GET", "/api/{org_id}/starter_packs/catalog")];
-
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
 const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
     &[("all", "POST", "/auth/login", "SignInUser")];
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
-    (
-        "ent",
-        "POST",
-        "/api/{org_id}/traces/agent_signals/compare",
-        "request",
-        &["a", "b"],
-        &["a", "b"],
-    ),
     (
         "all",
         "POST",
@@ -1350,19 +1338,12 @@ fn published_operations_keep_their_contract() {
             .push(route);
     }
     let exempt = reasoned_entries(RATELIMIT_EXEMPT);
-    let forbidden: BTreeSet<String> = ALWAYS_FORBIDDEN
-        .iter()
-        .filter(|(edition, ..)| edition_applies(edition))
-        .map(|(_, method, path)| format!("{method} {path}"))
-        .collect();
     let mut found = BTreeSet::new();
     for published in published_ops(&spec) {
         let route = format!("{} {}", published.method, published.path);
         let is_exempt = exempt.contains(route.as_str());
         for rule in broken_rules(&published, &declared, &routes, is_exempt) {
-            if !(rule == "response" && forbidden.contains(&route)) {
-                found.insert(format!("{rule} {route}"));
-            }
+            found.insert(format!("{rule} {route}"));
         }
     }
     let (_, baseline) = split_baseline();
@@ -1689,29 +1670,6 @@ fn bodyless_handlers_document_no_body() {
 }
 
 #[test]
-fn unsupported_stubs_document_their_403() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let mut checked = 0;
-    for (edition, method, path) in ALWAYS_FORBIDDEN {
-        let Some(op) = row_op(&ops, edition, method, path) else {
-            continue;
-        };
-        checked += 1;
-        let responses = op["responses"].as_object().unwrap();
-        assert!(responses.contains_key("403"), "{method} {path}: no 403");
-        assert!(
-            !responses.keys().any(|status| status.starts_with('2')),
-            "{method} {path}: the stub never succeeds"
-        );
-    }
-    assert!(
-        checked >= build_floor(1, 0, 0),
-        "only {checked} stubs checked"
-    );
-}
-
-#[test]
 fn optional_bodies_can_be_left_out_but_not_null() {
     let spec = published_spec();
     let ops = published_ops(&spec);
@@ -1752,7 +1710,7 @@ fn bodies_name_the_fields_their_handlers_use() {
         let needed = sorted_names(needed.map(|name| name.as_str().unwrap().to_string()));
         assert_eq!(needed, *required, "{method} {path} {side}: {schema}");
     }
-    let floor = build_floor(3, 5, 5);
+    let floor = build_floor(3, 4, 4);
     assert!(
         checked >= floor,
         "only {checked} of {floor} body rows checked"

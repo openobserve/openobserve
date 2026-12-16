@@ -2,12 +2,10 @@
  * Focus Manager for Alert Form
  *
  * Provides a centralized system for managing focus/highlight states across the alert form.
- * This allows clicking on summary text to jump to the corresponding form field.
  *
  * Usage:
  * 1. Register form fields with their refs in the parent component
- * 2. In the summary, wrap clickable text with data-focus-target attribute
- * 3. On click, call focusField() to scroll to and highlight the field
+ * 2. Call focusField() to scroll to and highlight the field
  */
 
 export interface FocusableField {

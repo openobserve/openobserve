@@ -45,6 +45,8 @@ export const makeGeneralSettingsSchema = (t: (_key: string) => string) =>
       ),
     // Instance branding text, saved by its own request; empty restores the default name.
     custom_logo_text: z.string().max(100, t("settings.general.logoTextTooLong")),
+    oncall_lock_screen: z.enum(["full", "title", "none"]),
+    oncall_require_unlock: z.boolean(),
   });
 
 export type GeneralSettingsForm = z.infer<ReturnType<typeof makeGeneralSettingsSchema>>;

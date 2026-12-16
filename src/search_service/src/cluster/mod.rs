@@ -138,9 +138,7 @@ pub(crate) async fn search(
         in_req.query.histogram_interval,
         input.cache == CacheMode::Refresh,
     );
-    if let Some(streaming) = &streaming
-        && !in_req.query.track_total_hits
-    {
+    if let Some(streaming) = &streaming {
         request.set_streaming_output(true, Some(streaming.id.to_string()));
         request.streaming_slice_only = streaming.slice_only;
     }
@@ -160,7 +158,7 @@ pub(crate) async fn search(
                 user_id.as_deref(),
                 &in_req.query.sql,
             )
-            .await?
+            .await
         }
     };
     request.set_raw_streams(raw_streams);

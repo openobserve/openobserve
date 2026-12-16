@@ -846,6 +846,7 @@ import searchService from "@/services/search";
 import { toggleFullscreen } from "@/utils/dom";
 import { copyToClipboard } from "@/utils/clipboard";
 import CronExpressionParser from "cron-parser";
+import { browserCron } from "@/utils/alerts/scheduleOverlap";
 import useDragAndDrop from "@/plugins/pipelines/useDnD";
 import FullViewContainer from "@/components/functions/FullViewContainer.vue";
 import {
@@ -1632,7 +1633,7 @@ function convertCronToMinutes(cronExpression: string) {
   // Parse the cron expression using cron-parser v5
   try {
     // cron-parser v5 dropped the `utc` option (it was already ignored at runtime).
-    const interval = CronExpressionParser.parse(cronExpression, {
+    const interval = CronExpressionParser.parse(browserCron(cronExpression), {
       currentDate: new Date(),
     });
     // Get the first and second execution times

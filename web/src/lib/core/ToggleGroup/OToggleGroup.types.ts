@@ -46,6 +46,8 @@ export interface ToggleGroupProps {
    * responsible for applying it. Default: false
    */
   reorderable?: boolean;
+  /** Reorderable only: `hover` overlays the drag grip on the item's padding and fades it in on hover, so it takes no width. Default: always */
+  reorderGrip?: "always" | "hover";
   /** Below md, render as a dropdown showing the active item (single-select only). */
   mobileDropdown?: boolean;
   /** Single-select only: clicking the active item clears the value (emits `null`). */
@@ -99,6 +101,8 @@ export interface ToggleGroupSlots {
 export interface ToggleGroupContext {
   /** Whether items can be dragged to reorder (sets draggable on each item) */
   reorderable: boolean;
+  /** Whether the drag grip takes layout space (`always`) or overlays the padding on hover (`hover`) */
+  reorderGrip: "always" | "hover";
   /** Value of the item currently being dragged (null when not dragging) */
   draggingValue: string | null;
   /** Value of the item the pointer is hovering as a drop target (null = none) */

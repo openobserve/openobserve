@@ -212,7 +212,15 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 197: create alert_incident_links for incident links.
 // 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
 // and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
-pub const DB_SCHEMA_VERSION: u64 = 198;
+// 199: create oncall_push_devices.
+// 200: create mobile_pairing_codes.
+// 201: create mobile_sessions.
+// 202: index mobile_sessions.prev_refresh_hash uniquely.
+// 203: create push_relay_registration, this cluster's sign-up at the push relay.
+// 204: add oncall_response_events.devices, each device's answer to a push delivery.
+// 205: add mobile_sessions.expiry_reminded_for, the expiry already emailed a reminder.
+// 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
+pub const DB_SCHEMA_VERSION: u64 = 206;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2870,6 +2878,18 @@ pub struct Common {
         help = "Interval in seconds for syncing built-in model pricing from GitHub. Default: 6 hours (21600)."
     )]
     pub model_pricing_sync_interval_secs: u64,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_URL",
+        default = "https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/",
+        help = "Base URL of the published Alert Library (manifest.json and the alert files). Point it at an internal mirror of the same files on an air-gapped install."
+    )]
+    pub alert_library_url: String,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_SYNC_INTERVAL_SECS",
+        default = 21600,
+        help = "How often each node re-checks the Alert Library manifest ETag. Default: 6 hours (21600)."
+    )]
+    pub alert_library_sync_interval_secs: u64,
     #[env_config(name = "ZO_FAKE_ES_VERSION", default = "")]
     pub fake_es_version: String,
     #[env_config(
@@ -3501,7 +3521,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_INDEX_ALL_MAX_VALUE_LENGTH",
         default = 0,
-        help = "Maximum length of a value in the index all feature."
+        help = "Maximum string length in bytes for _all_values (0 = unlimited). Longer strings are omitted entirely, even from full-text fields, so match_all may miss them."
     )]
     pub index_all_max_value_length: usize,
     #[env_config(

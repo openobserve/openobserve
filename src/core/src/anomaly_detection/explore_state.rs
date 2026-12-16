@@ -23,7 +23,6 @@ use config::meta::{
 };
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::AnomalyLinkSnapshot;
 
@@ -79,7 +78,7 @@ impl ExploreBucket {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExploreState {
     Ongoing,
@@ -89,7 +88,7 @@ pub enum ExploreState {
     NoRuns,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExploreSummary {
     /// "value", "absence" or "partial_drop".
     pub kind: String,
@@ -103,7 +102,7 @@ pub struct ExploreSummary {
 }
 
 /// The unpadded anomaly window; `clipped` when it reaches the start of the read range.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExploreWindow {
     pub start_us: i64,
     pub end_us: i64,
@@ -118,7 +117,7 @@ pub struct ExploreDecision {
 }
 
 /// The body of `GET /api/{org_id}/anomaly_detection/{anomaly_id}/explore` in Phase 1.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExploreResponse {
     pub url: String,
     pub label: String,
