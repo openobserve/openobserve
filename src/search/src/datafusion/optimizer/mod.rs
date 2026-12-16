@@ -254,12 +254,21 @@ pub fn generate_physical_optimizer_rules(
     // *********** custom rules ***********
     rules.push(Arc::new(JoinReorderRule::new()));
 
+    let streaming_aggregation = contexts
+        .iter()
+        .any(|c| matches!(c, PhysicalOptimizerContext::StreamingAggregation(Some(_))));
+
     let mut has_remote_scan = false;
     for context in contexts.into_iter() {
         match context {
             PhysicalOptimizerContext::RemoteScan(context) => {
                 has_remote_scan = true;
-                rules.push(generate_remote_scan_rules(req, sql, context));
+                rules.push(generate_remote_scan_rules(
+                    req,
+                    sql,
+                    context,
+                    streaming_aggregation,
+                ));
             }
             PhysicalOptimizerContext::AggregateTopk => {
                 rules.push(Arc::new(AggregateTopkRule::new(sql.limit)));
@@ -341,6 +350,7 @@ mod tests {
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         optimizer::Optimizer,
         physical_optimizer::optimizer::PhysicalOptimizer,
+        physical_plan::displayable,
         prelude::SessionConfig,
     };
     use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
@@ -358,7 +368,7 @@ mod tests {
             remote_scan::RemoteScanRule,
             stream_aggregate::cache_point::tests::plan_cache_point,
         },
-        physical_plan::streaming_aggs_exec::registry,
+        physical_plan::streaming_aggs_exec::{exec::StreamingAggsExec, registry},
         udf::time::histogram,
     };
 
@@ -1038,5 +1048,26 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+
+    #[tokio::test]
+    async fn test_single_node_caches_streaming_aggregate_above_the_remote_scan() {
+        let sql = "SELECT event_name, count(*) AS c FROM t WHERE value > 1 GROUP BY event_name";
+        let plan = plan_with_every_rule(sql, false, true, false).await.unwrap();
+
+        let mut cache_point_on_leader = false;
+        plan.apply(|node| {
+            if node.downcast_ref::<RemoteScanExec>().is_some() {
+                return Ok(TreeNodeRecursion::Jump);
+            }
+            cache_point_on_leader |= node.downcast_ref::<StreamingAggsExec>().is_some();
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        assert!(
+            cache_point_on_leader,
+            "{}",
+            displayable(plan.as_ref()).indent(false)
+        );
     }
 }

@@ -56,6 +56,7 @@ pub fn generate_remote_scan_rules(
     req: &Request,
     sql: &Sql,
     context: RemoteScanContext,
+    streaming_aggregation: bool,
 ) -> Arc<dyn PhysicalOptimizerRule + Send + Sync> {
     let RemoteScanContext {
         nodes,
@@ -78,15 +79,20 @@ pub fn generate_remote_scan_rules(
         })
         .collect::<HashMap<_, _>>();
 
-    // rewrite physical plan
-    Arc::new(RemoteScanRule::new(
+    let mut rule = RemoteScanRule::new(
         req.clone(),
         nodes,
         partitioned_file_lists,
         equal_keys,
         is_leader,
         context,
-    ))
+    );
+
+    // The cache point must sit above the remote scan, so its plan nodes are never encoded.
+    if streaming_aggregation {
+        rule.single_node_optimizer_enable = false;
+    }
+    Arc::new(rule)
 }
 
 // add remote scan to physical plan

@@ -131,14 +131,6 @@ impl StreamingAggsExec {
         &self.aggregate_plan
     }
 
-    pub fn overwrite_cache(&self) -> bool {
-        self.overwrite_cache
-    }
-
-    pub fn slice_only(&self) -> bool {
-        self.slice_only
-    }
-
     pub(crate) fn output_partitioning_helper(n_partitions: usize) -> Partitioning {
         Partitioning::UnknownPartitioning(n_partitions)
     }

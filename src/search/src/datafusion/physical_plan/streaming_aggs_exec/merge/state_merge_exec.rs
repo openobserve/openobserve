@@ -62,10 +62,6 @@ impl StateMergeExec {
             aggregate,
         }
     }
-
-    pub fn aggregate(&self) -> &Arc<AggregateExec> {
-        &self.aggregate
-    }
 }
 
 impl DisplayAs for StateMergeExec {
