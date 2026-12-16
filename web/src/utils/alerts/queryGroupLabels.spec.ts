@@ -33,6 +33,9 @@ describe("sqlGroupByLabels", () => {
       ["svc", "histogram(_timestamp, '1 minute')"],
     ],
     ["SELECT a FROM s", []],
+    ["SELECT a FROM s GROUP BY a UNION ALL SELECT a FROM t", ["a"]],
+    ["SELECT a FROM s GROUP BY a, b OFFSET 10", ["a", "b"]],
+    ["SELECT a FROM s GROUP BY a -- per a, b", ["a"]],
     [
       "SELECT a, count(*) AS v FROM (SELECT a, t FROM s GROUP BY a, t) AS t WHERE v >= 1 GROUP BY a, b",
       ["a", "b"],

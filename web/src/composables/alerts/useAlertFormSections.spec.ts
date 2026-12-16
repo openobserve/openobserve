@@ -95,6 +95,11 @@ describe("useAlertFormSections", () => {
       { targets: "O2K8SAlerts (Slack webhook)", every: "5 min", repeat: "30 min", group: "svc" },
     ],
     [
+      "waits that are no whole hour or day, with repeats off",
+      scheduled({ trigger_condition: every(90), suppress_repeats: true }),
+      { targets: null, every: "90 min", repeat: null, group: null },
+    ],
+    [
       "one alert telling no one",
       scheduled({ trigger_condition: every(10) }),
       { targets: null, every: "10 min", repeat: "30 min", group: null },

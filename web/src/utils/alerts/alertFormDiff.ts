@@ -15,6 +15,8 @@
 
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import { AGGREGATION_ENABLED_FIELD } from "@/components/alerts/alertFormSections";
+import { durationText } from "./alertCopy";
+import { withoutRowIds } from "./alertConditionsLoad";
 
 /** One field whose value differs from the loaded alert. */
 export interface AlertFieldChange {
@@ -24,7 +26,17 @@ export interface AlertFieldChange {
 }
 
 // Display-only form state; the fields it mirrors are compared instead.
-const IGNORED_ROOTS = new Set(["_ui", "_meta", "uuid", "last_triggered_at", "lastTriggeredAt"]);
+const IGNORED_ROOTS = new Set([
+  "_ui",
+  "_meta",
+  "uuid",
+  "last_triggered_at",
+  "lastTriggeredAt",
+  "logGroupBy",
+]);
+
+// Each load gives these rows new ids, which no one edited.
+const ROW_ID_PATHS = new Set(["query_condition.conditions", "context_attributes"]);
 
 // A filter tree or a window list is one setting to a person, however many leaves it has.
 const ATOMIC_PATHS = new Set([
@@ -54,7 +66,11 @@ const FIELD_LABELS: Record<string, I18nKey> = {
   "query_condition.aggregation.group_by": "alerts.editMode.unsaved.fields.groupBy",
   "query_condition.promql_warning_value": "alerts.editMode.unsaved.fields.warning",
   "query_condition.multi_time_range": "alerts.editMode.unsaved.fields.compareWithPast",
-  logGroupBy: "alerts.editMode.unsaved.fields.groupBy",
+  "query_condition.aggregation.multi_alert": "alerts.form.group.grouped",
+  "query_condition.promql_multi_alert": "alerts.form.group.grouped",
+  incident_title_template: "alerts.alertSettings.incidentTitleTemplate",
+  row_template_type: "alerts.form.rowTemplateType",
+  runbook_url: "alerts.runbookUrl",
   "trigger_condition.threshold": "alerts.editMode.unsaved.fields.threshold",
   "trigger_condition.operator": "alerts.editMode.unsaved.fields.operator",
   "trigger_condition.warning_threshold": "alerts.editMode.unsaved.fields.warning",
@@ -124,7 +140,8 @@ const walk = (before: unknown, after: unknown, path: string, out: AlertFieldChan
     }
     return;
   }
-  if (!sameValue(before, after)) out.push({ path, before, after });
+  const read = ROW_ID_PATHS.has(path) ? withoutRowIds : (value: unknown) => value;
+  if (!sameValue(read(before), read(after))) out.push({ path, before, after });
 };
 
 const isCron = (values: Record<string, unknown>): boolean =>
@@ -167,10 +184,22 @@ export function changeValueText(value: unknown, t: TranslateFn, path = ""): I18n
   }
   // The editor labels priorities P1–P5, so the list reads them the same way.
   if (path === "priority" && typeof value === "number") return raw(`P${value}`);
-  const text = Array.isArray(value)
-    ? value.map((v) => (typeof v === "object" ? stableJson(v) : String(v))).join(", ")
-    : typeof value === "object"
-      ? stableJson(value)
-      : String(value);
+  // The form keeps Must last in minutes and Keep firing in seconds.
+  if (path === "pending_period_sec" && Number(value) > 0)
+    return durationText(Number(value) * 60, t);
+  if (path === "keep_firing_for" && Number(value) > 0) return durationText(Number(value), t);
+  const variables =
+    path === "context_attributes" && Array.isArray(value)
+      ? (value as { key?: string; value?: string }[]).map(
+          (v) => `${v?.key ?? ""}=${v?.value ?? ""}`,
+        )
+      : null;
+  const text = variables
+    ? variables.join(", ")
+    : Array.isArray(value)
+      ? value.map((v) => (typeof v === "object" ? stableJson(v) : String(v))).join(", ")
+      : typeof value === "object"
+        ? stableJson(value)
+        : String(value);
   return raw(text.length > MAX_VALUE_CHARS ? `${text.slice(0, MAX_VALUE_CHARS - 1)}…` : text);
 }

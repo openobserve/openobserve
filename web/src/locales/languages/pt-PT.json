@@ -16458,29 +16458,6 @@
       "histogramAvg": "média de {metric}",
       "ofRate": "{fn} de {metric} por segundo"
     },
-    "readBack": {
-      "eventsIn": "{condition} correspondências em {window}",
-      "sqlRows": "a consulta devolve {op} {value} linha em {window} | a consulta devolve {op} {value} linhas em {window}",
-      "sqlRowValue": "a consulta devolve uma linha em que {field} é {op} {value} em {window}",
-      "promql": "o valor é {op} {value}",
-      "realtime": "chega um evento correspondente",
-      "hold": ", durante pelo menos {duration}",
-      "everyMinutes": "verificado a cada {count} min",
-      "everyHours": "verificado a cada {count} h",
-      "cron": "verificado segundo o agendamento cron {cron}",
-      "asItHappens": "verificado à medida que os eventos chegam",
-      "cooldown": ", no máximo uma vez a cada {duration}",
-      "measureIs": "{measure} é {op} {value} durante {window}",
-      "condition": "Dispara quando {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Dispara quando esta consulta devolve uma linha",
-      "firesRows": "Dispara quando esta consulta devolve {op} {value} linha | Dispara quando esta consulta devolve {op} {value} linhas",
-      "firesAnySeries": "Dispara quando esta consulta devolve uma série",
-      "firesSeries": "Dispara quando esta consulta devolve {op} {value} série | Dispara quando esta consulta devolve {op} {value} séries",
-      "firesValue": "Dispara quando o valor desta consulta é {op} {value}",
-      "checksEvery": "Verifica a cada {every} nos últimos {window}{cooldown}",
-      "checksCron": "Verifica segundo o agendamento cron {cron} nos últimos {window}{cooldown}",
-      "checksCooldown": " · no máximo uma vez a cada {duration}"
-    },
     "editMode": {
       "muteFor": "Silenciar durante",
       "muteDuration": "Duração do silenciamento",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Criar um novo alerta",
       "libraryDescription": "Alertas prontos a usar que correspondem aos seus dados",
-      "aiDescription": "Descreva-o; reveja antes de guardar",
       "formName": "O formulário",
       "formDescription": "Construa-o passo a passo",
       "anotherWay": "Começar de outra forma",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Tem um novo alerta não guardado.",
       "draftWaitingSince": "Tem um novo alerta não guardado de {date}.",
       "addSelected": "Adicionar {count} alerta | Adicionar {count} alertas",
-      "createWithAi": "Criar com IA",
       "library": "Biblioteca"
-    },
-    "ai": {
-      "describe": "Descreva o alerta",
-      "try": "Experimentar",
-      "draft": "Criar rascunho",
-      "example": {
-        "logsJump": "O volume de logs em {stream} sobe bem acima do habitual",
-        "logsSilent": "Sem logs de {stream} durante 15 minutos",
-        "metricsJump": "{stream} sobe bem acima do habitual",
-        "metricsSilent": "{stream} deixa de comunicar durante 15 minutos",
-        "tracesSlower": "Os pedidos em {stream} ficam muito mais lentos do que o habitual",
-        "tracesSilent": "Sem spans de {stream} durante 15 minutos"
-      },
-      "stop": "Parar",
-      "continueInChat": "Continuar no chat",
-      "editInForm": "Editar no formulário",
-      "create": "Criar alerta",
-      "created": "Alerta {name} criado",
-      "unknownDestination": "Não existe nenhum destino com o nome {name}",
-      "unknownDestinations": "Não existe nenhum destino com o nome {names}, por isso nada foi criado | Não existem destinos com o nome {names}, por isso nada foi criado",
-      "destinationsRefused": "Não foi possível verificar quem deve ser notificado, por isso nada foi criado"
     },
     "library": {
       "detailApply": "Aplicar ao formulário",
@@ -37972,28 +37926,6 @@
       "more": "e mais {count} | e mais {count}",
       "nobodyTold": "Ninguém será notificado: os disparos só aparecem no histórico de alertas"
     }
-  },
-  "aiDraft": {
-    "drafting": "A criar rascunho…",
-    "checking": "A testar nas últimas 24 horas…",
-    "earlierSteps": "{count} passo anterior | {count} passos anteriores",
-    "editPrompt": "Editar prompt",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Abrir",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "O rascunho parou antes de terminar",
-      "streamReason": "O rascunho parou antes de terminar: {reason}",
-      "invalid": "O rascunho falhou as verificações duas vezes: {reason} | O rascunho falhou as verificações duas vezes: {reason}, e mais {count} problema | O rascunho falhou as verificações duas vezes: {reason}, e mais {count} problemas",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Enviar"
   },
   "createStarter": {
     "matchCount": "{count} corresponde aos seus dados | {count} correspondem aos seus dados",

@@ -3,6 +3,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { computed, defineComponent, h, ref } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
+import { queryClient } from "@/composables/query/queryClient";
+import { alertKeys } from "@/services/alerts.querykeys";
 import { useAlertEditHeader, type AlertEditHeader } from "./useAlertEditHeader";
 
 const createMute = vi.fn();
@@ -11,6 +13,7 @@ const downtimesEnabled = ref(true);
 let listRows: Record<string, unknown>[] = [];
 let detail: Record<string, unknown> | undefined;
 let historyHits: Record<string, unknown>[] = [];
+let historyRead: () => Promise<unknown> = async () => ({ hits: historyHits });
 const trigger = vi.fn();
 const toastSpy = vi.fn();
 
@@ -35,18 +38,26 @@ vi.mock("@/services/alerts.queries", () => ({
   }),
   alertHistoryQuery: (org: string, query: Record<string, unknown>) => ({
     queryKey: ["alert-history-test", org, query.alert_id],
-    queryFn: async () => ({ hits: historyHits }),
+    queryFn: () => historyRead(),
+    retry: false,
   }),
   toggleAlertStateMutation: () => ({
     mutationFn: async (vars: { enabled: boolean }) => ({ data: { enabled: vars.enabled } }),
   }),
 }));
 vi.mock("@/services/alerts", () => ({
-  default: { trigger_alert: (...args: unknown[]) => trigger(...args) },
+  default: {
+    trigger_alert: (...args: unknown[]) => trigger(...args),
+    clone_by_id: async () => ({ data: {} }),
+  },
 }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (o: unknown) => toastSpy(o) }));
 
-const host = (onEnabledSaved?: (enabled: boolean) => void, folderId: string | undefined = "f1") => {
+const host = (
+  onEnabledSaved?: (enabled: boolean) => void,
+  folderId: string | undefined = "f1",
+  onEnabledSaving?: () => Promise<void>,
+) => {
   let api: AlertEditHeader | null = null;
   mount(
     defineComponent({
@@ -55,6 +66,7 @@ const host = (onEnabledSaved?: (enabled: boolean) => void, folderId: string | un
           alertId: () => "a1",
           name: () => "errors",
           folderId: () => folderId,
+          onEnabledSaving,
           onEnabledSaved,
         });
         return () => h("div");
@@ -77,6 +89,7 @@ describe("useAlertEditHeader", () => {
     listRows = [];
     detail = undefined;
     historyHits = [];
+    historyRead = async () => ({ hits: historyHits });
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(ENDS_AT / 1000 - 3_600_000);
   });
@@ -237,6 +250,103 @@ describe("useAlertEditHeader", () => {
     const api = host();
     await api().fireNow();
     expect(toastSpy).toHaveBeenCalledWith({ variant: "warning", message: "webhook returned 502" });
+  });
+
+  it("says nothing about past runs while the reads that know are pending, failed or unavailable", async () => {
+    historyRead = () => new Promise(() => {});
+    listRows = [{ alert_id: "a1", enabled: true }];
+    const pendingApi = host();
+    await flushPromises();
+    expect(pendingApi().state.value).toBeNull();
+    queryClient.clear();
+
+    listRows = [];
+    detail = { enabled: true, is_real_time: true };
+    const realtime = host();
+    await flushPromises();
+    expect(realtime().state.value).toBeNull();
+    detail = undefined;
+    listRows = [{ alert_id: "a1", enabled: true }];
+    queryClient.clear();
+
+    historyRead = async () => {
+      throw new Error("down");
+    };
+    const failed = host();
+    await flushPromises();
+    expect(failed().state.value).toBeNull();
+    queryClient.clear();
+
+    historyRead = async () => ({ hits: [] });
+    listRows = [{ alert_id: "a1", enabled: true, status_unavailable: true }];
+    const unavailable = host();
+    await flushPromises();
+    expect(unavailable().state.value).toBeNull();
+    queryClient.clear();
+
+    listRows = [{ alert_id: "a1", enabled: true }];
+    const never = host();
+    await flushPromises();
+    expect(never().state.value).toEqual({ kind: "notRun" });
+  });
+
+  it("a pause and a clone mark the cached lists stale, so the next page reads them again", async () => {
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const marked = () =>
+      invalidate.mock.calls.some(
+        ([f]) =>
+          JSON.stringify(f?.queryKey) === JSON.stringify(alertKeys.all("default")) &&
+          f?.refetchType === "none",
+      );
+    const api = host();
+    await flushPromises();
+    await api().toggleEnabled();
+    expect(marked()).toBe(true);
+    invalidate.mockClear();
+    expect(await api().clone("copy")).toBe(true);
+    expect(marked()).toBe(true);
+  });
+
+  it("names the day a later mute ends, and a mute that ends when the alert clears", async () => {
+    const downtime = { id: "dt1", ends_at: ENDS_AT + 24 * 3_600_000_000, version: 1 };
+    listRows = [{ alert_id: "a1", enabled: true, active_downtime: downtime }];
+    const later = host();
+    await flushPromises();
+    expect(later().mutedUntilText.value).toBe("Muted until Oct 31, 14:00");
+    queryClient.clear();
+    listRows = [
+      { alert_id: "a1", enabled: true, active_downtime: { ...downtime, end_on_clear: "alert" } },
+    ];
+    const clears = host();
+    await flushPromises();
+    expect(clears().mutedUntilText.value).toBe("Muted until it clears · 24 h at most");
+  });
+
+  it("a second click while the first still waits sends nothing", async () => {
+    let letGo = () => {};
+    const saved = vi.fn();
+    const api = host(saved, "f1", () => new Promise<void>((done) => (letGo = done)));
+    await flushPromises();
+    const first = api().toggleEnabled();
+    await flushPromises();
+    expect(api().pending.value).toBe(true);
+    await api().toggleEnabled();
+    letGo();
+    await first;
+    expect(saved.mock.calls).toEqual([[false]]);
+    expect(api().pending.value).toBe(false);
+  });
+
+  it("stays busy until the form has read the version this click wrote", async () => {
+    let letGo = () => {};
+    const api = host(() => new Promise<void>((done) => (letGo = done)));
+    await flushPromises();
+    const first = api().toggleEnabled();
+    await flushPromises();
+    expect(api().pending.value).toBe(true);
+    letGo();
+    await first;
+    expect(api().pending.value).toBe(false);
   });
 
   it("toggles enabled through the state mutation", async () => {

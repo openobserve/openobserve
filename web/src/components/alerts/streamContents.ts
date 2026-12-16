@@ -123,7 +123,7 @@ export function useStreamSamples(
   return { hits: query.hits, state: query.state };
 }
 
-/** How many events the stream received in the last 24 hours: one count search. */
+/** How many events the stream received in the last 24 hours, or `partial` when the search read less: one count search. */
 export function useStreamDayCount(streamName: () => string, streamType: () => string) {
   const query = useAlertStreamQuery();
   watch(
@@ -142,7 +142,9 @@ export function useStreamDayCount(streamName: () => string, streamType: () => st
     { immediate: true },
   );
   const count = computed(() =>
-    query.state.value === "ready" ? Number(query.hits.value[0]?.n ?? 0) : undefined,
+    query.state.value === "ready" && !query.partial.value
+      ? Number(query.hits.value[0]?.n ?? 0)
+      : undefined,
   );
-  return { count, state: query.state };
+  return { count, partial: query.partial, state: query.state };
 }

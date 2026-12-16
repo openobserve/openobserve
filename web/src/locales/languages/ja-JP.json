@@ -16458,29 +16458,6 @@
       "histogramAvg": "{metric} の平均",
       "ofRate": "{fn}（{metric} / 秒）"
     },
-    "readBack": {
-      "eventsIn": "{condition} が {window} 内に一致",
-      "sqlRows": "クエリが {op} {value} 行を {window} 内に返す | クエリが {op} {value} 行を {window} 内に返す",
-      "sqlRowValue": "クエリが、{field} が {op} {value} である行を {window} 内に返す",
-      "promql": "値が {op} {value} である",
-      "realtime": "一致するイベントが到着する",
-      "hold": "（少なくとも {duration}）",
-      "everyMinutes": "{count} 分ごとに確認",
-      "everyHours": "{count} 時間ごとに確認",
-      "cron": "cron スケジュール {cron} で確認",
-      "asItHappens": "イベント到着時に確認",
-      "cooldown": "、最大 {duration} ごとに 1 回",
-      "measureIs": "{measure} が {op} {value} である（{window} にわたる）",
-      "condition": "発火条件: {what}{hold}。{schedule}{cooldown}。",
-      "firesAnyRow": "このクエリが行を返すと発火します",
-      "firesRows": "このクエリが {op} {value} 行を返すと発火します | このクエリが {op} {value} 行を返すと発火します",
-      "firesAnySeries": "このクエリが系列を返すと発火します",
-      "firesSeries": "このクエリが {op} {value} 系列を返すと発火します | このクエリが {op} {value} 系列を返すと発火します",
-      "firesValue": "このクエリの値が {op} {value} のとき発火します",
-      "checksEvery": "{every} ごとに、直近 {window} を確認{cooldown}",
-      "checksCron": "cron スケジュール {cron} で、直近 {window} を確認{cooldown}",
-      "checksCooldown": " · 最大 {duration} ごとに 1 回"
-    },
     "editMode": {
       "muteFor": "ミュート期間",
       "muteDuration": "ミュート期間",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "新しいアラートを開始",
       "libraryDescription": "データに合った既製のアラート",
-      "aiDescription": "説明すると、保存前に確認できます",
       "formName": "フォーム",
       "formDescription": "ステップごとに作成",
       "anotherWay": "別の方法で開始",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "保存されていない新しいアラートがあります。",
       "draftWaitingSince": "{date} から未保存の新しいアラートがあります。",
       "addSelected": "アラートを {count} 件追加 | アラートを {count} 件追加",
-      "createWithAi": "AI で作成",
       "library": "ライブラリ"
-    },
-    "ai": {
-      "describe": "アラートを説明",
-      "try": "試す",
-      "draft": "下書きを作成",
-      "example": {
-        "logsJump": "{stream} のログ量が通常を大きく上回る",
-        "logsSilent": "15 分間 {stream} からログがない",
-        "metricsJump": "{stream} が通常を大きく上回る",
-        "metricsSilent": "{stream} が 15 分間レポートを停止",
-        "tracesSlower": "{stream} のリクエストが通常より大幅に遅くなる",
-        "tracesSilent": "15 分間 {stream} からスパンがない"
-      },
-      "stop": "停止",
-      "continueInChat": "チャットで続ける",
-      "editInForm": "フォームで編集",
-      "create": "アラートを作成",
-      "created": "アラート {name} を作成しました",
-      "unknownDestination": "{name} という名前の宛先はありません",
-      "unknownDestinations": "{names} という名前の宛先がないため、何も作成されませんでした | {names} という名前の宛先がないため、何も作成されませんでした",
-      "destinationsRefused": "通知先を確認できなかったため、何も作成されませんでした"
     },
     "library": {
       "detailApply": "フォームに適用",
@@ -37972,28 +37926,6 @@
       "more": "他 {count} 件 | 他 {count} 件",
       "nobodyTold": "誰にも通知されません: 発火はアラート履歴にのみ表示されます"
     }
-  },
-  "aiDraft": {
-    "drafting": "下書きを作成中…",
-    "checking": "過去 24 時間でテスト中…",
-    "earlierSteps": "前の手順 {count} 件 | 前の手順 {count} 件",
-    "editPrompt": "プロンプトを編集",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "開く",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "下書きは完了する前に停止しました",
-      "streamReason": "下書きは完了する前に停止しました: {reason}",
-      "invalid": "下書きはチェックに 2 回失敗しました: {reason} | 下書きはチェックに 2 回失敗しました: {reason}、ほか {count} 件の問題 | 下書きはチェックに 2 回失敗しました: {reason}、ほか {count} 件の問題",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "送信"
   },
   "createStarter": {
     "matchCount": "{count} 件がデータに一致します | {count} 件がデータに一致します",

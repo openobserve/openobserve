@@ -16458,29 +16458,6 @@
       "histogramAvg": "متوسط {metric}",
       "ofRate": "{fn} لـ {metric} في الثانية"
     },
-    "readBack": {
-      "eventsIn": "{condition} تطابق في {window}",
-      "sqlRows": "يُرجع الاستعلام {op} {value} صف في {window} | يُرجع الاستعلام {op} {value} صفوف في {window}",
-      "sqlRowValue": "يُرجع الاستعلام صفًا حيث {field} {op} {value} في {window}",
-      "promql": "القيمة {op} {value}",
-      "realtime": "وصول حدث مطابق",
-      "hold": "، لمدة {duration} على الأقل",
-      "everyMinutes": "يُفحص كل {count} دقيقة",
-      "everyHours": "يُفحص كل {count} ساعة",
-      "cron": "يُفحص وفق جدول cron {cron}",
-      "asItHappens": "يُفحص عند وصول الأحداث",
-      "cooldown": "، بحد أقصى مرة واحدة كل {duration}",
-      "measureIs": "{measure} {op} {value} خلال {window}",
-      "condition": "يُطلق التنبيه عندما {what}{hold}، {schedule}{cooldown}.",
-      "firesAnyRow": "يُطلق التنبيه عندما يُرجع هذا الاستعلام صفًا",
-      "firesRows": "يُطلق التنبيه عندما يُرجع هذا الاستعلام {op} {value} صف | يُطلق التنبيه عندما يُرجع هذا الاستعلام {op} {value} صفوف",
-      "firesAnySeries": "يُطلق التنبيه عندما يُرجع هذا الاستعلام سلسلة",
-      "firesSeries": "يُطلق التنبيه عندما يُرجع هذا الاستعلام {op} {value} سلسلة | يُطلق التنبيه عندما يُرجع هذا الاستعلام {op} {value} سلسلة",
-      "firesValue": "يُطلق التنبيه عندما تكون قيمة هذا الاستعلام {op} {value}",
-      "checksEvery": "يفحص كل {every} خلال آخر {window}{cooldown}",
-      "checksCron": "يفحص وفق جدول cron {cron} خلال آخر {window}{cooldown}",
-      "checksCooldown": " · بحد أقصى مرة واحدة كل {duration}"
-    },
     "editMode": {
       "muteFor": "كتم لمدة",
       "muteDuration": "مدة الكتم",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "بدء تنبيه جديد",
       "libraryDescription": "تنبيهات جاهزة تطابق بياناتك",
-      "aiDescription": "صفه؛ راجع قبل حفظه.",
       "formName": "النموذج",
       "formDescription": "أنشئه خطوة بخطوة",
       "anotherWay": "ابدأ بطريقة أخرى",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "لديك تنبيه جديد غير محفوظ.",
       "draftWaitingSince": "لديك تنبيه جديد غير محفوظ من {date}.",
       "addSelected": "إضافة {count} تنبيه | إضافة {count} تنبيهات",
-      "createWithAi": "إنشاء باستخدام الذكاء الاصطناعي",
       "library": "المكتبة"
-    },
-    "ai": {
-      "describe": "صف التنبيه",
-      "try": "جرّب",
-      "draft": "مسودة",
-      "example": {
-        "logsJump": "حجم السجلات في {stream} يرتفع كثيرًا فوق المعتاد",
-        "logsSilent": "لا توجد سجلات من {stream} لمدة 15 دقيقة",
-        "metricsJump": "{stream} يرتفع كثيرًا فوق المعتاد",
-        "metricsSilent": "{stream} يتوقف عن الإبلاغ لمدة 15 دقيقة",
-        "tracesSlower": "الطلبات في {stream} تصبح أبطأ بكثير من المعتاد",
-        "tracesSilent": "لا توجد امتدادات من {stream} لمدة 15 دقيقة"
-      },
-      "stop": "إيقاف",
-      "continueInChat": "المتابعة في الدردشة",
-      "editInForm": "التحرير في النموذج",
-      "create": "إنشاء تنبيه",
-      "created": "تم إنشاء التنبيه {name}",
-      "unknownDestination": "لا توجد وجهة باسم {name}",
-      "unknownDestinations": "لا توجد وجهة باسم {names}، لذلك لم يتم إنشاء شيء | لا توجد وجهات باسم {names}، لذلك لم يتم إنشاء شيء",
-      "destinationsRefused": "تعذّر التحقق من الجهة التي يجب إبلاغها، لذلك لم يتم إنشاء شيء"
     },
     "library": {
       "detailApply": "تطبيق على النموذج",
@@ -37972,28 +37926,6 @@
       "more": "و{count} أخرى | و{count} أخرى",
       "nobodyTold": "لن يُبلَّغ أحد: حالات الإطلاق تظهر فقط في سجل التنبيهات"
     }
-  },
-  "aiDraft": {
-    "drafting": "جارٍ إعداد المسودة…",
-    "checking": "جارٍ اختباره على آخر 24 ساعة…",
-    "earlierSteps": "{count} خطوة سابقة | {count} خطوات سابقة",
-    "editPrompt": "تحرير المطالبة",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "فتح",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "توقفت المسودة قبل أن تكتمل",
-      "streamReason": "توقفت المسودة قبل أن تكتمل: {reason}",
-      "invalid": "فشلت المسودة في فحوصاتها مرتين: {reason} | فشلت المسودة في فحوصاتها مرتين: {reason}، و{count} مشكلة أخرى | فشلت المسودة في فحوصاتها مرتين: {reason}، و{count} مشكلات أخرى",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "إرسال"
   },
   "createStarter": {
     "matchCount": "{count} يتطابق مع بياناتك | {count} تتطابق مع بياناتك",

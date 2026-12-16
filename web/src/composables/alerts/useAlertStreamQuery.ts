@@ -16,6 +16,7 @@
 import { onBeforeUnmount, ref } from "vue";
 import store from "@/stores";
 import useHttpStreaming from "@/composables/useStreamingSearch";
+import { isRangeClamp, toMessages } from "@/utils/dashboard/panelDiagnostics";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 
 export type AlertStreamQueryState = "idle" | "loading" | "ready" | "failed";
@@ -30,7 +31,15 @@ export interface AlertStreamQueryRequest {
 
 interface AlertStreamChunk {
   type?: string;
-  content?: { streaming_aggs?: boolean; results?: { hits?: Record<string, unknown>[] } };
+  content?: {
+    streaming_aggs?: boolean;
+    results?: {
+      hits?: Record<string, unknown>[];
+      is_partial?: boolean;
+      function_error?: unknown;
+      new_start_time?: number;
+    };
+  };
 }
 
 /** One SQL search over the streaming endpoint, collecting every chunk of hits; a new run cancels the last. */
@@ -38,6 +47,10 @@ export function useAlertStreamQuery() {
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
   const state = ref<AlertStreamQueryState>("idle");
   const hits = ref<Record<string, unknown>[]>([]);
+  /** The answer covers less than the range asked for. */
+  const partial = ref(false);
+  /** Where the answer starts (microseconds) when a query range limit is the only thing missing from it. */
+  const cutStartUs = ref<number | null>(null);
   let traceId: string | null = null;
 
   const cancel = () => {
@@ -54,9 +67,12 @@ export function useAlertStreamQuery() {
     const mine = generateTraceContext().traceId;
     traceId = mine;
     hits.value = [];
+    partial.value = false;
+    cutStartUs.value = null;
     state.value = "loading";
     const owns = () => traceId === mine;
     let streamingAggs = false;
+    let onlyCut = true;
     fetchQueryDataWithHttpStream(
       {
         queryReq: {
@@ -81,6 +97,12 @@ export function useAlertStreamQuery() {
           // The flag rides on the metadata event; each streaming-aggregation hits batch then carries the whole result.
           if (response?.type === "search_response_metadata") {
             streamingAggs = response.content?.streaming_aggs === true;
+            const results = response.content?.results;
+            if (results?.is_partial) {
+              partial.value = true;
+              onlyCut &&= toMessages(results.function_error).every(isRangeClamp);
+              cutStartUs.value = onlyCut ? (results.new_start_time ?? null) : null;
+            }
             return;
           }
           if (response?.type !== "search_response_hits") return;
@@ -106,5 +128,5 @@ export function useAlertStreamQuery() {
 
   onBeforeUnmount(cancel);
 
-  return { state, hits, run, cancel };
+  return { state, hits, partial, cutStartUs, run, cancel };
 }

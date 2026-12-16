@@ -281,7 +281,7 @@ import type { StarterScope } from "@/components/create-starter/createStarter.typ
 import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import { useAlertCreation } from "@/composables/alerts/useAlertCreation";
 import { streamDataState, useAlertLibrary } from "@/composables/alerts/useAlertLibrary";
-import { queryClient } from "@/composables/query/queryClient";
+import { streamFieldNames } from "@/composables/alerts/useLibraryInstall";
 import { useDelayedFlag } from "@/composables/shared/useDelayedFlag";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -293,7 +293,6 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import { librarySuggestionsQuery } from "@/services/alert_library.queries";
-import { streamSchemaQuery } from "@/services/stream.queries";
 import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { formatNumber } from "@/utils/alerts/alertCopy";
@@ -523,11 +522,25 @@ const scopeName = computed(() => {
 const totalText = computed<I18nText>(() => {
   const count = filtered.value.length;
   const total = ready.value.length;
+  const query = raw(search.value.trim());
+  // With more than one filter on, the count is for all of them together, so each is named.
+  const filters = [
+    ...(needle.value ? [`“${query}”`] : []),
+    ...(scope.value.kind === "all" ? [] : [scopeName.value]),
+    ...(pack.value === "all" ? [] : [packLabel(pack.value)]),
+    ...(severity.value === "all" ? [] : [severityLabel(t, severity.value)]),
+  ];
+  if (filters.length > 1 || severity.value !== "all")
+    return t(`alertStarter.library.${props.pickOnly ? "pickOfPack" : "matchOfPack"}`, {
+      count,
+      total,
+      pack: raw(filters.join(" · ")),
+    });
   if (needle.value) {
     return t("alertStarter.library.matchOfSearch", {
       count,
       total,
-      query: raw(search.value.trim()),
+      query,
     });
   }
   if (scope.value.kind !== "all") {
@@ -553,16 +566,21 @@ const markSeen = (ids: string[]) => {
   const fresh = ids.filter((id) => id && !seen.value.has(id));
   if (fresh.length) seen.value = new Set([...seen.value, ...fresh]);
 };
+// `seen` only grows; this holds the rows on screen right now.
+const onScreen = shallowRef<Set<string>>(new Set());
 const observer =
   typeof IntersectionObserver === "undefined"
     ? null
-    : new IntersectionObserver((records) =>
-        markSeen(
-          records
-            .filter((record) => record.isIntersecting)
-            .map((record) => (record.target as HTMLElement).dataset.entryId ?? ""),
-        ),
-      );
+    : new IntersectionObserver((records) => {
+        const now = new Set(onScreen.value);
+        for (const { target, isIntersecting } of records) {
+          const id = (target as HTMLElement).dataset.entryId ?? "";
+          if (isIntersecting) now.add(id);
+          else now.delete(id);
+        }
+        onScreen.value = now;
+        markSeen([...now]);
+      });
 const observeRow = (instance: unknown) => {
   const el = (instance as { $el?: HTMLElement } | null)?.$el;
   if (!el?.dataset) return;
@@ -662,8 +680,10 @@ const summaries = computed(() => {
 // ── would-have-fired: a dry run per row in view ──
 const dryRunKey = (entry: AlertLibraryEntry) =>
   `${entry.id}@${entry.content_hash}|${entry.stream_type}/${entry.stream}`;
+// The test covers every service, so with one service picked a row must not show it as that service's.
 const canDryRun = (entry: AlertLibraryEntry) =>
   props.alertType === "scheduled" &&
+  scope.value.kind !== "service" &&
   ["fresh", "stale"].includes(streamDataState(entry, streamsByType.value).state);
 
 const evaluateBody = async (entry: AlertLibraryEntry): Promise<EvaluateAlertBody | null> => {
@@ -676,12 +696,16 @@ const evaluateBody = async (entry: AlertLibraryEntry): Promise<EvaluateAlertBody
     timezone: store.state.timezone,
   }) as unknown as EvaluateAlertBody;
 };
-watch(seenRows, (list) => {
-  for (const entry of list) {
-    if (canDryRun(entry) && !ownById.value[entry.id]) {
-      dryRun.request(dryRunKey(entry), () => evaluateBody(entry));
-    }
-  }
+// Each run is a full day's evaluation, so a row that left the screen before its turn gives it up.
+const testableRows = computed(() =>
+  seenRows.value.filter(
+    (entry) =>
+      (!observer || onScreen.value.has(entry.id)) && canDryRun(entry) && !ownById.value[entry.id],
+  ),
+);
+watch(testableRows, (list) => {
+  dryRun.keepQueued(new Set(list.map(dryRunKey)));
+  for (const entry of list) dryRun.request(dryRunKey(entry), () => evaluateBody(entry));
 });
 // A row is pending only once it has been in view and asked; others say nothing yet.
 const verdictFor = (entry: AlertLibraryEntry): DayVerdict | "pending" | null =>
@@ -787,21 +811,26 @@ const openExisting = (alertId: string) => {
 // ── open one row in the form, as Customize in editor does, narrowed to the scope ──
 const schemaFields = async (name: string, type: string): Promise<Set<string> | undefined> => {
   try {
-    const payload = await queryClient.fetchQuery(streamSchemaQuery(org.value, name, type));
-    const columns: Array<{ name?: unknown }> = payload?.schema ?? payload?.uds_schema ?? [];
-    const names = columns.map((c) => c?.name).filter((n): n is string => typeof n === "string");
-    return names.length ? new Set(names) : undefined;
+    const names = await streamFieldNames(org.value, name, type);
+    return names.size ? names : undefined;
   } catch {
     return undefined;
   }
 };
 
-let opening = false;
+let opening: string | null = null;
+let unmounted = false;
+onBeforeUnmount(() => (unmounted = true));
 const openEntry = async (entry: AlertLibraryEntry) => {
-  if (opening) return;
-  opening = true;
+  // A second click on the same alert waits for the first; another alert takes over from it.
+  if (opening === entry.id) return;
+  opening = entry.id;
+  // The user may close the pane, pick another alert, or go back from the detail, while the file loads.
+  const left = () =>
+    unmounted || opening !== entry.id || (props.fillHere && detailEntry.value?.id !== entry.id);
   try {
     const file = await loadAlertFile(entry).catch(() => null);
+    if (left()) return;
     if (!file || file.alert_type === "anomaly_detection") throw new Error("not prefillable");
     let prefill = buildPrefillFromLibrary({ entry, file: fileForInstall(entry, file) });
     let reason: ScopeSkipReason | null = null;
@@ -811,6 +840,7 @@ const openEntry = async (entry: AlertLibraryEntry) => {
         fields,
         groups: scopeData.groups.value,
       }));
+      if (left()) return;
     }
     if (props.fillHere) emit("pick", prefill);
     else if (!openAlertCreation(prefill, { folder: props.folder })) throw new Error("not opened");
@@ -819,9 +849,9 @@ const openEntry = async (entry: AlertLibraryEntry) => {
     }
     if (!props.fillHere) emit("opened");
   } catch {
-    toast({ variant: "error", message: t("alert_library.drawer.customizeFailed") });
+    if (!left()) toast({ variant: "error", message: t("alert_library.drawer.customizeFailed") });
   } finally {
-    opening = false;
+    if (opening === entry.id) opening = null;
   }
 };
 
@@ -838,8 +868,11 @@ const onRowOpen = (entry: AlertLibraryEntry) => {
   else void openEntry(entry);
 };
 const applyDetail = async () => {
-  if (detailEntry.value) await openEntry(detailEntry.value);
-  detailEntry.value = null;
+  const entry = detailEntry.value;
+  // Closing the detail while its file still loads would cancel the apply already running.
+  if (entry && opening === entry.id) return;
+  if (entry) await openEntry(entry);
+  if (detailEntry.value?.id === entry?.id) detailEntry.value = null;
 };
 
 const entriesById = (ids: string[]): AlertLibraryEntry[] => {

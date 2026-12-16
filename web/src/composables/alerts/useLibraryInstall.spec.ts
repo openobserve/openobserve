@@ -24,6 +24,8 @@ import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
 const mocks = vi.hoisted(() => ({
   loadAlertFile: vi.fn(),
   createAlert: vi.fn(),
+  schema: vi.fn(),
+  groups: vi.fn(),
 }));
 
 vi.mock("@/composables/alerts/useAlertLibrary", async () => {
@@ -44,7 +46,18 @@ vi.mock("@/services/alerts", async () => {
   return { ...actual, default: { ...actual.default, create_by_alert_id: mocks.createAlert } };
 });
 
+vi.mock("@/services/stream", () => ({ default: { schema: mocks.schema } }));
+vi.mock("@/services/service_streams", async () => {
+  const actual = await vi.importActual<{ default: Record<string, unknown> }>(
+    "@/services/service_streams",
+  );
+  return { ...actual, default: { ...actual.default, getSemanticGroups: mocks.groups } };
+});
+
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
+
+import { queryClient } from "@/composables/query/queryClient";
+import { alertKeys } from "@/services/alerts.querykeys";
 
 import { useLibraryInstall, type InstallBatch } from "./useLibraryInstall";
 
@@ -96,6 +109,11 @@ describe("useLibraryInstall", () => {
     Object.values(mocks).forEach((mock) => mock.mockReset());
     mocks.loadAlertFile.mockImplementation((e: AlertLibraryEntry) => Promise.resolve(file(e.name)));
     mocks.createAlert.mockResolvedValue({ data: {} });
+    mocks.schema.mockResolvedValue({ data: { schema: [{ name: "svc" }] } });
+    mocks.groups.mockResolvedValue({
+      data: [{ id: "service", display: "Service", fields: ["svc", "svc_alias"] }],
+    });
+    queryClient.clear();
   });
 
   it.each<{ name: string; batch: InstallBatch; check: (p: Record<string, any>) => void }>([
@@ -131,6 +149,54 @@ describe("useLibraryInstall", () => {
 
     expect(posted()).toHaveLength(2);
     posted().forEach(check);
+  });
+
+  const CHECKOUT: InstallBatch = {
+    folderId: "default",
+    scope: { kind: "service", service: "checkout", dimensions: { svc: "checkout" } },
+  };
+
+  it("writes the field spelling the stream has, reading its schema once for the batch", async () => {
+    mocks.schema.mockResolvedValue({ data: { schema: [{ name: "svc_alias" }] } });
+    const api = mountInstall();
+    await api.install(roster, ["k8s/a", "k8s/b"], CHECKOUT);
+    expect(posted().map((p) => p.query_condition.promql)).toEqual([
+      'up{svc_alias="checkout"}',
+      'up{svc_alias="checkout"}',
+    ]);
+    expect(mocks.schema).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips an alert whose stream has no field for the service, and says why", async () => {
+    mocks.schema.mockResolvedValue({ data: { schema: [{ name: "pod" }] } });
+    const api = mountInstall();
+    await api.install(roster, ["k8s/a"], CHECKOUT);
+    expect(posted()).toEqual([]);
+    expect(api.results.value[0]).toMatchObject({
+      status: "skipped",
+      message: "Skipped: its stream has no field for checkout",
+    });
+    expect(api.failedIds.value).toEqual([]);
+  });
+
+  it("fails the alert, for a retry, when its stream's fields could not be read", async () => {
+    mocks.schema.mockRejectedValue({ response: { status: 400, data: { message: "down" } } });
+    const api = mountInstall();
+    await api.install(roster, ["k8s/a"], CHECKOUT);
+    expect(posted()).toEqual([]);
+    expect(api.results.value[0]).toMatchObject({ status: "failed", message: "down" });
+  });
+
+  it("refreshes the alerts scope once, after the whole batch", async () => {
+    const refresh = vi.spyOn(queryClient, "invalidateQueries");
+    const api = mountInstall();
+    await api.install(roster, ["k8s/a", "k8s/b"], { folderId: "default" });
+    const org = store.state.selectedOrganization.identifier;
+    expect(refresh.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([alertKeys.all(org)]);
+    expect(refresh.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.createAlert.mock.invocationCallOrder[1],
+    );
+    refresh.mockRestore();
   });
 
   it("retries only the failed alerts, with the same batch settings, and names what it created", async () => {

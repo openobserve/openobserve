@@ -97,11 +97,13 @@ const labelsPart = computed<Part>(() => {
   };
 });
 
-const parts = computed(() =>
-  isMetrics.value
-    ? [lastPart.value, countPart.value, labelsPart.value]
-    : [lastPart.value, countPart.value],
-);
+const parts = computed(() => [
+  // Neither the stats nor the samples date an event, so there is no time to wait for.
+  ...(lastUs.value || !settled(samples.state.value) ? [lastPart.value] : []),
+  // A range limit counts fewer hours than the line names.
+  ...(day.state.value === "ready" && day.partial.value ? [] : [countPart.value]),
+  ...(isMetrics.value ? [labelsPart.value] : []),
+]);
 
 watch(
   () => [props.streamName, props.streamType],
@@ -135,7 +137,7 @@ watch(
             >{{ part.text }}</span
           >
         </template>
-        <span aria-hidden="true">{{ separator }}</span>
+        <span v-if="parts.length" aria-hidden="true">{{ separator }}</span>
         <button
           type="button"
           class="text-text-link cursor-pointer border-none bg-transparent p-0 underline"

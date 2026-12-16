@@ -95,16 +95,15 @@ const updateSelectedIds = (ids: string[]): void => {
   // A removed child must also leave the expression, or the dangling `{id}` makes
   // the draft unparseable until the user notices and edits it by hand.
   const removed = selectedIds.value.filter((id) => !ids.includes(id));
+  const swappedIn =
+    ids.length === selectedIds.value.length
+      ? ids.filter((id) => !selectedIds.value.includes(id))
+      : [];
   let expression = draft.value.composite_condition.expression;
-  for (const id of removed) {
-    expression = removeExpressionOperand(expression, id);
-  }
-  // Removing an operand from the backend's canonical nested form can leave a
-  // dangling operator (`( && B)`); in that case rebuild a flat AND join so the
-  // draft stays valid instead of blocking Save. The flat-case removal above is
-  // left untouched so OR/NOT structures survive.
-  if (removed.length && !validateExpression(expression, children).valid) {
-    expression = ids.map((id) => `{${id}}`).join(" && ");
+  if (removed.length === 1 && swappedIn.length === 1) {
+    expression = expression.replaceAll(`{${removed[0]}}`, `{${swappedIn[0]}}`);
+  } else {
+    for (const id of removed) expression = removeExpressionOperand(expression, id);
   }
   emit("update:modelValue", {
     ...draft.value,

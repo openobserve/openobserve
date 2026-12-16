@@ -109,6 +109,8 @@ function buildConfig(configOverrides: Record<string, unknown> = {}) {
     detection_function_field: "",
     filters: [] as Array<{ field: string; operator: string; value: string }>,
     custom_sql: "",
+    schedule_interval_value: 1,
+    schedule_interval_unit: "h",
     // Above the schedule+histogram floor (1h + 5m) so unrelated tests stay floor-clean.
     detection_window_value: 2,
     detection_window_unit: "h",
@@ -1603,6 +1605,51 @@ describe("AnomalyDetectionConfig", () => {
       expect(getForm(wrapper).state.values.custom_sql).toBe(buildAnomalyDefaultSql("b", 5, "m"));
     });
 
+    it("carries the builder's measure and filters to the SQL tab, and follows the stream", async () => {
+      const config = await mountReactive({
+        stream_name: "a",
+        detection_function: "avg",
+        detection_function_field: "latency",
+        filters: [{ field: "level", operator: "=", value: "error" }],
+      });
+      getForm(wrapper).setFieldValue("query_mode", "custom_sql");
+      await flushPromises();
+      const seeded = getForm(wrapper).state.values.custom_sql;
+      expect(seeded).toContain("avg(latency) AS value");
+      expect(seeded).toContain("FROM \"a\"\nWHERE\n  level = 'error'\nGROUP BY");
+
+      getForm(wrapper).setFieldValue("histogram_interval_value", 10);
+      await flushPromises();
+      config.stream_name = "b";
+      await flushPromises();
+
+      expect(getForm(wrapper).state.values.custom_sql).toBe(
+        seeded.replace("'5m'", "'10m'").replace('"a"', '"b"'),
+      );
+      expect(streamWarning().exists()).toBe(false);
+    });
+
+    it("seeds a runnable count while the measure still has no field", async () => {
+      await mountReactive({ stream_name: "a", detection_function: "avg" });
+      getForm(wrapper).setFieldValue("query_mode", "custom_sql");
+      await flushPromises();
+      expect(getForm(wrapper).state.values.custom_sql).toBe(buildAnomalyDefaultSql("a", 5, "m"));
+    });
+
+    it("opens a saved default query as it was saved, whatever function the row declares", async () => {
+      const saved = buildAnomalyDefaultSql("a", 5, "m");
+      const config = await mountReactive({
+        query_mode: "custom_sql",
+        stream_name: "a",
+        custom_sql: saved,
+        detection_function: "avg",
+        detection_function_field: "value",
+        filters: [{ field: "level", operator: "=", value: "error" }],
+      });
+      expect(getForm(wrapper).state.values.custom_sql).toBe(saved);
+      expect(config.custom_sql).toBe(saved);
+    });
+
     it("keeps an edited query and warns without blocking the save", async () => {
       const edited = buildAnomalyDefaultSql("a", 5, "m").replace("count(*)", "max(latency)");
       const config = await mountReactive({
@@ -1620,6 +1667,106 @@ describe("AnomalyDetectionConfig", () => {
       await getForm(wrapper).handleSubmit();
       await nextTick();
       expect(getForm(wrapper).state.isValid).toBe(true);
+    });
+  });
+
+  describe("stream fields", () => {
+    const answer = (name: string) => ({ data: { schema: [{ name, type: "Utf8" }] } });
+
+    it("ignores a slow answer for a stream that is no longer picked", async () => {
+      let answerOld!: (value: unknown) => void;
+      (streamService.schema as any)
+        .mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)))
+        .mockResolvedValueOnce(answer("new_field"));
+      const config = reactive(buildConfig({ stream_name: "slow_old" }));
+      wrapper = mount(AnomalyDetectionConfig, { ...mountOptions, props: { config } });
+      await flushPromises();
+      config.stream_name = "fast_new";
+      await flushPromises();
+      expect((wrapper.vm as any).allStreamFields).toEqual(["new_field"]);
+
+      answerOld(answer("old_field"));
+      await flushPromises();
+      expect((wrapper.vm as any).allStreamFields).toEqual(["new_field"]);
+    });
+
+    it("stops loading when the stream is cleared before its answer", async () => {
+      (streamService.schema as any).mockReturnValueOnce(new Promise(() => {}));
+      const config = reactive(buildConfig({ stream_name: "never_answers" }));
+      wrapper = mount(AnomalyDetectionConfig, { ...mountOptions, props: { config } });
+      await flushPromises();
+      expect((wrapper.vm as any).loadingFields).toBe(true);
+      config.stream_name = "";
+      await flushPromises();
+      expect((wrapper.vm as any).loadingFields).toBe(false);
+    });
+  });
+
+  describe("schedule follows the bucket on a new alert", () => {
+    const schedule = () => {
+      const v = getForm(wrapper).state.values;
+      return [
+        `${v.schedule_interval_value}${v.schedule_interval_unit}`,
+        `${v.detection_window_value}${v.detection_window_unit}`,
+      ];
+    };
+    const mountNew = async (
+      overrides: Record<string, unknown> = {},
+      extraProps: Record<string, unknown> = {},
+    ) => {
+      wrapper = mountConfig(
+        { ...defaultAnomalyConfig(), stream_name: "a", ...overrides },
+        extraProps,
+      );
+      await flushPromises();
+    };
+    const setBucket = async (value: unknown, unit = "m") => {
+      getForm(wrapper).setFieldValue("histogram_interval_value", value);
+      getForm(wrapper).setFieldValue("histogram_interval_unit", unit);
+      await flushPromises();
+    };
+
+    it("keeps the default schedule and stays valid as the bucket is retyped", async () => {
+      await mountNew();
+      expect(schedule()).toEqual(["5m", "30m"]);
+      for (const typed of ["", "1", "10"]) await setBucket(typed);
+      expect(schedule()).toEqual(["10m", "50m"]);
+      await expect((wrapper.vm as any).validate()).resolves.toBe(true);
+      await setBucket("1", "h");
+      expect(schedule()).toEqual(["1h", "5h"]);
+      await expect((wrapper.vm as any).validate()).resolves.toBe(true);
+      await setBucket("5");
+      expect(schedule()).toEqual(["5m", "30m"]);
+    });
+
+    it("leaves a schedule the user set alone", async () => {
+      await mountNew();
+      getForm(wrapper).setFieldValue("schedule_interval_value", 20);
+      await setBucket(10);
+      expect(schedule()).toEqual(["20m", "30m"]);
+    });
+
+    it("leaves a saved alert's schedule alone", async () => {
+      const at = (value: number) => ({ raw: `${value}m`, value, unit: "m", parsed: true });
+      await mountNew(
+        {},
+        { storedIntervals: { histogram: at(5), schedule: at(5), window: at(30) } },
+      );
+      await setBucket(10);
+      expect(schedule()).toEqual(["5m", "30m"]);
+    });
+
+    it("leaves a config loaded later as it came", async () => {
+      await mountNew();
+      await wrapper.setProps({
+        config: buildConfig({
+          ...defaultAnomalyConfig(),
+          stream_name: "a",
+          histogram_interval_value: 10,
+        }),
+      });
+      await flushPromises();
+      expect(schedule()).toEqual(["5m", "30m"]);
     });
   });
 

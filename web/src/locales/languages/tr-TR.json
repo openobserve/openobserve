@@ -16458,29 +16458,6 @@
       "histogramAvg": "{metric} ortalaması",
       "ofRate": "{fn} ({metric}) / saniye"
     },
-    "readBack": {
-      "eventsIn": "{condition} eşleşmesi ({window} içinde)",
-      "sqlRows": "sorgu {op} {value} satır döndürür ({window} içinde) | sorgu {op} {value} satır döndürür ({window} içinde)",
-      "sqlRowValue": "sorgu, {field} alanı {op} {value} olan bir satır döndürür ({window} içinde)",
-      "promql": "değer {op} {value}",
-      "realtime": "eşleşen bir olay geldiğinde",
-      "hold": ", en az {duration} boyunca",
-      "everyMinutes": "{count} dakikada bir denetlenir",
-      "everyHours": "{count} saatte bir denetlenir",
-      "cron": "cron zamanlaması {cron} ile denetlenir",
-      "asItHappens": "olaylar geldikçe denetlenir",
-      "cooldown": ", en fazla {duration} içinde bir kez",
-      "measureIs": "{measure} {op} {value}, son {window} boyunca",
-      "condition": "Tetiklenme koşulu: {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Bu sorgu bir satır döndürdüğünde tetiklenir",
-      "firesRows": "Bu sorgu {op} {value} satır döndürdüğünde tetiklenir | Bu sorgu {op} {value} satır döndürdüğünde tetiklenir",
-      "firesAnySeries": "Bu sorgu bir seri döndürdüğünde tetiklenir",
-      "firesSeries": "Bu sorgu {op} {value} seri döndürdüğünde tetiklenir | Bu sorgu {op} {value} seri döndürdüğünde tetiklenir",
-      "firesValue": "Bu sorgunun değeri {op} {value} olduğunda tetiklenir",
-      "checksEvery": "Her {every} denetler (son {window} üzerinden){cooldown}",
-      "checksCron": "Cron zamanlaması {cron} ile denetler (son {window} üzerinden){cooldown}",
-      "checksCooldown": " · en fazla {duration} içinde bir kez"
-    },
     "editMode": {
       "muteFor": "Şu süre boyunca sessize al",
       "muteDuration": "Sessize alma süresi",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Yeni uyarı başlat",
       "libraryDescription": "Verilerinizle eşleşen hazır uyarılar",
-      "aiDescription": "Tarif edin; kaydedilmeden önce inceleyin.",
       "formName": "Form",
       "formDescription": "Adım adım oluşturun",
       "anotherWay": "Başka bir yolla başlat",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Kaydedilmemiş yeni bir uyarınız var.",
       "draftWaitingSince": "{date} tarihli kaydedilmemiş yeni bir uyarınız var.",
       "addSelected": "{count} uyarı ekle | {count} uyarı ekle",
-      "createWithAi": "Yapay zeka ile oluştur",
       "library": "Kütüphane"
-    },
-    "ai": {
-      "describe": "Uyarıyı tarif edin",
-      "try": "Dene",
-      "draft": "Taslak",
-      "example": {
-        "logsJump": "{stream} akışındaki günlük hacmi normalin çok üzerine çıkar",
-        "logsSilent": "{stream} akışından 15 dakikadır günlük yok",
-        "metricsJump": "{stream} normalin çok üzerine çıkar",
-        "metricsSilent": "{stream} 15 dakika boyunca veri bildirmez",
-        "tracesSlower": "{stream} içindeki istekler normalden çok daha yavaş hale gelir",
-        "tracesSilent": "{stream} akışından 15 dakikadır span yok"
-      },
-      "stop": "Durdur",
-      "continueInChat": "Sohbette devam et",
-      "editInForm": "Formda düzenle",
-      "create": "Uyarı oluştur",
-      "created": "{name} uyarısı oluşturuldu",
-      "unknownDestination": "{name} adında bir hedef yok",
-      "unknownDestinations": "{names} adında hedef yok, bu yüzden hiçbir şey oluşturulmadı | {names} adında hedef yok, bu yüzden hiçbir şey oluşturulmadı",
-      "destinationsRefused": "Kime bildirileceği kontrol edilemedi, bu yüzden hiçbir şey oluşturulmadı"
     },
     "library": {
       "detailApply": "Forma Uygula",
@@ -37972,28 +37926,6 @@
       "more": "ve {count} tane daha | ve {count} tane daha",
       "nobodyTold": "Kimseye bildirim gitmeyecek: tetiklenenler yalnızca Uyarı geçmişinde görünür"
     }
-  },
-  "aiDraft": {
-    "drafting": "Taslak hazırlanıyor…",
-    "checking": "Son 24 saatte test ediliyor…",
-    "earlierSteps": "önceki {count} adım | önceki {count} adım",
-    "editPrompt": "İstemi düzenle",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Aç",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "Taslak tamamlanmadan durdu",
-      "streamReason": "Taslak tamamlanmadan durdu: {reason}",
-      "invalid": "Taslak kontrollerinden iki kez geçemedi: {reason} | Taslak kontrollerinden iki kez geçemedi: {reason} ve {count} sorun daha | Taslak kontrollerinden iki kez geçemedi: {reason} ve {count} sorun daha",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Gönder"
   },
   "createStarter": {
     "matchCount": "{count} verilerinizle eşleşiyor | {count} verilerinizle eşleşiyor",

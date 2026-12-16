@@ -43,22 +43,12 @@ const revealFocused = async (event: FocusEvent) => {
 };
 
 const { t } = useI18nTyped();
-let autoExpressionApplied = false;
 const advancedOpen = ref(false);
 
-const effectiveExpression = computed(() =>
-  props.modelValue.trim() || props.selectedChildren.length !== 2
-    ? props.modelValue
-    : props.selectedChildren.map((child) => `{${child.alert_id}}`).join(" && "),
-);
-const validation = computed(() =>
-  validateExpression(effectiveExpression.value, props.selectedChildren),
-);
+const validation = computed(() => validateExpression(props.modelValue, props.selectedChildren));
 // A fresh composite has nothing to fault yet, so the error waits for a sub-alert or an expression.
 const showInvalid = computed(
-  () =>
-    !validation.value.valid &&
-    (props.selectedChildren.length > 0 || !!effectiveExpression.value.trim()),
+  () => !validation.value.valid && (props.selectedChildren.length > 0 || !!props.modelValue.trim()),
 );
 const unusedChildren = computed(() =>
   props.selectedChildren.filter((child) =>
@@ -70,7 +60,7 @@ const unusedChildren = computed(() =>
 // behind the Advanced toggle. Re-sync only when the stored form moved under the text being typed.
 const letteredInput = ref("");
 watch(
-  () => effectiveExpression.value,
+  () => props.modelValue,
   (expr) => {
     if (letteredToRaw(letteredInput.value, props.selectedChildren) === expr) return;
     letteredInput.value = rawToLettered(expr, props.selectedChildren);
@@ -100,10 +90,7 @@ const placeChild = (id: string): void => {
 };
 
 const maybeApplyDefault = (): void => {
-  if (autoExpressionApplied || props.modelValue.trim() || props.selectedChildren.length !== 2) {
-    return;
-  }
-  autoExpressionApplied = true;
+  if (props.modelValue.trim() || props.selectedChildren.length !== 2) return;
   emit(
     "update:modelValue",
     props.selectedChildren.map((child) => `{${child.alert_id}}`).join(" && "),
@@ -111,7 +98,8 @@ const maybeApplyDefault = (): void => {
 };
 
 watch(validation, (value) => emit("validation", value), { immediate: true });
-watch(() => props.selectedChildren, maybeApplyDefault, { deep: true });
+// Only on the count: an expression the user cleared must stay empty, not turn into an AND.
+watch(() => props.selectedChildren.length, maybeApplyDefault);
 onMounted(maybeApplyDefault);
 </script>
 
@@ -128,18 +116,18 @@ onMounted(maybeApplyDefault);
 
     <!-- The live region stays while empty, for screen readers only, so the preview's arrival is announced. -->
     <div
-      :class="{ 'sr-only': !effectiveExpression.trim() }"
+      :class="{ 'sr-only': !modelValue.trim() }"
       aria-live="polite"
       data-test="alerts-composite-expression-live-region"
     >
       <div
-        v-if="effectiveExpression.trim()"
+        v-if="modelValue.trim()"
         class="flex flex-wrap items-center gap-1.5"
         data-test="alerts-composite-expression-live"
         role="group"
         :aria-label="t('alerts.composite.expressionPreview')"
       >
-        <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
+        <CompositeExpressionPills :expression="modelValue" :children="selectedChildren" />
       </div>
     </div>
 

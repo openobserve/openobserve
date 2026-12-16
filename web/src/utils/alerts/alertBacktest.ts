@@ -16,11 +16,16 @@
 import CronExpressionParser from "cron-parser";
 import type { I18nKey } from "@/types/i18n";
 import { thresholdSide } from "./alertCopy";
+import { browserCron } from "./scheduleOverlap";
 
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60_000;
 // A sub-minute cron would replay tens of thousands of checks; the check declines it.
 const MAX_CHECKS = 24 * 60;
+/** The server sends a real-time alert at most once per this long, whatever its own wait is. */
+export const REALTIME_MIN_WAIT_SECONDS = 30;
+/** Real-time events are read in buckets this long, so an hour bar holds its own hour's events. */
+export const REALTIME_BUCKET_MINUTES = 5;
 /** Alerting on more than this share of a day's checks reads as noise. */
 const NOISY_SHARE = 0.25;
 
@@ -61,6 +66,16 @@ export interface BacktestOptions {
   checkTimesMs?: number[];
   operator: string;
   threshold: number;
+  /** The Warning limit; a count past it alone fires too. */
+  warning?: number | null;
+  /** False when a warning fires without notifying. */
+  notifyOnWarning?: boolean;
+  /** Where the answer starts when the server cut the range; a check that reads before it is left out. */
+  readFromMs?: number;
+  /** Minutes the condition must hold before it fires. */
+  mustLast?: number;
+  /** Seconds the alert stays firing after the condition clears; a wait outlives a clear shorter than this. */
+  keepFiringFor?: number;
 }
 
 export interface BacktestResult {
@@ -72,6 +87,7 @@ export interface BacktestResult {
 
 /** Matching events in one stretch of time, for counting what a real-time wait lets through. */
 export interface EventWindow {
+  startMs: number;
   events: number;
   minutes: number;
 }
@@ -80,9 +96,12 @@ export interface BacktestReplay extends BacktestResult {
   alerts: number;
   singleCheckSpikes: number;
   refires: number;
+  /** Matching checks held back by Must last. */
+  pending: number;
+  lastAlertMs: number | null;
 }
 
-/** One replayed check: when it ran, the count its window held, and whether that crossed the threshold. */
+/** One replayed check: when it ran, the count its window held, and whether the alert fired in it. */
 export interface ReplayCheck {
   atMs: number;
   value: number;
@@ -98,6 +117,10 @@ const COMPARE: Record<string, (value: number, limit: number) => boolean> = {
   "==": (value, limit) => value === limit,
   "!=": (value, limit) => value !== limit,
 };
+
+/** Whether a value is past a limit, as the server compares them. */
+export const crossesLimit = (operator: string, value: number, limit: number): boolean =>
+  (COMPARE[operator] ?? COMPARE[">="])(value, limit);
 
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 const wholeMinutes = (value: number) => Math.max(1, Math.floor(Number(value)) || 1);
@@ -144,7 +167,7 @@ export function cronCheckTimes(
   endMs: number,
 ): number[] | null {
   try {
-    const interval = CronExpressionParser.parse(cron, {
+    const interval = CronExpressionParser.parse(browserCron(cron), {
       currentDate: new Date(startMs),
       endDate: new Date(endMs),
       tz: timezone || "UTC",
@@ -176,15 +199,16 @@ const frequencyCheckTimes = (startMs: number, endMs: number, frequency: number) 
   return times.reverse();
 };
 
-/** Replays each check of the past day over its own look-back window, with silence after each alert. */
+/** Replays each check of the past day over its own look-back window, with Must last and the wait after each alert. */
 export function backtestWindows(
   rows: Record<string, unknown>[],
   options: BacktestOptions,
 ): BacktestReplay & { checks: ReplayCheck[] } {
-  const compare = COMPARE[options.operator] ?? COMPARE[">="];
   const endMs = options.startMs + options.hours * HOUR_MS;
-  const checks =
-    options.checkTimesMs ?? frequencyCheckTimes(options.startMs, endMs, options.frequency);
+  const readFromMs = (options.readFromMs ?? -Infinity) + wholeMinutes(options.period) * MINUTE_MS;
+  const checks = (
+    options.checkTimesMs ?? frequencyCheckTimes(options.startMs, endMs, options.frequency)
+  ).filter((atMs) => atMs >= readFromMs);
   const bucketMs = backtestBucketMinutes(options) * MINUTE_MS;
   const counts = new Map<number, number>();
   let events = 0;
@@ -202,13 +226,13 @@ export function backtestWindows(
     const last = Math.floor(atMs / bucketMs) - 1;
     let value = 0;
     for (let b = last - periodBuckets + 1; b <= last; b++) value += counts.get(b) ?? 0;
-    return { atMs, value, fired: compare(value, options.threshold) };
+    return { atMs, value };
   });
-  const firing = replayed.map((c) => c.fired);
-  return { ...replayChecks(checks, firing, options), events, checks: replayed };
+  const { firing, ...replay } = replayChecks(replayed, options);
+  return { ...replay, events, checks: replayed.map((c, i) => ({ ...c, fired: firing[i] })) };
 }
 
-/** A real-time alert's day: every matching event notifies, so only the events and their hours count. */
+/** A real-time alert's day: it has no checks, so only the events and their hours count. */
 export function realtimeDay(
   rows: Record<string, unknown>[],
   options: Pick<BacktestOptions, "startMs" | "hours">,
@@ -216,35 +240,42 @@ export function realtimeDay(
   windows: EventWindow[];
   /** Matching events per hour, oldest first. */
   perHour: number[];
-  /** The latest matching row's time, or null on a quiet day. */
-  lastMs: number | null;
 } {
   const perHour = Array.from({ length: options.hours }, () => 0);
+  const windows: EventWindow[] = [];
   let events = 0;
-  let lastMs: number | null = null;
   for (const row of rows) {
     const at = keyToMs(row.zo_sql_key);
     const value = Number(row.zo_sql_val ?? 0);
     if (at === null || !(value > 0)) continue;
     events += value;
-    lastMs = Math.max(lastMs ?? at, at);
+    windows.push({ startMs: at, events: value, minutes: REALTIME_BUCKET_MINUTES });
     const hour = Math.min(
       options.hours - 1,
       Math.max(0, Math.floor((at - options.startMs) / HOUR_MS)),
     );
     perHour[hour] += value;
   }
-  const windows = perHour.filter((n) => n > 0).map((n) => ({ events: n, minutes: 60 }));
-  return { events, windows, perHour, lastMs };
+  windows.sort((a, b) => a.startMs - b.startMs);
+  return { events, windows, perHour };
 }
 
-/** Notifications a real-time alert sends: each window with events lets one through per wait. */
-export function realtimeNotifications(windows: EventWindow[], waitMinutes: number): number {
-  return windows.reduce(
-    (sum, w) =>
-      sum + (waitMinutes > 0 ? Math.min(w.events, Math.ceil(w.minutes / waitMinutes)) : w.events),
-    0,
-  );
+/** The most notifications a real-time alert sends over windows in time order, and when the last one goes out. */
+export function realtimeNotifications(
+  windows: EventWindow[],
+  waitMinutes: number,
+): { count: number; lastMs: number | null } {
+  const waitMs = Math.max(waitMinutes * MINUTE_MS, REALTIME_MIN_WAIT_SECONDS * 1000);
+  let count = 0;
+  let lastMs: number | null = null;
+  for (const w of windows) {
+    const from: number = lastMs === null ? w.startMs : Math.max(w.startMs, lastMs + waitMs);
+    const sent = Math.min(w.events, Math.ceil((w.startMs + w.minutes * MINUTE_MS - from) / waitMs));
+    if (sent <= 0) continue;
+    count += sent;
+    lastMs = from + (sent - 1) * waitMs;
+  }
+  return { count, lastMs };
 }
 
 // Two significant figures: the count stands in for a typical day, not this exact one.
@@ -261,7 +292,7 @@ export function dailyVolume(
 ): { count: number; noisy: boolean; notifications: number } | null {
   const count = day.events;
   if (count === 0) return null;
-  const notifications = Math.min(count, realtimeNotifications(day.windows, silenceMinutes));
+  const notifications = realtimeNotifications(day.windows, silenceMinutes).count;
   // More than one a minute, the bar the read-back uses for a noisy real-time alert.
   return {
     count: aboutCount(count),
@@ -270,27 +301,81 @@ export function dailyVolume(
   };
 }
 
+// Follows the scheduler's order: the wait, then Must last, then the notification.
 function replayChecks(
-  checks: number[],
-  firing: boolean[],
+  checks: { atMs: number; value: number }[],
   options: BacktestOptions,
-): BacktestReplay {
-  const silenceMs = Math.max(0, Number(options.silence) || 0) * MINUTE_MS;
-  let lastAlertMs: number | null = null;
-  let fired = 0;
-  let alerts = 0;
+): Omit<BacktestReplay, "events"> & { firing: boolean[] } {
+  const minutesToMs = (minutes: unknown) => Math.max(0, Number(minutes) || 0) * MINUTE_MS;
+  const silenceMs = minutesToMs(options.silence);
+  const mustLastMs = minutesToMs(options.mustLast);
+  const keepFiringMs = Math.max(0, Number(options.keepFiringFor) || 0) * 1000;
+  const warning = options.warning ?? null;
+  const levelOf = (value: number) => {
+    if (crossesLimit(options.operator, value, options.threshold)) return 2;
+    return warning !== null && crossesLimit(options.operator, value, warning) ? 1 : 0;
+  };
+  let active = false;
+  let matchedSinceMs: number | null = null;
+  let notifiedLevel = 0;
+  let quietUntilMs = -Infinity;
+  let clearSinceMs: number | null = null;
+  let pending = 0;
+  const alertTimes: number[] = [];
+  const firing = checks.map(({ atMs, value }) => {
+    const level = levelOf(value);
+    const quiet = atMs < quietUntilMs;
+    // Without a Warning limit the server does not check again until the wait ends.
+    if (quiet && warning === null) return level > 0;
+    if (level === 0) {
+      active = false;
+      matchedSinceMs = null;
+      clearSinceMs ??= atMs;
+      if (warning !== null && atMs - clearSinceMs >= keepFiringMs) {
+        notifiedLevel = 0;
+        quietUntilMs = -Infinity;
+      }
+      return false;
+    }
+    clearSinceMs = null;
+    const notifies =
+      (level === 2 || options.notifyOnWarning !== false) && (!quiet || level > notifiedLevel);
+    // The server skips Must last when the window held no events at all.
+    if (notifies && !active && mustLastMs > 0 && value > 0) {
+      matchedSinceMs ??= atMs;
+      if (atMs - matchedSinceMs < mustLastMs) {
+        pending += 1;
+        return false;
+      }
+    }
+    active = true;
+    matchedSinceMs = null;
+    if (notifies) {
+      alertTimes.push(atMs);
+      notifiedLevel = level;
+      quietUntilMs = atMs + silenceMs;
+    }
+    return true;
+  });
+  const alerted = new Set(alertTimes);
   let singleCheckSpikes = 0;
   let refires = 0;
   firing.forEach((fires, i) => {
     if (!fires) return;
-    fired += 1;
     if (i + 2 < firing.length && !firing[i + 1] && firing[i + 2]) refires += 1;
-    if (lastAlertMs !== null && checks[i] - lastAlertMs < silenceMs) return;
-    alerts += 1;
-    lastAlertMs = checks[i];
-    if (!firing[i - 1] && i + 1 < firing.length && !firing[i + 1]) singleCheckSpikes += 1;
+    if (alerted.has(checks[i].atMs) && !firing[i - 1] && i + 1 < firing.length && !firing[i + 1])
+      singleCheckSpikes += 1;
   });
-  return { fired, total: checks.length, alerts, singleCheckSpikes, refires, events: 0 };
+  return {
+    firing,
+    fired: firing.filter(Boolean).length,
+    total: checks.length,
+    alerts: alertTimes.length,
+    pending,
+    singleCheckSpikes,
+    refires,
+    lastAlertMs: alertTimes.at(-1) ?? null,
+  };
 }
 
 /** What a day without a single matching event says: the filters or the stream had nothing. */

@@ -152,7 +152,6 @@ const stubs = {
   // orchestrator calls during saveAnomalyDetection resolves truthy.
   AnomalyDetectionConfig: {
     name: "AnomalyDetectionConfigStub",
-    props: ["previewSql"],
     template: "<div />",
     methods: {
       async validate() {

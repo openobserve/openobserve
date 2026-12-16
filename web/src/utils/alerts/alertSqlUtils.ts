@@ -255,11 +255,16 @@ function fallbackHavingInsertion(
 const AGGREGATE_CALL =
   /\b(?:count|sum|avg|min|max|median|mean|approx_\w+|stddev\w*|var(?:iance|_\w+)?|array_agg|string_agg|bool_and|bool_or|first_value|last_value|percentile_\w+)\s*\(/i;
 
+// Quoted text comes first, so a "--" inside a string is not read as a comment.
+const QUOTED_OR_COMMENT = /('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
+/** The SQL without its comments; quoted text stays. */
+export const stripSqlComments = (sql: string): string =>
+  sql.replace(QUOTED_OR_COMMENT, (_, quoted) => quoted ?? " ");
+
 /** The query's outermost level: literals, comments and everything inside parentheses blanked to "()". */
 function outermostSql(sql: string): string {
-  const flat = sql
-    .replace(/--[^\n]*/g, " ")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
+  const flat = stripSqlComments(sql)
     .replace(/'(?:[^']|'')*'/g, "''")
     .replace(/"(?:[^"]|"")*"/g, '""');
   let depth = 0;
@@ -307,8 +312,13 @@ export function oneRowMeetsLimit(operator: unknown, threshold: unknown): boolean
   }
 }
 
-/** The SQL with quoted text and everything inside parentheses blanked, so offsets still line up. */
-function maskNested(sql: string): string {
+/** True when the query groups anywhere, subqueries included; quoted text and comments do not count. */
+export const hasGroupBy = (sql: string): boolean =>
+  /\bgroup\s+by\b/i.test(sql.replace(QUOTED_OR_COMMENT, " "));
+
+/** The SQL with comments, quoted text and everything inside parentheses blanked, so offsets still line up. */
+function maskNested(text: string): string {
+  const sql = text.replace(QUOTED_OR_COMMENT, (part, quoted) => quoted ?? " ".repeat(part.length));
   let out = "";
   let depth = 0;
   let quote: string | null = null;
@@ -360,26 +370,32 @@ const squash = (text: string) =>
 const COMPARISON = /^([\s\S]+?)\s*(>=|<=|!=|<>|>|<|=)\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)$/i;
 
 type HavingCondition = { column: string; operator: string; value: number };
-const HAVING_END = /\b(?:order\s+by|limit|qualify|union|window)\b|;/i;
+// A column may be named offset or fetch, so those two end the clause only in their full form.
+const HAVING_END = /\b(?:order\s+by|limit|qualify|window|offset\s+\d+|fetch\s+(?:first|next))\b|;/i;
+// Each side of a set operation has its own HAVING, so no single rewrite covers the whole query.
+const SET_OPERATION = /\b(?:union|intersect|except)\b/i;
+// A line comment runs to the end of its line, so what follows one starts on a new line.
+const joinSql = (before: string, after: string) =>
+  `${before}${stripSqlComments(before) === before ? " " : "\n"}${after}`;
 
 function havingThreshold(sql: string) {
   const masked = maskNested(sql);
   const head = /\bhaving\b/i.exec(masked);
-  if (!head) return null;
+  if (!head || SET_OPERATION.test(masked)) return null;
   const from = head.index + head[0].length;
   const stop = HAVING_END.exec(masked.slice(from));
   const to = stop ? from + stop.index : sql.length;
   const having = sql.slice(from, to).trim();
   if (!having || /\bor\b/i.test(maskNested(having))) return null;
   const list = clauseOf(sql, /^\s*select\b(?:\s+distinct\b)?/i, /\bfrom\b/i) ?? "";
-  const columns = splitTop(list, /,/g).map((item) => {
+  const columns = splitTop(stripSqlComments(list), /,/g).map((item) => {
     const named = /^([\s\S]+?)\s+as\s+([\w"`]+)$/i.exec(item);
-    return named
-      ? { expr: squash(named[1]), name: named[2].replace(/["`]/g, "") }
-      : { expr: squash(item), name: item.replace(/["`]/g, "") };
+    const written = named ? named[2] : item;
+    return { expr: squash(named ? named[1] : item), name: written.replace(/["`]/g, ""), written };
   });
   const parts = splitTop(having, /\band\b/gi);
   let found: HavingCondition | null = null;
+  let written = "";
   let term = -1;
   // The last comparison wins: a minimum-volume guard is written before the threshold it guards.
   for (const [index, part] of parts.entries()) {
@@ -390,7 +406,9 @@ function havingThreshold(sql: string) {
     const value = Number(comparison[3]);
     for (const column of columns) {
       const scaled = /^(.+)([/*])(\d+(?:\.\d+)?)$/.exec(column.expr);
-      const factor = scaled && scaled[1] === lhs ? Number(scaled[3]) : 0;
+      // In "a + b / 1000" only b is scaled, so the value must not be.
+      const whole = scaled?.[1] === lhs && !/[+-]/.test(maskNested(lhs));
+      const factor = whole ? Number(scaled![3]) : 0;
       if (column.expr === lhs || squash(column.name) === lhs) {
         found = { column: column.name, operator, value };
       } else if (factor > 0) {
@@ -398,10 +416,11 @@ function havingThreshold(sql: string) {
         found = { column: column.name, operator, value: Number(restated.toPrecision(12)) };
       } else continue;
       term = index;
+      written = column.written;
       break;
     }
   }
-  return found ? { condition: found, parts, term, head: head.index, from, to } : null;
+  return found ? { condition: found, written, parts, term, head: head.index, from, to } : null;
 }
 
 /** A HAVING comparison restated on a column the query returns, for a per-row condition. A column
@@ -422,13 +441,14 @@ export function sqlHavingToCondition(
   if (!/\bgroup\s+by\b/i.test(maskNested(text.slice(0, match.head)))) return null;
   if (![">", ">=", "<", "<="].includes(condition.operator) || !/^\w+$/.test(condition.column))
     return null;
+  if (stripSqlComments(text.slice(match.from)) !== text.slice(match.from)) return null;
   const rest = match.parts.filter((_, index) => index !== match.term);
   const kept = rest.length
     ? `${text.slice(0, match.from)} ${rest.join(" AND ")}`
     : text.slice(0, match.head).trimEnd();
   // The alert reads a bounded page of rows, so the groups past the threshold must come first.
   const order = condition.operator.startsWith(">") ? "DESC" : "ASC";
-  return { sql: `${kept} ORDER BY ${condition.column} ${order}`, condition };
+  return { sql: joinSql(kept, `ORDER BY ${match.written} ${order}`), condition };
 }
 
 const SQL_OPERATORS = new Set([">", ">=", "<", "<=", "=", "!="]);
@@ -445,9 +465,10 @@ export function sqlConditionToHaving(
   if (condition.value === "" || condition.value === null || !Number.isFinite(value)) return null;
   if (!column || !SQL_OPERATORS.has(operator)) return null;
   const text = (sql ?? "").trim();
-  if (!/\bgroup\s+by\b/i.test(maskNested(text))) return null;
+  const outer = maskNested(text);
+  if (!/\bgroup\s+by\b/i.test(outer) || SET_OPERATION.test(outer)) return null;
   const list = clauseOf(text, /^\s*select\b(?:\s+distinct\b)?/i, /\bfrom\b/i) ?? "";
-  const expr = splitTop(list, /,/g)
+  const expr = splitTop(stripSqlComments(list), /,/g)
     .map((item) => /^([\s\S]+?)\s+as\s+([\w"`]+)$/i.exec(item) ?? [item, item, item])
     .find((match) => squash(match[2]) === squash(column))?.[1]
     .trim();
@@ -464,9 +485,11 @@ export function sqlConditionToHaving(
   const term = `${expr} ${operator} ${value}`;
   const kept = body.slice(from, at).trim();
   // AND binds tighter than OR, so an existing OR keeps its own parentheses.
-  const guarded = /\bor\b/i.test(maskNested(kept)) ? `(${kept})` : kept;
+  const guarded = /\bor\b/i.test(maskNested(kept))
+    ? `(${kept}${stripSqlComments(kept) === kept ? "" : "\n"})`
+    : kept;
   const head = having
-    ? `${body.slice(0, from).trimEnd()} ${guarded} AND ${term}`
-    : `${body.slice(0, at).trimEnd()} HAVING ${term}`;
+    ? joinSql(`${body.slice(0, from).trimEnd()} ${guarded}`, `AND ${term}`)
+    : joinSql(body.slice(0, at).trimEnd(), `HAVING ${term}`);
   return tail ? `${head} ${tail}` : head;
 }

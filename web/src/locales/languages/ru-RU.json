@@ -16458,29 +16458,6 @@
       "histogramAvg": "среднее значение {metric}",
       "ofRate": "{fn} по {metric} в секунду"
     },
-    "readBack": {
-      "eventsIn": "{condition} совпадений за {window}",
-      "sqlRows": "запрос возвращает {op} {value} строку за {window} | запрос возвращает {op} {value} строк за {window}",
-      "sqlRowValue": "запрос возвращает строку, где {field} {op} {value} за {window}",
-      "promql": "значение {op} {value}",
-      "realtime": "поступает подходящее событие",
-      "hold": ", в течение как минимум {duration}",
-      "everyMinutes": "проверяется каждые {count} мин",
-      "everyHours": "проверяется каждые {count} ч",
-      "cron": "проверяется по cron-расписанию {cron}",
-      "asItHappens": "проверяется по мере поступления событий",
-      "cooldown": ", не чаще одного раза в {duration}",
-      "measureIs": "{measure} {op} {value} за {window}",
-      "condition": "Срабатывает, когда {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Срабатывает, когда этот запрос возвращает строку",
-      "firesRows": "Срабатывает, когда этот запрос возвращает {op} {value} строку | Срабатывает, когда этот запрос возвращает {op} {value} строк",
-      "firesAnySeries": "Срабатывает, когда этот запрос возвращает серию",
-      "firesSeries": "Срабатывает, когда этот запрос возвращает {op} {value} серию | Срабатывает, когда этот запрос возвращает {op} {value} серий",
-      "firesValue": "Срабатывает, когда значение этого запроса {op} {value}",
-      "checksEvery": "Проверяет каждые {every} за последние {window}{cooldown}",
-      "checksCron": "Проверяет по cron-расписанию {cron} за последние {window}{cooldown}",
-      "checksCooldown": " · не чаще одного раза в {duration}"
-    },
     "editMode": {
       "muteFor": "Заглушить на",
       "muteDuration": "Длительность заглушения",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Создать новое оповещение",
       "libraryDescription": "Готовые оповещения, соответствующие вашим данным",
-      "aiDescription": "Опишите его; вы проверите перед сохранением",
       "formName": "Форма",
       "formDescription": "Настройте шаг за шагом",
       "anotherWay": "Начать другим способом",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "У вас есть несохранённое новое оповещение.",
       "draftWaitingSince": "У вас есть несохранённое новое оповещение от {date}.",
       "addSelected": "Добавить выбранные оповещения ({count}) | Добавить выбранные оповещения ({count})",
-      "createWithAi": "Создать с помощью ИИ",
       "library": "Библиотека"
-    },
-    "ai": {
-      "describe": "Опишите оповещение",
-      "try": "Попробовать",
-      "draft": "Создать черновик",
-      "example": {
-        "logsJump": "Объём логов в {stream} значительно превышает обычный уровень",
-        "logsSilent": "Нет логов из {stream} в течение 15 минут",
-        "metricsJump": "{stream} значительно превышает обычный уровень",
-        "metricsSilent": "{stream} не передаёт данные в течение 15 минут",
-        "tracesSlower": "Запросы в {stream} становятся значительно медленнее обычного",
-        "tracesSilent": "Нет спанов из {stream} в течение 15 минут"
-      },
-      "stop": "Остановить",
-      "continueInChat": "Продолжить в чате",
-      "editInForm": "Редактировать в форме",
-      "create": "Создать оповещение",
-      "created": "Оповещение {name} создано",
-      "unknownDestination": "Нет получателя с именем {name}",
-      "unknownDestinations": "Нет получателя с именем {names}, поэтому ничего не создано | Нет получателей с именами {names}, поэтому ничего не создано",
-      "destinationsRefused": "Не удалось проверить, кому отправлять уведомления, поэтому ничего не создано"
     },
     "library": {
       "detailApply": "Применить к форме",
@@ -37972,28 +37926,6 @@
       "more": "и ещё {count} | и ещё {count}",
       "nobodyTold": "Никто не будет уведомлён: срабатывания будут отображаться только в истории оповещений"
     }
-  },
-  "aiDraft": {
-    "drafting": "Создание черновика…",
-    "checking": "Проверка на данных за последние 24 часа…",
-    "earlierSteps": "{count} предыдущий шаг | {count} предыдущих шагов",
-    "editPrompt": "Редактировать промпт",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Открыть",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "Создание черновика прервалось до завершения",
-      "streamReason": "Создание черновика прервалось до завершения: {reason}",
-      "invalid": "Черновик не прошёл проверки дважды: {reason} | Черновик не прошёл проверки дважды: {reason}, и ещё {count} проблема | Черновик не прошёл проверки дважды: {reason}, и ещё {count} проблем",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Отправить"
   },
   "createStarter": {
     "matchCount": "{count} соответствует вашим данным | {count} соответствуют вашим данным",

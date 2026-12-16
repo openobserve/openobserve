@@ -34,7 +34,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import AlertLinkNote from "./AlertLinkNote.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { isCountLimit } from "@/utils/alerts/alertReadBack";
-import { durationWords, formatNumber, thresholdSide } from "@/utils/alerts/alertCopy";
+import { formatNumber, thresholdSide } from "@/utils/alerts/alertCopy";
 import { useAlertStreamQuery } from "@/composables/alerts/useAlertStreamQuery";
 import {
   ALERT_BACKTEST_SIGNAL_KEY,
@@ -42,18 +42,29 @@ import {
 } from "@/composables/alerts/useAlertSuggestions";
 import { ALERT_TEST_RUN_KEY } from "@/composables/alerts/useAlertTestRun";
 import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
-import { checkTimeText, dayVerdict, dayVerdictLine, testRunDay } from "@/utils/alerts/alertTestRun";
+import {
+  checkTimeText,
+  dayVerdict,
+  dayVerdictLine,
+  realtimeVolume,
+  realtimeWaitWords,
+  spanWords,
+  testRunDay,
+  testValueText,
+} from "@/utils/alerts/alertTestRun";
 import type { EvaluateAlertResponse } from "@/utils/alerts/alertEvaluate.types";
 import store from "@/stores";
 import {
   backtestBucketMinutes,
   backtestHintKey,
   backtestWindows,
+  crossesLimit,
   cronCheckTimes,
   dailyVolume,
   emptyDayHintKey,
   realtimeDay,
   realtimeNotifications,
+  REALTIME_BUCKET_MINUTES,
   windowedCountSql,
 } from "@/utils/alerts/alertBacktest";
 
@@ -72,8 +83,12 @@ const props = defineProps<{
     cron?: string;
     timezone?: string;
     silence: number;
+    warning_threshold?: number | string | null;
+    notify_on_warning?: boolean | null;
   };
-  /** Real time: every matching event notifies, so the day is counted by the hour. */
+  /** Must last, in minutes. */
+  mustLast?: number;
+  /** Real time: matching events notify without a check, so the day is counted from them. */
   realTime?: boolean;
   /** Compares with past windows, which fire on any match while they hold no data. */
   compares?: boolean;
@@ -85,6 +100,8 @@ const props = defineProps<{
   baselineEmpty?: I18nText | null;
   /** The function (min or max) whose look back already makes the condition last. */
   sustainedFn?: string | null;
+  /** The unit of the tested values. */
+  unit?: string | null;
 }>();
 
 /** The advice under the day; its action opens a setting by name, or else the element it targets. */
@@ -107,7 +124,6 @@ const SUSTAINED_KEYS: string[] = [
   "alerts.sections.backtest.noisySustained",
   "alerts.sections.backtest.noisySustainedLower",
 ];
-const REALTIME_BUCKET_MINUTES = 60;
 // Typing in a filter re-runs the query, so wait for a pause.
 const DEBOUNCE_MS = 700;
 // A day of a busy stream can scan for minutes; past this the answer is no longer worth the wait.
@@ -123,15 +139,22 @@ const inPanel = computed(() => props.tested !== undefined);
 const testRun = inject(ALERT_TEST_RUN_KEY, null);
 // A real-time row counts its own events: the dry run's counts stop at a cap per check.
 const server = computed(() => {
-  if (inPanel.value) return props.tested ?? null;
-  return props.realTime ? null : (testRun?.fresh.value ?? null);
+  const tested = inPanel.value ? props.tested : props.realTime ? null : testRun?.fresh.value;
+  // A run without a single check has no day to draw.
+  return tested?.checks.length ? tested : null;
 });
 const serverDay = computed(() => (server.value ? testRunDay(server.value) : null));
+const serverVerdict = computed(() => (server.value ? dayVerdict(server.value) : null));
 // Every check of the tested day failed, so the row gives the reason instead of a verdict.
-const failedDay = computed(() => {
-  const day = server.value ? dayVerdict(server.value) : null;
-  return day?.state === "failed" ? dayVerdictLine(day, t).text : null;
-});
+const failedDay = computed(() =>
+  serverVerdict.value?.state === "failed" ? dayVerdictLine(serverVerdict.value, t).text : null,
+);
+// Some checks failed and the rest sent nothing, which is no quiet day.
+const partFailed = computed(() =>
+  serverVerdict.value && !failedDay.value && serverDay.value?.errors && !serverDay.value.alerts
+    ? dayVerdictLine(serverVerdict.value, t).text
+    : null,
+);
 
 const isCron = computed(() => props.triggerCondition?.frequency_type === "cron");
 // Without a schedule the alert checks once per look-back.
@@ -257,18 +280,37 @@ onBeforeUnmount(() => {
   observer?.disconnect();
 });
 
+// The Warning limit as typed; blank means the alert has none.
+const warningTyped = computed(() => {
+  const typed = props.triggerCondition?.warning_threshold;
+  return typed === undefined || typed === null || typed === "" ? null : typed;
+});
+const limitsReady = computed(
+  () =>
+    isCountLimit(props.threshold) &&
+    (warningTyped.value === null || isCountLimit(warningTyped.value)),
+);
 const status = computed<"fixLimit" | "loading" | "slow" | "failed" | "ready">(() => {
   if (server.value) return "ready";
-  if (!props.realTime && !isCountLimit(props.threshold)) return "fixLimit";
+  if (!props.realTime && !limitsReady.value) return "fixLimit";
   if (runKey.value !== ranKey.value) return "loading";
   if (timedOut.value) return "slow";
   if (search.state.value === "failed") return "failed";
-  return search.state.value === "ready" ? "ready" : "loading";
+  if (search.state.value !== "ready") return "loading";
+  if (search.partial.value && cutMs.value === null) return "failed";
+  // The range limit is shorter than the look back, so no check could be read in full.
+  if (cutMs.value !== null && !props.realTime && !result.value.checks.length) return "failed";
+  return "ready";
 });
 
+// A query range limit on the stream makes the server read only the newest part of the day.
+const cutMs = computed(() =>
+  search.cutStartUs.value === null ? null : search.cutStartUs.value / 1000,
+);
 const result = computed(() =>
   backtestWindows(search.hits.value, {
     startMs,
+    readFromMs: cutMs.value ?? undefined,
     hours: HOURS,
     period: props.period,
     frequency: frequency.value,
@@ -276,12 +318,37 @@ const result = computed(() =>
     checkTimesMs: checkTimesMs.value,
     operator: props.operator,
     threshold: props.threshold,
+    warning: warningTyped.value === null ? null : Number(warningTyped.value),
+    notifyOnWarning: props.triggerCondition?.notify_on_warning !== false,
+    mustLast: props.mustLast,
+    keepFiringFor: props.keepFiringFor,
   }),
+);
+// A real-time day as this row's own scan counted it.
+const ownDay = computed(() => realtimeDay(search.hits.value, { startMs, hours: HOURS }));
+
+// The minutes the verdict covers when that is less than the day; null for the whole day.
+const coveredMinutes = computed<number | null>(() => {
+  if (serverDay.value) return serverDay.value.testedMinutes;
+  if (cutMs.value === null) return null;
+  const endMs = startMs + DAY_MS;
+  const [first, second] = result.value.checks;
+  const minutes = props.realTime
+    ? (endMs - cutMs.value) / 60_000
+    : first
+      ? (endMs - first.atMs) / 60_000 +
+        (second ? (second.atMs - first.atMs) / 60_000 : props.period)
+      : 0;
+  return minutes < HOURS * 60 ? Math.round(minutes) : null;
+});
+const span = computed(() =>
+  coveredMinutes.value === null ? null : spanWords(coveredMinutes.value, t),
 );
 
 // The smallest gap stands in for "one check" of an irregular cron.
 const frequencyMinutes = computed(() => {
-  const times = checkTimesMs.value;
+  const tested = server.value?.checks.map((check) => check.time / 1000) ?? [];
+  const times = tested.length > 1 ? tested : checkTimesMs.value;
   if (!times) return frequency.value;
   const gaps = times.slice(1).map((at, i) => (at - times[i]) / 60_000);
   return gaps.length ? Math.round(Math.min(...gaps)) : 24 * 60;
@@ -291,8 +358,13 @@ watchEffect(() => {
   if (!signal || inPanel.value) return;
   // Once Test it has answered, its checks are the day, so a replay never contradicts it.
   const r = serverDay.value ?? result.value;
+  // Step 3 words these counts as the last 24 hours, so a shorter day gives none.
   signal.value =
-    (sql.value || server.value) && status.value === "ready" && !props.realTime && !failedDay.value
+    (sql.value || server.value) &&
+    status.value === "ready" &&
+    !props.realTime &&
+    !failedDay.value &&
+    span.value === null
       ? {
           checks: r.total,
           alerts: r.alerts,
@@ -306,8 +378,8 @@ watchEffect(() => {
 // Test it states a real-time day from these counts, so its numbers and this row's are one.
 watchEffect(() => {
   if (!testRun || inPanel.value || !props.realTime) return;
-  const ready = status.value === "ready" && !!sql.value;
-  const own = ready ? realtimeDay(search.hits.value, { startMs, hours: HOURS }) : null;
+  const ready = status.value === "ready" && !!sql.value && span.value === null;
+  const own = ready ? ownDay.value : null;
   testRun.eventDay.value = own ? { events: own.events, windows: own.windows, startMs } : null;
 });
 
@@ -319,29 +391,31 @@ const counts = computed(() => serverDay.value ?? result.value);
 const silence = computed(() => Number(props.triggerCondition?.silence) || 0);
 const volume = computed(() => {
   // A scheduled day holds at most one check a minute, so it is never past the noisy bar.
-  if (!props.realTime) return null;
-  return dailyVolume(realtimeDay(search.hits.value, { startMs, hours: HOURS }), silence.value);
+  if (!props.realTime || span.value !== null) return null;
+  return dailyVolume(ownDay.value, silence.value);
 });
 // The verdict states the exact count; the "About" line rounds it.
-const exactRealtimeNotifications = computed(() => {
-  if (!props.realTime) return 0;
-  const own = realtimeDay(search.hits.value, { startMs, hours: HOURS });
-  return Math.min(own.events, realtimeNotifications(own.windows, silence.value));
+const exactRealtime = computed(() => {
+  const own = ownDay.value;
+  const tested = testRun?.fresh.value;
+  // The panel states Test it's number, so the row beside it states the same one.
+  if (tested?.is_real_time && span.value === null) {
+    const { notifications, lastMs } = realtimeVolume(tested, silence.value, own);
+    return { count: notifications, lastMs };
+  }
+  return realtimeNotifications(own.windows, silence.value);
 });
 const plural = (key: "matchingEvents" | "notifications", count: number) =>
   t(`alerts.sections.backtest.${key}`, { count: formatNumber(count) }, count);
-// Real time notifies per event, so its day is events and the notifications the wait lets through.
+// A real-time day is its events and the notifications the wait lets through.
 const volumeText = computed(() => {
   const v = volume.value;
   if (!v) return null;
-  const notifications = plural("notifications", v.notifications);
-  return silence.value > 0
-    ? t("alerts.sections.backtest.realtimeWait", {
-        events: plural("matchingEvents", v.count),
-        wait: durationWords(silence.value, t),
-        notifications,
-      })
-    : t("alerts.sections.backtest.realtimeEach", { notifications });
+  return t("alerts.sections.backtest.realtimeWait", {
+    events: plural("matchingEvents", v.count),
+    wait: realtimeWaitWords(silence.value, t),
+    notifications: plural("notifications", v.notifications),
+  });
 });
 const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
 const waitAction = computed(() =>
@@ -371,7 +445,7 @@ const hintKey = computed(() => {
   return backtestHintKey(counts.value.alerts, counts.value.total, operator, {
     events: counts.value.events,
     filtered: filtered.value,
-    pending: serverDay.value?.pending,
+    pending: counts.value.pending,
     compares: props.compares,
     baselineEmpty: !!props.baselineEmpty,
     sustained: !!props.sustainedFn,
@@ -388,6 +462,9 @@ const emptyDay = computed(
 const hint = computed<DayHint | null>(() => {
   const key = hintKey.value;
   if (!key || emptyDay.value || failedDay.value) return null;
+  const c = counts.value;
+  // Part of a day, or a day that fired without notifying, does not say the threshold kept it quiet.
+  if (!c.alerts && (c.fired || span.value !== null || serverDay.value?.errors)) return null;
   // Test it's own lines say it, and the form's Would Have Fired row already offers the Must last action.
   if (inPanel.value && SAID_BY_TEST_IT.includes(key)) return null;
   if (key === "alerts.sections.backtest.neverNoBaseline")
@@ -433,6 +510,7 @@ const flapHint = computed(() => {
     props.realTime ||
     signal?.value ||
     !refires ||
+    span.value !== null ||
     (props.keepFiringFor ?? 0) > 0
   )
     return null;
@@ -474,7 +552,7 @@ const below = computed(
 const hourIndex = (msFromStart: number) =>
   Math.min(HOURS - 1, Math.max(0, Math.floor(msFromStart / HOUR_MS)));
 
-// The day by the hour, plus the last firing check and the day's extreme value, from the server or the replay.
+// The day by the hour, plus the last notification and the day's extreme value, from the server or the replay.
 const day = computed(() => {
   const hours: DayHour[] = Array.from({ length: HOURS }, () => ({
     count: 0,
@@ -485,38 +563,38 @@ const day = computed(() => {
   const extreme = (a: number | null, b: number) =>
     a === null ? b : below.value ? Math.min(a, b) : Math.max(a, b);
   let lastMs: number | null = null;
+  const untested =
+    coveredMinutes.value === null ? 0 : Math.floor(HOURS - coveredMinutes.value / 60);
   // A real-time day or a many-series check has no single value to set against the threshold.
   let showsValues = !props.realTime;
   let threshold: number | null = props.threshold;
   const r = server.value;
   if (r && serverDay.value) {
-    const untested = serverDay.value.untestedHours;
     serverDay.value.hourTallies.forEach((tally, i) => {
       hours[i] = {
         count: r.is_real_time ? (serverDay.value!.hours[i] ? tally.events : 0) : tally.fired,
         capacity: tally.checks,
         value: tally.peak,
-        untested: i < untested,
+        untested: tally.checks > 0 && tally.failed === tally.checks,
       };
     });
-    for (const check of r.checks) {
-      if (check.fired && !check.skipped) lastMs = check.time / 1000;
-    }
+    const lastSent = r.summary.notified_at.at(-1);
+    lastMs = lastSent === undefined ? null : lastSent / 1000;
     showsValues = !r.is_real_time && !r.checks.some((c) => c.groups_total > 1);
     threshold = r.checks.find((c) => c.threshold !== null)?.threshold ?? null;
   } else if (props.realTime) {
-    const own = realtimeDay(search.hits.value, { startMs, hours: HOURS });
-    own.perHour.forEach((events, i) => (hours[i].count = events));
-    lastMs = own.lastMs;
+    ownDay.value.perHour.forEach((events, i) => (hours[i].count = events));
+    lastMs = exactRealtime.value.lastMs;
   } else {
     for (const check of result.value.checks) {
       const hour = hours[hourIndex(check.atMs - startMs)];
       hour.capacity += 1;
       hour.count += check.fired ? 1 : 0;
       hour.value = extreme(hour.value, check.value);
-      if (check.fired) lastMs = check.atMs;
     }
+    lastMs = result.value.lastAlertMs;
   }
+  for (let i = 0; i < untested; i++) hours[i].untested = true;
   // Real time has no checks, so its busiest hour is the full mark.
   if (props.realTime || r?.is_real_time) {
     const busiest = Math.max(0, ...hours.map((h) => h.count));
@@ -530,14 +608,28 @@ const day = computed(() => {
 });
 
 const timeText = (ms: number) => checkTimeText(ms * 1000, store.state.timezone, Date.now());
+// A count that stopped at the server's cap is only a floor.
+const peakText = (value: number) => {
+  const text = testValueText(value, props.unit, t);
+  return server.value?.checks.some((c) => c.value_is_lower_bound && c.value === value)
+    ? t("alerts.verdict.atLeast", { value: text })
+    : text;
+};
 const valueClause = computed(() => {
   const { peak, threshold } = day.value;
   if (peak === null || threshold === null) return null;
+  const check = server.value?.checks[0];
+  const warning = check ? check.warning_threshold : warningTyped.value;
+  // A day that never reached the main limit is judged by the Warning one, which comes first.
+  const judged =
+    warning !== null && !crossesLimit(check?.operator ?? props.operator, peak, threshold)
+      ? raw(`${formatNumber(warning)}, ${t("alerts.previewEvaluation.levelWarning")}`)
+      : testValueText(threshold, props.unit, t);
   return t(
     below.value
       ? "alerts.sections.backtest.verdictLowest"
       : "alerts.sections.backtest.verdictHighest",
-    { peak: formatNumber(peak), threshold: formatNumber(threshold) },
+    { peak: peakText(peak), threshold: judged },
   );
 });
 const verdict = computed(() => {
@@ -547,16 +639,25 @@ const verdict = computed(() => {
       count: formatNumber(c.fired),
       total: formatNumber(c.total),
     });
-  // Real time notifies per event, held back only by the wait.
-  const alerts = props.realTime ? exactRealtimeNotifications.value : c.alerts;
+  const alerts = props.realTime ? exactRealtime.value.count : c.alerts;
   const lastMs = day.value.lastMs;
   if (alerts > 0 && lastMs !== null)
     return t(
-      "alerts.sections.backtest.verdictSome",
-      { count: formatNumber(alerts), time: timeText(lastMs) },
+      span.value === null
+        ? "alerts.sections.backtest.verdictSome"
+        : "alerts.sections.backtest.verdictSomeSpan",
+      { count: formatNumber(alerts), time: timeText(lastMs), span: span.value ?? "" },
       alerts,
     );
-  return t("alerts.sections.backtest.verdictNone");
+  if (!props.realTime && c.fired > 0)
+    return t("alerts.testRun.firedNoNotification", {
+      span: span.value ?? spanWords(HOURS * 60, t),
+      fired: formatNumber(c.fired),
+      checks: formatNumber(c.total),
+    });
+  return span.value === null
+    ? t("alerts.sections.backtest.verdictNone")
+    : t("alerts.testRun.neverFiredSpan", { span: span.value });
 });
 
 // A bar shades by how much of its hour fired: none, up to a third, up to two thirds, more.
@@ -569,6 +670,18 @@ const hourShade = (hour: DayHour) => {
   const share = hour.capacity > 0 ? hour.count / hour.capacity : 1;
   return SHADE_CLASSES[share <= 1 / 3 ? 1 : share <= 2 / 3 ? 2 : 3];
 };
+// An hour's firing checks, or its matching events in real time; neither is the number of alerts sent.
+const hourCountText = (count: number) => {
+  if (!props.realTime && !server.value?.is_real_time)
+    return t("alerts.sections.backtest.hourFired", { count: formatNumber(count) }, count);
+  const atLeast = count > 0 && !!server.value?.checks.some((c) => c.value_is_lower_bound);
+  const shown = formatNumber(count);
+  return t(
+    "alerts.sections.backtest.matchingEvents",
+    { count: atLeast ? t("alerts.verdict.atLeast", { value: shown }) : shown },
+    count,
+  );
+};
 // Each hour says when it is, how often it fired, and its extreme value.
 const hourTip = (index: number) => {
   const hour = day.value.hours[index];
@@ -576,16 +689,12 @@ const hourTip = (index: number) => {
   const from = dayStartMs + index * HOUR_MS;
   const span = { from: timeText(from), to: timeText(from + HOUR_MS) };
   if (hour.untested) return t("alerts.sections.backtest.hourUntested", span);
-  const alerts = t(
-    "alerts.sections.backtest.hourAlerts",
-    { count: formatNumber(hour.count) },
-    hour.count,
-  );
+  const alerts = hourCountText(hour.count);
   if (hour.value === null || day.value.threshold === null)
     return t("alerts.sections.backtest.hourTip", { ...span, alerts });
   return t(
     below.value ? "alerts.sections.backtest.hourTipLowest" : "alerts.sections.backtest.hourTipPeak",
-    { ...span, alerts, value: formatNumber(hour.value) },
+    { ...span, alerts, value: peakText(hour.value) },
   );
 };
 </script>
@@ -646,12 +755,21 @@ const hourTip = (index: number) => {
         data-test="add-alert-backtest-result-text"
       >
         {{
-          t(
-            filtered
-              ? "alerts.sections.backtest.emptyFiltered"
-              : "alerts.sections.backtest.emptyStream",
-          )
+          span
+            ? t("alertStarter.dayTest.nothingMatchedSpan", { span })
+            : t(
+                filtered
+                  ? "alerts.sections.backtest.emptyFiltered"
+                  : "alerts.sections.backtest.emptyStream",
+              )
         }}
+      </span>
+      <span
+        v-else-if="partFailed"
+        class="text-status-warning-text"
+        data-test="add-alert-backtest-result-text"
+      >
+        {{ partFailed }}
       </span>
       <span v-else data-test="add-alert-backtest-result-text">
         {{ verdict }} {{ valueClause }}

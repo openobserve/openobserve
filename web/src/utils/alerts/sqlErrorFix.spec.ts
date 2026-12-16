@@ -63,6 +63,12 @@ describe("applyColumnFix", () => {
   });
 });
 
+describe("applyColumnFix case", () => {
+  it("replaces a column the server lower-cased in its error", () => {
+    expect(applyColumnFix("SELECT Levl FROM t", "levl", "level")).toBe("SELECT level FROM t");
+  });
+});
+
 describe("applyColumnFix literals", () => {
   it("leaves string literals alone", () => {
     expect(

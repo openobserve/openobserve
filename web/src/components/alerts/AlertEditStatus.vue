@@ -47,7 +47,7 @@ const router = useRouter();
 const zone = useViewerTimezone();
 const realtimeChip = computed(() => {
   const state = props.header.state.value;
-  if (state.kind !== "realtime") return null;
+  if (state?.kind !== "realtime") return null;
   return realtimeRunChip(t, state.firedUs, (ms) => runClock(ms, zone.value, Date.now()));
 });
 
@@ -111,7 +111,7 @@ const openHistory = () =>
       data-test="add-alert-muted-until"
     />
     <OTag
-      v-if="header.state.value.kind === 'outcome'"
+      v-if="header.state.value?.kind === 'outcome'"
       type="alertState"
       :value="header.state.value.value"
       size="sm"
@@ -126,7 +126,7 @@ const openHistory = () =>
       />
     </OTooltip>
     <OTag
-      v-else-if="header.state.value.kind === 'notRun'"
+      v-else-if="header.state.value?.kind === 'notRun'"
       variant="default-soft"
       size="sm"
       :label="t('alerts.editMode.state.notRun')"

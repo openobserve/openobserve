@@ -493,6 +493,15 @@ describe("saveAlertJson with a builder (custom condition) alert", () => {
     expect(saved.query_condition.conditions).toEqual({ version: 2, conditions: tree });
   });
 
+  it("accepts what the form accepts: a new line after SELECT, and no cooldown", async () => {
+    const alert = builderAlert([], "sql");
+    alert.query_condition.sql = "SELECT\n  level\nFROM app";
+    alert.trigger_condition.silence = 0;
+    const { saved, errors } = await run(alert);
+    expect(errors).toEqual([]);
+    expect(saved.trigger_condition.silence).toBe(0);
+  });
+
   it("rejects a bad leaf inside a version 2 envelope", async () => {
     const tree: any = builderTree("AND", "OR");
     tree.conditions[1].conditions[0].logicalOperator = "and";

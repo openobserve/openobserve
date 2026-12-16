@@ -18,7 +18,6 @@ import {
   countText,
   dataNoun,
   formatNumber,
-  joinList,
   joinListMore,
   measureWords,
   thresholdSide,
@@ -88,7 +87,7 @@ export interface PreviewVerdict {
   value?: number;
   /** The minutes a real-time count covers (the chart's range). */
   windowMinutes?: number;
-  /** Which limit a two-limit PromQL alert crossed. */
+  /** Which limit an alert with two of them crossed. */
   level?: "critical" | "warning";
 }
 
@@ -218,12 +217,6 @@ function valueThresholdBlank(
   );
 }
 
-// The plural choice must be the count itself: vue-i18n puts the choice in {n} when n is 0.
-const durationText = (minutes: number, t: TranslateFn): I18nText =>
-  minutes >= 60 && minutes % 60 === 0
-    ? t("alerts.summary.hourCount", { n: minutes / 60 }, minutes / 60)
-    : t("alerts.summary.minuteCount", { n: minutes }, minutes);
-
 /** A count test in words; the noun follows the stream type. */
 export function eventCountText(
   tc: ReadBackAlert["trigger_condition"] | undefined,
@@ -242,128 +235,6 @@ const groupsOf = (alert: ReadBackAlert): string[] => [
   ...(alert.logGroupBy ?? []),
   ...(alert.query_condition?.aggregation?.group_by ?? []),
 ];
-
-function whatText(alert: ReadBackAlert, t: TranslateFn): I18nText {
-  const qc = alert.query_condition ?? {};
-  const tc = alert.trigger_condition ?? {};
-  const window = durationText(num(tc.period), t);
-  if (alert.is_real_time === "true") return t("alerts.readBack.realtime");
-  if (qc.type === "promql") {
-    const pc = qc.promql_condition ?? {};
-    return t("alerts.readBack.promql", { op: operatorSymbol(pc.operator), value: pc.value ?? "" });
-  }
-  const having = qc.aggregation?.having;
-  // The payload drops a builder measure left behind by a switch to SQL.
-  if ((qc.type ?? "custom") === "custom" && qc.aggregation && having?.column) {
-    return t("alerts.readBack.measureIs", {
-      measure: measureWords(qc.aggregation, groupsOf(alert), alert.stream_type, t),
-      op: operatorSymbol(having.operator),
-      value: measureValueText(alert, having.value ?? "", t),
-      window,
-    });
-  }
-  // SQL multi-alert fires per returned row whose chosen column passes the test, not on a row count.
-  if (qc.type === "sql" && qc.aggregation?.multi_alert && having?.column) {
-    return t("alerts.readBack.sqlRowValue", {
-      field: having.column,
-      op: operatorSymbol(having.operator),
-      value: having.value ?? "",
-      window,
-    });
-  }
-  if (qc.type === "sql") {
-    return t(
-      "alerts.readBack.sqlRows",
-      { op: operatorSymbol(tc.operator), value: tc.threshold ?? "", window },
-      num(tc.threshold),
-    );
-  }
-  return t("alerts.readBack.eventsIn", {
-    condition: eventCountText(tc, t, alert.stream_type),
-    window,
-  });
-}
-
-function scheduleText(alert: ReadBackAlert, t: TranslateFn): I18nText {
-  const tc = alert.trigger_condition ?? {};
-  if (alert.is_real_time === "true") return t("alerts.readBack.asItHappens");
-  if (tc.frequency_type === "cron") return t("alerts.readBack.cron", { cron: tc.cron ?? "" });
-  const minutes = num(tc.frequency);
-  return minutes >= 60 && minutes % 60 === 0
-    ? t("alerts.readBack.everyHours", { count: minutes / 60 })
-    : t("alerts.readBack.everyMinutes", { count: minutes });
-}
-
-const holdText = (alert: { pending_period_sec?: number | string | null }, t: TranslateFn) => {
-  const hold = num(alert.pending_period_sec);
-  return hold > 0 ? t("alerts.readBack.hold", { duration: durationText(hold, t) }) : "";
-};
-
-const cooldownText = (silenceValue: unknown, t: TranslateFn) => {
-  const silence = num(silenceValue);
-  return silence > 0 ? t("alerts.readBack.cooldown", { duration: durationText(silence, t) }) : "";
-};
-
-/** An SQL or PromQL alert as what it fires on, its query and its schedule; null for one the builder states in words. */
-export function describeQueryAlert(
-  alert: ReadBackAlert,
-  t: TranslateFn,
-): { test: I18nText; query: string; schedule: I18nText } | null {
-  const qc = alert.query_condition ?? {};
-  const query = (qc.type === "sql" ? qc.sql : qc.type === "promql" ? qc.promql : "")?.trim();
-  if (!query || alert.is_real_time === "true") return null;
-  const tc = alert.trigger_condition ?? {};
-  const window = durationText(num(tc.period), t);
-  const cooldown = num(tc.silence)
-    ? t("alerts.readBack.checksCooldown", { duration: durationText(num(tc.silence), t) })
-    : "";
-  const schedule =
-    tc.frequency_type === "cron"
-      ? t("alerts.readBack.checksCron", { cron: tc.cron ?? "", window, cooldown })
-      : t("alerts.readBack.checksEvery", {
-          every: durationText(num(tc.frequency), t),
-          window,
-          cooldown,
-        });
-  return { test: queryTestText(alert, t), query, schedule };
-}
-
-// The trigger's row or series count matters only past its default of one.
-function queryTestText(alert: ReadBackAlert, t: TranslateFn): I18nText {
-  const qc = alert.query_condition ?? {};
-  const pc = qc.promql_condition;
-  if (qc.type === "promql" && pc && !isBlank(pc.value)) {
-    return t("alerts.readBack.firesValue", {
-      op: operatorSymbol(pc.operator),
-      value: pc.value ?? "",
-    });
-  }
-  const tc = alert.trigger_condition ?? {};
-  const threshold = num(tc.threshold);
-  if ((tc.operator ?? ">=") === ">=" && threshold <= 1) {
-    return t(
-      qc.type === "promql" ? "alerts.readBack.firesAnySeries" : "alerts.readBack.firesAnyRow",
-    );
-  }
-  const params = { op: operatorSymbol(tc.operator), value: tc.threshold ?? "" };
-  return qc.type === "promql"
-    ? t("alerts.readBack.firesSeries", params, threshold)
-    : t("alerts.readBack.firesRows", params, threshold);
-}
-
-/** One plain sentence for when the alert fires and how often. Empty until a stream is picked. */
-export function describeConditionInPlainWords(alert: ReadBackAlert, t: TranslateFn): I18nText {
-  if (!alert?.stream_name) return raw("");
-  const gap =
-    alert.is_real_time === "true" ? null : conditionGap(alert, { aggregationEnabled: true });
-  if (gap) return t(CONDITION_GAP_KEYS[gap]);
-  return t("alerts.readBack.condition", {
-    what: whatText(alert, t),
-    hold: holdText(alert, t),
-    schedule: scheduleText(alert, t),
-    cooldown: cooldownText(alert.trigger_condition?.silence, t),
-  });
-}
 
 /** An alert that fires per group says for how many of the groups it would fire; a lower bound drops the total. */
 function perGroupVerdict(
@@ -416,12 +287,23 @@ export function previewVerdictSentence(
       reason: verdict.reason ?? "",
     });
   }
+  const crossedWarning = verdict.wouldTrigger && verdict.level === "warning";
+  const asWarning = (limit: string) => `${limit}, ${t("alerts.previewEvaluation.levelWarning")}`;
+  const crossedLimit = (
+    op: string | undefined,
+    critical: unknown,
+    warning: unknown,
+    shown: (value: unknown) => string = formatNumber,
+  ): string =>
+    crossedWarning && !isBlank(warning)
+      ? asWarning(limitText(op, warning, shown(warning)))
+      : limitText(op, critical, shown(critical));
   // A PromQL count is of series past the value limit; the trigger threshold only says how many series it takes.
   const pc = qc.type === "promql" ? qc.promql_condition : null;
   const limit =
     pc && pc.value !== undefined && pc.value !== null && pc.value !== ""
-      ? limitText(pc.operator, pc.value)
-      : limitText(tc.operator, tc.threshold ?? 0);
+      ? crossedLimit(pc.operator, pc.value, qc.promql_warning_value)
+      : crossedLimit(tc.operator, tc.threshold ?? 0, tc.warning_threshold);
   const count = previewCountText(verdict.count, verdict.atLeast, t);
   if (verdict.grouped && qc.aggregation?.multi_alert)
     return perGroupVerdict({ ...verdict, count: verdict.count }, alert, t);
@@ -429,7 +311,7 @@ export function previewVerdictSentence(
     const needs = countRuleText(tc.operator, tc.threshold, t);
     return t(
       verdict.wouldTrigger ? "alerts.verdict.groupsFire" : "alerts.verdict.groupsQuiet",
-      { count, limit: needs },
+      { count, limit: crossedWarning ? asWarning(needs) : needs },
       verdict.count,
     );
   }
@@ -445,7 +327,9 @@ export function previewVerdictSentence(
       measure,
       value,
       window,
-      limit: limitText(having.operator, null, measureValueText(alert, having.value, t)),
+      limit: crossedLimit(having.operator, having.value, qc.aggregation?.warning_value, (v) =>
+        measureValueText(alert, v, t),
+      ),
     });
   }
   const countsEvents = opts.countsEvents ?? (qc.type === "custom" && !qc.aggregation);
@@ -455,12 +339,6 @@ export function previewVerdictSentence(
       : raw(verdict.label ?? "");
   // A PromQL query sets its own range ([5m]); the look-back plays no part in what it returns now.
   if (qc.type === "promql") {
-    if (verdict.wouldTrigger && verdict.level === "warning" && qc.promql_warning_value != null)
-      return t("alerts.verdict.promqlFires", {
-        count,
-        label,
-        limit: `${limitText(pc?.operator, qc.promql_warning_value)}, ${t("alerts.previewEvaluation.levelWarning")}`,
-      });
     if (verdict.wouldTrigger) return t("alerts.verdict.promqlFires", { count, label, limit });
     // "0 series" reads as an empty query, so a quiet count says how many are past the line and how many it takes.
     return t(

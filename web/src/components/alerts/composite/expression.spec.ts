@@ -38,6 +38,23 @@ describe("removeExpressionOperand", () => {
     expect(removeExpressionOperand("{a} || {b} || {c}", "b")).toBe("{a} || {c}");
   });
 
+  it.each([
+    ["{a} && {b} || {c}", "b", "{a} || {c}"],
+    ["{a} || {b} && {c}", "b", "{a} || {c}"],
+    ["{a} && {b} && {c} || {d}", "b", "{a} && {c} || {d}"],
+    ["{a} && !{b} || {c}", "b", "{a} || {c}"],
+  ])("keeps the OR of %s without %s", (expression, id, left) => {
+    expect(removeExpressionOperand(expression, id)).toBe(left);
+  });
+
+  it("drops a NOT whose whole group was removed", () => {
+    const saved = "(((!({a} || {b})) && {c}) && {d})";
+    const left = removeExpressionOperand(removeExpressionOperand(saved, "a"), "b");
+    expect(left).not.toContain("!");
+    expect(left.replace(/[\s()]/g, "")).toBe("{c}&&{d}");
+    expect(isBalanced(left)).toBe(true);
+  });
+
   it("collapses a nested canonical expression into a valid form", () => {
     const nested = "((({a} && {b}) && {c}) && {d})";
     const result = removeExpressionOperand(nested, "a");

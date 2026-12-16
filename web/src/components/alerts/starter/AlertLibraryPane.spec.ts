@@ -29,6 +29,7 @@ vi.mock("@/composables/useStreams", () => ({
 }));
 vi.mock("@/services/alerts", () => ({ default: { evaluate } }));
 const open = vi.hoisted(() => vi.fn(() => true));
+const loadFile = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/alerts/useAlertCreation", () => ({
   useAlertCreation: () => ({ openAlertCreation: open }),
 }));
@@ -38,7 +39,7 @@ vi.mock("@/composables/alerts/useAlertLibrary", async (importOriginal) => {
     ...actual,
     useAlertLibrary: () => ({
       ...actual.useAlertLibrary(),
-      loadAlertFile: async () => ({ alert_type: "scheduled", name: "a", stream_name: "app" }),
+      loadAlertFile: loadFile,
     }),
   };
 });
@@ -46,11 +47,24 @@ vi.mock("@/utils/alerts/prefill/fromLibrary", () => ({
   buildPrefillFromLibrary: () => ({ streamName: "app", streamType: "logs", source: "library" }),
 }));
 
+const optionFor = vi.hoisted(() => vi.fn());
+vi.mock("./libraryPaneData", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./libraryPaneData")>();
+  return {
+    ...actual,
+    useStarterScopeOptions: () => {
+      const options = actual.useStarterScopeOptions();
+      return { ...options, optionFor: (s: never) => optionFor(s) ?? options.optionFor(s) };
+    },
+  };
+});
+
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 
 import AlertLibraryPane from "./AlertLibraryPane.vue";
 import LibraryPaneRow from "./LibraryPaneRow.vue";
 import StarterScopeSelect from "./StarterScopeSelect.vue";
+import { installFakeIntersectionObserver } from "@/test/unit/helpers/intersectionObserverFake";
 import { orderRows, selectAllNext, useLibraryDryRun, useLibraryReadiness } from "./libraryPaneData";
 
 const entry = (id: string, stream: string, severity = "warning", title = id) =>
@@ -91,6 +105,7 @@ const libraryStore = (cached: object | null) =>
 describe("AlertLibraryPane", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    loadFile.mockResolvedValue({ alert_type: "scheduled", name: "a", stream_name: "app" });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
   });
 
@@ -186,6 +201,134 @@ describe("AlertLibraryPane", () => {
     await flushPromises();
     expect(w.emitted("pick")).toBeUndefined();
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("a row whose file arrives after the pane closed opens nothing", async () => {
+    const w = await mountFill(false);
+    let arrive: (file: unknown) => void = () => {};
+    loadFile.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    await w.get(rowOpen).trigger("click");
+    w.unmount();
+    arrive({ alert_type: "scheduled", name: "a", stream_name: "app" });
+    await flushPromises();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("Apply to Form fills nothing when the user goes back while the file loads", async () => {
+    const w = await mountFill(true);
+    await w.setProps({
+      detail: null,
+      "onUpdate:detail": (v: unknown) => w.setProps({ detail: v as null }),
+    });
+    await w.get(rowOpen).trigger("click");
+    await flushPromises();
+    let arrive: (file: unknown) => void = () => {};
+    loadFile.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    const applied = (w.vm as unknown as { apply: () => Promise<void> }).apply();
+    await w.setProps({ detail: null });
+    arrive({ alert_type: "scheduled", name: "a", stream_name: "app" });
+    await applied;
+    expect(w.emitted("pick")).toBeUndefined();
+  });
+
+  it("a second alert applied while the first still loads is the one that fills the form", async () => {
+    const w = await mountFill(true);
+    await w.setProps({
+      detail: null,
+      "onUpdate:detail": (v: unknown) => w.setProps({ detail: v as null }),
+    });
+    const apply = (w.vm as unknown as { apply: () => Promise<void> }).apply;
+    const arrive: Array<(file: unknown) => void> = [];
+    await w.get(rowOpen).trigger("click");
+    loadFile.mockImplementation(() => new Promise((resolve) => arrive.push(resolve)));
+    const first = apply();
+    await w.setProps({ detail: null });
+    await w.get(rowOpen.replace("apm/a", "apm/b")).trigger("click");
+    const second = apply();
+    arrive.at(-1)!({ alert_type: "scheduled", name: "b", stream_name: "app" });
+    await second;
+    arrive.forEach((done) => done({ alert_type: "scheduled", name: "a", stream_name: "app" }));
+    await first;
+    expect(w.emitted("pick")).toHaveLength(1);
+  });
+
+  it("a double click on Apply to Form fills the form once", async () => {
+    const w = await mountFill(true);
+    await w.setProps({
+      detail: null,
+      "onUpdate:detail": (v: unknown) => w.setProps({ detail: v as null }),
+    });
+    const apply = (w.vm as unknown as { apply: () => Promise<void> }).apply;
+    await w.get(rowOpen).trigger("click");
+    let arrive: (file: unknown) => void = () => {};
+    loadFile.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    const first = apply();
+    await apply();
+    arrive({ alert_type: "scheduled", name: "a", stream_name: "app" });
+    await first;
+    expect(w.emitted("pick")).toHaveLength(1);
+  });
+
+  it("tests rows for every service only, never under one picked service", async () => {
+    const Observer = globalThis.IntersectionObserver;
+    vi.stubGlobal("IntersectionObserver", undefined);
+    evaluate.mockReturnValue(new Promise(() => undefined));
+    const holds = { logs: new Set(["app"]), metrics: new Set(), traces: new Set() };
+    optionFor.mockReturnValue({ streams: holds });
+    streams.list.mockResolvedValue({
+      list: [{ name: "app", stream_type: "logs", stats: { doc_time_max: Date.now() * 1000 } }],
+    });
+    const w = mount(AlertLibraryPane, {
+      props: {
+        alertType: "scheduled",
+        selected: [],
+        scope: { kind: "service", service: "checkout", dimensions: { svc: "checkout" } },
+      },
+      global: { plugins: [libraryStore(manifest)] },
+    });
+    await flushPromises();
+    const verdicts = () => w.findAllComponents(LibraryPaneRow).map((r) => r.props("verdict"));
+    expect([verdicts(), evaluate.mock.calls.length]).toEqual([[null, null], 0]);
+
+    await w.setProps({ scope: { kind: "all" } });
+    await flushPromises();
+    expect([verdicts(), evaluate.mock.calls.length]).toEqual([["pending", "pending"], 2]);
+    w.unmount();
+    vi.stubGlobal("IntersectionObserver", Observer);
+    optionFor.mockReset();
+  });
+
+  it("tests no row that left the screen before its turn, and tests it when it is back", async () => {
+    const fake = installFakeIntersectionObserver();
+    const ends: (() => void)[] = [];
+    evaluate.mockImplementation(
+      () => new Promise((_, reject) => ends.push(() => reject(new Error("x")))),
+    );
+    streams.list.mockResolvedValue({
+      list: [{ name: "app", stream_type: "logs", stats: { doc_time_max: Date.now() * 1000 } }],
+    });
+    const ids = ["q/1", "q/2", "q/3", "q/4", "q/5"];
+    const w = mount(AlertLibraryPane, {
+      props: { alertType: "scheduled", selected: [] },
+      global: {
+        plugins: [libraryStore({ ...manifest, alerts: ids.map((id) => entry(id, "app")) })],
+      },
+    });
+    await flushPromises();
+    const show = async (index: number, on: boolean) => {
+      fake.setVisible(w.findAllComponents(LibraryPaneRow)[index].element, on);
+      await flushPromises();
+    };
+    for (const index of [0, 1, 2, 3, 4]) await show(index, true);
+    expect(evaluate).toHaveBeenCalledTimes(3);
+    await show(3, false);
+    ends.forEach((end) => end());
+    await flushPromises();
+    expect(evaluate).toHaveBeenCalledTimes(4);
+    await show(3, true);
+    expect(evaluate).toHaveBeenCalledTimes(5);
+    w.unmount();
+    fake.restore();
   });
 
   it("a row click opens the form in the folder on screen", async () => {
@@ -422,6 +565,12 @@ describe("AlertLibraryPane", () => {
       select.vm.$emit("update:modelValue", "critical");
       await flushPromises();
       expect(rowIds(w)).toEqual(["alert-starter-library-row-open-apm/a"]);
+      const total = () => w.get('[data-test="alert-starter-library-total"]').text();
+      expect(total()).toBe("1 of 2 in Critical");
+      const picked = { kind: "stream", streamType: "logs", streamName: "app" };
+      w.findComponent(StarterScopeSelect).vm.$emit("update:modelValue", picked);
+      await w.setProps({ scope: picked as never });
+      expect(total()).toBe("1 of 2 in app · Critical");
     });
   });
 });

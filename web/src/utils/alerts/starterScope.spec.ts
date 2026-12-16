@@ -113,6 +113,13 @@ describe("scopePrefill", () => {
       reason: "noField",
       fields: new Set(["other"]),
     },
+    {
+      name: "a schema with only part of the scope",
+      scope: svc({ svc_field: "cart", ns_field: "shop" }),
+      input: prefill({ sql: "SELECT * FROM app" }),
+      reason: "noField",
+      fields: new Set(["svc_field"]),
+    },
   ])("leaves the prefill as is for $name", ({ scope, input, reason, fields }) => {
     const out = scopePrefill(input, scope, { fields });
     expect(out.prefill).toEqual(input);

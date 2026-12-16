@@ -4388,3 +4388,311 @@ describe("PreviewAlert - SQL one alert or one per group", () => {
     w.unmount();
   });
 });
+
+describe("PreviewAlert - what the verdict reads from an answer", () => {
+  beforeEach(() => {
+    streaming.calls.length = 0;
+  });
+  afterEach(() => {
+    sessionStorage.clear();
+    delete store.state.zoConfig.query_default_limit;
+  });
+
+  const form = (query_condition: object, trigger_condition: object = {}) => ({
+    ...baseFormData(),
+    trigger_condition: { period: 10, threshold: 1, operator: ">=", ...trigger_condition },
+    query_condition,
+  });
+  const perGroup = (having: object, rest: object = {}) =>
+    form({ aggregation: { multi_alert: true, having: { column: "n", ...having }, ...rest } });
+  const GROUP_SQL = "SELECT host, count(*) AS n FROM logs GROUP BY host";
+  const hosts = (...values: number[]) => values.map((n, i) => ({ host: `h${i}`, n }));
+  const cumulative = (hits: object[]) => ({ streaming_aggs: true, total: hits.length, hits });
+
+  it("counts a per-group SQL answer sent in cumulative parts once", async () => {
+    const w = await mountComp({
+      query: GROUP_SQL,
+      selectedTab: "sql",
+      formData: perGroup({ operator: ">=", value: 5 }),
+    });
+    await flushPromises();
+    await answerVerdict([cumulative(hosts(9, 1)), cumulative(hosts(9, 1, 2))]);
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 1, total: 3, wouldTrigger: true });
+    w.unmount();
+  });
+
+  it("counts a real-time chart sent in cumulative parts once", async () => {
+    const w = await mountComp({
+      query: "SELECT * FROM logs",
+      formData: { ...baseFormData(), is_real_time: "true" },
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [
+      [cumulative([{ zo_sql_num: 4 }]), cumulative([{ zo_sql_num: 6 }])],
+    ]);
+    expect(w.vm.evaluationStatus?.count).toBe(6);
+    w.unmount();
+  });
+
+  it("reads the last cumulative SQL part when the row cap flagged it partial", async () => {
+    store.state.zoConfig.query_default_limit = 8;
+    const w = await mountComp({
+      query: "SELECT host FROM logs GROUP BY host",
+      selectedTab: "sql",
+      formData: form({}, { threshold: 7 }),
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [
+      [
+        { streaming_aggs: true, is_partial: false, total: 3 },
+        { streaming_aggs: true, is_partial: true, total: 8 },
+      ],
+    ]);
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 8, atLeast: true, wouldTrigger: true });
+    w.unmount();
+  });
+
+  const value = (agg: object) => ({
+    query: "SELECT avg(cpu) AS zo_sql_val, host FROM logs GROUP BY host",
+    isAggregationEnabled: true,
+    formData: form({ type: "custom", aggregation: { function: "avg", group_by: [], ...agg } }),
+  });
+  const cpu = { column: "cpu", operator: ">", value: 90 };
+  it.each([
+    [
+      "a count",
+      {
+        query: "SELECT * FROM logs",
+        formData: form({}, { threshold: 100, warning_threshold: 50 }),
+      },
+      [{ zo_sql_num: 70 }],
+      { count: 70, level: "warning" },
+      "Would alert now: 70 events in the last 10 minutes (threshold 50, Warning).",
+    ],
+    [
+      "a count past both limits",
+      {
+        query: "SELECT * FROM logs",
+        formData: form({}, { threshold: 100, warning_threshold: 50 }),
+      },
+      [{ zo_sql_num: 170 }],
+      { count: 170, level: "critical" },
+      "Would alert now: 170 events in the last 10 minutes (threshold 100).",
+    ],
+    [
+      "a value",
+      value({ having: cpu, warning_value: "70" }),
+      [{ zo_sql_num: 80 }],
+      { value: 80, level: "warning" },
+      "Would alert now: avg of cpu is 80 in the last 10 minutes (threshold > 70, Warning).",
+    ],
+    [
+      "one alert over groups",
+      value({ having: cpu, warning_value: 70, group_by: ["host"] }),
+      [
+        { host: "a", zo_sql_num: 80 },
+        { host: "b", zo_sql_num: 10 },
+      ],
+      { count: 1, level: "warning" },
+      "Would fire one alert now: 1 group is over the threshold (needs at least 1, Warning).",
+    ],
+    [
+      "one alert per group",
+      value({ having: cpu, warning_value: 70, group_by: ["host"], multi_alert: true }),
+      [
+        { host: "a", zo_sql_num: 95 },
+        { host: "b", zo_sql_num: 80 },
+        { host: "c", zo_sql_num: 10 },
+      ],
+      { count: 2, total: 3, level: "critical" },
+      "Would fire for 2 of 3 host groups now.",
+    ],
+    [
+      "one alert per SQL group",
+      {
+        query: GROUP_SQL,
+        selectedTab: "sql",
+        formData: perGroup({ operator: ">=", value: 90 }, { warning_value: 70 }),
+      },
+      hosts(80, 10),
+      { count: 1, total: 2, level: "warning" },
+      "Would fire for 1 of 2 groups now.",
+    ],
+  ])("judges the Warning limit of %s", async (_, props, hits, status, sentence) => {
+    const w = await mountComp(props);
+    await flushPromises();
+    await answerVerdict([{ hits }]);
+    expect(w.vm.evaluationStatus).toMatchObject({ wouldTrigger: true, ...status });
+    expect(sentenceOf(w)).toBe(sentence);
+    w.unmount();
+  });
+
+  it("judges a typed Warning limit at once, with no new search", async () => {
+    const formData = form({}, { threshold: 100 });
+    const w = await mountComp({ query: "SELECT * FROM logs", formData });
+    await flushPromises();
+    await answerVerdict([{ hits: [{ zo_sql_num: 70 }] }]);
+    expect(w.vm.evaluationStatus).toMatchObject({ wouldTrigger: false });
+    const calls = streaming.calls.length;
+    await w.setProps({ formData: form({}, { threshold: 100, warning_threshold: 50 }) });
+    expect(w.vm.evaluationStatus).toMatchObject({ wouldTrigger: true, level: "warning" });
+    expect(streaming.calls).toHaveLength(calls);
+    w.unmount();
+  });
+
+  it.each([
+    ["past the Warning limit", 5, { count: 8, atLeast: true, level: "warning" }],
+    ["short of both limits", 50, null],
+  ])("a SQL count stopped at the row cap %s", async (_, warning_threshold, status) => {
+    store.state.zoConfig.query_default_limit = 8;
+    const w = await mountComp({
+      query: "SELECT * FROM logs",
+      selectedTab: "sql",
+      formData: form({}, { threshold: 100, warning_threshold }),
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 8 }]]);
+    if (status) expect(w.vm.evaluationStatus).toMatchObject(status);
+    else expect(w.vm.evaluationStatus).toBeNull();
+    w.unmount();
+  });
+
+  it("makes no claim when a capped list of SQL groups has none past the limit", async () => {
+    store.state.zoConfig.query_default_limit = 2;
+    const w = await mountComp({
+      query: GROUP_SQL,
+      selectedTab: "sql",
+      formData: perGroup({ operator: ">=", value: 5 }),
+    });
+    await flushPromises();
+    await answerVerdict([{ hits: hosts(1, 2) }]);
+    expect(w.vm.evaluationStatus).toBeNull();
+    w.unmount();
+  });
+});
+
+describe("PreviewAlert - the range, the look back, the key and the folder", () => {
+  afterEach(() => sessionStorage.clear());
+
+  it.each(["UTC", "Asia/Kolkata"])(
+    "leaves half-filled end windows out of the value range in %s",
+    async (timezone) => {
+      const { toZonedTime } = await import("date-fns-tz");
+      const before = store.state.timezone;
+      store.state.timezone = timezone;
+      try {
+        const w = await mountComp({ query: "SELECT * FROM logs" });
+        w.vm.refreshData();
+        await flushPromises();
+        const end = w.vm.selectedTimeObj.end_time.getTime() / 1000;
+        const at = (minutesAgo: number) => toZonedTime(end - minutesAgo * 60_000, timezone);
+        // 12 windows of 10 minutes, cut 5 minutes in at both ends.
+        const data = Array.from({ length: 13 }, (_, i) => [
+          at(125 - i * 10),
+          i === 0 ? 40 : i === 12 ? 30 : 108 + (i % 5),
+        ]);
+        const emitSeries = async (drawn: unknown[]) => {
+          w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+            options: { series: [{ name: "count", data: drawn }] },
+          });
+          await nextTick();
+          return w.emitted("value-range")?.at(-1)?.[0];
+        };
+        expect(await emitSeries(data)).toEqual({ min: 108, max: 112, fractional: false });
+        expect(await emitSeries(data.filter((_, i) => i !== 6))).toMatchObject({ gaps: true });
+        w.unmount();
+      } finally {
+        store.state.timezone = before;
+      }
+    },
+  );
+
+  it("keeps the drawn peak's true time in an app time zone that is not the browser's", async () => {
+    const { toZonedTime } = await import("date-fns-tz");
+    const before = store.state.timezone;
+    store.state.timezone = "Asia/Kolkata";
+    try {
+      const w = await mountComp({
+        query: "up",
+        selectedTab: "promql",
+        formData: {
+          ...baseFormData(),
+          query_condition: { type: "promql", promql_condition: { operator: ">", value: 90 } },
+        },
+      });
+      const atMs = Date.UTC(2026, 10, 5, 9, 12);
+      w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+        options: { series: [{ name: "up", data: [[toZonedTime(atMs, "Asia/Kolkata"), 95]] }] },
+      });
+      await nextTick();
+      expect(w.vm.previewPeak).toEqual({ value: 95, atMs });
+      w.unmount();
+    } finally {
+      store.state.timezone = before;
+    }
+  });
+
+  it.each([
+    ["covered by the chart", 60, { count: 1, wouldTrigger: true }],
+    ["longer than the chart", 1500, { count: 1, wouldTrigger: true, atLeast: true }],
+  ])("judges the drawn series again for a look back %s", async (_, period, status) => {
+    sessionStorage.setItem("o2_alert_preview_range", "24h");
+    const formData = (minutes: number) =>
+      ({
+        ...baseFormData(),
+        stream_type: "metrics",
+        trigger_condition: { period: minutes, threshold: 1, operator: ">=" },
+        query_condition: { promql_condition: { column: "value", operator: ">", value: 80 } },
+      }) as any;
+    const w = await mountComp({ query: "cpu", selectedTab: "promql", formData: formData(10) });
+    w.vm.refreshData();
+    await flushPromises();
+    const drawn = w.vm.chartData;
+    const now = Date.now();
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+      options: {
+        series: [
+          {
+            name: "a",
+            data: [
+              [now - 40 * 60_000, "95"],
+              [now, "10"],
+            ],
+          },
+        ],
+      },
+    });
+    await nextTick();
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 0, wouldTrigger: false });
+    await w.setProps({ formData: formData(period) });
+    w.vm.refreshData();
+    await nextTick();
+    expect(w.vm.evaluationStatus).toMatchObject(status);
+    expect(w.vm.chartData).toBe(drawn);
+    w.unmount();
+  });
+
+  it("shows a small threshold in full under the chart", async () => {
+    const formData = baseFormData() as any;
+    formData.query_condition.promql_condition = { column: "value", operator: ">", value: 0.0004 };
+    const w = await mountComp({
+      query: "errors / total",
+      selectedTab: "promql",
+      labelledLimit: true,
+      formData,
+    });
+    w.vm.refreshData();
+    await flushPromises();
+    expect(w.find('[data-test="alert-preview-limit-key"]').text()).toContain("0.0004");
+    w.unmount();
+  });
+
+  it("tests the alert in the folder the form saves to", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs", folder: "payments" });
+    w.vm.refreshData();
+    await flushPromises();
+    await w.find('[data-test="alert-preview-test-it"]').trigger("click");
+    expect(w.findComponent({ name: "AlertTestRun" }).props("folder")).toBe("payments");
+    w.unmount();
+  });
+});

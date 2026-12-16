@@ -685,7 +685,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </div>
                     </div>
                     <AlertMessageLine
-                      :error="countRuleOn ? thresholdError : null"
+                      :error="countRuleOn ? thresholdError : groupAnswerError"
                       :error-data-test="countErrorTest"
                       data-test="alert-group-limit-message"
                     />
@@ -955,9 +955,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
                   <AlertMessageLine
                     v-if="limitBesideOne"
-                    v-show="groupAnswer === 'one' || thresholdError"
-                    :error="thresholdError"
+                    v-show="groupAnswer === 'one' || thresholdError || groupAnswerError"
+                    :error="groupAnswerError || thresholdError"
                     :error-data-test="countErrorTest"
+                    data-test="alert-group-limit-message"
+                  />
+                  <AlertMessageLine
+                    v-else-if="groupAnswerError"
+                    :error="groupAnswerError"
                     data-test="alert-group-limit-message"
                   />
                   <p v-if="isRuleMultiRequired" class="text-text-secondary text-xs">
@@ -974,8 +979,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="localTab === 'promql' && isForecastMode"
                 @remove="onPromqlModeChange('threshold')"
               />
+              <AlertMessageLine
+                v-if="isForecastMode && promqlAnswerError"
+                :error="promqlAnswerError"
+                data-test="alert-forecast-incident-message"
+              />
               <OSettingRow
-                v-else-if="localTab === 'promql' && promqlCondition && !isPromRuleMode"
+                v-if="
+                  localTab === 'promql' && !isForecastMode && promqlCondition && !isPromRuleMode
+                "
                 :label="t('alerts.forecast.modeForecast')"
                 data-test="add-alert-forecast-row"
               >
@@ -1141,6 +1153,7 @@ import useStreams from "@/composables/useStreams";
 import { useTimezoneOptions } from "@/composables/useTimezoneOptions";
 import { savedBrowserTimezone } from "@/utils/timezoneAliases";
 import { alertPromqlSamples } from "@/utils/alerts/promqlSamples";
+import { cloneDeep } from "lodash-es";
 import FilterBuilder from "@/components/filterBar/FilterBuilder.vue";
 import AlertTierPlace from "@/components/alerts/AlertTierPlace.vue";
 import { useFilterDiscovery } from "@/composables/alerts/useStreamDiscovery";
@@ -1235,10 +1248,19 @@ const PROMQL_OPERATOR: Record<string, string> = { "=": "==" };
 
 /** True when the query already compares at its top level, so it filters series by itself. */
 function promqlCompares(query: string): boolean {
-  const bare = query
+  let bare = query
     .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, "")
+    .replace(/#[^\n]*/g, "")
     .replace(/\{[^}]*\}/g, "")
-    .replace(/\[[^\]]*\]/g, "");
+    .replace(/\[[^\]]*\]/g, "")
+    .replace(/\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^()]*\)/gi, " ");
+  // A comparison inside a call, as in count(up == 0), only feeds it; one inside plain brackets still filters.
+  for (let before = ""; before !== bare;) {
+    before = bare;
+    bare = bare.replace(/([\w:]*)\s*\(([^()]*)\)/g, (_, name, inner) =>
+      !name || /^(?:and|or|unless|bool)$/i.test(name) ? ` ${name} ${inner} ` : " 0 ",
+    );
+  }
   return /==|!=|>=|<=|>|</.test(bare);
 }
 
@@ -1783,8 +1805,8 @@ export default defineComponent({
         });
       }
     } else {
-      // Logs/Traces: event-based, no aggregation
-      localIsAggregationEnabled.value = false;
+      // A remount (Discard, a continued draft) starts on a measure the form already holds.
+      localIsAggregationEnabled.value = props.isAggregationEnabled;
     }
 
     const countedNoun = computed(() => dataNoun(props.streamType, "custom", 2, t));
@@ -1911,8 +1933,10 @@ export default defineComponent({
     const initialThresholdSeed = fv("trigger_condition.threshold");
     let measureSeedPending = isEventBasedInit && !props.isAggregationEnabled;
 
-    const isSpanDuration = computed(() =>
-      isSpanDurationMeasure(props.streamType, selectedFunction.value, logMeasureColumn.value),
+    const isSpanDuration = computed(
+      () =>
+        localTab.value === "custom" &&
+        isSpanDurationMeasure(props.streamType, selectedFunction.value, logMeasureColumn.value),
     );
     const durationUnit = ref("ms");
     const durationUnitOptions = computed(() =>
@@ -1921,11 +1945,12 @@ export default defineComponent({
         value: unit,
       })),
     );
-    const storeDuration = (shown: unknown) => {
+    const toMicros = (shown: unknown) => {
       const n = shown === "" || shown === null || shown === undefined ? NaN : Number(shown);
-      conditionValue.value = Number.isFinite(n)
-        ? Math.round(n * MICROS_PER[durationUnit.value] * 1e6) / 1e6
-        : "";
+      return Number.isFinite(n) ? Math.round(n * MICROS_PER[durationUnit.value] * 1e6) / 1e6 : "";
+    };
+    const storeDuration = (shown: unknown) => {
+      conditionValue.value = toMicros(shown);
       emitAggregationUpdate();
     };
     const onDurationValueChange = (shown: unknown) => storeDuration(shown);
@@ -1937,12 +1962,12 @@ export default defineComponent({
     const revealDurationError = () => {
       if (form) revealFieldErrors(form, ["query_condition.aggregation.having.value"]);
     };
-    // A loaded value shows in the largest unit that keeps it whole.
+    // A value loaded or written from outside shows in the largest unit that keeps it whole.
     watch(
-      isSpanDuration,
-      (on) => {
-        if (!on) return;
-        const stored = conditionValue.value;
+      [isSpanDuration, conditionValue, () => fv("_ui.durationValue")],
+      ([on, stored, shown]) => {
+        const blank = stored === "" || stored === null || stored === undefined;
+        if (!on || toMicros(shown) === (blank ? "" : Number(stored))) return;
         const micros = stored === "" || stored === null ? NaN : Number(stored);
         if (!Number.isFinite(micros)) {
           setFV("_ui.durationValue", "");
@@ -2088,6 +2113,11 @@ export default defineComponent({
     const checkEveryError = shownFieldError(form, "_ui.checkEvery");
     const havingValueError = shownFieldError(form, "query_condition.aggregation.having.value");
     const periodError = shownFieldError(form, "trigger_condition.period");
+    const aggregationAnswerError = shownFieldError(form, "query_condition.aggregation.multi_alert");
+    const promqlAnswerError = shownFieldError(form, "query_condition.promql_multi_alert");
+    const groupAnswerError = computed(() =>
+      localTab.value === "promql" ? promqlAnswerError.value : aggregationAnswerError.value,
+    );
     const havingColumn = form.useStore((s: any) =>
       String(s.values?.query_condition?.aggregation?.having?.column ?? ""),
     );
@@ -2155,24 +2185,39 @@ export default defineComponent({
       original: string;
       expression: string;
       condition: any;
+      others: [string, unknown][];
     } | null>(null);
     const keptThresholdText = computed(() =>
-      keptThreshold.value
+      keptThreshold.value?.expression
         ? t("alerts.form.ruleMode.keptThreshold", {
             expression: raw(keptThreshold.value.expression),
           })
         : "",
     );
+    const RULE_MODE_CLEARS = [
+      "query_condition.promql_warning_value",
+      "trigger_condition.operator",
+      "trigger_condition.threshold",
+    ];
     const keepThresholdInQuery = () => {
       const pc = fv("query_condition.promql_condition");
       const query = (localPromqlQuery.value ?? "").trim();
       const value = pc?.value;
-      if (!query || value === "" || value == null || promqlCompares(query)) return;
+      if (!query || value === "" || value == null) return;
+      const original = localPromqlQuery.value;
+      const condition = { ...pc };
+      const others = RULE_MODE_CLEARS.map((path): [string, unknown] => [path, fv(path)]);
+      if (promqlCompares(query)) {
+        keptThreshold.value = { query: original, original, expression: "", condition, others };
+        return;
+      }
       const operator = PROMQL_OPERATOR[pc.operator] ?? pc.operator ?? ">=";
-      const base = /\b(?:and|or|unless)\b/i.test(query) ? `(${query})` : query;
+      // A "# note" at the end would swallow whatever follows it on the same line.
+      const end = query.includes("#") ? "\n" : "";
+      const base = /\b(?:and|or|unless)\b/i.test(query) ? `(${query}${end})` : `${query}${end}`;
       const expression = `${operator} ${value}`;
-      const next = `${base} ${expression}`;
-      keptThreshold.value = { query: next, original: query, expression, condition: { ...pc } };
+      const next = `${base}${base.endsWith("\n") ? "" : " "}${expression}`;
+      keptThreshold.value = { query: next, original, expression, condition, others };
       updatePromqlQuery(next);
     };
     const onPromRuleModeChange = (enabled: unknown) => {
@@ -2188,8 +2233,13 @@ export default defineComponent({
         const kept = keptThreshold.value;
         keptThreshold.value = null;
         if (kept && localPromqlQuery.value === kept.query) {
-          updatePromqlQuery(kept.original);
+          if (kept.original !== kept.query) updatePromqlQuery(kept.original);
           setFV("query_condition.promql_condition", kept.condition);
+          // One alert per series allows only "at least 1", so the series limit stays out of it.
+          const each = fv("query_condition.promql_multi_alert");
+          kept.others.forEach(([path, value]) => {
+            if (!each || !path.startsWith("trigger_condition")) setFV(path, value);
+          });
           return;
         }
         setFV("query_condition.promql_condition", { column: "value", operator: ">=", value: "" });
@@ -2334,9 +2384,13 @@ export default defineComponent({
           const prefix =
             localTab.value === "promql"
               ? "query_condition.promql_condition"
-              : localTab.value === "custom" && selectedFunction.value !== "total_events"
-                ? "query_condition.aggregation.having"
-                : null;
+              : localTab.value === "sql"
+                ? isMultiAlert.value
+                  ? "query_condition.aggregation.having"
+                  : null
+                : selectedFunction.value !== "total_events"
+                  ? "query_condition.aggregation.having"
+                  : null;
           const operator = prefix ? fv(`${prefix}.operator`) : fv("trigger_condition.operator");
           const value = isSpanDuration.value
             ? fv("_ui.durationValue")
@@ -2831,7 +2885,10 @@ export default defineComponent({
     // next time the user switches back.
     watch(
       () => localTab.value,
-      (tab) => {
+      (tab, before) => {
+        // The forecast's own row text means nothing beside another query.
+        if (before === "promql" && isForecastRowTemplate(String(fv("row_template") ?? "")))
+          setFV("row_template", thresholdSnapshot?.row_template ?? "");
         if (tab === "promql") {
           normalizePromqlMultiAlertFlag();
           if (fv("query_condition.promql_rule_mode")) onPromRuleModeChange(true);
@@ -2913,8 +2970,9 @@ export default defineComponent({
     /** Bridge DISPLAY → STORED MINUTES. The single writer of
      *  trigger_condition.frequency in this component. */
     const setStoredFrequency = (display: number | null): void => {
-      const mins =
-        display != null ? (frequencyMode.value === "hours" ? display * 60 : display) : null;
+      // 2.3 hours is 137.99999999999997 minutes in floating point, which would save as 137.
+      const factor = frequencyMode.value === "hours" ? 60 : 1;
+      const mins = display != null ? Math.round(display * factor * 1e6) / 1e6 : display;
       setFV("trigger_condition.frequency", mins);
     };
 
@@ -2961,7 +3019,6 @@ export default defineComponent({
 
     // computed() so the labels re-resolve on a locale change; the `value`s are
     // the frequency-mode identifiers and stay literal.
-    // Cron is reached from its own "+ Use a cron schedule" link, not the unit list.
     // The field stays narrow; the menu keeps room for long zone names.
     const TIMEZONE_MENU = { minWidth: "18rem" };
     const frequencyUnitOptions = computed(() => [
@@ -3007,7 +3064,7 @@ export default defineComponent({
           setStoredFrequency(hrs); // → hrs * 60 minutes
         } else if (unit === "minutes" && prevMode === "hours") {
           // Converting hours to minutes
-          const mins = Number(checkEveryFrequency.value) * 60;
+          const mins = Math.round(Number(checkEveryFrequency.value) * 60 * 1e6) / 1e6;
           checkEveryFrequency.value = mins;
           setStoredFrequency(mins); // → mins, unchanged
         } else if (unit === "minutes" && prevMode === "cron") {
@@ -3124,24 +3181,6 @@ export default defineComponent({
     // Ensure at least one empty filter condition exists on mount (filters are always visible now)
     // Empty condition is now provided by default form data in useAlertForm.ts
 
-    // Aggregation functions (kept for legacy references)
-    const aggFunctions = [
-      "count",
-      "min",
-      "max",
-      "avg",
-      "sum",
-      "median",
-      "p50",
-      "p75",
-      "p90",
-      "p95",
-      "p99",
-    ];
-
-    // Trigger operators
-    const triggerOperators = ["=", "!=", ">=", ">", "<=", "<", "Contains", "NotContains"];
-
     // Helper to get numeric columns based on selected function
     const getNumericColumns = (cols: any[]) => {
       if (selectedFunction.value === "count" || selectedFunction.value === "total_events") {
@@ -3220,8 +3259,36 @@ export default defineComponent({
       }
 
       // No multi-windows, proceed with tab change
-      localTab.value = tab;
+      switchTab(tab);
       emit("update:tab", tab);
+    };
+
+    // Filters and SQL share one aggregation field, so each keeps its own copy here while another tab is open.
+    const AGGREGATION = "query_condition.aggregation";
+    let tabAggregation: Partial<Record<string, any>> = {};
+    let sqlCopyWaits = false;
+    // The parent seeds the SQL from the Filters values as the tab changes, so SQL's copy goes back after that.
+    const restoreSqlCopy = () => {
+      if (sqlCopyWaits && localTab.value === "sql") setFV(AGGREGATION, tabAggregation.sql);
+      sqlCopyWaits = false;
+    };
+    const switchTab = (tab: "sql" | "promql" | "custom") => {
+      const from = localTab.value;
+      localTab.value = tab;
+      if (from === tab) return;
+      if (from !== "promql" && !sqlCopyWaits) {
+        const left = cloneDeep(fv(AGGREGATION) ?? null);
+        // Filters come back from PromQL as one alert, as they always did.
+        if (from === "custom" && tab === "promql" && left?.multi_alert) left.multi_alert = false;
+        tabAggregation[from] = left;
+      }
+      sqlCopyWaits = tab === "sql" && "sql" in tabAggregation;
+      if (tab !== "custom") return;
+      if ("custom" in tabAggregation) {
+        setFV(AGGREGATION, tabAggregation.custom);
+        onMultiAlertChange(tabAggregation.custom?.multi_alert);
+      }
+      if (props.columns.length) syncMetricColumn(props.columns);
     };
 
     // Helper function to remove a single empty condition if that's the only condition present
@@ -3261,7 +3328,7 @@ export default defineComponent({
       // Wait for next tick to ensure multi-windows are cleared, then switch tab
       nextTick(() => {
         if (pendingTab.value) {
-          localTab.value = pendingTab.value;
+          switchTab(pendingTab.value);
           emit("update:tab", pendingTab.value);
           pendingTab.value = null;
         }
@@ -3392,6 +3459,8 @@ export default defineComponent({
     // When log function mode changes (count / unique_count / avg / etc.)
     // A fill written from outside (an intent, a ready-made alert) calls this so the measure picker follows.
     const syncMeasureFromForm = () => {
+      tabAggregation = {};
+      sqlCopyWaits = false;
       const fn = fv("query_condition.aggregation")?.function;
       selectedFunction.value = props.isAggregationEnabled && fn ? fn : "total_events";
     };
@@ -3483,11 +3552,6 @@ export default defineComponent({
       emitAggregationUpdate();
     };
 
-    // Legacy toggle kept for compatibility — not used in new UI
-    const toggleAggregation = () => {
-      emit("update:isAggregationEnabled", localIsAggregationEnabled.value);
-    };
-
     // Emit aggregation update — read the fresh value off the form (props.inputData
     // is the readonly read-view and can lag / be stale after writeAggregation).
     // `overrides` (R6): for callers that run BEFORE the form is written — i.e. an
@@ -3542,11 +3606,17 @@ export default defineComponent({
     // Watch for SQL editor dialog state changes
     // Sync local state when parent props update (e.g. after loading an existing alert async)
     watch(
-      () => props.tab,
-      (newTab) => {
-        if (newTab && newTab !== localTab.value) {
-          localTab.value = newTab;
+      [() => props.tab, () => JSON.stringify(props.inputData.aggregation ?? null)],
+      ([newTab, aggregation], [, aggregationBefore]) => {
+        if (!newTab || newTab === localTab.value) return restoreSqlCopy();
+        // A fill or a loaded alert brings its own aggregation; the save dialog only picks another tab.
+        if (aggregation === aggregationBefore) {
+          switchTab(newTab);
+          return restoreSqlCopy();
         }
+        tabAggregation = {};
+        sqlCopyWaits = false;
+        localTab.value = newTab;
       },
     );
     watch(
@@ -3589,42 +3659,44 @@ export default defineComponent({
     });
 
     // Sync aggregation state when columns prop changes (async stream load)
-    watch(
-      () => props.columns,
-      (newCols) => {
-        const agg = fv("query_condition.aggregation");
-        if (!isEventBased.value && agg?.having) {
-          const currentCol = agg.having.column;
-          const colExistsInNewStream = currentCol
-            ? newCols.some((c: any) => (typeof c === "string" ? c : c.value) === currentCol)
-            : false;
-          const hasValue = newCols.some(
-            (c: any) => (typeof c === "string" ? c : c.value) === "value",
-          );
+    const syncMetricColumn = (newCols: any[]) => {
+      // On the SQL tab the column names one the query returns, not a stream field.
+      if (localTab.value !== "custom") return;
+      const agg = fv("query_condition.aggregation");
+      if (!isEventBased.value && agg?.having) {
+        const currentCol = agg.having.column;
+        const colExistsInNewStream = currentCol
+          ? newCols.some((c: any) => (typeof c === "string" ? c : c.value) === currentCol)
+          : false;
+        const hasValue = newCols.some(
+          (c: any) => (typeof c === "string" ? c : c.value) === "value",
+        );
 
-          if (currentCol && !colExistsInNewStream) {
-            // Stream changed — previously selected column is no longer valid, clear it
-            // and auto-set to "value" only if the new stream has it
-            writeAggregation((a) => {
-              a.having.column = hasValue ? "value" : "";
-            });
-            emitAggregationUpdate();
-          } else if (!currentCol && hasValue) {
-            // Column not set yet — auto-set to "value" if new stream has it
-            writeAggregation((a) => {
-              a.having.column = "value";
-            });
-            emitAggregationUpdate();
-          }
+        if (currentCol && !colExistsInNewStream) {
+          // Stream changed — previously selected column is no longer valid, clear it
+          // and auto-set to "value" only if the new stream has it
+          writeAggregation((a) => {
+            a.having.column = hasValue ? "value" : "";
+          });
+          emitAggregationUpdate();
+        } else if (!currentCol && hasValue) {
+          // Column not set yet — auto-set to "value" if new stream has it
+          writeAggregation((a) => {
+            a.having.column = "value";
+          });
+          emitAggregationUpdate();
         }
-      },
-    );
+      }
+    };
+    watch(() => props.columns, syncMetricColumn);
 
     // Watch for isAggregationEnabled prop changes (for loading saved alerts)
     watch(
       () => props.isAggregationEnabled,
       (newVal) => {
         localIsAggregationEnabled.value = newVal;
+        // A loaded measure brings its own threshold, so there is nothing left to seed.
+        if (newVal) measureSeedPending = false;
         // Sync all aggregation-dependent UI state when aggregation becomes enabled during load
         // (e.g. editing a logs/traces alert that was saved with avg/sum/etc.)
         if (newVal && props.inputData.aggregation) {
@@ -3652,7 +3724,8 @@ export default defineComponent({
     watch(
       () => props.inputData.aggregation,
       (agg) => {
-        if (isEventBased.value) return; // Only for metrics
+        // Only for metrics, and a plain count keeps an aggregation in the form that it does not use.
+        if (isEventBased.value || !props.isAggregationEnabled) return;
         // conditionOperator/conditionValue are form-backed computeds that already
         // reflect aggregation.having — writing them back here just re-triggers
         // this same deep watcher (setFieldValue doesn't dedup identical values),
@@ -3676,8 +3749,11 @@ export default defineComponent({
         }
         // In measure mode with empty group-by, always reset to >= 1 (field is disabled, user can't edit it)
         // SQL and PromQL count rows and series with these fields, so only Filters resets them.
+        // A starter's fill reaches here a tick before the picker follows it, so the switch must agree.
         const inMeasureMode =
-          localTab.value === "custom" && selectedFunction.value !== "total_events";
+          localTab.value === "custom" &&
+          props.isAggregationEnabled &&
+          selectedFunction.value !== "total_events";
         const groupByEmpty = isEventBased.value
           ? !hasLogGroupByFields.value
           : !hasMetricGroupByFields.value;
@@ -3843,10 +3919,7 @@ export default defineComponent({
       handleCancelClearMultiWindows,
       // Aggregation & inline condition
       localIsAggregationEnabled,
-      aggFunctions,
-      triggerOperators,
       numericColumns,
-      toggleAggregation,
       emitAggregationUpdate,
       emitPromqlConditionUpdate,
       // V3.1 inline condition
@@ -3871,6 +3944,8 @@ export default defineComponent({
       groupQuestionHelp,
       groupAnswer,
       countErrorTest,
+      groupAnswerError,
+      promqlAnswerError,
       countTestIds,
       countOperators,
       countRuleOn,

@@ -77,6 +77,34 @@ describe("AlertStreamContents", () => {
     },
   );
 
+  it("leaves the last event out when nothing dates it, instead of waiting forever", async () => {
+    answer([], 12);
+    const w = mountLine("logs");
+    await flushPromises();
+    expect(w.find('[data-test="add-alert-stream-contents-last-loading"]').exists()).toBe(false);
+    expect(w.get('[data-test="add-alert-stream-contents-line"]').text()).toMatch(/^12 in 24 h/);
+  });
+
+  it("states no 24 h count when a range limit cut the search", async () => {
+    stream.mockImplementation((req: { queryReq: { query: { size: number } } }, h: Handlers) => {
+      const counting = req.queryReq.query.size === 1;
+      if (counting)
+        h.data(
+          {},
+          { type: "search_response_metadata", content: { results: { is_partial: true } } },
+        );
+      const hits = counting ? [{ n: 12 }] : [event];
+      h.data({}, { type: "search_response_hits", content: { results: { hits } } });
+      h.complete();
+    });
+    const w = mountLine("logs");
+    await flushPromises();
+    const line = w.get('[data-test="add-alert-stream-contents-line"]').text();
+    expect(line).toContain("Last event");
+    expect(line).not.toContain("24 h");
+    expect(w.find('[data-test="add-alert-stream-contents-count-loading"]').exists()).toBe(false);
+  });
+
   it("opens to the labels and events it already loaded, without searching again", async () => {
     getStream.mockResolvedValue({
       schema: [

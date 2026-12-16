@@ -18,6 +18,7 @@ describe("AlertEditActions clone", () => {
       props: {
         header: { setFireOpen() {}, fireOpen: false, fireNow() {}, clone() {} } as any,
         name: "cpu_high",
+        part: "more",
       },
       global: {
         stubs: {
@@ -31,5 +32,30 @@ describe("AlertEditActions clone", () => {
     await wrapper.find('[data-test="add-alert-more-clone"]').trigger("click");
     const input = wrapper.findComponent({ name: "OInput" });
     expect(input.props("modelValue")).toBe("cpu_high_copy");
+  });
+});
+
+describe("AlertEditActions edit JSON", () => {
+  it.each([
+    [true, false],
+    [false, true],
+  ])("with hideJson %s the JSON item is shown: %s", (hideJson, shown) => {
+    const wrapper = mount(AlertEditActions, {
+      props: {
+        header: { setFireOpen() {}, fireOpen: false, fireNow() {}, clone() {} } as any,
+        name: "cpu_high",
+        part: "more",
+        hideJson,
+      },
+      global: {
+        stubs: {
+          ODropdownItem: ItemStub,
+          ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+          ODialog: { template: "<div><slot /></div>" },
+          ExportResourceDialog: true,
+        },
+      },
+    });
+    expect(wrapper.find('[data-test="add-alert-more-edit-json"]').exists()).toBe(shown);
   });
 });

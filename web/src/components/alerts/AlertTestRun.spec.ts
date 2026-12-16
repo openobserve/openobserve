@@ -33,6 +33,7 @@ vi.mock("@/services/alert_destination", () => ({
   default: { testSend: (...a: unknown[]) => testSend(...a) },
 }));
 const splitRun = vi.fn();
+const splitPartial = vi.hoisted(() => ({ value: false }));
 vi.mock("@/composables/alerts/useAlertStreamQuery", async () => {
   const { ref } = await import("vue");
   const state = ref("idle");
@@ -41,6 +42,7 @@ vi.mock("@/composables/alerts/useAlertStreamQuery", async () => {
     useAlertStreamQuery: () => ({
       state,
       hits,
+      partial: splitPartial,
       cancel: () => {},
       run: (req: unknown) => {
         splitRun(req);
@@ -98,6 +100,35 @@ describe("AlertTestRun", () => {
     expect(evaluate).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { whole: true, cut: false },
+    { whole: false, cut: true },
+  ])(
+    "splits a real-time day by value only when the whole day was read: $whole",
+    async ({ whole, cut }) => {
+      splitPartial.value = cut;
+      const conditions = {
+        filterType: "group",
+        logicalOperator: "AND",
+        conditions: [
+          { filterType: "condition", column: "reason", operator: "in", value: ["Killing", "OOM"] },
+        ],
+      };
+      const body = { ...BODY, is_real_time: true, query_condition: { type: "custom", conditions } };
+      evaluate.mockResolvedValue({ data: { ...grouped, is_real_time: true } });
+      const run = createAlertTestRun();
+      run.currentKey.value = testRunKey(body);
+      const wrapper = mount(AlertTestRun, {
+        props: { body, destinations: [] },
+        global: { plugins: [i18n, store], provide: { [ALERT_TEST_RUN_KEY]: run } },
+      });
+      await flushPromises();
+      expect(wrapper.find('[data-test="alert-test-run-by-value"]').exists()).toBe(whole);
+      splitPartial.value = false;
+      splitRun.mockClear();
+    },
+  );
+
   it("splits a real-time day by the filter's values and counts the day from that split", async () => {
     const group = {
       filterType: "group",
@@ -120,7 +151,11 @@ describe("AlertTestRun", () => {
     evaluate.mockResolvedValue({ data: realTime });
     const run = createAlertTestRun();
     run.currentKey.value = testRunKey(body);
-    run.eventDay.value = { events: 880, windows: [{ events: 880, minutes: 60 }], startMs: 1000 };
+    run.eventDay.value = {
+      events: 880,
+      windows: [{ startMs: 0, events: 880, minutes: 60 }],
+      startMs: 1000,
+    };
     const wrapper = mount(AlertTestRun, {
       props: { body, destinations: [] },
       global: { plugins: [i18n, store], provide: { [ALERT_TEST_RUN_KEY]: run } },
@@ -130,6 +165,13 @@ describe("AlertTestRun", () => {
     expect(splitRun.mock.calls[0][0].sql).toContain("WHERE reason IN ('Killing', 'OOM')");
     expect(text(wrapper, "by-value")).toBe("Of these: Killing 900 and OOM 0.");
     expect(text(wrapper, "summary")).toContain("900 matching events");
+
+    // An edited filter drops the breakdown: its new value was never searched.
+    group.conditions = [{ ...group.conditions[0], value: ["Killing", "Evicted"] }];
+    run.currentKey.value = "edited";
+    await wrapper.setProps({ body: JSON.parse(JSON.stringify(body)) });
+    expect(wrapper.find('[data-test="alert-test-run-by-value"]').exists()).toBe(false);
+    expect(splitRun).toHaveBeenCalledTimes(1);
   });
 
   it("states its promise, takes focus on open and closes on Escape", async () => {
@@ -148,6 +190,14 @@ describe("AlertTestRun", () => {
     await wrapper.find('[data-test="alert-test-run"]').trigger("keydown", { key: "Escape" });
     expect(wrapper.emitted("close")).toHaveLength(1);
     wrapper.unmount();
+  });
+
+  it("shows no day strip when no check was due", async () => {
+    evaluate.mockResolvedValue({ data: { ...grouped, checks: [], end: 0 } });
+    const { wrapper } = mountRun();
+    await flushPromises();
+    expect(text(wrapper, "summary")).toBe("No check was due in the last 24 hours.");
+    expect(wrapper.find('[data-test="alert-test-run-day"]').exists()).toBe(false);
   });
 
   it("says the stream had no data when an unfiltered day found nothing", async () => {

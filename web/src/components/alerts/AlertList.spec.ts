@@ -2646,6 +2646,9 @@ describe("AlertList - filters from the Overview links", () => {
       wrapper.vm.stateFilters = [];
       await flushPromises();
       expect(wrapper.find('[data-test="alert-list-status-unavailable"]').exists()).toBe(true);
+      // An unread state is unknown, so the row must not claim the alert never ran.
+      expect(wrapper.find('[data-test="alert-list-Alert 93-update-alert"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="alert-list-Alert 93-last-outcome"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
 
       // A search that empties a folder holding alerts is a filtered list, not a first run.
@@ -3296,6 +3299,10 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
       const add = wrapper.find('[data-test="alert-list-add-alert-btn"]');
       expect(add.attributes("disabled")).toBeDefined();
       expect(wrapper.find('[data-test="alert-list-add-anomaly-lock"]').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+      await flushPromises();
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
     });
 
     it("locks editing anomaly rows but not scheduled ones", async () => {

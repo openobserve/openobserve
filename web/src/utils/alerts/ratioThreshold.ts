@@ -18,25 +18,62 @@ export interface ValueRange {
   min: number;
   max: number;
   fractional: boolean;
+  /** Some windows drew no point, so what their checks read is not in the range. */
+  gaps?: boolean;
+}
+
+/** The range a chart covers and the window each of its points stands for, in true milliseconds. */
+export interface ChartWindows {
+  startMs: number;
+  endMs: number;
+  bucketMs: number;
+  /** A drawn x value as a true time. */
+  toMs: (drawn: unknown) => number | null;
 }
 
 // A utilisation ratio can pass 1 (a pod over its limit), so up to 2 still reads as a ratio.
 const RATIO_CEILING = 2;
 
-/** The range across every numeric `[time, value]` point of the drawn series; null when none is a number. */
-export function seriesValueRange(series: ReadonlyArray<{ data?: unknown }>): ValueRange | null {
-  const values = series.flatMap(({ data }) => (Array.isArray(data) ? data : []));
-  const numbers = values
-    .map((point) => (Array.isArray(point) ? point[1] : point))
-    .filter((raw) => raw !== null && raw !== undefined && raw !== "")
-    .map(Number)
-    .filter(Number.isFinite);
+const numberOf = (point: unknown): number => {
+  const value = Array.isArray(point) ? point[1] : point;
+  return value === null || value === undefined || value === "" ? NaN : Number(value);
+};
+
+/**
+ * The range across every numeric `[time, value]` point of the drawn series; null when none is a number.
+ * With `windows`, a point whose window the chart covers only in part is left out.
+ */
+export function seriesValueRange(
+  series: ReadonlyArray<{ data?: unknown }>,
+  windows?: ChartWindows,
+): ValueRange | null {
+  const starts: number[] = [];
+  const whole = (point: unknown): boolean => {
+    const at = windows && Array.isArray(point) ? windows.toMs(point[0]) : null;
+    if (!windows || at === null) return true;
+    if (at < windows.startMs || at + windows.bucketMs > windows.endMs) return false;
+    starts.push(at);
+    return true;
+  };
+  const perSeries = series.map(({ data }) =>
+    (Array.isArray(data) ? data : [])
+      .filter((point) => Number.isFinite(numberOf(point)) && whole(point))
+      .map(numberOf),
+  );
+  const numbers = perSeries.flat();
   if (!numbers.length) return null;
+  const first = starts[0];
+  const expected =
+    windows && first !== undefined
+      ? Math.floor((first - windows.startMs) / windows.bucketMs) +
+        Math.floor((windows.endMs - first) / windows.bucketMs)
+      : 0;
   // A reduce, not Math.min(...): a 500-series preview passes the engine's argument limit.
   return {
     min: numbers.reduce((a, b) => Math.min(a, b)),
     max: numbers.reduce((a, b) => Math.max(a, b)),
     fractional: numbers.some((value) => !Number.isInteger(value)),
+    ...(perSeries.some((values) => values.length < expected) ? { gaps: true } : {}),
   };
 }
 

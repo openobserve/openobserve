@@ -127,24 +127,12 @@ export const removeExpressionOperand = (expression: string, id: string): string 
       .replace(/(?:&&|\|\|)\s*\)/g, ")")
       .replace(/^\s*(?:&&|\|\|)/, "")
       .replace(/(?:&&|\|\|)\s*$/, "")
-      .replace(/(&&|\|\|)\s+(?:&&|\|\|)/g, "$1")
+      .replace(/!\s*(?=&&|\|\||\)|$)/g, "")
+      // AND binds tighter, so the term that lost its operand still stands beside an OR.
+      .replace(/(&&|\|\|)\s*(&&|\|\|)/g, (_, a: string, b: string) => (a === b ? a : "||"))
       .replace(/\s+/g, " ");
   }
 
-  // Removing from the backend's fully-nested canonical form can still leave the
-  // parens unbalanced; fall back to a flat AND join (the backend re-canonicalizes
-  // on save anyway).
-  let balance = 0;
-  for (const ch of s) {
-    if (ch === "(") balance += 1;
-    else if (ch === ")") balance -= 1;
-  }
-  if (balance !== 0 || /(?:^|\()\s*(?:&&|\|\|)|(?:&&|\|\|)\s*(?:\)|$)/.test(s)) {
-    return out
-      .filter((t): t is Extract<ExpressionToken, { kind: "operand" }> => t.kind === "operand")
-      .map((t) => `{${t.id}}`)
-      .join(" && ");
-  }
   return s.trim();
 };
 

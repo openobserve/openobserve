@@ -16458,29 +16458,6 @@
       "histogramAvg": "moyenne de {metric}",
       "ofRate": "{fn} de {metric} par seconde"
     },
-    "readBack": {
-      "eventsIn": "{condition} correspondance sur {window}",
-      "sqlRows": "la requête renvoie {op} {value} ligne sur les {window} écoulées | la requête renvoie {op} {value} lignes sur les {window} écoulées",
-      "sqlRowValue": "la requête renvoie une ligne où {field} est {op} {value} sur les {window} écoulées",
-      "promql": "la valeur est {op} {value}",
-      "realtime": "un événement correspondant arrive",
-      "hold": ", pendant au moins {duration}",
-      "everyMinutes": "vérifiée toutes les {count} min",
-      "everyHours": "vérifiée toutes les {count} h",
-      "cron": "vérifiée selon la planification cron {cron}",
-      "asItHappens": "vérifiée à l'arrivée des événements",
-      "cooldown": ", au plus une fois toutes les {duration}",
-      "measureIs": "{measure} est {op} {value} sur les {window} écoulées",
-      "condition": "Se déclenche lorsque {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Se déclenche lorsque cette requête renvoie une ligne",
-      "firesRows": "Se déclenche lorsque cette requête renvoie {op} {value} ligne | Se déclenche lorsque cette requête renvoie {op} {value} lignes",
-      "firesAnySeries": "Se déclenche lorsque cette requête renvoie une série",
-      "firesSeries": "Se déclenche lorsque cette requête renvoie {op} {value} série | Se déclenche lorsque cette requête renvoie {op} {value} séries",
-      "firesValue": "Se déclenche lorsque la valeur de cette requête est {op} {value}",
-      "checksEvery": "Vérifie toutes les {every} sur les {window} écoulées{cooldown}",
-      "checksCron": "Vérifie selon la planification cron {cron} sur les {window} écoulées{cooldown}",
-      "checksCooldown": " · au plus une fois toutes les {duration}"
-    },
     "editMode": {
       "muteFor": "Mettre en sourdine pendant",
       "muteDuration": "Durée de la sourdine",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Créer une nouvelle alerte",
       "libraryDescription": "Alertes prêtes à l'emploi adaptées à vos données",
-      "aiDescription": "Décrivez-la ; vous vérifiez avant l'enregistrement.",
       "formName": "Le formulaire",
       "formDescription": "Construisez-la étape par étape",
       "anotherWay": "Commencer autrement",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Vous avez une nouvelle alerte non enregistrée.",
       "draftWaitingSince": "Vous avez une nouvelle alerte non enregistrée depuis le {date}.",
       "addSelected": "Ajouter {count} alerte | Ajouter {count} alertes",
-      "createWithAi": "Créer avec l'IA",
       "library": "Bibliothèque"
-    },
-    "ai": {
-      "describe": "Décrivez l'alerte",
-      "try": "Essayer",
-      "draft": "Brouillon",
-      "example": {
-        "logsJump": "Le volume de logs de {stream} dépasse largement la normale",
-        "logsSilent": "Aucun log de {stream} pendant 15 minutes",
-        "metricsJump": "{stream} dépasse largement la normale",
-        "metricsSilent": "{stream} cesse de transmettre pendant 15 minutes",
-        "tracesSlower": "Les requêtes de {stream} deviennent bien plus lentes que d'habitude",
-        "tracesSilent": "Aucun span de {stream} pendant 15 minutes"
-      },
-      "stop": "Arrêter",
-      "continueInChat": "Continuer dans le chat",
-      "editInForm": "Modifier dans le formulaire",
-      "create": "Créer une alerte",
-      "created": "Alerte {name} créée",
-      "unknownDestination": "Aucune destination nommée {name} n'existe",
-      "unknownDestinations": "Aucune destination nommée {names}, donc rien n'a été créé | Aucune des destinations nommées {names} n'existe, donc rien n'a été créé",
-      "destinationsRefused": "Impossible de vérifier les destinations, donc rien n'a été créé"
     },
     "library": {
       "detailApply": "Appliquer au formulaire",
@@ -37972,28 +37926,6 @@
       "more": "et {count} de plus | et {count} de plus",
       "nobodyTold": "Personne ne sera prévenu : les déclenchements apparaissent uniquement dans l'historique des alertes"
     }
-  },
-  "aiDraft": {
-    "drafting": "Rédaction…",
-    "checking": "Test sur les 24 dernières heures…",
-    "earlierSteps": "{count} étape précédente | {count} étapes précédentes",
-    "editPrompt": "Modifier le prompt",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Ouvrir",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "La rédaction s'est arrêtée avant la fin",
-      "streamReason": "La rédaction s'est arrêtée avant la fin : {reason}",
-      "invalid": "Le brouillon a échoué à ses vérifications deux fois : {reason} | Le brouillon a échoué à ses vérifications deux fois : {reason}, et {count} problème de plus | Le brouillon a échoué à ses vérifications deux fois : {reason}, et {count} problèmes de plus",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Envoyer"
   },
   "createStarter": {
     "matchCount": "{count} correspond à vos données | {count} correspondent à vos données",

@@ -16458,29 +16458,6 @@
       "histogramAvg": "Durchschnitt von {metric}",
       "ofRate": "{fn} von {metric} pro Sekunde"
     },
-    "readBack": {
-      "eventsIn": "es einen Treffer für {condition} in {window} gibt",
-      "sqlRows": "die Abfrage {op} {value} Zeile in {window} liefert | die Abfrage {op} {value} Zeilen in {window} liefert",
-      "sqlRowValue": "die Abfrage eine Zeile liefert, in der {field} {op} {value} in {window} ist",
-      "promql": "der Wert {op} {value} ist",
-      "realtime": "ein passendes Ereignis eintrifft",
-      "hold": ", für mindestens {duration}",
-      "everyMinutes": "Prüfung alle {count} min",
-      "everyHours": "Prüfung alle {count} h",
-      "cron": "Prüfung nach dem Cron-Zeitplan {cron}",
-      "asItHappens": "Prüfung bei Eintreffen von Ereignissen",
-      "cooldown": ", höchstens einmal alle {duration}",
-      "measureIs": "{measure} {op} {value} über {window} ist",
-      "condition": "Löst aus, wenn {what}{hold}. {schedule}{cooldown}.",
-      "firesAnyRow": "Löst aus, wenn diese Abfrage eine Zeile liefert",
-      "firesRows": "Löst aus, wenn diese Abfrage {op} {value} Zeile liefert | Löst aus, wenn diese Abfrage {op} {value} Zeilen liefert",
-      "firesAnySeries": "Löst aus, wenn diese Abfrage eine Serie liefert",
-      "firesSeries": "Löst aus, wenn diese Abfrage {op} {value} Serie liefert | Löst aus, wenn diese Abfrage {op} {value} Serien liefert",
-      "firesValue": "Löst aus, wenn der Wert dieser Abfrage {op} {value} ist",
-      "checksEvery": "Prüft alle {every} über die letzten {window}{cooldown}",
-      "checksCron": "Prüft nach dem Cron-Zeitplan {cron} über die letzten {window}{cooldown}",
-      "checksCooldown": " · höchstens einmal alle {duration}"
-    },
     "editMode": {
       "muteFor": "Stummschalten für",
       "muteDuration": "Stummschaltdauer",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Neuen Alarm starten",
       "libraryDescription": "Fertige Alarme, die zu Ihren Daten passen",
-      "aiDescription": "Beschreiben Sie ihn; Sie prüfen ihn, bevor er gespeichert wird",
       "formName": "Das Formular",
       "formDescription": "Schritt für Schritt erstellen",
       "anotherWay": "Anders starten",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Sie haben einen ungespeicherten neuen Alarm.",
       "draftWaitingSince": "Sie haben einen ungespeicherten neuen Alarm vom {date}.",
       "addSelected": "{count} Alarm hinzufügen | {count} Alarme hinzufügen",
-      "createWithAi": "Mit KI erstellen",
       "library": "Bibliothek"
-    },
-    "ai": {
-      "describe": "Alarm beschreiben",
-      "try": "Versuchen",
-      "draft": "Entwurf",
-      "example": {
-        "logsJump": "Das Log-Volumen in {stream} steigt deutlich über das Übliche",
-        "logsSilent": "Keine Logs von {stream} für 15 Minuten",
-        "metricsJump": "{stream} steigt deutlich über das Übliche",
-        "metricsSilent": "{stream} meldet sich 15 Minuten lang nicht mehr",
-        "tracesSlower": "Anfragen in {stream} werden deutlich langsamer als üblich",
-        "tracesSilent": "Keine Spans von {stream} für 15 Minuten"
-      },
-      "stop": "Stopp",
-      "continueInChat": "Im Chat fortsetzen",
-      "editInForm": "Im Formular bearbeiten",
-      "create": "Alarm erstellen",
-      "created": "Alarm {name} erstellt",
-      "unknownDestination": "Es gibt kein Ziel namens {name}",
-      "unknownDestinations": "Kein Ziel namens {names}, daher wurde nichts erstellt | Keine Ziele namens {names}, daher wurde nichts erstellt",
-      "destinationsRefused": "Es konnte nicht geprüft werden, wer benachrichtigt werden soll, daher wurde nichts erstellt"
     },
     "library": {
       "detailApply": "Auf Formular anwenden",
@@ -37972,28 +37926,6 @@
       "more": "und {count} weitere | und {count} weitere",
       "nobodyTold": "Niemand wird benachrichtigt: Auslösungen erscheinen nur im Alarmverlauf"
     }
-  },
-  "aiDraft": {
-    "drafting": "Entwurf wird erstellt…",
-    "checking": "Wird an den letzten 24 Stunden getestet…",
-    "earlierSteps": "{count} früherer Schritt | {count} frühere Schritte",
-    "editPrompt": "Prompt bearbeiten",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Öffnen",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "Der Entwurf wurde vor dem Abschluss abgebrochen",
-      "streamReason": "Der Entwurf wurde vor dem Abschluss abgebrochen: {reason}",
-      "invalid": "Der Entwurf hat seine Prüfungen zweimal nicht bestanden: {reason} | Der Entwurf hat seine Prüfungen zweimal nicht bestanden: {reason}, und {count} weiteres Problem | Der Entwurf hat seine Prüfungen zweimal nicht bestanden: {reason}, und {count} weitere Probleme",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Senden"
   },
   "createStarter": {
     "matchCount": "{count} passt zu Ihren Daten | {count} passen zu Ihren Daten",

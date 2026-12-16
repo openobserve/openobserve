@@ -485,6 +485,16 @@ describe("insertLabelIntoPromql", () => {
     [`sum by (k8s_node_name) (x)`, undefined, `sum by (k8s_node_name) (x)`],
     [`rate(${m}_extra[5m])`, "n1", `rate(${m}_extra[5m])`],
     [`${m}{path=~"a{2}"}`, "n1", `${m}{path=~"a{2}", k8s_node_name="n1"}`],
+    [
+      `sum by (svc) (rate(${m}{code="500"}[5m])) / sum by (svc) (rate(${m}[5m]))`,
+      "n1",
+      `sum by (svc) (rate(${m}{code="500", k8s_node_name="n1"}[5m])) / sum by (svc) (rate(${m}{k8s_node_name="n1"}[5m]))`,
+    ],
+    [
+      `sum by (svc) (rate(${m}{code="500"}[5m])) / sum by (svc) (rate(${m}[5m]))`,
+      undefined,
+      `sum by (svc, k8s_node_name) (rate(${m}{code="500"}[5m])) / sum by (svc, k8s_node_name) (rate(${m}[5m]))`,
+    ],
   ])("%s + %s", (query, value, expected) => {
     expect(insertLabelIntoPromql(query, m, "k8s_node_name", value)).toBe(expected);
   });

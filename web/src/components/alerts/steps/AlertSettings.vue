@@ -619,6 +619,21 @@ export default defineComponent({
     const initialPendingPeriodUnit: "minutes" | "hours" =
       initialPendingPeriodRaw >= 60 && initialPendingPeriodRaw % 60 === 0 ? "hours" : "minutes";
     const pendingPeriodUnit = ref<"minutes" | "hours">(initialPendingPeriodUnit);
+    const holdDraft = ref<string | number | null>(null);
+
+    // The form can load, or bring back a draft, after setup: the shown number and the stored minutes name the unit.
+    watch(
+      () => [Number(fv("_ui.pendingPeriod")), Number(fv("pending_period_sec"))],
+      ([shown, minutes]) => {
+        if (!(shown > 0) || !(minutes > 0)) return;
+        if (minutes === shown) pendingPeriodUnit.value = "minutes";
+        else if (minutes === shown * 60) pendingPeriodUnit.value = "hours";
+        else return;
+        // Typed text such as "2." stays as typed; a value from outside replaces it.
+        if (Number(holdDraft.value) !== shown) holdDraft.value = null;
+      },
+      { immediate: true },
+    );
 
     const pendingPeriodUnitOptions = computed(() => [
       { label: t("alerts.form.units.minutes"), value: "minutes" },
@@ -642,7 +657,6 @@ export default defineComponent({
       setStoredPendingPeriod(parsed);
     };
     // 0 means Must last is off: the field reads empty with an "Off" placeholder until typed into.
-    const holdDraft = ref<string | number | null>(null);
     const holdAmount = (value: unknown): string | number => {
       if (holdDraft.value !== null) return holdDraft.value;
       return Number(value) === 0 || value === null || value === undefined
@@ -1053,10 +1067,10 @@ export default defineComponent({
     const silence = useDurationField("trigger_condition.silence", "min", ["min", "h"]);
     // A wait nobody chose (not typed here, not saved) follows Check every up, and back down to
     // where it started, so it never reads amber; a chosen one stays put and the amber line says why.
-    const silenceTyped = ref(false);
-    const silenceChosen = () => silenceTyped.value || !!fv("id");
+    // Kept in the form, so a continued draft still knows the wait was typed.
+    const silenceChosen = () => fv("_ui.silenceTyped") === true || !!fv("id");
     const onSilenceAmount = (value: unknown, field: { handleChange: (v: unknown) => void }) => {
-      silenceTyped.value = true;
+      setFV("_ui.silenceTyped", true);
       silence.onAmount(value, field);
     };
     let silenceFollow: { base: number; written: number } | null = null;

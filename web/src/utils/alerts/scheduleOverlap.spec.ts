@@ -3,7 +3,14 @@
 import { describe, it, expect } from "vitest";
 import i18n from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
-import { checkGapNote, cronRuns, cronTimelineWords, scheduleOverlap } from "./scheduleOverlap";
+import {
+  browserCron,
+  isServerCron,
+  checkGapNote,
+  cronRuns,
+  cronTimelineWords,
+  scheduleOverlap,
+} from "./scheduleOverlap";
 
 const t = i18n.global.t as unknown as TranslateFn;
 
@@ -57,4 +64,38 @@ describe("cronRuns", () => {
   it("returns null for a cron that does not parse", () => {
     expect(cronRuns("nope", "UTC", now)).toBeNull();
   });
+  it.each([8, 10, 12, 16])("finds the night and the weekend when opened at %i:00", (hour) => {
+    const opened = Date.UTC(2026, 0, 5, hour);
+    expect(cronRuns("0 */10 8-20 * * *", "UTC", opened)).toEqual({ shortest: 10, longest: 670 });
+    expect(cronRuns("0 */5 * * * MON-FRI", "UTC", opened)).toEqual({ shortest: 5, longest: 2885 });
+  });
+  it("measures runs that are not on the hour's first minute", () => {
+    expect(cronRuns("0 5,20 * * * *", "UTC", now)).toEqual({ shortest: 15, longest: 45 });
+    expect(cronRuns("@weekly", "UTC", now)).toEqual({ shortest: 10080, longest: 10080 });
+  });
+});
+
+describe("browserCron", () => {
+  it.each([
+    ["0 0 9 * * 1-5", "0 0 9 * * 0-4"],
+    ["0 0 9 * * 1,7", "0 0 9 * * 0,6"],
+    ["0 0 9 * * 2/2", "0 0 9 * * 1-6/2"],
+    ["0 0 9 * * 2-6/2", "0 0 9 * * 1-5/2"],
+    ["0 0 9 * * */2", "0 0 9 * * */2"],
+    ["0 0 9 * * MON-FRI", "0 0 9 * * MON-FRI"],
+    ["0 0 9 ? * ?", "0 0 9 ? * ?"],
+    ["0 0 9 * * 2 2026,2028", "0 0 9 * * 1"],
+  ])("reads the server's %s as %s", (cron, expected) => {
+    expect(browserCron(cron)).toBe(expected);
+  });
+});
+
+describe("isServerCron", () => {
+  it.each([
+    ["0 0 9 * * *", true],
+    ["0 0 9 * * * *", true],
+    [" @daily ", true],
+    ["0 9 * * *", false],
+    ["@midnight", false],
+  ])("%s → %s", (cron, accepted) => expect(isServerCron(cron)).toBe(accepted));
 });

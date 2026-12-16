@@ -16456,29 +16456,6 @@
       "histogramAvg": "ค่าเฉลี่ยของ {metric}",
       "ofRate": "{fn} ของ {metric} ต่อวินาที"
     },
-    "readBack": {
-      "eventsIn": "{condition} ตรงกันใน {window}",
-      "sqlRows": "คิวรีส่งคืน {op} {value} แถวใน {window} | คิวรีส่งคืน {op} {value} แถวใน {window}",
-      "sqlRowValue": "คิวรีส่งคืนแถวที่ {field} เป็น {op} {value} ใน {window}",
-      "promql": "ค่าคือ {op} {value}",
-      "realtime": "มีเหตุการณ์ที่ตรงกันมาถึง",
-      "hold": ", เป็นเวลาอย่างน้อย {duration}",
-      "everyMinutes": "ตรวจสอบทุก {count} นาที",
-      "everyHours": "ตรวจสอบทุก {count} ชม.",
-      "cron": "ตรวจสอบตามกำหนดการ cron {cron}",
-      "asItHappens": "ตรวจสอบเมื่อเหตุการณ์มาถึง",
-      "cooldown": ", ไม่เกินหนึ่งครั้งทุก {duration}",
-      "measureIs": "{measure} คือ {op} {value} ในช่วง {window}",
-      "condition": "จะแจ้งเตือนเมื่อ {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "แจ้งเตือนเมื่อคิวรีนี้ส่งคืนแถว",
-      "firesRows": "แจ้งเตือนเมื่อคิวรีนี้ส่งคืน {op} {value} แถว | แจ้งเตือนเมื่อคิวรีนี้ส่งคืน {op} {value} แถว",
-      "firesAnySeries": "แจ้งเตือนเมื่อคิวรีนี้ส่งคืนซีรีส์",
-      "firesSeries": "แจ้งเตือนเมื่อคิวรีนี้ส่งคืน {op} {value} ซีรีส์ | แจ้งเตือนเมื่อคิวรีนี้ส่งคืน {op} {value} ซีรีส์",
-      "firesValue": "แจ้งเตือนเมื่อค่าของคิวรีนี้เป็น {op} {value}",
-      "checksEvery": "ตรวจสอบทุก {every} ใน {window} ล่าสุด{cooldown}",
-      "checksCron": "ตรวจสอบตามกำหนดการ cron {cron} ใน {window} ล่าสุด{cooldown}",
-      "checksCooldown": " · ไม่เกินหนึ่งครั้งทุก {duration}"
-    },
     "editMode": {
       "muteFor": "ปิดเสียงแจ้งเตือนเป็นเวลา",
       "muteDuration": "ระยะเวลาปิดเสียงแจ้งเตือน",
@@ -37861,7 +37838,6 @@
     "shell": {
       "dialogTitle": "เริ่มสร้างการแจ้งเตือนใหม่",
       "libraryDescription": "การแจ้งเตือนสำเร็จรูปที่ตรงกับข้อมูลของคุณ",
-      "aiDescription": "อธิบายรายละเอียด แล้วคุณจะได้ตรวจสอบก่อนบันทึก",
       "formName": "แบบฟอร์ม",
       "formDescription": "สร้างทีละขั้นตอน",
       "anotherWay": "เริ่มด้วยวิธีอื่น",
@@ -37869,29 +37845,7 @@
       "draftWaiting": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึก.",
       "draftWaitingSince": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึกตั้งแต่ {date}.",
       "addSelected": "เพิ่มการแจ้งเตือน {count} รายการ | เพิ่มการแจ้งเตือน {count} รายการ",
-      "createWithAi": "สร้างด้วย AI",
       "library": "ไลบรารี"
-    },
-    "ai": {
-      "describe": "อธิบายการแจ้งเตือน",
-      "try": "ลอง",
-      "draft": "ฉบับร่าง",
-      "example": {
-        "logsJump": "ปริมาณล็อกใน {stream} พุ่งสูงกว่าปกติมาก",
-        "logsSilent": "ไม่มีล็อกจาก {stream} เป็นเวลา 15 นาที",
-        "metricsJump": "{stream} เพิ่มขึ้นสูงกว่าปกติมาก",
-        "metricsSilent": "{stream} หยุดรายงานเป็นเวลา 15 นาที",
-        "tracesSlower": "คำขอใน {stream} ช้าลงกว่าปกติมาก",
-        "tracesSilent": "ไม่มีสแปนจาก {stream} เป็นเวลา 15 นาที"
-      },
-      "stop": "หยุด",
-      "continueInChat": "ดำเนินการต่อในแชต",
-      "editInForm": "แก้ไขในแบบฟอร์ม",
-      "create": "สร้างการแจ้งเตือน",
-      "created": "สร้างการแจ้งเตือน {name} แล้ว",
-      "unknownDestination": "ไม่มีปลายทางชื่อ {name}",
-      "unknownDestinations": "ไม่มีปลายทางชื่อ {names} จึงไม่ได้สร้างรายการใด | ไม่มีปลายทางชื่อ {names} จึงไม่ได้สร้างรายการใด",
-      "destinationsRefused": "ไม่สามารถตรวจสอบผู้รับแจ้งได้ จึงไม่ได้สร้างรายการใด"
     },
     "library": {
       "detailApply": "นำไปใช้กับแบบฟอร์ม",
@@ -37970,28 +37924,6 @@
       "more": "และอีก {count} รายการ | และอีก {count} รายการ",
       "nobodyTold": "จะไม่มีการแจ้งเตือนถึงใคร: รายการที่กำลังแจ้งเตือนจะแสดงเฉพาะในประวัติการแจ้งเตือน"
     }
-  },
-  "aiDraft": {
-    "drafting": "กำลังร่าง…",
-    "checking": "กำลังทดสอบกับข้อมูล 24 ชั่วโมงล่าสุด…",
-    "earlierSteps": "{count} ขั้นตอนก่อนหน้า | {count} ขั้นตอนก่อนหน้า",
-    "editPrompt": "แก้ไขพรอมต์",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "เปิด",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "การร่างหยุดก่อนที่จะเสร็จสิ้น",
-      "streamReason": "การร่างหยุดก่อนที่จะเสร็จสิ้น: {reason}",
-      "invalid": "การร่างไม่ผ่านการตรวจสอบสองครั้ง: {reason} | การร่างไม่ผ่านการตรวจสอบสองครั้ง: {reason} และมีปัญหาอื่นอีก {count} รายการ | การร่างไม่ผ่านการตรวจสอบสองครั้ง: {reason} และมีปัญหาอื่นอีก {count} รายการ",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "ส่ง"
   },
   "createStarter": {
     "matchCount": "มี {count} รายการที่ตรงกับข้อมูลของคุณ | มี {count} รายการที่ตรงกับข้อมูลของคุณ",

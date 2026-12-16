@@ -37,6 +37,7 @@ import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
 import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
+import AlertIntentStart from "./AlertIntentStart.vue";
 import { buildEventFill, buildMetricFill } from "@/utils/alerts/alertIntents";
 import { useIntentState } from "@/composables/alerts/useIntentState";
 import autoresolveService from "@/services/autoresolve";
@@ -186,7 +187,6 @@ const stubs = {
   // orchestrator calls during saveAnomalyDetection resolves truthy.
   AnomalyDetectionConfig: {
     name: "AnomalyDetectionConfigStub",
-    props: ["previewSql"],
     template: "<div />",
     methods: {
       async validate() {
@@ -1667,24 +1667,38 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.editVersion).toBe('"1765000000000002"');
     });
 
-    it("re-reads the version after the header switch, so the next save does not conflict", async () => {
-      vi.spyOn(alertsService, "get_by_alert_id").mockResolvedValue({
-        data: { version: 1765000000000003 },
-      } as any);
+    /** Flips the header switch with the server at `before`, then saves; the switch moves it to …03. */
+    const saveAfterSwitch = async (before: number) => {
+      let stamp = before;
+      vi.spyOn(alertsService, "get_by_alert_id").mockImplementation(
+        async () => ({ data: { version: stamp } }) as any,
+      );
+      vi.mocked(alertsService.toggle_state_by_alert_id).mockImplementationOnce(async () => {
+        stamp = 1765000000000003;
+        return { data: { enabled: false } } as any;
+      });
       wrapper = mountAlert({
         isUpdated: true,
         modelValue: stored(),
         destinations: [{ name: "email" }],
       });
       await flushPromises();
-
       await wrapper.vm.editHeader.toggleEnabled();
       await flushPromises();
       await wrapper.vm.form.handleSubmit();
       await flushPromises();
-
       const [, , , version] = (alertsService.update_by_alert_id as any).mock.calls[0];
+      return { version };
+    };
+
+    it("re-reads the version after the header switch, so the next save does not conflict", async () => {
+      const { version } = await saveAfterSwitch(1765000000000001);
       expect(version).toBe('"1765000000000003"');
+    });
+
+    it("keeps the opened version when someone else saved before the header switch, so Save reports it", async () => {
+      const { version } = await saveAfterSwitch(1765000000000002);
+      expect(version).toBe('"1765000000000001"');
     });
 
     it("on a conflict offers a reload that reopens the editor from the stored alert", async () => {
@@ -1758,18 +1772,6 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.findComponent({ name: "PreviewAlert" }).exists()).toBe(false);
     });
 
-    it("hands the generated SQL to the detection-config step, not the rail", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-
-      wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
-      wrapper.vm.form.setFieldValue("stream_name", "_rundata");
-      await flushPromises();
-
-      const step = wrapper.findComponent({ name: "AnomalyDetectionConfigStub" });
-      expect(step.props("previewSql")).toContain("time_bucket");
-    });
-
     it("shows the would-have-fired estimate in the notify section for a real-time alert", async () => {
       wrapper = mountAlert();
       await flushPromises();
@@ -1819,8 +1821,12 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("stream_name", "_rundata");
       await flushPromises();
 
-      expect(wrapper.findComponent({ name: "PreviewAlert" }).exists()).toBe(true);
+      const preview = wrapper.findComponent({ name: "PreviewAlert" });
+      expect(preview.exists()).toBe(true);
       expect(wrapper.findComponent({ name: "AnomalyDataPreview" }).exists()).toBe(false);
+      wrapper.vm.activeFolderId = ["f-pay"];
+      await flushPromises();
+      expect(preview.attributes("folder") ?? preview.props("folder")).toBe("f-pay");
     });
 
     it("drops builder SQL that lands after a switch to PromQL", async () => {
@@ -2839,6 +2845,178 @@ describe("AddAlert (OForm owner)", () => {
       });
     });
 
+    describe("what a starter wrote is what Save sends", () => {
+      const event = (intent: any, slots: any, stream = "app_logs") =>
+        buildEventFill(intent, slots, { stream, id: () => "g" });
+      const open = async (streamType = "logs", metricType = "gauge") => {
+        wrapper = mountAlert(
+          {},
+          {
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, QueryConfig: false },
+            },
+          },
+        );
+        await flushPromises();
+        if (streamType === "metrics") {
+          await wrapper.vm.onStreamTypeChange("metrics");
+          await flushPromises();
+          wrapper.vm.schemaList = [{ name: "cpu", metrics_meta: { metric_type: metricType } }];
+        }
+        wrapper.vm.form.setFieldValue("stream_name", streamType === "metrics" ? "cpu" : "app_logs");
+        wrapper.vm.form.setFieldValue("name", "a1");
+        await flushPromises();
+      };
+      const apply = async (fill: any) => {
+        await wrapper.vm.applyIntent({ fill, label: "x" });
+        await flushPromises();
+      };
+      const scratch = async () => {
+        wrapper.vm.startFromScratch();
+        await flushPromises();
+      };
+      const set = (path: string, value: unknown) => wrapper.vm.form.setFieldValue(path, value);
+      const body = async () => {
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        return vi.mocked(alertsService.create_by_alert_id).mock.calls[0]?.[1] as any;
+      };
+
+      it("Build It Myself keeps the starter's filter, function, field and limit", async () => {
+        await open();
+        await apply(event("percentile", { measure: "field2" }));
+        set("query_condition.aggregation.having.value", 900);
+        await scratch();
+        expect(wrapper.vm.step2Ref.selectedFunction).toBe("p95");
+        expect((await body()).query_condition.aggregation).toMatchObject({
+          function: "p95",
+          having: { column: "field2", operator: ">", value: 900 },
+        });
+      });
+
+      it("Build It Myself after a comparison keeps its query in the SQL editor", async () => {
+        await open();
+        await apply(event("percentile", { measure: "field2" }));
+        const fill = event("compareLastWeek", { field: "field1", values: ["error"] });
+        await apply(fill);
+        await scratch();
+        expect(wrapper.vm.form.state.values.query_condition).toMatchObject({
+          type: "sql",
+          sql: fill.values["query_condition.sql"],
+        });
+        expect(wrapper.vm.step2Ref.localTab).toBe("sql");
+      });
+
+      it.each(["Build It Myself", "the Filters tab"])(
+        "a counter's rate, then %s: the function shown is the one saved",
+        async (way) => {
+          await open("metrics", "counter");
+          await apply(
+            buildMetricFill(
+              "metricAbove",
+              { metric: "cpu", counter: true, groups: ["field1"] },
+              { periodMinutes: 30 },
+            ),
+          );
+          set("query_condition.promql_condition.value", 5);
+          if (way === "Build It Myself") await scratch();
+          else {
+            wrapper.vm.step2Ref.updateTab("custom");
+            await flushPromises();
+          }
+          set("query_condition.aggregation.having.column", "value");
+          const shown = wrapper.vm.step2Ref.selectedFunction;
+          expect(shown).toBe("avg");
+          expect(wrapper.vm.isAggregationEnabled).toBe(true);
+          expect(wrapper.vm.getAlertPayload().query_condition.aggregation.function).toBe(shown);
+        },
+      );
+
+      it("a PromQL starter keeps the series limit when its sentence changes", async () => {
+        await open("metrics", "counter");
+        const rate = (periodMinutes: number) =>
+          buildMetricFill("metricAbove", { metric: "cpu", counter: true }, { periodMinutes });
+        await apply(rate(10));
+        set("trigger_condition.threshold", 5);
+        await apply(rate(30));
+        await apply(rate(60));
+        expect(wrapper.vm.form.state.values.trigger_condition.threshold).toBe(5);
+      });
+
+      it("removing the group keeps the limit typed for it", async () => {
+        await open();
+        const slots = { field: "field1", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        await apply(event("countWhere", slots));
+        set("trigger_condition.threshold", 50);
+        await apply(event("countWhere", { ...slots, groups: ["field2"] }));
+        await apply(event("countWhere", { ...slots, groups: [] }));
+        expect((await body()).trigger_condition.threshold).toBe(50);
+      });
+
+      it("a limit typed before any pick is there again after a look at another starter", async () => {
+        await open();
+        set("trigger_condition.threshold", 50);
+        await apply(event("percentile", { measure: "field2" }));
+        await apply(event("countWhere", { field: "field1", values: ["error"] }));
+        expect(wrapper.vm.getAlertPayload().trigger_condition.threshold).toBe(50);
+      });
+
+      it("clearing the past window also drops the comparison's function", async () => {
+        await open();
+        await apply(event("compareLastWeek", { field: "field1", values: ["error"] }));
+        wrapper.vm.clearMultiWindows();
+        expect(wrapper.vm.form.state.values.query_condition.vrl_function).toBeNull();
+        set("query_condition.vrl_function", ".a = 1");
+        wrapper.vm.clearMultiWindows();
+        expect(wrapper.vm.form.state.values.query_condition.vrl_function).toBe(".a = 1");
+      });
+
+      it("a comparison nobody edited follows each new stream, and edited SQL stays", async () => {
+        await open();
+        const slots = { field: "field1", values: ["error"] };
+        await apply(event("compareLastWeek", slots));
+        const sql = () => wrapper.vm.form.state.values.query_condition.sql;
+        for (const stream of ["other_logs", "third_logs"]) {
+          set("stream_name", stream);
+          await flushPromises();
+          expect(sql()).toBe(event("compareLastWeek", slots, stream).values["query_condition.sql"]);
+        }
+        set("query_condition.sql", `${sql()} WHERE a = 1`);
+        set("stream_name", "app_logs");
+        await flushPromises();
+        expect(sql()).toContain('FROM "third_logs" WHERE a = 1');
+      });
+
+      it("a default count saves on every event with its limit shown and no red message", async () => {
+        await open();
+        const input = () =>
+          wrapper.find('[data-test="add-alert-intent-slot-threshold-input"]').exists();
+        expect(input()).toBe(true);
+        expect((await body()).trigger_condition.threshold).toBe(3);
+        expect(wrapper.find('[data-test="add-alert-intent-value-error"]').exists()).toBe(false);
+      });
+
+      it("Real-time saves whatever a hidden schedule and measure were left as", async () => {
+        await open();
+        await apply(event("percentile", { measure: "field2" }));
+        await scratch();
+        set("trigger_condition.frequency_type", "cron");
+        set("trigger_condition.cron", "");
+        set("keep_firing_for", -5);
+        set("trigger_condition.period", "");
+        wrapper.vm.onAlertTypeChange("true");
+        await flushPromises();
+        const payload = await body();
+        expect(payload.trigger_condition).toMatchObject({ frequency_type: "minutes", period: 10 });
+        expect(payload.keep_firing_for).toBe(0);
+        expect(payload.query_condition.aggregation).toBeNull();
+        expect(wrapper.vm.form.state.values.keep_firing_for).toBe(-5);
+      });
+    });
+
     it("a filter written after arrival keeps a blank new alert on the sentence view", async () => {
       wrapper = mountAlert();
       await flushPromises();
@@ -3019,6 +3197,209 @@ describe("AddAlert (OForm owner)", () => {
         await flushPromises();
         expect(wrapper.vm.showsSentence).toBe(false);
         expect(pressed()).toEqual(["add-alert-start-from-scratch"]);
+      });
+
+      const pick = async (slot: string, event: string, value?: unknown) => {
+        const select = wrapper
+          .findAllComponents(OSelect)
+          .find((c: any) => c.vm.$attrs["data-test"] === `add-alert-intent-slot-${slot}`)!;
+        select.vm.$emit(event, value);
+        await flushPromises();
+      };
+      const save = async () => {
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        return (alertsService.update_by_alert_id as any).mock.calls;
+      };
+
+      it.each([false, true])(
+        "Save waits while the sentence has an empty value (real-time: %s)",
+        async (is_real_time) => {
+          await openSaved({ conditions: tree(level) }, { is_real_time });
+          await pick("field", "update:modelValue", "field2");
+          await pick("value", "update:modelValue", []);
+          expect(await save()).toHaveLength(0);
+        },
+      );
+
+      it.each([false, true])(
+        "Discard brings the saved starter back, so Save is free again (real-time: %s)",
+        async (is_real_time) => {
+          await openSaved({ conditions: tree(level) }, { is_real_time });
+          const opened = pressed();
+          document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+          await pick("value", "update:modelValue", []);
+          await pick("value", "close");
+          await wrapper.vm.discardChanges();
+          await flushPromises();
+          expect(pressed()).toEqual(opened);
+          expect(useIntentState(wrapper.vm.form).slots).toMatchObject({ values: ["error"] });
+          expect(await save()).toHaveLength(1);
+        },
+      );
+
+      it("Edit JSON holds variables as the server's map, and a refused save puts them back as rows", async () => {
+        await openSaved({ conditions: tree() }, { context_attributes: { team: "sre" } });
+        wrapper.vm.streams.logs = [{ name: "app_logs" }];
+        const json = wrapper.vm.jsonEditorData;
+        expect(json.context_attributes).toEqual({ team: "sre" });
+        vi.mocked(alertsService.update_by_alert_id).mockRejectedValueOnce({
+          response: { status: 400, data: { message: "refused" } },
+        });
+        await wrapper.vm.saveAlertJson(JSON.stringify(json));
+        await flushPromises();
+        expect(wrapper.vm.validationErrors).toEqual([]);
+        const sent = vi.mocked(alertsService.update_by_alert_id).mock.calls[0][1] as any;
+        expect(sent.context_attributes).toEqual({ team: "sre" });
+        expect(wrapper.vm.form.state.values.context_attributes).toMatchObject([
+          { key: "team", value: "sre" },
+        ]);
+      });
+
+      it("a saved count of every event still saves", async () => {
+        await openSaved({ conditions: tree() });
+        expect(pressed()).toEqual(["add-alert-intent-countWhere"]);
+        expect(await save()).toHaveLength(1);
+      });
+
+      it("emptying the value and picking again keeps the saved limit", async () => {
+        const aggregation = {
+          function: "count",
+          group_by: ["field2"],
+          multi_alert: true,
+          having: { column: "field2", operator: ">=", value: 50 },
+        };
+        await openSaved({ conditions: tree(level), aggregation });
+        await pick("value", "update:modelValue", []);
+        await pick("value", "close");
+        await pick("value", "update:modelValue", ["warn"]);
+        await pick("value", "close");
+        expect(filters()).toEqual([["field1", "warn"]]);
+        expect(wrapper.vm.form.state.values.query_condition.aggregation.having).toMatchObject({
+          operator: ">=",
+          value: 50,
+        });
+      });
+
+      it("a limit typed while the value is empty is the one that is saved", async () => {
+        await openSaved({ conditions: tree(level) });
+        wrapper.vm.form.setFieldValue("trigger_condition.threshold", 50);
+        await pick("value", "update:modelValue", []);
+        await pick("value", "close");
+        wrapper.vm.form.setFieldValue("trigger_condition.threshold", 80);
+        wrapper.findComponent(AlertIntentStart).vm.$emit("threshold");
+        await pick("value", "update:modelValue", ["warn"]);
+        await pick("value", "close");
+        expect(wrapper.vm.form.state.values.trigger_condition.threshold).toBe(80);
+      });
+
+      it("Discard also drops the error of the query it threw away", async () => {
+        await openSaved({ conditions: tree(level) });
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        wrapper.vm.form.setFieldValue("description", "changed");
+        wrapper.vm.sqlQueryErrorMsg = "Search field not found: bad";
+        await wrapper.vm.discardChanges();
+        await flushPromises();
+        expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
+      });
+
+      it("Recent checks judges the saved schedule, counted from a resume", async () => {
+        await openSaved({ conditions: tree(level) }, { updated_at: 1_700_000_000 });
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        expect(wrapper.vm.recentChecksSince).toBe(1_700_000_000);
+        wrapper.vm.form.setFieldValue("trigger_condition.frequency", 5);
+        await wrapper.vm.editHeader.toggleEnabled();
+        await flushPromises();
+        expect(wrapper.vm.recentChecksExpectedEvery).toBeUndefined();
+        await wrapper.vm.editHeader.toggleEnabled();
+        await flushPromises();
+        expect(wrapper.vm.recentChecksExpectedEvery).toBe(10);
+        expect(wrapper.vm.recentChecksSince).toBeGreaterThan(1_700_000_000);
+      });
+
+      it("a label inserted into a picked starter's query closes the sentence", async () => {
+        await openSaved({ conditions: tree(level) });
+        expect(wrapper.vm.showsSentence).toBe(true);
+        wrapper.vm.onMetricLabelInsert({ label: "host", value: "a" });
+        await flushPromises();
+        expect(wrapper.vm.showsSentence).toBe(false);
+      });
+
+      const perService = (over: any = {}) => ({
+        function: "count",
+        group_by: ["field2"],
+        multi_alert: true,
+        having: { column: "field2", operator: ">=", value: 50 },
+        warning_value: 20,
+        ...over,
+      });
+      const event = (intent: any, slots: any) =>
+        buildEventFill(intent, slots, { stream: "app_logs", id: () => "g" });
+      const applied = async (fill: any) => {
+        await wrapper.vm.applyIntent({ fill, label: "x" });
+        await flushPromises();
+      };
+
+      it("removing the group keeps the limit and the warning on the count", async () => {
+        await openSaved({ conditions: tree(level), aggregation: perService() });
+        await applied(event("countWhere", { field: "field1", values: ["error"], groups: [] }));
+        const [, payload] = (await save())[0];
+        expect(payload.query_condition.aggregation).toBeNull();
+        expect(payload.trigger_condition).toMatchObject({
+          operator: ">=",
+          threshold: 50,
+          warning_threshold: 20,
+        });
+      });
+
+      it("adding a group moves the warning level to the group's value", async () => {
+        const trigger_condition = {
+          ...savedAlert().trigger_condition,
+          threshold: 3,
+          warning_threshold: 2,
+        };
+        await openSaved({ conditions: tree(level) }, { trigger_condition });
+        await applied(
+          event("countWhere", { field: "field1", values: ["error"], groups: ["field2"] }),
+        );
+        const [, payload] = (await save())[0];
+        expect(payload.query_condition.aggregation).toMatchObject({
+          having: { operator: ">=", value: 3 },
+          warning_value: 2,
+        });
+        expect(payload.trigger_condition).not.toHaveProperty("warning_threshold");
+      });
+
+      it("a look at another starter gives the saved limit back", async () => {
+        const trigger_condition = { ...savedAlert().trigger_condition, threshold: 7 };
+        await openSaved({ conditions: tree(level) }, { trigger_condition });
+        await applied(event("percentile", { measure: "field2" }));
+        await applied(event("countWhere", { field: "field1", values: ["error"] }));
+        const [, payload] = (await save())[0];
+        expect(payload.trigger_condition.threshold).toBe(7);
+      });
+
+      it("a saved group list of null saves unchanged", async () => {
+        const aggregation = {
+          function: "avg",
+          group_by: null,
+          having: { column: "field2", operator: ">=", value: 5 },
+        };
+        await openSaved({ conditions: tree(level), aggregation });
+        const [, payload] = (await save())[0];
+        expect(payload.query_condition.aggregation).toMatchObject(aggregation);
+      });
+
+      it("Discard keeps the measure's checks: one alert per group still refuses incidents", async () => {
+        await openSaved({ conditions: tree(level), aggregation: perService() });
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        wrapper.vm.form.setFieldValue("description", "changed");
+        await flushPromises();
+        await wrapper.vm.discardChanges();
+        await flushPromises();
+        expect(wrapper.vm.form.state.values._meta.aggregationEnabled).toBe(true);
+        wrapper.vm.form.setFieldValue("creates_incident", true);
+        expect(await save()).toHaveLength(0);
       });
 
       it("another pick in the sentence keeps the limit and the warning level", async () => {
@@ -3536,6 +3917,45 @@ describe("AddAlert (OForm owner)", () => {
       expect(save.text()).not.toContain(i18n.global.t("alerts.composite.invalidExpression"));
       expect(wrapper.find('[data-test="add-alert-save-reason"]').exists()).toBe(false);
     });
+
+    it.each([true, false])(
+      "a Save pressed during the first check goes on when it ends (valid: %s)",
+      async (valid) => {
+        let answer: (value: any) => void = () => {};
+        vi.mocked(alertsService.validateComposite).mockReturnValueOnce(
+          new Promise((resolve) => (answer = resolve)) as any,
+        );
+        wrapper = mountAlert({
+          isUpdated: true,
+          modelValue: {
+            id: "composite-1",
+            alert_type: "composite",
+            is_real_time: "composite",
+            name: "checkout_degraded",
+            enabled: true,
+            destinations: ["pager"],
+            trigger_condition: { silence: 15 },
+            composite_condition: compositeCondition,
+            children: [
+              { alert_id: "id-a", name: "Errors", accessible: true },
+              { alert_id: "id-b", name: "Latency", accessible: true },
+            ],
+          },
+        });
+        await vi.waitFor(() => expect(alertsService.validateComposite).toHaveBeenCalled());
+        await wrapper.vm.saveAlert();
+        await flushPromises();
+        expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
+        expect(wrapper.vm.saveAwaitsCheck).toBe(true);
+
+        answer({ data: { valid, children: [], warnings: [], errors: [] } });
+        await vi.waitFor(() => expect(wrapper.vm.saveAwaitsCheck).toBe(false));
+        if (valid)
+          await vi.waitFor(() => expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(valid ? 1 : 0);
+      },
+    );
 
     it("saves an ID-only composite payload without stream, query, threshold, or cadence fields", async () => {
       wrapper = mountAlert();

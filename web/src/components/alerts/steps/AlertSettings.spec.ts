@@ -459,6 +459,29 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
       expect(note(host, "alert-settings-silence-hint").exists()).toBe(row.warns);
     });
 
+    it("a typed wait still stands after the step remounts on a continued draft", async () => {
+      const host = mountLive({ ...defaults, silence: 5 }, 60, { _ui: { silenceTyped: true } });
+      await flushPromises();
+      expect(liveForm(host).state.values.trigger_condition.silence).toBe(5);
+    });
+
+    it("a Must last loaded after mount reads in hours, and typing keeps them", async () => {
+      const host = mountLive(defaults, 60, { pending_period_sec: 0, _ui: { pendingPeriod: 0 } });
+      liveForm(host).reset({
+        trigger_condition: { ...defaults },
+        pending_period_sec: 120,
+        _ui: { pendingPeriod: 2 },
+      });
+      await flushPromises();
+      const settings = host.findComponent(AlertSettings).vm as any;
+      expect(settings.pendingPeriodUnit).toBe("hours");
+      const input = host.find('[data-test="alert-settings-pending-period-input"] input');
+      expect((input.element as HTMLInputElement).value).toBe("2");
+      await input.setValue("3");
+      await vi.waitFor(() => expect(liveForm(host).state.values.pending_period_sec).toBe(180));
+      expect(settings.pendingPeriodUnit).toBe("hours");
+    });
+
     it.each([
       { name: "80 groups firing per group", count: 80, multi: true, warns: true },
       { name: "2 groups firing per group", count: 2, multi: true, warns: false },
@@ -847,6 +870,13 @@ describe("AlertSettings.schema — silence blank-vs-zero (parseInt→null trap)"
     const result = silence.safeParse(0);
     expect(result.success).toBe(true);
     expect(result.data).toBe(0);
+  });
+
+  it("REJECTS a part of a minute, which the payload would cut", () => {
+    expect(silence.safeParse(2.5).error?.issues[0].message).toBe(
+      t("alerts.validation.wholeMinutes"),
+    );
+    expect(silence.safeParse("150").success).toBe(true);
   });
 
   it("REJECTS a negative silence with the same message", () => {

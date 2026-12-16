@@ -75,6 +75,16 @@ describe("applyMetaSettings", () => {
     expect(data.pending_period_sec).toBe(5);
   });
 
+  it("reads a source's keep firing seconds and recovery notice as they are", () => {
+    const data = applyMetaSettings(defaultAlertValue(), {
+      keepFiringForSec: 120,
+      notifyOnRecovery: true,
+    });
+
+    expect(data.keep_firing_for).toBe(120);
+    expect(data.notify_on_recovery).toBe(true);
+  });
+
   it("leaves the form's own values when meta carries none", () => {
     const data = applyMetaSettings(
       { ...defaultAlertValue(), description: "mine", destinations: ["d"] },

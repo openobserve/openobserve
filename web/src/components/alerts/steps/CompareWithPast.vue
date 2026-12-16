@@ -41,10 +41,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               type="number"
               min="1"
               fit-content
-              :model-value="parseOffset(picker.offSet).amount"
+              :model-value="blankRow === index ? '' : parseOffset(picker.offSet).amount"
               :aria-label="t('alerts.plain.compareTitle')"
               data-test="multi-time-range-offset-input"
               @update:model-value="setOffset(index, $event, parseOffset(picker.offSet).unit)"
+              @blur="blankRow = null"
             />
             <OSelect
               class="w-30"
@@ -272,7 +273,11 @@ export default defineComponent({
         unit: "hdwM".includes(last) && last ? last : "m",
       };
     };
+    // A cleared amount stays blank while it is retyped; leaving the field shows the stored one again.
+    const blankRow = ref<number | null>(null);
     const setOffset = (index: number, amount: unknown, unit: string) => {
+      blankRow.value = amount === "" ? index : null;
+      if (amount === "") return;
       const n = Math.max(1, Math.floor(Number(amount)) || 1);
       localMultiTimeRange.value[index].offSet = `${n}${unit}`;
       commit();
@@ -312,6 +317,7 @@ export default defineComponent({
       unitOptionsFor,
       noLabel,
       parseOffset,
+      blankRow,
       setOffset,
     };
   },

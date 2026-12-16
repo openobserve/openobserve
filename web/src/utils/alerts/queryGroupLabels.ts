@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { stripSqlComments } from "./alertSqlUtils";
+
 // Calls that return one series, unless an aggregation keeps labels with a trailing `by`/`without`.
 const COLLAPSING_CALL =
   /\b(?:sum|avg|min|max|count|stddev|stdvar|group|quantile|count_values|scalar|vector|time|absent|absent_over_time)\s*\(/gi;
@@ -43,9 +45,10 @@ const maskNested = (sql: string): string => {
 };
 
 /** The columns a SQL query groups by, in order; only the top-level GROUP BY counts. */
-export function sqlGroupByLabels(sql: string): string[] {
+export function sqlGroupByLabels(query: string): string[] {
+  const sql = stripSqlComments(query);
   const found =
-    /\bgroup\s+by\s+([\s\S]*?)(?=\s+(?:having|order\s+by|limit|qualify)\b|;|\)|$)/i.exec(
+    /\bgroup\s+by\s+([\s\S]*?)(?=\s+(?:having|order\s+by|limit|qualify|union|intersect|except|offset\s+\d+|fetch\s+(?:first|next))\b|;|\)|$)/i.exec(
       maskNested(sql),
     );
   const clause = found && [

@@ -118,6 +118,13 @@ describe("savedStarter", () => {
   });
 
   it.each<[string, SavedQuery]>([
+    [
+      "a rate that needs several series",
+      saved(
+        { type: "promql", promql: "rate(cpu[10m])" },
+        { ...metric, counter: true, trigger: { operator: ">=", threshold: 5 } },
+      ),
+    ],
     ["an empty builder over stored SQL", saved({ conditions: null, sql: "SELECT 1" })],
     ["two filters", saved({ conditions: tree(ERROR, leaf("host", "=", "a")) })],
     ["a nested group", saved({ conditions: tree(tree(ERROR)) })],

@@ -230,6 +230,24 @@ describe("CompareWithPast.vue", () => {
       ]);
     });
 
+    it("a cleared amount stays blank while it is retyped, and comes back on blur", async () => {
+      await wrapper.setProps({ multiTimeRange: [{ offSet: "7d", uuid: "uuid-1" }] });
+      const amount = wrapper.find('[data-test="multi-time-range-offset-input"] input');
+      const shown = () => (amount.element as HTMLInputElement).value;
+      const before = wrapper.emitted("update:multiTimeRange")?.length ?? 0;
+      await amount.setValue("");
+      await flushPromises();
+      expect(shown()).toBe("");
+      expect(wrapper.emitted("update:multiTimeRange")?.length ?? 0).toBe(before);
+      await amount.trigger("blur");
+      expect(shown()).toBe("7");
+      await amount.setValue("");
+      await amount.setValue("3");
+      expect(wrapper.emitted("update:multiTimeRange")?.at(-1)?.[0]).toEqual([
+        { offSet: "3d", uuid: "uuid-1" },
+      ]);
+    });
+
     it("a set comparison reads as one row per past window with an add link and Remove", async () => {
       await wrapper.setProps({
         multiTimeRange: [

@@ -16458,29 +16458,6 @@
       "histogramAvg": "trung bình của {metric}",
       "ofRate": "{fn} của {metric} mỗi giây"
     },
-    "readBack": {
-      "eventsIn": "{condition} khớp trong {window}",
-      "sqlRows": "truy vấn trả về {op} {value} hàng trong {window} | truy vấn trả về {op} {value} hàng trong {window}",
-      "sqlRowValue": "truy vấn trả về một hàng trong đó {field} là {op} {value} trong {window}",
-      "promql": "giá trị là {op} {value}",
-      "realtime": "một sự kiện khớp đến",
-      "hold": ", trong ít nhất {duration}",
-      "everyMinutes": "kiểm tra mỗi {count} phút",
-      "everyHours": "kiểm tra mỗi {count} giờ",
-      "cron": "kiểm tra theo lịch cron {cron}",
-      "asItHappens": "kiểm tra khi sự kiện đến",
-      "cooldown": ", tối đa một lần mỗi {duration}",
-      "measureIs": "{measure} là {op} {value} trong {window}",
-      "condition": "Kích hoạt khi {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Kích hoạt khi truy vấn này trả về một hàng",
-      "firesRows": "Kích hoạt khi truy vấn này trả về {op} {value} hàng | Kích hoạt khi truy vấn này trả về {op} {value} hàng",
-      "firesAnySeries": "Kích hoạt khi truy vấn này trả về một chuỗi",
-      "firesSeries": "Kích hoạt khi truy vấn này trả về {op} {value} chuỗi | Kích hoạt khi truy vấn này trả về {op} {value} chuỗi",
-      "firesValue": "Kích hoạt khi giá trị của truy vấn này là {op} {value}",
-      "checksEvery": "Kiểm tra mỗi {every} trong {window} gần nhất{cooldown}",
-      "checksCron": "Kiểm tra theo lịch cron {cron} trong {window} gần nhất{cooldown}",
-      "checksCooldown": " · tối đa một lần mỗi {duration}"
-    },
     "editMode": {
       "muteFor": "Tắt thông báo trong",
       "muteDuration": "Thời lượng tắt thông báo",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Bắt đầu cảnh báo mới",
       "libraryDescription": "Cảnh báo dựng sẵn phù hợp với dữ liệu của bạn",
-      "aiDescription": "Mô tả cảnh báo; bạn xem lại trước khi lưu",
       "formName": "Biểu mẫu",
       "formDescription": "Xây dựng từng bước",
       "anotherWay": "Bắt đầu theo cách khác",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Bạn có một cảnh báo mới chưa được lưu.",
       "draftWaitingSince": "Bạn có một cảnh báo mới chưa được lưu từ {date}.",
       "addSelected": "Thêm {count} cảnh báo | Thêm {count} cảnh báo",
-      "createWithAi": "Tạo bằng AI",
       "library": "Thư viện"
-    },
-    "ai": {
-      "describe": "Mô tả cảnh báo",
-      "try": "Thử",
-      "draft": "Bản nháp",
-      "example": {
-        "logsJump": "Khối lượng nhật ký trong {stream} tăng vọt cao hơn hẳn bình thường",
-        "logsSilent": "Không có nhật ký từ {stream} trong 15 phút",
-        "metricsJump": "{stream} tăng cao hơn hẳn bình thường",
-        "metricsSilent": "{stream} ngừng báo cáo trong 15 phút",
-        "tracesSlower": "Các yêu cầu trong {stream} chậm hơn nhiều so với bình thường",
-        "tracesSilent": "Không có span từ {stream} trong 15 phút"
-      },
-      "stop": "Dừng",
-      "continueInChat": "Tiếp tục trong chat",
-      "editInForm": "Chỉnh sửa trong biểu mẫu",
-      "create": "Tạo cảnh báo",
-      "created": "Đã tạo cảnh báo {name}",
-      "unknownDestination": "Không có đích nào có tên {name}",
-      "unknownDestinations": "Không có đích nào có tên {names}, vì vậy không có gì được tạo | Không có đích nào có tên {names}, vì vậy không có gì được tạo",
-      "destinationsRefused": "Không thể kiểm tra ai cần được thông báo, nên không có gì được tạo"
     },
     "library": {
       "detailApply": "Áp dụng vào biểu mẫu",
@@ -37972,28 +37926,6 @@
       "more": "và {count} mục khác | và {count} mục khác",
       "nobodyTold": "Không ai sẽ được thông báo: các lần kích hoạt chỉ hiển thị trong Lịch sử cảnh báo"
     }
-  },
-  "aiDraft": {
-    "drafting": "Đang soạn…",
-    "checking": "Đang kiểm tra trên 24 giờ qua…",
-    "earlierSteps": "{count} bước trước đó | {count} bước trước đó",
-    "editPrompt": "Sửa lời nhắc",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Mở",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "Bản nháp đã dừng trước khi hoàn tất",
-      "streamReason": "Bản nháp đã dừng trước khi hoàn tất: {reason}",
-      "invalid": "Bản nháp đã không vượt qua các kiểm tra hai lần: {reason} | Bản nháp đã không vượt qua các kiểm tra hai lần: {reason}, và {count} vấn đề khác | Bản nháp đã không vượt qua các kiểm tra hai lần: {reason}, và {count} vấn đề khác",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Gửi"
   },
   "createStarter": {
     "matchCount": "{count} khớp với dữ liệu của bạn | {count} khớp với dữ liệu của bạn",

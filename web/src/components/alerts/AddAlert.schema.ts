@@ -36,6 +36,7 @@
 import { z } from "zod";
 
 import {
+  isWholeMinutes,
   makeQueryConfigSchema,
   type QueryConfigMeta,
   type Translator,
@@ -217,6 +218,12 @@ export const makeAddAlertSchema = (t: Translator) =>
             code: z.ZodIssueCode.custom,
             path: ["trigger_condition", "silence"],
             message: t("alerts.validation.silenceNonNegative"),
+          });
+        } else if (!isWholeMinutes(Number(silence))) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["trigger_condition", "silence"],
+            message: t("alerts.validation.wholeMinutes"),
           });
         }
         // Pending period is optional (blank = 0 = fire immediately), so unlike

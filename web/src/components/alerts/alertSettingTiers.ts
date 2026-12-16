@@ -262,7 +262,10 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
     case "createsIncident":
       return ctx.kind !== "anomaly" && ctx.incidentsEnabled;
     case "oncall":
-      return ctx.kind !== "anomaly" && ctx.oncallEnabled;
+      return ctx.kind !== "anomaly" && ctx.kind !== "composite" && ctx.oncallEnabled;
+    // A composite reads no rows, so the server refuses a row text.
+    case "rowTemplate":
+      return ctx.kind !== "anomaly" && ctx.kind !== "composite";
     case "anomalyDirection":
     case "anomalyWindow":
     case "anomalyTemplate":

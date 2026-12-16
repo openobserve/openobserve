@@ -631,7 +631,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                 </OTooltip>
                 <OTag
-                  v-else-if="row.enabled && row.is_real_time === false && !row.last_outcome"
+                  v-else-if="
+                    !statusUnavailable &&
+                    row.enabled &&
+                    row.is_real_time === false &&
+                    !row.last_outcome
+                  "
                   variant="default-soft"
                   size="sm"
                   :label="t('alerts.editMode.state.notRun')"
@@ -5432,7 +5437,7 @@ export default defineComponent({
       {
         id: "alertsCreate",
         handler: () => {
-          if (isInputFocused()) return;
+          if (isInputFocused() || anomalyTabLicenseLocked.value) return;
           if (!templates.value.length) {
             // The editor and import screens replace the list, so `n` there has no button to explain.
             const listShown = !showAddAlertDialog.value && !showImportAlertDialog.value;

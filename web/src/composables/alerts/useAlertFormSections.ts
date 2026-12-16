@@ -19,7 +19,6 @@ import { sectionOfField, type AlertSectionId } from "@/components/alerts/alertFo
 import { countRuleText } from "@/utils/alerts/countComparison";
 import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
 import {
-  compactDuration,
   dataNoun,
   durationWords,
   formatNumber,
@@ -217,6 +216,12 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
     return names;
   };
 
+  // A setting reads exactly, so 90 minutes is never "1 h".
+  const exactly = (minutes: number) => {
+    if (minutes % 1440 === 0) return t("alerts.copy.dayCompact", { count: minutes / 1440 });
+    if (minutes % 60 === 0) return t("alerts.form.preview.hrCompact", { count: minutes / 60 });
+    return t("alerts.form.preview.minCompact", { count: minutes });
+  };
   const defaults = computed<AlertSaveDefaults>(() => {
     const fd = input.formData.value ?? {};
     const tc = fd.trigger_condition ?? {};
@@ -227,9 +232,9 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
       targets: targets.length ? joinListMore(targets, t) : null,
       every:
         mode.value === "false" && tc.frequency_type !== "cron"
-          ? compactDuration(Number(tc.frequency ?? 10) * 60, t)
+          ? exactly(Number(tc.frequency ?? 10))
           : null,
-      repeat: silence > 0 ? compactDuration(silence * 60, t) : null,
+      repeat: silence > 0 && fd.suppress_repeats !== true ? exactly(silence) : null,
       group: labels.length ? joinListMore(labels, t) : null,
       short: {
         targets: targets.length ? joinListMore(targets.map(shortName), t) : null,

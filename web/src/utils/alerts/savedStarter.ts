@@ -132,8 +132,12 @@ export function savedStarter(saved: SavedQuery): SavedStarter | null {
     ),
   });
 
+  // The sentence shows no row or series limit, so only the one the starter writes may go unsaid.
+  const firesOnOneRow = saved.trigger?.operator === ">=" && Number(saved.trigger?.threshold) === 1;
+
   if (q.type === "promql") {
-    if (!metrics || saved.realTime || q.promql_rule_mode || saved.forecast) return null;
+    if (!metrics || saved.realTime || q.promql_rule_mode || saved.forecast || !firesOnOneRow)
+      return null;
     const intent = saved.bucket ? "percentile" : "metricAbove";
     const groups = promqlByLabels(q.promql ?? "").filter((g) => g !== BUCKET_LABEL);
     const agg = promqlAgg(q.promql, intent);
@@ -144,9 +148,6 @@ export function savedStarter(saved: SavedQuery): SavedStarter | null {
 
   if (q.type === "sql") {
     const rule = compareRule(q.vrl_function);
-    // The sentence shows no row limit, so only the one the starter writes may go unsaid.
-    const firesOnOneRow =
-      saved.trigger?.operator === ">=" && Number(saved.trigger?.threshold) === 1;
     if (metrics || saved.realTime || !rule || !firesOnOneRow || !comparesLastWeek(q)) return null;
     const slots = { ...compareFilter(q.sql ?? ""), factor: rule.factor };
     return compareSql(saved.stream, slots) === q.sql ? events("compareLastWeek", slots) : null;

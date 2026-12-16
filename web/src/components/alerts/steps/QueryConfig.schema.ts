@@ -14,6 +14,7 @@ import { isServerCron } from "@/utils/alerts/scheduleOverlap";
 import { z } from "zod";
 
 import { isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
+import { hasGroupBy } from "@/utils/alerts/alertSqlUtils";
 import { isCountLimit } from "@/utils/alerts/alertReadBack";
 import { modesWithContent } from "@/utils/alerts/alertCondition";
 import { getCronIntervalDifferenceInSeconds } from "@/utils/queryUtils";
@@ -248,6 +249,9 @@ const isBelowOne = (v: unknown): boolean => {
   return Number.isNaN(n) || n < 1;
 };
 
+// 1.1 hours is 66.00000000000001 minutes in floating point, which is a whole number to the user.
+export const isWholeMinutes = (n: number) => Math.abs(n - Math.round(n)) < 1e-6;
+
 /** Forecast mode's own fields: the PromQL is generated from them, so they are what the user fixes. */
 const refineForecast = (ctx: z.RefinementCtx, forecast: any, t: Translator): void => {
   if (!forecast) return;
@@ -288,7 +292,7 @@ export const makeQueryConfigSchema = (t: Translator) =>
           conditions: conditionGroupNodeSchema.optional(),
           aggregation: z
             .looseObject({
-              group_by: z.array(z.string()).optional(),
+              group_by: z.array(z.string()).nullable().optional(),
               function: z.string().optional(),
               /** Optional aggregate-value WARNING (shares having.operator). */
               warning_value: z.unknown().optional(),
@@ -403,6 +407,13 @@ export const makeQueryConfigSchema = (t: Translator) =>
             path: ["_ui", "checkEvery"],
             message: t("alerts.validation.frequencyPositive"),
           });
+        } else if (!isWholeMinutes(displayMinutes)) {
+          // The payload cuts a part of a minute, so 1.5 would save as 1.
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["_ui", "checkEvery"],
+            message: t("alerts.validation.wholeMinutes"),
+          });
         } else {
           // ── Org min-frequency floor ─────────────────────────────────────────
           // Compare the frequency in MINUTES against ceil(min_auto_refresh_interval
@@ -422,6 +433,15 @@ export const makeQueryConfigSchema = (t: Translator) =>
             }
           }
         }
+      }
+
+      const period = Number(tc.period);
+      if (period > 1 && !isWholeMinutes(period)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["trigger_condition", "period"],
+          message: t("alerts.validation.wholeMinutes"),
+        });
       }
 
       if (tc.frequency_type === "cron") {
@@ -665,6 +685,40 @@ export const makeQueryConfigSchema = (t: Translator) =>
             code: z.ZodIssueCode.custom,
             path: ["query_condition", "aggregation", "having", "column"],
             message: t("alerts.validation.aggregationColumnRequired"),
+          });
+        }
+        if (isBlank(having.value)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["query_condition", "aggregation", "having", "value"],
+            message: t("alerts.guard.thresholdRequired", { example: THRESHOLD_EXAMPLE }),
+          });
+        }
+      }
+
+      // The server refuses these with one alert per group, so the form says it first.
+      const perGroup = isPromql
+        ? qc.promql_multi_alert
+        : qc.aggregation?.multi_alert &&
+          (isSql || (isCustom && isMeasure && meta.aggregationEnabled));
+      if (perGroup) {
+        const sql = String(qc.sql ?? "");
+        const message = (val as Record<string, unknown>).creates_incident
+          ? isPromql && (val as any)._ui?.forecast
+            ? t("alerts.validation.forecastNoIncident")
+            : t("alerts.validation.perGroupNoIncident")
+          : isSql && qc.multi_time_range?.length
+            ? t("alerts.validation.perGroupNoCompare")
+            : isSql && sql.trim() && !hasGroupBy(sql)
+              ? t("alerts.validation.perRowNeedsGroupBy")
+              : null;
+        if (message) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: isPromql
+              ? ["query_condition", "promql_multi_alert"]
+              : ["query_condition", "aggregation", "multi_alert"],
+            message,
           });
         }
       }

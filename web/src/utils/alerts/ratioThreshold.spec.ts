@@ -29,6 +29,26 @@ describe("seriesValueRange", () => {
   ])("%s", (_case, series, expected) => {
     expect(seriesValueRange(series)).toEqual(expected);
   });
+
+  it.each([
+    ["half-filled end windows", [40, 108, 112, 30], { min: 108, max: 112, fractional: false }],
+    [
+      "a window with no point",
+      [40, 60, null, 80, 30],
+      { min: 60, max: 80, fractional: false, gaps: true },
+    ],
+    ["only half-filled windows", [40, 30], null],
+  ])("over look-back windows: %s", (_case, values, expected) => {
+    // The range starts and ends halfway through a window.
+    const windows = {
+      startMs: 5,
+      endMs: (values.length - 1) * 10 + 5,
+      bucketMs: 10,
+      toMs: Number,
+    };
+    const data = values.map((value, i) => [i * 10, value]);
+    expect(seriesValueRange([{ data }], windows)).toEqual(expected);
+  });
 });
 
 describe("ratioThresholdFix", () => {

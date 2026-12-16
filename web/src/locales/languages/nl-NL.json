@@ -16458,29 +16458,6 @@
       "histogramAvg": "gemiddelde van {metric}",
       "ofRate": "{fn} van {metric} per seconde"
     },
-    "readBack": {
-      "eventsIn": "{condition} overeenkomst in {window}",
-      "sqlRows": "de query retourneert {op} {value} rij in {window} | de query retourneert {op} {value} rijen in {window}",
-      "sqlRowValue": "de query retourneert een rij waarin {field} {op} {value} is in {window}",
-      "promql": "de waarde is {op} {value}",
-      "realtime": "een overeenkomende gebeurtenis binnenkomt",
-      "hold": ", gedurende ten minste {duration}",
-      "everyMinutes": "gecontroleerd elke {count} min",
-      "everyHours": "gecontroleerd elke {count} u",
-      "cron": "gecontroleerd volgens het cron-schema {cron}",
-      "asItHappens": "gecontroleerd zodra gebeurtenissen binnenkomen",
-      "cooldown": ", maximaal één keer per {duration}",
-      "measureIs": "{measure} is {op} {value} gedurende {window}",
-      "condition": "Gaat af wanneer {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Gaat af wanneer deze query een rij retourneert",
-      "firesRows": "Gaat af wanneer deze query {op} {value} rij retourneert | Gaat af wanneer deze query {op} {value} rijen retourneert",
-      "firesAnySeries": "Gaat af wanneer deze query een reeks retourneert",
-      "firesSeries": "Gaat af wanneer deze query {op} {value} reeks retourneert | Gaat af wanneer deze query {op} {value} reeksen retourneert",
-      "firesValue": "Gaat af wanneer de waarde van deze query {op} {value} is",
-      "checksEvery": "Controleert elke {every} over de laatste {window}{cooldown}",
-      "checksCron": "Controleert volgens het cron-schema {cron} over de laatste {window}{cooldown}",
-      "checksCooldown": " · maximaal één keer per {duration}"
-    },
     "editMode": {
       "muteFor": "Dempen voor",
       "muteDuration": "Duur van dempen",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Start een nieuw alarm",
       "libraryDescription": "Kant-en-klare alarmen die bij je gegevens passen",
-      "aiDescription": "Beschrijf het; je controleert het voordat het wordt opgeslagen",
       "formName": "Het formulier",
       "formDescription": "Bouw het stap voor stap",
       "anotherWay": "Start op een andere manier",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Je hebt een nieuw alarm dat niet is opgeslagen.",
       "draftWaitingSince": "Je hebt een nieuw alarm van {date} dat niet is opgeslagen.",
       "addSelected": "Voeg {count} alarm toe | Voeg {count} alarmen toe",
-      "createWithAi": "Maak met AI",
       "library": "Bibliotheek"
-    },
-    "ai": {
-      "describe": "Beschrijf het alarm",
-      "try": "Probeer",
-      "draft": "Concept",
-      "example": {
-        "logsJump": "Logvolume in {stream} schiet ver boven het gebruikelijke uit",
-        "logsSilent": "15 minuten geen logs van {stream}",
-        "metricsJump": "{stream} stijgt ver boven het gebruikelijke",
-        "metricsSilent": "{stream} stopt 15 minuten met rapporteren",
-        "tracesSlower": "Verzoeken in {stream} worden veel langzamer dan gebruikelijk",
-        "tracesSilent": "15 minuten geen spans van {stream}"
-      },
-      "stop": "Stop",
-      "continueInChat": "Ga verder in chat",
-      "editInForm": "Bewerk in het formulier",
-      "create": "Alarm aanmaken",
-      "created": "Alarm {name} aangemaakt",
-      "unknownDestination": "Er is geen bestemming met de naam {name}",
-      "unknownDestinations": "Geen bestemming met de naam {names}, dus er is niets aangemaakt | Geen bestemmingen met de naam {names}, dus er is niets aangemaakt",
-      "destinationsRefused": "Er kon niet worden gecontroleerd aan wie het moet worden gemeld, dus er is niets aangemaakt"
     },
     "library": {
       "detailApply": "Toepassen op formulier",
@@ -37972,28 +37926,6 @@
       "more": "en nog {count} meer | en nog {count} meer",
       "nobodyTold": "Niemand wordt geïnformeerd: afgaan is alleen te zien in Alarmgeschiedenis"
     }
-  },
-  "aiDraft": {
-    "drafting": "Opstellen…",
-    "checking": "Bezig met testen op de laatste 24 uur…",
-    "earlierSteps": "{count} eerdere stap | {count} eerdere stappen",
-    "editPrompt": "Prompt bewerken",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Openen",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "Het concept is gestopt voordat het klaar was",
-      "streamReason": "Het concept is gestopt voordat het klaar was: {reason}",
-      "invalid": "Het concept is twee keer niet door de controles gekomen: {reason} | Het concept is twee keer niet door de controles gekomen: {reason}, en nog {count} probleem | Het concept is twee keer niet door de controles gekomen: {reason}, en nog {count} problemen",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Verzenden"
   },
   "createStarter": {
     "matchCount": "{count} komt overeen met je gegevens | {count} komen overeen met je gegevens",

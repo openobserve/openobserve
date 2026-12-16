@@ -16453,29 +16453,6 @@
       "histogramAvg": "{metric} 的平均值",
       "ofRate": "每秒 {metric} 的 {fn}"
     },
-    "readBack": {
-      "eventsIn": "{condition} 在 {window} 內符合",
-      "sqlRows": "查詢傳回 {op} {value} 列（{window} 內） | 查詢傳回 {op} {value} 列（{window} 內）",
-      "sqlRowValue": "查詢傳回一列，其中 {field} 為 {op} {value}（{window} 內）",
-      "promql": "值為 {op} {value}",
-      "realtime": "有符合條件的事件抵達",
-      "hold": "，持續至少 {duration}",
-      "everyMinutes": "每 {count} 分鐘檢查",
-      "everyHours": "每 {count} 小時檢查",
-      "cron": "依 cron 排程 {cron} 檢查",
-      "asItHappens": "事件抵達時檢查",
-      "cooldown": "，最多每 {duration} 一次",
-      "measureIs": "{measure} 為 {op} {value}（{window} 內）",
-      "condition": "當 {what}{hold} 時觸發，{schedule}{cooldown}。",
-      "firesAnyRow": "當此查詢傳回一列時觸發",
-      "firesRows": "當此查詢傳回 {op} {value} 列時觸發 | 當此查詢傳回 {op} {value} 列時觸發",
-      "firesAnySeries": "當此查詢傳回序列時觸發",
-      "firesSeries": "當此查詢傳回 {op} {value} 個序列時觸發 | 當此查詢傳回 {op} {value} 個序列時觸發",
-      "firesValue": "當此查詢的值為 {op} {value} 時觸發",
-      "checksEvery": "每 {every} 檢查一次，涵蓋過去 {window}{cooldown}",
-      "checksCron": "依 cron 排程 {cron} 檢查，涵蓋過去 {window}{cooldown}",
-      "checksCooldown": " · 最多每 {duration} 一次"
-    },
     "editMode": {
       "muteFor": "靜音",
       "muteDuration": "靜音時長",
@@ -37858,7 +37835,6 @@
     "shell": {
       "dialogTitle": "建立新警示",
       "libraryDescription": "符合您資料的現成警示",
-      "aiDescription": "描述即可；儲存前由您審閱",
       "formName": "表單",
       "formDescription": "逐步建置",
       "anotherWay": "以其他方式開始",
@@ -37866,29 +37842,7 @@
       "draftWaiting": "您有一個尚未儲存的新警示。",
       "draftWaitingSince": "您有一個來自 {date} 的未儲存新警示。",
       "addSelected": "新增 {count} 個警示 | 新增 {count} 個警示",
-      "createWithAi": "以 AI 建立",
       "library": "警示庫"
-    },
-    "ai": {
-      "describe": "描述警示",
-      "try": "試試",
-      "draft": "草稿",
-      "example": {
-        "logsJump": "{stream} 的日誌量遠高於平常",
-        "logsSilent": "{stream} 已 15 分鐘沒有日誌",
-        "metricsJump": "{stream} 遠高於平常",
-        "metricsSilent": "{stream} 停止回報達 15 分鐘",
-        "tracesSlower": "{stream} 中的請求比平常慢很多",
-        "tracesSilent": "{stream} 已 15 分鐘沒有 Span"
-      },
-      "stop": "停止",
-      "continueInChat": "在對話中繼續",
-      "editInForm": "在表單中編輯",
-      "create": "建立警示",
-      "created": "已建立警示 {name}",
-      "unknownDestination": "沒有名為 {name} 的目標",
-      "unknownDestinations": "沒有名為 {names} 的目標，因此未建立任何項目 | 沒有名為 {names} 的目標，因此未建立任何項目",
-      "destinationsRefused": "無法確認要通知誰，因此未建立任何項目"
     },
     "library": {
       "detailApply": "套用至表單",
@@ -37967,28 +37921,6 @@
       "more": "以及另外 {count} 則 | 以及另外 {count} 則",
       "nobodyTold": "不會通知任何人：觸發事件只會顯示在警示歷史中"
     }
-  },
-  "aiDraft": {
-    "drafting": "產生草稿中…",
-    "checking": "正在用過去 24 小時的資料測試…",
-    "earlierSteps": "{count} 個先前步驟 | {count} 個先前步驟",
-    "editPrompt": "編輯提示詞",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "開啟",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "草稿在完成前停止",
-      "streamReason": "草稿在完成前停止：{reason}",
-      "invalid": "草稿兩次未通過檢查：{reason} | 草稿兩次未通過檢查：{reason}，以及另外 {count} 個問題 | 草稿兩次未通過檢查：{reason}，以及另外 {count} 個問題",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "傳送"
   },
   "createStarter": {
     "matchCount": "{count} 項符合您的資料 | {count} 項符合您的資料",

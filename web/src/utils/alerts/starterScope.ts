@@ -24,6 +24,12 @@ import { quoteIdent, quoteString } from "@/utils/security/sql";
 /** Why a scope left the prefill as it was; the pane words it. */
 export type ScopeSkipReason = "streamDiffers" | "noField" | "queryShape";
 
+/** What narrowing checks the scope's fields against; without `fields` they are used as they are. */
+export interface ScopeContext {
+  fields?: ReadonlySet<string>;
+  groups?: readonly FieldAlias[];
+}
+
 export type ScopeStreamType = "logs" | "metrics" | "traces";
 
 /** One row of `GET /service_streams`, as far as the scope reads it. */
@@ -330,7 +336,7 @@ const withConditions = (
 export function scopePrefill(
   prefill: AlertPrefill,
   scope: StarterScope,
-  context: { fields?: ReadonlySet<string>; groups?: readonly FieldAlias[] } = {},
+  context: ScopeContext = {},
 ): { prefill: AlertPrefill; reason: ScopeSkipReason | null } {
   const unchanged = (reason: ScopeSkipReason | null) => ({ prefill, reason });
   if (scope.kind === "all") return unchanged(null);
@@ -339,7 +345,10 @@ export function scopePrefill(
     return unchanged(same ? null : "streamDiffers");
   }
   const pairs = resolveFields(scope.dimensions, context.fields, context.groups ?? []);
-  if (!pairs.length) return unchanged("noField");
+  // Part of a scope would watch more than the one picked, as "cart" in every namespace.
+  if (!pairs.length || pairs.length < Object.keys(scope.dimensions).length) {
+    return unchanged("noField");
+  }
   const meta = { ...prefill.meta, scope: Object.fromEntries(pairs) };
 
   if (prefill.queryType === "promql") {

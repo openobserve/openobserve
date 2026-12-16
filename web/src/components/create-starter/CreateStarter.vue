@@ -70,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :open="panelOpen"
       size="lg"
       :aria-label="title"
+      :close-guard="() => !busy"
       :return-focus-to="triggerButton"
       data-test="create-starter-panel"
       @update:open="onPanelOpen"
@@ -102,6 +103,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="outline"
               size="sm"
+              :disabled="busy"
               :icon-left="PANE_ICON[otherPane.id]"
               data-test="create-starter-switch"
               @click="selectPane(otherPane.id)"
@@ -116,7 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-pointer-moved="pointerMoved || undefined"
         data-test="create-starter"
       >
-        <!-- A visited pane stays mounted while hidden, so the switch never loses a draft or a running install. -->
+        <!-- A visited pane stays mounted while hidden, so the switch never loses a draft or an add's results. -->
         <div
           v-for="id in visited"
           v-show="activePane === id"
@@ -167,6 +169,8 @@ const props = defineProps<{
   formDescription: I18nText;
   /** The menu's and the panel's title. */
   title: I18nText;
+  /** A pane is writing: the panel neither closes nor switches until it ends. */
+  busy?: boolean;
 }>();
 
 const emit = defineEmits<{ "open-form": [] }>();
@@ -231,6 +235,7 @@ const onPanelOpen = (next: boolean) => {
 
 /** Always opens on the menu: nothing is picked until the user picks. */
 const openStarter = () => {
+  if (panelOpen.value) return;
   activePane.value = null;
   visited.value = [];
   open.value = true;
@@ -255,7 +260,7 @@ const keepFocusInPanel = () =>
   });
 
 const selectPane = (id: PaneId) => {
-  if (!switchable.value.some((p) => p.id === id)) return;
+  if (props.busy || !switchable.value.some((p) => p.id === id)) return;
   activePane.value = id;
   if (!visited.value.includes(id)) visited.value = [...visited.value, id];
   keepFocusInPanel();
@@ -298,7 +303,10 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointermove", notePointerMoved);
 });
 
-useShortcuts([{ id: "createStarterSwitchPane", handler: cyclePane }], undefined, { active: open });
+// With one pane there is nothing to switch to, so the shortcut help leaves it out.
+useShortcuts([{ id: "createStarterSwitchPane", handler: cyclePane }], undefined, {
+  active: computed(() => open.value && switchable.value.length > 1),
+});
 
 defineExpose({ openStarter });
 </script>

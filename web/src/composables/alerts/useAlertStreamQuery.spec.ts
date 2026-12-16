@@ -28,6 +28,39 @@ describe("useAlertStreamQuery", () => {
     expect(hits.value).toEqual([{ g: "a" }]);
   });
 
+  const CLAMP = "Query duration is modified due to query range restriction of 1 hours";
+  it.each([
+    ["a range limit", [CLAMP], 5, { partial: true, cutStartUs: 5 }],
+    [
+      "a failed node",
+      ["Please be aware that the response is based on partial data"],
+      undefined,
+      { partial: true, cutStartUs: null },
+    ],
+    [
+      "a range limit and a failed node",
+      ["node down", CLAMP],
+      5,
+      { partial: true, cutStartUs: null },
+    ],
+  ])("says the answer is short after %s", (_name, function_error, new_start_time, expected) => {
+    const metadata = (results: object) => ({
+      type: "search_response_metadata",
+      content: { results },
+    });
+    streamFetch.mockImplementation((_req: unknown, cb: any) => {
+      cb.data({}, metadata({ is_partial: true, function_error, new_start_time }));
+      cb.data({}, hitsEvent([{ i: 1 }]));
+    });
+    const { partial, cutStartUs, run } = useAlertStreamQuery();
+    run(request);
+    expect({ partial: partial.value, cutStartUs: cutStartUs.value }).toEqual(expected);
+
+    streamFetch.mockImplementation(() => {});
+    run(request);
+    expect([partial.value, cutStartUs.value]).toEqual([false, null]);
+  });
+
   it("appends plain batches", () => {
     streamFetch.mockImplementation((_req: unknown, cb: any) => {
       cb.data({}, hitsEvent([{ i: 1 }]));

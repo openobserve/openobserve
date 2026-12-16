@@ -600,6 +600,8 @@ import {
   useFilterDiscovery,
 } from "@/composables/alerts/useStreamDiscovery";
 import { dataNoun, durationText, everyDuration } from "@/utils/alerts/alertCopy";
+import { anomalySchedule } from "@/utils/alerts/alertIntents";
+import { anomalyWhereClause, toDetectionFunctionSql } from "@/utils/alerts/anomalySqlBuilder";
 import { toFilterFields, type FilterField } from "@/utils/query/filterBar";
 import QueryEditor from "@/components/QueryEditor.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -664,10 +666,6 @@ export default defineComponent({
     config: {
       type: Object as PropType<any>,
       required: true,
-    },
-    previewSql: {
-      type: String,
-      default: "",
     },
     // From the edit fetch (useAlertForm.anomalyStoredIntervals), never derived from `config` (D4).
     storedIntervals: {
@@ -1124,13 +1122,18 @@ export default defineComponent({
         filteredStreamFields.value = [];
         filterFields.value = [];
         filteredDetectionFields.value = [];
+        loadingFields.value = false;
         return;
       }
+      // A slow answer for the previous stream must not replace the current one's fields.
+      const isStale = () =>
+        props.config.stream_name !== streamName || props.config.stream_type !== streamType;
       loadingFields.value = true;
       try {
         const schema = await queryClient.fetchQuery(
           streamSchemaQuery(store.state.selectedOrganization.identifier, streamName, streamType),
         );
+        if (isStale()) return;
         streamDays.value = dataSpanDays(schema.stats, Date.now() * 1000);
         const fieldsArray = (
           schema.uds_schema && schema.uds_schema.length > 0
@@ -1160,6 +1163,7 @@ export default defineComponent({
           ? numericStreamFields.value
           : allStreamFields.value;
       } catch {
+        if (isStale()) return;
         allStreamFields.value = [];
         updateFieldKeywords([]);
         numericStreamFields.value = [];
@@ -1167,7 +1171,7 @@ export default defineComponent({
         filterFields.value = [];
         filteredDetectionFields.value = [];
       } finally {
-        loadingFields.value = false;
+        if (!isStale()) loadingFields.value = false;
       }
     };
 
@@ -1188,12 +1192,34 @@ export default defineComponent({
       }
     };
 
-    // An empty or untouched default query follows the stream; an edited one is the user's and only warns.
+    // The builder's measure and filters as SQL for one stream; a measure without its field has no valid SQL.
+    const buildSeedSql = (streamName: string) => {
+      const v = form.state.values;
+      const measure =
+        v.detection_function === "count" || !v.detection_function_field
+          ? "count(*)"
+          : toDetectionFunctionSql(v.detection_function, v.detection_function_field);
+      const where = anomalyWhereClause(v.filters);
+      return buildAnomalyDefaultSql(
+        streamName,
+        v.histogram_interval_value ?? 5,
+        v.histogram_interval_unit ?? "m",
+      )
+        .replace("count(*)", () => measure)
+        .replace("\nGROUP BY", () => `${where && `\n${where}`}\nGROUP BY`);
+    };
+
+    let seededSql = "";
+    // An empty or untouched seeded query follows the stream; an edited one is the user's and only warns.
     const seedDefaultSql = (streamName: string) => {
-      const intervalValue = (form.state.values.histogram_interval_value as any) ?? 5;
-      const intervalUnit = (form.state.values.histogram_interval_unit as string) ?? "m";
-      const sql = (form.state.values.custom_sql as string) || "";
-      if (!sql || isAnomalyDefaultSql(sql, intervalValue, intervalUnit)) {
+      const v = form.state.values;
+      const sql = v.custom_sql || "";
+      const intervalValue = v.histogram_interval_value ?? 5;
+      const intervalUnit = v.histogram_interval_unit ?? "m";
+      if (!sql || sql === seededSql) {
+        seededSql = buildSeedSql(streamName);
+        form.setFieldValue("custom_sql", seededSql);
+      } else if (isAnomalyDefaultSql(sql, intervalValue, intervalUnit)) {
         form.setFieldValue(
           "custom_sql",
           buildAnomalyDefaultSql(streamName, intervalValue, intervalUnit),
@@ -1212,36 +1238,59 @@ export default defineComponent({
       { immediate: true },
     );
 
-    // The builder's SQL as it stood before the switch; previewSql turns into the custom text once the mode flips.
-    let builderSql = "";
-    watch(
-      () => props.previewSql,
-      (sql) => {
-        if (queryMode.value !== "custom_sql") builderSql = sql;
-      },
-      { immediate: true },
-    );
     watch(queryMode, (mode) => {
       if (mode === "custom_sql" && props.config.stream_name) {
-        if (builderSql && !form.state.values.custom_sql) {
-          form.setFieldValue("custom_sql", builderSql);
-          return;
-        }
         seedDefaultSql(props.config.stream_name);
       }
     });
 
     // Sync histogram interval changes into the custom SQL histogram() call
     watch([histogramIntervalValue, histogramIntervalUnit], ([newValue, newUnit]) => {
-      if (form.state.values.query_mode !== "custom_sql" || !form.state.values.custom_sql) return;
-      form.setFieldValue(
-        "custom_sql",
-        (form.state.values.custom_sql as string).replace(
-          /histogram\(\s*_timestamp\s*,\s*'[^']+'\s*\)/gi,
-          `histogram(_timestamp, '${newValue}${newUnit}')`,
-        ),
+      const sql = form.state.values.custom_sql;
+      if (form.state.values.query_mode !== "custom_sql" || !sql) return;
+      const next = sql.replace(
+        /histogram\(\s*_timestamp\s*,\s*'[^']+'\s*\)/gi,
+        `histogram(_timestamp, '${newValue}${newUnit}')`,
       );
+      if (sql === seededSql) seededSql = next;
+      form.setFieldValue("custom_sql", next);
     });
+
+    // The shortest valid schedule for a bucket, never below the default one, shown in the bucket's own unit.
+    const scheduleForBucket = (value: number, unit: string) => {
+      const base = anomalySchedule();
+      const minutes = (anomalyIntervalSeconds(value, unit) ?? 0) / 60;
+      if (minutes <= base.histogram_interval_value) return base;
+      const buckets = anomalySchedule(minutes).detection_window_value / minutes;
+      return {
+        schedule_interval_value: value,
+        schedule_interval_unit: unit,
+        detection_window_value: buckets * value,
+        detection_window_unit: unit,
+      };
+    };
+
+    // On a new alert, a schedule still at its suggested values follows the bucket; a loaded config is never rewritten.
+    watch(
+      [() => props.config, histogramIntervalValue, histogramIntervalUnit],
+      ([cfg, value, unit], [oldCfg, oldValue, oldUnit]) => {
+        if (cfg !== oldCfg || props.storedIntervals) return;
+        const v = form.state.values;
+        const suggested = scheduleForBucket(Number(oldValue), String(oldUnit));
+        if (
+          Number(v.schedule_interval_value) !== suggested.schedule_interval_value ||
+          v.schedule_interval_unit !== suggested.schedule_interval_unit ||
+          Number(v.detection_window_value) !== suggested.detection_window_value ||
+          v.detection_window_unit !== suggested.detection_window_unit
+        )
+          return;
+        const next = scheduleForBucket(Number(value), String(unit));
+        form.setFieldValue("schedule_interval_value", next.schedule_interval_value);
+        form.setFieldValue("schedule_interval_unit", next.schedule_interval_unit);
+        form.setFieldValue("detection_window_value", next.detection_window_value);
+        form.setFieldValue("detection_window_unit", next.detection_window_unit);
+      },
+    );
 
     const onFiltersChange = (next: unknown) => {
       form.setFieldValue("filters", next as AnomalyFilterRow[]);

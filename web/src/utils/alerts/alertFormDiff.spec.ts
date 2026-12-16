@@ -99,6 +99,49 @@ describe("diffAlertValues", () => {
     expect(diffAlertValues(before, after).map((c) => c.path)).toEqual(["trigger_condition.cron"]);
   });
 
+  it("ignores the ids a load gives its variables and filter rows", () => {
+    const withIds = (id: string, value = "a") => ({
+      ...loaded(),
+      context_attributes: [{ id, key: "team", value }],
+      query_condition: {
+        ...loaded().query_condition,
+        conditions: { groupId: id, conditions: [{ id, column: "level", value: "error" }] },
+      },
+    });
+    expect(diffAlertValues(withIds("1"), withIds("2"))).toEqual([]);
+    expect(diffAlertValues(withIds("1"), withIds("2", "b")).map((c) => c.path)).toEqual([
+      "context_attributes",
+    ]);
+  });
+
+  it("counts a Group by pick without its mirror, and names how many alerts it makes", () => {
+    const grouped = (groups: string[]) => ({
+      ...loaded(),
+      logGroupBy: groups,
+      query_condition: {
+        ...loaded().query_condition,
+        aggregation: { group_by: groups, multi_alert: groups.length > 0 },
+      },
+    });
+    const changes = diffAlertValues(grouped([]), grouped(["host"]));
+    expect(changes.map((c) => c.path)).toEqual([
+      "query_condition.aggregation.group_by",
+      "query_condition.aggregation.multi_alert",
+    ]);
+    for (const { path } of changes) expect(changeLabel(path, t)).not.toBe(path);
+  });
+
+  it("gives waits their unit and variables their name", () => {
+    const counted = ((key: string, params?: object) =>
+      `${key} ${JSON.stringify(params)}`) as unknown as typeof t;
+    const tenMinutes = 'alerts.form.duration.minutes {"count":10}';
+    expect(changeValueText(10, counted, "pending_period_sec")).toBe(tenMinutes);
+    expect(changeValueText(600, counted, "keep_firing_for")).toBe(tenMinutes);
+    expect(changeValueText([{ id: "1", key: "team", value: "a" }], t, "context_attributes")).toBe(
+      "team=a",
+    );
+  });
+
   it("reports a destination list change once", () => {
     const after = loaded();
     after.destinations = ["slack", "pagerduty"];

@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { z } from "zod";
+import { get } from "lodash-es";
 import type { AlertPrefill, AlertPrefillConditionGroup } from "@/ts/interfaces/alertPrefill";
 import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
 import { ALERT_NAME_UNSUPPORTED_CHARS } from "@/components/alerts/AddAlert.schema";
@@ -74,7 +75,27 @@ export const makeAlertProposalSchema = (t: TranslateFn) =>
 
 export type AlertProposal = z.infer<ReturnType<typeof makeAlertProposalSchema>>;
 
-/** The proposal as an alert prefill, read like an alert file; `meta.assistantFields` names what the assistant set. */
+// What a proposal can set that AlertPrefill has no field for, by its path in the form.
+const CARRIED = [
+  "trigger_condition.frequency_type",
+  "trigger_condition.cron",
+  "trigger_condition.timezone",
+  "trigger_condition.warning_threshold",
+  "query_condition.promql_rule_mode",
+  "query_condition.promql_warning_value",
+  "query_condition.multi_time_range",
+  "recovery_destinations",
+  "warning_destinations",
+  "workflows",
+  "oncall_team",
+  "runbook_url",
+  "template",
+  "creates_incident",
+  "incident_title_template",
+  "suppress_repeats",
+] as const;
+
+/** The proposal as an alert prefill, read like an alert file. */
 export const buildPrefillFromAssistant = (
   proposal: AlertProposal,
   prompt: string,
@@ -88,17 +109,33 @@ export const buildPrefillFromAssistant = (
   // The builder's tree travels in the payload's v2 envelope; the form wants the bare group.
   const tree =
     (query.conditions as { conditions?: unknown } | undefined)?.conditions ?? query.conditions;
+  const formValues = Object.fromEntries(
+    CARRIED.map((path) => [path, get(proposal, path)]).filter(
+      ([, v]) => v !== undefined && v !== null,
+    ),
+  );
   return {
     ...base,
     source: ASSISTANT_SOURCE,
     sourceLabel: prompt,
+    // Create sends the proposal as it is, so the form keeps its answer too: one alert unless it asked for more.
+    ...(query.type === "promql" ? { promqlMultiAlert: query.promql_multi_alert === true } : {}),
+    // A rule expression carries its own limit; an added one would fire on any series.
+    ...(query.promql_rule_mode === true ? { promqlCondition: null } : {}),
     ...(query.type === "custom"
       ? { queryType: "custom", sql: undefined, conditions: tree as AlertPrefillConditionGroup }
       : {}),
     meta: {
       description: typeof proposal?.description === "string" ? proposal.description : "",
       destinations: proposal?.destinations ?? [],
-      assistantFields: Object.keys(proposal ?? {}),
+      rowTemplate: proposal?.row_template,
+      rowTemplateType: proposal?.row_template_type,
+      priority: proposal?.priority,
+      tags: proposal?.tags,
+      contextAttributes: proposal?.context_attributes,
+      keepFiringForSec: Number(proposal?.keep_firing_for) || 0,
+      notifyOnRecovery: proposal?.notify_on_recovery === true,
+      formValues,
       // AlertPrefill has no field for the schedule mode or the hold, so the form seed reads them here.
       isRealTime: proposal?.is_real_time === true,
       pendingPeriodSec: Number(proposal?.pending_period_sec) || 0,

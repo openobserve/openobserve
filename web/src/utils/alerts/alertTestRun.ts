@@ -13,10 +13,25 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { fromZonedTime } from "date-fns-tz";
 import { getIntlLocale } from "@/locales";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
-import { durationWords, formatNumber, joinList, thresholdSide, valueWithUnit } from "./alertCopy";
-import { emptyDayHintKey, realtimeNotifications, type EventWindow } from "./alertBacktest";
+import {
+  durationText,
+  durationWords,
+  formatNumber,
+  joinList,
+  thresholdSide,
+  valueWithUnit,
+} from "./alertCopy";
+import {
+  crossesLimit,
+  emptyDayHintKey,
+  keyToMs,
+  realtimeNotifications,
+  REALTIME_MIN_WAIT_SECONDS,
+  type EventWindow,
+} from "./alertBacktest";
 import { alertConditionsPayload } from "./alertConditionsLoad";
 import { getAlertPayload, type PayloadContext, type PayloadFormData } from "./alertPayload";
 import type { EvaluateAlertBody, EvaluateAlertResponse } from "./alertEvaluate.types";
@@ -76,24 +91,34 @@ export interface TestRunDay {
   total: number;
   /** One flag per hour of the tested day, oldest first. */
   hours: boolean[];
-  /** Per hour, its checks, the ones that fired, the events they counted, and the value furthest past the threshold's side. */
-  hourTallies: { checks: number; fired: number; events: number; peak: number | null }[];
+  /** Per hour, its checks, the ones that failed or fired, the events they counted, and the value furthest past the threshold's side. */
+  hourTallies: {
+    checks: number;
+    failed: number;
+    fired: number;
+    events: number;
+    peak: number | null;
+  }[];
+  /** Checks that failed, so they say nothing about the alert. */
+  errors: number;
+  /** Minutes a run cut short reached; null when it covered the day. */
+  testedMinutes: number | null;
   /** 0 when no check found a matching event; unknown otherwise. */
   events?: number;
   /** Checks that matched but were held back by Must last. */
   pending?: number;
   /** Fire, clear, fire again: the pattern that reads as flapping. */
   refires: number;
-  /** Leading hours of the day a run cut short never reached. */
-  untestedHours: number;
   /** Notifying checks with a clear check on both sides. */
   singleCheckSpikes: number;
 }
 
 export type DayVerdict =
   | { state: "fired"; count: number; groups: number; span?: number }
-  | { state: "quiet"; span?: number }
+  /** `failed` of `total` checks gave no answer, so only the rest were quiet. */
+  | { state: "quiet"; span?: number; failed?: number; total?: number }
   | { state: "noData"; span?: number }
+  | { state: "notRun"; timedOut: boolean }
   | { state: "failed"; reason: I18nText | null };
 
 /** Text colour per tone for a dry-run line in a list row. */
@@ -168,7 +193,7 @@ function testedMinutes(r: EvaluateAlertResponse): number | null {
 // Whole hours past two, so a cut run reads "the last 8 hours", not "the last 497 minutes".
 const roundSpan = (minutes: number) =>
   minutes >= 120 ? Math.floor(minutes / 60) * 60 : Math.max(1, minutes);
-const spanWords = (minutes: number, t: TranslateFn) => durationWords(roundSpan(minutes), t);
+export const spanWords = (minutes: number, t: TranslateFn) => durationWords(roundSpan(minutes), t);
 
 // A label every series shares names none of them, so only the labels that differ are shown.
 const differingKeys = (all: Record<string, string>[]): string[] => {
@@ -232,6 +257,8 @@ export interface TestRunReportOptions {
   /** Check every, in minutes; absent for a cron schedule. */
   checkEveryMinutes?: number;
   previewPeak?: PreviewPeak | null;
+  /** The unit of the alert's values, as `testValueText` reads it. */
+  unit?: string | null;
   /** The query filters events, so an empty day means the filters, not the stream, found nothing; default true. */
   filtered?: boolean;
   /** No one would be told, so a firing is not a notification. */
@@ -249,31 +276,77 @@ const notifiedTimes = (s: EvaluateAlertResponse["summary"], o: TestRunReportOpti
     : o.t("alerts.testRun.latestAt", { time: at(latest) });
 };
 
+/** A real-time alert's wait in words; without one the server still waits its minimum. */
+export const realtimeWaitWords = (waitMinutes: number, t: TranslateFn): I18nText =>
+  waitMinutes > 0 ? durationWords(waitMinutes, t) : durationText(REALTIME_MIN_WAIT_SECONDS, t);
+
 /** A real-time day's events and the notifications its wait lets through, counted one way everywhere. */
 export function realtimeVolume(
   r: EvaluateAlertResponse,
   waitMinutes: number,
   eventDay?: TestRunReportOptions["eventDay"],
-): { events: number; atLeast: boolean; notifications: number } {
+): { events: number; atLeast: boolean; notifications: number; lastMs: number | null } {
   const answered = r.checks.filter((c) => !c.error);
   const windowMinutes = (c: EvaluateAlertResponse["checks"][number]) =>
     Math.max(1, Math.round((c.window_end - c.window_start) / 60_000_000));
   const windows =
-    eventDay?.windows ?? answered.map((c) => ({ events: c.value ?? 0, minutes: windowMinutes(c) }));
+    eventDay?.windows ??
+    answered.map((c) => ({
+      startMs: c.window_start / 1000,
+      events: c.value ?? 0,
+      minutes: windowMinutes(c),
+    }));
   const events = eventDay?.events ?? windows.reduce((sum, w) => sum + w.events, 0);
+  // The dry run notifies at most once a check, so its count holds only when the wait outlasts a check.
+  const counted =
+    answered.length > 0 &&
+    answered.length === r.checks.length &&
+    testedMinutes(r) === null &&
+    waitMinutes >= windowMinutes(answered[0]);
+  const lastSent = r.summary.notified_at.at(-1);
+  const sent = counted
+    ? {
+        count: r.summary.notifications,
+        lastMs: lastSent === undefined ? null : lastSent / 1000,
+      }
+    : realtimeNotifications(windows, waitMinutes);
   return {
     events,
-    atLeast: !eventDay && answered.some((c) => c.value_is_lower_bound),
-    notifications: Math.min(events, realtimeNotifications(windows, waitMinutes)),
+    atLeast:
+      !eventDay &&
+      (answered.length < r.checks.length || answered.some((c) => c.value_is_lower_bound)),
+    notifications: Math.min(events, sent.count),
+    lastMs: sent.lastMs,
   };
 }
 
-// Real time notifies per event, so its day is events and notifications, never checks.
+const neverFiredText = (tested: number | null, t: TranslateFn): I18nText =>
+  tested === null
+    ? t("alerts.testRun.neverFired")
+    : t("alerts.testRun.neverFiredSpan", { span: spanWords(tested, t) });
+
+// Real time has no checks, so its day is events and notifications.
 function realtimeSummary(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRunLine {
   const { t } = o;
   const wait = o.silenceMinutes ?? 0;
   const v = realtimeVolume(r, wait, o.eventDay);
-  if (v.events === 0) return { id: "summary", text: t("alerts.testRun.neverFired"), tone: "body" };
+  // The row's own count covers the day; the dry run's covers only the checks that answered.
+  const tested = o.eventDay ? null : testedMinutes(r);
+  if (v.events === 0) {
+    if (!o.eventDay && r.summary.errors)
+      return { id: "summary", ...dayVerdictLine(dayVerdict(r), t) };
+    return { id: "summary", text: neverFiredText(tested, t), tone: "body" };
+  }
+  if (tested !== null)
+    return {
+      id: "summary",
+      text: t(
+        "alertStarter.dayTest.firedTimesSpan",
+        { count: formatNumber(v.notifications), span: spanWords(tested, t) },
+        v.notifications,
+      ),
+      tone: "body",
+    };
   const events = formatNumber(v.events);
   const params = {
     events: t(
@@ -285,22 +358,13 @@ function realtimeSummary(r: EvaluateAlertResponse, o: TestRunReportOptions): Tes
   };
   return {
     id: "summary",
-    text:
-      wait > 0
-        ? t(
-            o.noDestination
-              ? "alerts.testRun.realtimeNoDestinationWait"
-              : "alerts.testRun.realtimeSentWait",
-            { ...params, wait: durationWords(wait, t) },
-            v.notifications,
-          )
-        : t(
-            o.noDestination
-              ? "alerts.testRun.realtimeNoDestination"
-              : "alerts.testRun.realtimeSent",
-            params,
-            v.notifications,
-          ),
+    text: t(
+      o.noDestination
+        ? "alerts.testRun.realtimeNoDestinationWait"
+        : "alerts.testRun.realtimeSentWait",
+      { ...params, wait: realtimeWaitWords(wait, t) },
+      v.notifications,
+    ),
     tone: "body",
   };
 }
@@ -312,12 +376,20 @@ function summaryLine(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRun
   // A run cut short names the hours it reached instead of the day.
   const tested = testedMinutes(r);
   const span = tested === null ? null : spanWords(tested, t);
-  if (s.notifications === 0)
+  if (s.notifications === 0 && firedRan(r) > 0)
     return {
       id: "summary",
-      text: span ? t("alerts.testRun.neverFiredSpan", { span }) : t("alerts.testRun.neverFired"),
+      text: t("alerts.testRun.firedNoNotification", {
+        span: spanWords(tested ?? DAY_MINUTES, t),
+        fired: formatNumber(firedRan(r)),
+        checks: formatNumber(s.checks - skippedChecks(r).length),
+      }),
       tone: "body",
     };
+  if (s.notifications === 0 && s.errors)
+    return { id: "summary", ...dayVerdictLine(dayVerdict(r), t) };
+  if (s.notifications === 0)
+    return { id: "summary", text: neverFiredText(tested, t), tone: "body" };
   const times = notifiedTimes(s, o);
   // Checks that fired and notifications are counted apart, so the held line below adds up to the first.
   const params = {
@@ -354,18 +426,35 @@ function summaryLine(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRun
   };
 }
 
+// The server lists a check's highest groups only, so past its cap the lowest value is unknown.
+const lowestUnknown = (checks: EvaluateAlertResponse["checks"]) =>
+  checks.some((c) => c.groups_total > (c.groups ?? []).length);
+
 /** The value that came nearest the threshold: in a check Must last held, else in any check of the day. */
 function closestLine(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRunLine | null {
   const side = thresholdSide(r.checks[0]?.operator);
   if (side !== "above" && side !== "below") return null;
   const pending = r.checks.filter((check) => check.state === "pending");
   const scanned = pending.length ? pending : r.checks.filter((c) => !c.error && !c.skipped);
+  if (side === "below" && lowestUnknown(scanned)) return null;
   const keys = labelKeys(scanned.flatMap((check) => (check.groups ?? []).map((g) => g.labels)));
-  type Seen = { value: number; labels: Record<string, string> | null; time: number };
+  type Seen = {
+    value: number;
+    labels: Record<string, string> | null;
+    time: number;
+    capped?: boolean;
+  };
   const seen = scanned.flatMap((check): Seen[] =>
     check.groups?.length
       ? check.groups.map((g) => ({ value: g.value as number, labels: g.labels, time: check.time }))
-      : [{ value: check.value as number, labels: null, time: check.time }],
+      : [
+          {
+            value: check.value as number,
+            labels: null,
+            time: check.time,
+            capped: check.value_is_lower_bound,
+          },
+        ],
   );
   let best: Seen | null = null;
   for (const item of seen) {
@@ -376,8 +465,9 @@ function closestLine(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRun
   // A peak of nothing past an above threshold only repeats that nothing matched.
   if (!best || (side === "above" && best.value === 0)) return null;
   const series = best.labels && keys.length ? String(groupLabel(best.labels, "", keys)) : "";
+  const value = testValueText(best.value, o.unit, o.t);
   const params = {
-    value: testValueText(best.value, null, o.t),
+    value: best.capped ? o.t("alerts.verdict.atLeast", { value }) : value,
     time: checkTimeText(best.time, o.timeZone, o.nowMs),
   };
   return {
@@ -408,9 +498,19 @@ function latestGroupsLine(r: EvaluateAlertResponse, o: TestRunReportOptions): Te
       tone: "secondary",
     };
   }
-  const over = (latest.groups ?? []).filter((g) => g.fired).length;
-  // The server lists at most 100 groups, fired first; a full list of fired ones may hold more.
-  const atLeast = over === (latest.groups ?? []).length && latest.groups_total > over;
+  // `fired` also follows Must last and Keep firing for: a group held past its breach is fired without a level.
+  const over = (latest.groups ?? []).filter(
+    (g) =>
+      (g.fired && g.level) ||
+      (g.value !== null &&
+        g.threshold !== null &&
+        crossesLimit(latest.operator, g.value, g.threshold)),
+  ).length;
+  // The server lists at most 100 groups, the highest first, so the rest may be past any other limit.
+  const atLeast =
+    lowestUnknown([latest]) &&
+    (over === latest.groups.length || thresholdSide(latest.operator) !== "above");
+  if (atLeast && !over) return null;
   const count = atLeast
     ? t("alerts.verdict.atLeast", { value: formatNumber(over) })
     : formatNumber(over);
@@ -429,13 +529,15 @@ function noSeriesLine(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRu
   const present = metrics.filter((m) => m.series > 0).map((m) => m.name);
   const missing = metrics.filter((m) => m.series === 0).map((m) => m.name);
   const line = (text: I18nText, tone: TestRunTone): TestRunLine => ({ id: "noSeries", text, tone });
-  // The ratio's parts all read data, so its top part found nothing to count: the share is 0.
-  if (o.ratio && present.length && (!missing.length || o.alternatives))
-    return line(t("alerts.testRun.noValueRatioDay"), "secondary");
   if (!present.length)
     return metrics.length === 1
       ? line(t("alerts.testRun.noDataOne", { metric: raw(missing[0]) }), "warning")
       : line(t("alerts.testRun.noDataAny", { metrics: joinList(missing) }), "warning");
+  // The lines below speak for the whole day.
+  if (testedMinutes(r) !== null || r.summary.errors) return null;
+  // The ratio's parts all read data, so its top part found nothing to count: the share is 0.
+  if (o.ratio && (!missing.length || o.alternatives))
+    return line(t("alerts.testRun.noValueRatioDay"), "secondary");
   if (!missing.length)
     return line(
       t("alerts.testRun.dataNoMatch", { metrics: joinList(present) }, present.length === 1 ? 1 : 2),
@@ -458,7 +560,7 @@ function betweenChecksLine(r: EvaluateAlertResponse, o: TestRunReportOptions): T
   const ran = r.checks.filter((c) => !c.error && !c.skipped);
   const before = ran.findLast((c) => c.time <= at);
   const after = ran.find((c) => c.time >= at);
-  if (!before || !after) return null;
+  if (!before || !after || (side === "below" && lowestUnknown([before, after]))) return null;
   // The two checks around the peak read less than it, across every series they saw.
   const seen = [before, after]
     .flatMap((c) => (c.groups?.length ? c.groups.map((g) => g.value) : [c.value]))
@@ -469,7 +571,7 @@ function betweenChecksLine(r: EvaluateAlertResponse, o: TestRunReportOptions): T
     id: "betweenChecks",
     text: o.t("alerts.testRun.betweenChecks", {
       every: durationWords(every, o.t),
-      value: testValueText(peak.value, null, o.t),
+      value: testValueText(peak.value, o.unit, o.t),
       time: checkTimeText(at, o.timeZone, o.nowMs),
     }),
     tone: "secondary",
@@ -515,7 +617,9 @@ function pausedLine(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRunL
 
 function truncatedLine(r: EvaluateAlertResponse, t: TranslateFn): TestRunLine | null {
   if (!r.truncated) return null;
-  const tested = r.is_real_time ? null : testedMinutes(r);
+  // A summary that counts checks names no span for "before that" to follow.
+  const countsChecks = r.summary.errors > 0 && !r.summary.notifications && !firedRan(r);
+  const tested = r.is_real_time || countsChecks ? null : testedMinutes(r);
   return {
     id: "truncated",
     text:
@@ -535,10 +639,10 @@ export function testRunReport(r: EvaluateAlertResponse, o: TestRunReportOptions)
   const truncated = truncatedLine(r, t);
   // No check got an answer, so the day says nothing about whether the alert would have fired.
   const day = dayVerdict(r);
-  if (day.state === "failed") {
-    const failed: TestRunLine = { id: "summary", ...dayVerdictLine(day, t) };
+  if (day.state === "failed" || day.state === "notRun") {
+    const only: TestRunLine = { id: "summary", ...dayVerdictLine(day, t) };
     return {
-      lines: truncated ? [failed, truncated] : [failed],
+      lines: truncated && day.state === "failed" ? [only, truncated] : [only],
       groupsHeading: null,
       groups: [],
       groupsMore: 0,
@@ -546,22 +650,28 @@ export function testRunReport(r: EvaluateAlertResponse, o: TestRunReportOptions)
   }
   const lines: TestRunLine[] = [summaryLine(r, o)];
   if (truncated) lines.push(truncated);
-  if (s.notifications === 0 && s.pending > 0)
+  const neverFired = s.notifications === 0 && firedRan(r) === 0;
+  if (neverFired && s.pending > 0)
     lines.push({
       id: "pendingOnly",
       text: t("alerts.testRun.pendingOnly", { count: formatNumber(s.pending) }, s.pending),
       tone: "secondary",
     });
   // A day that never fired says how near it came, so the threshold can be judged against it.
-  const closest = s.notifications === 0 && !r.is_real_time ? closestLine(r, o) : null;
+  const closest = neverFired && !r.is_real_time ? closestLine(r, o) : null;
   if (closest) lines.push(closest);
-  const answered = r.checks.filter((c) => !c.error);
-  if (r.query_type !== "promql" && answered.length && answered.every((c) => c.reason === "no_data"))
+  // A failed check may have matched, so only a run without one says nothing did.
+  if (r.query_type !== "promql" && r.checks.every((c) => !c.error && c.reason === "no_data")) {
+    const tested = testedMinutes(r);
     lines.push({
       id: "matchedNothing",
-      text: t(emptyDayHintKey(o.filtered !== false)),
+      text:
+        tested === null
+          ? t(emptyDayHintKey(o.filtered !== false))
+          : t("alertStarter.dayTest.nothingMatchedSpan", { span: spanWords(tested, t) }),
       tone: "secondary",
     });
+  }
   const latestGroups = latestGroupsLine(r, o);
   if (latestGroups) lines.push(latestGroups);
   const paused = pausedLine(r, o);
@@ -604,6 +714,7 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
   const ran = r.checks.filter((c) => !c.skipped);
   const perHour = Array.from({ length: DAY_HOURS }, () => ({
     checks: 0,
+    failed: 0,
     fired: 0,
     events: 0,
     peak: null as number | null,
@@ -619,6 +730,7 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
   for (const check of ran) {
     const slot = perHour[hourOf(check.time)];
     slot.checks += 1;
+    slot.failed += check.error ? 1 : 0;
     slot.fired += check.fired ? 1 : 0;
     slot.events += check.error ? 0 : (check.value ?? 0);
     if (check.error || check.value === null) continue;
@@ -637,10 +749,14 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
     metrics.length > 0 &&
     metrics.every((m) => m.series === 0) &&
     answered.every((c) => !c.fired && c.matched === 0);
+  // A failed check may have matched, so a day with one is never known to be empty.
+  const errors = r.checks.length - answered.length;
   const empty =
-    answered.length > 0 && (promqlEmpty || answered.every((c) => c.reason === "no_data"));
+    answered.length > 0 &&
+    !errors &&
+    (promqlEmpty || answered.every((c) => c.reason === "no_data"));
   const events = r.is_real_time
-    ? answered.reduce((sum, c) => sum + (c.value ?? 0), 0)
+    ? answered.reduce((sum, c) => sum + (c.value ?? 0), 0) || (errors ? undefined : 0)
     : empty
       ? 0
       : undefined;
@@ -655,7 +771,6 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
     if (check.notified && !firing[i - 1] && i + 1 < firing.length && !firing[i + 1])
       singleCheckSpikes += 1;
   });
-  const tested = testedMinutes(r);
   return {
     fired: firedRan(r),
     alerts: r.summary.notifications,
@@ -664,17 +779,25 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
     pending: r.summary.pending ?? 0,
     hours,
     hourTallies: perHour,
+    errors,
+    testedMinutes: testedMinutes(r),
     refires,
     singleCheckSpikes,
-    untestedHours: tested === null ? 0 : Math.floor((DAY_MINUTES - tested) / 60),
     ...(events === undefined ? {} : { events }),
   };
 }
 
-/** The drawn sample furthest past the threshold's side, with its time; gaps are skipped. */
+// The chart draws UTC times as text without a zone, and any other zone's as a Date shifted to read as that zone.
+const drawnToMs = (x: unknown, timeZone: string | undefined): number => {
+  if (x instanceof Date) return (timeZone ? fromZonedTime(x, timeZone) : x).getTime();
+  return typeof x === "string" ? (keyToMs(x) ?? NaN) : Number(x);
+};
+
+/** The drawn sample furthest past the threshold's side, with its true time; gaps are skipped. */
 export function seriesPeak(
   series: ReadonlyArray<{ data?: unknown }>,
   side: "above" | "below",
+  timeZone?: string,
 ): PreviewPeak | null {
   let peak: PreviewPeak | null = null;
   for (const { data } of series) {
@@ -682,9 +805,7 @@ export function seriesPeak(
     for (const point of data) {
       if (!Array.isArray(point) || point[1] === null || point[1] === "") continue;
       const value = Number(point[1]);
-      const x = point[0];
-      const atMs =
-        x instanceof Date ? x.getTime() : typeof x === "string" ? Date.parse(x) : Number(x);
+      const atMs = drawnToMs(point[0], timeZone);
       if (!Number.isFinite(value) || !Number.isFinite(atMs)) continue;
       if (peak && (side === "above" ? value <= peak.value : value >= peak.value)) continue;
       peak = { value, atMs };
@@ -770,6 +891,7 @@ export function valueSplitText(
 
 /** A whole tested day, read as one result for a row in a list. */
 export function dayVerdict(r: EvaluateAlertResponse): DayVerdict {
+  if (!r.checks.length) return { state: "notRun", timedOut: r.truncated };
   const { checks, errors } = r.summary;
   if (checks > 0 && errors >= checks) {
     const message = r.checks.find((c) => c.error?.message?.trim())?.error?.message.trim();
@@ -777,7 +899,8 @@ export function dayVerdict(r: EvaluateAlertResponse): DayVerdict {
   }
   const day = testRunDay(r);
   const span = testedMinutes(r) ?? undefined;
-  if (!checks || day.events === 0) return { state: "noData", span };
+  if (errors > 0 && day.fired === 0) return { state: "quiet", span, failed: errors, total: checks };
+  if (day.events === 0) return { state: "noData", span };
   if (day.fired === 0) return { state: "quiet", span };
   return { state: "fired", count: day.fired, groups: r.summary.groups_fired_total ?? 0, span };
 }
@@ -795,15 +918,29 @@ export function dayVerdictLine(
         : t("alertStarter.dayTest.failed"),
     };
   }
+  if (v.state === "notRun") {
+    return v.timedOut
+      ? { tone: "warning", text: t("alerts.testRun.noCheckFinished") }
+      : { tone: "secondary", text: t("alerts.testRun.noCheckDue") };
+  }
   const span = v.span === undefined ? undefined : spanWords(v.span, t);
   if (v.state === "noData") {
     return {
       tone: "warning",
       text: span
-        ? t("alertStarter.dayTest.noDataSpan", { span })
-        : t("alertStarter.dayTest.noData"),
+        ? t("alertStarter.dayTest.nothingMatchedSpan", { span })
+        : t("alertStarter.dayTest.nothingMatched"),
     };
   }
+  if (v.state === "quiet" && v.failed && v.total)
+    return {
+      tone: "warning",
+      text: t("alertStarter.dayTest.quietSomeFailed", {
+        ran: formatNumber(v.total - v.failed),
+        total: formatNumber(v.total),
+        failed: formatNumber(v.failed),
+      }),
+    };
   if (v.state === "quiet") {
     return {
       tone: "secondary",

@@ -27,6 +27,7 @@ import {
 import type { BacktestSignal } from "./alertSuggestions";
 import { ALERT_TEST_RUN_KEY, createAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import grouped from "@/test/fixtures/alerts/evaluate-grouped-fired.json";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import AlertBacktest from "./AlertBacktest.vue";
 import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 
@@ -94,6 +95,25 @@ const respond = (call: StreamCall, hits: Record<string, unknown>[]) => {
   call.handlers.complete();
 };
 
+// The server read only from `fromMs` on, as a query range limit on the stream makes it.
+const CLAMP = "Query duration is modified due to query range restriction of 1 hours";
+const cutTo = (call: StreamCall, fromMs: number) =>
+  call.handlers.data(null, {
+    type: "search_response_metadata",
+    content: {
+      results: { is_partial: true, function_error: [CLAMP], new_start_time: fromMs * 1000 },
+    },
+  });
+const resultText = (wrapper: VueWrapper) =>
+  wrapper.find('[data-test="add-alert-backtest-result-text"]').text();
+const dashed = (wrapper: VueWrapper) =>
+  wrapper
+    .findAll('[data-test="add-alert-backtest-hour"]')
+    .filter((h) => h.classes().includes("border-dashed")).length;
+
+const tips = (wrapper: VueWrapper) =>
+  wrapper.findAllComponents(OTooltip).map((tip) => String(tip.props("content")));
+
 const status = (wrapper: VueWrapper) =>
   wrapper.find('[data-test="add-alert-backtest-status"]').text();
 
@@ -155,6 +175,139 @@ describe("AlertBacktest", () => {
     expect(loading()).toHaveLength(0);
     expect(hours()).toHaveLength(24);
     expect(hours().some((h) => h.classes().includes("border-dashed"))).toBe(false);
+  });
+
+  it.each([
+    [
+      "nothing fired",
+      1,
+      "Over the last 2 hours this would not have fired. Highest value 1, threshold 5.",
+    ],
+    ["it fired", 9, "Would have alerted 2 times in the last 2 hours, last at 11:55."],
+  ])("says the hours it read when a range limit cut the day and %s", async (_name, value, text) => {
+    const signal = ref<BacktestSignal | null>(null);
+    const wrapper = mountBacktest(SQL("default"), signal);
+    await vi.advanceTimersByTimeAsync(700);
+    cutTo(calls[0], NOW - 125 * 60_000);
+    respond(calls[0], [{ zo_sql_key: (NOW - 12 * 60_000) * 1000, zo_sql_val: value }]);
+    await flushPromises();
+    expect(resultText(wrapper)).toContain(text);
+    expect(wrapper.text()).not.toMatch(/24 h(?! ago)|lower the threshold/);
+    expect(dashed(wrapper)).toBe(22);
+    expect(signal.value).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("real-time: claims no day when a range limit cut it", async () => {
+    const testRun = createAlertTestRun();
+    const wrapper = mountBacktest(SQL("k8s_events"), ref(null), { realTime: true, testRun });
+    await vi.advanceTimersByTimeAsync(700);
+    cutTo(calls[0], NOW - 3_600_000);
+    respond(calls[0], [{ zo_sql_key: (NOW - 1_800_000) * 1000, zo_sql_val: 1 }]);
+    await flushPromises();
+    expect(resultText(wrapper)).toBe("Would have alerted once in the last 1 hour, last at 11:30.");
+    expect(wrapper.find('[data-test="add-alert-backtest-volume"]').exists()).toBe(false);
+    expect(testRun.eventDay.value).toBeNull();
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["part of the cluster did not answer", ["node down"], undefined],
+    ["the range limit is shorter than the look back", [CLAMP], (NOW - 5 * 60_000) * 1000],
+  ])("gives no verdict when %s", async (_name, function_error, new_start_time) => {
+    const wrapper = mountBacktest();
+    await vi.advanceTimersByTimeAsync(700);
+    calls[0].handlers.data(null, {
+      type: "search_response_metadata",
+      content: { results: { is_partial: true, function_error, new_start_time } },
+    });
+    respond(calls[0], []);
+    await flushPromises();
+    expect(status(wrapper)).toContain("Could not check the last 24 hours.");
+    expect(wrapper.find('[data-test="add-alert-backtest-result"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  // One check every 10 minutes up to `end`, none over the limit.
+  const quietRun = (count: number, patch: (i: number) => object = () => ({})) => ({
+    ...grouped,
+    checks: Array.from({ length: count }, (_, i) => ({
+      ...grouped.checks.at(-1)!,
+      time: grouped.end - (count - 1 - i) * 600_000_000,
+      value: 0,
+      groups: [],
+      groups_total: 0,
+      reason: "below_threshold",
+      ...patch(i),
+    })),
+    summary: {
+      ...grouped.summary,
+      checks: count,
+      fired: 0,
+      notifications: 0,
+      notified_at: [],
+      groups_fired: [],
+      groups_fired_total: 0,
+    },
+  });
+  it.each([
+    {
+      name: "a run cut short",
+      run: { ...quietRun(12), truncated: true },
+      text: "Over the last 2 hours this would not have fired.",
+      unread: 22,
+    },
+    {
+      name: "a run cut short that matched nothing",
+      run: { ...quietRun(12, () => ({ reason: "no_data" })), truncated: true },
+      text: "Nothing matched in the last 2 hours",
+      unread: 0,
+    },
+    {
+      name: "a run where most checks failed",
+      run: (() => {
+        const r = quietRun(144, (i) =>
+          i < 143 ? { error: { code: 500, message: "x" } } : { reason: "no_data" },
+        );
+        return { ...r, summary: { ...r.summary, errors: 143 } };
+      })(),
+      text: "Quiet in 1 of 144 checks; 143 failed",
+      unread: 23,
+    },
+    {
+      name: "a run that fired at Warning and notified no one",
+      run: (() => {
+        const r = quietRun(144, (i) => (i < 20 ? { fired: true, level: "warning" } : {}));
+        return { ...r, summary: { ...r.summary, fired: 20 } };
+      })(),
+      text: "Over the last 24 hours this would have fired in 20 of 144 checks and sent no notification.",
+      unread: 0,
+    },
+  ])("does not tell $name as a quiet day", async ({ run, text, unread }) => {
+    const testRun = createAlertTestRun();
+    testRun.result.value = run as any;
+    testRun.state.value = "ready";
+    testRun.testedKey.value = testRun.currentKey.value = "k";
+    const wrapper = mountBacktest('SELECT count(*) FROM "default"', ref(null), { testRun });
+    await flushPromises();
+    expect(resultText(wrapper)).toContain(text);
+    expect(wrapper.text()).not.toMatch(/Would not have alerted|lower the threshold/);
+    expect(dashed(wrapper)).toBe(unread);
+    wrapper.unmount();
+  });
+
+  it("says at least for a count that stopped at the server's cap", async () => {
+    const testRun = createAlertTestRun();
+    testRun.result.value = quietRun(144, (i) =>
+      i === 143 ? { value: 1000, threshold: 5000, value_is_lower_bound: true } : {},
+    ) as any;
+    testRun.state.value = "ready";
+    testRun.testedKey.value = testRun.currentKey.value = "k";
+    const wrapper = mountBacktest('SELECT count(*) FROM "default"', ref(null), { testRun });
+    await flushPromises();
+    expect(resultText(wrapper)).toContain("Highest value at least 1,000");
+    expect(tips(wrapper).at(-1)).toContain("peak at least 1,000");
+    wrapper.unmount();
   });
 
   it("replays every check of the day in one scan and publishes the signal", async () => {
@@ -243,7 +396,7 @@ describe("AlertBacktest", () => {
     });
     await vi.advanceTimersByTimeAsync(700);
     const { sql, start_time, end_time } = calls[0].request.queryReq.query;
-    expect(b64DecodeUnicode(sql)).toContain("histogram(_timestamp, '60 minute')");
+    expect(b64DecodeUnicode(sql)).toContain("histogram(_timestamp, '5 minute')");
     expect(end_time - start_time).toBe(24 * 60 * 60 * 1000 * 1000);
 
     respond(calls[0], [{ zo_sql_key: (NOW - 3_600_000) * 1000, zo_sql_val: 53_932 }]);
@@ -254,13 +407,15 @@ describe("AlertBacktest", () => {
       tr("alerts.sections.backtest.realtimeWait", {
         events: tr("alerts.sections.backtest.matchingEvents", { count: "54,000" }, 54_000),
         wait: tr("alerts.sections.review.minutes", { count: 10 }, 10),
-        notifications: tr("alerts.sections.backtest.notifications", { count: "6" }, 6),
+        notifications: tr("alerts.sections.backtest.notifications", { count: "1" }, 1),
       }),
     );
     expect(result.classes()).toContain("text-status-warning-text");
     await wrapper.find('[data-test="add-alert-backtest-wait-action"]').trigger("click");
     expect(goToSection).toHaveBeenCalledWith("notify");
     expect(wrapper.findAll('[data-test="add-alert-backtest-hour-fired"]')).toHaveLength(1);
+    // The hour's tip counts its events, which are not the alerts sent.
+    expect(tips(wrapper).filter((tip) => tip.includes("53,932 matching events"))).toHaveLength(1);
     expect(signal.value).toBeNull();
     wrapper.unmount();
   });
@@ -271,12 +426,103 @@ describe("AlertBacktest", () => {
       threshold: 0,
     });
     await vi.advanceTimersByTimeAsync(700);
-    respond(calls[0], [{ zo_sql_key: (NOW - 3_600_000) * 1000, zo_sql_val: 1234 }]);
+    // Ten notifications fit in each 5-minute bucket, one every 30 seconds.
+    const busy = Array.from({ length: 123 }, (_, i) => ({
+      zo_sql_key: (NOW - (i + 1) * 5 * 60_000) * 1000,
+      zo_sql_val: 50,
+    }));
+    respond(calls[0], busy);
     await flushPromises();
     const text = wrapper.find('[data-test="add-alert-backtest-result"]').text();
-    expect(text).toContain("1,234");
+    expect(text).toContain("1,230");
     expect(text).not.toContain("1,200");
+    expect(wrapper.find('[data-test="add-alert-backtest-volume"]').text()).toContain("30 seconds");
     wrapper.unmount();
+  });
+
+  it("real-time: states the number Test it states for the same alert", async () => {
+    const testRun = createAlertTestRun();
+    const wrapper = mountBacktest(SQL("k8s_events"), ref(null), {
+      realTime: true,
+      triggerCondition: { ...TRIGGER, silence: 10 },
+      testRun,
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    respond(calls[0], [{ zo_sql_key: (NOW - 3_600_000) * 1000, zo_sql_val: 100 }]);
+    await flushPromises();
+    const result = () => wrapper.find('[data-test="add-alert-backtest-result"]').text();
+    expect(result()).toContain("alerted once");
+    testRun.result.value = { ...grouped, is_real_time: true } as any;
+    testRun.state.value = "ready";
+    testRun.testedKey.value = testRun.currentKey.value = "k";
+    await flushPromises();
+    expect(result()).toContain("alerted 2 times");
+    wrapper.unmount();
+  });
+
+  it("names the one alert's own time, and counts firing checks in the tips", async () => {
+    const wrapper = mountBacktest(SQL("default"), ref(null), {
+      period: 10,
+      triggerCondition: { frequency: 10, frequency_type: "minutes", silence: 240 },
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    // Matching events from 02:00 to 05:00, so the first check past the limit is 02:10.
+    const hits = Array.from({ length: 18 }, (_, i) => ({
+      zo_sql_key: (Date.UTC(2026, 10, 5, 2, 0) + i * 600_000) * 1000,
+      zo_sql_val: 9,
+    }));
+    respond(calls[0], hits);
+    await flushPromises();
+    const text = wrapper.find('[data-test="add-alert-backtest-result-text"]').text();
+    expect(text).toContain("alerted once");
+    expect(text).toContain("last at 02:10");
+    expect(tips(wrapper).some((tip) => tip.includes("fired in 6 checks"))).toBe(true);
+    expect(tips(wrapper).some((tip) => /\d alerts?/.test(tip))).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("follows Must last and the Warning limit without another scan", async () => {
+    const wrapper = mountBacktest(SQL("default"), ref(null), { threshold: 100 });
+    await vi.advanceTimersByTimeAsync(700);
+    respond(calls[0], [{ zo_sql_key: (NOW - 10 * 60_000) * 1000, zo_sql_val: 80 }]);
+    await flushPromises();
+    const result = () => wrapper.find('[data-test="add-alert-backtest-result"]').text();
+    expect(result()).toContain("Would not have alerted");
+
+    await wrapper.setProps({ triggerCondition: { ...TRIGGER, warning_threshold: "50" } });
+    expect(result()).toContain("Would have alerted 2 times");
+    expect(result()).toContain("Highest value 80, threshold 50, Warning.");
+
+    await wrapper.setProps({ mustLast: 30 });
+    expect(result()).toContain("Would not have alerted");
+    expect(result()).toContain("Change Must last");
+
+    await wrapper.setProps({ triggerCondition: { ...TRIGGER, warning_threshold: "5.5" } });
+    expect(status(wrapper)).toBe(i18n.global.t("alerts.sections.condition.fixLimit"));
+    await vi.advanceTimersByTimeAsync(700);
+    expect(calls).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("reads the tested day in the alert's unit and names two real cron checks for flapping", async () => {
+    const hourlyCron = {
+      ...grouped,
+      checks: grouped.checks.map((c, i) => ({
+        ...c,
+        time: grouped.end - (grouped.checks.length - 1 - i) * 3_600_000_000,
+        value: 480_000,
+        groups_total: 1,
+      })),
+    };
+    const panel = mountBacktest("", ref(null), {
+      tested: hourlyCron,
+      unit: "microseconds",
+      triggerCondition: { ...TRIGGER, frequency_type: "cron", cron: "0 0 * * * *" },
+    });
+    await flushPromises();
+    expect(panel.find('[data-test="add-alert-backtest-flap"]').text()).toContain("120 min");
+    expect(tips(panel).some((tip) => tip.includes("480 ms"))).toBe(true);
+    panel.unmount();
   });
 
   it("replays nothing against a limit that needs fixing, and publishes null", async () => {

@@ -338,6 +338,8 @@ describe("alertSqlUtils", () => {
     ["SELECT a FROM t WHERE x = 'count(*)'", false],
     ["SELECT count(*) OVER (PARTITION BY a) FROM t", false],
     ["SELECT count(*) FROM a UNION ALL SELECT count(*) FROM b", false],
+    ["SELECT count(*) FROM t WHERE m = 'a--b' GROUP BY host", false],
+    ["SELECT count(*) FROM t -- it's\nGROUP BY host", false],
     ["", false],
   ])("alwaysOneRow(%s) is %s", (sql, expected) => {
     expect(alwaysOneRow(sql)).toBe(expected);
@@ -372,6 +374,11 @@ describe("alertSqlUtils", () => {
     [`${P95} HAVING COUNT(*) > 5 OR COUNT(*) < 1`, null],
     [`${P95} HAVING max(duration) > 5`, null],
     [P95, null],
+    ["SELECT k, sum(a) + sum(b) / 1000 AS v FROM t GROUP BY k HAVING sum(a) + sum(b) > 500", null],
+    [
+      "SELECT k, count(*) AS c FROM a GROUP BY k UNION ALL SELECT k, count(*) FROM b GROUP BY k HAVING count(*) > 5",
+      null,
+    ],
   ])("sqlHavingCondition(%s)", (sql, expected) => {
     expect(sqlHavingCondition(sql)).toEqual(expected);
   });
@@ -391,6 +398,25 @@ describe("alertSqlUtils", () => {
         condition: { column: "a", operator: "<=", value: 5 },
       },
     ],
+    [
+      'SELECT k, max(x) AS "P95" FROM t GROUP BY k HAVING max(x) > 5',
+      {
+        sql: 'SELECT k, max(x) AS "P95" FROM t GROUP BY k ORDER BY "P95" DESC',
+        condition: { column: "P95", operator: ">", value: 5 },
+      },
+    ],
+    [
+      "SELECT k, count(*) AS c FROM t GROUP BY k -- per k\nHAVING count(*) > 5",
+      {
+        sql: "SELECT k, count(*) AS c FROM t GROUP BY k -- per k\nORDER BY c DESC",
+        condition: { column: "c", operator: ">", value: 5 },
+      },
+    ],
+    [
+      "SELECT k, count(*) AS c FROM a GROUP BY k UNION ALL SELECT k, count(*) AS c FROM b GROUP BY k HAVING count(*) > 5",
+      null,
+    ],
+    ["SELECT k, count(*) AS c FROM t GROUP BY k HAVING min(x) > 1 -- low\n AND count(*) > 5", null],
     ['SELECT count(*) AS n FROM "k8s_events" HAVING n > 0', null],
     [`${P95} HAVING COUNT(*) > 5 ORDER BY requests`, null],
     [`${P95} HAVING COUNT(*) <> 3`, null],
@@ -441,6 +467,44 @@ describe("alertSqlUtils", () => {
       "SELECT k, avg(x) AS a FROM t GROUP BY k HAVING avg(x) > 5 ORDER BY a ASC",
       false,
     ],
+    [
+      "SELECT host, count(*) AS c FROM t GROUP BY host -- per host",
+      { column: "c", operator: ">=", value: 500 },
+      "SELECT host, count(*) AS c FROM t GROUP BY host -- per host\nHAVING count(*) >= 500",
+      false,
+    ],
+    [
+      "SELECT host, /* total, all */ count(*) -- rows\n AS c FROM t GROUP BY host /* limit 5 */ LIMIT 5",
+      { column: "c", operator: ">=", value: 500 },
+      "SELECT host, /* total, all */ count(*) -- rows\n AS c FROM t GROUP BY host /* limit 5 */\nHAVING count(*) >= 500 LIMIT 5",
+      false,
+    ],
+    [
+      "SELECT host, count(*) AS c FROM t GROUP BY host HAVING min(x) > 1 OR max(x) > 2 -- guard",
+      { column: "c", operator: ">=", value: 500 },
+      "SELECT host, count(*) AS c FROM t GROUP BY host HAVING (min(x) > 1 OR max(x) > 2 -- guard\n)\nAND count(*) >= 500",
+      false,
+    ],
+    [
+      "SELECT host, count(*) AS c FROM t GROUP BY host OFFSET 5",
+      { column: "c", operator: ">=", value: 500 },
+      "SELECT host, count(*) AS c FROM t GROUP BY host HAVING count(*) >= 500 OFFSET 5",
+      false,
+    ],
+    [
+      "SELECT offset, count(*) AS c FROM t GROUP BY offset",
+      { column: "c", operator: ">=", value: 500 },
+      "SELECT offset, count(*) AS c FROM t GROUP BY offset HAVING count(*) >= 500",
+      false,
+    ],
+    ...["UNION ALL", "EXCEPT", "INTERSECT"].map(
+      (op): [string, { column: string; operator: string; value: number }, null, boolean] => [
+        `SELECT host, count(*) AS c FROM a GROUP BY host ${op} SELECT host, count(*) AS c FROM b GROUP BY host`,
+        { column: "c", operator: ">=", value: 500 },
+        null,
+        false,
+      ],
+    ),
   ])("sqlConditionToHaving(%s, %o)", (sql, condition, expected, roundTrip) => {
     expect(sqlConditionToHaving(sql, condition, roundTrip)).toBe(expected);
     if (roundTrip) {

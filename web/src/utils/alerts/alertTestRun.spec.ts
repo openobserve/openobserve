@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { toZonedTime } from "date-fns-tz";
 import { describe, expect, it } from "vitest";
 import i18n from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
@@ -88,6 +89,13 @@ const pausedAfterNotify = (skipped?: boolean) => ({
   },
 });
 
+// The same run cut short, with every check answered.
+const cutShort = {
+  ...errorsTruncated,
+  checks: errorsTruncated.checks.map((c) => ({ ...c, error: null })),
+  summary: { ...errorsTruncated.summary, errors: 0 },
+};
+
 describe("testRunReport", () => {
   it.each([
     [
@@ -121,11 +129,11 @@ describe("testRunReport", () => {
       "a failed check and a cut run",
       errorsTruncated,
       {
-        summary: "Over the last 30 minutes this would not have fired.",
+        summary: "Quiet in 2 of 3 checks; 1 failed",
         pendingOnly: "It matched in 1 check, but not for as long as Must last.",
-        closest: "Closest: 1,000 at 09:40.",
+        closest: "Closest: at least 1,000 at 09:40.",
         errors: "1 check failed: Search timed out",
-        truncated: "The test reached its time limit, so the 23 hours before that were not tested.",
+        truncated: "Tested the latest 3 checks only.",
       },
     ],
     [
@@ -253,28 +261,151 @@ describe("testRunReport", () => {
       name: "the dry run's capped counts as a floor",
       capped: true,
       eventDay: null,
-      text: "Over the last 24 hours, at least 60 matching events would have sent 6 notifications, at most one every 10 minutes.",
+      text: "Over the last 24 hours, at least 60 matching events would have sent 2 notifications, at most one every 10 minutes.",
+    },
+    {
+      name: "the server's 30-second minimum when there is no wait",
+      capped: false,
+      silenceMinutes: 0,
+      eventDay: { events: 50_000, windows: [{ startMs: 0, events: 50_000, minutes: 5 }] },
+      text: "Over the last 24 hours, 50,000 matching events would have sent 10 notifications, at most one every 30 seconds.",
     },
     {
       name: "the 24-hour row's own count when it has one",
       capped: true,
-      eventDay: { events: 900, windows: [{ events: 900, minutes: 60 }] },
-      text: "Over the last 24 hours, 900 matching events would have sent 6 notifications, at most one every 10 minutes.",
+      eventDay: { events: 900, windows: [{ startMs: 0, events: 900, minutes: 60 }] },
+      text: "Over the last 24 hours, 900 matching events would have sent 2 notifications, at most one every 10 minutes.",
     },
   ])(
     "says a real-time day in events and notifications from $name",
-    ({ capped, eventDay, text }) => {
+    ({ capped, eventDay, silenceMinutes = 10, text }) => {
       const realTime = {
         ...grouped,
         is_real_time: true,
         checks: grouped.checks.map((c) => ({ ...c, value: 10, value_is_lower_bound: capped })),
         summary: { ...grouped.summary, groups_fired: [] },
       };
-      const shown = lines(realTime, { silenceMinutes: 10, eventDay } as never);
+      const shown = lines(realTime, { silenceMinutes, eventDay } as never);
       expect(Object.keys(shown)).toEqual(["summary"]);
       expect(String(shown.summary.text)).toBe(text);
     },
   );
+
+  it.each([
+    [false, "No check was due in the last 24 hours.", "secondary"],
+    [true, "The test ran out of time before any check finished.", "warning"],
+  ])("claims no result when no check ran (cut short: %s)", (truncated, text, tone) => {
+    const r = { ...noSeries, checks: [], truncated, end: 0 } as unknown as EvaluateAlertResponse;
+    expect(report(r).lines.map((l) => [l.id, String(l.text), l.tone])).toEqual([
+      ["summary", text, tone],
+    ]);
+    expect(String(dayVerdictLine(dayVerdict(r), t).text)).toBe(text);
+  });
+
+  it("names the hours a cut-short run reached, never the whole day", () => {
+    const quiet = {
+      ...cutShort,
+      checks: cutShort.checks.map((c) => ({ ...c, state: "quiet", reason: "no_data", value: 0 })),
+      summary: { ...cutShort.summary, pending: 0 },
+    };
+    expect(report(quiet).lines.map((l) => String(l.text))).toEqual([
+      "Over the last 30 minutes this would not have fired.",
+      "The test reached its time limit, so the 23 hours before that were not tested.",
+      "Nothing matched in the last 30 minutes",
+    ]);
+    const realTime = { ...quiet, is_real_time: true };
+    expect(String(lines(realTime).summary.text)).toBe(
+      "Over the last 30 minutes this would not have fired.",
+    );
+    const metrics = {
+      ...quiet,
+      query_type: "promql",
+      diagnostics: { metrics: [{ name: "m", series: 2 }] },
+    };
+    expect(lines(metrics).noSeries).toBeUndefined();
+  });
+
+  it("says a day that fired without notifying did fire, with no closest value", () => {
+    const checks = grouped.checks.map((c) => ({ ...c, notified: false }));
+    const summary = { ...grouped.summary, notifications: 0, notified_at: [] };
+    const shown = lines({ ...grouped, checks, summary });
+    expect(String(shown.summary.text)).toBe(
+      "Over the last 24 hours this would have fired in 3 of 6 checks and sent no notification.",
+    );
+    expect(shown.closest).toBeUndefined();
+  });
+
+  const group = (value: number, extra: object = {}) => ({
+    key: `${value}`,
+    labels: { host: `h${value}` },
+    value,
+    threshold: 5,
+    fired: false,
+    level: null,
+    ...extra,
+  });
+  const firing = { fired: true, level: "critical" };
+  it.each([
+    ["a group Must last still holds", ">=", [group(50)], 1, "1 group was above"],
+    [
+      "a group only Keep firing for holds",
+      ">=",
+      [group(1, { fired: true })],
+      1,
+      "no group was above",
+    ],
+    [
+      "a cut list of groups below the limit",
+      "<",
+      [group(3, firing), group(9)],
+      400,
+      "at least 1 group was below",
+    ],
+    ["a cut list that shows none below", "<", [group(9), group(8)], 400, null],
+  ])(
+    "counts the groups past the threshold at the latest check: %s",
+    (_name, operator, groups, groups_total, text) => {
+      const checks = grouped.checks.map((c, i, all) =>
+        i === all.length - 1 ? { ...c, operator, groups, groups_total } : c,
+      );
+      const line = lines({ ...grouped, checks }).latestGroups;
+      if (text) expect(String(line.text)).toContain(text);
+      else expect(line).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["<", 400, undefined],
+    ["<", 2, "Closest: h8 reached 8"],
+    [">", 400, "Closest: h9 reached 9"],
+  ])(
+    "names the closest group for %s only when the answer holds it (%s groups)",
+    (operator, groups_total, text) => {
+      const checks = cutShort.checks.map((c) => ({
+        ...c,
+        state: "quiet",
+        operator,
+        groups: [group(9), group(8)],
+        groups_total,
+      }));
+      const line = lines({ ...cutShort, checks }).closest;
+      if (text) expect(String(line.text)).toContain(text);
+      else expect(line).toBeUndefined();
+    },
+  );
+
+  it("says at least for a closest count that stopped at the server's cap", () => {
+    const checks = cutShort.checks.map((c) => ({ ...c, value: 1000, value_is_lower_bound: true }));
+    expect(String(lines({ ...cutShort, checks }).closest.text)).toContain("at least 1,000");
+  });
+
+  it("states the closest value in the alert's unit", () => {
+    const r = {
+      ...errorsTruncated,
+      checks: errorsTruncated.checks.map((c) => ({ ...c, value: 480_000 })),
+    };
+    expect(String(lines(r, { unit: "microseconds" }).closest.text)).toContain("480 ms");
+  });
 
   it("names only the latest time once there are more than three", () => {
     const many = {
@@ -418,7 +549,7 @@ describe("testRunDay", () => {
     expect(day.hourTallies[23]).toMatchObject({ checks: 6, fired: 3 });
     expect(day.hourTallies[0]).toMatchObject({ checks: 0, fired: 0 });
     expect(day.events).toBeUndefined();
-    expect(day.untestedHours).toBe(0);
+    expect(day.testedMinutes).toBeNull();
   });
 
   it("counts a PromQL day whose metrics have no series as empty, so no threshold advice follows", () => {
@@ -436,7 +567,7 @@ describe("testRunDay", () => {
   it("counts a paused check as neither a firing nor a refire, and leaves a cut run's early hours untested", () => {
     const paused = testRunDay(pausedAfterNotify(true) as EvaluateAlertResponse);
     expect([paused.fired, paused.refires]).toEqual([1, 0]);
-    expect(testRunDay(errorsTruncated as EvaluateAlertResponse).untestedHours).toBe(23);
+    expect(testRunDay(errorsTruncated as EvaluateAlertResponse).testedMinutes).toBe(30);
   });
 
   it("takes paused checks out of the total as well as the firings", () => {
@@ -508,17 +639,17 @@ describe("dayVerdict", () => {
       "some checks failed, none fired",
       { ...errorsTruncated, truncated: false },
       "quiet",
-      "secondary",
-      "Quiet in 24 h",
+      "warning",
+      "Quiet in 2 of 3 checks; 1 failed",
     ],
     [
       "a cut-short run that fired nothing",
-      errorsTruncated,
+      cutShort,
       "quiet",
       "secondary",
       "Quiet in the last 30 minutes",
     ],
-    ["no matching data", noSeries, "noData", "warning", "No data in 24 h"],
+    ["no matching data", noSeries, "noData", "warning", "Nothing matched in 24 h"],
     ["every check failed", allFailed, "failed", "error", "Couldn't test: Search timed out"],
   ])("%s", (_name, r, state, tone, text) => {
     const verdict = dayVerdict(r as EvaluateAlertResponse);
@@ -628,6 +759,27 @@ describe("previewPeak and value split", () => {
   ] as const)("finds the %s-most drawn sample with its time", (side, data, peak) => {
     expect(seriesPeak([{ data: data as unknown[] }], side)).toEqual(peak);
   });
+
+  it.each([
+    ["UTC", "Asia/Kolkata"],
+    ["Asia/Kolkata", "UTC"],
+    ["America/New_York", "Asia/Kolkata"],
+  ])(
+    "reads the drawn peak at its true time with the app in %s and the browser in %s",
+    (app, browser) => {
+      const saved = process.env.TZ;
+      process.env.TZ = browser;
+      try {
+        const atMs = Date.UTC(2026, 10, 5, 9, 12);
+        const drawn =
+          app === "UTC" ? new Date(atMs).toISOString().slice(0, -1) : toZonedTime(atMs, app);
+        expect(new Date(2026, 10, 5).getTimezoneOffset()).toBe(browser === "UTC" ? 0 : -330);
+        expect(seriesPeak([{ data: [[drawn, 95]] }], "above", app)).toEqual({ value: 95, atMs });
+      } finally {
+        process.env.TZ = saved;
+      }
+    },
+  );
 
   it.each([
     ["the 24-hour view of a 5-minute check", 1440, 5, true, 300],

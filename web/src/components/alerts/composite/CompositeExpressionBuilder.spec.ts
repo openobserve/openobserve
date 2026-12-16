@@ -31,11 +31,27 @@ const mountBuilder = (modelValue: string, children: SelectedChild[] = selectedCh
   });
 
 describe("CompositeExpressionBuilder", () => {
-  it("defaults two newly selected children to an ID-backed AND expression", () => {
-    const wrapper = mountBuilder("", selectedChildren.slice(0, 2));
+  it("defaults two newly selected children to an ID-backed AND expression", async () => {
+    const wrapper = mountBuilder("", selectedChildren.slice(0, 1));
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    await wrapper.setProps({ selectedChildren: selectedChildren.slice(0, 2) });
 
     expect(wrapper.emitted("update:modelValue")?.[0]?.[0]).toBe("{id-a} && {id-b}");
+    await wrapper.setProps({ modelValue: "{id-a} && {id-b}" });
     expect(wrapper.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(true);
+  });
+
+  it("keeps a cleared expression empty, with the error, instead of refilling it with AND", async () => {
+    const wrapper = mountBuilder("{id-a} || {id-b}", selectedChildren.slice(0, 2));
+    const input = wrapper.find('[data-test="alerts-composite-expression-input-field"]');
+    await input.setValue("");
+    // The parent hands back a new children array with every draft update.
+    await wrapper.setProps({ modelValue: "", selectedChildren: selectedChildren.slice(0, 2) });
+
+    expect(wrapper.emitted("update:modelValue")).toEqual([[""]]);
+    expect((input.element as HTMLInputElement).value).toBe("");
+    expect(wrapper.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="alerts-composite-expression-error"]').exists()).toBe(true);
   });
 
   it("shows no live render for an empty expression and names the input without a visible label", () => {

@@ -4,9 +4,7 @@ import { describe, it, expect } from "vitest";
 import i18n from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
 import {
-  CONDITION_GAP_KEYS,
-  describeConditionInPlainWords,
-  describeQueryAlert,
+  conditionGap,
   limitText,
   previewVerdictSentence,
   type ReadBackAlert,
@@ -14,7 +12,6 @@ import {
 import { dataNoun } from "./alertCopy";
 
 const t = i18n.global.t as unknown as TranslateFn;
-const SQL = "SELECT count(*) FROM checkout_logs";
 
 const alert = (over: Partial<ReadBackAlert> = {}): ReadBackAlert => ({
   stream_name: "checkout_logs",
@@ -34,85 +31,7 @@ const alert = (over: Partial<ReadBackAlert> = {}): ReadBackAlert => ({
   ...over,
 });
 
-describe("describeConditionInPlainWords", () => {
-  it("reads the count, the schedule and the wait", () => {
-    expect(describeConditionInPlainWords(alert(), t)).toBe(
-      "Fires when 3+ events match in 10 minutes, checked every 10 min, at most once every 10 minutes.",
-    );
-  });
-
-  it("reads an emptied look-back as 0 minutes, matching the field beside it", () => {
-    const text = describeConditionInPlainWords(
-      alert({ trigger_condition: { ...alert().trigger_condition, period: "" } }),
-      t,
-    );
-    expect(text).toContain("match in 0 minutes");
-  });
-
-  it("keeps singular and plural units right for 1 and 2 hours", () => {
-    const period = (n: number) =>
-      describeConditionInPlainWords(
-        alert({ trigger_condition: { ...alert().trigger_condition, period: n } }),
-        t,
-      );
-    expect(period(1)).toContain("match in 1 minute,");
-    expect(period(60)).toContain("match in 1 hour,");
-    expect(period(120)).toContain("match in 2 hours,");
-  });
-
-  it("names the hold", () => {
-    expect(describeConditionInPlainWords(alert({ pending_period_sec: 60 }), t)).toBe(
-      "Fires when 3+ events match in 10 minutes, for at least 1 hour, checked every 10 min, at most once every 10 minutes.",
-    );
-  });
-
-  it("reads a measured condition and a cron schedule", () => {
-    const text = describeConditionInPlainWords(
-      alert({
-        query_condition: {
-          type: "custom",
-          aggregation: {
-            function: "avg",
-            having: { column: "latency_ms", operator: ">", value: 500 },
-          },
-        },
-        trigger_condition: {
-          operator: ">=",
-          threshold: 1,
-          period: 5,
-          frequency_type: "cron",
-          cron: "0 */5 * * * *",
-          silence: 0,
-        },
-      }),
-      t,
-    );
-    expect(text).toBe(
-      "Fires when avg of latency_ms is > 500 over 5 minutes, checked on the cron schedule 0 */5 * * * *.",
-    );
-  });
-
-  it("reads a span duration measure, stored in µs, in milliseconds", () => {
-    const text = describeConditionInPlainWords(
-      alert({
-        stream_type: "traces",
-        query_condition: {
-          type: "custom",
-          aggregation: {
-            function: "p95",
-            having: { column: "duration", operator: ">", value: 500000 },
-          },
-        },
-      }),
-      t,
-    );
-    expect(text).toContain("p95 of duration is > 500 ms over 10 minutes");
-  });
-
-  it("is empty until a stream is picked", () => {
-    expect(describeConditionInPlainWords(alert({ stream_name: "" }), t)).toBe("");
-  });
-
+describe("conditionGap", () => {
   const limit = (threshold: unknown) => ({
     trigger_condition: {
       ...alert().trigger_condition,
@@ -138,91 +57,8 @@ describe("describeConditionInPlainWords", () => {
       { query_condition: { type: "promql", promql: "up", promql_condition: { value: null } } },
       "noThreshold",
     ],
-  ] as const)("names the gap instead of a rule for %s", (_, over, gap) => {
-    expect(describeConditionInPlainWords(alert(over), t)).toBe(t(CONDITION_GAP_KEYS[gap]));
-  });
-
-  const leftoverMeasure = {
-    function: "avg",
-    having: { column: "latency_ms", operator: ">", value: 500 },
-  };
-
-  it.each([
-    [3, "when the query returns ≥ 3 rows in 10 minutes"],
-    [1, "when the query returns ≥ 1 row in 10 minutes"],
-  ])("reads SQL rows after a switch from a builder measure: %s", (threshold, words) => {
-    const text = describeConditionInPlainWords(
-      alert({
-        query_condition: { type: "sql", sql: SQL, aggregation: leftoverMeasure },
-        trigger_condition: { ...alert().trigger_condition, threshold },
-      }),
-      t,
-    );
-    expect(text).toContain(words);
-    expect(text).not.toContain("latency_ms");
-  });
-
-  it("reads the per-row value test of a SQL multi-alert", () => {
-    const text = describeConditionInPlainWords(
-      alert({
-        query_condition: {
-          type: "sql",
-          sql: SQL,
-          aggregation: {
-            multi_alert: true,
-            function: "count",
-            having: { column: "cpu_percent", operator: ">", value: 90 },
-          },
-        },
-      }),
-      t,
-    );
-    expect(text).toContain("when the query returns a row where cpu_percent is > 90 in 10 minutes");
-    expect(text).not.toContain("rows in");
-  });
-});
-
-describe("describeQueryAlert", () => {
-  const tc = { operator: ">=", threshold: 1, period: 5, frequency: 1, silence: 10 };
-  it.each([
-    {
-      name: "SQL firing on any row",
-      over: { query_condition: { type: "sql", sql: SQL }, trigger_condition: tc },
-      test: "Fires when this query returns a row",
-      query: SQL,
-    },
-    {
-      name: "SQL firing on a row count",
-      over: {
-        query_condition: { type: "sql", sql: SQL },
-        trigger_condition: { ...tc, threshold: 3 },
-      },
-      test: "Fires when this query returns ≥ 3 rows",
-      query: SQL,
-    },
-    {
-      name: "PromQL with a value test",
-      over: {
-        query_condition: {
-          type: "promql",
-          promql: "up == 0",
-          promql_condition: { operator: ">", value: 80 },
-        },
-        trigger_condition: tc,
-      },
-      test: "Fires when this query's value is > 80",
-      query: "up == 0",
-    },
-  ])("states the test, the query and the schedule: $name", (c) => {
-    expect(describeQueryAlert(alert(c.over as Partial<ReadBackAlert>), t)).toEqual({
-      test: c.test,
-      query: c.query,
-      schedule: "Checks every 1 minute over the last 5 minutes · at most once every 10 minutes",
-    });
-  });
-
-  it("leaves a builder alert to the condition sentence", () => {
-    expect(describeQueryAlert(alert(), t)).toBeNull();
+  ] as const)("%s", (_, over, gap) => {
+    expect(conditionGap(alert(over), { aggregationEnabled: true })).toBe(gap);
   });
 });
 
@@ -278,7 +114,32 @@ describe("previewVerdictSentence", () => {
       { wouldTrigger: true, reason: "", count: 1, value: 42.125 },
       measure,
       {},
-      "Would alert now: avg of value is 42.13 in the last 10 minutes (threshold 1).",
+      "Would alert now: avg of value is 42.125 in the last 10 minutes (threshold 1).",
+    ],
+    [
+      "an event count past the Warning limit only",
+      { wouldTrigger: true, count: 70, level: "warning" as const },
+      alert({
+        trigger_condition: { ...alert().trigger_condition, threshold: 100, warning_threshold: 50 },
+      }),
+      {},
+      "Would alert now: 70 events in the last 10 minutes (threshold 50, Warning).",
+    ],
+    [
+      "a measure past the Warning limit only",
+      { wouldTrigger: true, count: 1, value: 80, level: "warning" as const },
+      alert({
+        query_condition: {
+          type: "custom",
+          aggregation: {
+            function: "avg",
+            warning_value: 70,
+            having: { column: "cpu", operator: ">", value: 90 },
+          },
+        },
+      }),
+      {},
+      "Would alert now: avg of cpu is 80 in the last 10 minutes (threshold > 70, Warning).",
     ],
     [
       "an ungrouped measure with no threshold yet",
@@ -291,7 +152,7 @@ describe("previewVerdictSentence", () => {
         },
       }),
       {},
-      "Now: avg of value is 42.13 in the last 10 minutes.",
+      "Now: avg of value is 42.125 in the last 10 minutes.",
     ],
     [
       "an event count while the threshold is still the starter's",
@@ -305,7 +166,7 @@ describe("previewVerdictSentence", () => {
       { wouldTrigger: true, reason: "", count: 1, value: 42.125 },
       measure,
       { undecided: true },
-      "Now: avg of value is 42.13 in the last 10 minutes.",
+      "Now: avg of value is 42.125 in the last 10 minutes.",
     ],
     [
       "a span duration measure, in milliseconds",

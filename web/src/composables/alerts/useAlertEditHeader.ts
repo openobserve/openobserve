@@ -15,9 +15,9 @@
 
 import { computed, onScopeDispose, ref, watch, type ComputedRef } from "vue";
 import { useQuery, useMutation } from "@tanstack/vue-query";
-import { formatInTimeZone } from "date-fns-tz";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useOrgId } from "@/composables/query";
+import { queryClient } from "@/composables/query/queryClient";
 import { useAlertActions, type AlertMuteRef } from "@/composables/alerts/useAlertActions";
 import { useDowntimesEnabled } from "@/composables/downtimes/useDowntimesEnabled";
 import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
@@ -27,8 +27,9 @@ import {
   alertsListQuery,
   toggleAlertStateMutation,
 } from "@/services/alerts.queries";
+import { alertKeys } from "@/services/alerts.querykeys";
 import { isAckEventRow } from "@/utils/alerts/ackState";
-import { headerOutcome, newestRuns, recentRunsParams } from "@/utils/alerts/recentRuns";
+import { headerOutcome, newestRuns, recentRunsParams, runClock } from "@/utils/alerts/recentRuns";
 import alertsService from "@/services/alerts";
 import type { ActiveDowntime } from "@/services/downtimes";
 import type { EnableAlertResponseBody, TriggerAlertResponseBody } from "@/ts/interfaces/alert";
@@ -41,8 +42,10 @@ export interface AlertEditHeaderInput {
   alertId: () => string;
   name: () => string;
   folderId: () => string | undefined;
+  /** Awaited right before the on/off write, while the stored alert still is what it was. */
+  onEnabledSaving?: () => Promise<void>;
   /** Called with the state the server saved, so the open form does not send the old one back. */
-  onEnabledSaved?: (enabled: boolean) => void;
+  onEnabledSaved?: (enabled: boolean) => void | Promise<void>;
 }
 
 interface AlertListRow {
@@ -53,6 +56,8 @@ interface AlertListRow {
   /** When `last_outcome` was recorded, in microseconds. */
   last_outcome_at?: number | null;
   is_real_time?: boolean;
+  /** The server could not read run state, so its blank live fields are unknown. */
+  status_unavailable?: boolean;
   /** When a real-time match last fired it, in microseconds. */
   last_satisfied_at?: number | null;
   active_downtime?: (ActiveDowntime & { version?: number }) | null;
@@ -70,7 +75,8 @@ export interface AlertEditHeader {
   muted: ComputedRef<AlertMuteRef | null>;
   mutedUntilText: ComputedRef<I18nText>;
   enabled: ComputedRef<boolean>;
-  state: ComputedRef<AlertEditState>;
+  /** Null while the reads that would say it are pending or failed. */
+  state: ComputedRef<AlertEditState | null>;
   pending: ComputedRef<boolean>;
   /** The "Fire now" confirmation is open; shared so a trigger in a closing menu can still open it. */
   fireOpen: ComputedRef<boolean>;
@@ -192,26 +198,34 @@ export function useAlertEditHeader(input: AlertEditHeaderInput): AlertEditHeader
     return mute && mute.ends_at / 1000 > now.value ? mute : null;
   });
 
-  const mutedUntilText = computed<I18nText>(() =>
-    muted.value
-      ? t("alerts.editMode.mutedUntil", {
-          time: formatInTimeZone(new Date(muted.value.ends_at / 1000), zone.value, "HH:mm"),
-        })
-      : raw(""),
-  );
+  const mutedUntilText = computed<I18nText>(() => {
+    if (!muted.value) return raw("");
+    const downtime = row.value?.active_downtime;
+    // Its end time is only the longest it may last.
+    if (downtime?.end_on_clear && downtime.id === muted.value.id)
+      return t("alerts.downtimes.mute.mutedUntilClear");
+    return t("alerts.editMode.mutedUntil", {
+      time: runClock(muted.value.ends_at / 1000, zone.value, now.value),
+    });
+  });
 
   const enabled = computed(
     () => localEnabled.value ?? row.value?.enabled ?? detail.value?.enabled ?? true,
   );
 
-  const state = computed<AlertEditState>(() => {
+  const state = computed<AlertEditState | null>(() => {
     if (!enabled.value) return { kind: "disabled" };
     if (row.value?.is_real_time ?? detail.value?.is_real_time) {
       const fired = row.value?.last_satisfied_at ?? newestCheck.value?.timestamp ?? null;
+      if (!fired && !row.value && !historyQuery.isSuccess.value) return null;
       return { kind: "realtime", firedUs: fired };
     }
     const outcome = headerOutcome(row.value, newestCheck.value);
-    return outcome ? { kind: "outcome", value: outcome } : { kind: "notRun" };
+    if (outcome) return { kind: "outcome", value: outcome };
+    // A read still on its way, or a failed one, knows nothing about past runs.
+    return historyQuery.isSuccess.value && !row.value?.status_unavailable
+      ? { kind: "notRun" }
+      : null;
   });
 
   const target = () => ({
@@ -267,25 +281,40 @@ export function useAlertEditHeader(input: AlertEditHeaderInput): AlertEditHeader
     }
   };
 
+  // The list keeps its rows for a minute; the next page to show them has to read them again.
+  const markListsStale = () =>
+    void queryClient.invalidateQueries({
+      queryKey: alertKeys.all(orgId.value),
+      refetchType: "none",
+    });
+
   const toggleEnabled = async () => {
+    if (busy.value) return;
+    const next = !enabled.value;
+    busy.value = true;
     try {
+      await input.onEnabledSaving?.();
       const res = await toggleWrite.mutateAsync({
         alertId: input.alertId(),
-        enabled: !enabled.value,
+        enabled: next,
         folderId: input.folderId(),
       });
       holdLocal();
-      localEnabled.value =
-        (res?.data as EnableAlertResponseBody | undefined)?.enabled ?? !enabled.value;
-      input.onEnabledSaved?.(localEnabled.value);
+      localEnabled.value = (res?.data as EnableAlertResponseBody | undefined)?.enabled ?? next;
+      markListsStale();
+      const settled = input.onEnabledSaved?.(localEnabled.value);
       toast({
         variant: "success",
         message: localEnabled.value
           ? t("toastMessages.alerts.alertResumedSuccessfully")
           : t("toastMessages.alerts.alertPausedSuccessfully"),
       });
+      // A second click must not compare versions before this save's own version is read.
+      await settled;
     } catch {
       // The mutation's central handler already toasts the failure.
+    } finally {
+      busy.value = false;
     }
   };
 
@@ -316,6 +345,7 @@ export function useAlertEditHeader(input: AlertEditHeaderInput): AlertEditHeader
         { name, folder_id: folder },
         folder,
       );
+      markListsStale();
       toast({ variant: "success", message: t("alerts.editMode.cloneDone", { name: raw(name) }) });
       return true;
     } catch (error: unknown) {

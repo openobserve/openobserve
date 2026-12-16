@@ -46,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :option-size="describe ? streamRowSize : undefined"
       :group-header-class="describe ? GROUP_HEADER_CLASS : undefined"
       class="max-w-[18.75rem] min-w-[11.25rem] max-md:max-w-none max-md:min-w-0 max-md:flex-1 max-md:basis-[calc(100%-2rem)]"
-      :class="[wrap && 'flex-1', oneLine && 'min-w-0!']"
+      :class="wrap && 'flex-1'"
       :data-test="`${testPrefix}alert-destinations-select`"
       @update:model-value="onUpdate"
     >
@@ -70,7 +70,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </OSelect>
 
     <OButton
-      v-if="!oneLine"
       :data-test="`${testPrefix}alert-settings-refresh-destinations-btn`"
       class="ms-1"
       variant="ghost"
@@ -81,7 +80,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OIcon name="refresh" size="sm" />
     </OButton>
     <OButton
-      v-if="!oneLine"
       :data-test="`${testPrefix}create-destination-btn`"
       variant="outline"
       size="sm"
@@ -91,7 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ t("alerts.alertSettings.addNewDestination") }}
     </OButton>
     <OButton
-      v-if="workflowsEnabled && !noWorkflowButton"
+      v-if="workflowsEnabled"
       data-test="create-workflow-btn"
       variant="outline"
       size="sm"
@@ -103,10 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Locked (not hidden): the family supports workflow routing, but this
          edition doesn't unlock it — kept as the discovery point since the
          dropdown's own "Workflows" header has no icon/tooltip slot to attach. -->
-    <OTooltip
-      v-else-if="workflowsLicenseLocked && !noWorkflowButton"
-      :content="workflowsLockMessage"
-    >
+    <OTooltip v-else-if="workflowsLicenseLocked" :content="workflowsLockMessage">
       <span class="ms-2 inline-flex">
         <OButton
           data-test="create-workflow-btn"
@@ -119,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </span>
     </OTooltip>
-    <template v-else-if="workflowsLocked && !noWorkflowButton">
+    <template v-else-if="workflowsLocked">
       <OButton
         data-test="create-workflow-btn"
         variant="outline"
@@ -175,10 +170,6 @@ const props = defineProps<{
   placeholder?: I18nText;
   /** Let the buttons drop to a second line when the row is narrower than the controls. */
   wrap?: boolean;
-  /** The parent offers New workflow itself, so the row draws no workflow button. */
-  noWorkflowButton?: boolean;
-  /** The picker has the line to itself; the caller draws refresh and New destination (opt-in). */
-  oneLine?: boolean;
   /** Type and target per destination name, so each row says where it delivers (opt-in). */
   describe?: Record<string, DestinationDescription>;
   /** Destinations alerts on this stream already send to, most used first: listed first under Suggested. */
@@ -252,12 +243,16 @@ const described = (name: string, label: I18nText): Partial<Option> => {
   const detail = props.describe?.[name];
   if (!detail) return {};
   const params = { name: label, type: detail.type, target: detail.target };
-  const usage =
-    typeof detail.usedBy === "number" && detail.usedBy > 0
-      ? t("alerts.destinationPicker.usedInOrg", { count: detail.usedBy }, detail.usedBy)
+  const usage = (usedBy: number) =>
+    usedBy > 0
+      ? t("alerts.destinationPicker.usedInOrg", { count: usedBy }, usedBy)
       : t("alerts.destinationPicker.notUsed");
   return {
-    detail: t("alerts.destinationPicker.row", { type: detail.type, reason: usage }),
+    // The usage list loads on its own and can fail; unknown is not "not used".
+    detail:
+      typeof detail.usedBy === "number"
+        ? t("alerts.destinationPicker.row", { type: detail.type, reason: usage(detail.usedBy) })
+        : detail.type,
     listLabel: detail.target
       ? t("alerts.form.destination.row", params)
       : t("alerts.form.destination.rowNoTarget", params),

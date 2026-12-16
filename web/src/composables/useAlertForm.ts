@@ -79,6 +79,7 @@ import {
 import { type SqlErrorRange } from "@/utils/query/sqlDiagnostics";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import {
+  contextAttributesMap,
   getAlertPayload as getAlertPayloadUtil,
   prepareAndSaveAlert as prepareAndSaveAlertUtil,
   stripFormExtras,
@@ -133,12 +134,11 @@ import {
 import { createAlertsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { anomalyWhereClause, toDetectionFunctionSql } from "@/utils/alerts/anomalySqlBuilder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import { shownFieldMeta } from "@/composables/alerts/shownFieldError";
 import { isIngestArtifact } from "@/composables/alerts/useStreamDiscovery";
-import { anomalySchedule } from "@/utils/alerts/alertIntents";
+import { anomalySchedule, compareRule } from "@/utils/alerts/alertIntents";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
 import type { AlertSectionId } from "@/components/alerts/alertFormSections";
 import {
@@ -153,7 +153,11 @@ import {
 
 // ─── Default Values ─────────────────────────────────────────────────────────
 
-/** The scheduler parses cron with seconds, so it rejects the usual 5-field form. */
+/** Variables as the form's rows; the server keeps them as a map. */
+const contextAttributeRows = (attributes: any): any[] =>
+  Array.isArray(attributes)
+    ? attributes
+    : Object.entries(attributes ?? {}).map(([key, value]) => ({ key, value, id: getUUID() }));
 
 export const defaultAlertValue: any = () => {
   return {
@@ -487,6 +491,9 @@ export const applyMetaSettings = (data: any, meta: AlertPrefill["meta"]): any =>
   if (typeof meta?.pendingPeriodSec === "number" && meta.pendingPeriodSec > 0) {
     data.pending_period_sec = meta.pendingPeriodSec / 60;
   }
+  if (typeof meta?.keepFiringForSec === "number" && meta.keepFiringForSec > 0)
+    data.keep_firing_for = meta.keepFiringForSec;
+  if (meta?.notifyOnRecovery === true) data.notify_on_recovery = true;
   return data;
 };
 
@@ -562,6 +569,10 @@ export const seedFormFromPrefill = (
     data.trigger_condition.threshold = 1;
     data.trigger_condition.operator = ">=";
   }
+  if (getAlertSource(prefill.source).metaSettings)
+    Object.entries(prefill.meta?.formValues ?? {}).forEach(([path, value]) =>
+      set(data, path, cloneDeep(value)),
+    );
   return { aggregation: !!prefill.aggregation, vrl: !!prefill.vrlFunction };
 };
 
@@ -784,7 +795,6 @@ export function useAlertForm(
   // Same rule as the intervals: the function of a stored custom_sql row, captured from the fetch.
   const anomalyStoredSqlFunction = ref<AnomalyStoredSqlFunction | null>(null);
   const anomalyStep2Ref = ref<any>(null);
-  const showAnomalySummary = ref(true);
   const anomalyEditMode = ref(false);
   const anomalyRetraining = ref(false);
   const anomalySaving = ref(false);
@@ -868,39 +878,6 @@ export function useAlertForm(
   };
 
   const isAnomalyMode = computed(() => formData.value.is_real_time === "anomaly");
-
-  const anomalyHistogramInterval = computed(
-    () =>
-      `${anomalyConfig.value.histogram_interval_value}${anomalyConfig.value.histogram_interval_unit}`,
-  );
-  const anomalyPreviewSql = computed(() => {
-    const c = anomalyConfig.value;
-    if (c.query_mode === "custom_sql") {
-      return c.custom_sql || t("alerts.messages.sqlPreviewPlaceholder");
-    }
-    const stream = c.stream_name || "<stream>";
-    const interval = anomalyHistogramInterval.value || "5m";
-    const fn = toDetectionFunctionSql(
-      c.detection_function,
-      c.detection_function_field || "<field>",
-    );
-    const where = anomalyWhereClause(c.filters);
-    return [
-      `SELECT histogram(_timestamp, '${interval}') AS time_bucket,`,
-      `       ${fn} AS value`,
-      `FROM ${stream}`,
-      where,
-      `GROUP BY time_bucket`,
-      `ORDER BY time_bucket`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  });
-
-  const anomalySummarySectionStyle = computed(() => {
-    if (!showAnomalySummary.value) return { flex: "0 0 auto" };
-    return { flex: "1", minHeight: "9.375rem" };
-  });
 
   // ── Expand / UI State ───────────────────────────────────────────────────
 
@@ -1491,6 +1468,7 @@ export function useAlertForm(
   // The SQL tab counts the rows its query returns, so per-group SQL keeps the HAVING that
   // the one-per-group builder query leaves to the server.
   const lastSeededSql = ref("");
+  let sqlBeforeSeed = "";
   const seedSqlTabFromBuilder = async () => {
     const sqlAtSwitch = formData.value.query_condition?.sql ?? "";
     if (!formData.value.stream_name || !canSeedSqlTab(sqlAtSwitch, lastSeededSql.value)) return;
@@ -1516,6 +1494,7 @@ export function useAlertForm(
       )
         return;
       lastSeededSql.value = seed;
+      sqlBeforeSeed = sqlAtSwitch;
       setF("query_condition.sql", seed);
     } catch {
       // Without the builder's SQL the tab opens as it always did, empty for the user to write.
@@ -1627,11 +1606,6 @@ export function useAlertForm(
     // read-view, so a value written by setF immediately before save is included.
     if (form.state.values.is_real_time === "composite") {
       const source = cloneDeep(form.state.values) as any;
-      const contextAttributes = Object.fromEntries(
-        (Array.isArray(source.context_attributes) ? source.context_attributes : [])
-          .filter((attribute: any) => attribute.key?.trim())
-          .map((attribute: any) => [attribute.key, attribute.value ?? ""]),
-      );
       return {
         ...(source.id ? { id: source.id } : {}),
         alert_type: "composite",
@@ -1640,7 +1614,7 @@ export function useAlertForm(
         enabled: source.enabled,
         destinations: source.destinations ?? [],
         template: source.template,
-        context_attributes: contextAttributes,
+        context_attributes: contextAttributesMap(source.context_attributes),
         trigger_condition: {
           silence: Number(source.trigger_condition?.silence ?? 0),
         },
@@ -1716,7 +1690,9 @@ export function useAlertForm(
       return { isValid: true, invalidFields: [] };
     }
 
-    const allowedFieldNames = new Set(originalStreamFields.value.map((field: any) => field.value));
+    const streamFieldNames = new Set(originalStreamFields.value.map((field: any) => field.value));
+    // The picker hides these columns, but a saved filter on one is still valid.
+    const isAllowedField = (name: string) => streamFieldNames.has(name) || isIngestArtifact(name);
 
     const invalidFields: string[] = [];
 
@@ -1736,11 +1712,7 @@ export function useAlertForm(
           checkConditionFields(item);
         });
       } else if (condition.column) {
-        if (
-          condition.column &&
-          condition.column !== "" &&
-          !allowedFieldNames.has(condition.column)
-        ) {
+        if (condition.column && condition.column !== "" && !isAllowedField(condition.column)) {
           if (!invalidFields.includes(condition.column)) {
             invalidFields.push(condition.column);
           }
@@ -1763,7 +1735,7 @@ export function useAlertForm(
         formData.value.query_condition?.aggregation?.having?.column
       ) {
         const havingColumn = formData.value.query_condition.aggregation.having.column;
-        if (havingColumn && havingColumn !== "" && !allowedFieldNames.has(havingColumn)) {
+        if (havingColumn && havingColumn !== "" && !isAllowedField(havingColumn)) {
           if (!invalidFields.includes(havingColumn)) {
             invalidFields.push(havingColumn);
           }
@@ -1777,7 +1749,7 @@ export function useAlertForm(
         Array.isArray(formData.value.query_condition.aggregation.group_by)
       ) {
         formData.value.query_condition.aggregation.group_by.forEach((field: string) => {
-          if (field && field !== "" && !allowedFieldNames.has(field)) {
+          if (field && field !== "" && !isAllowedField(field)) {
             if (!invalidFields.includes(field)) {
               invalidFields.push(field);
             }
@@ -2085,6 +2057,9 @@ export function useAlertForm(
 
   const clearMultiWindows = () => {
     setF("query_condition.multi_time_range", []);
+    // The comparison's function reads the past window, and only the SQL tab shows a function.
+    if (compareRule(form.state.values.query_condition?.vrl_function))
+      setF("query_condition.vrl_function", null);
   };
 
   const handleEditorStateChanged = (isOpen: boolean) => {
@@ -2162,6 +2137,7 @@ export function useAlertForm(
       qc.aggregation = null;
     // The JSON is the wire shape, which the JSON Save sends as is: seconds, not the form's minutes.
     data.pending_period_sec = Math.round((Number(data.pending_period_sec) || 0) * 60);
+    data.context_attributes = contextAttributesMap(data.context_attributes) as any;
     return data;
   });
 
@@ -2185,7 +2161,6 @@ export function useAlertForm(
       props,
       emit,
       router,
-      isAggregationEnabled,
       activeFolderId: {
         value: Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value,
       },
@@ -2219,9 +2194,18 @@ export function useAlertForm(
       props,
       validationErrors,
       showJsonEditorDialog,
-      // The form holds the pending period in minutes; the JSON holds seconds.
-      (obj: any) =>
-        resetForm({ ...obj, pending_period_sec: (Number(obj?.pending_period_sec) || 0) / 60 }),
+      // The form holds the pending period in minutes and variables as rows; the JSON holds seconds and a map.
+      (obj: any) => {
+        resetForm({
+          ...obj,
+          pending_period_sec: (Number(obj?.pending_period_sec) || 0) / 60,
+          context_attributes: contextAttributeRows(obj?.context_attributes),
+        });
+        isAggregationEnabled.value = !!obj?.query_condition?.aggregation;
+        void nextTick(() =>
+          (step2Ref.value as { syncMeasureFromForm?: () => void } | null)?.syncMeasureFromForm?.(),
+        );
+      },
       jsonValidationContext,
     );
   };
@@ -2286,6 +2270,13 @@ export function useAlertForm(
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
 
+      // The form copied into `data` still carries the old hold display, which a reset keeps.
+      const hold = pendingPeriodDisplay(data);
+      const settings = step4Ref.value as {
+        onPendingPeriodUnitChange?: (unit: string) => void;
+      } | null;
+      settings?.onPendingPeriodUnitChange?.(hold.mode);
+      data._ui = { ...data._ui, pendingPeriod: hold.value };
       resetForm(data);
 
       prefillWarnings.value = prefill.warnings ?? [];
@@ -2648,7 +2639,8 @@ export function useAlertForm(
     // Minutes/hours mode needs no branch here: the ≥1 rule and the org-floor
     // rule both live in the schema, keyed on `_ui.checkEvery`.
     const tc = formData.value.trigger_condition || {};
-    if (tc.frequency_type === "cron") {
+    // Real-time checks every event and shows no schedule to fix.
+    if (formData.value.is_real_time === "false" && tc.frequency_type === "cron") {
       // Old validate() returned {valid:false, message:null} for a missing cron
       // or timezone, and the orchestrator only toasted `if (message)` — so this
       // case blocked + switched tab with NO toast, relying on QueryConfig's
@@ -3097,19 +3089,7 @@ export function useAlertForm(
     delete data.version;
 
     // Convert context_attributes from object to array format
-    if (
-      data.context_attributes &&
-      typeof data.context_attributes === "object" &&
-      !Array.isArray(data.context_attributes)
-    ) {
-      data.context_attributes = Object.keys(data.context_attributes).map((attr) => ({
-        key: attr,
-        value: data.context_attributes[attr],
-        id: getUUID(),
-      }));
-    } else if (!data.context_attributes) {
-      data.context_attributes = [];
-    }
+    data.context_attributes = contextAttributeRows(data.context_attributes);
 
     // VERSION DETECTION AND CONVERSION
     if (data.is_real_time === "composite") {
@@ -3223,6 +3203,13 @@ export function useAlertForm(
   watch(
     () => formData.value.query_condition?.type,
     (newType, oldType) => {
+      // An untouched fill-in is not the user's query, so leaving the tab takes it out again.
+      if (
+        oldType === "sql" &&
+        lastSeededSql.value &&
+        formData.value.query_condition?.sql === lastSeededSql.value
+      )
+        setF("query_condition.sql", sqlBeforeSeed);
       // Builder SQL still in flight would land in the new mode's preview.
       if (newType !== "custom") generateRequestId.value++;
       if (newType === "sql") {
@@ -3564,7 +3551,6 @@ export function useAlertForm(
     anomalyStoredIntervals,
     anomalyStoredSqlFunction,
     anomalyStep2Ref,
-    showAnomalySummary,
     anomalyEditMode,
     anomalyRetraining,
     anomalySaving,
@@ -3572,8 +3558,6 @@ export function useAlertForm(
     anomalyFormatTs,
     anomalyTriggerRetrain,
     isAnomalyMode,
-    anomalyPreviewSql,
-    anomalySummarySectionStyle,
 
     // UI state
     expandState,

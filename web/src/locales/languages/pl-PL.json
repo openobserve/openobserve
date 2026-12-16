@@ -16458,29 +16458,6 @@
       "histogramAvg": "średnia z {metric}",
       "ofRate": "{fn} z {metric} na sekundę"
     },
-    "readBack": {
-      "eventsIn": "{condition} pasuje w ciągu {window}",
-      "sqlRows": "zapytanie zwraca {op} {value} wiersz w ciągu {window} | zapytanie zwraca {op} {value} wierszy w ciągu {window}",
-      "sqlRowValue": "zapytanie zwraca wiersz, w którym {field} {op} {value} w ciągu {window}",
-      "promql": "wartość jest {op} {value}",
-      "realtime": "nadejdzie pasujące zdarzenie",
-      "hold": ", przez co najmniej {duration}",
-      "everyMinutes": "sprawdzany co {count} min",
-      "everyHours": "sprawdzany co {count} h",
-      "cron": "sprawdzany według harmonogramu cron {cron}",
-      "asItHappens": "sprawdzany w miarę napływania zdarzeń",
-      "cooldown": ", najwyżej raz na {duration}",
-      "measureIs": "{measure} jest {op} {value} w ciągu {window}",
-      "condition": "Wyzwala się, gdy {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Wyzwala się, gdy to zapytanie zwróci wiersz",
-      "firesRows": "Wyzwala się, gdy to zapytanie zwróci {op} {value} wiersz | Wyzwala się, gdy to zapytanie zwróci {op} {value} wierszy",
-      "firesAnySeries": "Wyzwala się, gdy to zapytanie zwróci serię",
-      "firesSeries": "Wyzwala się, gdy to zapytanie zwróci {op} {value} serię | Wyzwala się, gdy to zapytanie zwróci {op} {value} serii",
-      "firesValue": "Wyzwala się, gdy wartość tego zapytania jest {op} {value}",
-      "checksEvery": "Sprawdza co {every} w ciągu ostatnich {window}{cooldown}",
-      "checksCron": "Sprawdza według harmonogramu cron {cron} w ciągu ostatnich {window}{cooldown}",
-      "checksCooldown": " · najwyżej raz na {duration}"
-    },
     "editMode": {
       "muteFor": "Wycisz na",
       "muteDuration": "Czas wyciszenia",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Rozpocznij nowy alert",
       "libraryDescription": "Gotowe alerty pasujące do Twoich danych",
-      "aiDescription": "Opisz go; sprawdzisz go przed zapisaniem.",
       "formName": "Formularz",
       "formDescription": "Zbuduj go krok po kroku",
       "anotherWay": "Rozpocznij w inny sposób",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Masz nowy, niezapisany alert.",
       "draftWaitingSince": "Masz nowy, niezapisany alert z dnia {date}.",
       "addSelected": "Dodaj {count} alert | Dodaj {count} alertów",
-      "createWithAi": "Utwórz z AI",
       "library": "Biblioteka"
-    },
-    "ai": {
-      "describe": "Opisz alert",
-      "try": "Wypróbuj",
-      "draft": "Szkic",
-      "example": {
-        "logsJump": "Wolumen logów w strumieniu {stream} gwałtownie rośnie, znacznie powyżej zwykłego poziomu.",
-        "logsSilent": "Brak logów ze strumienia {stream} przez 15 minut",
-        "metricsJump": "{stream} wzrasta znacznie powyżej zwykłego poziomu",
-        "metricsSilent": "{stream} przestaje raportować na 15 minut",
-        "tracesSlower": "Żądania w strumieniu {stream} stają się znacznie wolniejsze niż zwykle",
-        "tracesSilent": "Brak spanów ze strumienia {stream} przez 15 minut"
-      },
-      "stop": "Zatrzymaj",
-      "continueInChat": "Kontynuuj na czacie",
-      "editInForm": "Edytuj w formularzu",
-      "create": "Utwórz alert",
-      "created": "Utworzono alert {name}",
-      "unknownDestination": "Nie ma miejsca docelowego o nazwie {name}",
-      "unknownDestinations": "Brak miejsca docelowego o nazwie {names}, więc nic nie utworzono | Brak miejsc docelowych o nazwach {names}, więc nic nie utworzono",
-      "destinationsRefused": "Nie udało się sprawdzić odbiorców, więc nic nie utworzono"
     },
     "library": {
       "detailApply": "Zastosuj do formularza",
@@ -37972,28 +37926,6 @@
       "more": "i {count} więcej | i {count} więcej",
       "nobodyTold": "Nikt nie zostanie powiadomiony: wyzwolenia pojawiają się tylko w historii alertów"
     }
-  },
-  "aiDraft": {
-    "drafting": "Tworzenie wersji roboczej…",
-    "checking": "Testowanie na danych z ostatnich 24 godzin…",
-    "earlierSteps": "{count} wcześniejszy krok | {count} wcześniejszych kroków",
-    "editPrompt": "Edytuj prompt",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Otwórz",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "Szkic zatrzymał się przed ukończeniem",
-      "streamReason": "Szkic zatrzymał się przed ukończeniem: {reason}",
-      "invalid": "Szkic nie przeszedł testów dwukrotnie: {reason} | Szkic nie przeszedł testów dwukrotnie: {reason} oraz {count} dodatkowy problem | Szkic nie przeszedł testów dwukrotnie: {reason} oraz {count} dodatkowych problemów",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Wyślij"
   },
   "createStarter": {
     "matchCount": "{count} pasuje do Twoich danych | {count} pasują do Twoich danych",

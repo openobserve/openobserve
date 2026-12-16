@@ -173,6 +173,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :blocked-reason="testGapText"
       :baseline-empty="baselineEmptyText"
       :preview-peak="previewPeak"
+      :unit="valueUnit"
       :folder="testFolder"
       :destinations="formData.destinations ?? []"
       :template="formData.template || null"
@@ -197,11 +198,15 @@ import {
 } from "vue";
 import { isForecastHorizonValid } from "@/utils/alerts/forecastAlert";
 import { buildThresholdMarkLines, thresholdAxisBounds } from "@/utils/alerts/thresholdMarkLines";
-import { seriesValueRange, type ValueRange } from "@/utils/alerts/ratioThreshold";
+import {
+  seriesValueRange,
+  type ChartWindows,
+  type ValueRange,
+} from "@/utils/alerts/ratioThreshold";
 import { keyToMs } from "@/utils/alerts/alertBacktest";
 import { previewCaption } from "@/utils/alerts/previewCaption";
 import { chartColor } from "@/utils/chartTheme";
-import { toZonedTime } from "date-fns-tz";
+import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import {
   CONDITION_GAP_KEYS,
   conditionGap,
@@ -295,6 +300,11 @@ const props = defineProps({
   labelledLimit: {
     type: Boolean,
     default: false,
+  },
+  // The folder the form saves to; Test it checks access there.
+  folder: {
+    type: String,
+    default: "",
   },
   // Where the range buttons go: unset keeps them above the chart, null waits for the host's element.
   rangeTarget: {
@@ -624,6 +634,7 @@ const valueUnit = computed((): string | null => {
 const testRun = props.standalone ? createAlertTestRun({ track: false }) : useAlertTestRun();
 const route = inject(routeLocationKey, null);
 const testFolder = computed(() => {
+  if (props.folder) return props.folder;
   const folder = route?.query?.folder;
   return typeof folder === "string" && folder ? folder : "default";
 });
@@ -832,10 +843,10 @@ const seriesCountText = computed((): I18nText | null => {
   if (!drawn || drawn.total <= 1) return null;
   if (drawn.total > drawn.shown)
     return t("alerts.form.preview.seriesShown", {
-      shown: drawn.shown.toLocaleString(),
-      total: drawn.total.toLocaleString(),
+      shown: formatNumber(drawn.shown),
+      total: formatNumber(drawn.total),
     });
-  return t("alerts.sections.condition.series", { count: drawn.shown.toLocaleString() });
+  return t("alerts.sections.condition.series", { count: formatNumber(drawn.shown) });
 });
 const showChartKey = computed(
   () => !!chartData.value && !awaitsQuery.value && !shownChartError.value,
@@ -844,11 +855,9 @@ const drawnLimits = ref<{ level: "critical" | "warning"; value: unknown }[]>([])
 const limitKeys = computed(() =>
   props.labelledLimit
     ? drawnLimits.value.map(({ level, value }) => {
-        const shown = !Number.isFinite(Number(value))
-          ? String(value)
-          : valueUnit.value
-            ? testValueText(Number(value), valueUnit.value, t)
-            : Number(value).toLocaleString();
+        const shown = Number.isFinite(Number(value))
+          ? testValueText(Number(value), valueUnit.value, t)
+          : String(value);
         return {
           level,
           label:
@@ -1328,6 +1337,7 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
   // Which includes: hits, total, took, etc.
 
   let resultCount = 0;
+  let firingCount: number | undefined; // warning-or-worse, where each row is judged on its value
   let atLeast = false;
   let measured: number | undefined;
   let groupsSeen: number | undefined;
@@ -1338,6 +1348,10 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
       const firstQueryMetadata = resultMetaData[0];
 
       if (Array.isArray(firstQueryMetadata) && firstQueryMetadata.length > 0) {
+        // A streaming aggregate's every frame is the whole answer so far, so only the last one counts.
+        const answerFrames = firstQueryMetadata.some((p: any) => p?.streaming_aggs === true)
+          ? firstQueryMetadata.filter((p: any) => Array.isArray(p?.hits)).slice(-1)
+          : firstQueryMetadata;
         // Get the latest partition metadata (last element in array)
         const latestPartition = firstQueryMetadata[firstQueryMetadata.length - 1];
 
@@ -1347,42 +1361,22 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
         // would otherwise inflate the count.
         // SQL mode uses simple row count (trigger = "did SQL return >= N rows?")
         if (props.selectedTab === "custom" && props.isAggregationEnabled) {
-          const havingValue = props.formData.query_condition?.aggregation?.having?.value;
-          const havingOperator =
-            props.formData.query_condition?.aggregation?.having?.operator || ">=";
-          const aggFunction = props.formData.query_condition?.aggregation?.function || "avg";
-          const groupByFields: string[] = (
-            props.formData.query_condition?.aggregation?.group_by || []
-          ).filter((f: string) => f && f.trim() !== "");
-          const numHaving = havingValue != null && havingValue !== "" ? Number(havingValue) : null;
-          if (numHaving === null) {
+          const aggregation = props.formData.query_condition?.aggregation;
+          const havingOperator = aggregation?.having?.operator || ">=";
+          const aggFunction = aggregation?.function || "avg";
+          const groupByFields: string[] = (aggregation?.group_by || []).filter(
+            (f: string) => f && f.trim() !== "",
+          );
+          const critical = finiteThreshold(aggregation?.having?.value);
+          if (critical === null) {
             evaluationStatus.value = null;
             return;
           }
-
-          const passesHaving = (val: number): boolean => {
-            switch (havingOperator) {
-              case ">=":
-                return val >= numHaving;
-              case ">":
-                return val > numHaving;
-              case "<=":
-                return val <= numHaving;
-              case "<":
-                return val < numHaving;
-              case "=":
-              case "==":
-                return val === numHaving;
-              case "!=":
-                return val !== numHaving;
-              default:
-                return val >= numHaving;
-            }
-          };
+          const judged: number[] = [];
 
           // Collect all hits across partitions
           const allHits: any[] = [];
-          for (const partition of firstQueryMetadata) {
+          for (const partition of answerFrames) {
             if (Array.isArray(partition?.hits)) {
               allHits.push(...partition.hits.filter(inWindow));
             }
@@ -1390,9 +1384,7 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
           // A partition stopped at the row cap may hold more groups than it returned.
           atLeast =
             groupByFields.length > 0 &&
-            firstQueryMetadata.some(
-              (p: any) => Array.isArray(p?.hits) && stoppedAtRowCap(p.hits.length),
-            );
+            answerFrames.some((p: any) => Array.isArray(p?.hits) && stoppedAtRowCap(p.hits.length));
 
           if (allHits.length > 0 && groupByFields.length > 0) {
             // Group hits by the user's group_by field combination (strip time bucket dimension)
@@ -1424,7 +1416,7 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
                   aggVal = values.reduce((a, b) => a + b, 0) / values.length;
                   break;
               }
-              if (passesHaving(aggVal)) resultCount++;
+              judged.push(aggVal);
             }
           } else if (allHits.length > 0) {
             // No group_by: single group — aggregate all values and check once
@@ -1446,20 +1438,20 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
                 aggVal = values.reduce((a, b) => a + b, 0) / values.length;
                 break;
             }
-            if (passesHaving(aggVal)) resultCount = 1;
+            judged.push(aggVal);
             measured = aggVal;
           }
+          [resultCount, firingCount] = countPastLimits(
+            judged,
+            havingOperator,
+            critical,
+            finiteThreshold(aggregation?.warning_value),
+          );
 
           // Fallback: if no hits available, use total row count
-          if (
-            resultCount === 0 &&
-            allHits.length === 0 &&
-            firstQueryMetadata.some((p: any) => p?.total !== undefined)
-          ) {
-            resultCount = firstQueryMetadata.reduce(
-              (sum: number, p: any) => sum + (p?.total || 0),
-              0,
-            );
+          if (allHits.length === 0 && answerFrames.some((p: any) => p?.total !== undefined)) {
+            resultCount = answerFrames.reduce((sum: number, p: any) => sum + (p?.total || 0), 0);
+            firingCount = resultCount;
           }
         }
         // SQL mode: trigger = "SQL returned >= N rows", so count total rows returned.
@@ -1480,18 +1472,20 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
         // counts `records.len()` once (:831).
         else if (sqlPerGroup()) {
           // Each row is a group; the ones past the judged column's threshold would fire.
-          const having = props.formData.query_condition.aggregation.having;
-          const limit = Number(having.value);
-          const rows = firstQueryMetadata.flatMap((p: any) =>
+          const { having, warning_value } = props.formData.query_condition.aggregation;
+          const critical = finiteThreshold(having.value);
+          const rows = answerFrames.flatMap((p: any) =>
             Array.isArray(p?.hits) ? p.hits.filter(inWindow) : [],
           );
           groupsSeen = rows.length;
-          resultCount = Number.isFinite(limit)
-            ? rows.filter((row: any) =>
-                promqlSampleMatches(Number(row?.[having.column]), having.operator, limit),
-              ).length
-            : 0;
-          atLeast = firstQueryMetadata.some(
+          if (critical !== null)
+            [resultCount, firingCount] = countPastLimits(
+              rows.map((row: any) => Number(row?.[having.column])),
+              having.operator,
+              critical,
+              finiteThreshold(warning_value),
+            );
+          atLeast = answerFrames.some(
             (p: any) => Array.isArray(p?.hits) && stoppedAtRowCap(p.hits.length),
           );
         } else if (props.selectedTab === "sql") {
@@ -1527,7 +1521,8 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
               for (const frame of framesWithTotal) {
                 const total = Number(frame?.total) || 0;
                 if (total > maxTotal) maxTotal = total;
-                if (frame?.is_partial !== true) settled = frame;
+                // The row cap flags only the last frame, which still is the whole answer.
+                if (frame?.is_partial !== true || stoppedAtRowCap(total)) settled = frame;
               }
               resultCount = settled !== undefined ? Number(settled.total) || 0 : maxTotal;
               atLeast = stoppedAtRowCap(resultCount);
@@ -1560,7 +1555,7 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
         // Custom mode without aggregations: sum zo_sql_num from all partitions
         else if (props.selectedTab === "custom" && !props.isAggregationEnabled) {
           // Iterate through ALL partitions to sum zo_sql_num values
-          for (const partition of firstQueryMetadata) {
+          for (const partition of answerFrames) {
             if (Array.isArray(partition?.hits)) {
               for (const hit of partition.hits) {
                 const value = hit.zo_sql_num ?? hit.zo_sql_val;
@@ -1606,7 +1601,7 @@ const evaluateResultMetadata = (resultMetaData: any, windowFilter: (hit: any) =>
         //
         // A derived count of ZERO is still a verdict and is still written — the
         // guard is on the payload being usable, never on the count being nonzero.
-        evaluateAndSetStatus(resultCount, atLeast, measured, groupsSeen);
+        evaluateAndSetStatus(resultCount, atLeast, measured, groupsSeen, firingCount);
       }
     }
   } catch (error) {
@@ -1767,6 +1762,25 @@ const promqlSampleMatches = (
   }
 };
 
+/** How many values pass the critical limit, and how many pass either, as `evaluate_level_values` classifies them. */
+const countPastLimits = (
+  values: number[],
+  operator: string | undefined,
+  critical: number,
+  warning: number | null,
+): [criticalCount: number, firingCount: number] => {
+  const criticalCount = values.filter((v) => promqlSampleMatches(v, operator, critical)).length;
+  const warningCount =
+    warning === null
+      ? 0
+      : values.filter(
+          (v) =>
+            !promqlSampleMatches(v, operator, critical) &&
+            promqlSampleMatches(v, operator, warning),
+        ).length;
+  return [criticalCount, criticalCount + warningCount];
+};
+
 /**
  * The `trigger_condition` COUNT gate — the coverage gate ("having series >= N"),
  * not the value threshold.
@@ -1779,14 +1793,17 @@ const promqlSampleMatches = (
  * add such a guard in `evaluatePromqlSeries` either — it would make the preview
  * disagree with the engine. Pinned by the `<= 0` tests in PreviewAlert.spec.ts.
  */
-const evaluateCountGate = (count: number): boolean => {
+const evaluateCountGate = (
+  count: number,
+  limit: unknown = props.formData.trigger_condition?.threshold,
+): boolean => {
   // Coerced, and NOT only for PromQL: `evaluateCountGate` is shared with the
   // SQL, builder and aggregation callers, and the form hands every one of them
   // the raw input value. Uncoerced, `===`/`!==` against a string threshold
   // reports a self-contradicting "1 == 1 -> no match" — a latent bug on all four
   // paths, so the coercion belongs at the gate rather than at the one caller
   // that surfaced it.
-  const threshold = Number(props.formData.trigger_condition?.threshold || 0);
+  const threshold = Number(limit || 0);
   const operator = props.formData.trigger_condition?.operator || ">=";
 
   switch (operator) {
@@ -1806,6 +1823,31 @@ const evaluateCountGate = (count: number): boolean => {
     default:
       return false;
   }
+};
+
+interface CountedLimit {
+  count: number;
+  limit: unknown;
+}
+/** The server's order: critical first, then warning. Null when a lower bound cannot tell. */
+const judgeCounts = (
+  critical: CountedLimit,
+  warning: CountedLimit | null,
+  atLeast: boolean,
+): { count: number; wouldTrigger: boolean; level: PreviewLevel | null } | null => {
+  const operator = props.formData.trigger_condition?.operator || ">=";
+  // A lower bound decides only when every count from it up gets the same answer.
+  const decided = ({ count, limit }: CountedLimit) => {
+    const threshold = Number(limit || 0);
+    return !atLeast || count > threshold || (count === threshold && [">=", "<"].includes(operator));
+  };
+  const fires = (at: CountedLimit) => decided(at) && evaluateCountGate(at.count, at.limit);
+  if (fires(critical))
+    return { count: critical.count, wouldTrigger: true, level: warning ? "critical" : null };
+  if (warning && fires(warning))
+    return { count: warning.count, wouldTrigger: true, level: "warning" };
+  if (!decided(critical) || (warning && !decided(warning))) return null;
+  return { count: (warning ?? critical).count, wouldTrigger: false, level: null };
 };
 
 /** The noun the badge counts in: series for PromQL, groups/rows/points otherwise. */
@@ -1901,33 +1943,51 @@ const evaluateAndSetStatus = (
   atLeast = false,
   value?: number,
   total?: number,
+  // Groups past the warning limit or worse; left out where the count itself is judged.
+  firingCount?: number,
 ) => {
   if (writeRealTimeStatus(resultCount)) return;
+  const { aggregation } = props.formData.query_condition ?? {};
+  const firing = firingCount ?? resultCount;
   // Any one group past its threshold fires; the saved row-count gate is always "at least 1".
   if (sqlPerGroup()) {
+    // A capped list with none past the limit says nothing about the groups it left out.
+    if (atLeast && firing === 0) {
+      evaluationStatus.value = null;
+      return;
+    }
     setEvaluationStatus({
-      count: resultCount,
+      count: firing,
       atLeast,
-      wouldTrigger: resultCount > 0,
+      wouldTrigger: firing > 0,
+      level: firing > 0 && resultCount === 0 ? "warning" : null,
       total,
     });
     return;
   }
 
-  // A lower bound decides only when every count from it up gets the same answer.
-  const threshold = Number(props.formData.trigger_condition?.threshold || 0);
-  const operator = props.formData.trigger_condition?.operator || ">=";
-  if (
-    atLeast &&
-    !(resultCount > threshold || (resultCount === threshold && [">=", "<"].includes(operator)))
-  ) {
+  const tc = props.formData.trigger_condition;
+  const warningLimit =
+    firingCount === undefined
+      ? finiteThreshold(tc?.warning_threshold)
+      : finiteThreshold(aggregation?.warning_value) === null
+        ? null
+        : (tc?.threshold ?? 0);
+  const verdict = judgeCounts(
+    { count: resultCount, limit: tc?.threshold },
+    warningLimit === null ? null : { count: firing, limit: warningLimit },
+    atLeast,
+  );
+  if (!verdict) {
     evaluationStatus.value = null;
     return;
   }
+  // One per group notifies for every group past either limit.
+  const perGroup = total !== undefined && !!aggregation?.multi_alert;
   setEvaluationStatus({
-    count: resultCount,
+    ...verdict,
+    ...(perGroup ? { count: firing } : {}),
     atLeast,
-    wouldTrigger: evaluateCountGate(resultCount),
     value,
     total,
   });
@@ -1998,31 +2058,28 @@ const evaluatePromqlSeries = (dataSeries: any[]) => {
     return;
   }
 
-  let criticalCount = 0;
-  let firingCount = 0; // warning-or-worse
-
   const single = !props.formData.query_condition?.promql_multi_alert;
   const widened = widenedPromqlThreshold(operator, critical, warning);
   const periodMs = (Number(props.formData.trigger_condition?.period) || 0) * 60_000;
   const fromMs = latestSampleMs(dataSeries) - periodMs;
-  for (const series of dataSeries) {
-    const value = single
-      ? windowedSample(series?.data, fromMs, (v) => promqlSampleMatches(v, operator, widened))
-      : classifiableSample(series?.data);
-    if (value === null) continue;
-    if (promqlSampleMatches(value, operator, critical)) {
-      criticalCount++;
-      firingCount++;
-    } else if (warning !== null && promqlSampleMatches(value, operator, warning)) {
-      firingCount++;
-    }
-  }
+  judgedPeriodMs = periodMs;
+  const samples = dataSeries
+    .map((series) =>
+      single
+        ? windowedSample(series?.data, fromMs, (v) => promqlSampleMatches(v, operator, widened))
+        : classifiableSample(series?.data),
+    )
+    .filter((value): value is number => value !== null);
+  const [criticalCount, firingCount] = countPastLimits(samples, operator, critical, warning);
+  // A chart shorter than the look back misses what crossed before it starts.
+  const shown = shownWindow();
+  const partlyDrawn = single && !!shown && periodMs > shown.endMs - shown.startMs;
 
   const drawn = drawnSeries.value;
   const sampled = !!drawn && drawn.total > drawn.shown;
   seriesCountGeneration++;
   // The sample's lower bound is written only if the full count fails, so the verdict changes once.
-  const fromSample = () => writePromqlVerdict(criticalCount, firingCount, sampled);
+  const fromSample = () => writePromqlVerdict(criticalCount, firingCount, sampled || partlyDrawn);
   if (sampled && !props.formData._ui?.forecast)
     void countAllSeries(critical, warning, operator, fromSample);
   else fromSample();
@@ -2034,7 +2091,6 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
   const hasWarningBand =
     finiteThreshold(props.formData.query_condition?.promql_warning_value) !== null;
 
-  const criticalPasses = evaluateCountGate(criticalCount);
   const forecast = props.formData._ui?.forecast;
   if (forecast) {
     // The summary states nothing until the horizon is usable, and the verdict must not contradict it.
@@ -2043,7 +2099,7 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
       return;
     }
     evaluationStatus.value = {
-      wouldTrigger: criticalPasses,
+      wouldTrigger: evaluateCountGate(criticalCount),
       reason: t("alerts.forecast.previewReason", {
         count: criticalCount,
         threshold: forecast.T,
@@ -2052,31 +2108,14 @@ const writePromqlVerdict = (criticalCount: number, firingCount: number, atLeast:
     };
     return;
   }
-  if (criticalPasses) {
-    setEvaluationStatus({
-      count: criticalCount,
-      atLeast,
-      wouldTrigger: true,
-      level: hasWarningBand ? "critical" : null,
-    });
-    return;
-  }
-
-  // The badge reports the widest count actually gated, so a near-miss explains
-  // itself. With no warning band firingCount === criticalCount, and the backend
-  // never consults the second gate at all — hence `hasWarningBand &&`.
-  const firesWarning = hasWarningBand && evaluateCountGate(firingCount);
-  // A quiet count from a sample says nothing about the series not drawn.
-  if (atLeast && !firesWarning) {
-    evaluationStatus.value = null;
-    return;
-  }
-  setEvaluationStatus({
-    count: firingCount,
+  const limit = props.formData.trigger_condition?.threshold;
+  const verdict = judgeCounts(
+    { count: criticalCount, limit },
+    hasWarningBand ? { count: firingCount, limit } : null,
     atLeast,
-    wouldTrigger: firesWarning,
-    level: firesWarning ? "warning" : null,
-  });
+  );
+  if (verdict) setEvaluationStatus({ ...verdict, atLeast });
+  else evaluationStatus.value = null;
 };
 
 const PROMQL_OPERATORS: Record<string, string> = {
@@ -2134,18 +2173,48 @@ const chartDataSeries = (seriesData: any): any[] =>
     return (hasName || hasMultiplePoints) && hasData;
   });
 
-// The last result judged, kept so a new sign or grouping is answered without a new search.
+// The last result judged, kept so a new sign, grouping or look back is answered without a new search.
 let judgedSeries: unknown = null;
+let judgedPeriodMs = 0;
+
+/** The range on screen, in true milliseconds. */
+const shownWindow = (): { startMs: number; endMs: number } | null => {
+  const { start_time, end_time } = selectedTimeObj.value as { start_time?: Date; end_time?: Date };
+  return start_time && end_time
+    ? { startMs: start_time.getTime() / 1000, endMs: end_time.getTime() / 1000 }
+    : null;
+};
+
+/** The look-back windows the points of a builder or per-group SQL chart stand for. */
+const chartWindows = (): ChartWindows | undefined => {
+  const minutes =
+    sqlPerGroup() && sqlGroupChartQuery.value ? alertWindowMinutes() : chartBucketMinutes();
+  const shown = shownWindow();
+  if (!minutes || !shown) return undefined;
+  const zone = store.state.timezone || "UTC";
+  const seen = new Map<number, number>();
+  return {
+    ...shown,
+    bucketMs: Math.max(1, Math.floor(minutes)) * 60_000,
+    toMs: (drawn) => {
+      if (!(drawn instanceof Date)) return keyToMs(drawn);
+      // The chart draws its times on the app zone's clock.
+      const at = seen.get(drawn.getTime()) ?? fromZonedTime(drawn, zone).getTime();
+      seen.set(drawn.getTime(), at);
+      return at;
+    },
+  };
+};
 
 // Counts the drawn series in every mode; judges the verdict for PromQL only (every other mode is
 // evaluated from partition metadata in handleChartDataUpdate).
 const handleSeriesDataUpdate = (seriesData: any) => {
   previewPeak.value = null;
   if (previewError.value?.message) return emit("value-range", null);
-  emit("value-range", seriesValueRange(chartDataSeries(seriesData)));
+  emit("value-range", seriesValueRange(chartDataSeries(seriesData), chartWindows()));
   const side = thresholdSide(props.formData.query_condition?.promql_condition?.operator);
   if (props.selectedTab === "promql" && side && !chartStepSeconds)
-    previewPeak.value = seriesPeak(chartDataSeries(seriesData), side);
+    previewPeak.value = seriesPeak(chartDataSeries(seriesData), side, store.state.timezone);
   const named = chartDataSeries(seriesData).length;
   const limit = seriesData?.extras?.seriesLimit;
   drawnSeries.value = { shown: named, total: Math.max(Number(limit?.total) || 0, named) };
@@ -2340,7 +2409,17 @@ const refreshData = () => {
     props.windowStartMicros,
     props.windowEndMicros,
   ]);
-  if (runKey === lastRunKey) return;
+  if (runKey === lastRunKey) {
+    const periodMs = alertWindowMinutes() * 60_000;
+    if (
+      props.selectedTab === "promql" &&
+      judgedSeries &&
+      !previewLoading &&
+      periodMs !== judgedPeriodMs
+    )
+      handleSeriesDataUpdate(judgedSeries);
+    return;
+  }
   lastRunKey = runKey;
 
   // A sample per check keeps the peaks a check sees; aligned, the samples fall on the check times.
@@ -2610,12 +2689,7 @@ const runVerdictSearch = (endMicros: number) => {
         if (traceId !== verdictTraceId) return;
         verdictTraceId = "";
         verdictSearchError.value = null;
-        // A streaming aggregate's every frame is the whole answer so far, so only the last one counts.
-        const cumulative = frames.some((frame) => frame?.streaming_aggs === true);
-        verdictFrames =
-          cumulative && props.selectedTab === "custom"
-            ? frames.filter((frame) => Array.isArray(frame?.hits)).slice(-1)
-            : frames;
+        verdictFrames = frames;
         judgeVerdictFrames();
       },
     },
@@ -2882,12 +2956,13 @@ watch(
   () =>
     JSON.stringify([
       props.formData.query_condition?.aggregation?.having,
+      props.formData.query_condition?.aggregation?.warning_value,
       props.formData.trigger_condition?.threshold,
+      props.formData.trigger_condition?.warning_threshold,
       props.formData.trigger_condition?.operator,
     ]),
   () => {
-    if (sqlPerGroup() && judgedMetadata && !verdictNeedsOwnSearch())
-      handleChartDataUpdate(judgedMetadata);
+    if (judgedMetadata && !verdictNeedsOwnSearch()) handleChartDataUpdate(judgedMetadata);
     else judgeVerdictFrames();
   },
 );

@@ -56,8 +56,7 @@ const CAPTION_KEYS = {
 } as const satisfies Record<ScheduleOverlapKind, I18nKey>;
 
 const MINUTE_MS = 60_000;
-// Enough runs to see a monthly schedule's spread without walking a per-second cron for long.
-const CRON_SAMPLE_RUNS = 64;
+// Long enough to see a monthly schedule's spread.
 const CRON_SAMPLE_SPAN_MS = 35 * 1440 * MINUTE_MS;
 const RANGE_UNITS: ReadonlyArray<readonly [number, I18nKey]> = [
   [1440, "alerts.sections.timeline.rangeDays"],
@@ -69,14 +68,43 @@ const RANGE_UNITS: ReadonlyArray<readonly [number, I18nKey]> = [
 export const CRON_SHORTHANDS: Readonly<Record<string, string>> = {
   "@yearly": "0 0 0 1 1 *",
   "@monthly": "0 0 0 1 * *",
-  "@weekly": "0 0 0 * * 0",
+  "@weekly": "0 0 0 * * SUN",
   "@daily": "0 0 0 * * *",
   "@hourly": "0 0 * * * *",
 };
 
-/** Whether a cron is written the way the server reads one: six fields, or a shorthand such as @daily. */
+/** Whether a cron is written the way the server reads one: six fields and an optional year, or a shorthand such as @daily. */
 export const isServerCron = (cron: string): boolean =>
-  cron.trim() in CRON_SHORTHANDS || cron.trim().split(/\s+/).length === 6;
+  cron.trim() in CRON_SHORTHANDS || [6, 7].includes(cron.trim().split(/\s+/).length);
+
+const YEAR_FIELD = /^(\*|\d{4}(-\d{4})?)(\/\d+)?$/;
+// No weekday has this number, so the browser's parser refuses it as the server does.
+const NO_WEEKDAY = "99";
+
+/**
+ * A server cron as the browser's parser reads it: the server counts weekdays from 1 = Sunday to
+ * 7 = Saturday, the browser from 0, and only the server takes a year. Never save the result.
+ */
+export const browserCron = (cron: string): string => {
+  const written = cron.trim();
+  const fields = (CRON_SHORTHANDS[written] ?? written).split(/\s+/);
+  if (fields.length === 7 && fields[6].split(",").every((year) => YEAR_FIELD.test(year)))
+    fields.pop();
+  if (fields.length !== 6) return written;
+  fields[5] = fields[5]
+    .split(",")
+    .map((part) => {
+      const [days, step] = part.split("/");
+      const shifted = days.replace(/\d+/g, (day) =>
+        /^[1-7]$/.test(day) ? String(Number(day) - 1) : NO_WEEKDAY,
+      );
+      if (step === undefined) return shifted;
+      // An open step ends on Saturday; the browser's parser would run on into a second Sunday.
+      return `${/^\d+$/.test(shifted) ? `${shifted}-6` : shifted}/${step}`;
+    })
+    .join(",");
+  return fields.join(" ");
+};
 
 /** The shortest and longest minutes between a cron's runs; null when the cron does not parse. */
 export function cronRuns(
@@ -84,17 +112,25 @@ export function cronRuns(
   timezone: string,
   nowMs: number,
 ): { shortest: number; longest: number } | null {
+  if (!isServerCron(cron)) return null;
   try {
-    const back = CronExpressionParser.parse(cron, { currentDate: new Date(nowMs), tz: timezone });
-    const latest = back.prev().getTime();
-    const previous = back.prev().getTime();
-    const ahead = CronExpressionParser.parse(cron, { currentDate: new Date(latest), tz: timezone });
-    const gaps = [latest - previous];
-    let at = latest;
-    while (gaps.length < CRON_SAMPLE_RUNS && at - latest < CRON_SAMPLE_SPAN_MS && ahead.hasNext()) {
+    const written = browserCron(cron);
+    const { second, minute } = CronExpressionParser.parse(written).fields;
+    const seconds = second.values as number[];
+    const inHour = (minute.values as number[]).flatMap((m) =>
+      seconds.map((s) => m * MINUTE_MS + s * 1000),
+    );
+    const gaps = inHour.slice(1).map((ms, i) => ms - inHour[i]);
+    const hourSpan = inHour[inHour.length - 1] - inHour[0];
+    // Every hour repeats the same runs, so only each hour's first run is walked.
+    const hourly = [seconds[0], minute.values[0], ...written.split(" ").slice(2)].join(" ");
+    const at = (ms: number) => ({ currentDate: new Date(ms), tz: timezone });
+    const start = CronExpressionParser.parse(hourly, at(nowMs)).prev().getTime();
+    const ahead = CronExpressionParser.parse(hourly, at(start));
+    for (let last = start; last - start < CRON_SAMPLE_SPAN_MS;) {
       const next = ahead.next().getTime();
-      gaps.push(next - at);
-      at = next;
+      gaps.push(next - last - hourSpan);
+      last = next;
     }
     const toMinutes = (ms: number) => Math.max(1, Math.round(ms / MINUTE_MS));
     return { shortest: toMinutes(Math.min(...gaps)), longest: toMinutes(Math.max(...gaps)) };

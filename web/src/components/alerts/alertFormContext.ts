@@ -43,7 +43,6 @@ export interface ThresholdGuide {
 
 /** Page-level facts and moves the sectioned alert editor offers its step components. */
 export interface AlertFormContext {
-  isEditing: ComputedRef<boolean>;
   goToSection(id: AlertSectionId): void;
   /** Scrolls an element inside the form into view. */
   reveal(el: HTMLElement): void;

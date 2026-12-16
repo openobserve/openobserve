@@ -18,7 +18,9 @@ import { computed, defineComponent, h, provide, reactive, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { set } from "lodash-es";
 import AlertIntentStart from "@/components/alerts/AlertIntentStart.vue";
+import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import { queryClient } from "@/composables/query/queryClient";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { compareFunction, compareRule, type IntentFill } from "@/utils/alerts/alertIntents";
 import store from "@/test/unit/helpers/store";
@@ -26,17 +28,26 @@ import i18n from "@/locales";
 import { ALERT_FORM_CONTEXT_KEY } from "@/components/alerts/alertFormContext";
 
 const SERIES = ["a", "b", "c", "d"].map((host) => ({ __name__: "m", host }));
+// What each read answers; a test swaps one to stand for a live metric or a failed read.
+const seriesReads = vi.hoisted(() => ({
+  hour: async (): Promise<Record<string, string>[]> => [],
+  day: null as null | (() => Promise<Record<string, string>[]>),
+}));
 
 vi.mock("@/services/alert_preview.queries", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   promqlHourSeriesQuery: (_org: string, metric: string) => ({
     queryKey: ["spec-hour-series", metric],
-    queryFn: async () => [],
+    queryFn: () => seriesReads.hour(),
+    staleTime: 0,
+    retry: false,
   }),
   // The metric was quiet for the last hour, so its labels come from the day.
   promqlDaySeriesQuery: (_org: string, metric: string) => ({
     queryKey: ["spec-series", metric],
-    queryFn: async () => SERIES,
+    queryFn: async () => (seriesReads.day ? seriesReads.day() : SERIES),
+    staleTime: 0,
+    retry: false,
   }),
 }));
 vi.mock("@/services/alerts.queries", async (importOriginal) => ({
@@ -388,5 +399,94 @@ describe("AlertIntentStart", () => {
     select("value").vm.$emit("update:modelValue", ["Killing"]);
     await flushPromises();
     expect(notSeen().exists()).toBe(false);
+  });
+
+  it("a filter picked for Count events stays out of a percentile, whose sentence has none", async () => {
+    const { wrapper, select, fills } = mountStep("logs");
+    await flushPromises();
+    await wrapper.find('[data-test="add-alert-intent-countWhere"]').trigger("click");
+    await flushPromises();
+    const filters = () =>
+      (fills.at(-1)?.values["query_condition.conditions"] as { conditions: unknown[] }).conditions;
+    expect(filters()).toHaveLength(1);
+
+    await wrapper.find('[data-test="add-alert-intent-percentile"]').trigger("click");
+    select("measure").vm.$emit("update:modelValue", "took");
+    await flushPromises();
+    expect(fills.at(-1)?.intent).toBe("percentile");
+    expect(filters()).toEqual([]);
+    wrapper.unmount();
+  });
+
+  it("an emptied comparison factor is a number on its way, not a new factor", async () => {
+    const { wrapper, fills } = mountStep("logs");
+    await flushPromises();
+    await wrapper.find('[data-test="add-alert-intent-compareLastWeek"]').trigger("click");
+    await flushPromises();
+    const factor = () =>
+      wrapper
+        .findAllComponents(OInput)
+        .find((c) => c.vm.$attrs["data-test"] === "add-alert-intent-slot-factor")!;
+    const before = fills.length;
+    const shown = factor().props("modelValue");
+
+    factor().vm.$emit("update:modelValue", "");
+    await flushPromises();
+    expect(fills).toHaveLength(before);
+    expect(factor().props("modelValue")).toBe("");
+
+    factor().vm.$emit("blur");
+    await flushPromises();
+    expect(factor().props("modelValue")).toBe(shown);
+
+    factor().vm.$emit("update:modelValue", "5");
+    await flushPromises();
+    const rule = compareRule(String(fills.at(-1)?.values["query_condition.vrl_function"]));
+    expect(rule?.factor).toBe(5);
+    wrapper.unmount();
+  });
+
+  describe("a label value the metric's series lack", () => {
+    afterEach(() => {
+      seriesReads.hour = async () => [];
+      seriesReads.day = null;
+      queryClient.clear();
+    });
+    const typeValue = async (value: string) => {
+      queryClient.clear();
+      const { wrapper, select } = mountStep("metrics");
+      await flushPromises();
+      await wrapper.find('[data-test="add-alert-intent-ratio"]').trigger("click");
+      await flushPromises();
+      select("label").vm.$emit("update:modelValue", "host");
+      await flushPromises();
+      select("value").vm.$emit("create", value);
+      await flushPromises();
+      const line = wrapper.find('[data-test="add-alert-intent-value-not-seen"]');
+      const text = line.exists() ? line.text() : "";
+      wrapper.unmount();
+      return text;
+    };
+
+    it("is called not seen only after the whole day was read", async () => {
+      expect(await typeValue("zz")).toContain("zz");
+    });
+
+    it("that an earlier hour carried is not called unseen", async () => {
+      seriesReads.hour = async () => SERIES;
+      seriesReads.day = async () => [...SERIES, { __name__: "m", host: "zz" }];
+      expect(await typeValue("zz")).toBe("");
+    });
+
+    it("says nothing when the series could not be read, or were cut at the server's limit", async () => {
+      seriesReads.hour = async () => {
+        throw new Error("down");
+      };
+      expect(await typeValue("zz")).toBe("");
+      seriesReads.hour = async () => [];
+      seriesReads.day = async () =>
+        Array.from({ length: 1000 }, (_, i) => ({ __name__: "m", host: `h${i}` }));
+      expect(await typeValue("zz")).toBe("");
+    });
   });
 });

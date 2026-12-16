@@ -19,12 +19,10 @@ import { ref } from "vue";
 import { createStore } from "vuex";
 import { routerKey } from "vue-router";
 
-const edition = vi.hoisted(() => ({ isEnterprise: "true", isCloud: "false" }));
-const aiReset = vi.hoisted(() => vi.fn());
+const loadLibrary = vi.hoisted(() => vi.fn());
 
-vi.mock("@/aws-exports", () => ({ default: edition }));
 vi.mock("./libraryPaneData", () => ({
-  useLibraryReadiness: () => ({ count: ref(44), load: vi.fn() }),
+  useLibraryReadiness: () => ({ count: ref(44), load: loadLibrary }),
 }));
 vi.mock("@/components/alerts/starter/AlertLibraryPane.vue", () => ({
   default: {
@@ -34,17 +32,18 @@ vi.mock("@/components/alerts/starter/AlertLibraryPane.vue", () => ({
     methods: { entriesById: (ids: string[]) => ids.map((id) => ({ id })) },
   },
 }));
-vi.mock("@/components/alerts/starter/AlertAiPane.vue", () => ({
-  default: { name: "AlertAiPane", template: "<div data-test='ai-pane-stub' />" },
-}));
-vi.mock("@/components/alerts/starter/AlertAiActions.vue", () => ({
-  default: { name: "AlertAiActions", template: "<div />" },
-}));
-vi.mock("./useAlertAiDraft", () => ({
-  useAlertAiDraft: () => ({ ai: { reset: aiReset }, folderId: () => "ops" }),
-}));
 vi.mock("@/components/alerts/starter/BulkAddReview.vue", () => ({
-  default: { name: "BulkAddReview", props: ["startFolder"], template: "<div />" },
+  default: {
+    name: "BulkAddReview",
+    props: ["startFolder"],
+    data: () => ({ adding: false, created: null }),
+    methods: {
+      finished() {
+        return (this as unknown as { created: unknown }).created;
+      },
+    },
+    template: "<div />",
+  },
 }));
 
 import AlertStarter from "./AlertStarter.vue";
@@ -82,61 +81,29 @@ const pick = async (sel: string) => {
 
 describe("AlertStarter", () => {
   beforeEach(() => {
-    edition.isEnterprise = "true";
-    aiReset.mockClear();
+    loadLibrary.mockClear();
     document.body.innerHTML = "";
     takeJustAdded();
   });
 
-  it.each([
-    { name: "on", enterprise: "true", zo: { ai_enabled: true }, ai: "on" },
-    {
-      name: "locked by the licence",
-      enterprise: "true",
-      zo: { ai_enabled: true, features: { ai_assistant: "locked" } },
-      ai: "locked",
-    },
-    { name: "hidden by the edition", enterprise: "false", zo: {}, ai: "hidden" },
-    { name: "off in the org", enterprise: "true", zo: { ai_enabled: false }, ai: "hidden" },
-  ])("opens a menu of ways to start, nothing picked, with Create with AI $name", async (c) => {
-    edition.isEnterprise = c.enterprise;
-    const w = await openStarter(c.zo);
+  it("opens a menu of ways to start, nothing picked, with no AI row yet", async () => {
+    const w = await openStarter({ ai_enabled: true });
     const rows = [...document.body.querySelectorAll("[data-test=create-starter-choices] > *")];
-    const aiRow = q("create-starter-pane-ai");
-    expect({
-      rows: rows.map((el) => el.getAttribute("data-test")),
-      ai: !aiRow ? "hidden" : aiRow.getAttribute("aria-disabled") ? "locked" : "on",
-      focusedRow: rows.some((el) => el === document.activeElement),
-      body: document.body.querySelector("[data-test^=create-starter-body-]"),
-      count: q("create-starter-pane-library")?.textContent?.includes("44 match your data"),
-    }).toEqual({
-      rows: [
-        "create-starter-pane-library",
-        ...(c.ai === "hidden" ? [] : ["create-starter-pane-ai"]),
-        "create-starter-use-form",
-      ],
-      ai: c.ai,
-      focusedRow: false,
-      body: null,
-      count: true,
-    });
-    if (c.ai === "locked") {
-      aiRow!.click();
-      await flushPromises();
-      expect(q("create-starter-body-ai")).toBeNull();
-    }
+    expect(rows.map((el) => el.getAttribute("data-test"))).toEqual([
+      "create-starter-pane-library",
+      "create-starter-use-form",
+    ]);
+    expect(rows.some((el) => el === document.activeElement)).toBe(false);
+    expect(document.body.querySelector("[data-test^=create-starter-body-]")).toBeNull();
+    expect(rows[0].textContent).toContain("44 match your data");
     w.unmount();
   });
 
-  it.each([
-    { choice: "create-starter-pane-library", opens: "library-pane-stub", other: "ai-pane-stub" },
-    { choice: "create-starter-pane-ai", opens: "ai-pane-stub", other: "library-pane-stub" },
-  ])("$choice opens its pane in the side panel, whose switch keeps both panes", async (c) => {
+  it("the Library row opens its pane in the side panel, with nothing to switch to", async () => {
     const w = await openStarter();
-    await pick(c.choice);
-    expect([visible(c.opens), q("create-starter-choices")]).toEqual([true, null]);
-    await pick("create-starter-switch");
-    expect([visible(c.opens), visible(c.other), !!q(c.opens)]).toEqual([false, true, true]);
+    await pick("create-starter-pane-library");
+    expect([visible("library-pane-stub"), q("create-starter-choices")]).toEqual([true, null]);
+    expect(q("create-starter-switch")).toBeNull();
     w.unmount();
   });
 
@@ -153,6 +120,70 @@ describe("AlertStarter", () => {
       w.findComponent({ name: "AlertLibraryPane" }).props("folder"),
       w.findComponent({ name: "BulkAddReview" }).props("startFolder"),
     ]).toEqual([c.expected, c.expected]);
+    w.unmount();
+  });
+
+  const openReview = async () => {
+    const w = await openStarter();
+    await pick("create-starter-pane-library");
+    w.findComponent({ name: "AlertLibraryPane" }).vm.$emit("update:selected", ["k8s/a", "k8s/b"]);
+    await flushPromises();
+    await pick("alert-starter-add-selected");
+    return { w, review: w.findComponent({ name: "BulkAddReview" }) };
+  };
+  const pressEscape = async () => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await flushPromises();
+  };
+
+  it("stays open while a bulk add runs", async () => {
+    const { w, review } = await openReview();
+    await review.setData({ adding: true });
+    await pressEscape();
+    expect(q("create-starter")).not.toBeNull();
+    await review.setData({ adding: false });
+    await pressEscape();
+    expect(q("create-starter")).toBeNull();
+    w.unmount();
+  });
+
+  it("marks what a partly failed add created on close, and leaves no tick to add it again", async () => {
+    const { w, review } = await openReview();
+    await review.setData({ created: { folderId: "ops", names: ["a"] } });
+    await pressEscape();
+    expect([q("create-starter"), justAddedAlerts.value]).toEqual([
+      null,
+      { folderId: "ops", names: ["a"] },
+    ]);
+    await w.find("[data-test=alert-list-add-alert-btn]").trigger("click");
+    await flushPromises();
+    await pick("create-starter-pane-library");
+    expect(q("alert-starter-add-selected")).toBeNull();
+    w.unmount();
+  });
+
+  it("keeps the ticks when the review closes before anything was added", async () => {
+    const { w } = await openReview();
+    await pressEscape();
+    await w.find("[data-test=alert-list-add-alert-btn]").trigger("click");
+    await flushPromises();
+    await pick("create-starter-pane-library");
+    expect(q("alert-starter-add-selected")).not.toBeNull();
+    w.unmount();
+  });
+
+  it.each([
+    { name: "reads the library index", zo: {}, loaded: true },
+    {
+      name: "does not read the index of a hidden Library",
+      zo: { custom_hide_menus: "alertLibrary" },
+      loaded: false,
+    },
+  ])("$name", async ({ zo, loaded }) => {
+    const w = await openStarter(zo);
+    expect(loadLibrary.mock.calls.length > 0).toBe(loaded);
     w.unmount();
   });
 
@@ -175,59 +206,14 @@ describe("AlertStarter", () => {
     w.unmount();
   });
 
-  it("Ctrl . moves Library, then AI, then Library", async () => {
-    const w = await openStarter();
-    const seen: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", ctrlKey: true }));
-      await flushPromises();
-      seen.push(visible("library-pane-stub") ? "library" : visible("ai-pane-stub") ? "ai" : "");
-    }
-    expect(seen).toEqual(["library", "ai", "library"]);
-    w.unmount();
-  });
-
-  it("Escape closes the panel and declines a waiting AI proposal", async () => {
-    const w = await openStarter();
-    await pick("create-starter-pane-ai");
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    );
-    await flushPromises();
-    expect([q("create-starter"), aiReset.mock.calls.length]).toEqual([null, 1]);
-    w.unmount();
-  });
-
-  it.each([
-    {
-      name: "a Library add",
-      finish: async (w: ReturnType<typeof mount>) => {
-        await pick("create-starter-pane-library");
-        w.findComponent({ name: "AlertLibraryPane" }).vm.$emit("update:selected", ["k8s/a"]);
-        await flushPromises();
-        await pick("alert-starter-add-selected");
-        w.findComponent({ name: "BulkAddReview" }).vm.$emit("done", {
-          folderId: "ops",
-          names: ["a", "b"],
-        });
-      },
-      added: { folderId: "ops", names: ["a", "b"] },
-    },
-    {
-      name: "an AI create",
-      finish: async (w: ReturnType<typeof mount>) => {
-        await pick("create-starter-pane-ai");
-        w.findComponent({ name: "AlertAiActions" }).vm.$emit("created", "cpu high");
-      },
-      added: { folderId: "ops", names: ["cpu high"] },
-    },
-  ])("$name closes the panel and hands the new alerts to the list", async (c) => {
-    const w = await openStarter();
-    await c.finish(w);
+  it("a Library add closes the panel and hands the new alerts to the list", async () => {
+    const { w, review } = await openReview();
+    const added = { folderId: "ops", names: ["a", "b"] };
+    review.vm.$emit("done", added);
     await flushPromises();
     expect([q("create-starter"), justAddedAlerts.value, w.emitted("created")?.length]).toEqual([
       null,
-      c.added,
+      added,
       1,
     ]);
     w.unmount();

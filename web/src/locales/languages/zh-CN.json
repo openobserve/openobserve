@@ -16458,29 +16458,6 @@
       "histogramAvg": "{metric} 的平均值",
       "ofRate": "每秒 {metric} 的 {fn}"
     },
-    "readBack": {
-      "eventsIn": "{condition} 在 {window} 内匹配",
-      "sqlRows": "查询在 {window} 内返回 {op} {value} 行 | 查询在 {window} 内返回 {op} {value} 行",
-      "sqlRowValue": "查询在 {window} 内返回一行，其中 {field} {op} {value}",
-      "promql": "值 {op} {value}",
-      "realtime": "有匹配的事件到达",
-      "hold": ", 至少持续 {duration}",
-      "everyMinutes": "每 {count} 分钟检查一次",
-      "everyHours": "每 {count} 小时检查一次",
-      "cron": "按 cron 计划 {cron} 检查",
-      "asItHappens": "事件到达时检查",
-      "cooldown": ", 每 {duration} 最多一次",
-      "measureIs": "{measure} 在 {window} 内 {op} {value}",
-      "condition": "当 {what}{hold} 时触发，{schedule}{cooldown}。",
-      "firesAnyRow": "当此查询返回一行时触发",
-      "firesRows": "当此查询返回 {op} {value} 行时触发 | 当此查询返回 {op} {value} 行时触发",
-      "firesAnySeries": "当此查询返回一个序列时触发",
-      "firesSeries": "当此查询返回 {op} {value} 个序列时触发 | 当此查询返回 {op} {value} 个序列时触发",
-      "firesValue": "当此查询的值为 {op} {value} 时触发",
-      "checksEvery": "每 {every} 检查一次，范围为过去 {window}{cooldown}",
-      "checksCron": "按 cron 计划 {cron} 检查，范围为过去 {window}{cooldown}",
-      "checksCooldown": " · 每 {duration} 最多一次"
-    },
     "editMode": {
       "muteFor": "静默时间",
       "muteDuration": "静默时长",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "开始新建告警",
       "libraryDescription": "与您的数据匹配的现成告警",
-      "aiDescription": "描述需求；保存前由您审核",
       "formName": "表单",
       "formDescription": "逐步构建",
       "anotherWay": "以其他方式开始",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "您有一个未保存的新告警。",
       "draftWaitingSince": "您有一个自 {date} 起未保存的新告警。",
       "addSelected": "添加 {count} 个告警 | 添加 {count} 个告警",
-      "createWithAi": "使用 AI 创建",
       "library": "库"
-    },
-    "ai": {
-      "describe": "描述告警",
-      "try": "尝试",
-      "draft": "草稿",
-      "example": {
-        "logsJump": "{stream} 中的日志量远高于平常",
-        "logsSilent": "15 分钟内没有来自 {stream} 的日志",
-        "metricsJump": "{stream} 远高于平常",
-        "metricsSilent": "{stream} 停止上报 15 分钟",
-        "tracesSlower": "{stream} 中的请求比平常慢很多",
-        "tracesSilent": "15 分钟内没有来自 {stream} 的 Span"
-      },
-      "stop": "停止",
-      "continueInChat": "在聊天中继续",
-      "editInForm": "在表单中编辑",
-      "create": "创建告警",
-      "created": "告警 {name} 已创建",
-      "unknownDestination": "没有名为 {name} 的目标",
-      "unknownDestinations": "没有名为 {names} 的目标，因此未创建任何内容 | 没有名为 {names} 的目标，因此未创建任何内容",
-      "destinationsRefused": "无法检查通知对象，因此未创建任何内容"
     },
     "library": {
       "detailApply": "应用到表单",
@@ -37972,28 +37926,6 @@
       "more": "以及另外 {count} 个 | 以及另外 {count} 个",
       "nobodyTold": "不会通知任何人：触发记录只会显示在告警历史中"
     }
-  },
-  "aiDraft": {
-    "drafting": "正在起草…",
-    "checking": "正在用过去 24 小时的数据测试…",
-    "earlierSteps": "{count} 个更早的步骤 | {count} 个更早的步骤",
-    "editPrompt": "编辑提示词",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "打开",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "草稿在完成前已停止",
-      "streamReason": "草稿在完成前已停止：{reason}",
-      "invalid": "草稿两次未通过检查：{reason} | 草稿两次未通过检查：{reason}，另有 {count} 个问题 | 草稿两次未通过检查：{reason}，另有 {count} 个问题",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "发送"
   },
   "createStarter": {
     "matchCount": "{count} 个匹配您的数据 | {count} 个匹配您的数据",

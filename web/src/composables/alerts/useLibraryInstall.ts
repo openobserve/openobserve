@@ -27,22 +27,26 @@ import {
 import { fileForInstall } from "@/components/alertLibrary/libraryTunables";
 import type { StarterScope } from "@/components/create-starter/createStarter.types";
 import { useAlertLibrary, useAnomalyLibraryAccess } from "@/composables/alerts/useAlertLibrary";
+import { queryClient } from "@/composables/query/queryClient";
 import { saveAlertMutation } from "@/services/alerts.queries";
 import { alertKeys } from "@/services/alerts.querykeys";
 import { saveAnomalyConfigMutation } from "@/services/anomaly_detection.queries";
+import { anomalyKeys } from "@/services/anomaly_detection.querykeys";
+import { semanticGroupsQuery } from "@/services/service_streams.queries";
+import { streamSchemaQuery } from "@/services/stream.queries";
 import analytics from "@/services/product_analytics";
 import { ALERT_PREFILL_VERSION, type AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { scopePrefill } from "@/utils/alerts/starterScope";
+import { scopePrefill, type ScopeContext, type ScopeSkipReason } from "@/utils/alerts/starterScope";
 
-export type InstallStatus = "pending" | "running" | "installed" | "failed";
+export type InstallStatus = "pending" | "running" | "installed" | "failed" | "skipped";
 
 export interface InstallResult {
   id: string;
   title: I18nText;
   status: InstallStatus;
-  /** Server text on failure — shown verbatim, so never a catalogue key. */
+  /** Why the alert was skipped, or the server's own text when its create failed. */
   message?: I18nText;
   /** The created alert's name, once installed. */
   name?: string;
@@ -68,9 +72,12 @@ export interface PreparedInstall {
   isAnomaly: boolean;
 }
 
-/** A scope the file's query cannot carry; failing the row beats an alert wider than asked. */
+/** A scope the alert cannot carry; skipping the row beats an alert wider than asked. */
 export class ScopeUnsupportedError extends Error {
-  constructor() {
+  constructor(
+    readonly reason: ScopeSkipReason = "queryShape",
+    readonly scopeName = "",
+  ) {
     super("scope_unsupported");
     this.name = "ScopeUnsupportedError";
   }
@@ -84,11 +91,30 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 const asText = (value: unknown): string | undefined =>
   typeof value === "string" && value !== "" ? value : undefined;
 
+const streamOf = (entry: AlertLibraryEntry, file: AlertLibraryFile) => ({
+  streamType: asText(file.stream_type) ?? entry.stream_type,
+  streamName: asText(file.stream_name) ?? entry.stream,
+});
+
+/** The stream's field names, from the cached schema read; empty when it lists none. */
+export async function streamFieldNames(
+  org: string,
+  name: string,
+  type: string,
+): Promise<Set<string>> {
+  const payload = await queryClient.fetchQuery(streamSchemaQuery(org, name, type));
+  const columns: Array<{ name?: unknown }> = payload?.schema ?? payload?.uds_schema ?? [];
+  return new Set(
+    columns.map((column) => column?.name).filter((n): n is string => typeof n === "string"),
+  );
+}
+
 /** The file's own query narrowed to the scope; built from the file, not the form prefill, which may rewrite SQL. */
 export function scopeLibraryFile(
   entry: AlertLibraryEntry,
   file: AlertLibraryFile,
   scope: StarterScope | undefined,
+  context: ScopeContext,
 ): AlertLibraryFile {
   if (!scope || scope.kind === "all") return file;
   const query = asRecord(file.query_condition);
@@ -99,16 +125,17 @@ export function scopeLibraryFile(
     version: ALERT_PREFILL_VERSION,
     source: "library",
     sourceLabel: entry.title,
-    streamType: asText(file.stream_type) ?? entry.stream_type,
-    streamName: asText(file.stream_name) ?? entry.stream,
+    ...streamOf(entry, file),
     queryType,
     sql: asText(query.sql),
     promql: asText(query.promql),
     warnings: [],
   };
   // scopePrefill reports why it could not narrow; an unnarrowed alert would fire for every service.
-  const { prefill, reason } = scopePrefill(base, scope);
-  if (reason) throw new ScopeUnsupportedError();
+  const { prefill, reason } = scopePrefill(base, scope, context);
+  if (reason) {
+    throw new ScopeUnsupportedError(reason, scope.kind === "service" ? scope.service : "");
+  }
   if (prefill === base) return file;
 
   const next = JSON.parse(JSON.stringify(file)) as Record<string, unknown>;
@@ -158,7 +185,11 @@ export function useLibraryInstall(
         ? t("alert_library.install.anomalyUnavailable")
         : t("alert_library.install.unreadableConditions");
     }
-    if (error instanceof ScopeUnsupportedError) return t("alertStarter.bulk.scopeUnsupported");
+    if (error instanceof ScopeUnsupportedError) {
+      return error.reason === "noField"
+        ? t("alertStarter.bulk.scopeNoField", { name: raw(error.scopeName) })
+        : t("alertStarter.bulk.scopeUnsupported");
+    }
     const response = (error as { response?: { data?: { message?: string } } })?.response;
     return (
       raw(response?.data?.message) ||
@@ -173,19 +204,30 @@ export function useLibraryInstall(
     );
   };
 
-  // Each create drops the scope itself, so nothing refreshes after the batch.
-  const installAlert = useMutation(() => saveAlertMutation(orgIdentifier(), () => false));
-  // The Alerts list shows anomaly configs too, and the shared mutation drops only the anomaly scope.
-  const installAnomaly = useMutation(() => {
-    const mutation = saveAnomalyConfigMutation(orgIdentifier(), () => undefined);
-    return {
-      ...mutation,
-      meta: {
-        ...mutation.meta,
-        invalidates: [...(mutation.meta?.invalidates ?? []), alertKeys.all(orgIdentifier())],
-      },
-    };
-  });
+  // A refresh per create would re-read every open list each time, so the batch refreshes once at its end.
+  const installAlert = useMutation(() => ({
+    ...saveAlertMutation(orgIdentifier(), () => false),
+    meta: { silentError: true },
+  }));
+  const installAnomaly = useMutation(() => ({
+    ...saveAnomalyConfigMutation(orgIdentifier(), () => undefined),
+    meta: { silentError: true },
+  }));
+
+  // A failed schema read fails the row: nobody reviews a bulk add, so it must not guess the field.
+  const scopeContext = async (
+    entry: AlertLibraryEntry,
+    file: AlertLibraryFile,
+    scope: StarterScope | undefined,
+  ): Promise<ScopeContext> => {
+    if (scope?.kind !== "service") return {};
+    const { streamName, streamType } = streamOf(entry, file);
+    const [fields, groups] = await Promise.all([
+      streamFieldNames(orgIdentifier(), streamName, streamType),
+      queryClient.fetchQuery(semanticGroupsQuery(orgIdentifier())).catch(() => []),
+    ]);
+    return { fields, groups };
+  };
 
   /** The exact body a create would post, so a dry run tests what will be added. */
   const prepare = async (
@@ -205,7 +247,12 @@ export function useLibraryInstall(
 
     const payload = buildInstallPayload({
       entry,
-      file: scopeLibraryFile(entry, file, batch.scope),
+      file: scopeLibraryFile(
+        entry,
+        file,
+        batch.scope,
+        await scopeContext(entry, file, batch.scope),
+      ),
       folderId: batch.folderId,
       owner: store.state.userInfo?.email ?? "",
       timezone: store.state.timezone,
@@ -249,6 +296,7 @@ export function useLibraryInstall(
     // Copied once, so a batch cannot change its settings halfway through itself.
     const frozen: InstallBatch = JSON.parse(JSON.stringify(batch));
 
+    const org = orgIdentifier();
     const installedIds: string[] = [];
     let anomalyCount = 0;
 
@@ -262,7 +310,10 @@ export function useLibraryInstall(
           setResult(entry.id, { status: "installed", name });
           installedIds.push(entry.id);
         } catch (error) {
-          setResult(entry.id, { status: "failed", message: errorText(error) });
+          setResult(entry.id, {
+            status: error instanceof ScopeUnsupportedError ? "skipped" : "failed",
+            message: errorText(error),
+          });
         }
       }
     } finally {
@@ -271,6 +322,9 @@ export function useLibraryInstall(
     }
 
     if (installedIds.length > 0) {
+      // The Alerts list shows anomaly configs too, so both kinds refresh its scope.
+      void queryClient.invalidateQueries({ queryKey: alertKeys.all(org) });
+      if (anomalyCount) void queryClient.invalidateQueries({ queryKey: anomalyKeys.all(org) });
       analytics.track("library_alert_installed", {
         count: installedIds.length,
         anomaly_count: anomalyCount,

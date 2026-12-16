@@ -47,6 +47,14 @@ describe("tier rules", () => {
     }
   });
 
+  it("a composite offers no on-call team and no row text, which it cannot store", () => {
+    const c = ctx({ kind: "composite", shape: "composite", ...ALL_ON });
+    expect(tierAvailable("oncall", c)).toBe(false);
+    expect(tierAvailable("rowTemplate", c)).toBe(false);
+    expect(tierAvailable("oncall", ctx(ALL_ON))).toBe(true);
+    expect(tierAvailable("rowTemplate", ctx(ALL_ON))).toBe(true);
+  });
+
   it("a set or revealed setting shows", () => {
     for (const over of [
       { isSet: (id: AlertSettingId) => id === "holdFor" },

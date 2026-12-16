@@ -1207,6 +1207,22 @@ describe("QueryConfig.vue", () => {
       expect(values().row_template).toBe("reaches 0.95 in {value} days");
     });
 
+    it("leaving the forecast for the Filters tab takes its row text out, but not the user's", async () => {
+      hostForm().setFieldValue("row_template", "");
+      hostForm().setFieldValue("_ui.forecast.T", "0.8");
+      await flushPromises();
+      wrapper.vm.updateTab("custom");
+      await flushPromises();
+      // The text from before the forecast comes back.
+      expect(values().row_template).toBe("{device} is at {value}");
+      wrapper.vm.updateTab("promql");
+      hostForm().setFieldValue("row_template", "{device} fills up");
+      await flushPromises();
+      wrapper.vm.updateTab("custom");
+      await flushPromises();
+      expect(values().row_template).toBe("{device} fills up");
+    });
+
     it("shows the forecast fields in place of the value condition", () => {
       expect(host.find('[data-test="alert-forecast-fields"]').exists()).toBe(true);
       expect(host.find('[data-test="alert-threshold-value-input"]').exists()).toBe(false);
@@ -2388,6 +2404,29 @@ describe("QueryConfig.vue", () => {
       h.unmount();
     });
 
+    it("logs: a measure alert loaded after mount keeps its own value on a function switch", async () => {
+      const { h, props } = mountHost();
+      await flushPromises();
+      const saved = {
+        group_by: [],
+        function: "avg",
+        having: { column: "field2", operator: ">=", value: 500 },
+      };
+      (h.findComponent({ name: "OForm" }).vm as any).form.setFieldValue(
+        "query_condition.aggregation",
+        saved,
+      );
+      Object.assign(props, {
+        isAggregationEnabled: true,
+        inputData: { ...mockInputData, aggregation: saved },
+      });
+      await flushPromises();
+      h.findComponent(QueryConfig).vm.onLogFunctionChange("p95");
+      await flushPromises();
+      expect(havingValue(h)).toBe(500);
+      h.unmount();
+    });
+
     it("metrics: NOT seeded from the threshold — keeps having.value (1)", async () => {
       const agg = {
         group_by: [],
@@ -3316,6 +3355,306 @@ describe("QueryConfig.vue", () => {
         expect(limit.text()).toContain(String(label));
       },
     );
+
+    // The step wired to the form the way AddAlert wires it: every emit lands in the form and comes back as a prop.
+    const remountWired = async (
+      qc: Record<string, any>,
+      query: Record<string, any>,
+      form: Record<string, any> = {},
+    ) => {
+      const query_condition = { ...hostDefaults().query_condition, ...query };
+      remount({ ...sectioned, isAggregationEnabled: false }, { ...form, query_condition });
+      const set = (path: string) => (value: any) => hostForm().setFieldValue(path, value);
+      const sync = () => {
+        const v = hostForm().state.values;
+        Object.assign(qcProps, {
+          tab: v.query_condition.type,
+          inputData: v.query_condition,
+          sqlQuery: v.query_condition.sql,
+          promqlQuery: v.query_condition.promql,
+          promqlCondition: v.query_condition.promql_condition,
+          triggerCondition: v.trigger_condition,
+        });
+      };
+      Object.assign(qcProps, {
+        "onUpdate:tab": set("query_condition.type"),
+        "onUpdate:sqlQuery": set("query_condition.sql"),
+        "onUpdate:promqlQuery": set("query_condition.promql"),
+        "onUpdate:aggregation": set("query_condition.aggregation"),
+        "onUpdate:promqlCondition": set("query_condition.promql_condition"),
+        "onUpdate:triggerCondition": set("trigger_condition"),
+        "onUpdate:isAggregationEnabled": (on: boolean) => (qcProps.isAggregationEnabled = on),
+        ...qc,
+      });
+      sync();
+      hostForm().store.subscribe(sync);
+      await flushPromises();
+    };
+    const tab = async (name: string) => {
+      wrapper.vm.updateTab(name as any);
+      await flushPromises();
+    };
+    const answer = async (value: string) => {
+      wrapper.vm.onGroupAnswer(value);
+      await flushPromises();
+    };
+    const payloadNow = () =>
+      getAlertPayload(
+        { ...cloneDeep(hostForm().state.values), context_attributes: [], description: "" } as any,
+        {
+          store: mockStore,
+          isAggregationEnabled: { value: qcProps.isAggregationEnabled },
+          getSelectedTab: { value: hostForm().state.values.query_condition.type },
+          beingUpdated: false,
+        } as any,
+      );
+    const PER_HOST = "SELECT host, count(*) AS c FROM s GROUP BY host";
+    const avgPerHost = {
+      function: "avg",
+      group_by: ["host"],
+      multi_alert: true,
+      having: { column: "duration", operator: ">=", value: 500 },
+    };
+
+    it.each(["promql", "custom"])("a SQL per-row rule survives a look at %s", async (other) => {
+      await remountWired(
+        { streamType: "metrics", sqlAggColumnOptions: ["host", "c"] },
+        { type: "sql", sql: `${PER_HOST} HAVING count(*) > 100` },
+      );
+      await answer("each");
+      await tab(other);
+      await tab("sql");
+      const { query_condition: saved } = payloadNow();
+      expect(saved.sql).toBe(`${PER_HOST} ORDER BY c DESC`);
+      expect(saved.aggregation).toMatchObject({
+        multi_alert: true,
+        having: { column: "c", operator: ">", value: 100 },
+      });
+    });
+
+    it("the Builder's measure comes back untouched after one per row on the SQL tab", async () => {
+      await remountWired(
+        { isAggregationEnabled: true, columns },
+        { type: "custom", sql: PER_HOST, aggregation: avgPerHost },
+        { logGroupBy: ["host"] },
+      );
+      await tab("sql");
+      await setQCProps({ sqlAggColumnOptions: ["host", "c"] });
+      await answer("one");
+      await answer("each");
+      hostForm().setFieldValue("trigger_condition.threshold", 7);
+      await tab("custom");
+      const saved = payloadNow();
+      expect(saved.query_condition.aggregation).toEqual(avgPerHost);
+      expect(saved.trigger_condition).toMatchObject({ operator: ">=", threshold: 1 });
+    });
+
+    it("the Builder's measure comes back when only the form's type changes, as the save dialog does", async () => {
+      await remountWired(
+        { isAggregationEnabled: true, columns },
+        { type: "custom", sql: PER_HOST, aggregation: avgPerHost },
+        { logGroupBy: ["host"] },
+      );
+      await tab("sql");
+      await setQCProps({ sqlAggColumnOptions: ["host", "c"] });
+      await answer("one");
+      await answer("each");
+      hostForm().setFieldValue("query_condition.type", "custom");
+      await nextTick();
+      expect(payloadNow().query_condition.aggregation).toEqual(avgPerHost);
+    });
+
+    it("a fill that brings its own measure is not replaced by the one left on that tab", async () => {
+      await remountWired(
+        { isAggregationEnabled: true, columns },
+        { type: "custom", sql: PER_HOST, aggregation: avgPerHost },
+        { logGroupBy: ["host"] },
+      );
+      await tab("sql");
+      const filled = { ...avgPerHost, function: "max", multi_alert: false };
+      hostForm().setFieldValue("query_condition.aggregation", filled);
+      hostForm().setFieldValue("query_condition.type", "custom");
+      await flushPromises();
+      expect(payloadNow().query_condition.aggregation).toEqual(filled);
+    });
+
+    it("the SQL tab opens while the form still holds the Builder's measure, which seeds the SQL", async () => {
+      await remountWired(
+        { isAggregationEnabled: true, columns },
+        { type: "custom", sql: PER_HOST, aggregation: avgPerHost },
+        { logGroupBy: ["host"] },
+      );
+      await tab("sql");
+      await setQCProps({ sqlAggColumnOptions: ["host", "c"] });
+      await tab("custom");
+      wrapper.vm.updateTab("sql");
+      expect(hostForm().getFieldValue("query_condition.aggregation")).toEqual(avgPerHost);
+      await flushPromises();
+      expect(hostForm().getFieldValue("query_condition.aggregation.having.column")).toBe("");
+    });
+
+    it("a saved per-row SQL alert on metrics keeps its column when the stream's fields load", async () => {
+      await remountWired(
+        { streamType: "metrics", columns: [] },
+        {
+          type: "sql",
+          sql: "SELECT host, max(value) AS peak FROM s GROUP BY host",
+          aggregation: {
+            function: "count",
+            group_by: [],
+            multi_alert: true,
+            having: { column: "peak", operator: ">", value: 90 },
+          },
+        },
+      );
+      await setQCProps({ columns: [{ label: "value", value: "value", type: "Float64" }] });
+      await setQCProps({ sqlAggColumnOptions: ["host", "peak"] });
+      expect(payloadNow().query_condition.aggregation.having).toEqual({
+        column: "peak",
+        operator: ">",
+        value: 90,
+      });
+    });
+
+    it("the SQL per-row help compares with the per-row value, not the hidden row limit", async () => {
+      await remountWired(
+        { sqlAggColumnOptions: ["host", "c"], previewValueRange: { min: 10, max: 90 } },
+        {
+          type: "sql",
+          sql: PER_HOST,
+          aggregation: {
+            function: "count",
+            group_by: [],
+            multi_alert: true,
+            having: { column: "c", operator: ">=", value: 500 },
+          },
+        },
+      );
+      expect(wrapper.vm.conditionHelp).toContain("500 would not have fired");
+    });
+
+    it.each([
+      ["count(up == 0)", "count(up == 0) > 0.85"],
+      ["sum by (pod) (x > bool 1)", "sum by (pod) (x > bool 1) > 0.85"],
+      ["up # note", "up # note\n> 0.85"],
+      ["(up > 1)", "(up > 1)"],
+      ["sum(x) by (pod) > 3", "sum(x) by (pod) > 3"],
+    ])("Rule mode on %s writes %s, and off gives every setting back", async (query, ruled) => {
+      const form = metricPromqlForm(query);
+      await remountWired(
+        { streamType: "metrics" },
+        { ...form.query_condition, type: "promql", promql_warning_value: 0.5 },
+        { trigger_condition: { ...hostDefaults().trigger_condition, threshold: 4 } },
+      );
+      wrapper.vm.onPromRuleModeChange(true);
+      await flushPromises();
+      expect(hostForm().getFieldValue("query_condition.promql")).toBe(ruled);
+      expect(!!wrapper.vm.keptThresholdText).toBe(ruled !== query);
+      wrapper.vm.onPromRuleModeChange(false);
+      await flushPromises();
+      const v = hostForm().state.values;
+      expect(v.query_condition).toMatchObject({
+        promql: query,
+        promql_condition: { operator: ">", value: 0.85 },
+        promql_warning_value: 0.5,
+      });
+      expect(v.trigger_condition.threshold).toBe(4);
+    });
+
+    it("a forecast that cannot open incidents says why beside its own fields", async () => {
+      await remountWired(
+        { streamType: "metrics" },
+        {
+          type: "promql",
+          promql: "predict_linear(m[1h], 3600) > 1",
+          promql_multi_alert: true,
+          promql_condition: { column: "value", operator: ">=", value: 1 },
+        },
+        { creates_incident: true, _ui: { forecast: { expr: "m", T: "1", U: "days" } } },
+      );
+      await hostForm().handleSubmit();
+      await flushPromises();
+      expect(host.find('[data-test="alert-forecast-incident-message"]').text()).toBe(
+        t("alerts.validation.forecastNoIncident"),
+      );
+    });
+
+    it("a metric's plain count stays a plain count after a look at PromQL", async () => {
+      await remountWired(
+        { streamType: "metrics", columns: [{ value: "value", type: "Float64" }] },
+        {
+          type: "custom",
+          aggregation: {
+            function: "avg",
+            group_by: [],
+            having: { column: "value", operator: ">=", value: 1 },
+          },
+        },
+      );
+      wrapper.vm.selectedFunction = "total_events";
+      wrapper.vm.onMetricFunctionChange("total_events");
+      hostForm().setFieldValue("trigger_condition.threshold", 50);
+      await flushPromises();
+      await tab("promql");
+      await tab("custom");
+      await flushPromises();
+      expect(wrapper.vm.selectedFunction).toBe("total_events");
+      expect(hostForm().state.values.trigger_condition.threshold).toBe(50);
+    });
+
+    it("a refused One per Row says why under How Many Alerts", async () => {
+      await remountWired(
+        { sqlAggColumnOptions: ["host"] },
+        {
+          type: "sql",
+          sql: "SELECT host FROM s",
+          aggregation: {
+            function: "count",
+            group_by: [],
+            multi_alert: true,
+            having: { column: "host", operator: ">=", value: 5 },
+          },
+        },
+      );
+      await hostForm().handleSubmit();
+      await flushPromises();
+      expect(host.find('[data-test="alert-group-limit-message"]').text()).toBe(
+        t("alerts.validation.perRowNeedsGroupBy"),
+      );
+    });
+
+    it("a span duration follows a value written from outside, and a rebuilt _ui", async () => {
+      const loaded = {
+        group_by: [],
+        function: "p95",
+        having: { column: "duration", operator: ">" },
+      };
+      const aggregation = (value: number) => ({
+        ...loaded,
+        having: { ...loaded.having, value },
+      });
+      remount(
+        {
+          ...sectioned,
+          streamType: "traces",
+          isAggregationEnabled: true,
+          inputData: { ...mockInputData, aggregation: aggregation(500000) },
+        },
+        {
+          stream_type: "traces",
+          query_condition: { ...hostDefaults().query_condition, aggregation: aggregation(500000) },
+        },
+      );
+      await flushPromises();
+      const box = () => [hostForm().getFieldValue("_ui.durationValue"), wrapper.vm.durationUnit];
+      expect(box()).toEqual([500, "ms"]);
+      hostForm().setFieldValue("query_condition.aggregation.having.value", 2000000);
+      await flushPromises();
+      expect(box()).toEqual([2, "s"]);
+      hostForm().setFieldValue("_ui", { checkEvery: 10 });
+      await flushPromises();
+      expect(box()).toEqual([2, "s"]);
+    });
 
     it("a span duration typed in ms is stored in microseconds; a loaded one shows whole", async () => {
       const agg = (value: unknown) => ({

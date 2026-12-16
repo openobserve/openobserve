@@ -576,6 +576,18 @@ describe("alertIntents", () => {
     },
   );
 
+  it("a metric's builder starter leaves no filter, past window or function its sentence does not name", () => {
+    for (const agg of ["avg", "total_events"])
+      expect(
+        buildMetricFill("metricAbove", { metric: "m", agg }, { periodMinutes: 10, id: () => "u" })
+          .values,
+      ).toMatchObject({
+        "query_condition.conditions": { groupId: "u", conditions: [] },
+        "query_condition.multi_time_range": [],
+        "query_condition.vrl_function": null,
+      });
+  });
+
   it("a gauge above a value keeps the builder's average unless the sentence picks another", () => {
     const fill = buildMetricFill(
       "metricAbove",
@@ -764,6 +776,22 @@ describe("alertIntents", () => {
     expect(carriedThreshold(grouped, ev("percentile", { groups: ["svc"] }), read)).toEqual({});
     form["query_condition.aggregation.having.value"] = "";
     expect(carriedThreshold(grouped, ev("countWhere", { groups: ["host"] }), read)).toEqual({});
+  });
+
+  it("the warning level moves with the limit, on and off the group", () => {
+    const form: Record<string, unknown> = { "trigger_condition.warning_threshold": 20 };
+    const read = (path: string) => form[path];
+    const total = ev("countWhere", {});
+    const grouped = ev("countWhere", { groups: ["svc"] });
+    expect(carriedThreshold(total, grouped, read)).toEqual({
+      "trigger_condition.warning_threshold": "",
+      "query_condition.aggregation.warning_value": 20,
+    });
+    form["trigger_condition.warning_threshold"] = "";
+    form["query_condition.aggregation.warning_value"] = 30;
+    expect(carriedThreshold(grouped, total, read)).toEqual({
+      "trigger_condition.warning_threshold": 30,
+    });
   });
 
   it.each([

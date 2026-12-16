@@ -67,7 +67,13 @@ const firesOnAnyRow = (operator: unknown, threshold: unknown) =>
 // Reuses bulk add's mapping so an applied alert saves what an installed one does.
 const installedSettings = ({ entry, file }: LibraryPrefillInput): Record<string, unknown> => {
   if (!entry?.id) return {};
-  const body = buildInstallPayload({ entry, file, folderId: "", owner: "", timezone: "" });
+  let body: Record<string, unknown>;
+  try {
+    body = buildInstallPayload({ entry, file, folderId: "", owner: "", timezone: "" });
+  } catch {
+    // An unreadable filter must not stop the form from opening with the query.
+    return {};
+  }
   return {
     description: body.description,
     rowTemplate: body.row_template,

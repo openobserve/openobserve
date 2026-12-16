@@ -813,6 +813,97 @@ describe("QueryConfig.schema — conditions tree", () => {
     });
   });
 
+  describe("one alert per group: what the server refuses", () => {
+    const having = { column: "c", operator: ">=", value: 5 };
+    const perRow = {
+      sql: "SELECT host, count(*) AS c FROM s GROUP BY host",
+      aggregation: { multi_alert: true, function: "count", group_by: [], having },
+    };
+    const issues = (over: Record<string, any>) =>
+      issuesOf(
+        queryConfigSchema.safeParse({
+          trigger_condition: { operator: ">=", threshold: 1, period: 10, frequency: 10 },
+          _ui: { checkEvery: 10 },
+          ...over,
+          _meta: {
+            tab: "sql",
+            isRealTime: "false",
+            isEventBased: true,
+            selectedFunction: "total_events",
+            frequencyMode: "minutes",
+            hasConditions: false,
+            hasGroupBy: false,
+            aggregationEnabled: false,
+            ...over._meta,
+          },
+        }),
+      ).map((issue: any) => [issue.path.join("."), issue.message]);
+    const ANSWER = "query_condition.aggregation.multi_alert";
+
+    it("accepts a complete per-row SQL alert", () => {
+      expect(issues({ query_condition: perRow })).toEqual([]);
+    });
+
+    it.each([
+      ["incidents", { creates_incident: true, query_condition: perRow }, "perGroupNoIncident"],
+      [
+        "past windows",
+        { query_condition: { ...perRow, multi_time_range: [{ offSet: "1d" }] } },
+        "perGroupNoCompare",
+      ],
+      [
+        "no GROUP BY",
+        { query_condition: { ...perRow, sql: "SELECT DISTINCT host FROM s -- GROUP BY host" } },
+        "perRowNeedsGroupBy",
+      ],
+    ])("%s", (_case, over, key) => {
+      expect(issues(over)).toEqual([[ANSWER, t(`alerts.validation.${key}`)]]);
+    });
+
+    it("the same settings pass with one alert", () => {
+      const one = { ...perRow, sql: "SELECT host FROM s", multi_time_range: [{ offSet: "1d" }] };
+      one.aggregation = { ...perRow.aggregation, multi_alert: false };
+      expect(issues({ creates_incident: true, query_condition: one })).toEqual([]);
+    });
+
+    it("a GROUP BY inside a CTE is enough, as it is for the server", () => {
+      const sql = `WITH t AS (${perRow.sql}) SELECT host, c FROM t`;
+      expect(issues({ query_condition: { ...perRow, sql } })).toEqual([]);
+    });
+
+    it("PromQL one per series refuses incidents too", () => {
+      const query_condition = {
+        promql: "up",
+        promql_multi_alert: true,
+        promql_condition: { operator: ">=", value: 1 },
+      };
+      expect(issues({ creates_incident: true, query_condition, _meta: { tab: "promql" } })).toEqual(
+        [["query_condition.promql_multi_alert", t("alerts.validation.perGroupNoIncident")]],
+      );
+    });
+
+    it("a per-row SQL alert needs a value", () => {
+      const aggregation = { ...perRow.aggregation, having: { ...having, value: "" } };
+      expect(issues({ query_condition: { ...perRow, aggregation } })).toEqual([
+        ["query_condition.aggregation.having.value", CONDITION_VALUE_REQUIRED_MESSAGE],
+      ]);
+    });
+
+    it.each([
+      [{ _ui: { checkEvery: "1.5" } }, ["_ui.checkEvery"]],
+      [{ _ui: { checkEvery: "1.5" }, _meta: { frequencyMode: "hours" } }, []],
+      [{ _ui: { checkEvery: 1.1 }, _meta: { frequencyMode: "hours" } }, []],
+      [
+        { trigger_condition: { operator: ">=", threshold: 1, period: 2.5, frequency: 10 } },
+        ["trigger_condition.period"],
+      ],
+    ])("whole minutes only: %j", (over, expected) => {
+      expect(issues({ query_condition: perRow, ...over }).map(([path]: string[]) => path)).toEqual(
+        expected,
+      );
+    });
+  });
+
   describe("queryConfigDefaults", () => {
     it("projects trigger_condition / conditions / group-by / meta from props", () => {
       const defaults = queryConfigDefaults({

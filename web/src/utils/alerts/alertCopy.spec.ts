@@ -2,12 +2,13 @@
 
 import { describe, it, expect } from "vitest";
 import i18n from "@/locales";
-import type { TranslateFn } from "@/types/i18n";
+import { raw, type TranslateFn } from "@/types/i18n";
 import {
   compactDuration,
   compactNumber,
   durationText,
   everyDuration,
+  formatNumber,
   joinListMore,
   measureWords,
   notifyHelp,
@@ -48,10 +49,39 @@ describe("valueRangeText", () => {
     expect(valueRangeText(range, t, ratio)).toBe(expected);
   });
 
+  it.each([
+    ["<", 10, "Values here run from 60 to 80."],
+    [">=", 50, "Values here run from 60 to 80."],
+    [">=", 70, "would have fired in some checks"],
+  ])("leaves out a judgement an empty window could change: %s %s", (operator, value, text) => {
+    const compare = { value, operator, label: raw(operator) };
+    expect(
+      valueRangeText({ min: 60, max: 80, gaps: true }, t, undefined, undefined, compare),
+    ).toContain(text);
+  });
+
   it("reads a stored microsecond duration in the unit its threshold is typed in", () => {
     expect(valueRangeText({ min: 84, max: 24801826.25 }, t, undefined, "ms")).toBe(
-      t("alerts.guard.valueRange", { min: "0.08 ms", max: "24,801.83 ms" }),
+      t("alerts.guard.valueRange", { min: "0.084 ms", max: "24,801.83 ms" }),
     );
+  });
+});
+
+describe("formatNumber", () => {
+  it.each([
+    [0.004, "0.004"],
+    [0.005, "0.005"],
+    [0.0005, "0.0005"],
+    [99.995, "99.995"],
+    ["0.004", "0.004"],
+    [0, "0"],
+    [0.1 + 0.2, "0.3"],
+    [0.0123456789, "0.0123"],
+    [24801.82625, "24,801.83"],
+    [53_932_123, "53,932,123"],
+    ["abc", "abc"],
+  ])("%s reads %s", (value, expected) => {
+    expect(formatNumber(value)).toBe(expected);
   });
 });
 

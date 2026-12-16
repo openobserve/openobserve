@@ -799,8 +799,9 @@ const LABEL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const escapeValue = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
 /**
- * Adds a label to a PromQL query: with a value as a matcher on the metric's selector, without one
- * to the first `by (...)` list, else as `avg by (label) (query)`. An empty query starts from the metric.
+ * Adds a label to a PromQL query: with a value as a matcher on the metric's every selector, without one
+ * to every `by (...)` list, else as `avg by (label) (query)`. An empty query starts from the metric.
+ * Both sides of a share get it, since PromQL matches them label by label.
  */
 export function insertLabelIntoPromql(
   query: string,
@@ -813,28 +814,28 @@ export function insertLabelIntoPromql(
   if (value !== undefined) {
     const matcher = `${label}="${escapeValue(value)}"`;
     if (!text) return `${metric}{${matcher}}`;
-    const at = metric ? findMetric(text, metric) : -1;
-    if (at < 0) return text;
-    const end = at + metric.length;
-    if (text[end] === "{") {
-      const close = closingBrace(text, end);
-      if (close < 0) return text;
-      const inner = text.slice(end + 1, close).trim();
-      return `${text.slice(0, end + 1)}${inner ? `${inner}, ` : ""}${matcher}${text.slice(close)}`;
+    let out = "";
+    let rest = text;
+    for (let at = findMetric(rest, metric); metric && at >= 0; at = findMetric(rest, metric)) {
+      const end = at + metric.length;
+      const close = rest[end] === "{" ? closingBrace(rest, end) : end;
+      if (close < 0) break;
+      const inner = rest.slice(end + 1, close).trim();
+      out += `${rest.slice(0, end)}{${inner ? `${inner}, ` : ""}${matcher}}`;
+      rest = rest.slice(close === end ? end : close + 1);
     }
-    return `${text.slice(0, end)}{${matcher}}${text.slice(end)}`;
+    return out + rest;
   }
   if (!text) return `avg by (${label}) (${metric})`;
-  const by = /\bby\s*\(([^)]*)\)/.exec(text);
-  if (by) {
-    const names = by[1]
-      .split(",")
-      .map((name) => name.trim())
-      .filter(Boolean);
-    if (names.includes(label)) return text;
-    const list = [...names, label].join(", ");
-    return `${text.slice(0, by.index)}by (${list})${text.slice(by.index + by[0].length)}`;
-  }
+  const by = /\bby\s*\(([^)]*)\)/g;
+  if (by.test(text))
+    return text.replace(by, (whole: string, list: string) => {
+      const names = list
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean);
+      return names.includes(label) ? whole : `by (${[...names, label].join(", ")})`;
+    });
   return `avg by (${label}) (${text})`;
 }
 

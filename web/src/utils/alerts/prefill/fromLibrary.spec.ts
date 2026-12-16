@@ -79,6 +79,14 @@ describe("buildPrefillFromLibrary", () => {
     expect(prefill.version).toBe(ALERT_PREFILL_VERSION);
   });
 
+  it("still opens the query when the file's filter cannot be read", () => {
+    const file = promqlFile();
+    (file.query_condition as any).conditions = { or: "not a list" };
+    expect(buildPrefillFromLibrary({ entry: entry(), file }).promql).toBe(
+      "rate(go_gc_duration_seconds_sum[5m])",
+    );
+  });
+
   it("carries the PromQL query and its structured threshold across intact", () => {
     const prefill = buildPrefillFromLibrary({ entry: entry(), file: promqlFile() });
     expect(prefill.queryType).toBe("promql");

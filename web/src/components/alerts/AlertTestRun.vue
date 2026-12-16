@@ -54,6 +54,8 @@ const props = defineProps<{
   baselineEmpty?: I18nText | null;
   /** The most extreme value the preview drew, which may sit between two checks. */
   previewPeak?: PreviewPeak | null;
+  /** The unit of the alert's values. */
+  unit?: string | null;
 }>();
 
 const emit = defineEmits<{ (e: "close"): void }>();
@@ -151,7 +153,7 @@ watch(
 // The answer waits for its per-value line, so the line never pushes the day strip down.
 const splitPending = computed(() => splitAsked.value && split.state.value === "loading");
 const splitText = computed(() =>
-  splitFilter.value && splitAsked.value && split.state.value === "ready"
+  splitFilter.value && splitAsked.value && split.state.value === "ready" && !split.partial.value
     ? valueSplitText(splitFilter.value.values, split.hits.value, t)
     : null,
 );
@@ -185,6 +187,7 @@ const report = computed(() => {
         : { ...testRun.eventDay.value, events: splitTotal.value },
     checkEveryMinutes: tc?.frequency_type === "cron" ? 0 : Number(tc?.frequency) || 0,
     previewPeak: props.previewPeak,
+    unit: props.unit,
     filtered: filtered.value,
     noDestination: !!props.body && !reachesSomeone(props.body, store.state.zoConfig),
   });
@@ -373,6 +376,7 @@ const send = async () => {
         :compares="!!body.query_condition.multi_time_range?.length"
         :baseline-empty="baselineEmpty"
         :sustained-fn="sustainedFn"
+        :unit="unit"
       />
       <p
         v-if="shownResult && report?.groupsHeading"

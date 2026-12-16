@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OPageLayout bleed>
       <template #header>
         <OPageHeader
-          class="alert-v3-topbar border-border-default [container-type:inline-size] shrink-0 border-b [container-name:topbar]"
+          class="border-border-default [container-type:inline-size] shrink-0 border-b [container-name:topbar]"
           :back="{
             label: activeFolderName || t('alerts.header'),
             ariaLabel: activeFolderName
@@ -173,6 +173,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
             <AlertEditActions
               part="more"
+              :hide-json="isCompositeMode"
               :compact="!lgUp"
               :header="editHeader"
               :name="formData.name"
@@ -463,7 +464,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @pending="onIntentPending"
                   @scratch="startFromScratch"
                   @update:period="setLookBack"
-                  @threshold="sentenceThreshold = true"
+                  @threshold="onSentenceThreshold"
                 >
                   <template #defaults>
                     <AlertDefaultsLine :defaults="saveDefaults">
@@ -650,7 +651,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-show="isAnomalyMode"
                   ref="anomalyStep2Ref"
                   :config="anomalyConfig"
-                  :preview-sql="anomalyPreviewSql"
                   :stored-intervals="anomalyStoredIntervals"
                   :stored-sql-function="anomalyStoredSqlFunction"
                   :section-targets="sectionTargets"
@@ -734,6 +734,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :operator="formData.trigger_condition.operator"
                   :threshold="Number(formData.trigger_condition.threshold)"
                   :trigger-condition="formData.trigger_condition"
+                  :must-last="Number(formData.pending_period_sec) || 0"
+                  :keep-firing-for="Number(formData.keep_firing_for) || 0"
                   :compares="!!formData.query_condition?.multi_time_range?.length"
                 />
                 <div
@@ -1031,6 +1033,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :previewDateTime="previewDateTimeValue"
                         :range-target="sectionTargets.previewRange ?? null"
                         labelled-limit
+                        :folder="editFolderId ?? ''"
                         @schema-updated="handleSqlSchemaUpdated"
                         @value-range="previewValueRange = $event"
                         @test-open="previewTestOpen = $event"
@@ -1063,7 +1066,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :alert-id="editAlertId"
                 :folder-id="editFolderId"
                 :expected-every-minutes="recentChecksExpectedEvery"
-                :saved-at="modelValue?.updated_at"
+                :saved-at="recentChecksSince"
                 :is-real-time="formData.is_real_time === 'true'"
               />
             </div>
@@ -1195,7 +1198,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="add-alert-submit-btn"
           variant="primary"
           size="sm-action"
-          :loading="isSubmitting || (isAnomalyMode && anomalySaving)"
+          :loading="isSubmitting || saveAwaitsCheck || (isAnomalyMode && anomalySaving)"
           :disabled="silentAutoObserveDraft"
           class="min-w-28"
           @click="saveAlert"
@@ -1429,6 +1432,7 @@ import {
   BUCKET_LABEL,
   RATE_FN,
   carriedThreshold,
+  compareSqlOn,
   describeIntent,
   histogramSiblings,
   intentAlertName,
@@ -1436,6 +1440,7 @@ import {
   isCounterLike,
   promqlAgg,
   slotsFromForm,
+  thresholdPaths,
   type IntentFill,
   type IntentId,
   type MetricStreamInfo,
@@ -1515,7 +1520,7 @@ import AlertUnsavedChanges from "./AlertUnsavedChanges.vue";
 import AlertRecentRuns from "./AlertRecentRuns.vue";
 import { useAlertEditHeader } from "@/composables/alerts/useAlertEditHeader";
 import { useAlertUnsavedChanges } from "@/composables/alerts/useAlertUnsavedChanges";
-import { cloneDeep, get } from "lodash-es";
+import { cloneDeep, get, set } from "lodash-es";
 import { reachesSomeone, unreachableLine, viaIncidentLine } from "@/utils/alerts/deliveryTarget";
 import { useOnCallSetup } from "@/composables/useOnCallSetup";
 import {
@@ -1675,12 +1680,16 @@ export default defineComponent({
         snapScrollRef.value?.revealElement(el);
       },
       heldSaveSection: () => {
-        if (compositeNeedsChildren.value) return heldInWatch() ? "watch" : "condition";
+        if (compositeNeedsChildren.value) {
+          if (heldInWatch()) return "watch";
+          saveAwaitsCheck.value = !compositeValidation.value;
+          return "condition";
+        }
         if (!queryHeld.value) return undefined;
         toast({
           variant: "error",
           message: alertForm.t(
-            pendingIntent.value
+            pendingIntent.value || intentStartRef.value?.needsChoice
               ? "alerts.messages.finishChoiceBeforeSaving"
               : "alerts.messages.fixPromqlErrorBeforeSaving",
           ),
@@ -1707,7 +1716,10 @@ export default defineComponent({
     // The handoff waits for the restore choice, so a draft decides before any patch lands.
     onMounted(async () => {
       await alertEditorDraft.start({ keepStored: props.draftKept });
-      await calibrationHandoff.run();
+      // Its patch is an unsaved change, so the values before it are what Discard goes back to.
+      await calibrationHandoff.run(() => {
+        if (!unsaved.baseline.value) unsaved.takeBaseline();
+      });
     });
 
     // A fresh alert arrives with its type and data chosen, so its first action is picking the stream.
@@ -1813,13 +1825,19 @@ export default defineComponent({
     // Null means no report yet, so a saved expression is not called invalid while that check runs.
     const compositeValidation = ref<{ valid: boolean } | null>(null);
     const { silentAutoObserveDraft, destinationRequired, viaIncidentDraft, reachGap } = alertForm;
+    // Save was pressed while the first check still ran, so it goes on when the check ends.
+    const saveAwaitsCheck = ref(false);
     const onCompositeValidation = (value: { valid: boolean }) => {
       compositeValidation.value = value;
+      if (!saveAwaitsCheck.value) return;
+      saveAwaitsCheck.value = false;
+      void saveAlert();
     };
 
     watch(
       isCompositeMode,
       (enabled) => {
+        saveAwaitsCheck.value = false;
         if (!enabled) return;
         // Fresh draft → re-validate before the button can re-enable on a stale
         // `valid` from a previous visit to composite mode.
@@ -2170,17 +2188,32 @@ export default defineComponent({
       enabled: () => isEditingAlert.value,
       ready: alertForm.formReady,
     });
+    const readVersion = async () => {
+      const res = await alertsService.get_by_alert_id(
+        store.state.selectedOrganization.identifier,
+        editAlertId.value,
+        editFolderId.value,
+      );
+      return editVersionOf(res.data);
+    };
+    // False when someone else saved since this form opened: taking the new version would hide that from Save.
+    let openedIsLatest = false;
+    const onEnabledSaving = async () => {
+      openedIsLatest = await readVersion().then(
+        (version) => version === alertForm.editVersion.value,
+        () => false,
+      );
+    };
+    // When the header last turned the alert on, in seconds; its checks are due only from then.
+    const resumedAt = ref(0);
     // The enable write moves the alert's version but sends no ETag; without a re-read the next Save conflicts.
     const onEnabledSaved = async (enabled: boolean) => {
       alertForm.setF("enabled", enabled);
       unsaved.acceptSaved("enabled", enabled);
+      if (enabled) resumedAt.value = Math.floor(Date.now() / 1000);
+      if (!openedIsLatest) return;
       try {
-        const res = await alertsService.get_by_alert_id(
-          store.state.selectedOrganization.identifier,
-          editAlertId.value,
-          editFolderId.value,
-        );
-        alertForm.editVersion.value = editVersionOf(res.data);
+        alertForm.editVersion.value = await readVersion();
       } catch {
         // A failed read keeps the old version; Save then offers the conflict reload.
       }
@@ -2189,7 +2222,8 @@ export default defineComponent({
       alertId: () => (isEditingAlert.value ? editAlertId.value : ""),
       name: () => String(unsaved.baseline.value?.name ?? alertForm.formData.value?.name ?? ""),
       folderId: () => editFolderId.value,
-      onEnabledSaved: (enabled) => void onEnabledSaved(enabled),
+      onEnabledSaving,
+      onEnabledSaved,
     });
     const discardChanges = async () => {
       const saved = unsaved.baseline.value;
@@ -2199,14 +2233,23 @@ export default defineComponent({
       const streamChanged =
         current.stream_type !== base.stream_type || current.stream_name !== base.stream_name;
       alertForm.resetForm(cloneDeep(base));
+      // The check's answer was about the query just dropped.
+      alertForm.sqlQueryErrorMsg.value = "";
+      alertForm.sqlErrorRanges.value = [];
       alertForm.isAggregationEnabled.value = aggregationEnabled === true;
       // The restored form matches the saved alert, so no stored draft should offer the edits back.
       alertEditorDraft.draft.discard();
       // Steps hold local copies of what they first read, so they remount on the restored values.
       alertEditorDraft.formKey.value += 1;
+      // A starter left half filled, or the limit it held, belongs to the edits just dropped.
+      pendingIntent.value = null;
+      held = {};
+      savedStarterRead.value = false;
       if (streamChanged && base.stream_name) {
         await alertForm.updateStreamFields(String(base.stream_name));
       }
+      await nextTick();
+      readSavedStarter();
     };
 
     const submitAttempted = alertForm.form.useStore((s) => s.submissionAttempts > 0);
@@ -2215,8 +2258,10 @@ export default defineComponent({
     // A chip still waiting for a choice, or PromQL the preview rejects, would save a different query.
     const queryHeld = computed(() => {
       const fd = alertForm.formData.value;
+      // The form still holds what came before while the sentence has an empty slot, on any alert type.
+      if (pendingIntent.value || (appliedIntent.value && intentStartRef.value?.needsChoice))
+        return true;
       if (fd?.is_real_time !== "false") return false;
-      if (pendingIntent.value) return true;
       return (
         fd.query_condition?.type === "promql" &&
         alertForm.previewAlertRef.value?.queryFailed === true
@@ -2224,8 +2269,8 @@ export default defineComponent({
     });
     const querySaveProblem = computed(() => {
       const fd = alertForm.formData.value;
-      if (fd?.is_real_time !== "false") return false;
       if (queryHeld.value) return true;
+      if (fd?.is_real_time !== "false") return false;
       const qc = fd.query_condition ?? {};
       if (qc.type === "sql")
         return !String(qc.sql ?? "").trim() || !!alertForm.sqlQueryErrorMsg.value?.trim();
@@ -2485,7 +2530,6 @@ export default defineComponent({
     provide(ALERT_SUGGESTIONS_KEY, suggestions);
 
     provide(ALERT_FORM_CONTEXT_KEY, {
-      isEditing: computed(() => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value),
       goToSection,
       reveal: (el: HTMLElement) => snapScrollRef.value?.revealElement(el),
       openSetting: settingFind.select,
@@ -2497,7 +2541,8 @@ export default defineComponent({
 
     // An enabled alert checking at least daily should have recent checks; none is then a problem.
     const recentChecksExpectedEvery = computed(() => {
-      const fd = alertForm.formData.value;
+      // The checks listed ran on the saved schedule, not on one still being edited.
+      const fd: any = unsaved.baseline.value ?? alertForm.formData.value;
       const every = Number(fd.trigger_condition?.frequency);
       return fd.enabled !== false &&
         fd.is_real_time === "false" &&
@@ -2507,6 +2552,10 @@ export default defineComponent({
         ? every
         : undefined;
     });
+
+    const recentChecksSince = computed(
+      () => Math.max(Number(props.modelValue?.updated_at) || 0, resumedAt.value) || undefined,
+    );
 
     // Real-time alerts skip section 2, so their preview stays in the rail.
     const railInCondition = computed(
@@ -2710,6 +2759,11 @@ export default defineComponent({
       }),
     );
     const onMetricLabelInsert = ({ label, value }: { label: string; value?: string }) => {
+      // The sentence cannot name a label added by hand, so the query is the user's from here.
+      if (appliedIntent.value) {
+        releaseIntent();
+        builtByHand.value = true;
+      }
       const condition = alertForm.formData.value.query_condition;
       const current = condition.type === "promql" ? (condition.promql ?? "") : "";
       if (condition.type !== "promql") alertForm.updateTab("promql");
@@ -2879,27 +2933,63 @@ export default defineComponent({
       return count > 0 ? alertForm.t("alerts.sections.needsFix", { count }, count) : undefined;
     };
     let intentBaseline: any = null;
+    let baselineAggregated = false;
+    // What each starter left behind, so picking the same one again keeps the limit already typed.
+    let held: Partial<Record<IntentId, { fill: IntentFill; form: any }>> = {};
+    const holdApplied = () => {
+      const fill = appliedIntent.value?.fill;
+      if (fill) held[fill.intent] = { fill, form: cloneDeep(alertForm.formData.value) };
+    };
+    // A limit typed while the sentence waits for a choice replaces the one held from before.
+    const onSentenceThreshold = () => {
+      sentenceThreshold.value = true;
+      const left = pendingIntent.value ? held[pendingIntent.value] : undefined;
+      const to = thresholdPaths(left?.fill);
+      if (!left || !to) return;
+      const from = plainCount.value
+        ? { operator: "trigger_condition.operator", value: "trigger_condition.threshold" }
+        : to;
+      set(left.form, to.operator, get(alertForm.formData.value, from.operator));
+      set(left.form, to.value, get(alertForm.formData.value, from.value));
+    };
+    // The comparison's query as its starter wrote it, which follows the stream until the user edits it.
+    let starterSql: string | null = null;
     const intentPaths = new Set<string>();
+    const syncMeasure = () =>
+      (
+        alertForm.step2Ref.value as { syncMeasureFromForm?: () => void } | null
+      )?.syncMeasureFromForm?.();
 
     // Undoes only what the last intent wrote, so edits elsewhere in the form stay.
     const restoreIntent = () => {
       pendingIntent.value = null;
       if (!intentBaseline || !appliedIntent.value) return;
-      intentPaths.forEach((path) => alertForm.setF(path, cloneDeep(get(intentBaseline, path))));
+      // Writing a field inside an object already put back as null would make a half-empty object of it.
+      const paths = [...intentPaths];
+      paths
+        .filter((path) => !paths.some((parent) => path.startsWith(`${parent}.`)))
+        .forEach((path) => alertForm.setF(path, cloneDeep(get(intentBaseline, path))));
       intentPaths.clear();
+      alertForm.isAggregationEnabled.value = baselineAggregated;
       appliedIntent.value = null;
       // The ready-made query's check result belongs to it, not to the restored builder.
       alertForm.sqlQueryErrorMsg.value = "";
-      void nextTick(() => alertForm.previewAlertRef.value?.refreshData?.());
+      void nextTick(() => {
+        syncMeasure();
+        alertForm.previewAlertRef.value?.refreshData?.();
+      });
     };
     // Lets go of the starter and keeps what it wrote.
     const releaseIntent = () => {
       pendingIntent.value = null;
       appliedIntent.value = null;
+      held = {};
       intentPaths.clear();
     };
     const holdBaseline = () => {
-      if (!appliedIntent.value) intentBaseline = cloneDeep(alertForm.formData.value);
+      if (appliedIntent.value) return;
+      intentBaseline = cloneDeep(alertForm.formData.value);
+      baselineAggregated = alertForm.isAggregationEnabled.value;
     };
 
     const applyIntent = async ({ fill, label }: { fill: IntentFill; label: I18nText }) => {
@@ -2917,27 +3007,25 @@ export default defineComponent({
               },
             }
           : null;
-      const carried = carriedThreshold(appliedIntent.value?.fill ?? plainBefore, fill, (path) =>
-        get(alertForm.formData.value, path),
-      );
+      holdApplied();
+      const previous =
+        held[fill.intent] ?? (plainBefore && { fill: plainBefore, form: alertForm.formData.value });
+      const carried = carriedThreshold(previous?.fill, fill, (path) => get(previous?.form, path));
       // Per-group alerts fire on any breaching group, so the server accepts only an "at least 1" gate.
       const perGroup =
         (fill.values["query_condition.aggregation"] as { multi_alert?: boolean } | null)
           ?.multi_alert || fill.values["query_condition.promql_multi_alert"];
+      const isPromql = (from?: IntentFill | null) =>
+        from?.values["query_condition.type"] === "promql";
+      // An ungrouped PromQL fill writes no series limit, so the one the user typed has to outlive a new fill.
       const gate = perGroup
         ? { "trigger_condition.operator": ">=", "trigger_condition.threshold": 1 }
-        : {};
-      // The warning value sits inside the aggregation a fill replaces.
-      const warning = before?.aggregation?.warning_value;
-      const aggregation = fill.values["query_condition.aggregation"];
-      if (aggregation && (warning ?? "") !== "" && intentActive.value === fill.intent)
-        fill = {
-          ...fill,
-          values: {
-            ...fill.values,
-            "query_condition.aggregation": { ...aggregation, warning_value: warning },
-          },
-        };
+        : previous?.fill.intent === fill.intent && isPromql(previous.fill) && isPromql(fill)
+          ? {
+              "trigger_condition.operator": get(previous.form, "trigger_condition.operator"),
+              "trigger_condition.threshold": get(previous.form, "trigger_condition.threshold"),
+            }
+          : {};
       holdBaseline();
       restoreIntent();
       builtByHand.value = false;
@@ -2946,6 +3034,9 @@ export default defineComponent({
         intentPaths.add("query_condition.type");
         onAlertTypeChange(fill.howItChecks);
       }
+      // Step 2 pins these for a measure, so they are put back even when no fill wrote them.
+      intentPaths.add("trigger_condition.operator");
+      intentPaths.add("trigger_condition.threshold");
       Object.entries({ ...fill.values, ...gate, ...carried }).forEach(([path, value]) => {
         intentPaths.add(path);
         alertForm.setF(path, cloneDeep(value));
@@ -2954,21 +3045,22 @@ export default defineComponent({
       if (fill.anomaly)
         alertForm.anomalyConfig.value = { ...alertForm.anomalyConfig.value, ...fill.anomaly };
       if (fill.vrl) alertForm.showVrlFunction.value = true;
-      alertForm.isAggregationEnabled.value = fill.aggregation;
+      // SQL and PromQL leave the builder's measure in the form, so its switch stays with it for the Filters tab.
+      if (fill.values["query_condition.type"] === "custom")
+        alertForm.isAggregationEnabled.value = fill.aggregation;
+      if (fill.values["query_condition.type"] === "sql")
+        starterSql = String(fill.values["query_condition.sql"]);
       // Set before the tick: a re-render without the intent unmounts step 1's rows and drops the
       // field being typed in (its value and focus).
       appliedIntent.value = { fill, label };
       await nextTick();
-      if (fill.values["query_condition.type"] === "custom") {
-        (
-          alertForm.step2Ref.value as { syncMeasureFromForm?: () => void } | null
-        )?.syncMeasureFromForm?.();
-      }
+      syncMeasure();
     };
 
     const onIntentPending = async ({ intent }: { intent: IntentId }) => {
       // A repeat keeps the sentence mounted, with any dropdown the user has open in it.
       if (pendingIntent.value === intent) return;
+      holdApplied();
       restoreIntent();
       builtByHand.value = false;
       const check = intentCheck(intent);
@@ -2979,6 +3071,7 @@ export default defineComponent({
     const intentStartRef = ref<{
       choose: (id: IntentId) => Promise<void>;
       loadingText: I18nText | null;
+      needsChoice: boolean;
     } | null>(null);
     // Each event and Count events watch the same filter, so a new Alert Type moves the pick to its own starter.
     const onAlertTypePick = async (value: unknown) => {
@@ -3000,7 +3093,10 @@ export default defineComponent({
     // Switching to SQL or PromQL answers the pending intent with a query of the user's own.
     // Only the type counts: step 2 re-syncs the restored builder after the tick, which is no answer.
     watch(
-      () => alertForm.formData.value.query_condition?.type,
+      [
+        () => alertForm.formData.value.query_condition?.type,
+        () => alertForm.anomalyConfig.value.query_mode,
+      ],
       () => (pendingIntent.value = null),
     );
 
@@ -3012,9 +3108,8 @@ export default defineComponent({
 
     // The builder or editor sits in section 1, under the chips, so Build It Myself stays here.
     const startFromScratch = (promql?: string) => {
-      // A saved alert keeps its query: the builder shows what the sentence did.
-      if (isEditing.value) releaseIntent();
-      else restoreIntent();
+      // The query stays: the builder or the editor shows what the sentence did.
+      releaseIntent();
       builtByHand.value = true;
       const queryConfig = alertForm.step2Ref.value as {
         updateTab?: (tab: "promql" | "custom") => void;
@@ -3054,7 +3149,12 @@ export default defineComponent({
           builtByHand.value && carriesFilter(alertForm.formData.value.query_condition?.conditions);
         sentenceThreshold.value = false;
         intentBaseline = null;
+        held = {};
         intentPaths.clear();
+        const { query_condition: qc, stream_name: stream } = alertForm.form.state.values;
+        if (!starterSql || !stream || qc?.sql !== starterSql) return;
+        starterSql = compareSqlOn(starterSql, String(stream));
+        alertForm.setF("query_condition.sql", starterSql);
       },
     );
     // Whether a metric is a counter or a histogram decides what its query reads as, so an edit waits for both lists.
@@ -3071,38 +3171,38 @@ export default defineComponent({
       );
     });
     // A saved alert opens on the starter that says all of it, else in the builder; nothing is written.
-    watch(
-      savedQueryReady,
-      (ready) => {
-        if (!ready || savedStarterRead.value) return;
-        const fd = alertForm.formData.value;
-        const starter = savedStarter({
-          streamType: fd.stream_type,
-          stream: fd.stream_name,
-          realTime: fd.is_real_time === "true",
-          aggregated: alertForm.isAggregationEnabled.value,
-          periodMinutes: Number(fd.trigger_condition?.period) || 10,
-          query: fd.query_condition,
-          trigger: fd.trigger_condition,
-          forecast: fd._ui?.forecast,
-          counter: readsAsRate.value,
-          bucket: isBucketMetric.value,
-          histogram: histogramSiblings(
-            fd.stream_name,
-            (alertForm.schemaList.value as MetricStreamInfo[]).map((s) => s.name),
-          ),
-        });
-        if (starter) {
-          intentState.stream = `${fd.stream_type}/${fd.stream_name}`;
-          Object.assign(intentState.slots, cloneDeep(starter.slots));
-          intentBaseline = cloneDeep(fd);
-          appliedIntent.value = { fill: starter.fill, label: raw("") };
-        }
-        savedStarterRead.value = true;
-      },
-      // After the stream watcher above, which lets go of any starter as the alert loads.
-      { flush: "post" },
-    );
+    const readSavedStarter = () => {
+      if (!savedQueryReady.value || savedStarterRead.value) return;
+      const fd = alertForm.formData.value;
+      const starter = savedStarter({
+        streamType: fd.stream_type,
+        stream: fd.stream_name,
+        realTime: fd.is_real_time === "true",
+        aggregated: alertForm.isAggregationEnabled.value,
+        periodMinutes: Number(fd.trigger_condition?.period) || 10,
+        query: fd.query_condition,
+        trigger: fd.trigger_condition,
+        forecast: fd._ui?.forecast,
+        counter: readsAsRate.value,
+        bucket: isBucketMetric.value,
+        histogram: histogramSiblings(
+          fd.stream_name,
+          (alertForm.schemaList.value as MetricStreamInfo[]).map((s) => s.name),
+        ),
+      });
+      appliedIntent.value = null;
+      if (starter) {
+        for (const slot of Object.keys(intentState.slots))
+          delete (intentState.slots as Record<string, unknown>)[slot];
+        intentState.stream = `${fd.stream_type}/${fd.stream_name}`;
+        Object.assign(intentState.slots, cloneDeep(starter.slots));
+        holdBaseline();
+        appliedIntent.value = { fill: starter.fill, label: raw("") };
+      }
+      savedStarterRead.value = true;
+    };
+    // After the stream watcher above, which lets go of any starter as the alert loads.
+    watch(savedQueryReady, readSavedStarter, { flush: "post" });
 
     return {
       GROUP_HEADER_CLASS,
@@ -3122,7 +3222,7 @@ export default defineComponent({
       intentStartRef,
       plainCount,
       builtByHand,
-      sentenceThreshold,
+      onSentenceThreshold,
       libraryMatchCount,
       pickedStreamStats,
       formatNumber,
@@ -3203,6 +3303,7 @@ export default defineComponent({
       RAIL_VERDICT_ICONS,
       tiers,
       recentChecksExpectedEvery,
+      recentChecksSince,
       railInCondition,
       conditionHelp,
       saveAlert,
@@ -3231,6 +3332,7 @@ export default defineComponent({
       unreachableLine,
       viaIncidentLine,
       onCompositeValidation,
+      saveAwaitsCheck,
       handleSqlSchemaUpdated,
       previewValueRange,
       previewTestOpen,

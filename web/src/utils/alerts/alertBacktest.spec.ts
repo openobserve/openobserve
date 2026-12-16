@@ -8,6 +8,7 @@ import {
   cronCheckTimes,
   dailyVolume,
   realtimeDay,
+  realtimeNotifications,
   replaysDay,
   windowedCountSql,
 } from "./alertBacktest";
@@ -123,6 +124,74 @@ describe("backtestWindows", () => {
       rows: [at("03:00", 6), at("03:10", 6)],
       expected: { alerts: 2, refires: 1 },
     },
+    {
+      name: "Must last 10 fires only at the third matching check in a row",
+      opts: { period: 5, frequency: 5, mustLast: 10 },
+      rows: [at("03:00", 6), at("03:05", 6), at("03:10", 6)],
+      expected: { fired: 1, alerts: 1, pending: 2, lastAlertMs: START + 195 * 60_000 },
+    },
+    {
+      name: "a check without a match starts Must last again",
+      opts: { period: 5, frequency: 5, mustLast: 10 },
+      rows: [at("03:00", 6), at("03:05", 6), at("03:15", 6), at("03:20", 6)],
+      expected: { fired: 0, alerts: 0, pending: 4 },
+    },
+    {
+      name: "an empty window of a fewer-than limit fires at once, as Must last skips it on the server",
+      opts: { period: 720, frequency: 720, mustLast: 1440, operator: "<" },
+      rows: [],
+      expected: { fired: 2, pending: 0 },
+    },
+    {
+      name: "a count between the Warning limit and the threshold fires",
+      opts: { period: 5, frequency: 5, threshold: 100, warning: 50 },
+      rows: [at("03:00", 80)],
+      expected: { fired: 1, alerts: 1 },
+    },
+    {
+      name: "a rise from warning to critical notifies inside the wait",
+      opts: { period: 5, frequency: 5, silence: 60, threshold: 100, warning: 50 },
+      rows: [at("03:00", 80), at("03:05", 80), at("03:10", 120)],
+      expected: { fired: 3, alerts: 2 },
+    },
+    {
+      name: "with a Warning limit a clear ends the wait",
+      opts: { period: 5, frequency: 5, silence: 60, threshold: 100, warning: 50 },
+      rows: [at("03:00", 120), at("03:10", 120)],
+      expected: { alerts: 2 },
+    },
+    {
+      name: "a clear shorter than Keep firing for leaves the wait running",
+      opts: {
+        period: 5,
+        frequency: 5,
+        silence: 60,
+        threshold: 100,
+        warning: 50,
+        keepFiringFor: 600,
+      },
+      rows: [at("03:00", 120), at("03:10", 120)],
+      expected: { alerts: 1 },
+    },
+    {
+      name: "a clear as long as Keep firing for ends the wait",
+      opts: {
+        period: 5,
+        frequency: 5,
+        silence: 60,
+        threshold: 100,
+        warning: 50,
+        keepFiringFor: 600,
+      },
+      rows: [at("03:00", 120), at("03:20", 120)],
+      expected: { alerts: 2 },
+    },
+    {
+      name: "a warning that does not notify still fires",
+      opts: { period: 5, frequency: 5, threshold: 100, warning: 50, notifyOnWarning: false },
+      rows: [at("03:00", 80)],
+      expected: { fired: 1, alerts: 0 },
+    },
   ])("$name", ({ opts, rows, expected }) => {
     expect(backtestWindows(rows, { ...options, ...opts })).toMatchObject(expected);
   });
@@ -133,6 +202,23 @@ describe("backtestWindows", () => {
     const result = backtestWindows([at("07:55", 6)], { ...options, checkTimesMs: checkTimesMs! });
     expect(result).toMatchObject({ total: 1, fired: 1 });
     expect(firedHours(result)).toEqual([8]);
+  });
+
+  it.each([
+    ["2", "Monday", [2]],
+    ["2-4", "Monday to Wednesday", [2, 3, 4]],
+    ["1,7", "Sunday and Saturday", [1, 7]],
+    ["2/2", "Monday, Wednesday and Friday", [2, 4, 6]],
+    ["*/3", "Sunday, Wednesday and Saturday", [1, 4, 7]],
+    ["MON", "Monday", [2]],
+  ])("reads the weekday field %s as the server does: %s", (field, _days, serverDays) => {
+    // 1 Nov 2026 is a Sunday, the server's day 1.
+    const sunday = Date.UTC(2026, 10, 1);
+    const ran = [1, 2, 3, 4, 5, 6, 7].filter((day) => {
+      const start = sunday + (day - 1) * 86_400_000;
+      return cronCheckTimes(`0 0 9 * * ${field}`, "UTC", start, start + 86_400_000)?.length;
+    });
+    expect(ran).toEqual(serverDays);
   });
 
   it("counts the windows that reach the limit and marks their hours", () => {
@@ -273,22 +359,48 @@ describe("realtimeDay", () => {
     expect(day.perHour[5]).toBe(12);
     expect(day.perHour.filter((n) => n > 0)).toHaveLength(2);
     expect(day.windows).toEqual([
-      { events: 30, minutes: 60 },
-      { events: 12, minutes: 60 },
+      { startMs: START, events: 30, minutes: 5 },
+      { startMs: START + 5 * 3_600_000, events: 12, minutes: 5 },
     ]);
+  });
+
+  it("puts an event in the hour bar that holds its time", () => {
+    const day = realtimeDay([{ zo_sql_key: "2026-11-05T09:55:00", zo_sql_val: 1 }], {
+      startMs: START + 25 * 60_000,
+      hours: 24,
+    });
+    expect(day.perHour.findIndex((n) => n > 0)).toBe(9);
+  });
+});
+
+describe("realtimeNotifications", () => {
+  const hourly = (hours: number, events: number) =>
+    Array.from({ length: hours }, (_, i) => ({
+      startMs: START + i * 3_600_000,
+      events,
+      minutes: 60,
+    }));
+  it.each([
+    ["a 4-hour wait spans the hours", hourly(24, 5), 240, 6],
+    ["a burst shorter than the wait", [{ startMs: START, events: 100, minutes: 5 }], 10, 1],
+    ["no wait still keeps the server's 30 seconds", hourly(1, 50_000), 0, 120],
+    ["never more than the events", hourly(1, 3), 0, 3],
+    ["nothing matched", [], 0, 0],
+  ])("%s", (_name, windows, wait, count) => {
+    expect(realtimeNotifications(windows, wait).count).toBe(count);
   });
 });
 
 describe("dailyVolume", () => {
   it.each([
     {
-      name: "every event",
-      day: { events: 53_932, windows: [{ events: 53_932, minutes: 60 }] },
-      expected: { count: 54_000, noisy: true, notifications: 54_000 },
+      name: "without a wait: at most one every 30 seconds",
+      day: { events: 53_932, windows: [{ startMs: START, events: 53_932, minutes: 60 }] },
+      expected: { count: 54_000, noisy: true, notifications: 120 },
     },
     {
       name: "a quiet day",
-      day: { events: 12, windows: [{ events: 12, minutes: 60 }] },
+      day: { events: 12, windows: [{ startMs: START, events: 12, minutes: 60 }] },
       expected: { count: 12, noisy: false, notifications: 12 },
     },
     {
@@ -296,8 +408,8 @@ describe("dailyVolume", () => {
       day: {
         events: 53_932,
         windows: [
-          { events: 53_930, minutes: 60 },
-          { events: 2, minutes: 60 },
+          { startMs: START, events: 53_930, minutes: 60 },
+          { startMs: START + 3_600_000, events: 2, minutes: 60 },
         ],
       },
       silence: 10,
@@ -305,7 +417,7 @@ describe("dailyVolume", () => {
     },
     {
       name: "with a wait: never more than the events",
-      day: { events: 3, windows: [{ events: 3, minutes: 60 }] },
+      day: { events: 3, windows: [{ startMs: START, events: 3, minutes: 60 }] },
       silence: 10,
       expected: { count: 3, noisy: false, notifications: 3 },
     },

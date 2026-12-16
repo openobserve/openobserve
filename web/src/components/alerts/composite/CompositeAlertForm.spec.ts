@@ -11,6 +11,7 @@ import { computed, reactive, ref } from "vue";
 
 import CompositeAlertForm from "./CompositeAlertForm.vue";
 import CompositeAlertPreview from "./CompositeAlertPreview.vue";
+import CompositeChildSelector from "./CompositeChildSelector.vue";
 import alertsService from "@/services/alerts";
 import i18n from "@/locales";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
@@ -232,6 +233,42 @@ describe("CompositeAlertForm", () => {
     expect(slot.text()).not.toMatch(/critical|warning|ok|stale/i);
     await wrapper.find('[data-test="alerts-composite-child-remove-secret-id"]').trigger("click");
     expect(wrapper.emitted("update:modelValue")).toBeTruthy();
+  });
+
+  const childC = { alert_id: "id-c", name: "Database", accessible: true, enabled: true };
+  const pick = async (expression: string, from: typeof children, ids: string[]) => {
+    const wrapper = mount(CompositeAlertForm, {
+      props: {
+        modelValue: draft({
+          children: from,
+          composite_condition: { ...draft().composite_condition, expression },
+        }),
+        folderId: "default",
+        availableChildren: [...children, childC],
+      },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    wrapper.findComponent(CompositeChildSelector).vm.$emit("update:modelValue", ids);
+    const [value] = wrapper.emitted("update:modelValue")!.at(-1) as [ReturnType<typeof draft>];
+    return value.composite_condition.expression;
+  };
+
+  it.each([
+    ["({id-a} || {id-b})", "({id-a} || {id-c})"],
+    ["({id-a} && (!{id-b}))", "({id-a} && (!{id-c}))"],
+  ])("swapping one alert in %s keeps its place in the logic", async (before, after) => {
+    expect(await pick(before, children, ["id-a", "id-c"])).toBe(after);
+  });
+
+  it("removing one of two alerts keeps the NOT on the other", async () => {
+    expect(await pick("!{id-a} || {id-b}", children, ["id-a"])).toBe("! {id-a}");
+  });
+
+  it("removing an alert leaves the OR alone while another alert is still unplaced", async () => {
+    const three = [...children, childC];
+    expect(await pick("{id-a} || {id-b}", three, ["id-a", "id-c"])).toBe("{id-a}");
   });
 
   it("ignores a slow server reply for an earlier expression once the expression turns invalid", async () => {

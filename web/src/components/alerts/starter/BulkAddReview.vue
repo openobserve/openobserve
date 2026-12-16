@@ -61,6 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </p>
       </div>
       <OSelect
+        v-if="!allAnomaly"
         v-model="interval"
         size="sm"
         :label="t('alertStarter.bulk.checkEvery')"
@@ -157,15 +158,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :class="actionsTo ? 'flex-1' : 'min-h-8'"
         data-test="alerts-bulk-add-review-footer"
       >
-        <template v-if="finishedWithFailures">
+        <template v-if="finishedWithIssues">
           <p
-            class="text-status-negative me-auto min-w-0 text-sm"
+            class="me-auto min-w-0 text-sm"
+            :class="
+              installer.failedIds.value.length ? 'text-status-negative' : 'text-status-warning-text'
+            "
             role="alert"
             data-test="alerts-bulk-add-review-summary"
           >
             {{ summaryText }}
           </p>
           <OButton
+            v-if="installer.failedIds.value.length"
             variant="outline"
             size="sm-action"
             icon-left="refresh"
@@ -223,6 +228,7 @@ import StarterScopeSelect from "@/components/alerts/starter/StarterScopeSelect.v
 import WhoToTell from "@/components/alerts/starter/WhoToTell.vue";
 import { createAlertTestRun, type AlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import {
+  ScopeUnsupportedError,
   useLibraryInstall,
   type InstallBatch,
   type InstallStatus,
@@ -301,7 +307,15 @@ const kept = computed(() => {
 
 const hasRun = computed(() => installer.hasRun.value);
 const locked = computed(() => installer.isInstalling.value || hasRun.value);
-const finishedWithFailures = computed(() => hasRun.value && installer.failedIds.value.length > 0);
+const countOf = (status: InstallStatus) =>
+  installer.results.value.filter((result) => result.status === status).length;
+const finishedWithIssues = computed(
+  () => hasRun.value && countOf("failed") + countOf("skipped") > 0,
+);
+// An anomaly alert keeps its own schedule, so the interval would be dropped.
+const allAnomaly = computed(
+  () => kept.value.length > 0 && kept.value.every((entry) => alertTypeOf(entry) === "anomaly"),
+);
 
 const batch = computed<InstallBatch>(() => ({
   folderId: folderId.value,
@@ -383,24 +397,25 @@ const intervalOptions = computed(() => [
 ]);
 
 const summaryText = computed<I18nText>(() => {
-  const failed = installer.failedIds.value.length;
-  const added = installer.results.value.length - failed;
-  return t(
-    "alertStarter.bulk.summaryFailed",
-    { added: t("alertStarter.bulk.summaryAdded", { count: added }, added), count: failed },
-    failed,
-  );
+  const [added, failed, skipped] = [countOf("installed"), countOf("failed"), countOf("skipped")];
+  let text = t("alertStarter.bulk.summaryAdded", { count: added }, added);
+  if (failed) text = t("alertStarter.bulk.summaryFailed", { added: text, count: failed }, failed);
+  if (skipped)
+    text = t("alertStarter.bulk.summarySkipped", { added: text, count: skipped }, skipped);
+  return text;
 });
 
 const statusIcon = (status: InstallStatus) => {
   if (status === "installed") return "check-circle";
   if (status === "failed") return "error-outline";
+  if (status === "skipped") return "warning";
   return "schedule";
 };
 
 const statusClass = (status: InstallStatus) => {
   if (status === "installed") return "text-status-positive";
   if (status === "failed") return "text-status-negative";
+  if (status === "skipped") return "text-status-warning-text";
   return "text-text-secondary";
 };
 
@@ -412,6 +427,8 @@ const statusText = (status: InstallStatus): I18nText => {
 
 // ── 24 h test ──────────────────────────────────────────────────────────────
 const runners = new Map<string, AlertTestRun>();
+// Each alert's last answer, shown again only once its query is known to be unchanged.
+const answers = new Map<string, RowTest>();
 let testGeneration = 0;
 
 const setTest = (id: string, test: RowTest) => {
@@ -424,37 +441,55 @@ const rowTest = (verdict: DayVerdict, key: string | null): RowTest => ({
 });
 
 const testOne = async (entry: AlertLibraryEntry, settings: InstallBatch, generation: number) => {
-  if (alertTypeOf(entry) === "anomaly") {
-    setTest(entry.id, { tone: "secondary", text: t("alertStarter.bulk.learnsFirst"), key: null });
-    return;
-  }
   let body: EvaluateAlertBody;
   try {
     body = (await installer.prepare(entry, settings)).payload as EvaluateAlertBody;
   } catch (error) {
-    setTest(entry.id, rowTest({ state: "failed", reason: installer.errorText(error) }, null));
+    if (generation !== testGeneration) return;
+    const reason = installer.errorText(error);
+    setTest(
+      entry.id,
+      error instanceof ScopeUnsupportedError
+        ? { tone: "warning", text: reason, key: null }
+        : rowTest({ state: "failed", reason }, null),
+    );
     return;
   }
   const key = testRunKey(body);
-  if (generation !== testGeneration || tests.value[entry.id]?.key === key) return;
+  if (generation !== testGeneration || removed.value.has(entry.id)) return;
+  const answered = answers.get(entry.id);
+  if (answered?.key === key) return setTest(entry.id, answered);
 
-  setTest(entry.id, { tone: "loading", text: null, key: null });
   const runner = runners.get(entry.id) ?? createAlertTestRun({ track: false });
   runners.set(entry.id, runner);
   await runner.run(org(), body, t, settings.folderId);
-  if (generation !== testGeneration) return;
-  if (runner.state.value === "ready" && runner.result.value) {
-    setTest(entry.id, rowTest(dayVerdict(runner.result.value), key));
-  } else if (runner.state.value === "failed") {
-    setTest(entry.id, rowTest({ state: "failed", reason: runner.failure.value }, key));
-  }
+  if (generation !== testGeneration || removed.value.has(entry.id)) return;
+  const verdict: DayVerdict | null =
+    runner.state.value === "ready" && runner.result.value
+      ? dayVerdict(runner.result.value)
+      : runner.state.value === "failed"
+        ? { state: "failed", reason: runner.failure.value }
+        : null;
+  if (!verdict) return;
+  answers.set(entry.id, rowTest(verdict, key));
+  setTest(entry.id, answers.get(entry.id)!);
 };
 
 const runTests = async () => {
   testGeneration += 1;
   const generation = testGeneration;
   runners.forEach((runner) => runner.cancel());
-  const queue = [...kept.value];
+  const isAnomaly = (entry: AlertLibraryEntry) => alertTypeOf(entry) === "anomaly";
+  // A row without a test reads as loading, so no earlier answer stands beside the new settings.
+  tests.value = Object.fromEntries(
+    kept.value
+      .filter(isAnomaly)
+      .map((entry) => [
+        entry.id,
+        { tone: "secondary", text: t("alertStarter.bulk.learnsFirst"), key: null },
+      ]),
+  );
+  const queue = kept.value.filter((entry) => !isAnomaly(entry));
   const settings: InstallBatch = JSON.parse(JSON.stringify(batch.value));
   const worker = async () => {
     while (queue.length > 0 && generation === testGeneration) {
@@ -489,12 +524,19 @@ const added = (): JustAddedAlerts => ({
 
 const remove = (id: string) => {
   removed.value = new Set([...removed.value, id]);
+  runners.get(id)?.cancel();
 };
 
 const run = async (ids: string[]) => {
   const outcome = await installer.install(kept.value, ids, batch.value);
-  if (outcome && installer.failedIds.value.length === 0) emit("done", added());
+  if (outcome && !finishedWithIssues.value) emit("done", added());
 };
+
+defineExpose({
+  adding: installer.isInstalling,
+  /** What a finished add created; null before one, so the host knows the ticks are still to add. */
+  finished: () => (hasRun.value ? added() : null),
+});
 
 onMounted(() => {
   void getFoldersListByType(store, "alerts")

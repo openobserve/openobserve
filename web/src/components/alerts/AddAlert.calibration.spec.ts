@@ -311,6 +311,9 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.destinations).toEqual(["ops-pager"]);
     expect(vm().formData.workflows).toEqual(["wf-1"]);
     expect(vm().alertDraft.hasUnsavedChanges()).toBe(true);
+    expect(vm().unsavedChanges.map((c: { path: string }) => c.path)).toContain(
+      "trigger_condition.silence",
+    );
     expect(banner()?.getAttribute("data-severity")).toBe("info");
     expect(bannerText()).toContain("Hold for 1 minute → 2 minutes");
     expect(bannerText()).toContain("Cooldown period 10 minutes → 45 minutes");

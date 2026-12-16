@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- New alert's button and its starter: the library, the AI pane, and the form. -->
+<!-- New alert's button and its starter: the library and the form. -->
 <template>
   <CreateStarter
     ref="starterRef"
@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :form-label="t('alertStarter.shell.formName')"
     :form-description="t('alertStarter.shell.formDescription')"
     :title="t('alertStarter.shell.dialogTitle')"
+    :busy="reviewRef?.adding ?? false"
     @open-form="emit('open-form')"
   >
     <template #default="{ open: isOpen, toggle }">
@@ -78,6 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #pane-library>
       <BulkAddReview
         v-if="reviewing"
+        ref="reviewRef"
         :entries="reviewEntries"
         :scope="scope"
         :start-folder="screenFolder()"
@@ -97,32 +99,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
 
-    <template #pane-ai>
-      <AlertAiPane v-model:prompt="aiPrompt" :controller="aiDraft" @opened="open = false" />
-    </template>
-
-    <template #footer-end="{ pane }">
-      <AlertAiActions
-        v-if="pane === 'ai'"
-        :controller="aiDraft"
-        :prompt="aiPrompt"
-        @created="onAiCreated"
-        @opened="open = false"
-      />
-      <template v-else>
-        <div ref="libraryNote" class="contents" />
-        <div v-if="reviewing" ref="reviewActions" class="contents" />
-        <OButton
-          v-else-if="selected.length"
-          variant="primary"
-          size="sm"
-          data-test="alert-starter-add-selected"
-          @click="review"
-          >{{
-            t("alertStarter.shell.addSelected", { count: selected.length }, selected.length)
-          }}</OButton
-        >
-      </template>
+    <template #footer-end>
+      <div ref="libraryNote" class="contents" />
+      <div v-if="reviewing" ref="reviewActions" class="contents" />
+      <OButton
+        v-else-if="selected.length"
+        variant="primary"
+        size="sm"
+        data-test="alert-starter-add-selected"
+        @click="review"
+        >{{
+          t("alertStarter.shell.addSelected", { count: selected.length }, selected.length)
+        }}</OButton
+      >
     </template>
   </CreateStarter>
 </template>
@@ -140,15 +129,9 @@ import type {
   StarterPane,
   StarterScope,
 } from "@/components/create-starter/createStarter.types";
-import AlertAiActions from "@/components/alerts/starter/AlertAiActions.vue";
-import AlertAiPane from "@/components/alerts/starter/AlertAiPane.vue";
 import AlertLibraryPane from "@/components/alerts/starter/AlertLibraryPane.vue";
 import BulkAddReview from "@/components/alerts/starter/BulkAddReview.vue";
 import { useLibraryReadiness } from "@/components/alerts/starter/libraryPaneData";
-import { useAlertAiDraft } from "@/components/alerts/starter/useAlertAiDraft";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
-import { menuState } from "@/utils/featureGate";
-import { useFeatureNames } from "@/composables/useFeatureLock";
 import { markJustAdded, type JustAddedAlerts } from "@/utils/alerts/justAddedAlerts";
 import { formatEditorDraftTime } from "@/utils/drafts/editorDraftStore";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
@@ -184,7 +167,6 @@ const emit = defineEmits<{
 
 const store = useStore();
 const { t, locale } = useI18nTyped();
-const { featureName } = useFeatureNames();
 
 const open = ref(false);
 const starterRef = ref<InstanceType<typeof CreateStarter> | null>(null);
@@ -192,8 +174,8 @@ const libraryRef = ref<{ entriesById(ids: string[]): AlertLibraryEntry[] } | nul
 const selected = ref<string[]>([]);
 const scope = ref<StarterScope>({ kind: "all" });
 const reviewing = ref(false);
+const reviewRef = ref<InstanceType<typeof BulkAddReview> | null>(null);
 const reviewEntries = ref<AlertLibraryEntry[]>([]);
-const aiPrompt = ref("");
 // The bulk review's actions render here, in the panel's footer.
 const reviewActions = ref<HTMLElement | null>(null);
 const libraryNote = ref<HTMLElement | null>(null);
@@ -201,29 +183,13 @@ const libraryNote = ref<HTMLElement | null>(null);
 const router = useRouter();
 // The alert lands in the folder on screen, as the form's own Save does.
 const screenFolder = () => String(router?.currentRoute.value.query.folder ?? "default");
-const aiDraft = useAlertAiDraft(screenFolder);
 
 // Read before the starter opens, so the Library count is there from its first frame.
 const library = useLibraryReadiness(() => props.alertType);
-onMounted(() => library.load());
-
-// The same gates as the header assistant: edition, licence, then the org's own switch.
-const aiAccess = computed(() =>
-  checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig ?? {})),
-);
-const aiAvailability = computed<ChoiceAvailability>(() => {
-  const zo = store.state.zoConfig ?? {};
-  if (!aiAccess.value.allowed) return aiAccess.value.visible ? "locked" : "hidden";
-  const state = menuState(zo.features, "ai_assistant", Boolean(zo.ai_enabled));
-  return state === "enabled" ? "on" : state;
-});
-const aiLockedReason = computed(() =>
-  aiAccess.value.allowed
-    ? t("featureLock.headerLocked", {
-        feature: featureName("ai_assistant") ?? t("featureLock.thisFeature"),
-      })
-    : t("featureLock.availableInEnterprise", { feature: t("menu.aiAssistant") }),
-);
+const loadLibrary = () => {
+  if (libraryAvailability.value !== "hidden") library.load();
+};
+onMounted(loadLibrary);
 
 // Raw split, the same rule AlertSectionTabs hides the Library tab by.
 const libraryAvailability = computed<ChoiceAvailability>(() =>
@@ -239,14 +205,6 @@ const panes = computed<StarterPane[]>(() => [
     description: t("alertStarter.shell.libraryDescription"),
     count: library.count.value,
     availability: libraryAvailability.value,
-  },
-  {
-    id: "ai",
-    label: t("alertStarter.shell.createWithAi"),
-    description: t("alertStarter.shell.aiDescription"),
-    count: null,
-    availability: aiAvailability.value,
-    lockedReason: aiLockedReason.value,
   },
 ]);
 
@@ -274,12 +232,16 @@ watch(
 
 watch(open, (now) => {
   if (now) {
-    library.load();
+    loadLibrary();
     return;
   }
+  // Closing on a partial failure counts as Done, or the ticks left would add the same alerts again.
+  const added = reviewing.value ? reviewRef.value?.finished() : null;
+  if (added) {
+    markJustAdded(added);
+    selected.value = [];
+  }
   reviewing.value = false;
-  aiPrompt.value = "";
-  aiDraft.ai.reset();
 });
 
 const review = () => {
@@ -295,10 +257,9 @@ const onCreated = (added: JustAddedAlerts) => {
 
 const onBulkDone = (added: JustAddedAlerts) => {
   selected.value = [];
+  reviewing.value = false;
   onCreated(added);
 };
-
-const onAiCreated = (name: string) => onCreated({ folderId: aiDraft.folderId(), names: [name] });
 
 const resume = () => {
   open.value = false;

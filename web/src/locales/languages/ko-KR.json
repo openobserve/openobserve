@@ -16458,29 +16458,6 @@
       "histogramAvg": "{metric}의 평균",
       "ofRate": "초당 {metric}의 {fn}"
     },
-    "readBack": {
-      "eventsIn": "{window} 동안 {condition} 일치",
-      "sqlRows": "{window} 동안 쿼리가 {op} {value}개 행을 반환합니다 | {window} 동안 쿼리가 {op} {value}개 행을 반환합니다",
-      "sqlRowValue": "{window} 동안 쿼리가 {field}이(가) {op} {value}인 행을 반환합니다",
-      "promql": "값이 {op} {value}",
-      "realtime": "일치하는 이벤트가 도착하면",
-      "hold": ", 최소 {duration} 동안",
-      "everyMinutes": "{count}분마다 확인",
-      "everyHours": "{count}시간마다 확인",
-      "cron": "cron 일정 {cron}에 따라 확인",
-      "asItHappens": "이벤트가 도착할 때마다 확인",
-      "cooldown": ", 최대 {duration}마다 한 번",
-      "measureIs": "{window} 동안 {measure} 값이 {op} {value}",
-      "condition": "{what}{hold}일 때 발생하며, {schedule}{cooldown}.",
-      "firesAnyRow": "이 쿼리가 행을 반환하면 발생",
-      "firesRows": "이 쿼리가 {op} {value}개 행을 반환하면 발생 | 이 쿼리가 {op} {value}개 행을 반환하면 발생",
-      "firesAnySeries": "이 쿼리가 시계열을 반환하면 발생",
-      "firesSeries": "이 쿼리가 {op} {value}개 시계열을 반환하면 발생 | 이 쿼리가 {op} {value}개 시계열을 반환하면 발생",
-      "firesValue": "이 쿼리의 값이 {op} {value}이면 발생",
-      "checksEvery": "{every}마다 최근 {window} 확인{cooldown}",
-      "checksCron": "cron 일정 {cron}에 따라 최근 {window} 확인{cooldown}",
-      "checksCooldown": " · {duration}마다 최대 한 번"
-    },
     "editMode": {
       "muteFor": "음소거 기간",
       "muteDuration": "음소거 시간",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "새 알림 시작",
       "libraryDescription": "데이터에 맞는 바로 사용 가능한 알림",
-      "aiDescription": "설명만 하세요. 저장 전에 검토합니다",
       "formName": "양식",
       "formDescription": "단계별로 생성",
       "anotherWay": "다른 방법으로 시작",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "저장되지 않은 새 알림이 있습니다.",
       "draftWaitingSince": "{date}부터 저장되지 않은 새 알림이 있습니다.",
       "addSelected": "알림 {count}개 추가 | 알림 {count}개 추가",
-      "createWithAi": "AI로 생성",
       "library": "라이브러리"
-    },
-    "ai": {
-      "describe": "알림 설명",
-      "try": "시도",
-      "draft": "초안",
-      "example": {
-        "logsJump": "{stream}의 로그 양이 평소보다 크게 증가",
-        "logsSilent": "15분 동안 {stream}에서 로그 없음",
-        "metricsJump": "{stream} 값이 평소보다 크게 상승",
-        "metricsSilent": "{stream}이 15분 동안 보고를 중단",
-        "tracesSlower": "{stream}의 요청이 평소보다 훨씬 느려짐",
-        "tracesSilent": "15분 동안 {stream}에서 스팬 없음"
-      },
-      "stop": "중지",
-      "continueInChat": "채팅에서 계속",
-      "editInForm": "양식에서 편집",
-      "create": "알림 생성",
-      "created": "{name} 알림이 생성되었습니다",
-      "unknownDestination": "{name}이라는 대상이 없습니다",
-      "unknownDestinations": "이름이 {names}인 대상이 없어 아무것도 생성되지 않았습니다 | 이름이 {names}인 대상이 없어 아무것도 생성되지 않았습니다",
-      "destinationsRefused": "알림 대상을 확인할 수 없어 아무것도 생성되지 않았습니다"
     },
     "library": {
       "detailApply": "양식에 적용",
@@ -37972,28 +37926,6 @@
       "more": "외 {count}개 | 외 {count}개",
       "nobodyTold": "아무도 알림을 받지 않습니다: 발생은 알림 기록에만 표시됩니다"
     }
-  },
-  "aiDraft": {
-    "drafting": "초안 작성 중…",
-    "checking": "지난 24시간 데이터로 테스트 중…",
-    "earlierSteps": "이전 단계 {count}개 | 이전 단계 {count}개",
-    "editPrompt": "프롬프트 편집",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "열기",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "초안이 완료되기 전에 중단되었습니다",
-      "streamReason": "초안이 완료되기 전에 중단되었습니다: {reason}",
-      "invalid": "초안이 검사에서 두 번 실패했습니다: {reason} | 초안이 검사에서 두 번 실패했습니다: {reason}, 외 문제 {count}개 | 초안이 검사에서 두 번 실패했습니다: {reason}, 외 문제 {count}개",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "전송"
   },
   "createStarter": {
     "matchCount": "{count}개가 데이터와 일치합니다 | {count}개가 데이터와 일치합니다",

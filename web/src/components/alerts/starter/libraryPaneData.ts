@@ -248,7 +248,7 @@ export function useLibraryDryRun(org: ComputedRef<string>) {
         if (verdict) settle(job.key, verdict, cache);
         pump();
       };
-      // A cancel is not an answer; a refusal, failure or timeout is asked again next open.
+      // A cancel is not an answer; a refusal, failure, timeout or day with no check is asked again next open.
       const timer = setTimeout(() => {
         const cancelled = controller.signal.aborted;
         controller.abort();
@@ -266,7 +266,8 @@ export function useLibraryDryRun(org: ComputedRef<string>) {
             controller.signal,
             { track: false },
           );
-          finish(dayVerdict(response.data), true);
+          const verdict = dayVerdict(response.data);
+          finish(verdict, verdict.state !== "notRun");
         } catch {
           finish(controller.signal.aborted ? null : FAILED);
         }
@@ -286,6 +287,12 @@ export function useLibraryDryRun(org: ComputedRef<string>) {
     pump();
   };
 
+  /** Drops the runs still waiting for a row that is no longer wanted; it can be asked for again. */
+  const keepQueued = (keys: ReadonlySet<string>) => {
+    for (const { key } of queue) if (!keys.has(key)) asked.delete(key);
+    queue.splice(0, queue.length, ...queue.filter(({ key }) => keys.has(key)));
+  };
+
   const cancelAll = () => {
     queue.length = 0;
     running.forEach((controller) => controller.abort());
@@ -293,5 +300,5 @@ export function useLibraryDryRun(org: ComputedRef<string>) {
   };
   onBeforeUnmount(cancelAll);
 
-  return { verdicts, request, cancelAll };
+  return { verdicts, request, keepQueued, cancelAll };
 }

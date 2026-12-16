@@ -120,13 +120,20 @@ export const thresholdSide = (operator: string | undefined): "above" | "below" |
       ? "below"
       : null;
 
+// Up to five digits a limit such as 0.004 or 99.995 shows in full; past that a value is measured, so it rounds.
+const FULL_DIGITS = 5;
+const decimalsFor = (n: number): Intl.NumberFormatOptions => {
+  if (Number(n.toPrecision(FULL_DIGITS)) === n) return { maximumFractionDigits: 20 };
+  return Math.abs(n) < 1 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 2 };
+};
+
 /** A number as the reader's locale writes it; anything that is not a number is shown as typed. */
 export const formatNumber = (value: unknown): I18nText => {
   const n = typeof value === "number" ? value : Number(value);
   if (value === "" || value === null || value === undefined || !Number.isFinite(n)) {
     return raw(String(value ?? ""));
   }
-  return raw(new Intl.NumberFormat(getIntlLocale(), { maximumFractionDigits: 2 }).format(n));
+  return raw(new Intl.NumberFormat(getIntlLocale(), decimalsFor(n)).format(n));
 };
 
 // A span duration is stored in microseconds and typed in the unit picked beside its threshold.
@@ -140,7 +147,7 @@ const DURATION_SHOWN: Record<string, readonly [number, string]> = {
 /** Recent values in words, "stay at" when flat; a ratio threshold adds the typed percent and its fix.
  * `durationUnit` reads stored microseconds in the unit the threshold is typed in. */
 export function valueRangeText(
-  range: { min: number; max: number } | null | undefined,
+  range: { min: number; max: number; gaps?: boolean } | null | undefined,
   t: TranslateFn,
   ratio?: { typed: unknown; fix: unknown },
   durationUnit?: string,
@@ -173,7 +180,9 @@ export function valueRangeText(
           "!=": [v < lo || v > hi, flat && lo === v],
         } as Record<string, [boolean, boolean]>
       )[String(compare.operator)] ?? [];
-    if (always !== undefined) {
+    // A window with no data is not in the range, so only "above" claims that some or no check fired still hold.
+    const unsure = !!range.gaps && (always || ![">", ">="].includes(String(compare.operator)));
+    if (always !== undefined && !unsure) {
       const rangeText = min === max ? min : t("alerts.guard.rangeSpan", { min, max });
       const key = never
         ? "alerts.guard.compareNever"

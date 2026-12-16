@@ -57,9 +57,6 @@ provide(SETTING_ROW_GRID_KEY, true);
     class="flex flex-col px-4 max-lg:px-3 [&_[data-snap-stop]]:scroll-mt-20"
     :class="lockedText ? 'py-1' : 'py-2'"
   >
-    <div v-if="$slots.lead" class="px-1 pb-2" :data-test="`add-alert-section-${id}-lead`">
-      <slot name="lead" />
-    </div>
     <div
       class="border-border-default rounded-surface flex flex-col border"
       :class="lockedText ? '' : 'bg-surface-overlay'"

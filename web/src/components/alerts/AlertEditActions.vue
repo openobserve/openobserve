@@ -37,6 +37,8 @@ const props = defineProps<{
   part: "fire" | "more";
   /** Below lg the header has no room for the inline actions, so the More menu carries Fire now too. */
   compact?: boolean;
+  /** The JSON editor cannot hold a composite's members. */
+  hideJson?: boolean;
 }>();
 
 const emit = defineEmits<{ (e: "edit-json"): void }>();
@@ -129,8 +131,9 @@ const onExported = ({ count }: { count: number }) =>
       <ODropdownItem icon-left="download" data-test="add-alert-more-export" @select="openExport">
         {{ t("common.export") }}
       </ODropdownItem>
-      <ODropdownSeparator />
+      <ODropdownSeparator v-if="!hideJson" />
       <ODropdownItem
+        v-if="!hideJson"
         icon-left="data-object"
         data-test="add-alert-more-edit-json"
         @select="emit('edit-json')"

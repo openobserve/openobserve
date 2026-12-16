@@ -152,6 +152,17 @@ describe("AlertTargetsSelect", () => {
       ]);
     });
 
+    it("says a destination is not used only when its usage is known", () => {
+      const describe = {
+        loading: { type: "Email", target: null, usedBy: null },
+        idle: { type: "Email", target: null, usedBy: 0 },
+      };
+      const rows = select(
+        createWrapper({ destinationOptions: ["loading", "idle"], describe }),
+      ).props("options");
+      expect(rows.map((o: any) => o.detail)).toEqual(["Email", "Email · not used yet"]);
+    });
+
     it("describe names each destination's type and target in its row and search, not its chip", () => {
       const describe = {
         pager: { type: "PagerDuty", target: "events.pagerduty.com" },
@@ -356,14 +367,6 @@ describe("AlertTargetsSelect", () => {
       expect(wrapper.emitted("refresh")).toHaveLength(1);
     });
 
-    it("oneLine leaves refresh and New destination to the caller, so the picker has the line", () => {
-      const wrapper = createWrapper({ oneLine: true });
-      expect(wrapper.find('[data-test="alert-settings-refresh-destinations-btn"]').exists()).toBe(
-        false,
-      );
-      expect(wrapper.find('[data-test="create-destination-btn"]').exists()).toBe(false);
-    });
-
     it("emits create-destination", async () => {
       const wrapper = createWrapper();
       await wrapper.find('[data-test="create-destination-btn"]').trigger("click");
@@ -373,16 +376,6 @@ describe("AlertTargetsSelect", () => {
     it("hides the Create Workflow button in OSS", () => {
       const wrapper = createWrapper({ workflowsEnabled: false });
       expect(wrapper.find('[data-test="create-workflow-btn"]').exists()).toBe(false);
-    });
-
-    it.each([
-      { workflowsEnabled: true },
-      { workflowsEnabled: false, workflowsLocked: true },
-      { workflowsEnabled: false, workflowsLocked: true, workflowsLicenseLocked: true },
-    ])("draws no workflow button when the parent offers it (%o)", (state) => {
-      const wrapper = createWrapper({ ...state, noWorkflowButton: true });
-      expect(wrapper.find('[data-test="create-workflow-btn"]').exists()).toBe(false);
-      expect(wrapper.find('[data-test="create-destination-btn"]').exists()).toBe(true);
     });
 
     it("shows and emits create-workflow in enterprise", async () => {

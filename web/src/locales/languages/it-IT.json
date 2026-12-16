@@ -16458,29 +16458,6 @@
       "histogramAvg": "media di {metric}",
       "ofRate": "{fn} di {metric} al secondo"
     },
-    "readBack": {
-      "eventsIn": "corrispondenza di {condition} in {window}",
-      "sqlRows": "la query restituisce {op} {value} riga in {window} | la query restituisce {op} {value} righe in {window}",
-      "sqlRowValue": "la query restituisce una riga in cui {field} è {op} {value} in {window}",
-      "promql": "il valore è {op} {value}",
-      "realtime": "arriva un evento corrispondente",
-      "hold": ", per almeno {duration}",
-      "everyMinutes": "controllato ogni {count} min",
-      "everyHours": "controllato ogni {count} h",
-      "cron": "controllato secondo la pianificazione cron {cron}",
-      "asItHappens": "controllato all'arrivo degli eventi",
-      "cooldown": ", al massimo una volta ogni {duration}",
-      "measureIs": "{measure} è {op} {value} su {window}",
-      "condition": "Si attiva quando {what}{hold}, {schedule}{cooldown}.",
-      "firesAnyRow": "Si attiva quando questa query restituisce una riga",
-      "firesRows": "Si attiva quando questa query restituisce {op} {value} riga | Si attiva quando questa query restituisce {op} {value} righe",
-      "firesAnySeries": "Si attiva quando questa query restituisce una serie",
-      "firesSeries": "Si attiva quando questa query restituisce {op} {value} serie | Si attiva quando questa query restituisce {op} {value} serie",
-      "firesValue": "Si attiva quando il valore di questa query è {op} {value}",
-      "checksEvery": "Controlla ogni {every} negli ultimi {window}{cooldown}",
-      "checksCron": "Controlla secondo la pianificazione cron {cron} negli ultimi {window}{cooldown}",
-      "checksCooldown": " · al massimo una volta ogni {duration}"
-    },
     "editMode": {
       "muteFor": "Silenzia per",
       "muteDuration": "Durata silenziamento",
@@ -37863,7 +37840,6 @@
     "shell": {
       "dialogTitle": "Crea un nuovo avviso",
       "libraryDescription": "Avvisi pronti all'uso che corrispondono ai tuoi dati",
-      "aiDescription": "Descrivilo; lo rivedi prima di salvarlo",
       "formName": "Il modulo",
       "formDescription": "Costruiscilo passo dopo passo",
       "anotherWay": "Inizia in un altro modo",
@@ -37871,29 +37847,7 @@
       "draftWaiting": "Hai un nuovo avviso non salvato.",
       "draftWaitingSince": "Hai un nuovo avviso non salvato del {date}.",
       "addSelected": "Aggiungi {count} avviso | Aggiungi {count} avvisi",
-      "createWithAi": "Crea con l'AI",
       "library": "Libreria"
-    },
-    "ai": {
-      "describe": "Descrivi l'avviso",
-      "try": "Prova",
-      "draft": "Bozza",
-      "example": {
-        "logsJump": "Il volume dei log in {stream} aumenta ben oltre il normale",
-        "logsSilent": "Nessun log da {stream} per 15 minuti",
-        "metricsJump": "{stream} aumenta ben oltre il normale",
-        "metricsSilent": "{stream} smette di inviare dati per 15 minuti",
-        "tracesSlower": "Le richieste in {stream} diventano molto più lente del solito",
-        "tracesSilent": "Nessuno span da {stream} per 15 minuti"
-      },
-      "stop": "Interrompi",
-      "continueInChat": "Continua nella chat",
-      "editInForm": "Modifica nel modulo",
-      "create": "Crea avviso",
-      "created": "Avviso {name} creato",
-      "unknownDestination": "Non esiste alcuna destinazione denominata {name}",
-      "unknownDestinations": "Nessuna destinazione denominata {names}, quindi non è stato creato nulla | Nessuna destinazione denominata {names}, quindi non è stato creato nulla",
-      "destinationsRefused": "Non è stato possibile verificare a chi inviare la notifica, quindi non è stato creato nulla"
     },
     "library": {
       "detailApply": "Applica al modulo",
@@ -37972,28 +37926,6 @@
       "more": "e {count} altro | e {count} altri",
       "nobodyTold": "Nessuno sarà avvisato: gli avvisi attivi compaiono solo nella cronologia degli avvisi"
     }
-  },
-  "aiDraft": {
-    "drafting": "Bozza in corso…",
-    "checking": "Test sulle ultime 24 ore…",
-    "earlierSteps": "{count} passaggio precedente | {count} passaggi precedenti",
-    "editPrompt": "Modifica prompt",
-    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
-    "openSaved": "Apri",
-    "failure": {
-      "unavailable": "@:{'brand.autobot'} isn't available right now",
-      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
-      "quota": "@:{'brand.autobot'}'s usage limit is reached",
-      "stream": "La bozza si è interrotta prima di essere completata",
-      "streamReason": "La bozza si è interrotta prima di essere completata: {reason}",
-      "invalid": "La bozza non ha superato i controlli due volte: {reason} | La bozza non ha superato i controlli due volte: {reason}, e {count} altro problema | La bozza non ha superato i controlli due volte: {reason}, e altri {count} problemi",
-      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
-      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
-      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
-    },
-    "replyLabel": "Reply to @:{'brand.autobot'}",
-    "replySend": "Invia"
   },
   "createStarter": {
     "matchCount": "{count} corrisponde ai tuoi dati | {count} corrispondono ai tuoi dati",

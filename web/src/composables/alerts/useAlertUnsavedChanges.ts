@@ -37,7 +37,8 @@ export interface AlertUnsavedChanges {
 }
 
 // Loads keep writing normalised values after `ready`; the first input is the last moment no edit has landed.
-const BASELINE_EVENTS = ["pointerdown", "keydown"] as const;
+// Dictation and assistive clicks send no key or pointer event, only these, and before the value changes.
+const BASELINE_EVENTS = ["pointerdown", "keydown", "beforeinput", "click"] as const;
 
 /** Field-level diff of the edit form against the alert as it was before the user touched it. */
 export function useAlertUnsavedChanges(input: AlertUnsavedChangesInput): AlertUnsavedChanges {

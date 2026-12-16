@@ -324,7 +324,7 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
             result.errors.push(t("alerts.validation.selectAllNotAllowed"));
           }
           // Check if it's a valid SELECT query
-          if (!sqlQuery.startsWith("select ")) {
+          if (!/^select\s/.test(sqlQuery)) {
             result.errors.push(t("alerts.validation.sqlQueryMustStartWithSelect"));
           }
         }
@@ -412,8 +412,8 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
     }
 
     // Validate silence
-    if (typeof trigger.silence !== "number" || trigger.silence < 1) {
-      result.errors.push(t("alerts.validation.silencePositiveNumber"));
+    if (typeof trigger.silence !== "number" || trigger.silence < 0) {
+      result.errors.push(t("alerts.validation.silenceNonNegative"));
     }
 
     // Validate frequency_type and related fields

@@ -65,7 +65,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </AlertTierPlace>
 
           <AlertTierPlace id="rowTemplate">
-            <OSettingRow v-if="tierShows('rowTemplate')" :label="t('alerts.plain.rowTemplate')" fill
+            <OSettingRow
+              v-if="tierShows('rowTemplate') && !isComposite"
+              :label="t('alerts.plain.rowTemplate')"
+              fill
               ><template #description
                 >{{ t("alerts.sections.rows.rowTemplate") }}
                 <OButton
@@ -233,7 +236,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <AlertTierPlace id="oncall">
                 <OSettingRow
-                  v-if="(oncallEnabled && tierShows('oncall')) || oncallTeamLocked"
+                  v-if="
+                    !isComposite && ((oncallEnabled && tierShows('oncall')) || oncallTeamLocked)
+                  "
                   :label="t('alerts.oncallTeam')"
                   :description="oncallTeamLocked ? undefined : t('alerts.oncallTeamTooltip')"
                   fill

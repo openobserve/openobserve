@@ -605,7 +605,8 @@ export function buildEventFill(
   slots: IntentSlots,
   ctx: { stream: string; id: () => string; needsBaseline?: boolean },
 ): IntentFill {
-  const conditions = conditionsFor(slots, ctx.id);
+  // A percentile's sentence has no filter, so one picked for another starter stays out of its query.
+  const conditions = conditionsFor(intent === "percentile" ? {} : slots, ctx.id);
   const filters = {
     "query_condition.type": "custom",
     "query_condition.conditions": conditions,
@@ -732,6 +733,10 @@ export function compareSql(stream: string, slots: IntentSlots): string {
   }`;
   return `SELECT count(*) FILTER (WHERE ${match}) AS ${COMPARE_ALIAS}, count(*) AS ${COMPARE_ALL_ALIAS} FROM ${from}`;
 }
+
+/** `compareSql`'s query reading another stream; its filter stays as picked. */
+export const compareSqlOn = (sql: string, stream: string): string =>
+  `${sql.slice(0, sql.lastIndexOf(" FROM "))} FROM ${quoteId(stream)}`;
 
 const factorText = (f: number) => (Number.isInteger(f) ? f.toFixed(1) : String(f));
 
@@ -883,7 +888,7 @@ export function buildMetricFill(
     bucket?: boolean;
     histogram?: HistogramSiblings;
   },
-  ctx: { periodMinutes: number },
+  ctx: { periodMinutes: number; id?: () => string },
 ): IntentFill {
   const promqlFill = (promql: string): IntentFill => ({
     intent,
@@ -937,15 +942,21 @@ export function buildMetricFill(
         : undefined;
   if (own) return promqlFill(own);
   // A builder function replaces the starter's earlier PromQL, so Save never asks which of the two runs.
-  const noPromql = { "query_condition.promql": "" };
-  if (agg === "total_events") return countFill(intent, noPromql);
+  // The sentence names no filter and no function either, so none from the builder may stay behind it.
+  const plain = {
+    "query_condition.promql": "",
+    "query_condition.conditions": conditionsFor({}, ctx.id ?? (() => "")),
+    "query_condition.multi_time_range": [],
+    "query_condition.vrl_function": null,
+  };
+  if (agg === "total_events") return countFill(intent, plain);
   return {
     intent,
     howItChecks: "false",
     aggregation: true,
     vrl: false,
     values: {
-      ...noPromql,
+      ...plain,
       "query_condition.type": "custom",
       "query_condition.aggregation": groupAggregation(agg, "value", slots.groups, {
         operator: ">",
@@ -1022,7 +1033,28 @@ export function thresholdPaths(fill: IntentFill | null | undefined): ThresholdPa
   return { operator: "trigger_condition.operator", value: "trigger_condition.threshold" };
 }
 
-/** The threshold typed under one fill, at the next fill's paths, so a slot change keeps it. */
+const COUNT_WARNING = "trigger_condition.warning_threshold";
+const warningPath = (fill: IntentFill): string =>
+  fill.values["query_condition.type"] === "promql"
+    ? "query_condition.promql_warning_value"
+    : fill.values["query_condition.aggregation"]
+      ? "query_condition.aggregation.warning_value"
+      : COUNT_WARNING;
+
+/** The warning level beside a carried threshold; a move onto a measure takes it off the count. */
+function carriedWarning(
+  previous: IntentFill,
+  next: IntentFill,
+  read: (path: string) => unknown,
+): Record<string, unknown> {
+  const from = warningPath(previous);
+  const to = warningPath(next);
+  const warning = read(from) ?? "";
+  if (warning === "" && (read(to) ?? "") === "") return {};
+  return { ...(from === COUNT_WARNING && { [from]: "" }), [to]: warning };
+}
+
+/** The threshold and warning typed under one fill, at the next fill's paths, so a slot change keeps them. */
 export function carriedThreshold(
   previous: IntentFill | null | undefined,
   next: IntentFill,
@@ -1031,8 +1063,10 @@ export function carriedThreshold(
   const from = previous?.intent === next.intent ? thresholdPaths(previous) : null;
   const to = thresholdPaths(next);
   const value = from ? read(from.value) : undefined;
-  if (!from || !to || value === "" || value === null || value === undefined) return {};
-  return { [to.operator]: read(from.operator), [to.value]: value };
+  if (!previous || !from || !to) return {};
+  const warning = carriedWarning(previous, next, read);
+  if (value === "" || value === null || value === undefined) return warning;
+  return { [to.operator]: read(from.operator), [to.value]: value, ...warning };
 }
 
 const nameTokens = (name: string) =>

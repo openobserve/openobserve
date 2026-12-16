@@ -398,7 +398,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <template #factor>
             <OInput
-              :model-value="slots.factor ?? DEFAULT_FACTOR"
+              :model-value="factorText ?? slots.factor ?? DEFAULT_FACTOR"
               type="number"
               size="sm"
               fit-content
@@ -406,6 +406,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :aria-label="t('alerts.intent.slots.factor')"
               data-test="add-alert-intent-slot-factor"
               @update:model-value="setFactor($event)"
+              @blur="factorText = null"
             />
           </template>
         </i18n-t>
@@ -426,7 +427,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :aria-label="t('alerts.form.names.comparison')"
             :dropdown-style="SLOT_MENU"
             data-test="add-alert-intent-slot-operator"
-            @update:model-value="guide.change(threshold.operator, $event)"
+            @update:model-value="typeThreshold(threshold.operator, $event)"
           />
           <span class="inline-flex" data-error-focus>
             <!-- A form field binds its path once, so a measure turning into a duration needs a new field. -->
@@ -518,7 +519,11 @@ import { shownFieldError } from "@/composables/alerts/shownFieldError";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { firingAlertsQuery } from "@/services/alerts.queries";
-import { promqlDaySeriesQuery, promqlHourSeriesQuery } from "@/services/alert_preview.queries";
+import {
+  SERIES_CAP,
+  promqlDaySeriesQuery,
+  promqlHourSeriesQuery,
+} from "@/services/alert_preview.queries";
 import {
   QUICK_WINDOW_US,
   cachedValueCounts,
@@ -826,18 +831,24 @@ const valuesLoading = computed(
 
 // ── Metrics: labels and values from the metric's own series ──────────────────
 const series = ref<Record<string, SeriesLabels[]>>({});
+// Whether `series` is everything the last 24 hours had; unset while only the last hour was read.
+const dayComplete = ref<Record<string, boolean>>({});
+const loadDaySeries = async (metric: string, now = Date.now() * 1000) => {
+  const rows = await queryClient.fetchQuery(promqlDaySeriesQuery(org.value, metric, now));
+  dayComplete.value = { ...dayComplete.value, [metric]: rows.length < SERIES_CAP };
+  return rows;
+};
 const loadSeries = async (metric: string) => {
   if (series.value[metric]) return series.value[metric];
   try {
     const now = Date.now() * 1000;
     const recent = await queryClient.fetchQuery(promqlHourSeriesQuery(org.value, metric, now));
     // Only a metric quiet for the last hour needs the whole day read.
-    const rows = recent.length
-      ? recent
-      : await queryClient.fetchQuery(promqlDaySeriesQuery(org.value, metric, now));
+    const rows = recent.length ? recent : await loadDaySeries(metric, now);
     series.value = { ...series.value, [metric]: rows };
     return rows;
   } catch {
+    dayComplete.value = { ...dayComplete.value, [metric]: false };
     series.value = { ...series.value, [metric]: [] };
     return [];
   }
@@ -1158,7 +1169,7 @@ const fillFor = (id: IntentId): IntentFill =>
           counter: id === "ratio" ? isCounterLike(pickedMetric.value) : isCounter.value,
           bucket: isBucket.value,
         },
-        { periodMinutes: props.periodMinutes },
+        { periodMinutes: props.periodMinutes, id: getUUID },
       )
     : buildEventFill(id, slots, {
         stream: props.streamName,
@@ -1172,9 +1183,18 @@ const wantsGroup = (id: IntentId) =>
   ["countWhere", "percentile", "metricAbove", "ratio"].includes(id);
 const wantsValue = (id: IntentId) =>
   ["countWhere", "anyEvent", "compareLastWeek", "ratio"].includes(id);
+// A saved alert on every event has no filter to miss, until the user picks a field for one.
+const openedUnfiltered = ref<IntentId | null>(null);
+watch(
+  () => (props.typeLocked && props.applied ? props.active : null),
+  (id) => (openedUnfiltered.value = id && !valueSource.value ? id : null),
+  { immediate: true },
+);
 /** The slot the intent cannot run without that is still empty. */
 const missingSlotFor = (id: IntentId): "value" | "measure" | null =>
-  (wantsValue(id) && (!valueSource.value || !slots.values?.length)) ||
+  (wantsValue(id) &&
+    id !== openedUnfiltered.value &&
+    (!valueSource.value || !slots.values?.length)) ||
   (id === "unusualVolume" && !!slots.field && !slots.values?.length)
     ? "value"
     : id === "percentile" && !isMetrics.value && !slots.measure && slots.agg !== "total_events"
@@ -1197,16 +1217,18 @@ const loadingText = computed<I18nText | null>(() => {
 const valueSuggesting = computed(
   () => !!choosing.value && choosing.value !== "anyEvent" && !slots.values?.length,
 );
-const missingSlot = computed(() => (props.active ? missingSlotFor(props.active) : null));
+// A default starter nobody picked saves as it stands, on every event, so its empty filter is no gap.
+const missingSlot = computed(() =>
+  !props.active || (props.defaultPick && wantsValue(props.active) && !choosing.value)
+    ? null
+    : missingSlotFor(props.active),
+);
 const needsChoice = computed(() => missingSlot.value !== null);
 // The empty slot shows as a field error only after a Save, like the form's other fields.
 const submitAttempted = form?.useStore(
   (s: { submissionAttempts: number }) => s.submissionAttempts > 0,
 );
-// A saved count of every event has no filter to miss.
-const missingShown = computed(() =>
-  submitAttempted?.value && !(props.typeLocked && props.applied) ? missingSlot.value : null,
-);
+const missingShown = computed(() => (submitAttempted?.value ? missingSlot.value : null));
 
 // ── The threshold: step 2's own form fields, typed at the end of the sentence ──
 const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
@@ -1228,7 +1250,8 @@ const threshold = computed(() => {
   if (!paths || !guide?.value) return null;
   const type = fillFor(props.active!).values["query_condition.type"];
   if (read("query_condition.type") !== type) return null;
-  if (type === "promql") return paths;
+  // A plain count nobody picked keeps the form's unused measure beside it.
+  if (type === "promql" || props.defaultPick) return paths;
   const aggregated = paths.value.startsWith("query_condition.aggregation");
   return aggregated === !!read("query_condition.aggregation") ? paths : null;
 });
@@ -1406,7 +1429,8 @@ watch(
     if (choosing.value && before === choosing.value) choosing.value = null;
   },
 );
-defineExpose({ choose, loadingText });
+// `needsChoice`: the sentence shows an empty slot, whatever the form still holds from before.
+defineExpose({ choose, loadingText, needsChoice });
 
 const reapply = () => props.active && apply(props.active);
 
@@ -1472,6 +1496,7 @@ const setSlot = async (slot: "field" | "measure" | "label" | "agg", value: Selec
   const next = asText(value);
   slots[slot] = next && next !== NO_GROUP ? next : undefined;
   if (slot === "field" || slot === "label") {
+    openedUnfiltered.value = null;
     slots.values = [];
     slots.patterns = [];
     if (props.active) await seedValues(props.active);
@@ -1532,14 +1557,32 @@ const spellingValues = computed(() => {
 });
 const searchedFor = (value: string) =>
   slots.field ? cachedValueCounts(valueContext.value, slots.field, value) : undefined;
+const typedValues = computed(() =>
+  (slots.values ?? []).filter((v) => v !== "" && !slots.patterns?.includes(v)),
+);
+const unlistedLabelValues = computed(() =>
+  isMetrics.value && slots.label && series.value[props.streamName]
+    ? typedValues.value.filter((v) => !spellingValues.value.some((s) => s.value === v))
+    : [],
+);
+// A value the last hour lacks is looked up over the day once, before anything is said about it.
+watch(
+  () => (unlistedLabelValues.value.length ? props.streamName : ""),
+  async (metric) => {
+    if (!metric || dayComplete.value[metric] !== undefined) return;
+    try {
+      const rows = await loadDaySeries(metric);
+      series.value = { ...series.value, [metric]: rows };
+    } catch {
+      dayComplete.value = { ...dayComplete.value, [metric]: false };
+    }
+  },
+);
 // Typed values nothing carried in the last 24 hours; a pattern is meant to match broadly, so never one.
 const unseenValues = computed(() => {
-  const typed = (slots.values ?? []).filter((v) => v !== "" && !slots.patterns?.includes(v));
+  const typed = typedValues.value;
   if (!valueSource.value || !typed.length) return [];
-  if (isMetrics.value) {
-    if (!series.value[props.streamName]) return [];
-    return typed.filter((v) => !spellingValues.value.some((s) => s.value === v));
-  }
+  if (isMetrics.value) return dayComplete.value[props.streamName] ? unlistedLabelValues.value : [];
   const day = slots.field ? cachedValueCounts(valueContext.value, slots.field) : undefined;
   if (day?.state !== "ready") return [];
   return typed.filter((v) => {
@@ -1603,9 +1646,13 @@ const setWindow = async (minutes: number | "") => {
   reapply();
 };
 
+// What is being typed: an empty or zero entry is a number on its way, so it fills nothing.
+const factorText = ref<string | null>(null);
 const setFactor = (value: unknown) => {
+  factorText.value = String(value ?? "");
   const n = Number(value);
-  slots.factor = Number.isFinite(n) && n > 0 ? n : DEFAULT_FACTOR;
+  if (!(Number.isFinite(n) && n > 0)) return;
+  slots.factor = n;
   reapply();
 };
 </script>
