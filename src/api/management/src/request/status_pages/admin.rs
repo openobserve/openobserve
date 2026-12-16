@@ -1147,7 +1147,8 @@ async fn installation_reader(org_id: &str, headers: &HeaderMap) -> Result<bool, 
             "status_page",
             "POST",
             None,
-            false,
+            // Create is an org-level route: custom-role grants sit on `status_page:_all_{org}`.
+            true,
             false,
             false,
         )
