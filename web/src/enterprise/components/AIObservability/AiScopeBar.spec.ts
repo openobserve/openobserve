@@ -238,12 +238,12 @@ describe("AiScopeBar", () => {
     expect(select(w, "aiObservability.scope.agent")?.props("disabled")).toBe(true);
   });
 
-  it("picking an agent selects its newest env on every version and switches to agent mode", async () => {
+  it("picking an agent keeps the shown All envs on every version and switches to agent mode", async () => {
     const scope = makeScope();
     const w = mountBar({}, scope);
     select(w, "aiObservability.scope.agent")?.vm.$emit("update:modelValue", "checkout");
     await w.vm.$nextTick();
-    expect(scope.selectAgentByScope).toHaveBeenCalledWith("prod", "checkout", "", "llm");
+    expect(scope.selectAgentByScope).toHaveBeenCalledWith(ALL_AGENTS_VALUE, "checkout", "", "llm");
     expect(w.emitted("update:selectedAgentStream")?.at(-1)).toEqual(["llm"]);
     expect(w.emitted("agent-pick")).toHaveLength(1);
     expect(w.emitted("update:filterMode")?.at(-1)).toEqual(["agent"]);
@@ -479,7 +479,11 @@ describe("AiScopeBar", () => {
         "sessions-list-cascade-version",
         "sessions-list-cascade-stream",
       ]);
-      expect(optionValues(w, "aiObservability.scope.env")).toEqual(["prod", "staging"]);
+      expect(optionValues(w, "aiObservability.scope.env")).toEqual([
+        ALL_AGENTS_VALUE,
+        "prod",
+        "staging",
+      ]);
       const staging = toggleBar({
         filterMode: "agent",
         selectedAgentName: "checkout",

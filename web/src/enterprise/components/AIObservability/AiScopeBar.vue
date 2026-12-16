@@ -354,7 +354,7 @@ const envValue = computed(() =>
 
 const optionLabels = () => ({
   allAgents: t("aiObservability.scope.allAgents"),
-  allEnvs: t("aiObservability.scope.allEnvs"),
+  allEnvs: t("llmInsightsDrill.all"),
   allVersions: t("llmInsightsDrill.all"),
   noEnv: t("traces.agentNoEnv"),
   noVersion: t("traces.agentNoVersion"),
@@ -382,10 +382,8 @@ const envOptions = computed(() =>
 // Shown even with one value or none, so the scope always reads the same way.
 const envShown = computed(() => isAgentMode.value || !!scope?.scopeEnv);
 const everyAgent = { env: ALL_AGENTS_VALUE, agentName: "", agentStream: "" };
-const agentEnvOptions = computed(() =>
-  scopeControls(scope?.agents.value ?? [], everyAgent, optionLabels()).envOptions.filter(
-    (o) => o.value !== ALL_AGENTS_VALUE,
-  ),
+const agentEnvOptions = computed(
+  () => scopeControls(scope?.agents.value ?? [], everyAgent, optionLabels()).envOptions,
 );
 const envRows = computed(() =>
   scopeAgents(scope?.agents.value ?? []).filter(
@@ -489,14 +487,14 @@ function pickAgent(name: string, stream: string, env: string, version = "") {
   const inEnv = rows.filter((a) => env === ALL_AGENTS_VALUE || envOf(a) === env);
   const latest = inEnv.find((a) => !version || versionOf(a) === version) ?? inEnv[0] ?? rows[0];
   if (!latest) return;
-  scope?.selectAgentByScope(envOf(latest), name, version, stream);
+  scope?.selectAgentByScope(env === ALL_AGENTS_VALUE ? env : envOf(latest), name, version, stream);
   if (envIndependent.value) {
     // Env and version stay filters of their own: the agent pick narrows by name only.
     if (scope?.scopeEnv) scope.scopeEnv.value = env;
     emit("update:selectedVersion", ALL_AGENTS_VALUE);
   }
   emit("update:selectedAgentStream", stream);
-  remember(stream, name, envOf(latest), version);
+  remember(stream, name, env === ALL_AGENTS_VALUE ? env : envOf(latest), version);
   emit("agent-pick");
   setMode("agent");
 }
@@ -533,7 +531,9 @@ const onEnvPick = (value: unknown) => {
     return;
   }
   // The picked agent stays when it reports in that env, else the env's newest agent takes over.
-  const inEnv = scopeAgents(scope?.agents.value ?? []).filter((a) => envOf(a) === env);
+  const inEnv = scopeAgents(scope?.agents.value ?? []).filter(
+    (a) => env === ALL_AGENTS_VALUE || envOf(a) === env,
+  );
   const next = inEnv.some((a) => a.name === name) ? name : [...inEnv].sort(newest)[0]?.name;
   if (next) pickAgent(next, agentStreamFor(inEnv, next, shownStream.value), env);
 };
