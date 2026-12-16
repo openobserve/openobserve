@@ -147,8 +147,57 @@ pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex
     (format!("http://127.0.0.1:{port}"), heads)
 }
 
+/// Base URL of a local HTTPS server for `localhost` that answers 401 with the `x-key` header it
+/// got, and the values it got; its certificate is written to `cert_file` as PEM, for
+/// `SSL_CERT_FILE`.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn tls_echo_server(
+    cert_file: &std::path::Path,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::sync::Arc;
+
+    use tokio::io::AsyncWriteExt;
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    std::fs::write(cert_file, made.cert.pem()).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let Ok(mut sock) = acceptor.accept(tcp).await else {
+                continue;
+            };
+            let request = read_request(&mut sock).await;
+            let key = request
+                .lines()
+                .find_map(|line| line.strip_prefix("x-key: "))
+                .unwrap_or_default()
+                .to_string();
+            let body = format!("invalid token {key}");
+            kept.lock().unwrap().push(key);
+            let reply = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(reply.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    (format!("https://localhost:{port}"), seen)
+}
+
 /// The request line and headers; the body is drained so the client never sees a reset.
-async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
+async fn read_request(sock: &mut (impl tokio::io::AsyncRead + Unpin)) -> String {
     use tokio::io::AsyncReadExt;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];

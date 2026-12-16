@@ -15,10 +15,7 @@
 
 use config::{
     get_config,
-    meta::{
-        destinations::{Destination, DestinationType, Email, Module, Template},
-        secret_refs::mentions_secrets,
-    },
+    meta::destinations::{Destination, DestinationType, Email, Module, Template},
 };
 use db::{
     self,
@@ -250,16 +247,6 @@ pub async fn save_in(
     create: bool,
     by: &str,
 ) -> Result<Destination, DestinationError> {
-    // Pipelines send per batch with no cache yet, so a ref there is refused until they do.
-    if let Module::Pipeline { endpoint } = &destination.module
-        && endpoint
-            .headers
-            .iter()
-            .flatten()
-            .any(|(_, v)| mentions_secrets(v))
-    {
-        return Err(DestinationError::PipelineSecretRef);
-    }
     // First validate the `destination` according to its `destination_type`
     match &mut destination.module {
         Module::Alert {
@@ -1323,24 +1310,6 @@ mod tests {
                 }),
             },
         }
-    }
-
-    #[tokio::test]
-    async fn a_pipeline_destination_refuses_a_header_ref_before_anything_else() {
-        let endpoint = Endpoint {
-            url: "https://example.com/ingest".to_string(),
-            headers: Some([("X-Key".to_string(), "{{secrets.K}}".to_string())].into()),
-            ..Default::default()
-        };
-        let pipeline = Destination {
-            org_id: "default".to_string(),
-            name: "pipe".to_string(),
-            module: Module::Pipeline { endpoint },
-            ..Default::default()
-        };
-        let err = save("pipe", pipeline, true).await.unwrap_err();
-        assert!(matches!(err, DestinationError::PipelineSecretRef), "{err}");
-        assert!(err.to_string().contains("pipeline"), "{err}");
     }
 
     #[cfg(feature = "enterprise")]
