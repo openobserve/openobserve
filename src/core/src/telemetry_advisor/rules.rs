@@ -799,6 +799,11 @@ mod tests {
             describe(&two),
             "(level IS NULL OR level != 'debug') AND (body IS NULL OR body not contains 'timeout')"
         );
+        assert_eq!(
+            advisor_pipeline_condition(Some(&two), &debug),
+            Some(two.clone()),
+            "a rule already in the pipeline is not added twice"
+        );
         let range = rows(vec![term("code", Operator::GreaterThanEquals, json!(500))]);
         assert_eq!(advisor_pipeline_condition(Some(&two), &range), None);
         let id = advisor_pipeline_id("acme", "app");

@@ -335,11 +335,16 @@ pub fn advisor_pipeline_condition(
     valid: &ValidTarget,
 ) -> Option<ConditionGroup> {
     let kept = kept_condition(valid)?;
-    let mut rules = existing.map(|g| g.conditions.clone()).unwrap_or_default();
-    rules.push(ConditionItem::Group {
+    let rule = ConditionItem::Group {
         logical_operator: LogicalOperator::And,
         conditions: kept.conditions,
-    });
+    };
+    let mut rules = existing.map(|g| g.conditions.clone()).unwrap_or_default();
+    // Stop tracking leaves the group in the pipeline, so applying the rule again must not repeat
+    // it.
+    if !rules.contains(&rule) {
+        rules.push(rule);
+    }
     Some(ConditionGroup {
         filter_type: "group".to_string(),
         logical_operator: LogicalOperator::And,
