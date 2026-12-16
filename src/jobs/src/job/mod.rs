@@ -1312,12 +1312,18 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         stream_type,
                         req,
                     );
+                    let track_total_hits = request.track_total_hits;
                     search_service::search(input)
                     .await
                     .map(|response| {
+                        let total = if track_total_hits {
+                            response.total_hits()
+                        } else {
+                            response.total
+                        };
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {
                             hits: response.hits,
-                            total: response.total,
+                            total,
                             is_partial: response.is_partial,
                             function_error: response.function_error,
                         }

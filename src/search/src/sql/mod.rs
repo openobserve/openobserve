@@ -125,6 +125,8 @@ impl Sql {
             let mut statement = parse_statement(&query.sql)?;
             let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
             query.sql = statement.to_string();
+            // The count is one row, so an offset would skip it.
+            query.from = 0;
         }
         Ok(())
     }
@@ -545,12 +547,14 @@ mod tests {
     fn prepare_query_turns_a_total_hits_search_into_its_count_once() {
         let mut query = Query {
             sql: "SELECT a FROM t WHERE b = 1 ORDER BY _timestamp DESC".to_string(),
+            from: 50,
             track_total_hits: true,
             ..Default::default()
         };
         Sql::prepare_query(&mut query).unwrap();
         let count = "SELECT count(*) AS zo_sql_num FROM t WHERE b = 1";
         assert_eq!(query.sql, count);
+        assert_eq!(query.from, 0);
 
         Sql::prepare_query(&mut query).unwrap();
         assert_eq!(query.sql, count);
