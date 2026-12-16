@@ -63,8 +63,6 @@ pub(super) struct StreamSearchSettings {
     pub(super) redacted: HashSet<String>,
     /// An FTS field is redacted, so `_all` holds raw values and cannot answer a filter.
     pub(super) fts_index_disabled: bool,
-    /// Stored stream schema indexes `_all_values`, so `_all` may omit long field values.
-    pub(super) all_values_fts: bool,
 }
 
 impl StreamSearchSettings {
@@ -86,43 +84,30 @@ impl StreamSearchSettings {
             raw,
         )
         .await?;
-        let db_schema = infra::schema::get(org_id, &stream_name, source.stream_type)
-            .await
-            .unwrap_or_else(|_| arrow_schema::Schema::empty());
-        Ok(Self::from_schemas(
-            source.stream_type,
-            &source.schema,
-            &db_schema,
-            &req.index_info,
-            redaction,
-        ))
-    }
-
-    pub(super) fn from_schemas(
-        stream_type: StreamType,
-        query_schema: &arrow_schema::Schema,
-        db_schema: &arrow_schema::Schema,
-        index_info: &proto::cluster_rpc::IndexInfo,
-        redaction: ScanRedaction,
-    ) -> Self {
         let redacted: HashSet<String> = redaction.redacted_columns().into_iter().collect();
-        let schema_fields: HashMap<_, _> = query_schema
+        let schema_fields: HashMap<_, _> = source
+            .schema
             .fields()
             .iter()
             .map(|field| (field.name(), field))
             .collect();
-        let settings = unwrap_stream_settings(db_schema);
-        let configured_fts = get_stream_setting_fts_fields(&settings);
-        let db_fts_fields = configured_fts
-            .iter()
-            .filter(|v| db_schema.field_with_name(v).is_ok_and(is_utf8_field))
-            .cloned()
-            .collect_vec();
-        let fts_fields = configured_fts
+        let db_schema = infra::schema::get(org_id, &stream_name, source.stream_type)
+            .await
+            .unwrap_or_else(|_| arrow_schema::Schema::empty());
+        let settings = unwrap_stream_settings(&db_schema);
+        let fts_fields = get_stream_setting_fts_fields(&settings)
             .into_iter()
-            .filter(|v| schema_fields.get(v).is_some_and(|f| is_utf8_field(f)))
+            .filter(|v| {
+                schema_fields
+                    .get(v)
+                    .map(|f| {
+                        [DataType::Utf8, DataType::Utf8View, DataType::LargeUtf8]
+                            .contains(f.data_type())
+                    })
+                    .unwrap_or_default()
+            })
             .collect_vec();
-        let index_fields = get_stream_setting_index_fields(&settings, stream_type)
+        let index_fields = get_stream_setting_index_fields(&settings, source.stream_type)
             .into_iter()
             .filter(|v| schema_fields.contains_key(v) && !redacted.contains(v))
             .collect_vec();
@@ -130,18 +115,17 @@ impl StreamSearchSettings {
             .into_iter()
             .filter(|v| schema_fields.contains_key(v))
             .collect_vec();
-        let search_partition_keys = index_info
+        let search_partition_keys = req
+            .index_info
             .equal_keys
             .iter()
             .filter(|v| schema_fields.contains_key(&v.key) && !redacted.contains(&v.key))
             .map(|v| (v.key.to_string(), v.value.to_string()))
             .collect();
-        let fts_index_disabled = db_fts_fields.iter().any(|f| redacted.contains(f))
-            || fts_fields.iter().any(|f| redacted.contains(f));
-        let all_values_fts = db_fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME);
-        Self {
+        let fts_index_disabled = fts_fields.iter().any(|f| redacted.contains(f));
+        Ok(Self {
             settings,
-            stream_type,
+            stream_type: source.stream_type,
             fts_fields,
             index_fields,
             bloom_fields,
@@ -149,8 +133,7 @@ impl StreamSearchSettings {
             redaction,
             redacted,
             fts_index_disabled,
-            all_values_fts,
-        }
+        })
     }
 
     /// An index shortcut returning terms of a redacted field would return raw values.
@@ -187,20 +170,11 @@ impl StreamSearchSettings {
         index_updated_at
     }
 
-    fn field_indexed_since(&self, field: &String, start_time: i64) -> bool {
-        get_stream_setting_index_updated_at_for_fields(
-            &self.settings,
-            self.stream_type,
-            std::slice::from_ref(field),
-            0,
-        ) <= start_time
-    }
-
     /// FTS fields `match_all` searches: `_all_values` alone once it covers `start_time`.
     pub(super) fn match_all_fts_fields(&self, start_time: i64) -> &[String] {
         if !self.fts_index_disabled
             && let Some(field) = self.fts_fields.iter().find(|f| *f == ALL_VALUES_COL_NAME)
-            && self.field_indexed_since(field, start_time)
+            && self.fts_field_indexed_since(field, start_time)
         {
             std::slice::from_ref(field)
         } else {
@@ -210,22 +184,28 @@ impl StreamSearchSettings {
 
     /// FTS fields whose terms are in `_all` for every row at or after `start_time`.
     pub(super) fn fts_fields_indexed_since(&self, start_time: i64) -> HashSet<String> {
-        // `_all_values` can omit long strings, so its terms cannot prune LIKE on the original
-        // field.
-        if self.fts_index_disabled
-            || self.all_values_fts
-            || self.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME)
-        {
+        // `_all` built from `_all_values` alone omits long strings, so it cannot prune LIKE
+        if self.fts_index_disabled || self.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME) {
             return HashSet::new();
         }
         self.fts_fields
             .iter()
             .filter(|field| {
                 // a field that is also a secondary index keeps its terms out of `_all`
-                !self.index_fields.contains(*field) && self.field_indexed_since(field, start_time)
+                !self.index_fields.contains(*field)
+                    && self.fts_field_indexed_since(field, start_time)
             })
             .cloned()
             .collect()
+    }
+
+    fn fts_field_indexed_since(&self, field: &String, start_time: i64) -> bool {
+        get_stream_setting_index_updated_at_for_fields(
+            &self.settings,
+            self.stream_type,
+            std::slice::from_ref(field),
+            0,
+        ) <= start_time
     }
 }
 
@@ -480,13 +460,6 @@ async fn get_file_list_by_ids(
     files.par_sort_unstable_by(|a, b| a.key.cmp(&b.key));
     files.dedup_by(|a, b| a.key == b.key);
     Ok((files, start.elapsed().as_millis() as usize))
-}
-
-fn is_utf8_field(field: &arrow_schema::Field) -> bool {
-    matches!(
-        field.data_type(),
-        DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8
-    )
 }
 
 fn split_metadata_count_files(

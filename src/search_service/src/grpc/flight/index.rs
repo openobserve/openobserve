@@ -418,45 +418,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn like_skips_index_pruning_when_leader_omits_all_values_from_query_schema() {
-        let query_schema = Schema::new(vec![
-            Field::new("_timestamp", DataType::Int64, false),
-            Field::new("service", DataType::Utf8, false),
-            Field::new("message", DataType::Utf8, false),
-        ]);
-        let stored = StreamSettings {
-            index_all_values: true,
-            ..Default::default()
-        };
-        let mut metadata = std::collections::HashMap::new();
-        metadata.insert(
-            "settings".to_string(),
-            serde_json::to_string(&stored).unwrap(),
-        );
-        let db_schema = Schema::new_with_metadata(
-            vec![
-                Field::new("_timestamp", DataType::Int64, false),
-                Field::new("service", DataType::Utf8, false),
-                Field::new("message", DataType::Utf8, false),
-                Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
-            ],
-            metadata,
-        );
-        let settings = StreamSearchSettings::from_schemas(
-            StreamType::Logs,
-            &query_schema,
-            &db_schema,
-            &IndexInfo::default(),
-            Default::default(),
-        );
-        assert!(!settings.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME));
-        let range = (BASE_TIME.timestamp_micros(), i64::MAX);
-        let sql = "SELECT count(*) FROM default WHERE message LIKE '%timeout%'";
-        let (_, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
-        assert!(index.condition.is_none());
-    }
-
-    #[tokio::test]
     async fn test_apply_index_rules_like_needs_fts_field_older_than_query() {
         let sql = "SELECT count(*) FROM default WHERE message LIKE '%timeout%'";
         let start = BASE_TIME.timestamp_micros() + 100;

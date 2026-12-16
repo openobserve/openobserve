@@ -277,7 +277,11 @@ fn all_values_of(record: &Map<String, Value>, max_len: usize) -> String {
             !DERIVED.contains(&k.as_str())
                 && (max_len == 0 || v.as_str().is_none_or(|s| s.len() <= max_len))
         })
-        .map(|(_, v)| v)
+        // a JSON-escaped string would glue `\n` to the next word and hide it from the tokenizer
+        .map(|(_, v)| match v {
+            Value::String(s) => Cow::Borrowed(s.as_str()),
+            v => Cow::Owned(v.to_string()),
+        })
         .join(" ")
 }
 
@@ -983,6 +987,23 @@ mod tests {
         assert!(acks_after_flush("_o2_ai_factory_rack"));
         assert!(acks_after_flush("_o2_ai_factory_workload_1h"));
         assert!(!acks_after_flush("default"));
+    }
+
+    #[test]
+    fn all_values_keeps_strings_raw() {
+        let record = json!({
+            "_timestamp": 1,
+            "message": "first\nsecond \"quoted\"",
+            "code": 7,
+            "long": "x".repeat(40),
+        });
+        let record = record.as_object().unwrap();
+        let mut values = all_values_of(record, 30)
+            .split(' ')
+            .map(String::from)
+            .collect_vec();
+        values.sort();
+        assert_eq!(values, ["\"quoted\"", "7", "first\nsecond"]);
     }
 
     #[test]

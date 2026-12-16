@@ -30,7 +30,6 @@ use tantivy::indexer::merge_indices;
 use tokio::task::JoinHandle;
 use vortex::{
     VortexSessionDefault,
-    arrow::ArrowSessionExt,
     file::OpenOptionsSessionExt,
     io::{
         runtime::{BlockingRuntime, single::SingleThreadRuntime},
@@ -82,26 +81,16 @@ pub(super) async fn build_index<D: tantivy::Directory + Send + Sync + 'static>(
         }
         FileFormat::Vortex => {
             let buf_meta = buf.clone();
-            let (row_count, all_values_complete): (u64, bool) =
-                tokio::task::spawn_blocking(move || -> Result<(u64, bool), Error> {
-                    let runtime = SingleThreadRuntime::default();
-                    let session = VortexSession::default().with_handle(runtime.handle());
-                    let vxf = session
-                        .open_options()
-                        .open_buffer(buf_meta)
-                        .context("failed to open vortex file for row_count")?;
-                    let non_null = session
-                        .arrow()
-                        .to_arrow_schema(vxf.dtype())
-                        .ok()
-                        .and_then(|s| s.field_with_name(config::ALL_VALUES_COL_NAME).ok().cloned())
-                        .is_some_and(|f| !f.is_nullable());
-                    Ok((vxf.row_count(), non_null))
-                })
-                .await??;
-            if all_values_complete {
-                index_schema.prefer_all_values();
-            }
+            let row_count: u64 = tokio::task::spawn_blocking(move || -> Result<u64, Error> {
+                let runtime = SingleThreadRuntime::default();
+                let session = VortexSession::default().with_handle(runtime.handle());
+                session
+                    .open_options()
+                    .open_buffer(buf_meta)
+                    .context("failed to open vortex file for row_count")
+                    .map(|vxf| vxf.row_count())
+            })
+            .await??;
 
             let chunk_size = PARQUET_MAX_ROW_GROUP_SIZE as u64;
             let num_chunks = row_count.div_ceil(chunk_size) as usize;
@@ -247,8 +236,7 @@ where
     Ok(Some(merged))
 }
 
-/// Pre-switch or merged files can omit `_all_values` or carry NULL rows that still need regular
-/// FTS.
+/// Merged files can omit `_all_values` or carry NULL rows that still need regular FTS.
 fn parquet_all_values_complete(metadata: &ParquetMetaData) -> bool {
     let Some(col_idx) = metadata
         .file_metadata()
