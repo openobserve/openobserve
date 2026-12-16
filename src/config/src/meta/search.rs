@@ -158,9 +158,8 @@ pub struct AgentOptions {
     /// array. Tabular results shrink to ~60% of their JSON token cost as csv.
     #[serde(default)]
     pub output_format: OutputFormat,
-    /// Query execution mode. `partition` runs the partitioned streaming pipeline
-    /// (per-partition early termination, streaming-aggs cache) and collects
-    /// the result into this single response.
+    /// Query execution mode, `partition` by default; `default` asks for one search over the
+    /// whole window.
     #[serde(default)]
     pub mode: AgentSearchMode,
 }
@@ -168,12 +167,12 @@ pub struct AgentOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentSearchMode {
-    /// One search over the whole window.
+    /// One search over the whole window; `default` on the wire, which existing clients send.
+    #[serde(rename = "default")]
+    WholeWindow,
+    /// Partitioned execution: scans partition by partition, stops early once enough rows are
+    /// collected, and aggregation queries accumulate streaming-aggs cache per partition.
     #[default]
-    Default,
-    /// Partitioned execution: the SSE-era backend partition loop scans
-    /// partition by partition, stops early once enough rows are collected,
-    /// and aggregation queries accumulate streaming-aggs cache per partition.
     Partition,
 }
 
@@ -3629,5 +3628,18 @@ mod tests {
         let json = r#"{"sql":[],"start_time":0,"end_time":100}"#;
         let req: MultiStreamRequest = serde_json::from_str(json).unwrap();
         assert!(req.sql.is_empty());
+    }
+
+    #[test]
+    fn agent_search_mode_defaults_to_partition_and_default_selects_the_whole_window() {
+        let opts: AgentOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(opts.mode, AgentSearchMode::Partition);
+
+        let opts: AgentOptions = serde_json::from_str(r#"{"mode":"default"}"#).unwrap();
+        assert_eq!(opts.mode, AgentSearchMode::WholeWindow);
+        assert_eq!(
+            serde_json::to_value(AgentSearchMode::WholeWindow).unwrap(),
+            "default"
+        );
     }
 }

@@ -40,7 +40,7 @@ impl SearchVrl {
         org_id: &str,
         stream_names: Vec<String>,
     ) -> Option<Self> {
-        let vrl = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()))?;
+        let vrl = query_fn.map(decode)?;
         if vrl.trim().is_empty() {
             return None;
         }
@@ -105,6 +105,11 @@ pub(crate) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, Stri
         program: program.program,
         fields: program.fields,
     })
+}
+
+/// Whether a request's VRL, base64 or plain, runs once over the whole result as one array.
+pub(crate) fn is_result_array(query_fn: Option<&str>) -> bool {
+    query_fn.is_some_and(|v| RESULT_ARRAY.is_match(decode(v).trim()))
 }
 
 /// Whether the VRL is marked `#ResultArray#SkipVRL#`, so it runs on the whole result, not per row.
@@ -199,6 +204,10 @@ pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
         .is_object()
         .then(|| config::utils::flatten::flatten(value).ok())
         .flatten()
+}
+
+fn decode(query_fn: &str) -> String {
+    base64::decode_url(query_fn).unwrap_or_else(|_| query_fn.to_string())
 }
 
 #[cfg(test)]

@@ -172,7 +172,9 @@ pub async fn search(
     let use_partition_mode = req
         .agent_options
         .as_ref()
-        .is_some_and(|o| o.mode == AgentSearchMode::Partition);
+        .map(|o| o.mode)
+        .unwrap_or_default()
+        == AgentSearchMode::Partition;
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
