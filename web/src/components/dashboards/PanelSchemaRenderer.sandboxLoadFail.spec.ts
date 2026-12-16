@@ -113,6 +113,9 @@ describe("PanelSchemaRenderer when the custom chart sandbox chunk fails to load"
     );
     expect(wrapper.find('[data-test="dashboard-custom-chart-sandbox"]').exists()).toBe(false);
     expect(wrapper.text()).toContain(i18n.global.t("emptyState.loadError.title"));
+    // A retry cannot work before the page reloads, so the panel asks for that and offers no button.
+    expect(wrapper.text()).toContain(i18n.global.t("emptyState.loadError.reloadPage"));
+    expect(wrapper.find('[data-test="o2-empty-state-action-retry"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });

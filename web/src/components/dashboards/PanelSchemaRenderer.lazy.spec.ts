@@ -18,10 +18,11 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
 
 // Counts loads of the real sandbox renderer, so a test can see when its chunk is requested.
-const sandbox = vi.hoisted(() => ({ loads: 0 }));
+const sandbox = vi.hoisted(() => ({ loads: 0, gate: Promise.resolve() as Promise<void> }));
 const loader = vi.hoisted(() => ({ data: null as any, settled: null as any }));
 vi.mock("@/components/dashboards/panels/CustomChartSandboxRenderer.vue", async (importOriginal) => {
   sandbox.loads++;
+  await sandbox.gate;
   return importOriginal();
 });
 vi.mock("@/composables/dashboard/usePanelDataLoader", () => ({
@@ -52,7 +53,7 @@ import store from "@/test/unit/helpers/store";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
 
 const CODE = "var option = { series: [] };";
-const mountPanel = async (type: string) => {
+const mountPanel = async (type: string, beforeAnswer = async () => {}) => {
   const wrapper = mount(PanelSchemaRenderer, {
     attachTo: document.body,
     props: {
@@ -80,12 +81,16 @@ const mountPanel = async (type: string) => {
     },
   });
   await flushPromises();
+  await beforeAnswer();
   loader.data.value = [[{ count: 1 }]];
   loader.settled.value = true;
   return wrapper;
 };
 
-describe("PanelSchemaRenderer custom chart sandbox loading", () => {
+// The sandbox is a large module, which a busy runner can take seconds to load.
+const SLOW = { timeout: 20000 };
+
+describe("PanelSchemaRenderer custom chart sandbox loading", { timeout: 60000 }, () => {
   it("mounts a non-custom panel without loading the sandbox module", async () => {
     vi.mocked(convertPanelData).mockResolvedValue({ chartType: "line", options: {} } as any);
     const wrapper = await mountPanel("line");
@@ -99,8 +104,17 @@ describe("PanelSchemaRenderer custom chart sandbox loading", () => {
   it("renders a custom chart panel through the sandbox once its chunk loads", async () => {
     const run = { code: CODE, data: [[{ count: 1 }]], panelId: "panel-custom_chart" };
     vi.mocked(convertPanelData).mockResolvedValue({ chartType: "custom_chart", run } as any);
-    const wrapper = await mountPanel("custom_chart");
-    await vi.waitFor(() => expect(wrapper.find("iframe").exists()).toBe(true));
+    let arrive = () => {};
+    sandbox.gate = new Promise((resolve) => (arrive = resolve));
+    // Asked for at once, before the query has an answer.
+    const wrapper = await mountPanel("custom_chart", () =>
+      vi.waitFor(() => expect(sandbox.loads).toBe(1)),
+    );
+    const placeholder = () => wrapper.findComponent({ name: "PanelChartPlaceholder" }).exists();
+    await vi.waitFor(() => expect(placeholder()).toBe(true), SLOW);
+    arrive();
+    await vi.waitFor(() => expect(wrapper.find("iframe").exists()).toBe(true), SLOW);
+    expect(placeholder()).toBe(false);
 
     expect(sandbox.loads).toBe(1);
     const iframe = wrapper.find("iframe");
