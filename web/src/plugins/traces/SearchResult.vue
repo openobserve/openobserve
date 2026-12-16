@@ -375,6 +375,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @open-group="(term: string) => $emit('open-group', term)"
           @update:count="(count: number | null) => (groupsCount = count)"
           @update:loading="(busy: boolean) => (groupsLoading = busy)"
+          @update:fetching="$emit('groups-fetching', $event)"
         />
         <TracesSearchResultList
           v-else
@@ -576,6 +577,7 @@ export default defineComponent({
     "metrics:show-spans",
     "metrics:group-by",
     "request:stream-change",
+    "groups-fetching",
   ],
   methods: {
     toggleErrorOnly() {
