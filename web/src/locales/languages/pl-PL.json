@@ -20651,7 +20651,7 @@
       "cost": "Koszt",
       "model": "Model",
       "errors": "Błędy",
-      "turnsWithoutErrorsHidden": "Ukryto {n} tur bez błędów",
+      "turnsWithoutErrorsHidden": "Ukryto 1 turę bez błędów | Ukryto {n} tur bez błędów",
       "noSpansLoaded": "Nie załadowano żadnych spanów dla tego trace.",
       "noLlmTurns": "Nie wykryto żadnych tur LLM. Ten trace nie zawiera spanów z",
       "system": "System",
