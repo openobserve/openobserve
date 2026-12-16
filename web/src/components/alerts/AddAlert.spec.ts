@@ -39,7 +39,6 @@ import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
 import AlertIntentStart from "./AlertIntentStart.vue";
 import { buildEventFill, buildMetricFill } from "@/utils/alerts/alertIntents";
 import { useIntentState } from "@/composables/alerts/useIntentState";
-import { queryClient } from "@/composables/query/queryClient";
 
 // Shared so the SQL → stream-name sync tests can parse a FROM clause and fail a
 // stream lookup; the defaults match the old per-call mocks.
