@@ -3035,7 +3035,7 @@ const onJumpToTracesStreamData = (fromUs: number, toUs: number) => {
   searchObj.data.datetime.startTime = fromUs;
   searchObj.data.datetime.endTime = toUs;
   searchObj.data.datetime.type = "absolute";
-  // Muted, because the picker would echo the window back rounded and marked as the user's own change.
+  // Muted, because the picker would echo the window back in whole seconds, marked as the user's own change.
   void syncSavedViewDateTime({ ...searchObj.data.datetime });
   runQueryFn();
 };
