@@ -19,8 +19,8 @@ use std::collections::HashMap;
 
 use config::meta::alerts::incidents::AlertKind;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    sea_query::OnConflict,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    Set, sea_query::OnConflict,
 };
 
 use super::entity::{
@@ -291,8 +291,6 @@ pub async fn past_causes(
     exclude: &str,
     limit: u64,
 ) -> Result<Vec<Option<String>>, errors::Error> {
-    use sea_orm::QueryTrait;
-
     let db = get_orm_client_ro().await;
     let holding = |alert: &str| {
         alert_incident_alerts::Entity::find()

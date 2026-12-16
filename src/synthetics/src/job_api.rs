@@ -2896,6 +2896,7 @@ async fn resolve_alert<C: sea_orm::ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
+    use crate::alerting::RunClass as A;
     mod attempt_binding {
         use infra::table::entity::synthetics_jobs::{ActiveModel, Entity};
         use sea_orm::{
@@ -3401,7 +3402,6 @@ mod tests {
     fn a_confirm_run_alerts_on_its_merged_vote() {
         use config::meta::synthetics::RunClass as C;
 
-        use crate::alerting::RunClass as A;
         let classify = |class, flaky| {
             let (status, reason, source) = super::merged_alert_input(class, flaky);
             crate::alerting::classify(Some(status), 1, source, reason)

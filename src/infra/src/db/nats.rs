@@ -1310,6 +1310,7 @@ fn use_kv_watcher(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned};
 
     #[tokio::test]
     async fn test_collect_keys_fails_on_stream_error() {
@@ -1392,10 +1393,6 @@ mod tests {
             crate::table::service_versions::sqlite_and_postgres_for_tests("alias_fence_takeover")
                 .await
         {
-            use crate::table::service_name_aliases::{
-                list, put_learned_batch, upsert, upsert_learned,
-            };
-
             crate::table::service_versions::create_tables_for_tests(&conn)
                 .await
                 .unwrap();

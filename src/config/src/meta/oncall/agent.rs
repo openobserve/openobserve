@@ -1108,7 +1108,10 @@ pub fn is_false_suppress(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::subject::{SubjectRef, SubjectType},
+        *,
+    };
 
     const P1: AlertPriority = AlertPriority::P1;
     const P2: AlertPriority = AlertPriority::P2;
@@ -2521,8 +2524,6 @@ mod tests {
     /// verdict about *this* firing. Nothing here is a standing mute.
     #[test]
     fn test_suppression_only_applies_to_a_gated_firing_for_an_opted_in_team() {
-        use super::super::subject::{SubjectRef, SubjectType};
-
         let p = everything_enabled();
         let at = FIRED_AT + 4 * SECOND;
         let v = verdict(PageAction::Suppress, None);

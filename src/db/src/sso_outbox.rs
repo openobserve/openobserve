@@ -678,6 +678,8 @@ mod tests {
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
+    use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
+
     use super::*;
 
     // How many re-puts of an outbox entry fail before they succeed again.
@@ -706,8 +708,6 @@ mod tests {
     // until a sweep resends the key as it stands; another region then applies it.
     #[tokio::test]
     async fn a_write_whose_send_failed_is_resent_by_the_sweep() {
-        use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
-
         let _ = infra::db::create_table().await;
         let db = get_db().await;
         let queue = Queue::default();

@@ -1643,6 +1643,8 @@ pub(crate) fn is_dashboard_permitted(
 
 #[cfg(test)]
 mod tests {
+    use std::hash::{Hash, Hasher};
+
     use config::meta::dashboards::v8;
 
     use super::*;
@@ -2109,8 +2111,6 @@ mod tests {
 
     #[test]
     fn annotation_leaf_without_case_insensitive_round_trips_unchanged() {
-        use std::hash::{Hash, Hasher};
-
         let json =
             r#"{"column":"level","operator":"Contains","value":"err","logicalOperator":"AND"}"#;
         let leaf: v8::AnnotationConditionLeaf = serde_json::from_str(json).unwrap();

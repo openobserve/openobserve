@@ -44,6 +44,8 @@
 //!   for a count SLI and an absence of measurement for a time-slice one.
 //! * **Ingest-boundary validation**, so non-finite values never reach a slice.
 
+use std::collections::HashSet;
+
 use super::SliType;
 
 /// One row of the `slo_slices` stream.
@@ -173,8 +175,6 @@ pub fn fill_gaps(
     template: &SliceRow,
     sli_type: SliType,
 ) -> Vec<SliceRow> {
-    use std::collections::HashSet;
-
     if gap_fill_policy(sli_type) == GapFill::Nothing {
         return observed;
     }

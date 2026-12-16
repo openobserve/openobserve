@@ -58,7 +58,23 @@ mod tests {
         },
     };
     use enrichment_data::enrichment::storage::{Values, local};
-    use infra::schema::{STREAM_SCHEMAS, STREAM_SCHEMAS_LATEST};
+    use infra::{
+        schema::{STREAM_SCHEMAS, STREAM_SCHEMAS_LATEST},
+        table::entity::{
+            ai_chat_sessions, gen_ai_agents, llm_annotation_queue_bindings,
+            llm_annotation_queue_items, llm_annotation_queues, llm_dataset_items, llm_datasets,
+            llm_experiment_slot_retries, llm_experiments, llm_idempotency_records,
+            llm_playground_snapshots, llm_secrets, oncall_delivery_reads, oncall_overrides,
+            oncall_ownership_rules, oncall_policies, oncall_response_events,
+            oncall_response_reports, oncall_responses, oncall_routing_config, oncall_schedules,
+            oncall_team_members, oncall_unavailability, oncall_unrouted_signals,
+            oncall_user_contacts, org_ai_toolsets,
+            organizations::{Column, Entity},
+            providers, score_configs, scorers, status_page_component_checks,
+            status_page_components, status_page_notice_components, status_page_notice_updates,
+            status_page_notices,
+        },
+    };
     use ingestion_common::IngestionResponse;
     use openobserve::migration;
     use openobserve_api_grpc::handler::grpc::{
@@ -88,6 +104,7 @@ mod tests {
     };
     use prost::Message;
     use proto::{cluster_rpc::search_server::SearchServer, prometheus_rpc};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
     use search_service::SEARCH_SERVER;
     use serde_json::json;
     use tonic::codec::CompressionEncoding;
@@ -1242,11 +1259,6 @@ mod tests {
     }
 
     async fn seed_llm_rows(org: &str) -> String {
-        use infra::table::entity::{
-            llm_annotation_queue_bindings, llm_annotation_queue_items, llm_annotation_queues,
-            llm_dataset_items, llm_datasets, llm_experiment_slot_retries, llm_experiments,
-            llm_idempotency_records, llm_playground_snapshots, score_configs,
-        };
         use sea_orm::Set;
 
         let now = Utc::now().timestamp_micros();
@@ -1412,9 +1424,6 @@ mod tests {
     }
 
     async fn seed_ai_rows(org: &str, now: i64) {
-        use infra::table::entity::{
-            gen_ai_agents, llm_secrets, org_ai_toolsets, providers, scorers,
-        };
         use sea_orm::Set;
 
         let id = config::ider::generate;
@@ -1619,12 +1628,6 @@ mod tests {
     }
 
     async fn seed_oncall_rows(org: &str, team: String) -> (String, String, String) {
-        use infra::table::entity::{
-            oncall_delivery_reads, oncall_overrides, oncall_ownership_rules, oncall_policies,
-            oncall_response_events, oncall_response_reports, oncall_responses,
-            oncall_routing_config, oncall_schedules, oncall_team_members, oncall_unavailability,
-            oncall_unrouted_signals, oncall_user_contacts,
-        };
         use sea_orm::Set;
 
         let now = Utc::now().timestamp_micros();
@@ -1764,11 +1767,6 @@ mod tests {
     }
 
     async fn seed_status_page_rows(org: &str, check_id: &str) {
-        use infra::table::entity::{
-            status_page_component_checks, status_page_components, status_page_notice_components,
-            status_page_notice_updates, status_page_notices,
-        };
-
         let slug = insert_public_status_page(org).await;
         let page = infra::table::status_pages::get_page_by_slug_any(&slug)
             .await
@@ -3636,12 +3634,6 @@ mod tests {
 
     /// Only tombstones older than the cutoff are listed, and removal frees the id.
     async fn assert_tombstone_sweep(org: &str) {
-        use infra::table::entity::{
-            ai_chat_sessions,
-            organizations::{Column, Entity},
-        };
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
-
         let now = Utc::now().timestamp_micros();
         let month_ago = now - Duration::days(30).num_microseconds().unwrap();
         let fresh = infra::table::organizations::list_expired_tombstone_rows(month_ago)
@@ -3765,9 +3757,6 @@ mod tests {
 
     /// A status eviction must also drop a node's cached row, or a swept id stays refused there.
     async fn assert_eviction_drops_cached_row(org: &str) {
-        use infra::table::entity::organizations::{Column, Entity};
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
         assert_eq!(
             infra::table::organizations::get(org).await.unwrap().status,
             "deleted",
@@ -4334,7 +4323,6 @@ mod tests {
 
     async fn e2e_drain_stalled_row_is_marked_failed() {
         use infra::table::entity::org_cleanup_tasks::{Column, Entity};
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
         let org = format!("t5stall{}", run_suffix());
         add_tasks(&org, &[("drain_deleted_files", 250)]).await;

@@ -206,12 +206,12 @@ fn starter(shape: StarterShape, slots: Vec<Slot>, stream_type: &str, stream_name
 
 #[cfg(test)]
 mod tests {
+    use StarterShape::*;
+
     use super::*;
 
     #[test]
     fn starters_need_a_field_of_their_slot_type_and_point_into_the_prefill() {
-        use StarterShape::*;
-
         let field = |n: &str, t: DataType| (n.to_string(), t);
         let mixed = [
             field("_timestamp", DataType::Int64),

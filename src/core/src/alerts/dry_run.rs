@@ -1355,6 +1355,7 @@ async fn count_series(org_id: &str, metric: &str, (start, end): (i64, i64)) -> u
 mod tests {
     use std::collections::BTreeMap;
 
+    use CheckState::*;
     use config::{
         meta::alerts::{
             AggFunction, Aggregation, Condition, Operator, QueryType, TriggerEvalResults,
@@ -1510,8 +1511,6 @@ mod tests {
     /// Compare-with-past + function: the scheduler decides on the rows the function returned.
     #[tokio::test]
     async fn compare_alert_waits_must_last_then_holds_for_notify_at_most_every() {
-        use CheckState::*;
-
         let mut alert = Alert::default();
         alert.query_condition.query_type = QueryType::SQL;
         alert.query_condition.sql = Some("SELECT * FROM t".into());
@@ -1607,8 +1606,6 @@ mod tests {
 
     #[tokio::test]
     async fn grouped_alert_waits_must_last_then_pages_each_group_once_per_silence() {
-        use CheckState::*;
-
         let mut alert = per_service_alert();
         alert.pending_period_sec = 300;
         alert.trigger_condition.period = 5;
@@ -1656,8 +1653,6 @@ mod tests {
 
     #[tokio::test]
     async fn promql_series_alert_keeps_firing_then_clears_and_errors_carry_state() {
-        use CheckState::*;
-
         let mut alert = Alert::default();
         alert.stream_type = config::meta::stream::StreamType::Metrics;
         alert.query_condition.query_type = QueryType::PromQL;

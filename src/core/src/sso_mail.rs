@@ -247,6 +247,8 @@ fn spaced(code: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use db::sso_binding::BindingState::{Bound, Provisional};
+
     use super::*;
 
     const AT: i64 = 1_795_862_520_000_000;
@@ -307,8 +309,6 @@ mod tests {
 
     #[test]
     fn the_added_email_says_how_and_whom_to_contact() {
-        use db::sso_binding::BindingState::{Bound, Provisional};
-
         for (how, user_agent, want, browser) in [
             (
                 AddedHow::Code,

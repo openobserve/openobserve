@@ -2203,6 +2203,7 @@ async fn reload(email: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sso_lock::{LockKey, WritersBusy, serialized, serialized_within};
 
     #[test]
     fn identity_ids_round_trip_parts_holding_separators() {
@@ -2414,7 +2415,6 @@ mod tests {
     // applies the published events never sees both live, and ends with the old one retired.
     #[tokio::test]
     async fn a_remap_retires_the_old_binding_before_publishing_the_new_one() {
-        use crate::sso_lock::{LockKey, WritersBusy, serialized, serialized_within};
         async fn after_holder<T>(
             holder: &[LockKey<'_>],
             write: impl std::future::Future<Output = anyhow::Result<()>>,

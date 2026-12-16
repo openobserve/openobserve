@@ -26,8 +26,8 @@ use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DbErr, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, Statement, TransactionTrait,
-    UpdateMany,
+    Iterable, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, Statement,
+    TransactionTrait, UpdateMany,
     prelude::Expr,
     sea_query::{Func, LockType, NullOrdering, Query, SimpleExpr},
 };
@@ -988,14 +988,6 @@ pub async fn pages_for_components(
 // re-publishes). Snapshots are never applied here — region-local by design.
 
 pub async fn apply_upsert(org_id: &str, tbl: &str, json: &str) -> Result<(), errors::Error> {
-    use sea_orm::Iterable;
-
-    use super::entity::{
-        status_page_check_snoozes, status_page_component_checks, status_page_components,
-        status_page_notice_components, status_page_notice_updates, status_page_notices,
-        status_pages,
-    };
-
     let conn = get_orm_client_rw().await;
     macro_rules! upsert {
         ($ent:path, $model:ty) => {{

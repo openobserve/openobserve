@@ -64,7 +64,7 @@ use crate::{
     },
     ingestion::feature_writer::{FeatureWriter, SYSTEM_CREATOR},
     ingestion_tokens, self_reporting,
-    users::add_admin_to_org,
+    users::{add_admin_to_org, create_service_account_if_not_exists},
 };
 
 const MASKED_TOKEN: &str = "NOT_AVAILABLE";
@@ -749,10 +749,6 @@ pub async fn create_org(
             // Determine which user to add to the org
             // If service_account is specified, add it instead of the caller
             if let Some(ref service_account_email) = org.service_account {
-                use config::{meta::user::UserRole, utils::rand::generate_random_string};
-
-                use crate::users::create_service_account_if_not_exists;
-
                 // Validate email format
                 if !service_account_email.contains('@') {
                     return Err(anyhow::anyhow!("Invalid service account email format"));
@@ -1806,10 +1802,7 @@ static ENSURE_SYS_RCA_AGENT: std::sync::LazyLock<tokio::sync::Mutex<()>> =
 /// Idempotent: returns Ok(()) immediately if the account already exists.
 #[cfg(feature = "enterprise")]
 pub async fn ensure_sys_rca_agent(org_id: &str) -> Result<(), anyhow::Error> {
-    use config::{meta::user::UserRole, utils::rand::generate_random_string};
     use o2_openfga::authorizer::authz::{get_add_user_to_org_tuples, update_tuples};
-
-    use crate::users::create_service_account_if_not_exists;
 
     let email = sre_agent_email(org_id);
     // Held only while provisioning: the FGA calls below are idempotent and may be slow.

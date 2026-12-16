@@ -1460,6 +1460,7 @@ fn micros_after(start_micros: i64, secs: i64, tolerance: i64) -> Option<i64> {
 #[cfg(test)]
 mod test {
     use chrono::{DateTime, FixedOffset, TimeZone};
+    use chrono_tz::America::Los_Angeles;
 
     use super::*;
 
@@ -2011,7 +2012,6 @@ mod test {
         // Test DST-aware scheduling using specific start_from timestamps
         // This verifies that alerts scheduled during winter vs summer use correct offsets
         use chrono::TimeZone;
-        use chrono_tz::America::Los_Angeles;
 
         // Winter date: January 15, 2025, 10:00 AM UTC (PST period)
         let winter_date = Utc.with_ymd_and_hms(2025, 1, 15, 10, 0, 0).unwrap();
@@ -2084,7 +2084,6 @@ mod test {
         // - DST starts: March 9, 2025 at 2:00 AM (becomes 3:00 AM)
         // - DST ends: November 2, 2025 at 2:00 AM (becomes 1:00 AM)
         use chrono::TimeZone;
-        use chrono_tz::America::Los_Angeles;
 
         let condition = TriggerCondition {
             frequency: 300,
@@ -2154,8 +2153,6 @@ mod test {
 
     #[test]
     fn test_get_next_trigger_time_with_dst_aware_timezone() {
-        use chrono_tz::America::Los_Angeles;
-
         // Test our get_next_trigger_time_non_aligned function with DST-aware timezone
         // This tests the complete flow: timezone string parsing -> offset calculation -> cron
         // scheduling
@@ -2230,7 +2227,6 @@ mod test {
     #[test]
     fn test_cron_next_run_across_dst_change_keeps_local_time() {
         use chrono::TimeZone;
-        use chrono_tz::America::Los_Angeles;
 
         let condition = TriggerCondition {
             frequency_type: FrequencyType::Cron,

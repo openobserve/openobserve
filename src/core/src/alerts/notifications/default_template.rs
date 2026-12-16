@@ -236,6 +236,7 @@ fn same_list(fields: &[ContentField], list: &[(&str, &str)]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use NotificationKind::*;
     use config::meta::alerts::{level::AlertLevel, notification_kind::NotificationKind};
 
     use super::*;
@@ -406,8 +407,6 @@ mod tests {
 
     #[test]
     fn each_kind_shows_only_its_own_fields_under_ten() {
-        use NotificationKind::*;
-
         let labels = |kind: NotificationKind| -> Vec<String> {
             let ctx = example_context(kind, false);
             let content = resolve_content(&compiled_default_content(), &ctx, "slack");

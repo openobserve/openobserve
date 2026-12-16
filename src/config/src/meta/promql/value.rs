@@ -1013,6 +1013,8 @@ fn hash_labels(labels: &Labels, include: impl Fn(&str) -> bool) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::iter::zip;
+
     use float_cmp::approx_eq;
 
     use super::*;
@@ -1382,8 +1384,6 @@ mod tests {
 
     #[test]
     fn test_keep() {
-        use std::iter::zip;
-
         let labels: Labels = generate_test_labels();
 
         let labels_to_include = vec!["a".into(), "b".into()];
@@ -1400,8 +1400,6 @@ mod tests {
 
     #[test]
     fn test_delete() {
-        use std::iter::zip;
-
         let labels: Labels = generate_test_labels();
 
         let labels_to_exclude = vec!["a".into(), "b".into()];
@@ -1418,8 +1416,6 @@ mod tests {
 
     #[test]
     fn test_keep_delete_empty() {
-        use std::iter::zip;
-
         let labels: Labels = generate_test_labels();
 
         let labels_to_exclude = vec![];

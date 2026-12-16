@@ -350,11 +350,10 @@ fn get_deliver_policy(deliver_policy: Option<queue::DeliverPolicy>) -> DeliverPo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::Queue;
 
     #[tokio::test]
     async fn live_consume_is_established_before_new_policy_publish() {
-        use crate::queue::Queue;
-
         if std::env::var("O2_TEST_NATS").as_deref() != Ok("true") {
             return;
         }

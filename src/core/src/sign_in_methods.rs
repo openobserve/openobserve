@@ -1698,6 +1698,10 @@ async fn domain_is_verified(domain: &str) -> anyhow::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use BindingState::Bound;
+    use MethodState::*;
+    use RefusedReason::*;
+
     use super::*;
 
     const ADMIN: &str = "admin@corp.example";
@@ -1943,8 +1947,6 @@ mod tests {
 
     #[test]
     fn writes_recheck_the_domain_and_never_reach_what_an_org_admin_may_not_touch() {
-        use RefusedReason::*;
-
         #[rustfmt::skip]
         let writes = [
             ("verified at write time", acme(), "a@acme.io", true, true),
@@ -2060,8 +2062,6 @@ mod tests {
 
     #[test]
     fn the_list_shows_methods_members_and_counts_per_domain() {
-        use MethodState::*;
-
         let world = World::new(&[
             ("ana@acme.io", true, &[("okta", true), ("google", true)]),
             ("ben@acme.io", true, &[("google", true)]),
@@ -2386,7 +2386,6 @@ mod tests {
     // D3: whom an admin's update tells comes from the pair read under the email lock.
     #[tokio::test]
     async fn an_admin_update_tells_the_account_it_newly_binds() {
-        use BindingState::{Bound, Retired};
         use config::meta::user::UserType;
         let _ = infra::db::create_table().await;
         let _ = infra::table::create_user_tables().await;
@@ -2417,8 +2416,8 @@ mod tests {
         #[rustfmt::skip]
         let rows = [
             ("an admin moves a bound identity", Bound, false, Some(upper_b.as_str()), false, Some(&b)),
-            ("an admin reinstates a retired identity", Retired, false, None, true, Some(&a)),
-            ("a move that leaves the identity retired", Retired, false, Some(b.as_str()), false, None),
+            ("an admin reinstates a retired identity", BindingState::Retired, false, None, true, Some(&a)),
+            ("a move that leaves the identity retired", BindingState::Retired, false, Some(b.as_str()), false, None),
             ("a reinstate of a bound identity", Bound, false, None, true, None),
             ("retirement racing reinstatement: retired after the handler read it", Bound, true, None, true, Some(&a)),
         ];
@@ -2436,7 +2435,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 let retired = Binding {
-                    state: Retired,
+                    state: BindingState::Retired,
                     ..held
                 };
                 db::sso_binding::commit(&retired, Some(revision), EmailGuard::Latest)
