@@ -21,7 +21,14 @@ import type { ActiveFilterValues } from "./activeFilterValues";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { readTracesActiveFilters, writeTracesValueFilters } from "./tracesValueFilters";
 export { buildTracesValueFilter, tracesFilterField } from "./tracesValueFilters";
-import type { FieldPanelSource, PanelField, StreamOption, ValuesRequest } from "./fieldPanel.types";
+import { useStaleFieldCounts } from "./useStaleFieldCounts";
+import type {
+  FieldPanelSource,
+  FieldValuesStatus,
+  PanelField,
+  StreamOption,
+  ValuesRequest,
+} from "./fieldPanel.types";
 
 const STREAM_TYPE = "traces";
 
@@ -76,6 +83,10 @@ export interface TracesFieldSourceOptions {
 export interface TracesFieldSource extends FieldPanelSource {
   /** Fetches every open field again once the page has the new stream's fields and query. */
   refreshOpenFieldValues: () => void;
+  /** Records the query a run sends, so fields opened or recounted later read it. */
+  noteRun: () => void;
+  /** Marks each open field whose counts came from another query than the last run's. */
+  markStaleFields: () => void;
 }
 
 export interface TracesSchemaRow {
@@ -86,6 +97,25 @@ export interface TracesSchemaRow {
 interface TimeRange {
   startTime: number;
   endTime: number;
+}
+
+interface PinnedRequest {
+  offset: number;
+  range: TimeRange;
+  where: string;
+  from: string | undefined;
+  key: string;
+}
+
+interface QueryContext {
+  range: TimeRange;
+  /** A relative range is keyed by its period, so a re-run of "last 1 hour" is the same query. */
+  rangeKey: string;
+  where: string;
+  typed: boolean;
+  scope: string;
+  from: string | undefined;
+  stream: string;
 }
 
 /** Flat traces field list: important fields first, then the schema minus timestamp columns. */
@@ -323,16 +353,41 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
       : resolveTracesFilter(searchObj.data.editorValue, tracesParser.value, streamName.value),
   );
 
+  const fromFor = () => typedSql.value?.fromClause || undefined;
+
+  const currentRange = (): TimeRange => ({
+    startTime: searchObj.data.datetime.startTime,
+    endTime: searchObj.data.datetime.endTime,
+  });
+
+  const liveContext = (): QueryContext => {
+    const datetime = searchObj.data.datetime;
+    return {
+      range: currentRange(),
+      rangeKey:
+        datetime.type === "relative"
+          ? `relative:${datetime.relativeTimePeriod}`
+          : `absolute:${datetime.startTime}-${datetime.endTime}`,
+      where: whereClause.value,
+      typed: !!typedSql.value,
+      scope: activeScopePredicate(searchObj),
+      from: fromFor(),
+      stream: streamName.value,
+    };
+  };
+
   // The scope goes on last, so neither the field's removal nor the span_kind rewrite touches it.
-  const whereFor = (fieldName: string) =>
+  const whereFor = (fieldName: string, context: QueryContext = liveContext()) =>
     withScope(
-      typedSql.value
-        ? stripTypedFieldCondition(whereClause.value, fieldName)
-        : stripFieldCondition(whereClause.value, fieldName),
-      activeScopePredicate(searchObj),
+      context.typed
+        ? stripTypedFieldCondition(context.where, fieldName)
+        : stripFieldCondition(context.where, fieldName),
+      context.scope,
     );
 
-  const fromFor = () => typedSql.value?.fromClause || undefined;
+  // A field's list leaves out its own condition, so an edit to that condition alone changes nothing it reads.
+  const fieldQueryKey = (fieldName: string, context: QueryContext) =>
+    JSON.stringify([context.stream, context.rangeKey, whereFor(fieldName, context), context.from]);
 
   // Parsed from the raw editor text so span_kind labels match the labels the values list shows.
   const activeFilters = computed<ActiveFilterValues>(() =>
@@ -366,17 +421,46 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   // Pinned like the range, so load more, value search and the override page through the query the list opened with.
   const pinnedWhere = ref<Record<string, string>>({});
   const pinnedFrom = ref<Record<string, string | undefined>>({});
+  const pinnedKey = ref<Record<string, string>>({});
+  const lastRun = ref<QueryContext | null>(null);
+  const counts = useStaleFieldCounts<PinnedRequest>({
+    fieldValues,
+    matchesLastRun: (name) => {
+      const run = lastRun.value;
+      return (
+        !run ||
+        run.stream !== streamName.value ||
+        pinnedKey.value[name] === fieldQueryKey(name, run)
+      );
+    },
+    saveRequest: (name) => ({
+      offset: fromPerField.value[name] ?? 0,
+      range: pinnedRange.value[name],
+      where: pinnedWhere.value[name],
+      from: pinnedFrom.value[name],
+      key: pinnedKey.value[name],
+    }),
+    restoreRequest: (name, request) => {
+      fromPerField.value[name] = request.offset;
+      pinnedRange.value[name] = request.range;
+      pinnedWhere.value[name] = request.where;
+      pinnedFrom.value[name] = request.from;
+      pinnedKey.value[name] = request.key;
+    },
+  });
+  const { clearStatus } = counts;
 
-  const pinQuery = (name: string) => {
-    pinnedRange.value[name] = currentRange();
-    pinnedWhere.value[name] = whereFor(name);
-    pinnedFrom.value[name] = fromFor();
+  // Counts follow the results on screen, so an edit not yet run does not change what a field reads.
+  const runContext = (): QueryContext =>
+    lastRun.value?.stream === streamName.value ? lastRun.value : liveContext();
+
+  const pinQuery = (name: string, context: QueryContext = runContext()) => {
+    pinnedRange.value[name] = context.range;
+    pinnedWhere.value[name] = whereFor(name, context);
+    pinnedFrom.value[name] = context.from;
+    pinnedKey.value[name] = fieldQueryKey(name, context);
   };
 
-  const currentRange = (): TimeRange => ({
-    startTime: searchObj.data.datetime.startTime,
-    endTime: searchObj.data.datetime.endTime,
-  });
   const rangeFor = (fieldName: string) => pinnedRange.value[fieldName] ?? currentRange();
 
   const isExpandable = (field: PanelField) =>
@@ -422,6 +506,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const openField = (field: PanelField) => {
     if (!isExpandable(field)) return;
     const name = field.name;
+    clearStatus(name);
     pinQuery(name);
     if (!expandedFields.value.includes(name))
       expandedFields.value = [...expandedFields.value, name];
@@ -438,6 +523,8 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     delete pinnedRange.value[name];
     delete pinnedWhere.value[name];
     delete pinnedFrom.value[name];
+    delete pinnedKey.value[name];
+    clearStatus(name);
     resetFieldValues(name);
     expandedFields.value = expandedFields.value.filter((id) => id !== name);
   };
@@ -478,11 +565,35 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
         closeField(name);
         continue;
       }
-      pinQuery(name);
+      clearStatus(name);
+      pinQuery(name, liveContext());
       if (hasOverride(name)) continue;
       startFieldValues(name, keywordPerField.value[name] ?? "", true);
     }
   };
+
+  const noteRun = () => {
+    lastRun.value = liveContext();
+  };
+
+  const markStaleFields = () => {
+    for (const name of expandedFields.value) {
+      if (hasOverride(name) || counts.isRecounting(name)) continue;
+      counts.markStale(name);
+    }
+  };
+
+  const refreshValues = (name: string) => {
+    if (!expandedFields.value.includes(name) || hasOverride(name)) return;
+    forgetUnfiltered(name);
+    counts.recount(name, () => {
+      pinQuery(name);
+      startFieldValues(name, keywordPerField.value[name] ?? "", true);
+    });
+  };
+
+  const valuesStatus = (field: PanelField): FieldValuesStatus | null =>
+    counts.valuesStatus(field.name);
 
   const valuesRequest = (field: PanelField): ValuesRequest => {
     const range = rangeFor(field.name);
@@ -587,5 +698,9 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     toggleColumn,
     resetColumns,
     refreshOpenFieldValues,
+    noteRun,
+    markStaleFields,
+    valuesStatus,
+    refreshValues,
   };
 }

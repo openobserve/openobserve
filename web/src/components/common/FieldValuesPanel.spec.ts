@@ -1078,4 +1078,51 @@ describe("FieldValuesPanel.vue", () => {
       expect(wrapper.exists()).toBe(true);
     });
   });
+
+  describe("Counts status", () => {
+    const list = () => wrapper.find('[data-test="field-values-panel-scroll"]');
+    const hint = () => wrapper.find('[data-test="field-values-panel-filter-mode-bar"]').text();
+
+    it("looks as before without a status", () => {
+      wrapper = createWrapper();
+      expect(hint()).toContain("Select Filter");
+      expect(list().classes()).not.toContain("opacity-60");
+      expect(wrapper.find('[data-test="field-values-panel-status-text"]').exists()).toBe(false);
+    });
+
+    it.each([
+      ["stale", "Counts from an earlier run"],
+      ["refreshing", "Updating counts…"],
+      ["failed", "Couldn't update counts"],
+    ])("dims the values and names the %s state in the filter bar", (status, text) => {
+      wrapper = createWrapper({ status });
+      expect(wrapper.find('[data-test="field-values-panel-status-text"]').text()).toBe(text);
+      expect(hint()).not.toContain("Select Filter");
+      expect(list().classes()).toContain("opacity-60");
+      expect(wrapper.findAll('[data-test="field-values-panel-value-text"]')).toHaveLength(3);
+    });
+
+    it("keeps a failed recount's old counts with no error row below them", () => {
+      wrapper = createWrapper({
+        status: "failed",
+        fieldValues: buildFieldValues(3, { errMsg: "failed", hasMore: true }),
+      });
+      expect(wrapper.find('[data-test="field-values-panel-load-error"]').exists()).toBe(false);
+      expect(list().classes()).toContain("opacity-60");
+    });
+
+    it("still shows a failed next page on a field whose counts are only stale", () => {
+      wrapper = createWrapper({
+        status: "stale",
+        fieldValues: buildFieldValues(3, { errMsg: "failed", hasMore: true }),
+      });
+      expect(wrapper.find('[data-test="field-values-panel-load-error"]').exists()).toBe(true);
+    });
+
+    it("keeps the selection count over the status text", () => {
+      wrapper = createWrapper({ status: "stale", activeIncludeValues: ["value-1"] });
+      expect(wrapper.find('[data-test="field-values-panel-selection-count"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="field-values-panel-status-text"]').exists()).toBe(false);
+    });
+  });
 });

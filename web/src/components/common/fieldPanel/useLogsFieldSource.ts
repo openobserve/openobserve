@@ -46,7 +46,44 @@ export interface LogsFieldSource extends FieldPanelSource {
   quickPickMoreCount: ComputedRef<number>;
   quickSelectStream: (name: string) => void;
   onPickerHeaderAction: (option: { value?: unknown }) => void;
+  /** Records what a starting run asks and returns its id; nothing reads it until that run succeeds. */
+  noteRun: () => number;
+  /** Called once the run with this id succeeds: marks each open field whose counts came from another query. */
+  markStaleFields: (id: number) => void;
 }
+
+type RunFollower = Pick<LogsFieldSource, "noteRun" | "markStaleFields">;
+
+/**
+ * Follows the grid runs: `note` records a full run as it starts, and the run that settles successfully
+ * marks stale fields. Only the current grid run settles, so the latest note is the one that lands.
+ */
+export const followGridRuns = (
+  source: RunFollower,
+  onRunSettled: (listener: (run: { error: unknown }) => void) => () => unknown,
+): { note: () => void; stop: () => unknown } => {
+  let gridRun: number | undefined;
+  const stop = onRunSettled((run) => {
+    const id = gridRun;
+    gridRun = undefined;
+    if (id !== undefined && !run.error) source.markStaleFields(id);
+  });
+  return {
+    note: () => {
+      gridRun = source.noteRun();
+    },
+    stop,
+  };
+};
+
+/** Notes a Patterns run, then marks stale fields once it succeeds. */
+export const followPatternsRun = async (
+  source: RunFollower,
+  extract: () => Promise<boolean | undefined>,
+): Promise<void> => {
+  const run = source.noteRun();
+  if (await extract()) source.markStaleFields(run);
+};
 
 const toPanelField = (row: Record<string, unknown>): PanelField => {
   const type = String(row.dataType ?? row.type ?? "");
@@ -192,7 +229,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     readLogsActiveFilters(searchObj, fnParsedSQL, sidebarFieldNames.value),
   );
 
-  const { buildValuesPlan } = createValuesPlanner({
+  const { buildValuesPlan, captureValuesQuery } = createValuesPlanner({
     searchObj,
     zoConfig: () => store.state.zoConfig,
     t,
@@ -207,6 +244,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     pageSize: () => store.state.zoConfig?.query_values_default_num || 10,
     showFtsFieldValues: () => store.state.zoConfig?.show_fts_field_values ?? false,
     buildValuesPlan,
+    captureValuesQuery,
     streamsKey,
   });
 
@@ -282,6 +320,10 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     footerInterestingOnly: footer.showOnlyInterestingFields,
     valuesRequest: values.valuesRequest,
     valuesCaption,
+    valuesStatus: values.valuesStatus,
+    refreshValues: values.refreshValues,
+    noteRun: values.noteRun,
+    markStaleFields: values.markStaleFields,
     selectStreams: picker.selectStreams,
     changeStreamType: picker.changeStreamType,
     refreshStreams: picker.refreshStreams,

@@ -32,6 +32,18 @@ export interface ValuesPlan {
   wholeStream?: boolean;
 }
 
+/** What a run asks of every field's values, read once so a field can be counted for an earlier run. */
+export interface ValuesQuery {
+  context: string;
+  perStreamQueries: Record<string, string>;
+  held: boolean;
+  textWhere: Map<string, string> | null;
+  /** The per-stream queries come from a join, so each one leaves the WHERE out as the values API would. */
+  perStreamDropsWhere: boolean;
+  regions: FieldValuesRequest["regions"];
+  clusters: FieldValuesRequest["clusters"];
+}
+
 export interface ValuesPlanDeps {
   searchObj: SearchObject;
   zoConfig: () => FreeTextZoConfig & { query_values_default_num?: number };
@@ -139,30 +151,46 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
       if (where === "FALSE") return null;
       streamContext = `SELECT * FROM "${INDEX_PLACEHOLDER}"${where ? ` WHERE ${where}` : ""}`;
     }
-    if (
-      searchObj.data.stream.selectedStream.length > 1 &&
-      searchObj.meta.sqlMode &&
-      perStreamQueries[stream]
-    ) {
-      streamContext = perStreamQueries[stream];
-    }
+    // Per-stream queries exist only for SQL mode over several streams.
+    if (perStreamQueries[stream]) streamContext = perStreamQueries[stream];
     return streamContext === "" ? null : streamContext;
   };
 
-  // Every stream holding the field is asked and the page's search error state is never touched; several streams count unfiltered.
-  const buildValuesPlan = (name: string, streams: string[], range: TimeRange): ValuesPlan => {
+  // Reads the page's query, text filter, regions and clusters as they stand now.
+  const captureValuesQuery = (): ValuesQuery => {
     const zoConfig = deps.zoConfig();
     const context = baseQueryContext();
     const perStream =
       searchObj.meta.sqlMode === true && searchObj.data.stream.selectedStream.length > 1;
     const perStreamQueries = perStream ? deps.extractValueQuery() : {};
-    // The per-stream queries come from a join, so each one leaves the WHERE out as the values API would.
-    const perStreamDropsWhere =
-      perStream && (deps.fnParsedSQL(searchObj.data.query)?.from?.length ?? 0) > 1;
-    if (isFilterHeld(searchObj, zoConfig)) {
+    const held = isFilterHeld(searchObj, zoConfig);
+    return {
+      perStreamDropsWhere:
+        perStream && (deps.fnParsedSQL(searchObj.data.query)?.from?.length ?? 0) > 1,
+      context,
+      perStreamQueries,
+      held,
+      textWhere: held ? null : freeTextWhereByStream(searchObj, zoConfig),
+      // Copied, so a selection edited in place does not change the run's.
+      regions: searchObj.meta.regions && [...searchObj.meta.regions],
+      clusters: searchObj.meta.clusters && [...searchObj.meta.clusters],
+    };
+  };
+
+  // Every stream holding the field is asked and the page's search error state is never touched; several streams count unfiltered.
+  const buildValuesPlan = (
+    name: string,
+    streams: string[],
+    range: TimeRange,
+    query: ValuesQuery,
+  ): ValuesPlan => {
+    const zoConfig = deps.zoConfig();
+    const { context, perStreamQueries, held, textWhere, perStreamDropsWhere } = query;
+    const { regions, clusters } = query;
+
+    if (held) {
       return { error: t("search.searchQueryEmptyOrInvalid"), payloads: [] };
     }
-    const textWhere = freeTextWhereByStream(searchObj, zoConfig);
     if (!streams.length || (textWhere && streams.every((s) => textWhere.get(s) === "FALSE"))) {
       return { error: nothingToAskError(streams, textWhere), payloads: [] };
     }
@@ -184,8 +212,8 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
         fields: [name],
         size: zoConfig.query_values_default_num || 10,
         no_count: false,
-        regions: searchObj.meta.regions,
-        clusters: searchObj.meta.clusters,
+        regions,
+        clusters,
         start_time: range.startTime,
         end_time: range.endTime,
         timeout: 30000,
@@ -198,5 +226,5 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
     return { payloads, wholeStream };
   };
 
-  return { buildValuesPlan };
+  return { buildValuesPlan, captureValuesQuery };
 }
