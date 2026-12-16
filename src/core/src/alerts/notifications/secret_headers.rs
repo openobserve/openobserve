@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! `{{secrets.NAME}}` refs in a destination's header values, resolved for one send. A header
-//! without `{{secrets.` never reaches the store, so plain destinations send as before.
+//! `{{secrets.NAME}}` refs in a destination's header values and, on an alert destination, its
+//! metadata values, resolved for one send. Text without `{{secrets.` never reaches the store.
 
 use std::{borrow::Cow, sync::Arc};
 
@@ -29,9 +29,9 @@ tokio::task_local! {
     static SENT_VALUES: Arc<Redactor>;
 }
 
-/// A header ref refused at send or test time; holds the store's error code.
+/// A destination ref refused at send or test time; holds the store's error code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a {{{{secrets.NAME}}}} reference in a header can't be used ({0})")]
+#[error("a {{{{secrets.NAME}}}} reference in a destination can't be used ({0})")]
 pub struct SecretRefused(pub &'static str);
 
 impl SecretRefused {
@@ -44,8 +44,8 @@ impl SecretRefused {
     }
 }
 
-/// `endpoint` of destination `name` with each header ref resolved, and the redactor of the fetched
-/// values; `None` when no header holds a ref.
+/// `endpoint` of pipeline destination `name` with each header ref resolved, and the redactor of
+/// the fetched values; `None` when no header holds a ref.
 pub async fn resolve(
     org: &str,
     name: &str,
@@ -56,7 +56,8 @@ pub async fn resolve(
     }
     #[cfg(feature = "enterprise")]
     {
-        o2_enterprise::enterprise::alerts::destination_refs::resolve(org, name, endpoint)
+        use o2_enterprise::enterprise::alerts::destination_refs::{self, Fields};
+        destination_refs::resolve(org, name, endpoint, Fields::Headers)
             .await
             .map_err(|e| SecretRefused(e.as_str()))
     }
@@ -67,7 +68,30 @@ pub async fn resolve(
     }
 }
 
-/// [`resolve`] for a destination type; only an HTTP one has headers.
+/// [`resolve`] for alert destination `name`, whose metadata refs resolve too.
+pub async fn resolve_alert(
+    org: &str,
+    name: &str,
+    endpoint: &Endpoint,
+) -> Result<Option<(Endpoint, Redactor)>, SecretRefused> {
+    if !has_alert_refs(endpoint) {
+        return Ok(None);
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        use o2_enterprise::enterprise::alerts::destination_refs::{self, Fields};
+        destination_refs::resolve(org, name, endpoint, Fields::HeadersAndMetadata)
+            .await
+            .map_err(|e| SecretRefused(e.as_str()))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org, name);
+        Ok(None)
+    }
+}
+
+/// [`resolve_alert`] for a destination type; only an HTTP one has refs.
 pub async fn resolve_type(
     org: &str,
     name: &str,
@@ -76,13 +100,13 @@ pub async fn resolve_type(
     let DestinationType::Http(endpoint) = dest_type else {
         return Ok(None);
     };
-    Ok(resolve(org, name, endpoint)
+    Ok(resolve_alert(org, name, endpoint)
         .await?
         .map(|(endpoint, redactor)| (DestinationType::Http(endpoint), redactor)))
 }
 
-/// Decision D3: header text sent on `user`'s request passes the save-time check, rolled back,
-/// before anything is fetched. `name` is the saved row it came from, or empty.
+/// Decision D3: alert endpoint text sent on `user`'s request passes the save-time check, rolled
+/// back, before anything is fetched. `name` is the saved row it came from, or empty.
 pub async fn check_unsent(
     org: &str,
     user: &str,
@@ -92,7 +116,7 @@ pub async fn check_unsent(
     let DestinationType::Http(endpoint) = dest_type else {
         return Ok(());
     };
-    if !has_refs(endpoint) {
+    if !has_alert_refs(endpoint) {
         return Ok(());
     }
     #[cfg(feature = "enterprise")]
@@ -127,14 +151,14 @@ pub async fn send_resolved(
     }
 }
 
-/// [`send_resolved`] for an endpoint.
+/// [`send_resolved`] for an alert endpoint.
 pub async fn send_endpoint(
     org: &str,
     name: &str,
     endpoint: &Endpoint,
     send: impl AsyncFnOnce(&Endpoint) -> anyhow::Result<String>,
 ) -> anyhow::Result<String> {
-    match resolve(org, name, endpoint).await? {
+    match resolve_alert(org, name, endpoint).await? {
         None => send(endpoint).await,
         Some((resolved, redactor)) => {
             let redactor = Arc::new(redactor);
@@ -153,6 +177,18 @@ pub fn loggable(text: &str) -> Cow<'_, str> {
     SENT_VALUES
         .try_with(|redactor| Cow::Owned(redactor.redact(text)))
         .unwrap_or(Cow::Borrowed(text))
+}
+
+/// The metadata keys of an alert destination whose value a send fills in from the store.
+pub fn secret_metadata_keys(dest_type: &DestinationType) -> Vec<String> {
+    let DestinationType::Http(endpoint) = dest_type else {
+        return Vec::new();
+    };
+    let refs = endpoint
+        .metadata
+        .iter()
+        .filter(|(_, v)| mentions_secrets(v));
+    refs.map(|(key, _)| key.clone()).collect()
 }
 
 /// `result` with every fetched value hidden; an error keeps its type when it shows none.
@@ -177,6 +213,14 @@ fn has_refs(endpoint: &Endpoint) -> bool {
         .iter()
         .flatten()
         .any(|(_, text)| mentions_secrets(text))
+}
+
+fn has_alert_refs(endpoint: &Endpoint) -> bool {
+    has_refs(endpoint)
+        || endpoint
+            .metadata
+            .values()
+            .any(|text| mentions_secrets(text))
 }
 
 #[cfg(test)]
@@ -232,6 +276,7 @@ mod tests {
         let plain = DestinationType::Http(Endpoint {
             url: "https://hooks.example.com/x".into(),
             headers: Some([("X-Team".to_string(), "search".to_string())].into()),
+            metadata: [("routing_key".to_string(), "abc123".to_string())].into(),
             ..Default::default()
         });
         assert!(resolve_type("no_org", "d", &plain).await.unwrap().is_none());

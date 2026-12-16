@@ -154,6 +154,28 @@ pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex
 pub(crate) async fn tls_echo_server(
     cert_file: &std::path::Path,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let key = |head: &str, _: &str| {
+        head.lines()
+            .find_map(|line| line.strip_prefix("x-key: "))
+            .unwrap_or_default()
+            .to_string()
+    };
+    tls_server(cert_file, key).await
+}
+
+/// [`tls_echo_server`] that answers with, and keeps, the request body.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn tls_body_echo_server(
+    cert_file: &std::path::Path,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    tls_server(cert_file, |_, body| body.to_string()).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn tls_server(
+    cert_file: &std::path::Path,
+    pick: fn(&str, &str) -> String,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::sync::Arc;
 
     use tokio::io::AsyncWriteExt;
@@ -177,12 +199,8 @@ pub(crate) async fn tls_echo_server(
             let Ok(mut sock) = acceptor.accept(tcp).await else {
                 continue;
             };
-            let request = read_request(&mut sock).await;
-            let key = request
-                .lines()
-                .find_map(|line| line.strip_prefix("x-key: "))
-                .unwrap_or_default()
-                .to_string();
+            let (head, body) = read_request_with_body(&mut sock).await;
+            let key = pick(&head, &body);
             let body = format!("invalid token {key}");
             kept.lock().unwrap().push(key);
             let reply = format!(
@@ -198,6 +216,13 @@ pub(crate) async fn tls_echo_server(
 
 /// The request line and headers; the body is drained so the client never sees a reset.
 async fn read_request(sock: &mut (impl tokio::io::AsyncRead + Unpin)) -> String {
+    read_request_with_body(sock).await.0
+}
+
+/// The request line and headers, and the body.
+async fn read_request_with_body(
+    sock: &mut (impl tokio::io::AsyncRead + Unpin),
+) -> (String, String) {
     use tokio::io::AsyncReadExt;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -206,7 +231,7 @@ async fn read_request(sock: &mut (impl tokio::io::AsyncRead + Unpin)) -> String 
             break end + 4;
         }
         match sock.read(&mut chunk).await {
-            Ok(0) | Err(_) => return String::from_utf8_lossy(&buf).into_owned(),
+            Ok(0) | Err(_) => return (String::from_utf8_lossy(&buf).into_owned(), String::new()),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     };
@@ -219,12 +244,15 @@ async fn read_request(sock: &mut (impl tokio::io::AsyncRead + Unpin)) -> String 
                 .then(|| value.trim().parse::<usize>().ok())?
         })
         .unwrap_or(0);
-    let mut remaining = (head_end + length).saturating_sub(buf.len());
-    while remaining > 0 {
+    while buf.len() < head_end + length {
         match sock.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
-            Ok(n) => remaining = remaining.saturating_sub(n),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     }
-    head
+    let end = buf.len().min(head_end + length);
+    (
+        head,
+        String::from_utf8_lossy(&buf[head_end..end]).into_owned(),
+    )
 }

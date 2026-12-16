@@ -189,8 +189,8 @@ async fn check_jira_conversion(
     }
 }
 
-/// Writes the row in one transaction with the check of its header refs, so a refused ref leaves
-/// the stored row as it was; the cluster hears of it only after the commit.
+/// Writes the row in one transaction with the check of its refs, so a refused ref leaves the
+/// stored row as it was; the cluster hears of it only after the commit.
 async fn put_checked(destination: Destination, by: &str) -> Result<Destination, DestinationError> {
     let txn = infra::db::get_orm_client_rw()
         .await

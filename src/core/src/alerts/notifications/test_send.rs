@@ -42,6 +42,7 @@ use config::{
             notification_kind::{NotificationKind, PlatformAction},
         },
         destinations::DestinationType,
+        secret_refs::mentions_secrets,
     },
 };
 use infra::redact::Redactor;
@@ -240,6 +241,8 @@ pub async fn test_send(
             .map_err(|e| TestSendError::DispatchFailed(e.to_string()));
     }
     let (title, rendered) = build_test_message_with_title(dest_type, spec, kind)?;
+    // A test renders a sample, never the destination's metadata, so its refs are not fetched.
+    let dest_type = &without_metadata_refs(dest_type);
     email_reaches_a_member(org_id, dest_type)
         .await
         .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, None)))?;
@@ -262,6 +265,15 @@ pub async fn test_send(
     let redactor = redactor.as_deref();
     sent.map(|sent| redactor.map_or(sent.clone(), |r| r.redact(&sent)))
         .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, redactor)))
+}
+
+/// `dest_type` without the metadata values that hold a `{{secrets.NAME}}` ref.
+fn without_metadata_refs(dest_type: &DestinationType) -> DestinationType {
+    let mut kept = dest_type.clone();
+    if let DestinationType::Http(endpoint) = &mut kept {
+        endpoint.metadata.retain(|_, v| !mentions_secrets(v));
+    }
+    kept
 }
 
 /// Fails when an email destination has no org-member recipient left, so a test that would

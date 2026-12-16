@@ -289,6 +289,7 @@ async fn send_with_secrets(
     ctx: &mut NotificationContext,
 ) -> Result<SendOutcome, NotifyError> {
     let name = resolved.destination.name.as_str();
+    ctx.secret_metadata = secret_headers::secret_metadata_keys(&resolved.destination_type);
     let secrets = secret_headers::resolve_type(org_id, name, &resolved.destination_type).await;
     let (destination_type, redactor) = match secrets {
         Ok(None) => return send_routed(org_id, resolved, subject, ctx).await,
@@ -304,7 +305,11 @@ async fn send_with_secrets(
     };
     let redactor = std::sync::Arc::new(redactor);
     let sent = send_routed(org_id, &with_values, subject, ctx);
-    match secret_headers::scoped(&redactor, sent).await {
+    let sent = secret_headers::scoped(&redactor, sent).await;
+    // Resolved metadata must not outlive its send: the caller may render this ctx again.
+    ctx.metadata.clear();
+    ctx.secret_metadata.clear();
+    match sent {
         Ok(mut outcome) => {
             outcome.response = redactor.redact(&outcome.response);
             Ok(outcome)
