@@ -258,7 +258,7 @@ pub struct ServiceVersionsDetect {
     #[env_config(
         name = "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
         default = 1,
-        help = "Share of the memory budget for the day of pods, K8s images and verdict events a scheduler keeps per org for deploy detection, while ZO_SERVICE_VERSIONS_ENABLED is true: an integer 0-100. An org whose day does not fit reads it from storage every window; 0 keeps no day."
+        help = "Share of the memory budget for the day of pods, K8s images and verdict events a scheduler keeps for deploy detection, while ZO_SERVICE_VERSIONS_ENABLED is true: an integer 0-100. One quota is shared by all orgs on the scheduler, first come first kept. An org whose day does not fit reads it from storage every window; 0 keeps no day."
     )]
     pub detect_ratio: u32,
 }

@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{LazyLock, Mutex},
 };
 
@@ -64,6 +64,8 @@ const K1_STREAMS: [&str; 2] = ["kube_pod_container_info", "k8s_container_ready"]
 static HISTORY: LazyLock<Mutex<HashMap<String, OrgHistory>>> = LazyLock::new(Default::default);
 // The producer's own rows of the last RING_WINDOWS windows per org, under their service key.
 static RINGS: LazyLock<Mutex<HashMap<String, WindowRows>>> = LazyLock::new(Default::default);
+// Orgs whose day did not fit at their last keep, so the quota warning logs once per overflow.
+static OVER_QUOTA: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 type WindowRows = BTreeMap<i64, Vec<SignalRow>>;
 
@@ -702,6 +704,10 @@ pub(super) fn forget_history(keep: impl Fn(&str) -> bool) {
         .lock()
         .expect("service signals history")
         .retain(|org, _| keep(org));
+    OVER_QUOTA
+        .lock()
+        .expect("service signals over quota")
+        .retain(|org| keep(org));
 }
 
 pub(super) fn kept(org: &str) -> Kept {
@@ -1194,8 +1200,22 @@ fn keep(
         .sum();
     if quota == 0 || others.saturating_add(bytes) > quota {
         histories.remove(org);
+        if quota > 0
+            && OVER_QUOTA
+                .lock()
+                .expect("service signals over quota")
+                .insert(org.to_string())
+        {
+            log::warn!(
+                "[ServiceVersions] org {org}: day of {bytes} bytes does not fit the {quota} byte quota beside {others} bytes of other orgs; it is read from storage every window, raise ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT"
+            );
+        }
         return history.entries();
     }
+    OVER_QUOTA
+        .lock()
+        .expect("service signals over quota")
+        .remove(org);
     history.held = bytes;
     histories.insert(org.to_string(), history);
     0
@@ -2800,5 +2820,48 @@ mod tests {
         input.current = Some(transition(&stored).unwrap());
         input.history = detection.transitions;
         assert!(deploys::detect(&input).transitions.is_empty());
+    }
+
+    #[test]
+    fn compact_k1_sql_groups_the_real_k1_read_of_both_streams() {
+        let null = "CAST(NULL AS VARCHAR)";
+        let cases = [
+            (
+                "kube_pod_container_info",
+                &["namespace", "pod", "container", "image"][..],
+                &["image_id", "k8s_cluster"][..],
+            ),
+            (
+                "k8s_container_ready",
+                &[
+                    "k8s_namespace_name",
+                    "k8s_pod_name",
+                    "k8s_container_name",
+                    "container_image_tag",
+                ][..],
+                &["image_id", "k8s_cluster"][..],
+            ),
+        ];
+        for (stream, identity, optional) in cases {
+            for with_optional in [true, false] {
+                let mut cols: HashSet<String> = identity.iter().map(|c| c.to_string()).collect();
+                if with_optional {
+                    cols.extend(optional.iter().map(|c| c.to_string()));
+                }
+                let k1 = sql::build_k1_sql(stream, 0, 600, &cols).unwrap();
+                let compact = compact_k1_sql(&k1, 300).unwrap();
+                let mut groups = identity.to_vec();
+                if with_optional {
+                    groups.extend(optional);
+                } else {
+                    groups.extend([null, null]);
+                }
+                let (select, group_by) = compact.split_once(" GROUP BY ").unwrap();
+                assert_eq!(group_by, groups.join(", "), "{stream} {with_optional}");
+                assert!(select.ends_with(&format!(
+                    r#"AS presence_windows FROM "{stream}" WHERE _timestamp >= 0 AND _timestamp < 600"#
+                )));
+            }
+        }
     }
 }
