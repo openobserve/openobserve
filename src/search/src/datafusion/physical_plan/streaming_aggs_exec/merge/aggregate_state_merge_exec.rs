@@ -218,7 +218,7 @@ async fn merge_partition(
     for batch in &merged {
         batch.record_output(&metrics.baseline);
     }
-    log::debug!(
+    log::info!(
         "[AggregateStateMergeExec] merged {} rows into {} groups in {} ms",
         metrics.input_rows.value(),
         metrics.baseline.output_rows().value(),
