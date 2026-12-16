@@ -23,11 +23,14 @@ use config::{
 };
 use futures::future::join_all;
 use infra::runtime::TANTIVY_BUILD_RUNTIME;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::{
+    arrow::arrow_reader::ParquetRecordBatchReaderBuilder, file::metadata::ParquetMetaData,
+};
 use tantivy::indexer::merge_indices;
 use tokio::task::JoinHandle;
 use vortex::{
     VortexSessionDefault,
+    arrow::ArrowSessionExt,
     file::OpenOptionsSessionExt,
     io::{
         runtime::{BlockingRuntime, single::SingleThreadRuntime},
@@ -46,18 +49,26 @@ pub(super) async fn build_index<D: tantivy::Directory + Send + Sync + 'static>(
     tantivy_dir: D,
     file_format: FileFormat,
     buf: Bytes,
-    index_schema: TantivyIndexSchema,
+    mut index_schema: TantivyIndexSchema,
     thread_num: usize,
 ) -> Result<Option<tantivy::Index>, Error> {
     match file_format {
         FileFormat::Parquet => {
             let buf_meta = buf.clone();
-            let num_row_groups = tokio::task::spawn_blocking(move || -> Result<usize, Error> {
-                ParquetRecordBatchReaderBuilder::try_new(buf_meta)
-                    .context("failed to open parquet for metadata")
-                    .map(|b| b.metadata().num_row_groups())
-            })
-            .await??;
+            let (num_row_groups, all_values_complete) =
+                tokio::task::spawn_blocking(move || -> Result<(usize, bool), Error> {
+                    let builder = ParquetRecordBatchReaderBuilder::try_new(buf_meta)
+                        .context("failed to open parquet for metadata")?;
+                    let metadata = builder.metadata();
+                    Ok((
+                        metadata.num_row_groups(),
+                        parquet_all_values_complete(metadata),
+                    ))
+                })
+                .await??;
+            if all_values_complete {
+                index_schema.prefer_all_values();
+            }
 
             build_parallel_index(
                 tantivy_dir,
@@ -71,16 +82,26 @@ pub(super) async fn build_index<D: tantivy::Directory + Send + Sync + 'static>(
         }
         FileFormat::Vortex => {
             let buf_meta = buf.clone();
-            let row_count: u64 = tokio::task::spawn_blocking(move || -> Result<u64, Error> {
-                let runtime = SingleThreadRuntime::default();
-                let session = VortexSession::default().with_handle(runtime.handle());
-                session
-                    .open_options()
-                    .open_buffer(buf_meta)
-                    .context("failed to open vortex file for row_count")
-                    .map(|vxf| vxf.row_count())
-            })
-            .await??;
+            let (row_count, all_values_complete): (u64, bool) =
+                tokio::task::spawn_blocking(move || -> Result<(u64, bool), Error> {
+                    let runtime = SingleThreadRuntime::default();
+                    let session = VortexSession::default().with_handle(runtime.handle());
+                    let vxf = session
+                        .open_options()
+                        .open_buffer(buf_meta)
+                        .context("failed to open vortex file for row_count")?;
+                    let non_null = session
+                        .arrow()
+                        .to_arrow_schema(vxf.dtype())
+                        .ok()
+                        .and_then(|s| s.field_with_name(config::ALL_VALUES_COL_NAME).ok().cloned())
+                        .is_some_and(|f| !f.is_nullable());
+                    Ok((vxf.row_count(), non_null))
+                })
+                .await??;
+            if all_values_complete {
+                index_schema.prefer_all_values();
+            }
 
             let chunk_size = PARQUET_MAX_ROW_GROUP_SIZE as u64;
             let num_chunks = row_count.div_ceil(chunk_size) as usize;
@@ -224,6 +245,27 @@ where
     }
 
     Ok(Some(merged))
+}
+
+/// Pre-switch or merged files can omit `_all_values` or carry NULL rows that still need regular
+/// FTS.
+fn parquet_all_values_complete(metadata: &ParquetMetaData) -> bool {
+    let Some(col_idx) = metadata
+        .file_metadata()
+        .schema_descr()
+        .columns()
+        .iter()
+        .position(|col| col.path().parts() == [config::ALL_VALUES_COL_NAME])
+    else {
+        return false;
+    };
+    !metadata.row_groups().is_empty()
+        && metadata.row_groups().iter().all(|rg| {
+            rg.column(col_idx)
+                .statistics()
+                .and_then(|s| s.null_count_opt())
+                == Some(0)
+        })
 }
 
 /// Synchronously builds one tantivy segment from the rows described by
@@ -606,6 +648,102 @@ mod tests {
             search(tantivy::Term::from_field_text(code_field, "500")),
             odd_rows
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_all_values_falls_back_when_file_column_missing_or_null() {
+        let latest_schema = Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("message", DataType::Utf8, true),
+            Field::new(config::ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ]);
+        let fts = ["message".to_string(), config::ALL_VALUES_COL_NAME.into()];
+
+        let search_all = |index: &tantivy::Index, word: &str| -> Vec<usize> {
+            let all_field = index
+                .schema()
+                .get_field(INDEX_FIELD_NAME_FOR_ALL)
+                .expect("_all field");
+            let reader = index.reader().unwrap();
+            let searcher = reader.searcher();
+            let q = tantivy::query::TermQuery::new(
+                tantivy::Term::from_field_text(all_field, word),
+                tantivy::schema::IndexRecordOption::Basic,
+            );
+            let mut ids: Vec<usize> = searcher
+                .search(&q, &tantivy::collector::DocSetCollector)
+                .unwrap()
+                .into_iter()
+                .map(|addr| addr.doc_id as usize)
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+
+        let complete_batch = RecordBatch::try_new(
+            Arc::new(latest_schema.clone()),
+            vec![
+                Arc::new(Int64Array::from(vec![1, 2])),
+                Arc::new(StringArray::from(vec!["onlyinmessage", "onlyinmessage"])),
+                Arc::new(StringArray::from(vec!["coveredone", "coveredtwo"])),
+            ],
+        )
+        .unwrap();
+        let complete_idx = super::build_index(
+            RamDirectory::create(),
+            FileFormat::Parquet,
+            create_test_parquet_bytes(vec![complete_batch]).await,
+            make_index_schema(&fts, &[], &latest_schema),
+            2,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(search_all(&complete_idx, "coveredone"), vec![0]);
+        assert!(search_all(&complete_idx, "onlyinmessage").is_empty());
+
+        let legacy_schema = Arc::new(latest_schema.project(&[0, 1]).unwrap());
+        let legacy_batch = RecordBatch::try_new(
+            legacy_schema,
+            vec![
+                Arc::new(Int64Array::from(vec![1])),
+                Arc::new(StringArray::from(vec!["legacytimeout"])),
+            ],
+        )
+        .unwrap();
+        let legacy_idx = super::build_index(
+            RamDirectory::create(),
+            FileFormat::Parquet,
+            create_test_parquet_bytes(vec![legacy_batch]).await,
+            make_index_schema(&fts, &[], &latest_schema),
+            2,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(search_all(&legacy_idx, "legacytimeout"), vec![0]);
+
+        let mixed_batch = RecordBatch::try_new(
+            Arc::new(latest_schema.clone()),
+            vec![
+                Arc::new(Int64Array::from(vec![1, 2])),
+                Arc::new(StringArray::from(vec![Some("preswitchhit"), Some("post")])),
+                Arc::new(StringArray::from(vec![None, Some("postswitchhit")])),
+            ],
+        )
+        .unwrap();
+        let mixed_idx = super::build_index(
+            RamDirectory::create(),
+            FileFormat::Parquet,
+            create_test_parquet_bytes(vec![mixed_batch]).await,
+            make_index_schema(&fts, &[], &latest_schema),
+            2,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(search_all(&mixed_idx, "preswitchhit"), vec![0]);
+        assert_eq!(search_all(&mixed_idx, "postswitchhit"), vec![1]);
     }
 
     mod vortex_tests {

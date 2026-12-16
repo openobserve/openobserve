@@ -17,10 +17,7 @@ use std::sync::Arc;
 
 use ::datafusion::{physical_plan::ExecutionPlan, prelude::SessionContext};
 use arrow_schema::Schema;
-use config::{
-    ALL_VALUES_COL_NAME,
-    meta::{inverted_index::IndexOptimizeMode, stream::StreamType},
-};
+use config::meta::{inverted_index::IndexOptimizeMode, stream::StreamType};
 use datafusion::physical_optimizer::PhysicalOptimizerRule;
 use hashbrown::HashSet;
 use infra::errors::Error;
@@ -86,23 +83,11 @@ pub(super) fn apply_index_rules(
     let index_optimizer_rule_ref = Arc::new(Mutex::new(index_mode));
     let index_fields: HashSet<String> = settings.index_fields.iter().cloned().collect();
 
-    // _all_values can omit long strings, so its terms cannot prune LIKE on the original field.
-    let (fts_fields, like_fields) = if !settings.fts_index_disabled
-        && let Some(field) = settings
-            .fts_fields
-            .iter()
-            .find(|f| *f == ALL_VALUES_COL_NAME)
-    {
-        (std::slice::from_ref(field), HashSet::new())
-    } else {
-        (
-            settings.fts_fields.as_slice(),
-            settings.fts_fields_indexed_since(time_range.0),
-        )
-    };
+    // files written before a field joined FTS have none of its terms in `_all`
+    let fts_fields = settings.match_all_fts_fields(time_range.0);
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
-        like_fields,
+        settings.fts_fields_indexed_since(time_range.0),
         fts_fields.to_vec(),
         index_condition_ref.clone(),
     );
@@ -191,7 +176,7 @@ mod tests {
     use std::sync::Arc;
 
     use arrow_schema::{DataType, Field, Schema};
-    use config::{meta::stream::StreamSettings, utils::time::BASE_TIME};
+    use config::{ALL_VALUES_COL_NAME, meta::stream::StreamSettings, utils::time::BASE_TIME};
     use datafusion::{
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         physical_plan::displayable,
@@ -379,17 +364,93 @@ mod tests {
         let mut settings = settings_with_fts_added_at(None, 0);
         settings.settings.as_mut().unwrap().index_all_values = true;
         settings.fts_fields.push(ALL_VALUES_COL_NAME.into());
-        let range = (BASE_TIME.timestamp_micros(), i64::MAX);
-        let sql = "SELECT count(*) FROM default WHERE match_all('timeout')";
-        let (_, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
+        let start = BASE_TIME.timestamp_micros() + 100;
+        let sql = "SELECT count(*) FROM default WHERE match_all('conn-timeout')";
+
+        let (_, index) = plan_with_settings(sql, (start, start + 10), &settings, &index_on()).await;
         assert_eq!(index.condition.unwrap().fts_fields, [ALL_VALUES_COL_NAME]);
-        let (scan, _) = plan_with_settings(sql, range, &settings, &IndexInfo::default()).await;
+        let (scan, _) =
+            plan_with_settings(sql, (start, start + 10), &settings, &IndexInfo::default()).await;
         let text = plan_text(&scan);
         assert!(
             text.contains("_all_values@") && !text.contains("message@"),
             "{text}"
         );
 
+        settings
+            .settings
+            .as_mut()
+            .unwrap()
+            .index_fields_updated_at
+            .insert(ALL_VALUES_COL_NAME.into(), start);
+        let (_, before_index) =
+            plan_with_settings(sql, (start - 1, start + 10), &settings, &index_on()).await;
+        assert_eq!(
+            before_index.condition.unwrap().fts_fields,
+            ["message", ALL_VALUES_COL_NAME]
+        );
+        let (before_scan, _) = plan_with_settings(
+            sql,
+            (start - 1, start + 10),
+            &settings,
+            &IndexInfo::default(),
+        )
+        .await;
+        let before_text = plan_text(&before_scan);
+        assert!(
+            before_text.contains("message@") && before_text.contains("_all_values@"),
+            "{before_text}"
+        );
+
+        let (_, after_index) =
+            plan_with_settings(sql, (start, start + 10), &settings, &index_on()).await;
+        assert_eq!(
+            after_index.condition.unwrap().fts_fields,
+            [ALL_VALUES_COL_NAME]
+        );
+        let (after_scan, _) =
+            plan_with_settings(sql, (start, start + 10), &settings, &IndexInfo::default()).await;
+        let after_text = plan_text(&after_scan);
+        assert!(
+            after_text.contains("_all_values@") && !after_text.contains("message@"),
+            "{after_text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn like_skips_index_pruning_when_leader_omits_all_values_from_query_schema() {
+        let query_schema = Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("service", DataType::Utf8, false),
+            Field::new("message", DataType::Utf8, false),
+        ]);
+        let stored = StreamSettings {
+            index_all_values: true,
+            ..Default::default()
+        };
+        let mut metadata = std::collections::HashMap::new();
+        metadata.insert(
+            "settings".to_string(),
+            serde_json::to_string(&stored).unwrap(),
+        );
+        let db_schema = Schema::new_with_metadata(
+            vec![
+                Field::new("_timestamp", DataType::Int64, false),
+                Field::new("service", DataType::Utf8, false),
+                Field::new("message", DataType::Utf8, false),
+                Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
+            ],
+            metadata,
+        );
+        let settings = StreamSearchSettings::from_schemas(
+            StreamType::Logs,
+            &query_schema,
+            &db_schema,
+            &IndexInfo::default(),
+            Default::default(),
+        );
+        assert!(!settings.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME));
+        let range = (BASE_TIME.timestamp_micros(), i64::MAX);
         let sql = "SELECT count(*) FROM default WHERE message LIKE '%timeout%'";
         let (_, index) = plan_with_settings(sql, range, &settings, &index_on()).await;
         assert!(index.condition.is_none());

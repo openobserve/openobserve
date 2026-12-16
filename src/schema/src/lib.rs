@@ -304,6 +304,12 @@ async fn persist_stream_settings(
         .collect::<HashSet<_>>();
     let previous_settings = unwrap_stream_settings(schema);
 
+    sync_all_values_timestamps(
+        &mut settings,
+        previous_settings.as_ref(),
+        !schema.fields().is_empty(),
+        now_micros(),
+    );
     normalize_stream_settings(&mut settings);
 
     let required_fields = required_uds_fields(stream_type);
@@ -543,17 +549,44 @@ fn enabled_partition_fields(settings: &StreamSettings) -> impl Iterator<Item = &
         .map(|partition| &partition.field)
 }
 
+/// Records FTS cutoffs when an existing stream toggles `index_all_values`, since pre-toggle
+/// files either lack `_all_values` or omitted long strings from `_all`.
+fn sync_all_values_timestamps(
+    settings: &mut StreamSettings,
+    previous: Option<&StreamSettings>,
+    has_existing_schema: bool,
+    now: i64,
+) {
+    let was_enabled = previous.is_some_and(|s| s.index_all_values);
+    if settings.index_all_values {
+        if was_enabled {
+            if let Some(since) = previous
+                .and_then(|s| s.index_fields_updated_at.get(ALL_VALUES_COL_NAME))
+                .copied()
+            {
+                settings
+                    .index_fields_updated_at
+                    .insert(ALL_VALUES_COL_NAME.to_string(), since);
+            }
+        } else if has_existing_schema {
+            settings
+                .index_fields_updated_at
+                .insert(ALL_VALUES_COL_NAME.to_string(), now);
+        }
+    } else if was_enabled && has_existing_schema {
+        for field in get_stream_setting_fts_fields(&Some(&*settings)) {
+            if field != ORIGINAL_DATA_COL_NAME
+                && !settings.index_fields.contains(&field)
+                && !settings.bloom_filter_fields.contains(&field)
+            {
+                settings.index_fields_updated_at.insert(field, now);
+            }
+        }
+    }
+}
+
 /// Make stream settings internally consistent before validation and persistence.
 fn normalize_stream_settings(settings: &mut StreamSettings) {
-    if settings.index_all_values {
-        settings
-            .full_text_search_keys
-            .push(ALL_VALUES_COL_NAME.into());
-    } else {
-        settings
-            .full_text_search_keys
-            .retain(|field| field != ALL_VALUES_COL_NAME);
-    }
     dedup_preserve_order(&mut settings.full_text_search_keys);
     dedup_preserve_order(&mut settings.index_fields);
     dedup_preserve_order(&mut settings.bloom_filter_fields);
@@ -591,11 +624,9 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
     }
 
     if !settings.index_fields_updated_at.is_empty() {
-        let indexed = settings
-            .full_text_search_keys
-            .iter()
-            .chain(settings.index_fields.iter())
-            .cloned()
+        let indexed = get_stream_setting_fts_fields(&Some(&*settings))
+            .into_iter()
+            .chain(settings.index_fields.iter().cloned())
             .collect::<HashSet<_>>();
         settings
             .index_fields_updated_at
@@ -621,9 +652,8 @@ fn refuse_reserved_fields(
             "be used for bloom filter"
         } else if settings.partition_keys.iter().any(|p| p.field == reserved) {
             "be used as partition key"
-        } else if lists(&settings.full_text_search_keys)
-            && (reserved != ALL_VALUES_COL_NAME || !settings.index_all_values)
-        {
+        } else if lists(&settings.full_text_search_keys) {
+            // `_all_values` is searched through `index_all_values` alone, and `_original` never is.
             "be used for full text search"
         } else {
             continue;
@@ -1287,24 +1317,67 @@ mod tests {
     }
 
     #[test]
-    fn all_values_follows_the_stream_setting() {
+    fn all_values_keeps_fts_keys_clean_and_tracks_midstream_toggles() {
         let mut settings = StreamSettings {
-            full_text_search_keys: vec!["message".into()],
+            full_text_search_keys: vec!["custom".into()],
             index_all_values: true,
             ..Default::default()
         };
+        sync_all_values_timestamps(&mut settings, None, false, 100);
         normalize_stream_settings(&mut settings);
-        normalize_stream_settings(&mut settings);
-        assert_eq!(
-            settings.full_text_search_keys,
-            ["message", ALL_VALUES_COL_NAME]
-        );
+        assert_eq!(settings.full_text_search_keys, ["custom"]);
+        assert!(settings.index_fields_updated_at.is_empty());
         assert!(refuse_reserved_fields(&settings).is_ok());
 
-        settings.index_all_values = false;
-        normalize_stream_settings(&mut settings);
-        assert_eq!(settings.full_text_search_keys, ["message"]);
-        assert!(settings.index_fields_updated_at.is_empty());
+        let mut illegal = settings.clone();
+        illegal
+            .full_text_search_keys
+            .push(ALL_VALUES_COL_NAME.into());
+        assert!(refuse_reserved_fields(&illegal).is_err());
+
+        let prev_off = StreamSettings {
+            full_text_search_keys: vec!["custom".into()],
+            index_fields: vec!["service".into()],
+            index_fields_updated_at: [("service".into(), 50)].into_iter().collect(),
+            ..Default::default()
+        };
+        let mut turned_on = StreamSettings {
+            index_all_values: true,
+            ..prev_off.clone()
+        };
+        sync_all_values_timestamps(&mut turned_on, Some(&prev_off), true, 100);
+        normalize_stream_settings(&mut turned_on);
+        assert_eq!(
+            turned_on.index_fields_updated_at.get(ALL_VALUES_COL_NAME),
+            Some(&100)
+        );
+        assert_eq!(turned_on.index_fields_updated_at.get("service"), Some(&50));
+
+        let mut kept_on = turned_on.clone();
+        sync_all_values_timestamps(&mut kept_on, Some(&turned_on), true, 200);
+        normalize_stream_settings(&mut kept_on);
+        assert_eq!(
+            kept_on.index_fields_updated_at.get(ALL_VALUES_COL_NAME),
+            Some(&100)
+        );
+
+        let mut turned_off = StreamSettings {
+            index_all_values: false,
+            ..kept_on.clone()
+        };
+        sync_all_values_timestamps(&mut turned_off, Some(&kept_on), true, 300);
+        normalize_stream_settings(&mut turned_off);
+        assert!(
+            !turned_off
+                .index_fields_updated_at
+                .contains_key(ALL_VALUES_COL_NAME)
+        );
+        assert_eq!(turned_off.index_fields_updated_at.get("service"), Some(&50));
+        assert_eq!(turned_off.index_fields_updated_at.get("custom"), Some(&300));
+        assert_eq!(
+            turned_off.index_fields_updated_at.get("message"),
+            Some(&300)
+        );
     }
 
     #[test]

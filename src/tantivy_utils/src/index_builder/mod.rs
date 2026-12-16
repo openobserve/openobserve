@@ -112,9 +112,21 @@ pub(super) struct TantivyIndexSchema {
     /// Set of column names we must populate per row — union of fts fields and
     /// secondary index fields, filtered by data type.
     pub(super) fields: HashSet<String>,
+    index_fields: HashSet<String>,
     /// Field handle for `INDEX_FIELD_NAME_FOR_ALL`, present when there is at
     /// least one full-text-search field.
     pub(super) fts_field: Option<tantivy::schema::Field>,
+}
+
+impl TantivyIndexSchema {
+    /// Drops redundant FTS inputs once the file is known to populate `_all_values` on every row.
+    pub(super) fn prefer_all_values(&mut self) {
+        if self.fields.contains(config::ALL_VALUES_COL_NAME) {
+            self.fields.retain(|field| {
+                field == config::ALL_VALUES_COL_NAME || self.index_fields.contains(field)
+            });
+        }
+    }
 }
 
 /// Builds the tantivy `Schema` shared by every chunk of an index build.
@@ -133,7 +145,7 @@ fn build_tantivy_schema(
         .map(|f| (f.name(), f))
         .collect::<HashMap<_, _>>();
 
-    let mut fts_fields_filtered = fts_fields
+    let fts_fields_filtered = fts_fields
         .iter()
         .filter(|f| {
             schema_fields.get(f).is_some_and(|v| {
@@ -142,9 +154,6 @@ fn build_tantivy_schema(
         })
         .map(String::from)
         .collect::<HashSet<_>>();
-    if fts_fields_filtered.contains(config::ALL_VALUES_COL_NAME) {
-        fts_fields_filtered.retain(|field| field == config::ALL_VALUES_COL_NAME);
-    }
     let index_fields_filtered = index_fields
         .iter()
         .filter(|f| schema_fields.contains_key(f))
@@ -189,6 +198,7 @@ fn build_tantivy_schema(
     Some(TantivyIndexSchema {
         schema: tantivy_schema,
         fields: tantivy_fields,
+        index_fields: index_fields_filtered,
         fts_field,
     })
 }
@@ -374,14 +384,29 @@ pub(super) mod tests {
             Field::new(config::ALL_VALUES_COL_NAME, DataType::Utf8, true),
         ]);
         let fts = ["message".into(), config::ALL_VALUES_COL_NAME.into()];
-        let fields = |schema: &Schema, fts: &[String]| {
-            make_index_schema(fts, &["status".into()], schema).fields
+        let fields = |schema: &Schema, fts: &[String], complete: bool| {
+            let mut idx_schema = make_index_schema(fts, &["status".into()], schema);
+            if complete {
+                idx_schema.prefer_all_values();
+            }
+            idx_schema.fields
         };
         let regular = HashSet::from(["message".into(), "status".into()]);
-        assert_eq!(fields(&schema.project(&[0, 1]).unwrap(), &fts), regular);
-        assert_eq!(fields(&schema, &fts[..1]), regular);
         assert_eq!(
-            fields(&schema, &fts),
+            fields(&schema.project(&[0, 1]).unwrap(), &fts, true),
+            regular
+        );
+        assert_eq!(fields(&schema, &fts[..1], true), regular);
+        assert_eq!(
+            fields(&schema, &fts, false),
+            HashSet::from([
+                "message".into(),
+                config::ALL_VALUES_COL_NAME.into(),
+                "status".into(),
+            ])
+        );
+        assert_eq!(
+            fields(&schema, &fts, true),
             HashSet::from([config::ALL_VALUES_COL_NAME.into(), "status".into()])
         );
     }
