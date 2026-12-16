@@ -28,7 +28,9 @@ pub mod incident;
 pub mod live;
 pub mod plan;
 pub mod saved;
+pub mod siem_followup;
 mod slack;
+pub mod standing;
 pub mod sweep;
 #[cfg(test)]
 mod test_support;
@@ -49,6 +51,7 @@ use config::{
 use infra::{
     errors::{DbError, Error as InfraError},
     table::{
+        alert_incidents,
         autoresolve_runs::{self, NewRun, RunPatch},
         autoresolve_steps,
         entity::{
@@ -70,6 +73,10 @@ use self::live::AutoResolveConnectionRef;
 
 /// The longest goal a run or a saved AutoResolve takes.
 pub const MAX_GOAL_CHARS: usize = 4000;
+/// The longest reason an Unblock takes; it goes into the unblock run's goal.
+pub const MAX_UNBLOCK_REASON_CHARS: usize = 500;
+/// A decline's optional reason, shown on the case timeline, is at most this long.
+pub const MAX_DECLINE_REASON_CHARS: usize = 500;
 // `autoresolve::token::mint` refuses lifetimes over an hour, so a longer turn outlives its token.
 const MAX_TOKEN_TTL_SECS: u64 = 3600;
 /// Other runs' changes a waiting run or its turns are told about, newest first.
@@ -99,6 +106,10 @@ pub enum AutoResolveError {
     IncidentHasRun(String),
     #[error("Incident not found.")]
     IncidentNotFound,
+    #[error("Run not found.")]
+    RunNotFound,
+    #[error("{0}")]
+    Refused(String),
     #[error(transparent)]
     Db(#[from] anyhow::Error),
 }
@@ -250,7 +261,8 @@ pub(crate) fn autoresolve_gate() -> Gate {
     )
 }
 
-/// A run a person starts on screen, as that person, over the connections they chose.
+/// A run a person starts on screen, as that person, over the connections they chose; a run on an
+/// incident a case's escalation opened is filed on that case.
 pub async fn start_person_run(
     org: &str,
     user_email: &str,
@@ -258,31 +270,91 @@ pub async fn start_person_run(
     connection_ids: &[String],
     incident_id: Option<String>,
 ) -> Result<String, AutoResolveError> {
-    let source = Listable {
-        source: &LiveConnections,
-        permitted: crate::ai_chat::grants::permitted_toolsets(org, user_email, "LIST").await?,
-    };
-    let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
-    let context = match &incident_id {
-        Some(id) => Some(triggers::incident_context(org, id).await?),
+    let home = match incident_id {
+        Some(id) => Some(incident::home_of(org, &id).await?),
         None => None,
     };
-    let started = start_run_for(
+    start_person_run_with(org, user_email, goal, connection_ids, home, None).await
+}
+
+/// Unblock: a person's run on the block run's case that asks the AI to remove `value` from the
+/// block list, with the block's change as context; it waits for approval like any run.
+pub async fn start_unblock_run(
+    org: &str,
+    user_email: &str,
+    block_run_id: &str,
+    value: &str,
+    reason: &str,
+) -> Result<String, AutoResolveError> {
+    let block = unblockable(org, block_run_id, value).await?;
+    let steps = autoresolve_steps::list_for_run(org, block_run_id).await?;
+    let changed: Vec<Value> = chosen_steps(&block, &steps)
+        .into_iter()
+        .filter(|s| s.kind == config::meta::autoresolve::StepKind::Change.as_str())
+        .map(|s| {
+            serde_json::json!({
+                "connection": s.connection_name,
+                "tool": s.tool,
+                "arguments": json_or_text(&s.arguments),
+            })
+        })
+        .collect();
+    let unblock = serde_json::json!({
+        "value": value,
+        "block_run_id": block_run_id,
+        "block_changes": changed,
+    });
+    let goal = format!("Remove {value} from the block list: {}", reason.trim());
+    let ids = run_connection_ids(&block)?;
+    let case = block.incident_id.clone();
+    start_person_run_with(org, user_email, &goal, &ids, case, Some(unblock)).await
+}
+
+/// The block run Unblock reverses: a worked run on a case whose chosen change acted on `value`.
+pub async fn unblockable(
+    org: &str,
+    block_run_id: &str,
+    value: &str,
+) -> Result<RunRow, AutoResolveError> {
+    unblockable_with(
+        infra::db::get_orm_client_rw().await,
         org,
-        goal,
-        &connections,
-        user_email,
-        user_email,
-        TriggerKind::Person,
-        context,
-        ApprovalChannel::Screen,
-        autoresolve_runs::new_run_id(),
-        None,
-        incident_id,
-        None,
+        block_run_id,
+        value,
     )
-    .await?;
-    started.ok_or_else(|| AutoResolveError::Db(anyhow::anyhow!("a new run id was already taken")))
+    .await
+}
+
+pub(crate) async fn unblockable_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    block_run_id: &str,
+    value: &str,
+) -> Result<RunRow, AutoResolveError> {
+    let run = autoresolve_runs::get_with(conn, org, block_run_id)
+        .await?
+        .ok_or(AutoResolveError::RunNotFound)?;
+    if run.incident_id.is_none() || !standing::candidate_values(&run).iter().any(|v| v == value) {
+        return Err(AutoResolveError::Refused(format!(
+            "{value} is not one of this run's entities."
+        )));
+    }
+    let steps = autoresolve_steps::list_for_run_with(conn, org, block_run_id).await?;
+    let done: Vec<Value> = chosen_steps(&run, &steps)
+        .into_iter()
+        .filter(|s| standing::is_change(&s.kind) && s.state == StepState::Done.as_str())
+        .map(|s| json_or_text(&s.arguments))
+        .collect();
+    let blocked = run.state == RunState::Worked.as_str()
+        && standing::acted_on(&run, &done)
+            .iter()
+            .any(|(_, v)| v == value);
+    if !blocked {
+        return Err(AutoResolveError::Refused(format!(
+            "This run did not confirm a change to {value}, so there is nothing to unblock."
+        )));
+    }
+    Ok(run)
 }
 
 /// Records the run with its connections and launches its planning turn; `None` when
@@ -434,7 +506,9 @@ pub(crate) async fn transition_with<C: ConnectionTrait>(
 pub(crate) async fn after_transition(org: &str, run_id: &str, to: RunState) {
     if to.is_terminal() {
         evidence::finish_run(org, run_id).await;
+        siem_followup::on_run_ended(org, run_id, to);
     }
+    incident::note_transition(org, run_id, to).await;
     notify_run_changed(org, run_id, to).await;
 }
 
@@ -443,17 +517,29 @@ pub(crate) async fn notify_run_changed(org: &str, run_id: &str, to: RunState) {
     slack::run_changed(org, run_id, to).await;
 }
 
-/// Inserts the run; `None` when its idempotency key started one, or a run the same alert started
-/// for its AutoResolve has not ended, on any node.
+/// Inserts the run; `None` when its idempotency key started one, a run the same alert started
+/// for its AutoResolve has not ended, on any node, or a system run's security case is closed.
 pub(crate) async fn record_run_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     new: NewRun,
 ) -> Result<Option<RunRow>, AutoResolveError> {
-    match autoresolve_runs::insert_with(conn, new).await {
-        Ok(run) => Ok(Some(run)),
-        Err(InfraError::DbError(DbError::UniqueViolation)) => Ok(None),
-        Err(e) => Err(e.into()),
+    let txn = conn.begin().await?;
+    let run = match autoresolve_runs::insert_in(&txn, new).await {
+        Ok(run) => run,
+        Err(InfraError::DbError(DbError::UniqueViolation)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    // The case row lock, taken after the new run's row, waits out a close in flight, which then
+    // finds this run (approve::close_case).
+    if let Some(case_id) = &run.incident_id {
+        let case = alert_incidents::locked(&txn, &run.org, case_id).await?;
+        let closed = case.is_some_and(|c| c.security_case && c.status == "resolved");
+        if closed && run.requester == triggers::SYSTEM_REQUESTER {
+            return Ok(None);
+        }
     }
+    txn.commit().await?;
+    Ok(Some(run))
 }
 
 /// The connection ids a run may use: those it was started with.
@@ -707,6 +793,45 @@ pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
     }
 }
 
+/// [start_person_run] on the incident given, with `unblock` in the run's context when set.
+async fn start_person_run_with(
+    org: &str,
+    user_email: &str,
+    goal: &str,
+    connection_ids: &[String],
+    incident_id: Option<String>,
+    unblock: Option<Value>,
+) -> Result<String, AutoResolveError> {
+    let source = Listable {
+        source: &LiveConnections,
+        permitted: crate::ai_chat::grants::permitted_toolsets(org, user_email, "LIST").await?,
+    };
+    let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
+    let mut context = match &incident_id {
+        Some(id) => Some(triggers::incident_context(org, id).await?),
+        None => None,
+    };
+    if let (Some(context), Some(unblock)) = (context.as_mut(), unblock) {
+        context["unblock"] = unblock;
+    }
+    let started = start_run_for(
+        org,
+        goal,
+        &connections,
+        user_email,
+        user_email,
+        TriggerKind::Person,
+        context,
+        ApprovalChannel::Screen,
+        autoresolve_runs::new_run_id(),
+        None,
+        incident_id,
+        None,
+    )
+    .await?;
+    started.ok_or_else(|| AutoResolveError::Db(anyhow::anyhow!("a new run id was already taken")))
+}
+
 fn gate(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> Gate {
     match (flag, licensed && keys_ok && secret_set) {
         (false, _) => Gate::TurnedOff,
@@ -752,7 +877,58 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+    use crate::autoresolve::test_support::{ORG, memory_db, new_run, new_step};
+
+    #[tokio::test]
+    async fn unblock_reverses_only_a_confirmed_change_to_the_value() {
+        let context = json!({"candidate_entities": [
+            {"kind": "ip", "value": "10.0.0.2"}, {"kind": "ip", "value": "10.0.0.3"}
+        ]});
+        // (run state, change step state, value, unblockable)
+        let cases = [
+            (RunState::Worked, StepState::Done, "10.0.0.2", true),
+            (RunState::Worked, StepState::Done, "10.0.0.3", false),
+            (RunState::Worked, StepState::Done, "10.0.0.9", false),
+            (
+                RunState::WaitingApproval,
+                StepState::Proposed,
+                "10.0.0.2",
+                false,
+            ),
+            (RunState::StepFailed, StepState::Failed, "10.0.0.2", false),
+        ];
+        for (state, step_state, value, want) in cases {
+            let db = memory_db().await;
+            let run = NewRun {
+                incident_id: Some("case1".into()),
+                trigger_context: Some(context.to_string()),
+                ..new_run("r1")
+            };
+            autoresolve_runs::insert_with(&db, run).await.unwrap();
+            let step = autoresolve_steps::NewStep {
+                arguments: json!({"ip": "10.0.0.2"}).to_string(),
+                ..new_step("r1", "s1", "A", 1, "c1", "fw")
+            };
+            autoresolve_steps::insert_many(&db, vec![step])
+                .await
+                .unwrap();
+            let ids = ["s1".to_string()];
+            let from = [StepState::Proposed];
+            autoresolve_steps::set_many(&db, ORG, &ids, &from, step_state)
+                .await
+                .unwrap();
+            let patch = RunPatch {
+                chosen_option_id: Some(Some("A".into())),
+                ..Default::default()
+            };
+            let investigating = [RunState::Investigating];
+            autoresolve_runs::set_state_with(&db, ORG, "r1", &investigating, state, patch)
+                .await
+                .unwrap();
+            let got = unblockable_with(&db, ORG, "r1", value).await;
+            assert_eq!(got.is_ok(), want, "{state:?} {value}: {got:?}");
+        }
+    }
 
     #[tokio::test]
     async fn trigger_by_names_what_started_the_run() {

@@ -354,6 +354,10 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         }
         #[cfg(feature = "enterprise")]
         MemoryConsumer::AutoObserveListener => return None,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVersionsDetect => {
+            openobserve_core::service_identity::signals::deploys::history_bytes()
+        }
     };
     Some(used)
 }

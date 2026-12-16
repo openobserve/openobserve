@@ -17,7 +17,6 @@
 
 use config::{
     meta::{
-        alerts::ConditionList,
         pipeline::Pipeline,
         stream::{StreamParams, StreamType},
         telemetry_advisor_rules::{
@@ -309,9 +308,10 @@ pub async fn confirm_if_landed(
         .find(|p| &p.id == id)
         .and_then(|p| advisor_condition(&p, org, &rule.stream_name));
     let landed = match (advisor_pipeline_condition(None, valid), stored) {
-        (Some(ConditionList::AndNode { and: wanted }), Some(ConditionList::AndNode { and })) => {
-            wanted.iter().all(|w| and.contains(w))
-        }
+        (Some(wanted), Some(stored)) => wanted
+            .conditions
+            .iter()
+            .all(|w| stored.conditions.contains(w)),
         _ => false,
     };
     if landed {
@@ -492,7 +492,7 @@ async fn apply_pipeline(
             add_pending(org, rule).await?;
             if let Some(node) = pipeline.nodes.get_mut(1) {
                 node.data = config::meta::pipeline::components::NodeData::Condition(
-                    config::meta::pipeline::components::ConditionParams::V1 {
+                    config::meta::pipeline::components::ConditionParams::V2 {
                         conditions: condition,
                     },
                 );

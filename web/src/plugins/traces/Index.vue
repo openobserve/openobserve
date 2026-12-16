@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="logs-search-bar"
               ref="searchBarRef"
               :fieldValues="fieldValues"
-              :isLoading="searchObj.loading"
+              :isLoading="searchObj.loading || groupsFetching"
               :activeTab="activeTab"
               class="bg-card-glass-bg"
               @searchdata="searchData($event ?? 'auto')"
@@ -394,6 +394,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @open-group="onOpenGroup"
                         @update:scope="onScopeChange"
                         @update:groupBy="onGroupByChange"
+                        @groups-fetching="groupsFetching = $event"
                         @drill-down-analyzing="drillDownAnalyzing = $event"
                         @drill-down-active="drillDownActive = $event"
                         :drill-down-pending="drillDownPending"
@@ -918,6 +919,8 @@ const tracesRequestState: Record<
   { hasWritten: boolean; isPartial?: boolean; held?: any[]; messages: TracesRunMessages }
 > = {};
 const searchCancelled = ref(false);
+// A groups run ends the page's own search at once; the Groups table still loads its rows.
+const groupsFetching = ref(false);
 
 const selectedStreamName = computed(() => searchObj.data.stream.selectedStream.value);
 
@@ -2048,6 +2051,13 @@ const cancelSearch = () => {
   drillDownPending.value = false;
   // Cancel dashboard panel queries (RenderDashboardCharts via usePanelDataLoader)
   window.dispatchEvent(new Event("cancelQuery"));
+  // The cancelled state replaces the results, and the Groups table cancels its streams as it unmounts.
+  if (!currentSearchTraceId && !traceLookup && groupsFetching.value) {
+    groupsFetching.value = false;
+    cancelCount();
+    showSearchCancelled();
+    return;
+  }
   if (!currentSearchTraceId && !traceLookup) return;
   dropKeptCount(searchObj.data.queryResults);
   const isPageLoad =
@@ -2057,6 +2067,15 @@ const cancelSearch = () => {
   // Only the user's cancel shows the cancelled state; a page left mid-search re-runs it on return.
   if (!isPageLoad) showSearchCancelled();
 };
+
+function cancelCount() {
+  if (!currentCountTraceId) return;
+  cancelStreamQueryBasedOnRequestId({
+    trace_id: currentCountTraceId,
+    org_id: searchObj.organizationIdentifier,
+  });
+  currentCountTraceId = null;
+}
 
 function cancelMainSearch() {
   if (traceLookup) {
@@ -2378,11 +2397,7 @@ function stopInFlightRequests() {
   }
   if (currentCountTraceId) {
     countInterrupted = true;
-    cancelStreamQueryBasedOnRequestId({
-      trace_id: currentCountTraceId,
-      org_id: searchObj.organizationIdentifier,
-    });
-    currentCountTraceId = null;
+    cancelCount();
   }
 }
 
@@ -3236,6 +3251,7 @@ const onApplySavedView = async (view: TracesSavedView) => {
       sqlMode: v2 && view.sqlMode === true,
       scope: v2 && isTracesScope(view.scope) ? view.scope : "all",
       groupBy: v2 && typeof view.groupBy === "string" ? view.groupBy : "",
+      selectedFields: view.selectedFields ?? [],
     },
     true,
   );
@@ -3288,7 +3304,9 @@ const applyTracesView = async (view: TracesSavedView, run: boolean) => {
   searchObj.meta.resultGrid.sortOrder = view.sortOrder;
 
   // A zero-hit search never rebuilds the columns, so the view's columns are applied here.
-  searchObj.data.stream.selectedFields = [...(view.selectedFields ?? [])];
+  // A recent search records no columns, so its stream and view load their own.
+  if (view.selectedFields) searchObj.data.stream.selectedFields = [...view.selectedFields];
+  else loadLocalLogFilterField(searchMode);
   rebuildColumns();
   updatedLocalLogFilterField(searchMode);
 
@@ -3337,7 +3355,6 @@ const onRecentRestore = (entry: QueryHistoryEntry, when: RestoreTime, run: boole
       groupBy: "",
       sortBy: searchObj.meta.resultGrid.sortBy,
       sortOrder: searchObj.meta.resultGrid.sortOrder,
-      selectedFields: [...(searchObj.data.stream.selectedFields ?? [])],
     },
     run,
   );
@@ -3505,6 +3522,9 @@ const handleServiceGraphViewTraces = (data: any) => {
   // The handoff writes filter text, never SQL, and its intent replaces any SQL text kept for Spans.
   normalizeTracesView(data.mode, { kind: "handoff", filter: filterQuery || null });
   statementInTraces.value = false;
+  // As a link handoff does, the event lists every matching span, so a kept Scope or Group by would hide them.
+  searchObj.meta.scope = "all";
+  searchObj.meta.groupBy = "";
   searchBarRef.value?.setEditorValue?.(searchObj.data.editorValue);
 
   // Set the selected stream in dropdown

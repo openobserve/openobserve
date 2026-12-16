@@ -2534,6 +2534,27 @@ describe("SearchBar", () => {
       expect(analytics.track).not.toHaveBeenCalledWith("Button Click", expect.anything());
     });
 
+    it("keeps a queued absolute change when only the Cancel state turns on, as a groups re-sort does", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: false });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        await (wrapper.vm as any).updateDateTime({
+          startTime: 1000,
+          endTime: 2000,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        await wrapper.setProps({ isLoading: true });
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toEqual([[]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("discards queued absolute changes on Run without a loading transition", async () => {
       store.state.zoConfig = { auto_query_enabled: true };
       searchObjInstance.meta.liveMode = true;
@@ -2946,10 +2967,7 @@ describe("SearchBar", () => {
     let widthSpy: ReturnType<typeof mockToolbarWidth>;
 
     const expectedData = () => ({
-      version: 2,
-      sqlMode: false,
-      scope: "all",
-      groupBy: "",
+      version: 1,
       stream: { label: "default", value: "default" },
       editorValue: "span_status = 'ERROR'",
       datetime: { type: "relative", relativeTimePeriod: "1h", startTime: 10, endTime: 20 },
@@ -2957,6 +2975,13 @@ describe("SearchBar", () => {
       sortBy: "duration",
       sortOrder: "asc",
       selectedFields: ["service_name", "duration"],
+    });
+    const expectedV2Data = () => ({
+      ...expectedData(),
+      version: 2,
+      sqlMode: false,
+      scope: "all",
+      groupBy: "",
     });
 
     beforeEach(() => {
@@ -3081,7 +3106,48 @@ describe("SearchBar", () => {
       });
     });
 
-    it("saves the Spans view's Group by with the view", async () => {
+    it("saves a plain view as version 1 without the sqlMode, scope and groupBy keys", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).newViewName = "plain view";
+      await (wrapper.vm as any).saveAsNewView();
+
+      const data = mockSavedViewsPost.mock.calls[0][1].data;
+      expect(data.version).toBe(1);
+      expect(data).not.toHaveProperty("sqlMode");
+      expect(data).not.toHaveProperty("scope");
+      expect(data).not.toHaveProperty("groupBy");
+    });
+
+    it("saves a view with an unknown scope as version 1", async () => {
+      searchObjInstance.meta.scope = "bogus" as any;
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).newViewName = "odd scope";
+      await (wrapper.vm as any).saveAsNewView();
+
+      expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual(expectedData());
+    });
+
+    it("saves a Traces view as version 1 when Spans left a scope and Group by behind", async () => {
+      searchObjInstance.meta.searchMode = "traces";
+      searchObjInstance.meta.scope = "root";
+      searchObjInstance.meta.groupBy = "service_name";
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).newViewName = "traces view";
+      await (wrapper.vm as any).saveAsNewView();
+
+      expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
+        ...expectedData(),
+        searchMode: "traces",
+      });
+    });
+
+    it("saves the Spans view's Group by with the view as version 2", async () => {
       searchObjInstance.meta.groupBy = "service_name";
       wrapper = mountSearchBar();
       await flushPromises();
@@ -3090,26 +3156,29 @@ describe("SearchBar", () => {
       await (wrapper.vm as any).saveAsNewView();
 
       expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
-        ...expectedData(),
+        ...expectedV2Data(),
         groupBy: "service_name",
       });
     });
 
-    it("saves the Spans view's scope with the view", async () => {
-      searchObjInstance.meta.scope = "entrypoint";
-      wrapper = mountSearchBar();
-      await flushPromises();
+    it.each(["root", "entrypoint"] as const)(
+      "saves the Spans view's %s scope with the view as version 2",
+      async (scope) => {
+        searchObjInstance.meta.scope = scope;
+        wrapper = mountSearchBar();
+        await flushPromises();
 
-      (wrapper.vm as any).newViewName = "entry view";
-      await (wrapper.vm as any).saveAsNewView();
+        (wrapper.vm as any).newViewName = "scoped view";
+        await (wrapper.vm as any).saveAsNewView();
 
-      expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
-        ...expectedData(),
-        scope: "entrypoint",
-      });
-    });
+        expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
+          ...expectedV2Data(),
+          scope,
+        });
+      },
+    );
 
-    it("saves SQL mode with the view", async () => {
+    it("saves SQL mode with the view as version 2", async () => {
       searchObjInstance.meta.sqlMode = true;
       searchObjInstance.data.editorValue = `SELECT * FROM "default"`;
       wrapper = mountSearchBar();
@@ -3119,7 +3188,7 @@ describe("SearchBar", () => {
       await (wrapper.vm as any).saveAsNewView();
 
       expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
-        ...expectedData(),
+        ...expectedV2Data(),
         sqlMode: true,
         editorValue: `SELECT * FROM "default"`,
       });

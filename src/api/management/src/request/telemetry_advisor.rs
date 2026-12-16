@@ -37,7 +37,8 @@ use openobserve_core::{
             StreamParams, StreamView, SummaryView, UsageView, ValueFieldsView,
         },
         rules::{
-            EffectView, FleetDiffView, FleetTargetsQuery, FleetTargetsView, PreviewView, RuleView,
+            EffectView, FleetDiffView, FleetTargetsQuery, FleetTargetsView, PatternsView,
+            PreviewView, RuleView,
         },
     },
 };
@@ -475,6 +476,54 @@ pub async fn list_advisor_value_fields(
         };
         let fields = service::value_fields_of(&org_id, &user.user_id, stream_type, &stream_name);
         read_response(fields.await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, stream_type, stream_name, user));
+        not_enterprise()
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/patterns",
+    context_path = "/api",
+    tag = "Telemetry Advisor",
+    operation_id = "ListTelemetryAdvisorLogPatterns",
+    summary = "Log patterns of one stream's latest sample",
+    description = "Lists up to 20 log patterns mined from the stream's latest sample: the template, its share of the sampled rows and its condition, never a row value. A pattern whose condition matched all its sampled rows and few others carries the search that counts it over 7 days, the same filter for the Logs page and the rows rule that drops it. `total` counts the stream's rows over the same days. An unsampled stream answers `sampled: false`.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("stream_type" = String, Path, description = "logs"),
+        ("stream_name" = String, Path, description = "Stream name"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = PatternsView),
+        (status = 400, description = "Not a log stream", content_type = "application/json", body = Object),
+        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false})),
+        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
+    )
+)]
+pub async fn list_advisor_log_patterns(
+    Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let stream_type = match analysed_type(&stream_type) {
+            Ok(stream_type) => stream_type,
+            Err(response) => return response,
+        };
+        let patterns = service::stream_patterns(&org_id, &user.user_id, stream_type, &stream_name);
+        read_response(patterns.await)
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -1135,6 +1184,7 @@ mod tests {
             get_advisor_stream_usage(stream(), user()).await,
             list_advisor_stream_fields(stream(), Query(FieldParams::default()), user()).await,
             list_advisor_value_fields(stream(), user()).await,
+            list_advisor_log_patterns(stream(), user()).await,
             analyse_advisor_stream(stream(), user()).await,
             list_advisor_ignores(org(), user()).await,
             restore_advisor_finding(Path(("acme".into(), "i1".into())), user()).await,

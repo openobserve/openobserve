@@ -140,6 +140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :stream="stream"
       />
       <AdvisorValuesTab v-else-if="sub === 'values'" :stream-type="streamType" :stream="stream" />
+      <AdvisorPatternsTab v-else-if="sub === 'patterns'" :stream="stream" />
       <AdvisorIndexTab
         v-else-if="sub === 'index'"
         :stream-type="streamType"
@@ -189,6 +190,7 @@ import { dropTargetOf, openDrop } from "./advisorRule";
 import AdvisorUsageTab from "./AdvisorUsageTab.vue";
 import AdvisorFieldsTab from "./AdvisorFieldsTab.vue";
 import AdvisorValuesTab from "./AdvisorValuesTab.vue";
+import AdvisorPatternsTab from "./AdvisorPatternsTab.vue";
 import AdvisorIndexTab from "./AdvisorIndexTab.vue";
 import AdvisorServicesTab from "./AdvisorServicesTab.vue";
 import AdvisorStreamSensitive from "./AdvisorStreamSensitive.vue";

@@ -3670,6 +3670,12 @@ pub struct Limit {
         help = "Never run the workflow HTTP worker on this node"
     )]
     pub workflow_hook_worker_disabled: bool,
+    #[env_config(
+        name = "O2_AUTORESOLVE_SIEM_FOLLOWUP_ENABLED",
+        default = true,
+        help = "Give every entity a SIEM firing brings to an open security case to a run of each AutoResolve the detection triggers. false starts runs only for firings that open a case."
+    )]
+    pub autoresolve_siem_followup_enabled: bool,
 }
 
 #[derive(Serialize, EnvConfig, Default)]

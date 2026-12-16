@@ -375,6 +375,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @open-group="(term: string) => $emit('open-group', term)"
           @update:count="(count: number | null) => (groupsCount = count)"
           @update:loading="(busy: boolean) => (groupsLoading = busy)"
+          @update:fetching="$emit('groups-fetching', $event)"
         />
         <TracesSearchResultList
           v-else
@@ -453,6 +454,7 @@ import {
   openEndedPageCount,
   resultKeys,
   resultShape,
+  sqlSpanStream,
   type TracesSqlShape,
 } from "@/utils/traces/tracesSql";
 import { formatLargeNumber } from "../../utils/zincutils";
@@ -576,6 +578,7 @@ export default defineComponent({
     "metrics:show-spans",
     "metrics:group-by",
     "request:stream-change",
+    "groups-fetching",
   ],
   methods: {
     toggleErrorOnly() {
@@ -672,10 +675,18 @@ export default defineComponent({
       return { from: props.trace_start_time, to: props.trace_end_time };
     };
 
+    // SQL can read another stream than the stream box, so its trace lives there.
+    const sqlStream = computed(() => {
+      const sql = searchObj.data.queryResults?.sql;
+      if (searchObj.meta.searchMode !== "spans" || typeof sql !== "string") return null;
+      return sqlSpanStream(sql, tracesParser.value);
+    });
+    const traceStream = () => sqlStream.value ?? router.currentRoute.value.query.stream;
+
     const traceDetailsLocation = (props: any, from: number, to: number) => ({
       name: "traceDetails",
       query: {
-        stream: router.currentRoute.value.query.stream,
+        stream: traceStream(),
         trace_id: props.trace_id,
         ...(searchObj.meta.searchMode === "spans" ? { span_id: props.span_id } : {}),
         from,
@@ -693,7 +704,7 @@ export default defineComponent({
       return {
         name: "traceDetails",
         query: {
-          stream: router.currentRoute.value.query.stream,
+          stream: traceStream(),
           trace_id: row.trace_id,
           from,
           to,
@@ -708,11 +719,7 @@ export default defineComponent({
     // A trace can run past the page range, so a located trace opens where it ran; anything else opens the page range.
     const windowFromVerdict = (verdict: TraceVerdict | undefined) => {
       const page = pageTimeRange();
-      if (
-        verdict?.state !== "found" ||
-        verdict.stream !== searchObj.data.stream.selectedStream?.value
-      )
-        return page;
+      if (verdict?.state !== "found" || verdict.stream !== traceStream()) return page;
       const window = traceQueryWindow(
         { start_time: verdict.startUs, end_time: verdict.endUs },
         page.from,

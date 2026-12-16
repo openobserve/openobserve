@@ -456,6 +456,13 @@
         "action": "Action",
         "object": "Object",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "In case",
+        "waiting": "Response waiting for approval | {n} responses waiting for approval",
+        "running": "Response running",
+        "unavailable": "Response not loaded",
+        "open": "Open"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Overview",
         "alerts": "Alerts",
         "timeline": "Timeline",
-        "analysis": "Analysis"
+        "analysis": "Analysis",
+        "response": "Response"
       },
       "detections": "Detections in this case",
       "noDetections": "No detections recorded yet",
@@ -868,7 +876,40 @@
       "showAllEntities": "Show all {label}",
       "moreEntitiesHidden": "and {n} more",
       "showFewerEntities": "Show fewer",
-      "linkedIncidentTip": "Escalated to {n} incidents"
+      "linkedIncidentTip": "Escalated to {n} incidents",
+      "response": {
+        "analyzing": "Analyzing",
+        "analyzingFor": "Analyzing · {elapsed}",
+        "analysisFailed": "Analysis failed",
+        "needsApproval": "Needs approval",
+        "responseRunning": "Response running",
+        "responseFailed": "Response failed",
+        "responseUnavailable": "Response not loaded",
+        "countFailed": "The Needs approval count could not be loaded.",
+        "statusFailed": "Response statuses could not be loaded.",
+        "waitingTip": "Needs approval: {n}",
+        "closeWaiting": "The response waiting for approval will be declined.",
+        "closePlanning": "The response being planned will be declined when its plan is ready.",
+        "closeRunning": "The running response will finish."
+      },
+      "analysis": {
+        "off": "Analysis is not available here: {reason}",
+        "running": "Analysis running · {elapsed}",
+        "runningNote": "You can keep working; the result appears here.",
+        "stage": "Step {n} of {total}: {stage}",
+        "stop": "Stop",
+        "failed": "The analysis stopped without a result.",
+        "earlier": "Earlier analyses",
+        "report": "Report",
+        "state": {
+          "running": "Running",
+          "waiting_input": "Waiting for an answer",
+          "completed": "Completed",
+          "failed": "Failed",
+          "cancelled": "Cancelled"
+        },
+        "stepRunning": "running"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

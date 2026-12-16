@@ -3094,6 +3094,48 @@ describe("TraceDetails", () => {
       localWrapper.unmount();
     });
 
+    const setHistoryBack = (back: string | null) =>
+      router.options.history.replace(router.options.history.location, { back });
+
+    it("returns to the Traces search entry, SQL and all, when the trace is not found", async () => {
+      vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
+      const search = router.resolve({
+        name: "traces",
+        query: { stream: "shop_traces", sql_mode: "true", query: "c2VsZWN0" },
+      }).fullPath;
+      setHistoryBack(search);
+      const backSpy = vi.spyOn(router, "back").mockImplementation(() => {});
+      const pushSpy = vi.spyOn(router, "push");
+      try {
+        const localWrapper = mountWithSpanQuery(undefined);
+        await flushPromises();
+        expect(mockShowErrorNotification).toHaveBeenCalled();
+        expect(backSpy).toHaveBeenCalledTimes(1);
+        expect(pushSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: "traces" }));
+        localWrapper.unmount();
+      } finally {
+        setHistoryBack(null);
+      }
+    });
+
+    it("goes to the Traces search when the trace is not found and the last page was not it", async () => {
+      vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
+      setHistoryBack("/logs");
+      const backSpy = vi.spyOn(router, "back").mockImplementation(() => {});
+      const pushSpy = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+      try {
+        const localWrapper = mountWithSpanQuery(undefined);
+        await flushPromises();
+        expect(backSpy).not.toHaveBeenCalled();
+        const pushed: any = pushSpy.mock.calls.find((c: any) => c[0]?.name === "traces")?.[0];
+        expect(pushed.query).toMatchObject({ stream: "test-stream", org_identifier: "default" });
+        expect(pushed.query.trace_id).toBeUndefined();
+        localWrapper.unmount();
+      } finally {
+        setHistoryBack(null);
+      }
+    });
+
     it("skips the details call while traces is locked and makes it while licensed", async () => {
       let detailCalls = 0;
       globalThis.server.use(
