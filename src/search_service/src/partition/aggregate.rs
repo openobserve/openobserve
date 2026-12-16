@@ -21,22 +21,29 @@ use ::search::datafusion::{
         CachePoint, find_cache_point, has_time_dependent_function,
     },
     physical_plan::streaming_aggs_exec::{
-        files::{create_aggregation_cache_file_path, get_aggregation_cache_key},
+        files::{
+            create_aggregation_cache_file_path, get_aggregation_cache_key, remove_query_local_files,
+        },
         partition::{
             discovery::{CacheDiscoveryResult, discover_cache_for_query},
-            partition_optimizer::{StreamingAggsPartitionStrategy, generate_optimal_partitions},
+            partition_optimizer::generate_optimal_partitions,
         },
-        registry,
     },
 };
 use config::{
     TIMESTAMP_COL_NAME,
     datafusion::request::Request,
     ider,
-    meta::search::{
-        self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
+    meta::{
+        search::{
+            self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
+        },
+        streaming_aggs::{SliceSource, StreamingAggsState},
     },
-    utils::sql::is_explain_query,
+    utils::{
+        sql::is_explain_query,
+        time::{now_micros, second_micros},
+    },
 };
 use datafusion::common::TableReference;
 use infra::errors::Error;
@@ -47,6 +54,13 @@ use crate::{
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
 };
+
+/// A streaming aggregation search's state and its slices in read order.
+#[derive(Debug)]
+pub(crate) struct StreamingAggsRun {
+    pub(crate) state: Arc<StreamingAggsState>,
+    pub(crate) slices: Vec<([i64; 2], SliceSource)>,
+}
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
 pub(crate) async fn agg_cache_group_by_fields(
@@ -74,37 +88,20 @@ pub(crate) async fn agg_cache_group_by_fields(
     }
 }
 
-/// A streaming id reads and writes the cache its partition registered without checking the SQL,
-/// so only the user who registered it may search with it.
-pub fn check_streaming_owner(
-    streaming_id: Option<&str>,
-    user_id: Option<&str>,
-) -> Result<(), Error> {
-    let Some(Some(owner)) = streaming_id.and_then(registry::get_owner) else {
-        return Ok(());
-    };
-    if user_id == Some(owner.as_str()) {
-        return Ok(());
-    }
-    Err(Error::Message(
-        "the streaming id belongs to another user".to_string(),
-    ))
-}
-
-/// Fails a streaming search whose redaction differs from the one its streaming id was cached
-/// with, since its results would land under the other class's key; a retry re-partitions.
+/// Fails a streaming search whose redaction differs from the one its cache key was built with,
+/// since its results would land under the other class's key; a retry re-partitions.
 pub fn check_streaming_redaction(
     org_id: &str,
     stream_type: config::meta::stream::StreamType,
-    streaming_id: Option<&str>,
+    streaming: Option<&StreamingAggsState>,
     streams: &[TableReference],
     raw_streams: &RawStreams,
 ) -> Result<(), Error> {
-    let Some(recorded) = streaming_id.and_then(registry::get_redaction_digest) else {
+    let Some(state) = streaming else {
         return Ok(());
     };
     let current = redaction_digest(org_id, stream_type, streams, Some(raw_streams));
-    if recorded != current {
+    if state.redaction_digest != current {
         return Err(Error::Message(
             "search-time redaction changed while the query ran; run it again".to_string(),
         ));
@@ -132,7 +129,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
     raw_streams: &RawStreams,
-) -> Result<Option<(String, StreamingAggsPartitionStrategy)>, Error> {
+) -> Result<Option<StreamingAggsRun>, Error> {
     let req = &input.req;
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
@@ -218,44 +215,33 @@ pub(crate) async fn prepare_streaming_aggregate(
     };
 
     log::info!(
-        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Cache discovery: coverage={:.2}%, cached_ranges={}, uncached_ranges={}",
-        cache_discovery_result.cache_coverage_ratio * 100.0,
+        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Cache discovery: cached_ranges={}, uncached_ranges={}",
         cache_discovery_result.cached_ranges.len(),
         cache_discovery_result.uncached_ranges.len()
     );
 
-    let partition_strategy = generate_optimal_partitions(
-        cache_discovery_result,
-        req.query.start_time,
-        req.query.end_time,
-        cardinality_level,
-    );
-
+    let partition_strategy = generate_optimal_partitions(cache_discovery_result, cache_interval);
     log::info!(
-        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Partition strategy: {}, requires_execution={}, execution_partitions={}",
-        partition_strategy.strategy_name(),
-        partition_strategy.requires_execution(),
-        partition_strategy.execution_partition_count()
+        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Partition strategy: cached_partitions={}, execution_partitions={}, cache_file_path: {cache_file_path}",
+        partition_strategy.cached.len(),
+        partition_strategy.uncached.len()
     );
 
-    registry::init_cache(
-        &streaming_id,
-        req.query.start_time,
-        req.query.end_time,
-        &cache_file_path,
-        cache_interval_mins,
+    // A window still taking late data must not be cached for other queries.
+    let settled_before = now_micros() - second_micros(config::get_config().limit.cache_delay_secs);
+    let slices = partition_strategy.into_slices(ctx.sql_order_by, cache_interval, settled_before);
+    let state = StreamingAggsState::new(
+        streaming_id,
+        cache_file_path,
+        digest,
+        remove_query_local_files,
     );
-    // The stream_aggregate optimizer reads the strategy back by streaming id.
-    registry::set_partition_strategy(&streaming_id, partition_strategy.clone());
-    registry::set_redaction_digest(&streaming_id, digest);
-
-    log::info!(
-        "[trace_id {trace_id}] [streaming_id: {streaming_id}] init streaming_agg cache: cache_file_path: {cache_file_path}"
-    );
-    Ok(Some((streaming_id, partition_strategy)))
+    Ok(Some(StreamingAggsRun {
+        state: Arc::new(state),
+        slices,
+    }))
 }
 
-/// GROUP BY fields whose distinct counts size the aggregation cache chunks.
 pub(crate) fn cardinality_fields(
     agg_cache_fields: &[String],
     histogram_interval: Option<i64>,
@@ -325,38 +311,16 @@ mod tests {
     fn a_streaming_search_must_match_its_partition_redaction() {
         let streams = [TableReference::from("app")];
         let raw = RawStreams::default();
-        let check = |id| check_streaming_redaction("org", StreamType::Logs, id, &streams, &raw);
+        let check = |state: Option<&StreamingAggsState>| {
+            check_streaming_redaction("org", StreamType::Logs, state, &streams, &raw)
+        };
+        let with_digest =
+            |digest| StreamingAggsState::new("sdr".into(), String::new(), digest, |_| {});
+
         assert!(check(None).is_ok());
-        assert!(check(Some("never-registered")).is_ok());
-
-        registry::init_cache("sdr-class-check", 0, 1, "sdr-class-check", 60);
         let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));
-        registry::set_redaction_digest("sdr-class-check", current);
-        assert!(check(Some("sdr-class-check")).is_ok());
-
-        registry::set_redaction_digest("sdr-class-check", Some("sdr=logs/app=stale".to_string()));
-        assert!(check(Some("sdr-class-check")).is_err());
-        registry::remove_cache("sdr-class-check");
-    }
-
-    #[test]
-    fn only_the_registering_user_may_search_with_a_streaming_id() {
-        assert!(check_streaming_owner(None, Some("bob@x")).is_ok());
-        assert!(check_streaming_owner(Some("sdr-owner-unknown"), Some("bob@x")).is_ok());
-
-        registry::init_cache("sdr-owner-check", 0, 1, "sdr-owner-check", 60);
-        registry::set_owner("sdr-owner-check", Some("alice@x".to_string()));
-        assert!(check_streaming_owner(Some("sdr-owner-check"), Some("alice@x")).is_ok());
-        assert!(check_streaming_owner(Some("sdr-owner-check"), Some("bob@x")).is_err());
-        assert!(check_streaming_owner(Some("sdr-owner-check"), None).is_err());
-        registry::remove_cache("sdr-owner-check");
-    }
-
-    #[test]
-    fn an_unregistered_streaming_id_is_never_refused() {
-        let streams = [TableReference::from("app")];
-        let raw = RawStreams::default();
-        let ok = check_streaming_redaction("org", StreamType::Logs, None, &streams, &raw);
-        assert!(ok.is_ok());
+        assert!(check(Some(&with_digest(current))).is_ok());
+        let stale = with_digest(Some("sdr=logs/app=stale".to_string()));
+        assert!(check(Some(&stale)).is_err());
     }
 }

@@ -65,6 +65,7 @@ pub mod sql;
 pub mod sso;
 pub mod status_pages;
 pub mod stream;
+pub mod streaming_aggs;
 pub mod synthetics;
 pub mod synthetics_composition;
 pub mod synthetics_variables;

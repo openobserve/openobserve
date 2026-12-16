@@ -25,10 +25,7 @@ use arrow::{
     datatypes::{DataType, Field, SchemaRef},
     ipc::{reader::FileReader as ArrowFileReader, writer::FileWriter as ArrowFileWriter},
 };
-use config::utils::{
-    record_batch_ext::RecordBatchExt,
-    time::{now_micros, second_micros},
-};
+use config::utils::record_batch_ext::RecordBatchExt;
 use hashbrown::HashMap;
 use infra::cache::file_data::disk;
 use tokio::sync::mpsc;
@@ -480,27 +477,37 @@ pub fn create_aggregation_cache_file_path(
     format!("{org_id}/{stream_type}/{stream_name}/{hashed_query}")
 }
 
+/// A query-local window carries the search id, so discovery skips it and no other search
+/// overwrites it.
 pub fn generate_aggregation_cache_file_name(
     id: &str,
     start_time: i64,
     end_time: i64,
-    is_complete_partition_window: bool,
+    durable: bool,
 ) -> String {
-    // set cache as tmp if the time range is within the delay window
-    let delay_window_micros = second_micros(config::get_config().limit.cache_delay_secs);
-    let skip_cache = now_micros() - delay_window_micros;
-    let can_be_cached = end_time < skip_cache;
-
-    let is_tmp_file = if is_complete_partition_window && can_be_cached {
-        "".to_string()
+    if durable {
+        format!("{start_time}_{end_time}.arrow")
     } else {
-        format!("_{id}_tmp")
-    };
-    format!("{start_time}_{end_time}{is_tmp_file}.arrow")
+        format!("{start_time}_{end_time}_{id}_tmp.arrow")
+    }
 }
 
 pub fn get_cache_file_path(file_path: &str, file_name: &str) -> String {
     format!("{STREAMING_AGGS_CACHE_DIR}/{file_path}/{file_name}")
+}
+
+/// Deletes a search's query-local windows once the search ends; no other search reads them.
+pub fn remove_query_local_files(files: &[String]) {
+    for file in files {
+        let Some(file_path) = disk::get_file_path(file) else {
+            continue;
+        };
+        if let Err(e) = std::fs::remove_file(&file_path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::error!("Error removing query-local aggregation file {file_path}: {e}");
+        }
+    }
 }
 
 /// `redaction_digest` changes with the search-time patterns, since cached results are redacted.

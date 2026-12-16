@@ -332,7 +332,10 @@ mod tests {
         util::pretty::pretty_format_batches,
     };
     use arrow_schema::{DataType, Field, Fields, Schema};
-    use config::meta::stream::StreamType;
+    use config::meta::{
+        stream::StreamType,
+        streaming_aggs::{SliceSource, StreamingAggsSlice, StreamingAggsState, WindowFile},
+    };
     use datafusion::{
         common::tree_node::{TreeNode, TreeNodeRecursion},
         datasource::MemTable,
@@ -357,7 +360,7 @@ mod tests {
             remote_scan::RemoteScanRule,
             stream_aggregate::cache_point::tests::plan_cache_point,
         },
-        physical_plan::streaming_aggs_exec::{exec::StreamingAggsExec, registry},
+        physical_plan::streaming_aggs_exec::exec::StreamingAggsExec,
         udf::time::histogram,
     };
 
@@ -862,20 +865,21 @@ mod tests {
             .collect();
         let mut partitioned_file_lists = hashbrown::HashMap::new();
         partitioned_file_lists.insert(TableReference::from("t"), vec![]);
-        registry::init_cache("plan_with_every_rule", 0, 1, "plan_with_every_rule", 60);
-        let streaming = streaming.then(|| StreamingAggregationContext {
-            streaming_id: "plan_with_every_rule".to_string(),
-            start_time: 0,
-            end_time: 1,
-            is_complete_cache_hit: Arc::new(parking_lot::Mutex::new(false)),
-            overwrite_cache: false,
-            slice_only: false,
+        let streaming_aggs = streaming.then(|| {
+            let id = "plan_with_every_rule".to_string();
+            StreamingAggsSlice {
+                state: Arc::new(StreamingAggsState::new(id, String::new(), None, |_| {})),
+                source: SliceSource::Run(WindowFile::Skip),
+                slice_only: false,
+            }
         });
         let req = Request {
             use_index,
-            streaming_output: streaming.is_some(),
+            time_range: Some((0, 1)),
+            streaming_aggs,
             ..Request::default()
         };
+        let streaming = StreamingAggregationContext::new(&req);
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
             limit: 21,

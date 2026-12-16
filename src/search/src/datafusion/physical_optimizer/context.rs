@@ -15,11 +15,12 @@
 
 use std::sync::Arc;
 
-use config::{datafusion::request::Request, meta::cluster::NodeInfo};
+use config::{
+    datafusion::request::Request,
+    meta::{cluster::NodeInfo, streaming_aggs::StreamingAggsSlice},
+};
 use datafusion::{common::TableReference, physical_optimizer::PhysicalOptimizerRule};
 use hashbrown::HashMap;
-use infra::errors::Error;
-use parking_lot::Mutex;
 
 use crate::datafusion::physical_optimizer::stream_aggregate::StreamingAggsRule;
 
@@ -36,69 +37,44 @@ pub struct RemoteScanContext {
     pub is_leader: bool,
 }
 
+#[derive(Debug)]
 pub struct StreamingAggregationContext {
-    pub streaming_id: String,
+    pub slice: StreamingAggsSlice,
     pub start_time: i64,
     pub end_time: i64,
-    pub is_complete_cache_hit: Arc<Mutex<bool>>,
     pub overwrite_cache: bool,
-    pub slice_only: bool,
 }
 
 impl StreamingAggregationContext {
     pub fn enabled(request: &Request) -> bool {
-        request.streaming_output && config::get_config().search.feature_query_streaming_aggs
+        request.streaming_aggs.is_some()
     }
 
-    pub async fn new(
-        request: &Request,
-        is_complete_cache_hit: Arc<Mutex<bool>>,
-    ) -> Result<Option<Self>, Error> {
-        if !Self::enabled(request) {
-            return Ok(None);
-        }
-
-        let streaming_id = request.streaming_id.clone();
-        let Some(streaming_id) = streaming_id else {
-            return Err(Error::Message(
-                "streaming_id is required for streaming aggregation query".to_string(),
-            ));
-        };
-
-        Ok(Some(Self {
-            streaming_id,
-            start_time: request.time_range.unwrap_or_default().0,
-            end_time: request.time_range.unwrap_or_default().1,
-            is_complete_cache_hit,
+    pub fn new(request: &Request) -> Option<Self> {
+        let slice = request.streaming_aggs.clone()?;
+        let (start_time, end_time) = request.time_range.unwrap_or_default();
+        Some(Self {
+            slice,
+            start_time,
+            end_time,
             overwrite_cache: request.overwrite_cache,
-            slice_only: request.streaming_slice_only,
-        }))
+        })
     }
 }
 
 pub fn generate_streaming_agg_rules(
     context: StreamingAggregationContext,
 ) -> Arc<dyn PhysicalOptimizerRule + Send + Sync> {
-    Arc::new(StreamingAggsRule::new(
-        context.streaming_id,
-        context.start_time,
-        context.end_time,
-        context.is_complete_cache_hit,
-        context.overwrite_cache,
-        context.slice_only,
-    )) as _
+    Arc::new(StreamingAggsRule::new(context)) as _
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn test_streaming_aggregation_context_new_returns_none() {
-        let request = Request::default();
-        let hit = Arc::new(Mutex::new(false));
-        let result = StreamingAggregationContext::new(&request, hit).await;
-        assert!(result.unwrap().is_none());
+    #[test]
+    fn test_streaming_aggregation_context_new_returns_none() {
+        assert!(StreamingAggregationContext::new(&Request::default()).is_none());
     }
 
     #[test]

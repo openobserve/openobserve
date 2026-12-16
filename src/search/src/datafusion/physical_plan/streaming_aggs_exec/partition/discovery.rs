@@ -19,9 +19,7 @@ use config::meta::search::Interval;
 
 use crate::datafusion::physical_plan::streaming_aggs_exec::files::STREAMING_AGGS_CACHE_DIR;
 
-/// Time conversion constants
-pub const MICROS_PER_SECOND: i64 = 1_000_000;
-pub const MICROS_PER_MINUTE: i64 = 60 * MICROS_PER_SECOND;
+const MICROS_PER_MINUTE: i64 = 60 * 1_000_000;
 
 /// Represents a single cache file entry with its metadata
 #[derive(Debug, Clone, PartialEq)]
@@ -56,58 +54,29 @@ impl TimeRange {
     }
 }
 
-/// Result of cache discovery operation
+/// Disjoint cache files inside the query range, sorted by start, and the gaps between them.
 #[derive(Debug, Clone)]
 pub struct CacheDiscoveryResult {
     pub cached_ranges: Vec<CacheEntry>,
     pub uncached_ranges: Vec<TimeRange>,
-    pub cache_coverage_ratio: f64,
 }
 
 impl CacheDiscoveryResult {
-    pub fn new(
-        cached_ranges: Vec<CacheEntry>,
-        uncached_ranges: Vec<TimeRange>,
-        cache_coverage_ratio: f64,
-    ) -> Self {
-        Self {
-            cached_ranges,
-            uncached_ranges,
-            cache_coverage_ratio,
-        }
-    }
-
     /// Creates an empty discovery result (no cache available) for the given time range
     pub fn empty(start_time: i64, end_time: i64) -> Self {
         Self {
             cached_ranges: vec![],
             uncached_ranges: vec![TimeRange::new(start_time, end_time)],
-            cache_coverage_ratio: 0.0,
         }
     }
 
-    /// Returns true if the entire query range is cached
-    pub fn is_fully_cached(&self) -> bool {
-        self.uncached_ranges.is_empty() && self.cache_coverage_ratio >= 1.0
-    }
-
-    /// Returns true if no cache is available
-    pub fn has_no_cache(&self) -> bool {
-        self.cache_coverage_ratio == 0.0
-    }
-
     fn from_entries(cache_entries: Vec<CacheEntry>, query_start: i64, query_end: i64) -> Self {
-        let cache_entries = select_disjoint_cache_entries(cache_entries);
-        let uncached_ranges = calculate_uncached_ranges(&cache_entries, query_start, query_end);
-        let total_duration = query_end - query_start;
-        let cached_duration = calculate_cached_duration(&cache_entries, query_start, query_end);
-        let cache_coverage_ratio = if total_duration > 0 {
-            cached_duration as f64 / total_duration as f64
-        } else {
-            0.0
-        };
-
-        Self::new(cache_entries, uncached_ranges, cache_coverage_ratio)
+        let cached_ranges = select_disjoint_cache_entries(cache_entries);
+        let uncached_ranges = calculate_uncached_ranges(&cached_ranges, query_start, query_end);
+        Self {
+            cached_ranges,
+            uncached_ranges,
+        }
     }
 }
 
@@ -137,11 +106,7 @@ pub async fn discover_cache_for_query(
 
     // If cache directory doesn't exist, return empty result
     if !tokio::fs::try_exists(&cache_path).await.unwrap_or(false) {
-        return Ok(CacheDiscoveryResult::new(
-            vec![],
-            vec![TimeRange::new(query_start, query_end)],
-            0.0,
-        ));
+        return Ok(CacheDiscoveryResult::empty(query_start, query_end));
     }
 
     // Read all cache files in the directory asynchronously
@@ -222,10 +187,7 @@ fn parse_cache_file_name(cache_file_path: &str, file_name: &str) -> Option<Cache
     let start_time = parts[0].parse::<i64>().ok()?;
     let end_time = parts[1].parse::<i64>().ok()?;
 
-    // Calculate interval from the time range duration in the filename
-    // The interval is inferred from the duration (end_time - start_time)
-    let duration_micros = end_time - start_time;
-    let interval = interval_from_duration_micros(duration_micros);
+    let interval = Interval::from((end_time - start_time) / MICROS_PER_MINUTE);
 
     // Build the full cache file path
     let full_cache_path = format!("{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}/{file_name}",);
@@ -236,19 +198,6 @@ fn parse_cache_file_name(cache_file_path: &str, file_name: &str) -> Option<Cache
         end_time,
         interval,
     })
-}
-
-/// Infers the interval enum from duration in microseconds
-///
-/// # Arguments
-/// * `duration_micros` - Duration in microseconds (expected range: 5 min to 2 days)
-///
-/// # Returns
-/// The corresponding `Interval` enum variant based on the duration in minutes
-fn interval_from_duration_micros(duration_micros: i64) -> Interval {
-    // Convert microseconds to minutes
-    let duration_minutes = duration_micros / MICROS_PER_MINUTE;
-    Interval::from(duration_minutes)
 }
 
 /// Calculates the uncached ranges (gaps) in the query time range
@@ -290,36 +239,12 @@ fn calculate_uncached_ranges(
     uncached_ranges
 }
 
-/// Calculates the total cached duration within the query range
-fn calculate_cached_duration(
-    cache_entries: &[CacheEntry],
-    query_start: i64,
-    query_end: i64,
-) -> i64 {
-    let mut total_cached = 0i64;
-    let mut last_covered_time = query_start;
-
-    for entry in cache_entries {
-        // Calculate the overlap between this cache entry and the query range
-        let overlap_start = entry.start_time.max(last_covered_time);
-        let overlap_end = entry.end_time.min(query_end);
-
-        if overlap_start < overlap_end {
-            total_cached += overlap_end - overlap_start;
-            last_covered_time = overlap_end;
-        }
-
-        if last_covered_time >= query_end {
-            break;
-        }
-    }
-
-    total_cached
-}
-
 #[cfg(test)]
 mod tests {
-    use config::meta::{search::CardinalityLevel, sql::OrderBy};
+    use config::meta::{
+        search::{CardinalityLevel, generate_aggregation_search_interval},
+        sql::OrderBy,
+    };
 
     use super::*;
     use crate::datafusion::physical_plan::streaming_aggs_exec::partition::partition_optimizer::generate_optimal_partitions;
@@ -343,15 +268,17 @@ mod tests {
             let query_end = 25 * hour;
             let discovery =
                 CacheDiscoveryResult::from_entries(cache_entries, query_start, query_end);
-            let strategy = generate_optimal_partitions(
-                discovery,
-                query_start,
-                query_end,
-                CardinalityLevel::Low,
-            );
+            let interval =
+                generate_aggregation_search_interval(query_start, query_end, CardinalityLevel::Low);
+            let strategy = generate_optimal_partitions(discovery, interval);
 
+            let ranges = strategy
+                .into_slices(OrderBy::Asc, interval, i64::MAX)
+                .into_iter()
+                .map(|(range, _)| range)
+                .collect::<Vec<_>>();
             assert_eq!(
-                strategy.to_time_partitions(OrderBy::Asc),
+                ranges,
                 vec![
                     [query_start, 2 * hour],
                     [2 * hour, 24 * hour],
@@ -483,94 +410,5 @@ mod tests {
         assert_eq!(ranges[1].end_time, 5000);
         assert_eq!(ranges[2].start_time, 7000);
         assert_eq!(ranges[2].end_time, 10000);
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_no_cache() {
-        let cache_entries = vec![];
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 0);
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_fully_cached() {
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 5000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 5000,
-                end_time: 10000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 10000);
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_partial() {
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 1000,
-                end_time: 4000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 6000,
-                end_time: 9000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 6000); // 3000 + 3000
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_overlapping() {
-        // This tests the case where cache entries might overlap (shouldn't double count)
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 6000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 4000,
-                end_time: 10000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 10000); // Should cover 0-10000 without double counting
-    }
-
-    #[test]
-    fn test_cache_discovery_result_states() {
-        // Fully cached
-        let result = CacheDiscoveryResult::new(vec![], vec![], 1.0);
-        assert!(result.is_fully_cached());
-        assert!(!result.has_no_cache());
-
-        // Partial cache
-        let result = CacheDiscoveryResult::new(vec![], vec![], 0.5);
-        assert!(!result.is_fully_cached());
-        assert!(!result.has_no_cache());
-
-        // No cache
-        let result = CacheDiscoveryResult::new(vec![], vec![], 0.0);
-        assert!(!result.is_fully_cached());
-        assert!(result.has_no_cache());
     }
 }

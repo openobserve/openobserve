@@ -19,6 +19,7 @@ use crate::meta::{
     search::{RawStreams, default_use_cache},
     self_reporting::protected_streams::{ProtectedReader, current_reader},
     stream::StreamType,
+    streaming_aggs::StreamingAggsSlice,
 };
 
 #[derive(Debug, Clone)]
@@ -31,10 +32,8 @@ pub struct Request {
     pub work_group: Option<String>,
     pub time_range: Option<(i64, i64)>,
     pub search_event_type: Option<String>, // node rule
-    pub streaming_output: bool,
-    pub streaming_id: Option<String>,
-    /// Streaming aggs read no cached state for this slice; see `Query::streaming_slice_only`.
-    pub streaming_slice_only: bool,
+    /// Set on a slice of a streaming aggregation search; never carried across nodes.
+    pub streaming_aggs: Option<StreamingAggsSlice>,
     pub local_mode: Option<bool>,
     pub use_cache: bool,
     pub use_index: bool,
@@ -58,9 +57,7 @@ impl Default for Request {
             work_group: None,
             time_range: None,
             search_event_type: None,
-            streaming_output: false,
-            streaming_id: None,
-            streaming_slice_only: false,
+            streaming_aggs: None,
             local_mode: None,
             use_cache: default_use_cache(),
             use_index: true,
@@ -95,9 +92,7 @@ impl Request {
             work_group: None,
             time_range,
             search_event_type,
-            streaming_output: false,
-            streaming_id: None,
-            streaming_slice_only: false,
+            streaming_aggs: None,
             local_mode: None,
             use_cache: default_use_cache(),
             use_index: true,
@@ -111,11 +106,6 @@ impl Request {
 
     pub fn add_work_group(&mut self, work_group: Option<String>) {
         self.work_group = work_group;
-    }
-
-    pub fn set_streaming_output(&mut self, streaming_output: bool, streaming_id: Option<String>) {
-        self.streaming_output = streaming_output;
-        self.streaming_id = streaming_id;
     }
 
     pub fn set_local_mode(&mut self, local_mode: Option<bool>) {
@@ -155,9 +145,7 @@ impl From<FlightSearchRequest> for Request {
             work_group: req.super_cluster_info.work_group,
             time_range: Some((req.search_info.start_time, req.search_info.end_time)),
             search_event_type: req.super_cluster_info.search_event_type,
-            streaming_output: false,
-            streaming_id: None,
-            streaming_slice_only: false,
+            streaming_aggs: None,
             local_mode: req.super_cluster_info.local_mode,
             use_cache: req.search_info.use_cache,
             use_index: req.index_info.use_index,
@@ -268,8 +256,7 @@ mod tests {
         assert_eq!(req.user_id, Some("alice".to_string()));
         assert_eq!(req.work_group, Some("wg1".to_string()));
         assert_eq!(req.local_mode, Some(true));
-        assert!(!req.streaming_output);
-        assert!(req.streaming_id.is_none());
+        assert!(req.streaming_aggs.is_none());
         assert!(req.raw_streams.contains(StreamType::Logs, "secure"));
         assert!(!req.raw_streams.contains(StreamType::Logs, "other"));
     }
@@ -354,16 +341,6 @@ mod tests {
         req.add_work_group(Some("group".to_string()));
         req.add_work_group(None);
         assert!(req.work_group.is_none());
-    }
-
-    #[test]
-    fn test_set_streaming_output_sets_both_fields() {
-        let mut req = Request::default();
-        assert!(!req.streaming_output);
-        assert!(req.streaming_id.is_none());
-        req.set_streaming_output(true, Some("stream_123".to_string()));
-        assert!(req.streaming_output);
-        assert_eq!(req.streaming_id, Some("stream_123".to_string()));
     }
 
     #[test]

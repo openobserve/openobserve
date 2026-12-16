@@ -20,6 +20,7 @@ use std::{
 };
 
 use arrow::{array::RecordBatch, datatypes::SchemaRef};
+use config::meta::streaming_aggs::{StreamingAggsState, WindowFile};
 use datafusion::{
     common::Result,
     execution::{RecordBatchStream, SendableRecordBatchStream},
@@ -34,11 +35,11 @@ use crate::datafusion::physical_plan::streaming_aggs_exec::{
         generate_aggregation_cache_file_name, get_cache_file_path,
     },
     merge::cache_buf::CacheBuf,
-    registry::{GLOBAL_CACHE, get_cache_file_path_from_streaming_id},
 };
 
 pub(crate) struct MonitorStream {
-    id: String,
+    state: Arc<StreamingAggsState>,
+    window: WindowFile,
     start_time: i64,
     end_time: i64,
     schema: SchemaRef,
@@ -50,8 +51,10 @@ pub(crate) struct MonitorStream {
 }
 
 impl MonitorStream {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
-        id: String,
+        state: Arc<StreamingAggsState>,
+        window: WindowFile,
         start_time: i64,
         end_time: i64,
         root_cache_buf: Arc<Mutex<CacheBuf>>,
@@ -60,7 +63,8 @@ impl MonitorStream {
         remote_partial_errs: Vec<Arc<Mutex<String>>>,
     ) -> Self {
         Self {
-            id,
+            state,
+            window,
             start_time,
             end_time,
             schema: stream.schema(),
@@ -72,16 +76,6 @@ impl MonitorStream {
         }
     }
 
-    pub fn is_complete_partition_window(&self) -> bool {
-        let interval = GLOBAL_CACHE.get_cache_interval(&self.id); // minutes
-        let interval_micros = interval * 60 * 1_000_000; // microseconds
-        (self.end_time - self.start_time) == interval_micros
-    }
-
-    pub fn append_to_cache_buf(&mut self, record_batch: Arc<RecordBatch>) {
-        self.root_cache_buf.lock().append_data(record_batch);
-    }
-
     fn has_remote_partial_err(&self) -> bool {
         self.remote_partial_errs
             .iter()
@@ -89,41 +83,53 @@ impl MonitorStream {
     }
 
     /// Counts this partition as done; the last one writes the window to the cache.
-    fn finish_partition(&mut self) -> Result<()> {
-        let partition_done = self.root_cache_buf.lock().finish_partition();
-        // A failed remote node ends its stream cleanly; keep its window query-local (_tmp)
-        // so later windows of this query still add it, but no other query reuses it.
-        let missing_remote_data = partition_done && self.has_remote_partial_err();
-        if missing_remote_data {
-            log::warn!(
-                "[streaming_id: {}] a remote node returned a partial error, caching the window as a temporary file",
-                self.id
-            );
-        }
-        let streaming_done = partition_done
-            && GLOBAL_CACHE
-                .id_cache
-                .check_time(&self.id, self.start_time, self.end_time);
-        if !partition_done || (streaming_done && !self.is_complete_partition_window()) {
-            return Ok(());
+    fn finish_partition(&mut self) {
+        if !self.root_cache_buf.lock().finish_partition() {
+            return;
         }
 
-        let file_path = get_cache_file_path_from_streaming_id(&self.id)?;
+        // A failed remote node ends its stream cleanly; keep its window query-local so later
+        // slices of this search still add it, but no other query reuses it.
+        let mut window = self.window;
+        if window == WindowFile::Durable && self.has_remote_partial_err() {
+            log::warn!(
+                "[streaming_id: {}] a remote node returned a partial error, caching the window as a temporary file",
+                self.state.id
+            );
+            window = WindowFile::QueryLocal;
+        }
+        if window == WindowFile::Skip {
+            return;
+        }
+
+        let durable = window == WindowFile::Durable;
         let file_name = generate_aggregation_cache_file_name(
-            &self.id,
+            &self.state.id,
             self.start_time,
             self.end_time,
-            self.is_complete_partition_window() && !missing_remote_data,
+            durable,
         );
+        let file_path = get_cache_file_path(&self.state.cache_dir, &file_name);
         let request = RecordBatchCacheRequest {
-            streaming_id: self.id.clone(),
-            file_path: get_cache_file_path(&file_path, &file_name),
+            streaming_id: self.state.id.clone(),
+            file_path: file_path.clone(),
             schema: self.schema.clone(),
             records: self.root_cache_buf.lock().take_data(),
             overwrite_cache: self.overwrite_cache,
         };
-        write_window_cache(request);
-        Ok(())
+        let start = std::time::Instant::now();
+        match cache_record_batches_to_disk(request) {
+            Ok(()) => self.state.add_file(&file_path, !durable),
+            Err(e) => log::error!(
+                "[streaming_id: {}] Error caching streaming aggs record batches to disk file: {file_path}, error: {e:?}",
+                self.state.id
+            ),
+        }
+        log::info!(
+            "[streaming_id: {}] cache_record_batches_to_disk time: {} ms",
+            self.state.id,
+            start.elapsed().as_millis()
+        );
     }
 }
 
@@ -139,17 +145,23 @@ impl Stream for MonitorStream {
 
         Poll::Ready(match res {
             Some(Ok(record_batch)) => {
-                self.append_to_cache_buf(Arc::new(record_batch.clone()));
+                self.root_cache_buf
+                    .lock()
+                    .append_data(Arc::new(record_batch.clone()));
                 Some(Ok(record_batch))
             }
             None => {
                 self.done = true;
-                self.finish_partition().err().map(Err)
+                self.finish_partition();
+                None
             }
             Some(Err(e)) => {
                 // A failed partition must never complete or publish a partial cache entry.
                 self.done = true;
-                log::error!("[streaming_id: {}] Error in MonitorStream: {e}", self.id);
+                log::error!(
+                    "[streaming_id: {}] Error in MonitorStream: {e}",
+                    self.state.id
+                );
                 Some(Err(e))
             }
         })
@@ -167,73 +179,27 @@ impl RecordBatchStream for MonitorStream {
     }
 }
 
-fn write_window_cache(request: RecordBatchCacheRequest) {
-    let id = request.streaming_id.clone();
-    let file_path = request.file_path.clone();
-    let start = std::time::Instant::now();
-    match cache_record_batches_to_disk(request) {
-        Ok(()) => GLOBAL_CACHE.insert(id.clone(), file_path),
-        Err(e) => log::error!(
-            "[streaming_id: {id}] Error caching streaming aggs record batches to disk file: {file_path}, error: {e:?}"
-        ),
-    }
-    log::info!(
-        "[streaming_id: {id}] cache_record_batches_to_disk time: {} ms",
-        start.elapsed().as_millis()
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::datatypes::Schema;
     use datafusion::{
         error::DataFusionError,
-        execution::SendableRecordBatchStream,
         physical_plan::{memory::MemoryStream, stream::RecordBatchStreamAdapter},
     };
-    use tokio::sync::mpsc;
 
     use super::*;
-    use crate::datafusion::physical_plan::streaming_aggs_exec::registry::init_cache;
+    use crate::datafusion::physical_plan::streaming_aggs_exec::files::remove_query_local_files;
 
-    #[test]
-    fn test_monitor_stream_new() {
-        let schema = Arc::new(Schema::new(vec![Field::new(
-            "col1",
-            DataType::Int64,
-            false,
-        )]));
-
-        // Create a dummy stream
-        let batches = vec![];
-        let memory_stream = MemoryStream::try_new(batches, schema.clone(), None).unwrap();
-        let input_stream: SendableRecordBatchStream = Box::pin(memory_stream);
-
-        let (_tx, _rx): (
-            tokio::sync::mpsc::Sender<()>,
-            tokio::sync::mpsc::Receiver<()>,
-        ) = mpsc::channel(1);
-
-        // Create a dummy cache buffer for MonitorStream
-        let cache_buf = Arc::new(parking_lot::Mutex::new(CacheBuf::new(1)));
-
-        // Test MonitorStream::new
-        let monitor_stream = MonitorStream::new(
-            "test_monitor".to_string(),
-            1000,
-            2000,
-            cache_buf,
-            input_stream,
-            false,
-            vec![],
+    fn state(id: &str, dir: &str) -> Arc<StreamingAggsState> {
+        let state = StreamingAggsState::new(
+            id.to_string(),
+            dir.to_string(),
+            None,
+            remove_query_local_files,
         );
-
-        // Verify initial state
-        assert_eq!(monitor_stream.id, "test_monitor");
-        assert_eq!(monitor_stream.start_time, 1000);
-        assert_eq!(monitor_stream.end_time, 2000);
+        Arc::new(state)
     }
 
     #[tokio::test]
@@ -247,7 +213,8 @@ mod tests {
             ))]),
         ));
         let mut stream = MonitorStream::new(
-            "failed-partition".to_string(),
+            state("failed-partition", "failed-partition"),
+            WindowFile::Durable,
             0,
             1,
             cache.clone(),
@@ -263,36 +230,68 @@ mod tests {
 
     #[tokio::test]
     async fn test_remote_partial_err_keeps_window_query_local() {
-        async fn run(label: &str, partial_err: &str) -> (String, String, String) {
+        async fn run(label: &str, partial_err: &str) -> (Arc<StreamingAggsState>, String, String) {
             let schema = Arc::new(Schema::empty());
             let cache = Arc::new(Mutex::new(CacheBuf::new(1)));
             let id = format!("monitor_{label}_{}", config::ider::generate());
             let (start, end) = (0, 60_000_000);
             let dir = format!("org_t/logs/{id}/1");
-            init_cache(&id, start, end, &dir, 1);
-            let path = |complete| {
-                let name = generate_aggregation_cache_file_name(&id, start, end, complete);
+            let path = |durable| {
+                let name = generate_aggregation_cache_file_name(&id, start, end, durable);
                 infra::cache::file_data::disk::get_file_path(&get_cache_file_path(&dir, &name))
                     .unwrap()
             };
-            let (complete, tmp) = (path(true), path(false));
+            let (durable, tmp) = (path(true), path(false));
+            let state = state(&id, &dir);
             let input = Box::pin(MemoryStream::try_new(vec![], schema, None).unwrap());
             let errs = vec![Arc::new(Mutex::new(partial_err.to_string()))];
-            let mut stream = MonitorStream::new(id.clone(), start, end, cache, input, false, errs);
+            let mut stream = MonitorStream::new(
+                Arc::clone(&state),
+                WindowFile::Durable,
+                start,
+                end,
+                cache,
+                input,
+                false,
+                errs,
+            );
             assert!(stream.next().await.is_none());
-            (id, complete, tmp)
+            (state, durable, tmp)
         }
         let exists = |p: &str| std::path::Path::new(p).exists();
 
-        let (id, complete, tmp) = run("remote_ok", "").await;
-        assert!(exists(&complete) && !exists(&tmp));
-        GLOBAL_CACHE.remove(&id);
-        let _ = std::fs::remove_file(&complete);
+        let (state, durable, tmp) = run("remote_ok", "").await;
+        assert!(exists(&durable) && !exists(&tmp));
+        drop(state);
+        assert!(exists(&durable));
+        let _ = std::fs::remove_file(&durable);
 
-        let (id, complete, tmp) = run("remote_err", "node down").await;
-        assert!(!exists(&complete) && exists(&tmp));
-        assert_eq!(GLOBAL_CACHE.get(&id).unwrap().len(), 1);
-        GLOBAL_CACHE.remove(&id);
+        let (state, durable, tmp) = run("remote_err", "node down").await;
+        assert!(!exists(&durable) && exists(&tmp));
+        assert_eq!(state.files().len(), 1);
+        drop(state);
         assert!(!exists(&tmp));
+    }
+
+    #[tokio::test]
+    async fn test_skipped_window_writes_nothing() {
+        let id = format!("monitor_skip_{}", config::ider::generate());
+        let dir = format!("org_t/logs/{id}/1");
+        let state = state(&id, &dir);
+        let input =
+            Box::pin(MemoryStream::try_new(vec![], Arc::new(Schema::empty()), None).unwrap());
+        let cache = Arc::new(Mutex::new(CacheBuf::new(1)));
+        let mut stream = MonitorStream::new(
+            Arc::clone(&state),
+            WindowFile::Skip,
+            0,
+            1,
+            cache,
+            input,
+            false,
+            vec![],
+        );
+        assert!(stream.next().await.is_none());
+        assert!(state.files().is_empty());
     }
 }
