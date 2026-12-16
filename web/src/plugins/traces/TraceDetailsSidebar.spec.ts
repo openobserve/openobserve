@@ -14,7 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { mount, flushPromises } from "@vue/test-utils";
+import { mount, flushPromises, type DOMWrapper } from "@vue/test-utils";
+import { h } from "vue";
 
 // Hoisted mock references — available inside vi.mock factories so individual
 // tests can assert against them without re-mocking entire modules.
@@ -103,9 +104,9 @@ vi.mock("@/composables/traces/useTraceDetails", () => ({
 }));
 
 import componentSource from "@/plugins/traces/TraceDetailsSidebar.vue?raw";
-import { getServiceIconDataUrl } from "@/utils/traces/convertTraceData";
 import TraceDetailsSidebar from "@/plugins/traces/TraceDetailsSidebar.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
+import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
+import llmDiscoveryService from "@/services/llm-discovery.service";
 import useTraceDetails from "@/composables/traces/useTraceDetails";
 import config from "@/aws-exports";
 import i18n from "@/locales";
@@ -115,6 +116,10 @@ import { takeHandoff } from "@/enterprise/views/AIObservability/playgroundHandof
 // The sidebar lazy-loads this on click; loaded ahead, one flush settles that import.
 import "@/enterprise/views/AIObservability/playgroundRoutes";
 import { createStore } from "vuex";
+
+// The marker's label lives in its child OTooltip, not a native title.
+const tooltipOf = (el: DOMWrapper<Element>) =>
+  el.findComponent({ name: "OTooltip" }).props("content") as string;
 
 // CSS.supports is not available in jsdom but used by TenstackTable
 vi.stubGlobal("CSS", { supports: () => false });
@@ -272,14 +277,34 @@ const traceErrorTabStub = {
   props: ["span", "searchQuery", "showLlmMetrics"],
 };
 
+// The span actions menu portals its items only while open; render them inline so tests can reach them.
+const dropdownStubs = {
+  ODropdown: {
+    name: "ODropdown",
+    template: '<div data-test="o-dropdown-stub"><slot name="trigger" /><slot /></div>',
+    props: ["align"],
+  },
+  ODropdownItem: {
+    name: "ODropdownItem",
+    template:
+      '<button type="button" v-bind="$attrs" @click="$emit(\'select\', $event)"><slot /></button>',
+    props: ["iconLeft"],
+    emits: ["select"],
+  },
+};
+
 // Base stubs shared across all mount calls in this spec file
 const baseStubs = {
   TraceErrorTab: traceErrorTabStub,
   ...tabStubs,
+  ...dropdownStubs,
 };
 
 // Mount factory — eliminates duplication of common mount options
-function mountSidebar(propsOverrides: Record<string, unknown> = {}) {
+function mountSidebar(
+  propsOverrides: Record<string, unknown> = {},
+  extraStubs: Record<string, unknown> = {},
+) {
   const w = mount(TraceDetailsSidebar, {
     attachTo: "#app",
     props: {
@@ -290,7 +315,7 @@ function mountSidebar(propsOverrides: Record<string, unknown> = {}) {
     },
     global: {
       plugins: [i18n, router, mockStore],
-      stubs: { ...baseStubs },
+      stubs: { ...baseStubs, ...extraStubs },
     },
   });
 
@@ -351,35 +376,22 @@ describe("TraceDetailsSidebar", async () => {
     it("falls back to the axis start when no trace start is given", () => {
       expect(startText()).toBe("0us");
     });
+
+    it("signs a span that starts before its root as an earlier offset, not '+-'", async () => {
+      const rootStartUs = mockSpan.start_time / 1000 + 1_500_000;
+      await wrapper.setProps({
+        baseTracePosition: { ...mockBaseTracePosition, traceStartUs: rootStartUs },
+      });
+      expect(startText()).toBe("1.50s");
+      expect(wrapper.text()).toContain("-1.50s");
+      expect(wrapper.text()).not.toContain("+-");
+    });
   });
 
-  describe("service icon", () => {
-    it("should render service icon img inside the service chip", () => {
-      const serviceChip = wrapper.find(
-        '[data-test="trace-details-sidebar-header-toolbar-service"]',
-      );
-      expect(serviceChip.exists()).toBe(true);
-      const img = serviceChip.find("img");
-      expect(img.exists()).toBe(true);
-    });
-
-    it("should set icon src from getServiceIconDataUrl", () => {
-      const serviceChip = wrapper.find(
-        '[data-test="trace-details-sidebar-header-toolbar-service"]',
-      );
-      expect(serviceChip.exists()).toBe(true);
-      const img = serviceChip.find("img");
-      expect(img.exists()).toBe(true);
-      expect(img.attributes("src")).toBe("data:image/svg+xml;base64,ICON");
-    });
-
-    it("should call getServiceIconDataUrl with the span service name", () => {
-      expect(
-        vi
-          .mocked(getServiceIconDataUrl)
-          .mock.calls.some((call) => call[0] === mockSpan.service_name),
-      ).toBe(true);
-    });
+  it("renders the service as a plain fact, without an icon chip", () => {
+    const service = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-service"]');
+    expect(service.text()).toBe(mockSpan.service_name);
+    expect(service.find("img").exists()).toBe(false);
   });
 
   it("should display duration", () => {
@@ -394,21 +406,23 @@ describe("TraceDetailsSidebar", async () => {
     expect(startTime.text()).toContain("0us");
   });
 
-  it("should display span ID", () => {
-    const spanId = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]');
+  it("shows the span ID in the copy button's tooltip beside the operation name", () => {
+    const header = wrapper.find('[data-test="trace-details-sidebar-header-operation-name"]');
+    const spanId = header.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]');
     expect(spanId.exists()).toBe(true);
-    expect(spanId.text()).toContain(mockSpan.span_id);
+    expect(spanId.attributes("aria-label")).toBe(`Copy span ID ${mockSpan.span_id}`);
+    const tooltip = spanId.findComponent({ name: "OTooltip" });
+    expect(tooltip.props("content")).toBe(`Span ID: ${mockSpan.span_id}`);
   });
 
-  it("wraps the header chips and keeps the action group from shrinking", () => {
+  it("keeps the header facts on one truncating line and the action group from shrinking", () => {
     const chips = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-chips"]');
     const actions = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-actions"]');
-    expect(chips.classes()).toEqual(expect.arrayContaining(["flex-wrap", "min-w-0"]));
-    expect(chips.classes()).not.toContain("flex-nowrap");
+    expect(chips.classes()).toEqual(
+      expect.arrayContaining(["flex-1", "min-w-0", "overflow-hidden"]),
+    );
+    expect(chips.classes()).not.toContain("flex-wrap");
     expect(actions.classes()).toContain("shrink-0");
-    expect(
-      actions.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]').exists(),
-    ).toBe(true);
   });
 
   it("should emit close when close button is clicked", async () => {
@@ -1001,9 +1015,7 @@ describe("TraceDetailsSidebar", async () => {
   });
 
   it("should copy span ID when copy button is clicked", async () => {
-    const copyBtn = wrapper.find(
-      '[data-test="trace-details-sidebar-header-toolbar-span-id-copy-icon"]',
-    );
+    const copyBtn = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]');
     expect(copyBtn.exists()).toBe(true);
 
     await copyBtn.trigger("click");
@@ -1021,9 +1033,7 @@ describe("TraceDetailsSidebar", async () => {
       .fn()
       .mockRejectedValue(new Error("Clipboard error"));
 
-    const copyBtn = wrapper.find(
-      '[data-test="trace-details-sidebar-header-toolbar-span-id-copy-icon"]',
-    );
+    const copyBtn = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]');
     expect(copyBtn.exists()).toBe(true);
 
     await copyBtn.trigger("click");
@@ -1323,7 +1333,7 @@ describe("TraceDetailsSidebar", async () => {
 
         expect(timelineMarkers()[0].attributes("data-event-severity")).toBe("info");
         expect(timelineMarkers()[1].attributes("data-event-severity")).toBe("error");
-        expect(timelineMarkers()[1].attributes("title")).toContain("TimeoutError");
+        expect(tooltipOf(timelineMarkers()[1])).toContain("TimeoutError");
       });
 
       // Regression: 55.1% of default-stream events were hidden behind a
@@ -1488,7 +1498,7 @@ describe("TraceDetailsSidebar", async () => {
         ]);
 
         expect(timelineMarkers()).toHaveLength(1);
-        expect(timelineMarkers()[0].attributes("title")).toContain("inside");
+        expect(tooltipOf(timelineMarkers()[0])).toContain("inside");
       });
 
       it("renders no markers when the event payload is malformed", async () => {
@@ -2431,9 +2441,7 @@ describe("TraceDetailsSidebar", async () => {
       await flushPromises();
 
       // Find the copy button
-      const copyBtn = wrapper.find(
-        '[data-test="trace-details-sidebar-header-toolbar-span-id-copy-icon"]',
-      );
+      const copyBtn = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]');
 
       // If button exists, test the copy functionality
       if (copyBtn.exists()) {
@@ -2451,9 +2459,7 @@ describe("TraceDetailsSidebar", async () => {
     it("should show success notification when copy succeeds", async () => {
       await flushPromises();
 
-      const copyBtn = wrapper.find(
-        '[data-test="trace-details-sidebar-header-toolbar-span-id-copy-icon"]',
-      );
+      const copyBtn = wrapper.find('[data-test="trace-details-sidebar-header-toolbar-span-id"]');
       if (copyBtn.exists()) {
         await copyBtn.trigger("click");
 
@@ -2544,6 +2550,14 @@ describe("TraceDetailsSidebar", async () => {
       ).toBe(true);
     });
 
+    it("formats the span cost with the shared LLM cost formatter", async () => {
+      await llmWrapper.setProps({ span: { ...mockLLMSpan, gen_ai_usage_cost: 0.123456 } });
+
+      expect(
+        llmWrapper.find('[data-test="trace-details-sidebar-header-toolbar-cost"]').text(),
+      ).toBe("$0.12");
+    });
+
     it("resolves Prompt attribution by name and routes with the stable entity ID", async () => {
       mockPromptResolve.mockResolvedValueOnce({
         prompt: { entityId: "prompt-entity-1", name: "support-answer" },
@@ -2603,6 +2617,23 @@ describe("TraceDetailsSidebar", async () => {
     it("should render the output LLMContentRenderer when llm_output has content", () => {
       const outputRenderer = llmWrapper.find('[data-test="llm-content-renderer-output"]');
       expect(outputRenderer.exists()).toBe(true);
+    });
+
+    it("collapses an empty output to one line and gives the input the full width", async () => {
+      await llmWrapper.setProps({
+        span: { ...mockLLMSpan, llm_output: "", gen_ai_output_messages: "" },
+      });
+
+      expect(llmWrapper.find('[data-test="llm-content-renderer-output"]').exists()).toBe(false);
+      expect(llmWrapper.find('[data-test="trace-details-sidebar-preview-no-output"]').text()).toBe(
+        "No output recorded on this span",
+      );
+      expect(llmWrapper.find('[data-test="trace-details-sidebar-preview-no-input"]').exists()).toBe(
+        false,
+      );
+      const inputSection = llmWrapper.find('[data-test="llm-content-renderer-input"]').element
+        .parentElement?.parentElement;
+      expect(inputSection?.classList.contains("w-full")).toBe(true);
     });
 
     it("renders a remote evaluator response in Preview without GenAI fields", async () => {
@@ -2705,31 +2736,39 @@ describe("TraceDetailsSidebar", async () => {
       config.isCloud = originalIsCloud;
     });
 
-    function hasScoresLabel(w: ReturnType<typeof mountSidebar>): boolean {
-      return w.findAll("span").some((el) => el.text() === "Scores");
+    const SCORE_CHIPS = '[data-test="step-judge-scores-stub"]';
+    const scoreChipsStub = {
+      StepJudgeScores: {
+        template: '<div data-test="step-judge-scores-stub" />',
+        props: ["traceId", "spanId", "startTimeUs"],
+      },
+    };
+
+    function scoreChips(w: ReturnType<typeof mountSidebar>) {
+      return w.find(SCORE_CHIPS);
     }
 
-    it("shows the Scores label for an LLM span on an enterprise build", () => {
+    it("shows the step's judge scores below the header on an enterprise build", () => {
       config.isEnterprise = "true";
       config.isCloud = "false";
-      const w = mountSidebar({ span: mockScoredLLMSpan });
-      expect(hasScoresLabel(w)).toBe(true);
+      const w = mountSidebar({ span: mockScoredLLMSpan }, scoreChipsStub);
+      expect(scoreChips(w).exists()).toBe(true);
       w.unmount();
     });
 
-    it("hides the Scores block entirely on a true OSS build — _llm_scores can never be written to there", () => {
+    it("hides the score chips entirely on a true OSS build — _llm_scores can never be written to there", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
-      const w = mountSidebar({ span: mockScoredLLMSpan });
-      expect(hasScoresLabel(w)).toBe(false);
+      const w = mountSidebar({ span: mockScoredLLMSpan }, scoreChipsStub);
+      expect(w.find(SCORE_CHIPS).exists()).toBe(false);
       w.unmount();
     });
 
     it("still shows on a cloud build even with isEnterprise false — cloud registers the same enterprise backend", () => {
       config.isEnterprise = "false";
       config.isCloud = "true";
-      const w = mountSidebar({ span: mockScoredLLMSpan });
-      expect(hasScoresLabel(w)).toBe(true);
+      const w = mountSidebar({ span: mockScoredLLMSpan }, scoreChipsStub);
+      expect(scoreChips(w).exists()).toBe(true);
       w.unmount();
     });
   });
@@ -2746,8 +2785,7 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
     return [bucketUs - HOUR_US, bucketUs + HOUR_US + BUCKET_US];
   };
   const STATS = { n: 120, p50: 1000, p75: 2000, p90: 4000, p99: 8000 };
-  const PERCENTILE_TAG_ID = "trace-details-sidebar-header-toolbar-operation-percentile";
-  const PERCENTILE_TAG = `[data-test="${PERCENTILE_TAG_ID}"]`;
+  const DURATION_FACT = '[data-test="trace-details-sidebar-header-toolbar-duration"]';
 
   function statsResponse(overrides: Record<string, number> = {}) {
     return { data: { hits: [{ ...STATS, ...overrides }] } };
@@ -2763,8 +2801,16 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
     return w;
   }
 
-  function percentileTag(w: ReturnType<typeof mountSidebar>) {
-    return w.findAllComponents(OTag).find((c) => c.find(PERCENTILE_TAG).exists());
+  function percentileTooltip(w: ReturnType<typeof mountSidebar>): string | null {
+    const tooltip = w.find(DURATION_FACT).findComponent({ name: "OTooltip" });
+    if (!tooltip.exists()) return null;
+    // A closed tooltip renders nothing, so render its content slot on its own.
+    const slot = tooltip.vm.$slots.content;
+    if (!slot) return null;
+    const lines = Array.from(mount({ render: () => h("div", slot()) }).element.children).map(
+      (line) => line.textContent ?? "",
+    );
+    return lines.length ? lines.join("\n") : null;
   }
 
   beforeEach(() => {
@@ -2870,46 +2916,48 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
     w.unmount();
   });
 
+  const WARNING = "text-status-warning-text";
+  const ERROR = "text-status-error-text";
   it.each([
-    [500, "operationBandBelowP50", "< p50", "default-soft"],
-    [1000, "operationBandP50ToP75", "p50–p75", "default-soft"],
-    [2000, "operationBandP75ToP90", "p75–p90", "default-soft"],
-    [4000, "operationBandP90ToP99", "p90–p99", "warning-soft"],
-    [8000, "operationBandP90ToP99", "p90–p99", "warning-soft"],
-    [8001, "operationBandAboveP99", "> p99", "error-soft"],
-  ])("a %sµs span reads %s (%s) with the %s variant", async (duration, bandKey, band, variant) => {
-    expect(i18n.global.t(`traces.traceDetailsSidebar.${bandKey}`)).toBe(band);
-    const w = await mountWith({ duration });
-    const tag = percentileTag(w);
-    expect(tag).toBeTruthy();
-    expect(tag!.text()).toBe(`${band} of ${mockSpan.operation_name}`);
-    expect(tag!.props("variant")).toBe(variant);
-    w.unmount();
-  });
+    [500, "operationBandBelowP50", "< p50", null],
+    [1000, "operationBandP50ToP75", "p50–p75", null],
+    [2000, "operationBandP75ToP90", "p75–p90", null],
+    [4000, "operationBandP90ToP99", "p90–p99", WARNING],
+    [8000, "operationBandP90ToP99", "p90–p99", WARNING],
+    [8001, "operationBandAboveP99", "> p99", ERROR],
+  ])(
+    "a %sµs span reads %s (%s) on the duration, tinted %s",
+    async (duration, bandKey, band, tint) => {
+      expect(i18n.global.t(`traces.traceDetailsSidebar.${bandKey}`)).toBe(band);
+      const w = await mountWith({ duration });
+      expect(percentileTooltip(w)?.split("\n")[0]).toBe(`${band} of ${mockSpan.operation_name}`);
+      const classes = w.find(DURATION_FACT).classes();
+      for (const color of [WARNING, ERROR]) {
+        expect(classes.includes(color)).toBe(color === tint);
+      }
+      w.unmount();
+    },
+  );
 
-  it("puts p50, p75, p90, p99 and a labelled sample count on one tooltip line", async () => {
+  it("puts p50, p75, p90, p99 and a labelled sample count on one tooltip line under the band", async () => {
     const w = await mountWith();
-    const tooltip = w
-      .findAllComponents({ name: "OTooltip" })
-      .find((c) => String(c.props("content")).includes("p99"));
-    expect(tooltip).toBeTruthy();
-    const content = String(tooltip!.props("content"));
+    const tooltip = w.find(DURATION_FACT).findComponent({ name: "OTooltip" });
+    expect(tooltip.exists()).toBe(true);
+    const lines = percentileTooltip(w)!.split("\n");
+    expect(lines).toHaveLength(2);
     for (const part of ["p50 1.00ms", "p75 2.00ms", "p90 4.00ms", "p99 8.00ms", "120 samples"]) {
-      expect(content).toContain(part);
+      expect(lines[1]).toContain(part);
     }
-    expect(content).not.toContain("n 120");
-    expect(tooltip!.props("contentClass")).toContain("whitespace-nowrap");
-    expect(tooltip!.props("maxWidth")).toBe("none");
+    expect(lines[1]).not.toContain("n 120");
+    expect(tooltip.props("contentClass")).toContain("whitespace-pre-line");
+    expect(tooltip.props("maxWidth")).toBe("none");
     w.unmount();
   });
 
   it("formats a large sample count with thousands separators", async () => {
     mockSearch.mockResolvedValue(statsResponse({ n: 45989 }));
     const w = await mountWith();
-    const tooltip = w
-      .findAllComponents({ name: "OTooltip" })
-      .find((c) => String(c.props("content")).includes("p99"));
-    expect(String(tooltip!.props("content"))).toContain("45,989 samples");
+    expect(percentileTooltip(w)).toContain("45,989 samples");
     w.unmount();
   });
 
@@ -2918,23 +2966,24 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
     ["p50 == 0", () => mockSearch.mockResolvedValue(statsResponse({ p50: 0 }))],
     ["the search fails", () => mockSearch.mockRejectedValue(new Error("boom"))],
     ["the search is still loading", () => mockSearch.mockReturnValue(new Promise(() => {}))],
-  ])("hides the tag when %s", async (_label, arrange) => {
+  ])("leaves the duration untinted and without a band tooltip when %s", async (_label, arrange) => {
     arrange();
     const w = await mountWith();
     expect(mockSearch).toHaveBeenCalledTimes(1);
-    expect(w.find(PERCENTILE_TAG).exists()).toBe(false);
+    expect(w.find(DURATION_FACT).exists()).toBe(true);
+    expect(percentileTooltip(w)).toBeNull();
     w.unmount();
   });
 
   it("serves sibling spans from one cached call, each with its own band", async () => {
     const w = await mountWith({ duration: 500 });
-    expect(percentileTag(w)!.text()).toContain(
+    expect(percentileTooltip(w)).toContain(
       i18n.global.t("traces.traceDetailsSidebar.operationBandBelowP50"),
     );
     await w.setProps({ span: { ...mockSpan, span_id: "sibling", duration: 9000 } });
     await flushPromises();
     expect(mockSearch).toHaveBeenCalledTimes(1);
-    expect(percentileTag(w)!.text()).toContain(
+    expect(percentileTooltip(w)).toContain(
       i18n.global.t("traces.traceDetailsSidebar.operationBandAboveP99"),
     );
     w.unmount();
@@ -3274,10 +3323,13 @@ describe("TraceDetailsSidebar — Ask AI about this span", () => {
     w.unmount();
   });
 
-  it("sits in the always-visible action group, not beside the standalone-only View logs", async () => {
+  it("sits in the header's span actions menu, not beside the standalone-only View logs", async () => {
     const w = await mountWith({ showAskAi: true, parentMode: "embedded" });
-    const actions = w.find('[data-test="trace-details-sidebar-header-toolbar-actions"]');
-    expect(actions.find(ASK_AI).exists()).toBe(true);
+    const header = w.find('[data-test="trace-details-sidebar-header"]');
+    expect(header.find('[data-test="trace-details-sidebar-span-actions-btn"]').exists()).toBe(true);
+    expect(header.find(ASK_AI).exists()).toBe(true);
+    const toolbarActions = w.find('[data-test="trace-details-sidebar-header-toolbar-actions"]');
+    expect(toolbarActions.find(ASK_AI).exists()).toBe(false);
     w.unmount();
   });
 
@@ -3400,6 +3452,74 @@ describe("TraceDetailsSidebar — Open in Playground", () => {
     );
 
     pushSpy.mockRestore();
+    w.unmount();
+  });
+});
+
+describe("TraceDetailsSidebar — add span to queue", () => {
+  const QUEUE = '[data-test="queue-submenu-stub"]';
+  const queueStub = {
+    AddToQueueSubmenu: {
+      props: ["scope", "queues", "loading", "label"],
+      emits: ["open", "select"],
+      template: '<div data-test="queue-submenu-stub" :data-label="label" />',
+    },
+  };
+  const SAFETY_QUEUE: LlmQueue = {
+    id: "q1",
+    name: "Safety",
+    description: null,
+    targetDatasetId: null,
+    targetDatasetName: null,
+    allowedRefTypes: ["span"],
+    scoreConfigs: [],
+    reviewedCount: 0,
+    totalCount: 0,
+  };
+
+  it("offers the span's queue submenu in the span actions menu", () => {
+    const w = mountSidebar({ showAnnotateButtons: true }, queueStub);
+    const actions = w.find('[data-test="trace-details-sidebar-header"]');
+    const submenu = actions.findComponent(queueStub.AddToQueueSubmenu);
+    expect(submenu.exists()).toBe(true);
+    expect(submenu.props("label")).toBe("Add span to queue");
+    expect(submenu.props("scope")).toBe("span");
+    w.unmount();
+  });
+
+  it("loads the queues once and adds the span itself, so a closing menu can't drop the add", async () => {
+    const listSpy = vi.spyOn(llmQueuesService, "list").mockResolvedValue([SAFETY_QUEUE]);
+    const addSpy = vi.spyOn(llmDiscoveryService, "addToQueue").mockResolvedValue(1);
+    const w = mountSidebar({ showAnnotateButtons: true }, queueStub);
+    const submenu = w.findComponent(queueStub.AddToQueueSubmenu);
+
+    submenu.vm.$emit("open");
+    await flushPromises();
+    submenu.vm.$emit("open");
+    await flushPromises();
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(submenu.props("queues")).toEqual([SAFETY_QUEUE]);
+
+    submenu.vm.$emit("select", SAFETY_QUEUE);
+    await flushPromises();
+    expect(addSpy).toHaveBeenCalledWith("test-org", "q1", [
+      {
+        scope: "span",
+        targetId: mockSpan.span_id,
+        traceId: mockSpan.trace_id,
+        refTimestamp: Math.floor(mockSpan.start_time / 1_000) - 1,
+      },
+    ]);
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+
+    listSpy.mockRestore();
+    addSpy.mockRestore();
+    w.unmount();
+  });
+
+  it("is absent unless the parent turns the trace actions on", () => {
+    const w = mountSidebar({}, queueStub);
+    expect(w.find(QUEUE).exists()).toBe(false);
     w.unmount();
   });
 });

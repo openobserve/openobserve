@@ -18,6 +18,8 @@ const AGENTS = [
   { name: `ovnc_a_${STAMP}`, env: `ovncenva${STAMP}` },
   { name: `ovnc_b_${STAMP}`, env: `ovncenva${STAMP}` },
   { name: `ovnc_z_${STAMP}`, env: `ovncenvz${STAMP}` },
+  // a second env for the target, so its Env picker renders and the URL's env must win over the first one
+  { name: `ovnc_z_${STAMP}`, env: `ovncenva${STAMP}` },
 ];
 const TARGET = AGENTS[2];
 

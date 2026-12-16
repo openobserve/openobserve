@@ -101,6 +101,13 @@ describe("alert conditions: saved rules load and save unchanged when untouched",
     });
   }
 
+  it("an untouched V1 rule keeps its stored shape when a draft brings it back under other ids", () => {
+    const stored = { and: [{ column: "level", operator: "=", value: "error" }] };
+    const fromDraft = loadAlertConditions(stored).tree;
+    const { legacy } = loadAlertConditions(stored);
+    expect(alertConditionsPayload(fromDraft, legacy)).toEqual(stored);
+  });
+
   it("an edited V1 rule is written as a V2 envelope", () => {
     const { tree, legacy } = loadAlertConditions({
       and: [{ column: "level", operator: "=", value: "error" }],

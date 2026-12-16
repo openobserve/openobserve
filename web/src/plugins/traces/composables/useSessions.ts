@@ -20,7 +20,7 @@ import { useStore } from "vuex";
 import sessionsService, { type SessionSortField, type SessionSortOrder } from "@/services/sessions";
 import { type GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import type { AgentsLoadError } from "@/enterprise/composables/useAgentScope";
-import { useLLMStreamQuery } from "./useLLMStreamQuery";
+import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { compactSql } from "../config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { unpricedFields } from "../llmDataTrust.utils";
@@ -93,6 +93,16 @@ export interface SessionTraceRow {
 export const SESSION_TURNS_PAGE_SIZE = 1000;
 /** Turns are packed by span count so no query hits its LIMIT and drops spans. */
 export const SESSION_SPANS_PER_QUERY = 2000;
+
+/** Some span queries failed: `rows` holds the spans that loaded, `failedTraceIds` the turns left out. */
+export class PartialSpansError extends Error {
+  constructor(
+    readonly rows: Record<string, unknown>[],
+    readonly failedTraceIds: string[],
+  ) {
+    super("Some session span queries failed");
+  }
+}
 
 /** `limit` is never below a chunk's span total, so every span of every turn comes back. */
 export function chunkTurnsBySpans(
@@ -253,7 +263,7 @@ export function useSessions() {
   // the messages of a single trace when its row is expanded — the
   // session-list and session-detail endpoints
   // don't expose final assistant text or per-span output.
-  const { executeQuery, cancelAll } = useLLMStreamQuery();
+  const { executeQuery, runCancellable, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 
   /**
    * Fetch one page of sessions from the backend's dedicated sessions
@@ -281,17 +291,22 @@ export function useSessions() {
 
     try {
       const orgId = store.state.selectedOrganization?.identifier || "default";
-      const res = await sessionsService.list({
-        orgId,
-        streamName,
-        startTime,
-        endTime,
-        page,
-        pageSize,
-        filter,
-        sortBy: sortBy.value,
-        sortOrder: sortOrder.value,
-      });
+      const res = await runCancellable(
+        (ctx) =>
+          sessionsService.list({
+            orgId,
+            streamName,
+            startTime,
+            endTime,
+            page,
+            pageSize,
+            filter,
+            sortBy: sortBy.value,
+            sortOrder: sortOrder.value,
+            ...ctx,
+          }),
+        { onServer: true },
+      );
       // Stale: a newer fetch has started since — its result (or error) owns
       // the list now, so leave every piece of state to it.
       if (seq !== fetchSeq) return;
@@ -334,7 +349,7 @@ export function useSessions() {
       lastRunAt.value = Date.now();
       loadedOrg.value = orgId;
     } catch (e: any) {
-      if (seq !== fetchSeq) return;
+      if (seq !== fetchSeq || isCancelledRequest(e)) return;
       // axios error shape — surface the server's message if present.
       const serverMsg =
         e?.response?.data?.message ||
@@ -342,6 +357,10 @@ export function useSessions() {
         e?.message ||
         gt("traces.failedToFetchSessions");
       error.value = serverMsg;
+      // A failed read has no rows or count of its own, so the pager must not keep the last page's.
+      sessions.value = [];
+      total.value = 0;
+      hasMore.value = false;
       console.error("Sessions fetch error:", e?.response?.data ?? e);
     } finally {
       // Only the latest call releases the skeleton — an older one settling
@@ -362,15 +381,20 @@ export function useSessions() {
       return { detail: null, traces: [], hasOlder: false };
     }
     const orgId = store.state.selectedOrganization?.identifier || "default";
-    const res = await sessionsService.details({
-      orgId,
-      streamName,
-      sessionId,
-      startTime,
-      endTime,
-      from: loaded.length,
-      size: SESSION_TURNS_PAGE_SIZE,
-    });
+    const res = await runCancellable(
+      (ctx) =>
+        sessionsService.details({
+          orgId,
+          streamName,
+          sessionId,
+          startTime,
+          endTime,
+          from: loaded.length,
+          size: SESSION_TURNS_PAGE_SIZE,
+          ...ctx,
+        }),
+      { onServer: true },
+    );
     const accumulated: any[] = res.data?.hits || [];
 
     if (accumulated.length === 0 && loaded.length === 0) {
@@ -601,8 +625,9 @@ export function useSessions() {
     cacheColumns: string[] = [],
   ): Promise<any[]> {
     if (!streamName || !turns.length || !startTime || !endTime) return [];
-    const pages = await Promise.all(
-      chunkTurnsBySpans(turns).map(({ traceIds, limit }) => {
+    const chunks = chunkTurnsBySpans(turns);
+    const pages = await Promise.allSettled(
+      chunks.map(({ traceIds, limit }) => {
         const inList = traceIds.map(sqlLiteral).join(",");
         const sql = compactSql(`
           SELECT
@@ -623,15 +648,21 @@ export function useSessions() {
         return executeQuery(sql, startTime, endTime);
       }),
     );
-    return pages.flatMap((rows) => rows || []);
+    // One failed query leaves out only its own turns, not the whole session.
+    const rows = pages.flatMap((p) => (p.status === "fulfilled" ? p.value || [] : []));
+    const failed = pages.flatMap((p, i) => (p.status === "rejected" ? [i] : []));
+    if (!failed.length) return rows;
+    if (failed.length === pages.length) throw (pages[0] as PromiseRejectedResult).reason;
+    throw new PartialSpansError(
+      rows,
+      failed.flatMap((i) => chunks[i].traceIds),
+    );
   }
 
-  /**
-   * Cancel in-flight SQL streams from `useLLMStreamQuery`. Called from the
-   * parent on unmount so server-side turn-detail work isn't kept around after
-   * the tab goes away.
-   */
+  /** Cancels the list fetch and every request of this instance; the list keeps its previous rows. */
   function cancelAllSessionStreams() {
+    fetchSeq++;
+    loading.value = false;
     cancelAll();
   }
 

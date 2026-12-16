@@ -36,6 +36,25 @@ export function costKind(cost: number, tokens: number, unpricedTokens: number): 
   return "partial";
 }
 
+/** How a scope's cost reads once ingest's cost status is known: "free" is a real $0, "none" has no usage to price. */
+export type CostReading = "none" | "free" | "unpriced" | "partial" | "approximate" | "exact";
+
+export function costReading(c: {
+  cost: number;
+  tokens: number;
+  unpricedTokens: number;
+  approximateSpans?: number;
+  /** The stream has `gen_ai_usage_cost_status`; without it a $0 cannot be told from a missing price. */
+  statusTracked: boolean;
+}): CostReading {
+  if (!(c.tokens > 0) && !(c.cost > 0)) return "none";
+  const kind = costKind(c.cost, c.tokens, c.unpricedTokens);
+  if (kind === "unknown") return "unpriced";
+  if (kind === "partial") return "partial";
+  if (!(c.cost > 0)) return c.statusTracked ? "free" : "unpriced";
+  return (c.approximateSpans ?? 0) > 0 ? "approximate" : "exact";
+}
+
 /** Reads the per-row unpriced fields the trace / session APIs return (absent on older servers). */
 export function unpricedFields(hit: {
   gen_ai_unpriced_tokens?: unknown;

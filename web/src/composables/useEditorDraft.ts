@@ -150,7 +150,8 @@ export interface EditorDraftDialogState {
 }
 
 export interface EditorDraftController {
-  start: () => Promise<void>;
+  /** `keepStored` keeps a stored draft as kept, without asking; for a remount right after the user chose Keep. */
+  start: (options?: { keepStored?: boolean }) => Promise<void>;
   confirmLeave: () => Promise<boolean>;
   /** Keeps the current work as a draft without asking and lets the editor go; false when the draft could not be stored. */
   keepAndRelease: () => boolean;
@@ -593,7 +594,7 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
     if (choice === "continue") await continueDraft(draft, generation);
   };
 
-  const start = async () => {
+  const start = async (startOptions?: { keepStored?: boolean }) => {
     if (disposed) return;
     const generation = ++startGeneration;
     // An earlier item's restore dialog still open answers for that item, which this start replaces.
@@ -616,7 +617,8 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
     if (storageAvailable) {
       cleanupEditorDraftsOnce();
       const draft = readEditorDraft<T>(scope());
-      if (draft) await offerRestore(draft, generation);
+      if (draft && startOptions?.keepStored) keptDraft = draft;
+      else if (draft) await offerRestore(draft, generation);
       if (isStale(generation)) return;
     }
     started = true;

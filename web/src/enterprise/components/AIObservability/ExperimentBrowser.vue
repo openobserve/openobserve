@@ -2,44 +2,54 @@
 
 <template>
   <section class="space-y-4" data-test="ai-experiment-browser">
-    <div v-if="!compact" class="grid grid-cols-[25%_1fr_auto_auto_auto] items-center gap-3">
-      <OSelect
-        v-model="datasetFilter"
-        :aria-label="t('aiObservability.experiments.datasetFilter')"
-        :placeholder="t('aiObservability.experiments.datasetFilterPlaceholder')"
-        :options="datasetOptions"
-        clearable
-        data-test="ai-experiment-dataset-filter"
-      />
-      <OInput
-        v-model="nameSearch"
-        class="min-w-0"
-        :aria-label="t('aiObservability.experiments.nameSearch')"
-        :placeholder="t('aiObservability.experiments.nameSearchPlaceholder')"
-        data-test="ai-experiment-name-search"
-      />
-      <OSelect
-        :model-value="groupBy"
-        :label="t('experimentsAtScale.groupBy')"
-        label-position="inside"
-        width="md"
-        :options="groupByOptions"
-        data-test="ai-experiment-group-by"
-        @update:model-value="(value: unknown) => (groupBy = parseGroupBy(value))"
-      />
-      <OSelect
-        :model-value="groupSort"
-        :label="t('experimentsAtScale.sort')"
-        label-position="inside"
-        width="md"
-        :options="sortOptions"
-        data-test="ai-experiment-sort"
-        @update:model-value="(value: unknown) => (groupSort = parseGroupSort(value))"
-      />
+    <div v-if="!compact" class="flex flex-wrap items-center gap-2">
+      <!-- Filters share one wrapping cluster whose search absorbs the slack, so the selects never strand on a row of their own. -->
+      <div class="flex min-w-0 flex-1 basis-96 flex-wrap items-center gap-2">
+        <div class="w-44 shrink-0">
+          <OSelect
+            v-model="datasetFilter"
+            :aria-label="t('aiObservability.experiments.datasetFilter')"
+            :placeholder="t('aiObservability.experiments.datasetFilterPlaceholder')"
+            :options="datasetOptions"
+            clearable
+            data-test="ai-experiment-dataset-filter"
+          />
+        </div>
+        <div class="w-44 shrink-0">
+          <OSelect
+            :model-value="groupBy"
+            :label="t('experimentsAtScale.groupBy')"
+            label-position="inside"
+            :options="groupByOptions"
+            data-test="ai-experiment-group-by"
+            @update:model-value="(value: unknown) => (groupBy = parseGroupBy(value))"
+          />
+        </div>
+        <div class="w-44 shrink-0">
+          <OSelect
+            :model-value="groupSort"
+            :label="t('experimentsAtScale.sort')"
+            label-position="inside"
+            :options="sortOptions"
+            data-test="ai-experiment-sort"
+            @update:model-value="(value: unknown) => (groupSort = parseGroupSort(value))"
+          />
+        </div>
+        <OInput
+          v-model="nameSearch"
+          class="min-w-40 flex-1 basis-48"
+          clearable
+          :aria-label="t('aiObservability.experiments.nameSearch')"
+          :placeholder="t('aiObservability.experiments.nameSearchPlaceholder')"
+          data-test="ai-experiment-name-search"
+        >
+          <template #icon-left><OIcon name="search" size="sm" /></template>
+        </OInput>
+      </div>
       <!-- The counter is ALWAYS rendered and always the same length, so it
            teaches the two-experiment rule up front without the layout moving as
            the selection changes. The tooltip carries the rarer reasons. -->
-      <div class="flex items-center gap-2">
+      <div class="ms-auto flex items-center gap-2">
         <span
           class="text-text-secondary text-xs whitespace-nowrap"
           data-test="ai-experiment-selection-count"
@@ -50,21 +60,23 @@
           <OButton
             size="sm"
             variant="outline"
+            icon-left="compare-arrows"
             :disabled="!comparison.eligible"
             :aria-description="comparisonReason"
             data-test="ai-experiment-compare"
             @click="openComparison"
           >
-            {{ t("aiObservability.experiments.compare") }}
+            {{ t("common.compare") }}
           </OButton>
         </OTooltip>
-        <ORefreshButton
-          layout="inline"
-          variant="outline"
+        <AiRefreshControls
+          data-test="ai-experiment"
+          :shortcut-id="shortcutId"
+          :is-loading="loading"
+          :cancellable="cancellable"
           :last-run-at="lastUpdatedAt"
-          :loading="loading"
-          data-test="ai-experiment-refresh"
-          @click="$emit('refresh')"
+          @refresh="$emit('refresh')"
+          @cancel="$emit('cancel')"
         />
       </div>
     </div>
@@ -82,7 +94,6 @@
         :columns="buildColumns([])"
         loading
         row-key="id"
-        show-index
         :show-global-filter="false"
         :fill-height="false"
         :frame="false"
@@ -93,12 +104,13 @@
       />
     </section>
 
-    <div
+    <OEmptyState
       v-else-if="!groups.length"
-      class="border-border-default text-text-secondary rounded-default border border-dashed p-6 text-center"
-    >
-      {{ t("aiObservability.experiments.emptyFiltered") }}
-    </div>
+      size="hero"
+      illustration="no-results"
+      data-test="ai-experiments-empty-filtered"
+      :title="t('aiObservability.experiments.emptyFiltered')"
+    />
 
     <section
       v-for="group in datasetRows"
@@ -117,7 +129,13 @@
         />
         <span class="text-text-heading text-sm font-medium">{{ raw(group.name) }}</span>
         <span class="text-text-secondary text-xs">
-          {{ t("aiObservability.experiments.groupCount", { count: group.experimentCount }) }}
+          {{
+            t(
+              "aiObservability.experiments.groupCount",
+              { count: group.experimentCount },
+              group.experimentCount,
+            )
+          }}
         </span>
         <div class="ms-auto flex items-center gap-2">
           <OButton
@@ -152,11 +170,10 @@
       <OTable
         v-if="isGroupExpanded(group.id)"
         :data="group.rows"
-        :columns="buildColumns(group.children)"
+        :columns="buildColumns(group.children, Boolean(group.baseline))"
         :loading="loading"
         max-height="calc(2.25rem + 5 * var(--table-row-height-normal, 2.75rem))"
         row-key="id"
-        show-index
         :show-global-filter="false"
         :fill-height="false"
         :frame="false"
@@ -270,7 +287,9 @@
         >
           <div class="flex min-w-0 flex-col">
             <div class="flex min-w-0 items-center gap-1.5">
-              <OTruncatedText>{{ raw(scoreCell(row, column.key)) }}</OTruncatedText>
+              <OTruncatedText class="tabular-nums">{{
+                raw(scoreCell(row, column.key))
+              }}</OTruncatedText>
               <OTag
                 v-if="deltaOf(row, column.key)"
                 size="sm"
@@ -338,9 +357,13 @@
                   :variant="statusVariant(row.status, 'eval').variant"
                   :data-test="`ai-experiment-status-chip-${row.id}`"
                 >
-                  {{ statusVariant(row.status, "eval").label }}
+                  {{ experimentStatusLabel(row.status, t) }}
                 </OTag>
-                <OTruncatedText v-if="visibleStatusReason(row)" class="text-text-secondary text-xs">
+                <OTruncatedText
+                  v-if="visibleStatusReason(row)"
+                  class="text-text-secondary text-xs"
+                  :data-test="`ai-experiment-status-reason-${row.id}`"
+                >
                   {{ raw(visibleStatusReason(row)) }}
                 </OTruncatedText>
               </div>
@@ -364,7 +387,7 @@
               >
                 {{
                   t("experimentsAtScale.newerRerun", {
-                    status: statusVariant(newerIncompleteRuns.get(row.id)!.status, "eval").label,
+                    status: experimentStatusLabel(newerIncompleteRuns.get(row.id)!.status, t),
                   })
                 }}
                 <OTooltip :content="t('experimentsAtScale.newerRerunTooltip')" />
@@ -378,23 +401,33 @@
         </template>
 
         <template #cell-createdAt="{ row }">
-          <OTimeCell :value="row.createdAt" unit="ms" mode="relative" />
+          <OTimeCell
+            :value="row.createdAt"
+            unit="ms"
+            mode="relative"
+            :relative-cutoff-days="Infinity"
+            :timezone="store.state.timezone"
+          />
         </template>
 
         <template #cell-actions="{ row }">
           <!-- No gap: icon-sm buttons are square hit targets that already carry
                their own whitespace, the same as the Alerts row actions. -->
           <div class="flex items-center">
-            <OTooltip :content="baselineBlockedReason(row)" :disabled="canSetBaseline(row)">
+            <!-- One tooltip: the reason when blocked, the action otherwise, so two never stack. -->
+            <OTooltip
+              :content="
+                !canSetBaseline(row)
+                  ? baselineBlockedReason(row)
+                  : isBaseline(row)
+                    ? t('aiObservability.experiments.clearBaseline')
+                    : t('aiObservability.experiments.setBaseline')
+              "
+            >
               <OButton
                 size="icon-sm"
                 variant="ghost"
                 :icon-left="isBaseline(row) ? 'keep' : 'keep-outline'"
-                :title="
-                  isBaseline(row)
-                    ? t('aiObservability.experiments.clearBaseline')
-                    : t('aiObservability.experiments.setBaseline')
-                "
                 :aria-label="
                   isBaseline(row)
                     ? t('aiObservability.experiments.clearBaseline')
@@ -484,10 +517,12 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import AiRefreshControls from "./AiRefreshControls.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -495,12 +530,14 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OInput from "@/lib/forms/Input/OInput.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import { statusVariant } from "@/lib/core/Table/cells/statusVariant";
-import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import { experimentStatusLabel } from "@/enterprise/views/AIObservability/experimentStatus";
+import { type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import type { LlmDataset } from "@/services/llm-datasets.service";
 import {
   cloneExperimentMutation,
@@ -571,8 +608,20 @@ const props = withDefaults(
     /** Spins the refresh icon while the page re-fetches. */
     loading?: boolean;
     lastUpdatedAt?: number | null;
+    /** The parent handles `cancel`: while loading, Refresh becomes Cancel. */
+    cancellable?: boolean;
+    /** The host page binds the key; the browser only shows it in the tooltip. */
+    shortcutId?: string;
   }>(),
-  { fixedDatasetId: "", compact: false, syncUrl: false, loading: false, lastUpdatedAt: null },
+  {
+    fixedDatasetId: "",
+    compact: false,
+    syncUrl: false,
+    loading: false,
+    lastUpdatedAt: null,
+    cancellable: false,
+    shortcutId: undefined,
+  },
 );
 
 const emit = defineEmits<{
@@ -580,12 +629,14 @@ const emit = defineEmits<{
   new: [datasetId: string];
   "open-filtered": [datasetId: string];
   refresh: [];
+  cancel: [];
   /** The full row refetch a `refresh` triggers is overkill for a single flag
    *  flip, so the parent patches its own list in place from this instead. */
   "baseline-changed": [experiment: LlmExperiment, previousBaselineId: string | null];
 }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
 const experimentDrafts = useEditorDraftIds("experiment");
 
 const draftLabel = useDraftLabel();
@@ -640,25 +691,60 @@ function isGroupRow(row: TreeRow): row is DatasetRow {
   return (row as DatasetRow).isGroup === true;
 }
 
-function buildColumns(experiments: LlmExperiment[]): OTableColumnDef[] {
-  const scoreColumns: OTableColumnDef[] = groupScoreColumns(experiments).map((column) => ({
-    id: `score:${column.key}`,
-    header: scoreColumnLabel(column, t),
-    accessorFn: (row: TreeRow) => (isGroupRow(row) ? "" : scoreCell(row, column.key)),
+// Scorers of one dataset often share a namespace ("ai_review_…"); repeating it hides the part that differs.
+function sharedNamePrefix(names: string[]): string {
+  if (names.length < 2) return "";
+  let prefix = names[0];
+  for (const name of names) {
+    while (prefix && !name.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  }
+  const cut = Math.max(prefix.lastIndexOf("_"), prefix.lastIndexOf("."), prefix.lastIndexOf("-"));
+  return cut > 0 ? prefix.slice(0, cut + 1) : "";
+}
+
+function buildColumns(experiments: LlmExperiment[], hasBaseline = true): OTableColumnDef[] {
+  const groupColumns = groupScoreColumns(experiments);
+  const prefix = sharedNamePrefix(groupColumns.map((column) => column.name));
+  const scoreColumns: OTableColumnDef[] = groupColumns.map((column) => {
+    // The full name and client-score note live in the header tooltip; the header keeps what differs.
+    const header = scoreColumnLabel(
+      { name: column.name.slice(prefix.length), clientScorerKey: column.clientScorerKey },
+      t,
+    );
+    return {
+      id: `score:${column.key}`,
+      header,
+      accessorFn: (row: TreeRow) => (isGroupRow(row) ? undefined : scoreSortValue(row, column.key)),
+      sortable: true,
+      sortUndefined: "last" as const,
+      hideable: true,
+      // Header text plus the sort icon decides the width, so the short name reads in full.
+      size: Math.min(180, Math.max(90, header.length * 6.4 + 46)),
+      minSize: 80,
+      meta: {
+        align: "left" as const,
+        headerTooltip:
+          column.clientScorerKey === null
+            ? raw(column.name)
+            : raw(
+                `${scoreColumnLabel(column, t)} — ${t("experimentsAtScale.clientScoreTooltip", {
+                  key: column.clientScorerKey,
+                })}`,
+              ),
+      },
+    };
+  });
+
+  const vsBaselineColumn: OTableColumnDef = {
+    // Sorts on the worst score move, so ascending puts regressions on top.
+    id: "vsBaseline",
+    header: t("experimentsAtScale.vsBaseline"),
+    accessorFn: (row: LlmExperiment) => outcomeOf(row)?.worst.delta,
     sortable: true,
-    hideable: true,
-    size: 140,
-    meta: {
-      align: "left" as const,
-      ...(column.clientScorerKey === null
-        ? {}
-        : {
-            headerTooltip: t("experimentsAtScale.clientScoreTooltip", {
-              key: column.clientScorerKey,
-            }),
-          }),
-    },
-  }));
+    sortUndefined: "last" as const,
+    size: 120,
+    meta: { align: "left" as const },
+  };
 
   return [
     {
@@ -666,8 +752,8 @@ function buildColumns(experiments: LlmExperiment[]): OTableColumnDef[] {
       header: t("aiObservability.experiments.columns.name"),
       accessorKey: "name",
       sortable: true,
-      size: COL.name,
-      minSize: 160,
+      size: 126,
+      minSize: 100,
       meta: { align: "left" as const, isName: true },
     },
     {
@@ -675,26 +761,18 @@ function buildColumns(experiments: LlmExperiment[]): OTableColumnDef[] {
       header: t("aiObservability.experiments.columns.status"),
       accessorKey: "status",
       sortable: true,
-      size: 200,
+      size: 134,
       meta: { align: "left" as const },
     },
-    {
-      // Sorts on the worst score move, so ascending puts regressions on top.
-      id: "vsBaseline",
-      header: t("experimentsAtScale.vsBaseline"),
-      accessorFn: (row: LlmExperiment) => outcomeOf(row)?.worst.delta,
-      sortable: true,
-      sortUndefined: "last" as const,
-      size: 220,
-      meta: { align: "left" as const },
-    },
+    // Without a baseline every row reads "—", so the column only costs width.
+    ...(hasBaseline ? [vsBaselineColumn] : []),
     ...scoreColumns,
     {
       id: "cost",
       header: t("aiObservability.experiments.columns.cost"),
       hideable: true,
       sortable: false,
-      size: 110,
+      size: 80,
       meta: { align: "left" as const },
     },
     {
@@ -702,7 +780,7 @@ function buildColumns(experiments: LlmExperiment[]): OTableColumnDef[] {
       header: t("aiObservability.experiments.columns.created"),
       accessorKey: "createdAt",
       sortable: true,
-      size: 140,
+      size: 104,
       meta: { align: "left" as const },
     },
     // Invisible filler — absorbs the leftover width so every real column
@@ -1040,7 +1118,7 @@ function progressLabel(experiment: LlmExperiment) {
   const { done, total } = progress(experiment);
   return total
     ? t("aiObservability.experiments.progress", { done, total })
-    : statusVariant(experiment.status, "eval").label;
+    : experimentStatusLabel(experiment.status, t);
 }
 
 // executionStatusReason describes the execution lifecycle only. Do not place
@@ -1063,10 +1141,35 @@ function groupScoreColumns(experiments: LlmExperiment[]): ScoreColumn[] {
   return [...columns.values()];
 }
 
+const MILLIONS = new Intl.NumberFormat(undefined, {
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
+const WHOLE = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const TWO_DECIMALS = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const THREE_DECIMALS = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+
+// Precision shrinks as magnitude grows: decimals on a six-figure token count are noise.
+function formatScoreNumber(value: number): string {
+  const magnitude = Math.abs(value);
+  if (magnitude >= 1_000_000) return MILLIONS.format(value);
+  if (magnitude >= 100) return WHOLE.format(value);
+  if (magnitude >= 1) return TWO_DECIMALS.format(value);
+  return THREE_DECIMALS.format(value);
+}
+
+function scoreSortValue(experiment: LlmExperiment, scoreKey: string): number | string | undefined {
+  const score = evidence(experiment).scores.find((entry) => entry.key === scoreKey);
+  if (!score) return undefined;
+  if (score.kind === "numeric") return score.value;
+  if (score.kind === "boolean") return score.sampleCount ? score.trueCount / score.sampleCount : 0;
+  return scoreCell(experiment, scoreKey);
+}
+
 function scoreCell(experiment: LlmExperiment, scoreKey: string): string {
   const score = evidence(experiment).scores.find((entry) => entry.key === scoreKey);
   if (!score) return "—";
-  if (score.kind === "numeric") return score.value.toFixed(3);
+  if (score.kind === "numeric") return formatScoreNumber(score.value);
   if (score.kind === "boolean") {
     const pct = score.sampleCount ? Math.round((score.trueCount / score.sampleCount) * 100) : 0;
     return `${pct}% true`;

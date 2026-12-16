@@ -50,7 +50,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OTooltip side="bottom" :content="queueNames" />
   </OTag>
 
-  <OTag v-else variant="default-soft" shape="rounded" data-test="enqueue-chip-single">
+  <!-- Shrinks to the cell so a long queue name ends in an ellipsis; the full name is in the overflow tooltip. -->
+  <OTag
+    v-else
+    variant="default-soft"
+    shape="rounded"
+    class="max-w-full min-w-0"
+    data-test="enqueue-chip-single"
+  >
     <OTruncatedText class="max-w-40">{{ singleLabel }}</OTruncatedText>
   </OTag>
 </template>

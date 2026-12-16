@@ -666,11 +666,28 @@ async fn check_row(
     if site == Site::Catalog {
         insert_catalog_verdict(&off_request).await;
     }
-    let off = read_site(&off_request).await.unwrap();
+    let off = read_site(&off_request).await;
     let on = read_site(&on_request).await;
     match expected {
-        Expected::Served => assert_eq!(on, Ok(off), "{case}"),
-        Expected::Unavailable => assert_eq!(on, Err(()), "{case}"),
+        // Off keeps main's checks of evidence or edges it then drops, so an outage there fails it.
+        Expected::Served
+            if matches!(
+                (site, position),
+                (Site::Catalog, ErrorPosition::Filtered)
+                    | (Site::ServiceGraph, ErrorPosition::UncoveredDeniedSelection)
+            ) =>
+        {
+            assert!(on.is_ok(), "{case}");
+            assert_eq!(off, Err(()), "{case}: off");
+        }
+        Expected::Served => {
+            assert!(off.is_ok(), "{case}: off");
+            assert_eq!(on, off, "{case}");
+        }
+        Expected::Unavailable => {
+            assert_eq!(on, Err(()), "{case}");
+            assert_eq!(off, Err(()), "{case}: off");
+        }
     }
     let limit = match on_calls {
         OnCalls::AtMostOff => off_request.calls(),

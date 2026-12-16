@@ -27,25 +27,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="bg-surface-panel flex h-full min-h-0 flex-col"
     data-test="section-rail"
   >
-    <!-- Collapsed there is room for one mark, so the module icon doubles as the
-         expand control rather than sitting inert beside a second button. It is
-         tinted like MenuLink's active module for the same reason the primary nav
-         tints one: a grey glyph alone reads as decoration, not as a target. -->
+    <!-- The same outline toggle as the expanded rail, mirrored: clicking expands, so it should look like expand. -->
     <OButton
-      v-if="collapsible && collapsed && icon"
-      variant="ghost"
+      v-if="collapsible && collapsed"
+      variant="outline"
       size="icon-xs-sq"
-      class="bg-tabs-hover-bg mx-auto mt-3 mb-1 shrink-0"
+      class="mx-auto mt-3 mb-1 shrink-0"
       :aria-expanded="false"
       :aria-label="collapsedLabel"
       data-test="section-rail-toggle"
       @click="toggle"
     >
-      <OIcon :name="icon" size="sm" class="text-accent" />
-      <!-- The mark stands in for the title, so the tooltip names the module
-           rather than the gesture: `aria-expanded` already carries the action,
-           and "Expand" alone leaves a collapsed rail unlabelled. -->
-      <OTooltip :content="collapsedLabel" side="right" />
+      <OIcon name="keyboard-double-arrow-right" size="sm" />
+      <OTooltip :content="toggleLabel" side="right" />
     </OButton>
 
     <!-- Title aligns with the item LABELS below it (the page-edge grid line the
@@ -173,10 +167,8 @@ const props = defineProps<{
   activeKey?: string;
   /** Optional small heading shown above the groups (e.g. the module name). */
   title?: I18nText;
-  /** Opt in to the collapse control. Pair with `v-model:collapsed` and `icon`. */
+  /** Opt in to the collapse control. Pair with `v-model:collapsed`. */
   collapsible?: boolean;
-  /** Module mark, shown in place of the title once collapsed. */
-  icon?: IconName;
 }>();
 
 // The owner holds the state because it also sizes the rail; remembering the
@@ -195,7 +187,7 @@ const toggleLabel = computed<I18nText>(() =>
   collapsed.value ? t("common.expand") : t("common.collapse"),
 );
 
-/** Falls back to the gesture when a rail has an icon but no title to name. */
+/** Falls back to the gesture when a rail has no title to name. */
 const collapsedLabel = computed<I18nText>(() => props.title ?? toggleLabel.value);
 
 // Drop hidden items/empty groups (each item may carry a `visible` flag).

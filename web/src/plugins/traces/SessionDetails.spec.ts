@@ -9,6 +9,7 @@
 const mockFetchSession = vi.fn();
 const mockFetchTurnDetail = vi.fn();
 const mockFetchSessionSpans = vi.fn();
+const mockCancelAll = vi.fn();
 const mockMappingGet = vi.fn();
 const mockStripHarness = vi.fn();
 const mockRouterPush = vi.fn();
@@ -23,13 +24,37 @@ const mockRouteQuery = {
   org_identifier: "default",
 };
 let mockRouteName = "sessionDetails";
+let mockTimezone: string | undefined;
+
+const mockPhone = vi.hoisted(() => ({ value: false }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  const { computed, ref } = await import("vue");
+  const phone = ref(false);
+  return {
+    ...actual,
+    default: () => {
+      phone.value = mockPhone.value;
+      return { ...actual.default(), isMobile: computed(() => phone.value) };
+    },
+  };
+});
 
 vi.mock("./composables/useSessions", () => ({
   useSessions: vi.fn(() => ({
     fetchSession: mockFetchSession,
     fetchTurnDetail: mockFetchTurnDetail,
     fetchSessionSpans: mockFetchSessionSpans,
+    cancelAll: mockCancelAll,
   })),
+  PartialSpansError: class PartialSpansError extends Error {
+    constructor(
+      readonly rows: Record<string, unknown>[],
+      readonly failedTraceIds: string[],
+    ) {
+      super("partial");
+    }
+  },
 }));
 
 vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
@@ -61,7 +86,7 @@ vi.mock("./ThreadView.vue", () => ({
     name: "ThreadView",
     props: ["spans", "showSummary", "condenseTurns"],
     emits: ["spanSelected"],
-    template: `<div data-test="thread-view-stub" />`,
+    template: `<div data-test="thread-view-stub"><slot v-if="!spans.length" name="empty" /></div>`,
   },
 }));
 
@@ -81,7 +106,7 @@ vi.mock("vue-router", () => ({
 
 vi.mock("vuex", () => ({
   useStore: vi.fn(() => ({
-    state: { selectedOrganization: { identifier: "test-org" } },
+    state: { selectedOrganization: { identifier: "test-org" }, timezone: mockTimezone },
   })),
 }));
 
@@ -89,9 +114,13 @@ vi.mock("vue-i18n", () => ({
   useI18n: vi.fn(() => ({
     t: (key: string, params?: Record<string, any>) => {
       if (params) return key + JSON.stringify(params);
-      return key;
+      return key === "traces.sessionDetail.currencySymbol" ? "$" : key;
     },
   })),
+}));
+
+vi.mock("./composables/useLLMStreamQuery", () => ({
+  isCancelledRequest: (e: { name?: string } | null) => e?.name === "CanceledError",
 }));
 
 vi.mock("@/utils/zincutils", () => ({
@@ -111,7 +140,7 @@ vi.mock("@/lib/core/Button/OButton.vue", () => ({
     name: "OButton",
     props: ["variant", "size"],
     emits: ["click"],
-    template: `<button class="o-button" @click="$emit('click')"><slot /></button>`,
+    template: `<button class="o-button" @click="$emit('click', $event)"><slot /></button>`,
   },
 }));
 
@@ -127,6 +156,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import SessionDetails from "./SessionDetails.vue";
 import config from "@/aws-exports";
+import { PartialSpansError } from "./composables/useSessions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -262,6 +292,7 @@ beforeEach(() => {
   mockRouteQuery.from = "1700000000000000";
   mockRouteQuery.to = "1700001000000000";
   mockRouteName = "sessionDetails";
+  mockTimezone = undefined;
   // No back-navigable history by default (matches a fresh/direct visit) — tests
   // that need the router.back() path opt in with history.pushState below.
   window.history.replaceState(null, "");
@@ -313,6 +344,153 @@ describe("SessionDetails — loading state", () => {
   });
 });
 
+describe("SessionDetails — refresh and cancel", () => {
+  const refreshBtn = (w: VueWrapper) => w.find('[data-test="session-detail-refresh-btn"]');
+
+  it("refreshes the turns with the session left on screen", async () => {
+    const wrapper = await mountComponent();
+    mockFetchSession.mockReturnValue(new Promise(() => {}));
+    await refreshBtn(wrapper).trigger("click");
+    await wrapper.vm.$nextTick();
+    expect(mockFetchSession).toHaveBeenCalledTimes(2);
+    expect(wrapper.find("[data-test='session-detail-skeleton']").exists()).toBe(false);
+    expect(wrapper.find('[data-test="session-detail-title"]').exists()).toBe(true);
+  });
+
+  it("Cancel stops the turn and span reads and keeps what is shown", async () => {
+    mockFetchSessionSpans.mockReturnValue(new Promise(() => {}));
+    const wrapper = await mountComponent();
+    expect(refreshBtn(wrapper).text()).toContain("common.cancel");
+
+    await refreshBtn(wrapper).trigger("click");
+    expect(mockCancelAll).toHaveBeenCalledTimes(1);
+    expect(refreshBtn(wrapper).text()).not.toContain("common.cancel");
+    expect(wrapper.find('[data-test="session-detail-title"]').exists()).toBe(true);
+  });
+
+  it("never lets a cancelled refresh overwrite the session", async () => {
+    const wrapper = await mountComponent();
+    let resolveOld!: (v: unknown) => void;
+    mockFetchSession.mockReturnValueOnce(new Promise((r) => (resolveOld = r)));
+    await refreshBtn(wrapper).trigger("click");
+    await refreshBtn(wrapper).trigger("click");
+    expect(mockCancelAll).toHaveBeenCalledTimes(1);
+    resolveOld({ detail: makeDetail({ sessionId: "stale" }), traces: [] });
+    await flushPromises();
+    expect(wrapper.find('[data-test="session-detail-title"]').text()).toContain("sess-abc");
+  });
+
+  it("shows the cancelled state, not 'session not found', when the first load is cancelled", async () => {
+    mockFetchSession.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = mount(SessionDetails, { global: { stubs: globalStubs } });
+    await flushPromises();
+
+    await refreshBtn(wrapper).trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="session-detail-cancelled"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("traces.sessionDetail.sessionNotFound");
+
+    await refreshBtn(wrapper).trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="session-detail-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="session-detail-title"]').exists()).toBe(true);
+  });
+
+  it("cancels its requests when the page is left", async () => {
+    const wrapper = await mountComponent();
+    wrapper.unmount();
+    expect(mockCancelAll).toHaveBeenCalled();
+  });
+
+  it("re-fetches loaded turns' spans on Refresh and replaces their rows", async () => {
+    const wrapper = await mountComponent();
+    await expandTurn(wrapper);
+    expect(wrapper.find(turnBodySelector()).text()).toContain("Hi there");
+
+    mockFetchSessionSpans.mockResolvedValue([
+      makeSpan({
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "Updated reply" }]),
+      }),
+      makeSpan({ span_id: "tool-1", gen_ai_operation_name: "execute_tool" }),
+    ]);
+    await refreshBtn(wrapper).trigger("click");
+    await flushPromises();
+
+    expect(mockFetchSessionSpans).toHaveBeenCalledTimes(2);
+    const body = wrapper.find(turnBodySelector()).text();
+    expect(body).toContain("Updated reply");
+    expect(body).toContain("1 traces.sessionDetail.stats.llmCalls");
+    expect(body).toContain("1 traces.sessionDetail.stats.toolCalls");
+  });
+
+  it("never lets a span response from before a refresh land", async () => {
+    mockFetchSessionSpans.mockRejectedValueOnce(new Error("500"));
+    const wrapper = await mountComponent();
+
+    let resolveSession!: (v: unknown) => void;
+    mockFetchSession.mockReturnValueOnce(new Promise((r) => (resolveSession = r)));
+    await refreshBtn(wrapper).trigger("click");
+
+    let resolveStale!: (v: unknown) => void;
+    mockFetchSessionSpans.mockReturnValueOnce(new Promise((r) => (resolveStale = r)));
+    await wrapper.find("[data-test='session-tool-hotspots-failed'] button").trigger("click");
+
+    mockFetchSessionSpans.mockResolvedValueOnce([
+      makeSpan({
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "Fresh reply" }]),
+      }),
+    ]);
+    resolveSession({ detail: makeDetail(), traces: [makeTrace()] });
+    await flushPromises();
+    resolveStale([
+      makeSpan({
+        span_id: "stale",
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "Stale reply" }]),
+      }),
+    ]);
+    await flushPromises();
+
+    await expandTurn(wrapper);
+    const body = wrapper.find(turnBodySelector()).text();
+    expect(body).toContain("Fresh reply");
+    expect(body).not.toContain("Stale reply");
+    expect(refreshBtn(wrapper).text()).not.toContain("common.cancel");
+  });
+
+  it("keeps a failed turn's spans and replaces the rest when a refresh partly fails", async () => {
+    const a = makeTrace({ traceId: "t-a", startTimeMicros: 1700000001000000000 });
+    const b = makeTrace({ traceId: "t-b", startTimeMicros: 1700000002000000000 });
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ turns: 2 }),
+      traces: [a, b],
+      hasOlder: false,
+    });
+    mockFetchSessionSpans.mockResolvedValueOnce([
+      makeSpan({
+        trace_id: "t-a",
+        span_id: "a-1",
+        gen_ai_operation_name: "execute_tool",
+        gen_ai_tool_name: "grep",
+      }),
+      makeSpan({ trace_id: "t-b", span_id: "b-1" }),
+    ]);
+    const wrapper = await mountComponent();
+
+    mockFetchSessionSpans.mockRejectedValueOnce(
+      new PartialSpansError([makeSpan({ trace_id: "t-b", span_id: "b-2" })], ["t-a"]),
+    );
+    await refreshBtn(wrapper).trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-test='session-rail']").text()).toContain("grep");
+
+    mockFetchSessionSpans.mockResolvedValue([]);
+    await expandTurn(wrapper, "t-b");
+    expect(wrapper.find(turnBodySelector("t-b")).text()).toContain(
+      "1 traces.sessionDetail.stats.llmCalls",
+    );
+  });
+});
+
 describe("SessionDetails — error state", () => {
   it("shows 'failed to load' message when fetchSession throws", async () => {
     mockFetchSession.mockRejectedValue(new Error("network error"));
@@ -322,15 +500,15 @@ describe("SessionDetails — error state", () => {
     expect(wrapper.text()).toContain("network error");
   });
 
-  it("shows a Retry button when error is set", async () => {
+  it("shows the shared failed state with Retry as an action card, as Logs does", async () => {
     mockFetchSession.mockRejectedValue(new Error("server error"));
 
     const wrapper = await mountComponent();
-    // There are multiple .o-button elements (back button + retry); find the retry one
-    const buttons = wrapper.findAll(".o-button");
-    const retryBtn = buttons.find((b) => b.text().includes("traces.sessionDetail.retry"));
-    expect(retryBtn).toBeTruthy();
-    expect(retryBtn!.text()).toContain("traces.sessionDetail.retry");
+    const state = wrapper.find("[data-test='session-detail-error']");
+    expect(state.classes()).toContain("o2-empty-state--hero");
+    const retry = state.find("[data-test='o2-empty-state-action-retry']");
+    expect(retry.text()).toContain("traces.sessionDetail.retry");
+    expect(retry.classes()).not.toContain("o-button");
   });
 
   it("clicking Retry calls load again", async () => {
@@ -344,14 +522,32 @@ describe("SessionDetails — error state", () => {
     // Should show error first
     expect(wrapper.text()).toContain("traces.sessionDetail.failedToLoad");
 
-    const buttons = wrapper.findAll(".o-button");
-    const retryBtn = buttons.find((b) => b.text().includes("traces.sessionDetail.retry"));
-    expect(retryBtn).toBeTruthy();
-    await retryBtn!.trigger("click");
+    await wrapper.get("[data-test='o2-empty-state-action-retry']").trigger("click");
     await flushPromises();
 
     // After retry, fetchSession is called again
     expect(mockFetchSession).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("SessionDetails — empty states", () => {
+  it("draws empty rail cards as the shared slim empty state", async () => {
+    mockFetchSession.mockResolvedValue({ detail: makeDetail(), traces: [] });
+    const wrapper = await mountComponent();
+
+    expect(wrapper.find("[data-test='session-cost-hotspots-empty']").classes()).toContain(
+      "o2-empty-state",
+    );
+  });
+
+  it("draws a turn search that matches nothing as the shared no-results state", async () => {
+    const wrapper = await mountComponent();
+    (wrapper.vm as unknown as { searchText: string }).searchText = "zzz-no-such-turn";
+    await flushPromises();
+
+    const empty = wrapper.find("[data-test='session-turns-no-match']");
+    expect(empty.classes()).toContain("o2-empty-state");
+    expect(empty.text()).toContain("traces.sessionDetail.noTurnsMatch");
   });
 });
 
@@ -361,6 +557,28 @@ describe("SessionDetails — not found state", () => {
 
     const wrapper = await mountComponent();
     expect(wrapper.text()).toContain("traces.sessionDetail.sessionNotFound");
+    expect(wrapper.find("[data-test='session-detail-not-found']").classes()).toContain(
+      "o2-empty-state--hero",
+    );
+  });
+});
+
+describe("SessionDetails — session ids on a phone", () => {
+  it("moves the session and user ids out of the title row into the body on a phone", async () => {
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ userId: "user-a" }),
+      traces: [makeTrace()],
+    });
+    mockPhone.value = true;
+    const phone = await mountComponent();
+    mockPhone.value = false;
+
+    expect(phone.find('.app-page-header [data-test="session-detail-title"]').exists()).toBe(false);
+    expect(phone.find('[data-test="session-detail-title"]').text()).toContain("sess-abc");
+    expect(phone.find('[data-test="session-detail-user-id"]').text()).toBe("user-a");
+
+    const desktop = await mountComponent();
+    expect(desktop.find('.app-page-header [data-test="session-detail-title"]').exists()).toBe(true);
   });
 });
 
@@ -426,7 +644,7 @@ describe("SessionDetails — KPI strip", () => {
     expect(costKpi.text()).toContain("traces.sessionDetail.kpi.cost");
   });
 
-  it("renders session cost KPI with four decimal places", async () => {
+  it("renders a sub-cent session cost to four decimal places", async () => {
     mockFetchSession.mockResolvedValue({
       detail: makeDetail({ cost: 0.0069 }),
       traces: [makeTrace({ cost: 0.0069 })],
@@ -514,18 +732,19 @@ describe("SessionDetails — KPI strip", () => {
     const wrapper = await mountComponent();
     const cacheKpi = wrapper.find("[data-test='session-detail-kpi-cacheImpact']");
     expect(cacheKpi.text()).toContain("traces.sessionDetail.kpi.cacheImpact");
-    expect(cacheKpi.text()).toContain("$0.1000");
+    // The reuse share leads; the dollar impact is the supporting line.
+    expect(cacheKpi.find(".text-2xl").text()).toBe("25");
     expect(cacheKpi.text()).toContain(
-      'traces.sessionDetail.kpiSub.cacheImpact{"ratio":25,"tokens":"250"}',
+      'traces.sessionDetail.kpiSub.cacheImpact{"impact":"$0.10","tokens":"250"}',
     );
     expect(cacheKpi.text()).toContain("traces.sessionDetail.kpiSub.actualCost");
-    expect(cacheKpi.text()).toContain("$0.2000");
+    expect(cacheKpi.text()).toContain("$0.20");
     expect(cacheKpi.text()).toContain("traces.sessionDetail.kpiSub.estimatedWithoutCache");
-    expect(cacheKpi.text()).toContain("$0.3000");
+    expect(cacheKpi.text()).toContain("$0.30");
     expect(cacheKpi.text()).toContain("traces.sessionDetail.kpiSub.grossCacheReadSavings");
-    expect(cacheKpi.text()).toContain("$0.1234");
+    expect(cacheKpi.text()).toContain("$0.12");
     expect(cacheKpi.text()).toContain("traces.sessionDetail.kpiSub.cacheCreationCost");
-    expect(cacheKpi.text()).toContain("$0.0100");
+    expect(cacheKpi.text()).toContain("$0.01");
     expect(cacheKpi.text()).toContain("traces.sessionDetail.kpiSub.netCacheImpact");
   });
 
@@ -546,8 +765,9 @@ describe("SessionDetails — KPI strip", () => {
     const wrapper = await mountComponent();
     const cacheKpi = wrapper.find("[data-test='session-detail-kpi-cacheImpact']");
     expect(cacheKpi.text()).toContain(
-      'traces.sessionDetail.kpiSub.cacheImpact{"ratio":78,"tokens":"49920"}',
+      'traces.sessionDetail.kpiSub.cacheImpact{"impact":"$0.02","tokens":"49.9K"}',
     );
+    expect(cacheKpi.find(".text-2xl").text()).toBe("78");
   });
 });
 
@@ -627,6 +847,28 @@ describe("SessionDetails — turn rows", () => {
     expect(wrapper.find("[data-test='session-detail-kpi-errors']").text()).not.toContain(
       "errorsNoneLoaded",
     );
+  });
+
+  it("drops an in-flight older page once a refresh starts", async () => {
+    const newer = makeTrace({ traceId: "t-new", startTimeMicros: 1700000002000000000 });
+    const older = makeTrace({ traceId: "t-old", startTimeMicros: 1700000001000000000 });
+    const firstPage = { detail: makeDetail({ turns: 2 }), traces: [newer], hasOlder: true };
+    mockFetchSession.mockResolvedValueOnce(firstPage);
+    const wrapper = await mountComponent();
+
+    let resolveOlder!: (v: unknown) => void;
+    mockFetchSession.mockReturnValueOnce(new Promise((r) => (resolveOlder = r)));
+    await wrapper.find("[data-test='session-load-older-turns-btn']").trigger("click");
+    mockFetchSession.mockResolvedValueOnce(firstPage);
+    await wrapper.find('[data-test="session-detail-refresh-btn"]').trigger("click");
+    await flushPromises();
+
+    resolveOlder({ detail: makeDetail({ turns: 2 }), traces: [older, newer], hasOlder: false });
+    await flushPromises();
+    expect(wrapper.find(turnRowSelector("t-old")).exists()).toBe(false);
+    const loadOlder = wrapper.find("[data-test='session-load-older-turns-btn']");
+    expect(loadOlder.exists()).toBe(true);
+    expect(loadOlder.attributes("disabled")).toBeUndefined();
   });
 
   it("keeps each turn's session number when older turns load", async () => {
@@ -1007,7 +1249,11 @@ describe("SessionDetails — span fetch failure", () => {
     expect(wrapper.text()).not.toContain("traces.sessionDetail.rail.noTools");
 
     mockFetchSessionSpans.mockResolvedValue([makeSpan()]);
-    await wrapper.find("[data-test='session-turn-spans-retry-trace-xyz']").trigger("click");
+    const turnState = wrapper.find("[data-test='session-turn-spans-error-trace-xyz']");
+    expect(turnState.classes()).toContain("o2-empty-state");
+    await turnState
+      .find("[data-test='o2-empty-state-action-turn-spans-retry-trace-xyz']")
+      .trigger("click");
     await flushPromises();
 
     expect(wrapper.find(turnBodySelector()).text()).toContain("Hello");
@@ -1041,6 +1287,58 @@ describe("SessionDetails — span fetch failure", () => {
     expect(wrapper.find("[data-test='session-turn-spans-error-t-old']").exists()).toBe(true);
     expect(wrapper.find("[data-test='session-turn-spans-error-t-new']").exists()).toBe(false);
     expect(wrapper.find(turnBodySelector("t-new")).text()).toContain("Hello");
+  });
+});
+
+it("keeps the turns whose spans loaded when only some span queries fail", async () => {
+  const a = makeTrace({ traceId: "t-a", startTimeMicros: 1700000001000000000 });
+  const b = makeTrace({ traceId: "t-b", startTimeMicros: 1700000002000000000 });
+  mockFetchSession.mockResolvedValueOnce({
+    detail: makeDetail({ turns: 2 }),
+    traces: [a, b],
+    hasOlder: false,
+  });
+  mockFetchSessionSpans.mockRejectedValue(
+    new PartialSpansError([makeSpan({ trace_id: "t-b" })], ["t-a"]),
+  );
+
+  const wrapper = await mountComponent();
+  await expandTurn(wrapper, "t-a");
+  await expandTurn(wrapper, "t-b");
+
+  expect(wrapper.find("[data-test='session-turn-spans-error-t-a']").exists()).toBe(true);
+  expect(wrapper.find("[data-test='session-turn-spans-error-t-b']").exists()).toBe(false);
+  expect(wrapper.find(turnBodySelector("t-b")).text()).toContain("Hello");
+  expect(wrapper.find("[data-test='session-tool-hotspots-failed']").text()).toContain(
+    'traces.sessionDetail.rail.toolsFailed{"n":1}',
+  );
+});
+
+describe("SessionDetails — Pretty view without spans", () => {
+  const showPretty = async (wrapper: VueWrapper) => {
+    (wrapper.vm as unknown as { setViewMode: (m: string) => void }).setViewMode("pretty");
+    await flushPromises();
+  };
+
+  it("lists the turns from the session data when no span of them loaded", async () => {
+    mockFetchSessionSpans.mockResolvedValue([]);
+    const wrapper = await mountComponent();
+    await showPretty(wrapper);
+    const turn = wrapper.find("[data-test='session-pretty-turn-trace-xyz']");
+    expect(turn.text()).toContain("traces.sessionDetail.noMessagesCaptured");
+    expect(wrapper.text()).not.toContain("traces.threadView.noSpansLoaded");
+  });
+
+  it("says the turn could not load, with Retry, when its span fetch failed", async () => {
+    mockFetchSessionSpans.mockRejectedValue(new Error("500"));
+    const wrapper = await mountComponent();
+    await showPretty(wrapper);
+    expect(wrapper.find("[data-test='session-pretty-turn-trace-xyz']").text()).toContain(
+      "traces.sessionDetail.turnLoadFailed",
+    );
+    expect(
+      wrapper.find("[data-test='o2-empty-state-action-pretty-turn-retry-trace-xyz']").exists(),
+    ).toBe(true);
   });
 });
 
@@ -1096,6 +1394,22 @@ describe("SessionDetails — navigation", () => {
     expect(mockRouterPush).toHaveBeenCalled();
     const pushArg = mockRouterPush.mock.calls[0][0];
     expect(pushArg.name).toBe("aiSessions");
+  });
+
+  it("shows turn times in the org time zone", async () => {
+    mockTimezone = "Asia/Kolkata";
+    const wrapper = await mountComponent();
+
+    const vm = wrapper.vm as unknown as { formatTime: (nanos: number) => string };
+    expect(vm.formatTime(1700000001000000000)).toBe("03:43:21");
+  });
+
+  it("labels the back button with the AI sessions key, not the RUM one", async () => {
+    const wrapper = await mountComponent();
+
+    expect(
+      wrapper.find("[data-test='session-detail-back-btn']").attributes("aria-label"),
+    ).toContain("aiObservability.nav.sessions");
   });
 });
 

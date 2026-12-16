@@ -28,7 +28,15 @@ import AlertTargetsSelect from "./AlertTargetsSelect.vue";
 
 const OSelectStub = {
   name: "OSelect",
-  props: ["modelValue", "options", "multiple", "error", "collapsibleGroups", "pinSelectedInGroups"],
+  props: [
+    "modelValue",
+    "options",
+    "multiple",
+    "error",
+    "collapsibleGroups",
+    "pinSelectedInGroups",
+    "dropdownStyle",
+  ],
   emits: ["update:modelValue"],
   template: `<div class="o-select" :data-error="String(error)" :data-multiple="String(multiple)">
     <span class="o-select-empty"><slot name="empty" /></span>
@@ -144,6 +152,38 @@ describe("AlertTargetsSelect", () => {
       ]);
     });
 
+    it("says a destination is not used only when its usage is known", () => {
+      const describe = {
+        loading: { type: "Email", target: null, usedBy: null },
+        idle: { type: "Email", target: null, usedBy: 0 },
+      };
+      const rows = select(
+        createWrapper({ destinationOptions: ["loading", "idle"], describe }),
+      ).props("options");
+      expect(rows.map((o: any) => o.detail)).toEqual(["Email", "Email · not used yet"]);
+    });
+
+    it("describe names each destination's type and target in its row and search, not its chip", () => {
+      const describe = {
+        pager: { type: "PagerDuty", target: "events.pagerduty.com" },
+        chat: { type: "Slack webhook", target: null, usedBy: 3 },
+      };
+      const options = ["pager", "chat"];
+      const rows = select(createWrapper({ destinationOptions: options, describe })).props(
+        "options",
+      );
+      expect(rows.map((o: any) => [o.label, o.listLabel, o.searchText])).toEqual([
+        ["pager", "pager · PagerDuty · events.pagerduty.com", "PagerDuty events.pagerduty.com"],
+        ["chat", "chat · Slack webhook", "Slack webhook"],
+      ]);
+      expect(
+        select(createWrapper({ destinationOptions: options, describe })).props("dropdownStyle"),
+      ).toBeTruthy();
+      expect(select(createWrapper({ destinationOptions: options })).props("dropdownStyle")).toBe(
+        undefined,
+      );
+    });
+
     it("normalizes plain-string workflow options", () => {
       const wrapper = createWrapper({
         workflowOptions: ["wf-1"],
@@ -197,11 +237,8 @@ describe("AlertTargetsSelect", () => {
         workflowOptions: null as any,
         workflowsEnabled: true,
       });
-      // headers still render, both groups empty
-      expect(select(wrapper).props("options")).toEqual([
-        { header: true, label: "Destinations" },
-        { header: true, label: "Workflows" },
-      ]);
+      // no destinations means no Destinations header; Workflows keeps its header
+      expect(select(wrapper).props("options")).toEqual([{ header: true, label: "Workflows" }]);
     });
   });
 
@@ -411,10 +448,9 @@ describe("AlertTargetsSelect", () => {
       expect(row(wrapper, "wf:wf2")).toMatchObject({ label: "Locked workflow", badge: "Locked" });
     });
 
-    it("puts them under the Workflows header, after the destinations", () => {
+    it("puts them under the Workflows header (no Destinations header when none are listed)", () => {
       const options = select(createWrapper(lockedProps)).props("options");
       expect(options.map((option: any) => option.label)).toEqual([
-        "Destinations",
         "Workflows",
         "Locked workflow",
         "Locked workflow",

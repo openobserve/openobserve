@@ -24,6 +24,14 @@
 import { expect } from '@playwright/test';
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
+const { getAlert } = require('../../playwright-tests/utils/alerts-api-helpers.js');
+const {
+  ALERT_FORM,
+  expandOptionalSettings,
+  expectNoAlertSaveWithin,
+  waitForAlertForm,
+  watchAlertSaves,
+} = require('./alertSectionHelpers.js');
 
 const CANDIDATES_URL = /\/api\/v2\/[^/]+\/alerts\?.*alert_type=all/;
 
@@ -51,7 +59,9 @@ export class CompositeAlertsPage {
 
       // ---- create / edit form -----------------------------------------
       typeTab: '[data-test="add-alert-type-tab-composite"]',
-      form: '[data-test="alerts-composite-form"]',
+      // The form's own section is empty: every part teleports into the editor's sections.
+      formRoot: '[data-test="alerts-composite-form"]',
+      form: '[data-test="alerts-composite-sub-alerts-row"]',
       save: '[data-test="add-alert-submit-btn"]',
 
       // ---- child selector ---------------------------------------------
@@ -111,7 +121,6 @@ export class CompositeAlertsPage {
       detailChildLink: (id) => `[data-test="alerts-composite-detail-child-link-${id}"]`,
       detailStaleReason: (id) => `[data-test="alerts-composite-detail-stale-reason-${id}"]`,
       detailLevelAt: (id) => `[data-test="alerts-composite-detail-level-at-${id}"]`,
-      detailEvaluationTimestamp: '[data-test="alerts-composite-detail-evaluated-at"]',
       missingJob: '[data-test="alerts-composite-detail-missing-job"]',
 
       // ---- status timeline -------------------------------------------------
@@ -128,8 +137,13 @@ export class CompositeAlertsPage {
     await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&folder=default&state=all`);
   }
 
+  /**
+   * The /alerts/add route, not the list's starter: AlertList's own refetches also query
+   * `alert_type=all`, which would blur the candidate-fetch assertions these specs make.
+   */
   async openCreate() {
     await this.page.goto(`/web/alerts/add?org_identifier=${getOrgIdentifier()}&folder=default`);
+    await waitForAlertForm(this.page);
   }
 
   async openEdit(id) {
@@ -260,6 +274,7 @@ export class CompositeAlertsPage {
 
   // ===================== form shell =====================
 
+  /** The composite form as the user sees it: its child picker row in "What should we watch?". */
   form() {
     return this.page.locator(this.locators.form);
   }
@@ -270,6 +285,30 @@ export class CompositeAlertsPage {
 
   save() {
     return this.page.locator(this.locators.save);
+  }
+
+  /**
+   * Save is never disabled since 48e220f385: an invalid draft labels it "Fix N issue(s)" (alerts.form.save.fixIssues).
+   * Clicking it must send nothing and leave the form open with `stillShown`, the error that blocks it, on screen.
+   */
+  async expectSaveBlockedByIssues(stillShown) {
+    const saves = watchAlertSaves(this.page);
+    await this.save().click();
+    await expect(this.save()).toHaveText(/^\s*Fix [1-9]\d* issues?\s*$/, { timeout: 15000 });
+    await expect(this.page.locator(ALERT_FORM.saveReason).first()).toBeVisible({ timeout: 5000 });
+    await expectNoAlertSaveWithin(this.page, saves);
+    await expect(this.form()).toBeVisible();
+    await expect(stillShown).toBeVisible();
+  }
+
+  /** A draft the server has not passed holds Save with a reason beside it, as in AddAlert.spec "says why beside Save". */
+  async expectSaveHeldWithReason(stillShown) {
+    const saves = watchAlertSaves(this.page);
+    await this.save().click();
+    await expect(this.page.locator(ALERT_FORM.saveReason).first()).toBeVisible({ timeout: 15000 });
+    await expectNoAlertSaveWithin(this.page, saves);
+    await expect(this.form()).toBeVisible();
+    await expect(stillShown).toBeVisible();
   }
 
   /**
@@ -284,6 +323,8 @@ export class CompositeAlertsPage {
   async chooseCompositeType() {
     const optionsLoaded = this.waitForChildOptions();
     await this.typeTab().click();
+    await expect(this.typeTab()).toHaveAttribute('data-state', 'on');
+    await expect(this.page.locator(this.locators.formRoot)).toHaveCount(1);
     await expect(this.form()).toBeVisible();
     await optionsLoaded;
   }
@@ -373,7 +414,11 @@ export class CompositeAlertsPage {
     const popover = this.page.locator(`[data-test="${base}-popover"]`);
     const option = this.page.locator(`[data-test="${base}-option"][data-test-value="${value}"]`);
 
-    await this.page.locator(`[data-test="${base}-trigger"]`).click();
+    const trigger = this.page.locator(`[data-test="${base}-trigger"]`);
+    // OSelect closes when its scroll container moves, so let the snapping column settle before opening.
+    await trigger.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(600);
+    await trigger.click();
     await expect(popover).toBeVisible();
 
     if (searchText) {
@@ -530,10 +575,12 @@ export class CompositeAlertsPage {
     await this.expressionInput().fill(lettered);
   }
 
-  /** Reveal the raw `{id}` textarea. Idempotent. */
+  /** Reveal the raw `{id}` textarea. Idempotent: the toggle reports its state in aria-expanded. */
   async openAdvanced() {
-    if (await this.advancedField().count()) return;
-    await this.advancedToggle().click();
+    const toggle = this.advancedToggle();
+    await expect(toggle).toBeVisible();
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(this.advancedField()).toBeVisible();
   }
 
@@ -544,17 +591,24 @@ export class CompositeAlertsPage {
 
   // ===================== settings =====================
 
+  /** The stale policy is a folded optional setting of "When should we alert you?". */
+  async showStalePolicy() {
+    await expandOptionalSettings(this.page, 'condition');
+  }
+
   stalePolicyHelp() {
     return this.page.locator(this.locators.stalePolicyHelp);
   }
 
   /** @param {'use_last_state'|'treat_as_false'|'treat_as_true'} value */
   async selectStalePolicy(value) {
+    await this.showStalePolicy();
     await this.selectOption(this.locators.stalePolicyBase, value);
     await expect.poll(() => this.stalePolicyValue()).toBe(value);
   }
 
   async stalePolicyValue() {
+    await this.showStalePolicy();
     return this.page
       .locator('[data-test="alerts-composite-stale-policy"]')
       .getAttribute('data-value');
@@ -577,6 +631,22 @@ export class CompositeAlertsPage {
   /** One row per operand, then the result row last. */
   previewStepRows() {
     return this.previewSteps().locator('li');
+  }
+
+  /** The result row reads `expression→True|False`, and for an AND of every operand it must agree with their rows. */
+  async expectPreviewResultOfAnd(expression) {
+    const rows = this.previewStepRows();
+    const result = rows.last();
+    await expect(result).toContainText(new RegExp(`${expression}\\s*→\\s*(True|False)$`));
+    const operands = (await rows.allTextContents()).slice(0, -1);
+    expect(operands.length, 'one row per operand').toBeGreaterThan(0);
+    const truths = operands.map((text) => {
+      const match = /→\s*(true|false)$/.exec(text.trim());
+      expect(match, `operand row must end in →true or →false: ${text}`).not.toBeNull();
+      return match[1] === 'true';
+    });
+    const expected = truths.every(Boolean) ? 'True' : 'False';
+    await expect(result).toContainText(new RegExp(`${expression}\\s*→\\s*${expected}$`));
   }
 
   previewWarning(code) {
@@ -613,6 +683,13 @@ export class CompositeAlertsPage {
     return this.page.locator(this.locators.detailStalePolicy);
   }
 
+  /** The composite_condition as stored, read back through the API (GET /api/v2/{org}/alerts/{id}). */
+  async savedCompositeCondition(id) {
+    const alert = await getAlert(this.page, id);
+    expect(alert, `GET of composite ${id} must return the alert`).toBeTruthy();
+    return alert.composite_condition;
+  }
+
   detailChild(id) {
     return this.page.locator(this.locators.detailChild(id));
   }
@@ -627,10 +704,6 @@ export class CompositeAlertsPage {
 
   detailLevelAt(id) {
     return this.page.locator(this.locators.detailLevelAt(id));
-  }
-
-  detailEvaluationTimestamp() {
-    return this.page.locator(this.locators.detailEvaluationTimestamp);
   }
 
   missingJob() {
