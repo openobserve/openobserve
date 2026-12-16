@@ -57,9 +57,7 @@ use crate::{
         context::{SearchContextBuilder, register_table},
         memory_pool::get_peak_memory_from_ctx,
         optimizer::create_physical_plan,
-        physical_optimizer::context::{
-            PhysicalOptimizerContext, RemoteScanContext, StreamingAggregationContext,
-        },
+        physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
         request::Request,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -384,7 +382,7 @@ pub async fn run_datafusion(
             is_leader: false,
         }))
         .add_context(PhysicalOptimizerContext::StreamingAggregation(
-            StreamingAggregationContext::new(&req),
+            req.streaming_aggs.clone(),
         ))
         .add_context(PhysicalOptimizerContext::AggregateTopk)
         .build(&req, &sql)

@@ -28,22 +28,20 @@ use datafusion::{
 };
 
 use self::cache_point::{CachePoint, find_cache_point};
-use crate::datafusion::{
-    physical_optimizer::context::StreamingAggregationContext,
-    physical_plan::streaming_aggs_exec::{
-        exec::StreamingAggsExec, merge::aggregate_state_merge_exec::merge_states,
-        state::SliceSource,
-    },
+use crate::datafusion::physical_plan::streaming_aggs_exec::{
+    exec::StreamingAggsExec,
+    merge::aggregate_state_merge_exec::merge_states,
+    state::{SliceSource, StreamingAggsSlice},
 };
 
 #[derive(Debug)]
 pub struct StreamingAggsRule {
-    context: StreamingAggregationContext,
+    slice: StreamingAggsSlice,
 }
 
 impl StreamingAggsRule {
-    pub fn new(context: StreamingAggregationContext) -> Self {
-        Self { context }
+    pub fn new(slice: StreamingAggsSlice) -> Self {
+        Self { slice }
     }
 }
 
@@ -54,14 +52,14 @@ impl PhysicalOptimizerRule for StreamingAggsRule {
         config: &ConfigOptions,
     ) -> Result<Arc<dyn ExecutionPlan>> {
         // Unwrapped, each slice reports only its own rows and the client keeps just the last slice.
-        let id = &self.context.slice.state.id;
+        let id = &self.slice.state.id;
         let Some(cache_point) = find_cache_point(&plan) else {
             return Err(DataFusionError::Plan(format!(
                 "[streaming_id {id}] streaming aggregation has no cache point in the plan"
             )));
         };
         let mut rewriter = StreamingAggsRewriter {
-            context: &self.context,
+            slice: &self.slice,
             target_partitions: config.execution.target_partitions,
             cache_point,
         };
@@ -78,7 +76,7 @@ impl PhysicalOptimizerRule for StreamingAggsRule {
 }
 
 struct StreamingAggsRewriter<'a> {
-    context: &'a StreamingAggregationContext,
+    slice: &'a StreamingAggsSlice,
     target_partitions: usize,
     cache_point: CachePoint,
 }
@@ -91,8 +89,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
             return Ok(Transformed::no(node));
         }
 
-        let context = self.context;
-        let slice = &context.slice;
+        let slice = self.slice;
         let id = &slice.state.id;
         if let SliceSource::Cached(files) = &slice.source {
             for file in files {
@@ -108,8 +105,8 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
         };
         log::info!(
             "[streaming_id {id}] StreamingAggsRewriter: time_range=[{}, {}], complete_hit={}, cached_files={}",
-            context.start_time,
-            context.end_time,
+            slice.range[0],
+            slice.range[1],
             slice.is_complete_hit(),
             cached_files.len()
         );
@@ -121,14 +118,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
             Arc::clone(&self.cache_point.final_aggregate),
             self.target_partitions,
         )?;
-        let plan = Arc::new(StreamingAggsExec::new(
-            slice.clone(),
-            context.start_time,
-            context.end_time,
-            cached_files,
-            input,
-            context.overwrite_cache,
-        )) as _;
+        let plan = Arc::new(StreamingAggsExec::new(slice.clone(), cached_files, input)) as _;
         Ok(Transformed::new(plan, true, TreeNodeRecursion::Stop))
     }
 }
@@ -143,13 +133,16 @@ mod tests {
     };
     use crate::datafusion::{
         physical_optimizer::remote_scan::RemoteScanRule,
-        physical_plan::streaming_aggs_exec::state::{
-            StreamingAggsSlice, StreamingAggsState, WindowFile,
-        },
+        physical_plan::streaming_aggs_exec::state::{StreamingAggsState, WindowFile},
     };
 
     fn state(id: &str) -> Arc<StreamingAggsState> {
-        Arc::new(StreamingAggsState::new(id.to_string(), String::new(), None))
+        Arc::new(StreamingAggsState::new(
+            id.to_string(),
+            String::new(),
+            None,
+            false,
+        ))
     }
 
     fn rule(
@@ -157,15 +150,11 @@ mod tests {
         source: SliceSource,
         slice_only: bool,
     ) -> StreamingAggsRule {
-        StreamingAggsRule::new(StreamingAggregationContext {
-            slice: StreamingAggsSlice {
-                state: Arc::clone(state),
-                source,
-                slice_only,
-            },
-            start_time: 1,
-            end_time: 2,
-            overwrite_cache: false,
+        StreamingAggsRule::new(StreamingAggsSlice {
+            state: Arc::clone(state),
+            range: [1, 2],
+            source,
+            slice_only,
         })
     }
 

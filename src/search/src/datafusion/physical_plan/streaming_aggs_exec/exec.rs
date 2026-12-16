@@ -42,24 +42,18 @@ use crate::datafusion::{
 #[derive(Debug)]
 pub struct StreamingAggsExec {
     slice: StreamingAggsSlice,
-    start_time: i64,
-    end_time: i64,
     input: Arc<dyn ExecutionPlan>,
     /// Cache holding plan properties like equivalences, output partitioning etc.
     cache: Arc<PlanProperties>,
     cached_files: Vec<String>,
     cache_buf: Arc<Mutex<CacheBuf>>,
-    overwrite_cache: bool,
 }
 
 impl StreamingAggsExec {
     pub fn new(
         slice: StreamingAggsSlice,
-        start_time: i64,
-        end_time: i64,
         cached_files: Vec<String>,
         input: Arc<dyn ExecutionPlan>,
-        overwrite_cache: bool,
     ) -> Self {
         let input_partitions = if slice.is_complete_hit() {
             0
@@ -72,13 +66,10 @@ impl StreamingAggsExec {
 
         Self {
             slice,
-            start_time,
-            end_time,
             input,
             cache,
             cached_files,
             cache_buf: Arc::new(Mutex::new(CacheBuf::new(input_partitions))),
-            overwrite_cache,
         }
     }
 
@@ -168,11 +159,8 @@ impl ExecutionPlan for StreamingAggsExec {
         };
         Ok(Arc::new(StreamingAggsExec::new(
             self.slice.clone(),
-            self.start_time,
-            self.end_time,
             self.cached_files.clone(),
             Arc::clone(input),
-            self.overwrite_cache,
         )))
     }
 
@@ -198,11 +186,9 @@ impl ExecutionPlan for StreamingAggsExec {
         Ok(Box::pin(MonitorStream::new(
             Arc::clone(&self.slice.state),
             window,
-            self.start_time,
-            self.end_time,
+            self.slice.range,
             self.cache_buf.clone(),
             self.input.execute(partition - cached_partitions, context)?,
-            self.overwrite_cache,
             collect_remote_partial_errs(&self.input)?,
         )))
     }
@@ -248,11 +234,17 @@ mod tests {
             SliceSource::Run(WindowFile::Skip)
         };
         let slice = StreamingAggsSlice {
-            state: Arc::new(StreamingAggsState::new("exec".into(), String::new(), None)),
+            state: Arc::new(StreamingAggsState::new(
+                "exec".into(),
+                String::new(),
+                None,
+                false,
+            )),
+            range: [0, 1],
             source,
             slice_only: false,
         };
-        StreamingAggsExec::new(slice, 0, 1, files, input, false)
+        StreamingAggsExec::new(slice, files, input)
     }
 
     #[test]

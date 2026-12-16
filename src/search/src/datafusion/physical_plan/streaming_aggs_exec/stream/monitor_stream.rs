@@ -40,38 +40,31 @@ use crate::datafusion::physical_plan::streaming_aggs_exec::{
 pub(crate) struct MonitorStream {
     state: Arc<StreamingAggsState>,
     window: WindowFile,
-    start_time: i64,
-    end_time: i64,
+    range: [i64; 2],
     schema: SchemaRef,
     stream: SendableRecordBatchStream,
     root_cache_buf: Arc<Mutex<CacheBuf>>,
     done: bool,
-    overwrite_cache: bool,
     remote_partial_errs: Vec<Arc<Mutex<String>>>,
 }
 
 impl MonitorStream {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         state: Arc<StreamingAggsState>,
         window: WindowFile,
-        start_time: i64,
-        end_time: i64,
+        range: [i64; 2],
         root_cache_buf: Arc<Mutex<CacheBuf>>,
         stream: SendableRecordBatchStream,
-        overwrite_cache: bool,
         remote_partial_errs: Vec<Arc<Mutex<String>>>,
     ) -> Self {
         Self {
             state,
             window,
-            start_time,
-            end_time,
+            range,
             schema: stream.schema(),
             stream,
             root_cache_buf,
             done: false,
-            overwrite_cache,
             remote_partial_errs,
         }
     }
@@ -105,8 +98,8 @@ impl MonitorStream {
         let durable = matches!(window, WindowFile::Durable { .. });
         let file_name = generate_aggregation_cache_file_name(
             &self.state.id,
-            self.start_time,
-            self.end_time,
+            self.range[0],
+            self.range[1],
             durable,
         );
         let file_path = get_cache_file_path(&self.state.cache_dir, &file_name);
@@ -115,7 +108,7 @@ impl MonitorStream {
             file_path: file_path.clone(),
             schema: self.schema.clone(),
             records: self.root_cache_buf.lock().take_data(),
-            overwrite_cache: self.overwrite_cache,
+            overwrite_cache: self.state.overwrite_cache,
         };
         let start = std::time::Instant::now();
         match cache_record_batches_to_disk(request) {
@@ -192,7 +185,7 @@ mod tests {
     use super::*;
 
     fn state(id: &str, dir: &str) -> Arc<StreamingAggsState> {
-        let state = StreamingAggsState::new(id.to_string(), dir.to_string(), None);
+        let state = StreamingAggsState::new(id.to_string(), dir.to_string(), None, false);
         Arc::new(state)
     }
 
@@ -209,11 +202,9 @@ mod tests {
         let mut stream = MonitorStream::new(
             state("failed-partition", "failed-partition"),
             WindowFile::Durable { read_later: true },
-            0,
-            1,
+            [0, 1],
             cache.clone(),
             input,
-            false,
             vec![],
         );
         assert!(stream.next().await.unwrap().is_err());
@@ -246,11 +237,9 @@ mod tests {
             let mut stream = MonitorStream::new(
                 Arc::clone(&state),
                 WindowFile::Durable { read_later },
-                start,
-                end,
+                [start, end],
                 cache,
                 input,
-                false,
                 errs,
             );
             assert!(stream.next().await.is_none());
@@ -287,11 +276,9 @@ mod tests {
         let mut stream = MonitorStream::new(
             Arc::clone(&state),
             WindowFile::Skip,
-            0,
-            1,
+            [0, 1],
             cache,
             input,
-            false,
             vec![],
         );
         assert!(stream.next().await.is_none());

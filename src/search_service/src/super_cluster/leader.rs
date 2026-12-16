@@ -46,9 +46,7 @@ use crate::{
     datafusion::{
         context::{SearchContextBuilder, register_table},
         optimizer::create_physical_plan,
-        physical_optimizer::context::{
-            PhysicalOptimizerContext, RemoteScanContext, StreamingAggregationContext,
-        },
+        physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
         request::Request,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -232,7 +230,7 @@ async fn run_datafusion(
             is_leader: true,
         }))
         .add_context(PhysicalOptimizerContext::StreamingAggregation(
-            StreamingAggregationContext::new(&req),
+            req.streaming_aggs.clone(),
         ))
         .add_context(PhysicalOptimizerContext::AggregateTopk)
         .build(&req, &sql)

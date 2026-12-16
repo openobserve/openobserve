@@ -353,8 +353,7 @@ mod tests {
         },
         optimizer::rewrite_histogram::RewriteHistogram,
         physical_optimizer::{
-            context::{RemoteScanContext, StreamingAggregationContext},
-            remote_scan::RemoteScanRule,
+            context::RemoteScanContext, remote_scan::RemoteScanRule,
             stream_aggregate::cache_point::tests::plan_cache_point,
         },
         physical_plan::streaming_aggs_exec::{
@@ -868,7 +867,8 @@ mod tests {
         let streaming_aggs = streaming.then(|| {
             let id = "plan_with_every_rule".to_string();
             StreamingAggsSlice {
-                state: Arc::new(StreamingAggsState::new(id, String::new(), None)),
+                state: Arc::new(StreamingAggsState::new(id, String::new(), None, false)),
+                range: [0, 1],
                 source: SliceSource::Run(WindowFile::Skip),
                 slice_only: false,
             }
@@ -879,7 +879,7 @@ mod tests {
             streaming_aggs,
             ..Request::default()
         };
-        let streaming = StreamingAggregationContext::new(&req);
+        let streaming = req.streaming_aggs.clone();
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
             limit: 21,

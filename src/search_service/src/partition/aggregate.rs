@@ -67,6 +67,7 @@ impl StreamingAggsRun {
     pub(crate) fn slice(&self, idx: usize, slice_only: bool) -> StreamingAggsSlice {
         StreamingAggsSlice {
             state: Arc::clone(&self.state),
+            range: self.slices[idx].0,
             source: self.slices[idx].1.clone(),
             slice_only,
         }
@@ -232,7 +233,12 @@ pub(crate) async fn prepare_streaming_aggregate(
         "[trace_id {trace_id}] [streaming_id: {streaming_id}] cache_file_path: {cache_file_path}, cached_files={cached_files}, slices={}",
         slices.len()
     );
-    let state = StreamingAggsState::new(streaming_id, cache_file_path, digest);
+    let state = StreamingAggsState::new(
+        streaming_id,
+        cache_file_path,
+        digest,
+        input.cache == CacheMode::Refresh,
+    );
     Ok(Some(StreamingAggsRun {
         state: Arc::new(state),
         slices,
@@ -311,7 +317,8 @@ mod tests {
         let check = |state: Option<&StreamingAggsState>| {
             check_streaming_redaction("org", StreamType::Logs, state, &streams, &raw)
         };
-        let with_digest = |digest| StreamingAggsState::new("sdr".into(), String::new(), digest);
+        let with_digest =
+            |digest| StreamingAggsState::new("sdr".into(), String::new(), digest, false);
 
         assert!(check(None).is_ok());
         let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));

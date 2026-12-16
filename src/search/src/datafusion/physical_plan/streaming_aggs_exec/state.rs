@@ -62,15 +62,23 @@ pub struct StreamingAggsState {
     pub cache_dir: String,
     /// Search-time redaction the cache key was built with; every slice must still match it.
     pub redaction_digest: Option<String>,
+    /// The search refreshes the cache, so a window file that exists is written again.
+    pub overwrite_cache: bool,
     files: Mutex<Files>,
 }
 
 impl StreamingAggsState {
-    pub fn new(id: String, cache_dir: String, redaction_digest: Option<String>) -> Self {
+    pub fn new(
+        id: String,
+        cache_dir: String,
+        redaction_digest: Option<String>,
+        overwrite_cache: bool,
+    ) -> Self {
         Self {
             id,
             cache_dir,
             redaction_digest,
+            overwrite_cache,
             files: Mutex::new(Files::default()),
         }
     }
@@ -112,6 +120,7 @@ struct Files {
 #[derive(Debug, Clone)]
 pub struct StreamingAggsSlice {
     pub state: Arc<StreamingAggsState>,
+    pub range: [i64; 2],
     pub source: SliceSource,
     /// The caller drops this slice's output, so the slice reads no earlier window.
     pub slice_only: bool,

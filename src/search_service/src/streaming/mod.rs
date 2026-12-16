@@ -586,7 +586,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(2);
         let resolved = resolved(None, Some(2));
         let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
-        let state = StreamingAggsState::new("s".into(), String::new(), None);
+        let state = StreamingAggsState::new("s".into(), String::new(), None, false);
         run.streaming = Some(StreamingAggsRun {
             state: Arc::new(state),
             slices: Vec::new(),

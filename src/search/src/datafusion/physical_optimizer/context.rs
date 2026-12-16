@@ -21,13 +21,13 @@ use hashbrown::HashMap;
 
 use crate::datafusion::{
     physical_optimizer::stream_aggregate::StreamingAggsRule,
-    physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request,
+    physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
 };
 
 pub enum PhysicalOptimizerContext {
     RemoteScan(RemoteScanContext),
     AggregateTopk,
-    StreamingAggregation(Option<StreamingAggregationContext>),
+    StreamingAggregation(Option<StreamingAggsSlice>),
 }
 
 pub struct RemoteScanContext {
@@ -37,41 +37,15 @@ pub struct RemoteScanContext {
     pub is_leader: bool,
 }
 
-#[derive(Debug)]
-pub struct StreamingAggregationContext {
-    pub slice: StreamingAggsSlice,
-    pub start_time: i64,
-    pub end_time: i64,
-    pub overwrite_cache: bool,
-}
-
-impl StreamingAggregationContext {
-    pub fn new(request: &Request) -> Option<Self> {
-        let slice = request.streaming_aggs.clone()?;
-        let (start_time, end_time) = request.time_range.unwrap_or_default();
-        Some(Self {
-            slice,
-            start_time,
-            end_time,
-            overwrite_cache: request.overwrite_cache,
-        })
-    }
-}
-
 pub fn generate_streaming_agg_rules(
-    context: StreamingAggregationContext,
+    slice: StreamingAggsSlice,
 ) -> Arc<dyn PhysicalOptimizerRule + Send + Sync> {
-    Arc::new(StreamingAggsRule::new(context)) as _
+    Arc::new(StreamingAggsRule::new(slice)) as _
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_streaming_aggregation_context_new_returns_none() {
-        assert!(StreamingAggregationContext::new(&Request::default()).is_none());
-    }
 
     #[test]
     fn test_physical_optimizer_context_aggregate_topk_variant() {
