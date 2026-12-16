@@ -232,12 +232,28 @@ export const deleteAutoResolveSavedMutation = (org: string) =>
     },
   });
 
-// A link route answers with the view, so its page shows the change before the refetch lands.
+// A link route answers with the view, so its page and each alert's rows show the change before
+// the refetch lands: a switch that reads a stale list swings back until then.
 // The answer has no approvers, so the cached ones stay.
 const keepSavedView = (org: string, view: AutoResolveSaved): AutoResolveSaved => {
   queryClient.setQueryData<AutoResolveSaved>(autoresolveKeys.savedOne(org, view.id), (cached) =>
     cached ? { ...cached, ...view } : undefined,
   );
+  const lists = queryClient.getQueriesData<AutoResolveSaved[]>({
+    queryKey: autoresolveKeys.savedForAlerts(org),
+  });
+  for (const [key, list] of lists) {
+    if (!list?.some((saved) => saved.id === view.id)) continue;
+    const alertId = key[key.length - 1];
+    // An alert the view no longer links to drops it from its rows.
+    const linked = view.triggers.some((link) => link.alert_id === alertId);
+    queryClient.setQueryData<AutoResolveSaved[]>(
+      key,
+      list.flatMap((saved) =>
+        saved.id !== view.id ? [saved] : linked ? [{ ...saved, ...view }] : [],
+      ),
+    );
+  }
   return view;
 };
 
