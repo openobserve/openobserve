@@ -26,12 +26,20 @@ use config::{
 };
 use futures::StreamExt;
 use infra::errors::Error;
+use sqlparser::ast::VisitMut;
 
 use crate::{
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
     raw_streams::resolve_and_audit,
-    sql::Sql,
+    sql::{
+        Sql,
+        histogram::mentions_histogram,
+        parse_statement,
+        visitor::histogram_interval::{
+            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+        },
+    },
     streaming,
 };
 
@@ -178,16 +186,6 @@ fn slice_request(req: &Request, [start, end]: [i64; 2], size: i64, sql: Option<&
 
 /// The adjusted interval of the first `histogram()`, read over the query's whole time range.
 fn full_range_histogram_interval(query: &Query) -> Result<Option<i64>, Error> {
-    use sqlparser::ast::VisitMut;
-
-    use crate::sql::{
-        histogram::mentions_histogram,
-        parse_statement,
-        visitor::histogram_interval::{
-            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
-        },
-    };
-
     if !mentions_histogram(&query.sql) {
         return Ok(None);
     }
