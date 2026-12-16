@@ -143,10 +143,35 @@ describe("explorerTarget", () => {
   it.each([
     'SELECT extract(hour FROM _timestamp) AS h, count(*) FROM "t" GROUP BY h',
     "SELECT trim(both ' ' FROM service_name) AS s FROM t",
-  ])("never names the stream from a FROM inside a function: %s", (text) => {
+    "SELECT substring(lower(service_name) FROM 1 FOR 2) AS s FROM t",
+    "SELECT 'from x' AS a, count(*) FROM t GROUP BY a",
+    "SELECT n FROM (SELECT extract(hour FROM _timestamp) AS n FROM t)",
+    "WITH a AS (SELECT * FROM t) SELECT * FROM a",
+  ])("names the stream from the FROM that reads it: %s", (text) => {
     const { stream: _s, ...noStream } = sql;
     const route = explorerTarget({ ...noStream, streamType: "traces", text }, "traces", "1");
     expect(route.query).toMatchObject({ stream: "t" });
+  });
+
+  it.each([
+    "OFFSET 5",
+    "FETCH FIRST 5 ROWS ONLY",
+    "EXCEPT SELECT * FROM u",
+    "INTERSECT ALL SELECT * FROM u",
+    "WINDOW w AS (PARTITION BY b)",
+  ])("opens a WHERE followed by %s in SQL Mode", (tail) => {
+    const text = `SELECT * FROM t WHERE a = 1 ${tail}`;
+    const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+    expect(route.query).toMatchObject({ sql_mode: "true" });
+    expect(b64DecodeUnicode(route.query!.query)).toBe(text);
+  });
+
+  it("keeps a filter on fields named like clauses", () => {
+    const filter = "offset > 5 AND window = 'w' AND qualify IS NULL";
+    const text = `SELECT * FROM t WHERE ${filter}`;
+    const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+    expect(route.query).not.toHaveProperty("sql_mode");
+    expect(b64DecodeUnicode(route.query!.query)).toBe(filter);
   });
 
   it("opens a WHERE that holds a subquery in SQL Mode, since a filter cannot run one", () => {
