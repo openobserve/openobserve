@@ -142,6 +142,18 @@ describe("traceListSql", () => {
       );
     });
 
+    // An LLM trace whose only error is on a plain span is listed as OK, so its row says OK too.
+    it("shows a row as failed only for an errored LLM span", () => {
+      const errorSpans = (sel: TraceListSelection) =>
+        traceListSql("s", sel, "").match(/, (sum\(.*\)) AS error_spans/)?.[1];
+      expect(errorSpans({ startTime: 0, endTime: 1, llmSpans: true })).toBe(
+        `sum(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END)`,
+      );
+      expect(errorSpans({ startTime: 0, endTime: 1 })).toBe(
+        "sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)",
+      );
+    });
+
     it("needs the Top errors message on an errored LLM span, as the row counted", () => {
       expect(having({ seriesSql: "msg", seriesValue: "timeout", errored: true })).toBe(
         `max(CASE WHEN msg = 'timeout' AND ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1`,

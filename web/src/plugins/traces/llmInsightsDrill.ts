@@ -109,12 +109,16 @@ export function traceListSql(stream: string, sel: TraceListSelection, scope: str
       : "MIN(_timestamp)";
     having.push(`${first} >= ${sel.startedFrom} AND ${first} < ${sel.startedTo}`);
   }
+  // The row's status follows the panel's rule, so a trace listed as OK is not shown as failed.
+  const errorSpans = sel.llmSpans
+    ? `sum(CASE WHEN ${LLM_SPAN_FILTER} AND span_status = 'ERROR' THEN 1 ELSE 0 END)`
+    : TRACE_ERROR_SPANS_SQL;
   return [
     "SELECT trace_id, MIN(_timestamp) AS ts, MAX(end_time) - MIN(start_time) AS duration_ns,",
     "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC)",
     "FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') AS input,",
     `MAX(gen_ai_response_model) AS model, ${traceUsageSum("gen_ai_usage_cost")} AS cost,`,
-    `${TRACE_ERROR_SPANS_SQL} AS error_spans`,
+    `${errorSpans} AS error_spans`,
     `FROM ${quoteStream(stream)}`,
     scope ? `WHERE ${scope}` : "",
     "GROUP BY trace_id",
