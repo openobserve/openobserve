@@ -38,7 +38,7 @@ pub(crate) async fn read_dbm_instances_body(
         stream,
         required_stream_for(DbmVantage::Server),
     )
-    .await
+    .await?
     {
         return Err(unauthorized_response());
     }
@@ -64,7 +64,7 @@ pub(crate) async fn read_dbm_instances_body(
             .await
             .map_err(|e| {
                 log::error!("[DbMonitoring] instances search failed for {org_id}/{stream}: {e}");
-                MetaHttpResponse::internal_error(e)
+                search_error_response(e)
             })?,
         None => Vec::new(),
     };

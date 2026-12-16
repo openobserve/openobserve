@@ -41,7 +41,9 @@ impl Error {
     pub fn to_unavailable_status(&self) -> Option<tonic::Status> {
         let code = match self {
             Error::ResourceError(reason) => ErrorCodes::ServiceUnavailable(reason.clone()),
-            Error::ErrorCode(code @ ErrorCodes::ServiceUnavailable(_)) => code.clone(),
+            Error::ErrorCode(
+                code @ (ErrorCodes::ServiceUnavailable(_) | ErrorCodes::AuthzUnavailable(_)),
+            ) => code.clone(),
             _ => return None,
         };
         Some(tonic::Status::unavailable(code.to_json()))
@@ -55,7 +57,9 @@ impl ErrorCodes {
             return None;
         }
         match ErrorCodes::from_json(status.message()) {
-            Ok(code @ ErrorCodes::ServiceUnavailable(_)) => Some(code),
+            Ok(code @ (ErrorCodes::ServiceUnavailable(_) | ErrorCodes::AuthzUnavailable(_))) => {
+                Some(code)
+            }
             _ => None,
         }
     }
@@ -203,6 +207,19 @@ mod tests {
             relayed.to_unavailable_status().unwrap().message(),
             ErrorCodes::ServiceUnavailable("full".to_string()).to_json()
         );
+    }
+
+    #[test]
+    fn test_an_authz_outage_crosses_grpc_as_itself() {
+        let outage = ErrorCodes::AuthzUnavailable("timeout".to_string());
+        let status = Error::ErrorCode(outage.clone())
+            .to_unavailable_status()
+            .unwrap();
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(matches!(
+            ErrorCodes::from_unavailable_status(&status),
+            Some(ErrorCodes::AuthzUnavailable(reason)) if reason == "timeout"
+        ));
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub use o2_enterprise::enterprise::llm_evaluations::agents::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::auth::{check_permissions, try_check_permissions};
 #[cfg(feature = "enterprise")]
 use openobserve_core::authz::{
     StreamAccessChecker,
@@ -135,7 +135,7 @@ pub async fn get_agent_mapping(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -146,9 +146,11 @@ pub async fn get_agent_mapping(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         // Settings editor shows the user's SAVED config (empty when none) — not
@@ -191,7 +193,7 @@ pub async fn save_agent_mapping(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -202,9 +204,11 @@ pub async fn save_agent_mapping(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         let config = match agents::validate_agent_mapping_config(body) {
@@ -260,7 +264,7 @@ pub async fn strip_harness_text(
     // Reading the saved patterns needs settings read access; trying them needs the same.
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -271,9 +275,11 @@ pub async fn strip_harness_text(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
     #[cfg(not(feature = "enterprise"))]
@@ -321,15 +327,25 @@ pub async fn list_scored_agents(
 
         if let (Some(source_stream), Some(source_stream_type)) =
             (&query.source_stream, &query.source_stream_type)
-            && !can_read_stream(
+        {
+            let answer = try_check_permissions(
+                source_stream,
                 &org_id,
                 &user_email.user_id,
-                source_stream,
                 source_stream_type,
+                "GET",
+                None,
+                false,
+                false,
+                true,
             )
-            .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            .await;
+            if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                answer,
+                "Unauthorized Access",
+            ) {
+                return res;
+            }
         }
 
         match load_agent_list(&org_id, &user_email.user_id, &query).await {
@@ -374,7 +390,7 @@ pub async fn clear_agent_registry(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -385,9 +401,11 @@ pub async fn clear_agent_registry(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         if let Err(e) = agents::validate_clear_agent_registry_query(&query) {
@@ -818,7 +836,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn off_and_shadow_keep_legacy_answers_and_deduplicate_checks() {
+    async fn off_and_shadow_answer_a_legacy_outage_and_deduplicate_checks() {
         let _slot = SHADOW_TESTS.lock().await;
         let user = "gen-ai-legacy@example.com";
         let pairs = stream_pairs(&[
@@ -863,11 +881,10 @@ mod tests {
                     },
                 ),
             )
-            .await
-            .unwrap();
-            assert_eq!(actual, expected, "{mode:?}");
-            assert!(!actual[&("logs".to_string(), "first".to_string())]);
-            assert!(actual[&("logs".to_string(), "second".to_string())]);
+            .await;
+            // The bare legacy map drops `first`; served, that hidden outage must be a 503.
+            assert!(!expected[&("logs".to_string(), "first".to_string())]);
+            assert_eq!(actual, Err(UnavailableReason::Timeout.into()), "{mode:?}");
             assert_eq!(
                 *fallbacks.lock().unwrap(),
                 stream_pairs(&[("foo", "fallback")])
@@ -876,6 +893,19 @@ mod tests {
             if mode == ListMode::Off {
                 assert_eq!(fake.calls(user).types_access, 0);
             }
+            let denied = stream_pairs(&[("logs", "second"), ("logs", "denied")]);
+            let actual = agent_stream_permissions_with(
+                &fake,
+                &CheckerChecks(&fake),
+                ORG,
+                user,
+                &denied,
+                deny_fallback,
+            )
+            .await
+            .unwrap();
+            assert!(actual[&denied[0]], "{mode:?}");
+            assert!(!actual[&denied[1]], "{mode:?}");
         }
     }
 

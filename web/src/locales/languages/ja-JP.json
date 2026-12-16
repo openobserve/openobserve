@@ -1931,6 +1931,7 @@
     "scannedSoFar": "{size} をスキャン済み",
     "quickModeHiddenFields": "クイックモードがオンです。この行には {total} 個中 {shown} 個のフィールドが表示されています。",
     "turnOffQuickMode": "クイックモードをオフにする",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "検索の進捗",
     "histogramTitleError": "ヒストグラムタイトルの生成中にエラーが発生しました。",
     "selectLogStream": "ログストリームを選択",
@@ -17751,10 +17752,11 @@
         "searchSuffixesAria": "サフィックスフィルターを検索",
         "searchTypesAria": "タイプフィルターを検索",
         "facetAria": "{label}、{count} メトリクス",
-        "facetAriaUnchecked": "{label}、データあり {count} 件、未チェック {unchecked} 件",
+        "facetAriaCounting": "{label}、データありのメトリクスをカウント中",
+        "facetAriaCountFailed": "{label}、カウントを取得できません。更新して再試行してください",
         "noPrefixMatch": "一致するプレフィックスがありません。",
         "noSuffixMatch": "一致するサフィックスがありません。",
-        "uncheckedTooltip": "データあり {count} 件 · 未チェック {unchecked} 件",
+        "countsFailedTooltip": "カウントを読み込めませんでした。更新するか、時間範囲を変更して再試行してください。",
         "noTypeMatch": "該当するタイプはありません。"
       },
       "views": {

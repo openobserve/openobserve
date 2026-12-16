@@ -578,6 +578,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       : 'min-h-[calc(100%-6.25rem)]!',
                     showStaleRows ? 'pointer-events-none' : '',
                     rowsDimmed ? STALE_DIM : '',
+                    '[&_tr.bg-table-row-selected-bg>td]:bg-table-row-selected-bg',
+                    '[&_tr.bg-table-row-selected-bg:hover>td]:bg-table-row-hover-bg',
                   ]"
                   @update:columnSizes="handleColumnSizesUpdate"
                   @column-order-change="handleColumnOrderUpdate"
