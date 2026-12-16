@@ -3106,7 +3106,8 @@ export class LogsPage {
     }
 
     async clearQueryEditor() {
-        // Monaco editor keyboard approach: click the wrapper, then Ctrl+A + Backspace
+        // A click before Monaco mounts focuses the page instead, and Ctrl+A then selects the page.
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().waitFor({ state: 'visible' });
         await this.page.locator(this.queryEditor).click();
         await this.page.keyboard.press('ControlOrMeta+a');
         return await this.page.keyboard.press('Backspace');
