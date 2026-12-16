@@ -49,11 +49,13 @@ pub enum MemoryConsumer {
     TelemetryAdvisorSample,
     #[cfg(feature = "enterprise")]
     AutoObserveListener,
+    #[cfg(feature = "enterprise")]
+    ServiceVersionsDetect,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 13 + 3 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 13 + 4 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -73,6 +75,8 @@ impl MemoryConsumer {
         MemoryConsumer::TelemetryAdvisorSample,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::AutoObserveListener,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVersionsDetect,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -190,6 +194,13 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_AUTOOBSERVE_LISTENER",
                 ..spec
             },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::ServiceVersionsDetect => ConsumerSpec {
+                name: "service_versions_detect",
+                enabled_on: EnabledOn::ServiceVersionsScheduler,
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
+                ..spec
+            },
         }
     }
 
@@ -250,6 +261,9 @@ pub enum EnabledOn {
     /// `O2_AUTOOBSERVE_ENABLED` at `shadow` or `on`, on the scheduler nodes that hold partitions.
     #[cfg(feature = "enterprise")]
     AutoObserveListener,
+    /// `ZO_SERVICE_VERSIONS_ENABLED`, on the scheduler nodes that run deploy detection.
+    #[cfg(feature = "enterprise")]
+    ServiceVersionsScheduler,
 }
 
 impl EnabledOn {
@@ -272,6 +286,8 @@ impl EnabledOn {
             }
             #[cfg(feature = "enterprise")]
             EnabledOn::AutoObserveListener => switches.autoobserve_listener && roles.scheduler,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::ServiceVersionsScheduler => switches.service_versions && roles.scheduler,
         }
     }
 }
@@ -284,6 +300,7 @@ pub struct Switches {
     pub telemetry_advisor: bool,
     /// The AutoObserve listener runs on this node; only an enterprise consumer reads it.
     pub autoobserve_listener: bool,
+    pub service_versions: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -852,6 +869,7 @@ mod tests {
                     memory_queue: switch,
                     telemetry_advisor: switch,
                     autoobserve_listener: switch,
+                    service_versions: switch,
                 };
                 let allocation = allocate(&case).unwrap();
                 let total: usize = allocation
@@ -915,6 +933,20 @@ mod tests {
         for (node_role, expected) in cases {
             let allocation = allocate(&inputs(node_role, 16 * GB)).unwrap();
             assert_eq!(enabled(&allocation), expected, "{node_role}");
+            #[cfg(feature = "enterprise")]
+            {
+                let mut versions = inputs(node_role, 16 * GB);
+                versions.switches.service_versions = true;
+                let mut expected = expected;
+                if NodeRoles::parse(node_role).scheduler {
+                    expected.push(ServiceVersionsDetect);
+                }
+                assert_eq!(
+                    enabled(&allocate(&versions).unwrap()),
+                    expected,
+                    "{node_role}"
+                );
+            }
         }
     }
 
@@ -1235,6 +1267,8 @@ mod tests {
             (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (AutoObserveListener, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (ServiceVersionsDetect, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in
