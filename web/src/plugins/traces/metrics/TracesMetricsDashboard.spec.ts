@@ -771,6 +771,14 @@ describe("TracesMetricsDashboard", () => {
       });
     });
 
+    it("gives Duration the inset box GridStack gives Rate and Errors", () => {
+      const box = wrapper.find('[data-test="traces-latency-heatmap"]').element.parentElement!;
+      expect([...box.classList]).toEqual(
+        expect.arrayContaining(["h-37", "md:h-[9.5625rem]", "md:pt-1.5", "md:pb-0.5"]),
+      );
+      expect(box.classList).not.toContain("md:h-auto");
+    });
+
     it("marks the page's refresh failed when the heatmap keeps its grid after a failed refresh", async () => {
       const meta = mockSearchObj.meta as any;
       meta.refreshFailedAt = null;
@@ -2439,6 +2447,18 @@ ORDER BY start_time DESC`;
       expect(getPanelQuery(wrapper, "Rate")).toContain("duration > 2");
       expect(caption().exists()).toBe(false);
       expect(stream.calls).toHaveLength(0);
+    });
+
+    it("lets Duration fill the row beside the SQL panels, which are as tall below md", async () => {
+      await remountWith(typed);
+      const box = wrapper.find('[data-test="traces-latency-heatmap"]').element.parentElement!;
+      expect([...box.classList]).toEqual(
+        expect.arrayContaining(["h-36.5", "md:h-auto", "md:py-1"]),
+      );
+      expect(box.classList).not.toContain("md:h-[9.5625rem]");
+      const panels = wrapper.findAll('[data-test="traces-red-sql-panels"] > *');
+      expect(panels).toHaveLength(2);
+      for (const panel of panels) expect(panel.classes()).toContain("flex-[0_0_8.875rem]");
     });
 
     it("tells the heatmap it is showing typed SQL", async () => {

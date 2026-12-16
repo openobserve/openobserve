@@ -85,8 +85,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
           </RenderDashboardCharts>
         </div>
-        <!-- Tied to the Rate/Errors panels: metrics.json h (9 rows after migration) × 17px cellHeight, 4px GridStack margin -->
-        <div class="h-40 min-w-0 px-1 py-0.5 md:h-[9.5625rem] md:flex-1 md:py-1">
+        <!-- Same box as Rate/Errors. In filter mode GridStack sets theirs: metrics.json h (9 rows after migration) × 17px cellHeight, inset by its margin and padding -->
+        <div
+          class="min-w-0 px-1 py-0.5 md:flex-1"
+          :class="
+            sqlSpanSet ? 'h-36.5 md:h-auto md:py-1' : 'h-37 md:h-[9.5625rem] md:pt-1.5 md:pb-0.5'
+          "
+        >
           <TracesLatencyHeatmap
             :request="heatmapRequest"
             :stream="streamName"
