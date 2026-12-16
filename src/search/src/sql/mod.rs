@@ -14,7 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 pub mod histogram;
-use std::sync::{Arc, LazyLock as Lazy};
+use std::{
+    ops::ControlFlow,
+    sync::{Arc, LazyLock as Lazy},
+};
 
 use arrow_schema::{DataType, Field};
 use config::{
@@ -44,6 +47,9 @@ use sqlparser::{
 };
 
 use crate::sql::{
+    histogram::{
+        PinHistogramTimezoneVisitor, mentions_histogram, pin_reference_time, pin_request_timezone,
+    },
     rewriter::track_total_hits::TrackTotalHitsVisitor,
     schema::{
         generate_schema_fields, generate_select_star_schema, has_original_column,
@@ -120,12 +126,21 @@ impl Sql {
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
     /// zones are pinned at the request end, and a total-hits search becomes its count query.
     pub fn prepare_query(query: &mut Query) -> Result<(), Error> {
-        histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)?;
-        if query.track_total_hits {
-            let mut statement = parse_statement(&query.sql)?;
-            let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
-            query.sql = statement.to_string();
+        let end_time = pin_reference_time(query.end_time);
+        pin_request_timezone(&mut query.timezone, end_time);
+        if !mentions_histogram(&query.sql) && !query.track_total_hits {
+            return Ok(());
         }
+
+        let mut statement = parse_statement(&query.sql)?;
+        let mut pin = PinHistogramTimezoneVisitor::new(query.timezone.clone(), end_time);
+        if let ControlFlow::Break(error) = statement.visit(&mut pin) {
+            return Err(error);
+        }
+        if query.track_total_hits {
+            let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
+        }
+        query.sql = statement.to_string();
         Ok(())
     }
 

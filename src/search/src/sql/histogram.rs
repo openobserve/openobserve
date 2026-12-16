@@ -26,72 +26,65 @@ use config::{
 use infra::errors::{Error, ErrorCodes};
 use sqlparser::ast::{
     Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectName, SetExpr,
-    Statement, Value, visit_expressions, visit_expressions_mut,
+    Statement, Value, VisitorMut, visit_expressions,
 };
 
 use super::{parse_statement, visitor::histogram_interval::generate_histogram_interval};
 
-/// Sets the bucket `histogram()` interval from the request, so execution buckets like partitions.
-pub fn handle_histogram(
-    origin_sql: &mut String,
-    q_time_range: (i64, i64),
-    histogram_interval: i64,
-) {
-    if !mentions_histogram(origin_sql) {
-        return;
-    }
-    // The interval belongs to the first call, the one `HistogramIntervalVisitor` reads it from.
-    let mut bucket_args = None;
-    let Ok(mut statement) = parse_statement(origin_sql) else {
-        return;
-    };
+/// Sets the `histogram()` interval from the request, so execution buckets like partitions.
+pub struct SetHistogramIntervalVisitor {
+    time_range: (i64, i64),
+    interval: i64,
+    bucket_args: Option<FunctionArguments>,
+}
 
-    let mut changed = false;
-    let _ = visit_expressions_mut(&mut statement, |expr| {
-        if let Expr::Function(func) = expr
-            && is_histogram_function(&func.name)
-            && bucket_args.get_or_insert_with(|| func.args.clone()) == &func.args
-        {
-            changed |= set_histogram_interval(func, q_time_range, histogram_interval);
+impl SetHistogramIntervalVisitor {
+    pub fn new(time_range: (i64, i64), interval: i64) -> Self {
+        Self {
+            time_range,
+            interval,
+            bucket_args: None,
         }
-        ControlFlow::<()>::Continue(())
-    });
-
-    if changed {
-        *origin_sql = statement.to_string();
     }
 }
 
-/// Replaces named zones by their offset at the request end, so partitions and deltas agree.
-pub fn pin_histogram_timezone(
-    sql: &mut String,
-    timezone: &mut Option<String>,
-    end_time: i64,
-) -> Result<(), Error> {
-    let reference_time = pin_reference_time(end_time);
-    if !mentions_histogram(sql) {
-        pin_request_timezone(timezone, reference_time);
-        return Ok(());
-    }
-    let mut statement = parse_statement(sql)?;
-    pin_request_timezone(timezone, reference_time);
+impl VisitorMut for SetHistogramIntervalVisitor {
+    type Break = ();
 
-    let mut changed = false;
-    let result = visit_expressions_mut(&mut statement, |expr| {
-        match pin_histogram_call(expr, timezone.as_deref(), reference_time) {
-            Ok(updated) => changed |= updated,
-            Err(error) => return ControlFlow::Break(error),
+    fn post_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+        // The interval belongs to the first call, the one `HistogramIntervalVisitor` reads it from.
+        if let Expr::Function(func) = expr
+            && is_histogram_function(&func.name)
+            && self.bucket_args.get_or_insert_with(|| func.args.clone()) == &func.args
+        {
+            set_histogram_interval(func, self.time_range, self.interval);
         }
         ControlFlow::Continue(())
-    });
-    if let ControlFlow::Break(error) = result {
-        return Err(error);
     }
+}
 
-    if changed {
-        *sql = statement.to_string();
+/// Replaces named zones in `histogram()` by their offset at `end_time`, so partitions and deltas
+/// agree; run after `pin_request_timezone`, which pins the request zone the calls fall back to.
+pub struct PinHistogramTimezoneVisitor {
+    timezone: Option<String>,
+    end_time: i64,
+}
+
+impl PinHistogramTimezoneVisitor {
+    pub fn new(timezone: Option<String>, end_time: i64) -> Self {
+        Self { timezone, end_time }
     }
-    Ok(())
+}
+
+impl VisitorMut for PinHistogramTimezoneVisitor {
+    type Break = Error;
+
+    fn post_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<Error> {
+        match pin_histogram_call(expr, self.timezone.as_deref(), self.end_time) {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
 }
 
 /// Returns the shared histogram offset at the supplied instant, or None when offsets differ or a
@@ -281,11 +274,12 @@ fn histogram_interval_arg(statement: &Statement) -> Option<String> {
 }
 
 /// The instant named zones are resolved at; a request without an end means now.
-fn pin_reference_time(end_time: i64) -> i64 {
+pub fn pin_reference_time(end_time: i64) -> i64 {
     if end_time > 0 { end_time } else { now_micros() }
 }
 
-fn pin_request_timezone(timezone: &mut Option<String>, end_time: i64) {
+/// Replaces a named request zone by its offset at `end_time`.
+pub fn pin_request_timezone(timezone: &mut Option<String>, end_time: i64) {
     if let Some(tz) = timezone.as_deref()
         && let Some(fixed) = fixed_offset_of_named_zone(tz, end_time)
     {
@@ -302,53 +296,38 @@ fn timezone_offset_micros(timezone: Option<&str>, end_time: i64) -> Result<i64, 
         .ok_or_else(|| Error::Message(format!("Invalid timezone in histogram(): '{tz}'")))
 }
 
-fn set_histogram_interval(
-    func: &mut Function,
-    q_time_range: (i64, i64),
-    histogram_interval: i64,
-) -> bool {
+fn set_histogram_interval(func: &mut Function, q_time_range: (i64, i64), histogram_interval: i64) {
     let FunctionArguments::List(list) = &mut func.args else {
-        return false;
+        return;
     };
     if list.args.is_empty() {
-        return false;
+        return;
     }
     let interval = if histogram_interval > 0 {
         format!("{histogram_interval} second")
     } else if list.args.len() > 1 {
-        return false;
+        return;
     } else {
         generate_histogram_interval(q_time_range).to_string()
     };
     let literal = FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::value(
         Value::SingleQuotedString(interval.clone()),
     )));
-    let Some(arg) = list.args.get_mut(1) else {
-        list.args.insert(1, literal);
-        return true;
-    };
-    let same = string_literal(arg)
-        .is_some_and(|value| value.clone().into_string().as_deref() == Some(interval.as_str()));
-    if same {
-        return false;
+    match list.args.get_mut(1) {
+        Some(arg) => *arg = literal,
+        None => list.args.insert(1, literal),
     }
-    *arg = literal;
-    true
 }
 
-fn pin_histogram_call(
-    expr: &mut Expr,
-    timezone: Option<&str>,
-    end_time: i64,
-) -> Result<bool, Error> {
+fn pin_histogram_call(expr: &mut Expr, timezone: Option<&str>, end_time: i64) -> Result<(), Error> {
     let Expr::Function(func) = expr else {
-        return Ok(false);
+        return Ok(());
     };
     if !is_histogram_function(&func.name) {
-        return Ok(false);
+        return Ok(());
     }
     let FunctionArguments::List(list) = &mut func.args else {
-        return Ok(false);
+        return Ok(());
     };
     let timezone = histogram_timezone(&list.args, timezone)?;
     timezone_offset_micros(timezone.as_deref(), end_time)?;
@@ -358,9 +337,8 @@ fn pin_histogram_call(
         && let Some(value) = string_literal(arg)
     {
         *value = Value::SingleQuotedString(fixed);
-        return Ok(true);
     }
-    Ok(false)
+    Ok(())
 }
 
 fn histogram_timezone(
@@ -440,16 +418,21 @@ fn fixed_offset_of_named_zone(tz: &str, end_time: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use sqlparser::ast::VisitMut;
+
     use super::*;
 
     #[test]
-    fn test_handle_histogram() {
+    fn set_histogram_interval_visitor_sets_the_request_interval() {
         // Test case 1: Basic histogram with numeric interval
-        let mut sql = "SELECT histogram(_timestamp, '10 seconds') FROM logs".to_string();
+        let mut statement =
+            parse_statement("SELECT histogram(_timestamp, '10 seconds') FROM logs").unwrap();
         let time_range = (1640995200000000, 1641081600000000); // 2022-01-01 to 2022-01-02
-        handle_histogram(&mut sql, time_range, 10);
-        assert!(sql.contains("histogram(_timestamp,"));
-        assert!(sql.contains("second"));
+        let _ = statement.visit(&mut SetHistogramIntervalVisitor::new(time_range, 10));
+        assert_eq!(
+            statement.to_string(),
+            "SELECT histogram(_timestamp, '10 second') FROM logs"
+        );
     }
 
     #[test]
