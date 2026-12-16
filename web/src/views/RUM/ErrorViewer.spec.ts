@@ -649,6 +649,29 @@ describe("ErrorViewer.vue", () => {
     });
   });
 
+  describe("Error lookup by route id", () => {
+    const lookupSql = async (params: Record<string, string> | undefined) => {
+      mockSearchService.search.mockResolvedValue({ data: { hits: [mockErrorData] } });
+      wrapper = mountComponent();
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue({
+        value: { query: { timestamp: "1640995200000000" }, params },
+      });
+      mockSearchService.search.mockClear();
+      await (wrapper.vm as unknown as { getError: () => Promise<unknown> }).getError();
+      return mockSearchService.search.mock.calls[0][0].query.query.sql as string;
+    };
+
+    it("adds the escaped route error id so a shared timestamp opens the linked error", async () => {
+      const sql = await lookupSql({ id: "e'2" });
+      expect(sql).toContain("_timestamp=1640995200000000");
+      expect(sql).toContain("and error_id='e''2'");
+    });
+
+    it("keeps the timestamp-only lookup when the route has no id", async () => {
+      expect(await lookupSql(undefined)).not.toContain("error_id");
+    });
+  });
+
   describe("Search Service Integration", () => {
     it("should have access to search service methods", () => {
       // Test that the search service is properly mocked and accessible

@@ -1703,6 +1703,7 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
             { name: PA_ROUTES.retention, path: "retention", component: { template: "<div />" } },
           ],
         },
+        { name: "serviceCatalog", path: "/services", component: { template: "<div />" } },
         { path: "/:pathMatch(.*)*", component: { template: "<div />" } },
       ],
     });
@@ -1767,6 +1768,41 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
       valueType: "absolute",
     });
     expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  it("re-runs the list with the filter a link from outside RUM brings (Service Versions evidence)", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({
+      name: "Sessions",
+      query: { org_identifier: "o", from: "300", to: "400", query: btoa("version='v2'") },
+    });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v2'");
+    expect(mockSessionState.data.datetime).toMatchObject({
+      startTime: 300,
+      endTime: 400,
+      valueType: "absolute",
+    });
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  it("a return from outside RUM without a filter issues no new search", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: { org_identifier: "o" } });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(vi.mocked(searchService.search).mock.calls.length).toBe(before);
     wrapper.unmount();
   });
 

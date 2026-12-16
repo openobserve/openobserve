@@ -1336,6 +1336,49 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
     });
 
+    it("re-applies a Service Versions evidence link on the open page from its nonce and runs it", async () => {
+      mockSearchObj.meta.liveMode = false;
+      const current = ref({
+        query: { stream: "default", tab: "service-graph" } as Record<string, string>,
+        name: "traces",
+        path: "/traces",
+      });
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      mockFetchQueryDataWithHttpStream.mockClear();
+      current.value = {
+        ...current.value,
+        query: {
+          stream: "default",
+          tab: "spans",
+          from: "5",
+          to: "9",
+          query: btoa("span_status = 'ERROR'"),
+          t: "1",
+        },
+      };
+      await vi.waitFor(() => expect(mockSearchObj.data.editorValue).toBe("span_status = 'ERROR'"));
+      expect(mockSearchObj.data.datetime).toMatchObject({ startTime: 5, endTime: 9 });
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+      await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+    });
+
     describe("with the page kept alive", () => {
       const assistantRoute = (name: string, t: string) => ({
         query: { stream: "default", type: "ai_chat_query", t } as Record<string, string>,

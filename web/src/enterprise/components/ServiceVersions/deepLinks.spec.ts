@@ -62,6 +62,24 @@ describe("evidence links", () => {
     expect(sql(url)).toContain("error_message = 'can''t'");
   });
 });
+describe("trace link nonce", () => {
+  const params = (url: string | undefined) => new URL(url!, "http://localhost").searchParams;
+  it("stamps trace links with a nonce so an open Traces page re-applies them", () => {
+    expect(params(traceEvidence("org", "checkout", arm, "env:prod", endpoint)).get("t")).toMatch(
+      /^\d+$/,
+    );
+    expect(params(serviceErrors("org", "checkout", arm, "env:prod", "s")).get("t")).toMatch(
+      /^\d+$/,
+    );
+  });
+  it("leaves RUM links without a nonce", () => {
+    const url = rumEvidence("org", "checkout", arm, {
+      error_type: "TypeError",
+      error_message: "m",
+    });
+    expect(params(url).has("t")).toBe(false);
+  });
+});
 describe("where predicate", () => {
   it("adds an escaped o2_service_where to trace and service error links", () => {
     const where = "k8s:c1/o'shop";

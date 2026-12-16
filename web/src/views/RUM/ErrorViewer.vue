@@ -97,6 +97,7 @@ import useStreams from "@/composables/useStreams";
 import searchService from "@/services/search";
 import { errorTraceId as resolveErrorTraceId } from "@/utils/rum/errorTraceCorrelation";
 import { buildBreadcrumbsSql, type ErrorDetailContext } from "@/utils/rum/errorDetailQueries";
+import { escapeSqlString } from "@/utils/rum/errorIssueUtils";
 import { useI18nTyped } from "@/types/i18n";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -266,7 +267,11 @@ const getError = () => {
       },
     };
 
-    req.query.sql = `select * from ${errorTrackingState.data.stream.errorStream} where type='error' and ${store.state.zoConfig.timestamp_column}=${getTimestamp.value} order by ${store.state.zoConfig.timestamp_column} desc`;
+    // Two errors can share a timestamp, so the route's error id picks the one the user opened.
+    const errorId = router.currentRoute.value.params?.id;
+    const idFilter =
+      typeof errorId === "string" && errorId ? ` and error_id='${escapeSqlString(errorId)}'` : "";
+    req.query.sql = `select * from ${errorTrackingState.data.stream.errorStream} where type='error' and ${store.state.zoConfig.timestamp_column}=${getTimestamp.value}${idFilter} order by ${store.state.zoConfig.timestamp_column} desc`;
     isLoading.value.push(true);
     searchService
       .search(

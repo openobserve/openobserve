@@ -2292,7 +2292,8 @@ const fromAssistant = () => router.currentRoute.value.query.type === "ai_chat_qu
 // A service link lands on the catalog, which loads its own rows once the stream and handoff change.
 const serviceLinked = () => typeof router.currentRoute.value.query.service === "string";
 
-// A second assistant link to the open page changes only its query, so the reused page re-applies on the nonce.
+// A link to the open page (a second assistant link, Service Versions evidence) changes only its query,
+// so the reused page re-applies on the nonce.
 watch(
   () => router.currentRoute.value.query.t,
   async (nonce, previous) => {
@@ -2304,6 +2305,10 @@ watch(
       await loadPageData();
     } else if (serviceLinked()) {
       restoreUrlQueryParams();
+    } else {
+      // An evidence link is a click to see its spans, so it runs even over a staged edit.
+      restoreUrlQueryParams();
+      await loadPageData({ forceRun: true });
     }
   },
 );

@@ -806,7 +806,7 @@ const tableColumns = [
   },
 ];
 
-// The filter the list was last built from, so a return that brings a new one (from Product analytics) re-applies it.
+// The filter the list was last built from, so a return that brings a new one (a handoff) re-applies it.
 let lastAppliedUrlFilter: string | null = null;
 
 // The router returns every value as a string, so the list's own numeric from/to must compare as strings too.
@@ -862,7 +862,7 @@ onActivated(() => {
   const signature = urlFilterSignature(router.currentRoute.value.query);
   if (
     router.currentRoute.value.name === "Sessions" &&
-    enteredFromAnalytics &&
+    enteredFromHandoff &&
     signature !== lastAppliedUrlFilter
   ) {
     lastAppliedUrlFilter = signature;
@@ -1753,11 +1753,18 @@ const getSessionStatusColor = (row: any) => {
 const router = useRouter();
 const { openSessionHeatmap, openingSessionId: heatmapOpening } = useSessionHeatmap();
 
-// A RUM tab switch pushes Performance's range, so only a Product Analytics handoff may replace the list's own.
-let enteredFromAnalytics = false;
+// A RUM tab switch pushes Performance's range, so only a handoff may replace the list's own: Product
+// Analytics, or a link from outside RUM (for example Service Versions evidence) that brings its own filter.
+let enteredFromHandoff = false;
+const isRumPath = (path: string) => path === "/rum" || path.startsWith("/rum/");
 const stopEntryTracking = router.afterEach((to, from) => {
   if (to.name === "Sessions") {
-    enteredFromAnalytics = from.matched.some((r) => r.name === PA_ROUTES.shell);
+    const fromAnalytics = from.matched.some((r) => r.name === PA_ROUTES.shell);
+    const bringsFilter = Boolean(
+      to.query.query || to.query.period || (to.query.from && to.query.to),
+    );
+    enteredFromHandoff =
+      fromAnalytics || (from.matched.length > 0 && !isRumPath(from.path) && bringsFilter);
   }
 });
 onBeforeUnmount(stopEntryTracking);

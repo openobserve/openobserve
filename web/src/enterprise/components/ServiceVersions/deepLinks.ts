@@ -12,6 +12,8 @@ function link(path: string, params: Record<string, string | number>) {
 function versionScope(service: string, arm: CompareArm, where: string) {
   return `service_name = '${literal(service)}' AND o2_service_version = '${literal(arm.version)}' AND o2_service_where = '${literal(where)}'`;
 }
+// Traces stays mounted (Service Graph tab, or the drawer over Spans), so a fresh nonce makes it re-apply the link.
+const traceNonce = () => String(Date.now());
 function bounded(arm: CompareArm) {
   return Number.isFinite(arm.start_time) && Number.isFinite(arm.end_time);
 }
@@ -39,6 +41,7 @@ export function traceEvidence(
     from: arm.start_time,
     to: arm.end_time,
     query: b64EncodeUnicode(query) ?? "",
+    t: traceNonce(),
   });
 }
 export function serviceErrors(
@@ -57,6 +60,7 @@ export function serviceErrors(
     from: arm.start_time,
     to: arm.end_time,
     query: b64EncodeUnicode(query) ?? "",
+    t: traceNonce(),
   });
 }
 export function rumEvidence(org: string, service: string, arm: CompareArm, error: ErrorEvidence) {
