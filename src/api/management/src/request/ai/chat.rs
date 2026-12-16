@@ -1529,7 +1529,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
             AiErrorCode::TurnExpired,
             "The confirmation has expired; nothing was changed",
         ),
-        400 | 422 => (
+        400 | 413 | 422 => (
             AiErrorCode::InvalidRequest,
             "Autobot refused the confirmation body",
         ),
@@ -2137,9 +2137,7 @@ async fn prepare_confirm(
     caller: &str,
     body: &[u8],
 ) -> Result<(Vec<u8>, Option<ai_approvals::Model>), Response> {
-    if let Some(problem) = confirm_body_problem(body) {
-        return Err(error::invalid_request(problem));
-    }
+    // `confirm_action` has already refused a body `confirm_body_problem` names.
     // o2-ai refuses a card recorded for another org, so it gets the authorized path org.
     let Some(mut forward) = bind_confirm_body_to_org(body, org_id, caller) else {
         return Err(error::invalid_request(
@@ -5908,9 +5906,18 @@ mod tests {
         let value = bind_confirm_body_to_org(body, "acme", "").unwrap();
         assert_eq!(value["id"], "apr_9");
         assert!(value.get("approval_record").is_none() && value.get("policy").is_none());
-        assert!(confirm_body_problem(br#"{"call_id":3}"#).is_some());
-        assert!(confirm_body_problem(br#"{"request_id":3,"answer":"a"}"#).is_some());
-        assert!(confirm_body_problem(br#"{"request_id":"ask_1","answer":3}"#).is_some());
+        assert_eq!(
+            confirm_body_problem(br#"{"call_id":3,"approved":true}"#),
+            Some("id and reply must be strings")
+        );
+        assert_eq!(
+            confirm_body_problem(br#"{"request_id":3,"answer":"a"}"#),
+            Some("id and reply must be strings")
+        );
+        assert_eq!(
+            confirm_body_problem(br#"{"request_id":"ask_1","answer":3}"#),
+            Some("answer must be a string")
+        );
         assert_eq!(
             confirm_body_problem(br#"{"id":"apr_1","approved":true,"scope":"tool"}"#),
             Some("scope must be once, chat or always")
@@ -6033,16 +6040,19 @@ mod tests {
 
     #[test]
     fn a_confirm_without_an_explicit_decision_is_refused() {
-        for body in [
-            &br#"{}"#[..],
-            br#"{"id":"apr_1"}"#,
-            br#"{"id":"apr_1","approved":"yes"}"#,
-            br#"{"approved":null}"#,
-            br#"{"approved":1}"#,
-            br#"{"approved":"true"}"#,
-            br#"{"id":"apr_1","extend":false}"#,
+        let undecided =
+            "Confirmation must set approved to true or false, answer a question, or extend";
+        let not_bool = "approved must be true or false";
+        for (body, why) in [
+            (&br#"{}"#[..], undecided),
+            (br#"{"id":"apr_1"}"#, undecided),
+            (br#"{"id":"apr_1","extend":false}"#, undecided),
+            (br#"{"id":"apr_1","approved":"yes"}"#, not_bool),
+            (br#"{"approved":null}"#, not_bool),
+            (br#"{"approved":1}"#, not_bool),
+            (br#"{"approved":"true"}"#, not_bool),
         ] {
-            assert!(confirm_body_problem(body).is_some(), "{body:?}");
+            assert_eq!(confirm_body_problem(body), Some(why), "{body:?}");
         }
         for body in [
             &br#"{"approved":true}"#[..],
@@ -6071,11 +6081,25 @@ mod tests {
                 br#"{"approved":true,"items":[1]}"#,
                 "items must be a list of target ids",
             ),
+            (
+                br#"{"id":7,"approved":true}"#,
+                "id and reply must be strings",
+            ),
+            (
+                br#"{"id":"apr_1","extend":"yes","approved":true}"#,
+                "extend must be a boolean",
+            ),
+            (
+                br#"{"id":"apr_1","approved":true,"reply":3}"#,
+                "id and reply must be strings",
+            ),
+            (
+                br#"{"approval_id":7,"approved":true}"#,
+                "id and reply must be strings",
+            ),
+            (b"[]", "Confirmation body must be a JSON object"),
         ] {
             assert_eq!(confirm_body_problem(body), Some(why), "{body:?}");
-        }
-        for body in [&br#"{"id":7}"#[..], br#"{"extend":"yes"}"#, b"[]"] {
-            assert!(confirm_body_problem(body).is_some(), "{body:?}");
         }
     }
 
@@ -6100,6 +6124,10 @@ mod tests {
             confirm_refusal(400, "not json").status(),
             StatusCode::BAD_REQUEST
         );
+        // A body o2-ai finds too large is the client's to fix, not a retryable delivery failure.
+        let too_large = confirm_refusal(413, "{}");
+        assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body_of(too_large).await["code"], "invalid_request");
 
         let other_org = confirm_refusal(401, r#"{"detail":"Invalid credentials."}"#);
         assert_eq!(other_org.status(), StatusCode::NOT_FOUND);
@@ -7082,6 +7110,20 @@ mod tests {
     }
 
     #[test]
+    fn confirm_action_refuses_a_malformed_body_before_it_claims_a_decision() {
+        let source = include_str!("chat.rs");
+        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        let start = production.find("pub async fn confirm_action(").unwrap();
+        let body = &production[start..start + production[start..].find("\n}\n").unwrap()];
+        let check = body
+            .find("if let Some(problem) = confirm_body_problem(&body_bytes) {")
+            .expect("confirm_action checks the body");
+        let claim = body.find("claim_decision(").unwrap();
+        let relay = body.find("prepare_confirm(").unwrap();
+        assert!(check < claim && check < relay);
+    }
+
+    #[test]
     fn only_an_explicit_decline_passes_for_an_org_that_is_off() {
         assert!(declines(br#"{"approved": false}"#));
         for body in [
@@ -7105,7 +7147,6 @@ mod tests {
             (br#"{"id":"apr_1","extend":true}"#, None),
         ] {
             let shown = String::from_utf8_lossy(body);
-            assert_eq!(confirm_body_problem(body), None, "{shown}");
             let value = bind_confirm_body_to_org(body, "acme", "").unwrap();
             // An answer or extension carries no `approved` key at all, not even `null`.
             assert_eq!(
