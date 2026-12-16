@@ -31,6 +31,7 @@ use crate::{
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
     raw_streams::resolve_and_audit,
+    sql::Sql,
     streaming,
 };
 
@@ -70,7 +71,7 @@ pub async fn extract(
     {
         req.query.histogram_interval = interval;
     }
-    crate::sql::Sql::normalize_query(&mut req.query)?;
+    Sql::prepare_query(&mut req.query)?;
     let raw_streams = resolve_and_audit(
         trace_id,
         org_id,

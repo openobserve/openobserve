@@ -22,7 +22,7 @@ use config::{
     datafusion::request::Request,
     get_config,
     meta::{
-        search::{RawStreams, SearchEventType},
+        search::{Query, RawStreams, SearchEventType},
         self_reporting::protected_streams::{ProtectedReader, current_reader, refused_stream},
         sql::{OrderBy, TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
@@ -119,7 +119,7 @@ impl Sql {
 
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
     /// zones are pinned at the request end, and a total-hits search becomes its count query.
-    pub fn normalize_query(query: &mut config::meta::search::Query) -> Result<(), Error> {
+    pub fn prepare_query(query: &mut Query) -> Result<(), Error> {
         histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)?;
         if query.track_total_hits {
             histogram::rewrite_statements(&mut query.sql, |statement| {
@@ -512,31 +512,31 @@ mod tests {
     }
 
     #[test]
-    fn normalize_query_pins_named_histogram_zones_at_the_request_end() {
-        let mut query = config::meta::search::Query {
+    fn prepare_query_pins_named_histogram_zones_at_the_request_end() {
+        let mut query = Query {
             sql: "SELECT histogram(_timestamp, '1 hour', 'Asia/Kolkata') AS ts FROM t GROUP BY ts"
                 .to_string(),
             timezone: Some("Asia/Kolkata".to_string()),
             end_time: 1_735_689_600_000_000,
             ..Default::default()
         };
-        Sql::normalize_query(&mut query).unwrap();
+        Sql::prepare_query(&mut query).unwrap();
         assert!(query.sql.contains("'+05:30'"), "{}", query.sql);
         assert_eq!(query.timezone.as_deref(), Some("+05:30"));
     }
 
     #[test]
-    fn normalize_query_turns_a_total_hits_search_into_its_count_once() {
-        let mut query = config::meta::search::Query {
+    fn prepare_query_turns_a_total_hits_search_into_its_count_once() {
+        let mut query = Query {
             sql: "SELECT a FROM t WHERE b = 1 ORDER BY _timestamp DESC".to_string(),
             track_total_hits: true,
             ..Default::default()
         };
-        Sql::normalize_query(&mut query).unwrap();
+        Sql::prepare_query(&mut query).unwrap();
         let count = "SELECT count(*) AS zo_sql_num FROM t WHERE b = 1";
         assert_eq!(query.sql, count);
 
-        Sql::normalize_query(&mut query).unwrap();
+        Sql::prepare_query(&mut query).unwrap();
         assert_eq!(query.sql, count);
     }
 
