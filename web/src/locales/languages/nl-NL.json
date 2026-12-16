@@ -839,7 +839,6 @@
     "timeUnit": "Tijdseenheid",
     "unitFor": "{label}-eenheid",
     "queryEditorAriaLabel": "Query-editor. Druk op Escape om naar het volgende besturingselement te gaan.",
-    "queryEditorAriaLabelEscapeTab": "Query-editor. Druk op Escape en vervolgens op Tab om naar het volgende bedieningselement te gaan.",
     "queryEditorEscapeAction": "Verplaats de focus naar het volgende besturingselement",
     "inlineEdit": {
       "autoHint": "Klik om te hernoemen. Tot je dat doet, wordt deze naam gegenereerd uit je configuratie en volgt deze je wijzigingen."
@@ -16643,7 +16642,6 @@
         "vrl": "Functie (VRL)",
         "sql": "SQL",
         "showAll": "Alle {count} regels tonen",
-        "tabOutHint": "Esc en dan Tab om de editor te verlaten",
         "vrlHelp": "Wordt uitgevoerd op de rijen van de query voordat de drempel wordt gecontroleerd"
       },
       "sqlError": {

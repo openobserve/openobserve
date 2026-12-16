@@ -839,7 +839,6 @@
     "timeUnit": "หน่วยเวลา",
     "unitFor": "หน่วย {label}",
     "queryEditorAriaLabel": "Query editor. Press Escape to move to the next control.",
-    "queryEditorAriaLabelEscapeTab": "ตัวแก้ไขคิวรี กด Escape แล้วกด Tab เพื่อไปยังตัวควบคุมถัดไป.",
     "queryEditorEscapeAction": "Move focus to the next control",
     "inlineEdit": {
       "autoHint": "Click to rename. Until you do, this name is generated from your configuration and keeps up as you change it."
@@ -16641,7 +16640,6 @@
         "vrl": "ฟังก์ชัน (VRL)",
         "sql": "SQL",
         "showAll": "แสดงทั้งหมด {count} บรรทัด",
-        "tabOutHint": "กด Esc แล้ว Tab เพื่อออกจากตัวแก้ไข",
         "vrlHelp": "ทำงานกับแถวของคิวรีก่อนตรวจสอบเกณฑ์"
       },
       "sqlError": {

@@ -839,7 +839,6 @@
     "timeUnit": "時間單位",
     "unitFor": "{label} 單位",
     "queryEditorAriaLabel": "查詢編輯器。按 Escape 移至下一個控制項。",
-    "queryEditorAriaLabelEscapeTab": "查詢編輯器。按 Escape，再按 Tab，即可移至下一個控制項。",
     "queryEditorEscapeAction": "將焦點移至下一個控制項",
     "inlineEdit": {
       "autoHint": "按一下以重新命名。在您重新命名前，此名稱會根據您的組態產生，並在您變更時更新。"
@@ -16638,7 +16637,6 @@
         "vrl": "函式 (VRL)",
         "sql": "SQL",
         "showAll": "顯示全部 {count} 行",
-        "tabOutHint": "按 Esc 再按 Tab 可離開編輯器",
         "vrlHelp": "在檢查閾值之前，先對查詢的列執行"
       },
       "sqlError": {

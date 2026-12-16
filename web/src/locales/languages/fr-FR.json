@@ -839,7 +839,6 @@
     "timeUnit": "Unité de temps",
     "unitFor": "Unité de {label}",
     "queryEditorAriaLabel": "Éditeur de requête. Appuyez sur Échap pour passer au contrôle suivant.",
-    "queryEditorAriaLabelEscapeTab": "Éditeur de requête. Appuyez sur Échap, puis sur Tab, pour passer au contrôle suivant.",
     "queryEditorEscapeAction": "Déplacer le focus vers le contrôle suivant",
     "inlineEdit": {
       "autoHint": "Cliquez pour renommer. Tant que vous ne le faites pas, ce nom est généré à partir de votre configuration et se met à jour lorsque vous la changez."
@@ -16643,7 +16642,6 @@
         "vrl": "Fonction (VRL)",
         "sql": "SQL",
         "showAll": "Afficher les {count} lignes",
-        "tabOutHint": "Échap puis Tab pour quitter l'éditeur",
         "vrlHelp": "S'exécute sur les lignes de la requête avant la vérification du seuil"
       },
       "sqlError": {

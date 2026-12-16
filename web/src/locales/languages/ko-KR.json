@@ -839,7 +839,6 @@
     "timeUnit": "시간 단위",
     "unitFor": "{label} 단위",
     "queryEditorAriaLabel": "쿼리 편집기입니다. 다음 컨트롤로 이동하려면 Escape를 누르세요.",
-    "queryEditorAriaLabelEscapeTab": "쿼리 편집기. 다음 컨트롤로 이동하려면 Escape를 누른 다음 Tab을 누르세요.",
     "queryEditorEscapeAction": "포커스를 다음 컨트롤로 이동",
     "inlineEdit": {
       "autoHint": "클릭하여 이름을 변경하세요. 변경하기 전까지 이 이름은 구성에서 생성되며 변경 사항에 따라 계속 업데이트됩니다."
@@ -16643,7 +16642,6 @@
         "vrl": "함수 (VRL)",
         "sql": "SQL",
         "showAll": "{count}줄 모두 표시",
-        "tabOutHint": "편집기를 나가려면 Esc를 누른 다음 Tab을 누르세요",
         "vrlHelp": "임계값을 확인하기 전에 쿼리의 행에서 실행됩니다"
       },
       "sqlError": {

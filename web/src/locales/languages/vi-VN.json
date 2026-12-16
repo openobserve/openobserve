@@ -839,7 +839,6 @@
     "timeUnit": "Đơn vị thời gian",
     "unitFor": "{label} đơn vị",
     "queryEditorAriaLabel": "Trình soạn truy vấn. Nhấn Escape để chuyển sang điều khiển tiếp theo.",
-    "queryEditorAriaLabelEscapeTab": "Trình soạn thảo truy vấn. Nhấn Escape, rồi Tab, để di chuyển đến điều khiển tiếp theo.",
     "queryEditorEscapeAction": "Di chuyển tiêu điểm đến điều khiển tiếp theo",
     "inlineEdit": {
       "autoHint": "Nhấp để đổi tên. Cho đến khi bạn đổi tên, tên này được tạo từ cấu hình của bạn và sẽ cập nhật theo khi bạn thay đổi."
@@ -16643,7 +16642,6 @@
         "vrl": "Hàm (VRL)",
         "sql": "SQL",
         "showAll": "Hiển thị tất cả {count} dòng",
-        "tabOutHint": "Esc rồi Tab để rời khỏi trình soạn thảo",
         "vrlHelp": "Chạy trên các hàng của truy vấn trước khi kiểm tra ngưỡng"
       },
       "sqlError": {

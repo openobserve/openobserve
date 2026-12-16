@@ -839,7 +839,6 @@
     "timeUnit": "وحدة الوقت",
     "unitFor": "وحدة {label}",
     "queryEditorAriaLabel": "محرر الاستعلام. اضغط على Escape للانتقال إلى عنصر التحكم التالي.",
-    "queryEditorAriaLabelEscapeTab": "محرر الاستعلام. اضغط Escape ثم Tab للانتقال إلى عنصر التحكم التالي.",
     "queryEditorEscapeAction": "نقل التركيز إلى عنصر التحكم التالي",
     "inlineEdit": {
       "autoHint": "انقر لإعادة الاسم. حتى تفعل ذلك، يتم توليد هذا الاسم من إعدادك ويستمر مع تغييره."
@@ -16643,7 +16642,6 @@
         "vrl": "الدالة (VRL)",
         "sql": "SQL",
         "showAll": "عرض كل {count} سطرًا",
-        "tabOutHint": "Esc ثم Tab للخروج من المحرر",
         "vrlHelp": "يعمل على صفوف الاستعلام قبل التحقق من العتبة"
       },
       "sqlError": {

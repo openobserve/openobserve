@@ -166,13 +166,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             }}</span>
                           </div>
                           <div class="flex min-w-0 items-center gap-3">
-                            <span
-                              v-if="inlineEditorFocused"
-                              aria-hidden="true"
-                              class="text-text-secondary text-xs whitespace-nowrap max-md:hidden"
-                              data-test="alert-query-editor-tab-out-hint"
-                              >{{ t("alerts.form.editor.tabOutHint") }}</span
-                            >
                             <OSwitch
                               v-if="localTab === 'sql' && !showVrl"
                               :model-value="false"
@@ -194,12 +187,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             <UnifiedQueryEditor
                               ref="inlineQueryEditorRef"
                               data-test-prefix="alert-inline-sql"
-                              reserve-ai-button
                               :languages="localTab === 'promql' ? ['promql'] : ['sql']"
                               :default-language="localTab === 'promql' ? 'promql' : 'sql'"
                               :query="localTab === 'sql' ? localSqlQuery : editorPromqlQuery"
                               editor-height="100%"
-                              escape-then-tab
                               :disable-ai="!streamName"
                               :keywords="effectiveKeywords"
                               :suggestions="effectiveSuggestions"
@@ -326,7 +317,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           <div class="absolute inset-0">
                             <UnifiedQueryEditor
                               data-test-prefix="alert-inline-vrl"
-                              reserve-ai-button
                               :languages="['vrl']"
                               default-language="vrl"
                               :query="vrlFunctionContent"
@@ -1534,9 +1524,7 @@ export default defineComponent({
       externalErrors: alertSqlErrorRanges,
     });
 
-    const inlineEditorFocused = ref(false);
     const onQueryEditorFocus = () => {
-      inlineEditorFocused.value = true;
       queryEditorPlaceholderFlag.value = false;
       if (foldedLines.value > foldAfter.value) editorUnfolded.value = true;
       _sqlOnFocus();
@@ -1757,7 +1745,6 @@ export default defineComponent({
     };
 
     const onBlurInlineSqlEditor = async () => {
-      inlineEditorFocused.value = false;
       // The editor is not a form field, so leaving it reveals its "write a query" error by hand.
       if (form && localTab.value !== "custom") {
         revealFieldErrors(form, [`query_condition.${localTab.value}`]);
@@ -4010,7 +3997,6 @@ export default defineComponent({
       emitTriggerUpdate,
       getImageURL,
       queryEditorPlaceholderFlag,
-      inlineEditorFocused,
       vrlEditorPlaceholderFlag,
       vrlPlaceholder,
       onQueryEditorFocus,

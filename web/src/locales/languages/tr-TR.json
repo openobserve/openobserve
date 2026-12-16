@@ -839,7 +839,6 @@
     "timeUnit": "Süre birimi",
     "unitFor": "{label} birimi",
     "queryEditorAriaLabel": "Sorgu düzenleyici. Sonraki denetime geçmek için Escape tuşuna basın.",
-    "queryEditorAriaLabelEscapeTab": "Sorgu düzenleyici. Sonraki denetime geçmek için Escape, ardından Tab tuşuna basın.",
     "queryEditorEscapeAction": "Odağı sonraki denetime taşı",
     "inlineEdit": {
       "autoHint": "Yeniden adlandırmak için tıklayın. Siz yapana kadar bu ad, yapılandırmanızdan oluşturulur ve siz değiştirdikçe güncel kalır."
@@ -16643,7 +16642,6 @@
         "vrl": "Fonksiyon (VRL)",
         "sql": "SQL",
         "showAll": "Tüm {count} satırı göster",
-        "tabOutHint": "Düzenleyiciden çıkmak için Esc ardından Tab",
         "vrlHelp": "Eşik kontrol edilmeden önce sorgunun satırlarında çalışır"
       },
       "sqlError": {

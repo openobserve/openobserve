@@ -839,7 +839,6 @@
     "timeUnit": "Zeiteinheit",
     "unitFor": "{label} Einheit",
     "queryEditorAriaLabel": "Abfrage-Editor. Drücken Sie Escape, um zum nächsten Steuerelement zu wechseln.",
-    "queryEditorAriaLabelEscapeTab": "Abfrageeditor. Drücken Sie Escape und dann Tab, um zum nächsten Steuerelement zu wechseln.",
     "queryEditorEscapeAction": "Fokus zum nächsten Steuerelement verschieben",
     "inlineEdit": {
       "autoHint": "Zum Umbenennen klicken. Bis Sie das tun, wird dieser Name aus Ihrer Konfiguration generiert und passt sich bei Änderungen an."
@@ -16643,7 +16642,6 @@
         "vrl": "Funktion (VRL)",
         "sql": "SQL",
         "showAll": "Alle {count} Zeilen anzeigen",
-        "tabOutHint": "Esc, dann Tab, um den Editor zu verlassen",
         "vrlHelp": "Läuft auf den Zeilen der Abfrage, bevor der Schwellenwert geprüft wird"
       },
       "sqlError": {

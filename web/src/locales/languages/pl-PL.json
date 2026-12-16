@@ -839,7 +839,6 @@
     "timeUnit": "Jednostka czasu",
     "unitFor": "Jednostka {label}",
     "queryEditorAriaLabel": "Edytor zapytań. Naciśnij Escape, aby przejść do następnego elementu sterującego.",
-    "queryEditorAriaLabelEscapeTab": "Edytor zapytań. Naciśnij Escape, a następnie Tab, aby przejść do następnej kontrolki.",
     "queryEditorEscapeAction": "Przenieś fokus do następnego elementu sterującego",
     "inlineEdit": {
       "autoHint": "Kliknij, aby zmienić nazwę. Dopóki tego nie zrobisz, nazwa ta jest generowana z Twojej konfiguracji i aktualizuje się w miarę jej zmian."
@@ -16643,7 +16642,6 @@
         "vrl": "Funkcja (VRL)",
         "sql": "SQL",
         "showAll": "Pokaż wszystkie wiersze ({count})",
-        "tabOutHint": "Esc, a następnie Tab, aby opuścić edytor",
         "vrlHelp": "Działa na wierszach zapytania przed sprawdzeniem progu"
       },
       "sqlError": {
