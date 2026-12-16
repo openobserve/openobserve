@@ -549,14 +549,15 @@ export class IngestionConfigPage {
         testLogger.warn(`[doc-links] re-checking ${transientUrls.length} link(s) that failed with a network error or 5xx`);
         await this.page.waitForTimeout(delayMs);
         const rechecked = await this.getAllDocumentationLinksStatus([], transientUrls);
-        const recoveredUrls = new Set(rechecked.filter(r => r.ok).map(r => r.url));
-        recoveredUrls.forEach(url => testLogger.warn(`[doc-links] recovered on re-check: ${url}`));
-        const stillBrokenByUrl = new Map(rechecked.filter(r => !r.ok).map(r => [r.url, r]));
+        rechecked.filter(r => r.ok).forEach(r => testLogger.warn(`[doc-links] recovered on re-check: ${r.url}`));
+        // A 429 says nothing about the link, so like the first pass it is reported as unverified, not broken
+        rechecked.filter(r => r.rateLimited).forEach(r => testLogger.warn(`[doc-links] RATE-LIMITED on re-check, not verified: ${r.url}`));
+        const stillBrokenByUrl = new Map(rechecked.filter(r => !r.ok && !r.rateLimited).map(r => [r.url, r]));
         return brokenByIntegration
             .map(item => ({
                 ...item,
                 brokenLinks: item.brokenLinks
-                    .filter(link => !recoveredUrls.has(link.url))
+                    .filter(link => !isTransient(link) || stillBrokenByUrl.has(link.url))
                     .map(link => (isTransient(link) ? { ...stillBrokenByUrl.get(link.url), index: link.index } : link)),
             }))
             .filter(item => item.brokenLinks.length > 0);
