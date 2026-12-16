@@ -661,7 +661,7 @@ import {
   lastTrafficByStream,
 } from "@/enterprise/composables/useLlmTraceStreams";
 import { replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
-import { agentHealthScope, buildAgentTraceFilter } from "./llmAgentFilter";
+import { ALL_AGENTS_VALUE, agentHealthScope, buildAgentTraceFilter } from "./llmAgentFilter";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
 import {
   dottedFieldHint,
@@ -751,7 +751,7 @@ function loadDataHealth(refresh = false, start = props.startTime, end = props.en
     start_time: start,
     end_time: end,
     ...agentHealthScope(agent),
-    env: agent?.env,
+    env: agent?.env === ALL_AGENTS_VALUE ? undefined : agent?.env,
     version: agent?.version,
     refresh,
   });
@@ -881,6 +881,9 @@ const {
   t,
 });
 
+// One env the agent is pinned to; "" for "All" envs.
+const pinnedEnv = computed(() => (selectedEnv.value === ALL_AGENTS_VALUE ? "" : selectedEnv.value));
+
 // Read over the wide window: the previous version usually has no spans in a short window right after a rollout.
 const releaseVersionList = ref<GenAiAgentListItem[]>([]);
 let releaseVersionSeq = 0;
@@ -901,7 +904,9 @@ async function loadReleaseVersions() {
     .listVersionsForCompare(
       orgId,
       selectedAgentName.value,
-      selectedEnv.value === "__unset__" ? null : selectedEnv.value || null,
+      selectedEnv.value === "__unset__" || selectedEnv.value === ALL_AGENTS_VALUE
+        ? null
+        : selectedEnv.value || null,
       Date.now() * 1000,
       props.startTime,
     )
@@ -929,9 +934,7 @@ const releaseVariants = computed(() => {
   for (const a of releaseVersionList.value) {
     if (!a.version || a.name !== selectedAgentName.value) continue;
     if (a.source_stream !== effectiveStream.value) continue;
-    if (
-      selectedEnv.value === "__unset__" ? a.env : selectedEnv.value && a.env !== selectedEnv.value
-    ) {
+    if (selectedEnv.value === "__unset__" ? a.env : pinnedEnv.value && a.env !== pinnedEnv.value) {
       continue;
     }
     const seen = byVersion.get(a.version);
@@ -1120,7 +1123,7 @@ const canCompare = computed(() => {
           a.version &&
           a.name === selectedAgentName.value &&
           a.source_stream === effectiveStream.value &&
-          (unsetEnv ? !a.env : !selectedEnv.value || a.env === selectedEnv.value),
+          (unsetEnv ? !a.env : !pinnedEnv.value || a.env === pinnedEnv.value),
       )
       .map((a) => a.version),
   );
@@ -1153,7 +1156,7 @@ async function enterCompareMode(pair?: { a: string; b: string }) {
     await genAiAgentMappingService.listVersionsForCompare(
       orgId,
       selectedAgentName.value,
-      unsetEnv ? null : selectedEnv.value,
+      unsetEnv ? null : pinnedEnv.value || null,
       nowMicros,
       props.startTime,
     )

@@ -24,16 +24,12 @@ use config::{
     },
 };
 use infra::errors::{Error, ErrorCodes};
-use sqlparser::{
-    ast::{
-        Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectName, SetExpr,
-        Statement, Value, visit_expressions, visit_expressions_mut,
-    },
-    dialect::PostgreSqlDialect,
-    parser::Parser,
+use sqlparser::ast::{
+    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectName, SetExpr,
+    Statement, Value, visit_expressions, visit_expressions_mut,
 };
 
-use super::visitor::histogram_interval::generate_histogram_interval;
+use super::{parse_statement, visitor::histogram_interval::generate_histogram_interval};
 
 /// Sets the bucket `histogram()` interval from the request, so execution buckets like partitions.
 pub fn handle_histogram(
@@ -46,19 +42,24 @@ pub fn handle_histogram(
     }
     // The interval belongs to the first call, the one `HistogramIntervalVisitor` reads it from.
     let mut bucket_args = None;
-    let _ = rewrite_statements(origin_sql, |statement| {
-        let mut changed = false;
-        let _ = visit_expressions_mut(statement, |expr| {
-            if let Expr::Function(func) = expr
-                && is_histogram_function(&func.name)
-                && bucket_args.get_or_insert_with(|| func.args.clone()) == &func.args
-            {
-                changed |= set_histogram_interval(func, q_time_range, histogram_interval);
-            }
-            ControlFlow::<()>::Continue(())
-        });
-        Ok(changed)
+    let Ok(mut statement) = parse_statement(origin_sql) else {
+        return;
+    };
+
+    let mut changed = false;
+    let _ = visit_expressions_mut(&mut statement, |expr| {
+        if let Expr::Function(func) = expr
+            && is_histogram_function(&func.name)
+            && bucket_args.get_or_insert_with(|| func.args.clone()) == &func.args
+        {
+            changed |= set_histogram_interval(func, q_time_range, histogram_interval);
+        }
+        ControlFlow::<()>::Continue(())
     });
+
+    if changed {
+        *origin_sql = statement.to_string();
+    }
 }
 
 /// Replaces named zones by their offset at the request end, so partitions and deltas agree.
@@ -72,21 +73,25 @@ pub fn pin_histogram_timezone(
         pin_request_timezone(timezone, reference_time);
         return Ok(());
     }
-    rewrite_statements(sql, |statement| {
-        pin_request_timezone(timezone, reference_time);
-        let mut changed = false;
-        let result = visit_expressions_mut(statement, |expr| {
-            match pin_histogram_call(expr, timezone.as_deref(), reference_time) {
-                Ok(updated) => changed |= updated,
-                Err(error) => return ControlFlow::Break(error),
-            }
-            ControlFlow::Continue(())
-        });
-        match result {
-            ControlFlow::Break(error) => Err(error),
-            ControlFlow::Continue(()) => Ok(changed),
+    let mut statement = parse_statement(sql)?;
+    pin_request_timezone(timezone, reference_time);
+
+    let mut changed = false;
+    let result = visit_expressions_mut(&mut statement, |expr| {
+        match pin_histogram_call(expr, timezone.as_deref(), reference_time) {
+            Ok(updated) => changed |= updated,
+            Err(error) => return ControlFlow::Break(error),
         }
-    })
+        ControlFlow::Continue(())
+    });
+    if let ControlFlow::Break(error) = result {
+        return Err(error);
+    }
+
+    if changed {
+        *sql = statement.to_string();
+    }
+    Ok(())
 }
 
 /// Returns the shared histogram offset at the supplied instant, or None when offsets differ or a
@@ -150,28 +155,22 @@ pub fn convert_to_histogram_query(
         return Err(error);
     }
 
-    // Parse the original query
-    let statements = Parser::parse_sql(&PostgreSqlDialect {}, original_query)
-        .map_err(|e| anyhow::anyhow!("Failed to parse SQL query: {}", e))?;
+    let statement = parse_statement(original_query)?;
 
     // The generated call keeps the interval the query names, so `Sql::new` still reads it.
-    let bucket = match histogram_interval_arg(&statements) {
+    let bucket = match histogram_interval_arg(&statement) {
         Some(interval) => format!("histogram(_timestamp, {interval})"),
         None => "histogram(_timestamp)".to_string(),
     };
-    single_stream_histogram_query(&statements, stream_names, breakdown_field, &bucket)
+    single_stream_histogram_query(&statement, stream_names, breakdown_field, &bucket)
 }
 
 fn single_stream_histogram_query(
-    statements: &[Statement],
+    statement: &Statement,
     stream_names: &[String],
     breakdown_field: Option<&str>,
     bucket: &str,
 ) -> Result<String, Error> {
-    let statement = statements
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("No SQL statement found"))?;
-
     // Extract WHERE clause only
     let where_clause = extract_where_clause(statement)?;
     let stream_name = stream_names
@@ -264,9 +263,9 @@ fn extract_where_clause(statement: &Statement) -> Result<String, Error> {
     }
 }
 
-/// The interval argument of the first `histogram()` in the statement `Sql::new` plans, the last.
-fn histogram_interval_arg(statements: &[Statement]) -> Option<String> {
-    let found = visit_expressions(statements.last()?, |expr| match expr {
+/// The interval argument of the first `histogram()` call.
+fn histogram_interval_arg(statement: &Statement) -> Option<String> {
+    let found = visit_expressions(statement, |expr| match expr {
         Expr::Function(func) if is_histogram_function(&func.name) => match &func.args {
             FunctionArguments::List(list) => {
                 ControlFlow::Break(list.args.get(1).map(ToString::to_string))
@@ -292,27 +291,6 @@ fn pin_request_timezone(timezone: &mut Option<String>, end_time: i64) {
     {
         *timezone = Some(fixed);
     }
-}
-
-/// Parses, applies `rewrite` per statement and serializes back only when a statement changed.
-fn rewrite_statements(
-    sql: &mut String,
-    mut rewrite: impl FnMut(&mut Statement) -> Result<bool, Error>,
-) -> Result<(), Error> {
-    let mut statements = Parser::parse_sql(&PostgreSqlDialect {}, sql)
-        .map_err(|error| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(error.to_string())))?;
-    let mut changed = false;
-    for statement in &mut statements {
-        changed |= rewrite(statement)?;
-    }
-    if changed {
-        *sql = statements
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-    }
-    Ok(())
 }
 
 fn timezone_offset_micros(timezone: Option<&str>, end_time: i64) -> Result<i64, Error> {
@@ -492,9 +470,7 @@ mod tests {
             ("histogram(event_time, '1 day')", None),
         ] {
             let sql = format!("SELECT {call} AS ts, count(*) FROM t GROUP BY ts");
-            let statement = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
-                .unwrap()
-                .remove(0);
+            let statement = parse_statement(&sql).unwrap();
             assert_eq!(
                 histogram_offset(&statement, None, 1_735_689_600_000_000).unwrap(),
                 offset,

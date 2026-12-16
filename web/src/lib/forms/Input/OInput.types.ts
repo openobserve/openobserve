@@ -134,6 +134,8 @@ export interface InputSlots {
    * Provide a tooltip element as the slot content.
    */
   tooltip?: () => unknown;
+  /** Inline content after the label text, e.g. a status tag */
+  "label-end"?: () => unknown;
   /** Content rendered after the field, outside the border */
   append?: () => unknown;
 }

@@ -37,6 +37,8 @@ pub const PARTIAL_ERROR_RESPONSE_MESSAGE: &str =
     "Please be aware that the response is based on partial data";
 /// The scan-level redaction function; the scanning node recognises its own projection by it.
 pub const SDR_REDACT_UDF_NAME: &str = "sdr_redact";
+/// The column a `track_total_hits` search returns its one count row in.
+pub const TOTAL_HITS_COL_NAME: &str = "zo_sql_num";
 /// Consumers (UI notices, alerts) match this text to tell a capped result from a failed one.
 pub const CAPPED_RESULTS_MSG: &str = "Warn: results are capped to meet default limit";
 
@@ -158,9 +160,8 @@ pub struct AgentOptions {
     /// array. Tabular results shrink to ~60% of their JSON token cost as csv.
     #[serde(default)]
     pub output_format: OutputFormat,
-    /// Query execution mode. `partition` runs the partitioned streaming pipeline
-    /// (per-partition early termination, streaming-aggs cache) and collects
-    /// the result into this single response.
+    /// Query execution mode, `partition` by default; `default` asks for one search over the
+    /// whole window.
     #[serde(default)]
     pub mode: AgentSearchMode,
 }
@@ -168,12 +169,12 @@ pub struct AgentOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentSearchMode {
-    /// One search over the whole window.
+    /// One search over the whole window; `default` on the wire, which existing clients send.
+    #[serde(rename = "default")]
+    WholeWindow,
+    /// Partitioned execution: scans partition by partition, stops early once enough rows are
+    /// collected, and aggregation queries accumulate streaming-aggs cache per partition.
     #[default]
-    Default,
-    /// Partitioned execution: the SSE-era backend partition loop scans
-    /// partition by partition, stops early once enough rows are collected,
-    /// and aggregation queries accumulate streaming-aggs cache per partition.
     Partition,
 }
 
@@ -234,7 +235,8 @@ pub struct Query {
     /// For `SELECT *` on streams wider than `quick_mode_num_fields`, reads only some columns.
     #[serde(default)]
     pub quick_mode: bool,
-    /// Turns the query into a `count(*)` of matching rows; also skips the cache and streaming.
+    /// Turns the query into a `count(*)` of matching rows, returned as the `zo_sql_num` of one
+    /// hit.
     #[serde(default)]
     pub track_total_hits: bool,
     /// Base64-encoded VRL program applied to the result hits.
@@ -362,6 +364,8 @@ pub struct Response {
     pub columns: Vec<String>,
     #[schema(value_type = Vec<Object>)]
     pub hits: Vec<json::Value>,
+    /// The number of hits returned; with `track_total_hits` this is 1 and the count is
+    /// `hits[0].zo_sql_num`.
     pub total: usize,
     pub from: i64,
     pub size: i64,
@@ -609,6 +613,14 @@ impl Response {
             data: None,
             advisory: None,
         }
+    }
+
+    /// The count a `track_total_hits` search returns in its one row; 0 when it returned none.
+    pub fn total_hits(&self) -> usize {
+        self.hits
+            .first()
+            .and_then(|row| row.get(TOTAL_HITS_COL_NAME))
+            .map_or(0, |count| json::get_int_value(count) as usize)
     }
 
     pub fn pagination(&mut self, from: i64, size: i64) {
@@ -3629,5 +3641,29 @@ mod tests {
         let json = r#"{"sql":[],"start_time":0,"end_time":100}"#;
         let req: MultiStreamRequest = serde_json::from_str(json).unwrap();
         assert!(req.sql.is_empty());
+    }
+
+    #[test]
+    fn agent_search_mode_defaults_to_partition_and_default_selects_the_whole_window() {
+        let opts: AgentOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(opts.mode, AgentSearchMode::Partition);
+
+        let opts: AgentOptions = serde_json::from_str(r#"{"mode":"default"}"#).unwrap();
+        assert_eq!(opts.mode, AgentSearchMode::WholeWindow);
+        assert_eq!(
+            serde_json::to_value(AgentSearchMode::WholeWindow).unwrap(),
+            "default"
+        );
+    }
+
+    #[test]
+    fn total_hits_reads_the_count_row() {
+        let res = Response {
+            hits: vec![json::json!({"zo_sql_num": 42})],
+            total: 1,
+            ..Default::default()
+        };
+        assert_eq!(res.total_hits(), 42);
+        assert_eq!(Response::default().total_hits(), 0);
     }
 }

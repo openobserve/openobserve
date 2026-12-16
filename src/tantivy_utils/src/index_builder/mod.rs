@@ -117,6 +117,18 @@ pub(super) struct TantivyIndexSchema {
     pub(super) fts_field: Option<tantivy::schema::Field>,
 }
 
+impl TantivyIndexSchema {
+    /// Drops redundant FTS inputs once the file is known to populate `_all_values` on every row.
+    pub(super) fn prefer_all_values(&mut self) {
+        if self.fields.contains(config::ALL_VALUES_COL_NAME) {
+            // a field with its own tantivy field is a secondary index and never feeds `_all`
+            self.fields.retain(|field| {
+                field == config::ALL_VALUES_COL_NAME || self.schema.get_field(field).is_ok()
+            });
+        }
+    }
+}
+
 /// Builds the tantivy `Schema` shared by every chunk of an index build.
 ///
 /// Returns `None` when there are no fields to index (configured fields don't
@@ -361,6 +373,41 @@ pub(super) mod tests {
         arrow_schema: &Schema,
     ) -> TantivyIndexSchema {
         build_tantivy_schema(fts, index, arrow_schema).expect("schema helper returned None")
+    }
+
+    #[test]
+    fn test_build_tantivy_schema_prefers_all_values() {
+        let schema = Schema::new(vec![
+            Field::new("message", DataType::Utf8, true),
+            Field::new("status", DataType::Int64, true),
+            Field::new(config::ALL_VALUES_COL_NAME, DataType::Utf8, true),
+        ]);
+        let fts = ["message".into(), config::ALL_VALUES_COL_NAME.into()];
+        let fields = |schema: &Schema, fts: &[String], complete: bool| {
+            let mut idx_schema = make_index_schema(fts, &["status".into()], schema);
+            if complete {
+                idx_schema.prefer_all_values();
+            }
+            idx_schema.fields
+        };
+        let regular = HashSet::from(["message".into(), "status".into()]);
+        assert_eq!(
+            fields(&schema.project(&[0, 1]).unwrap(), &fts, true),
+            regular
+        );
+        assert_eq!(fields(&schema, &fts[..1], true), regular);
+        assert_eq!(
+            fields(&schema, &fts, false),
+            HashSet::from([
+                "message".into(),
+                config::ALL_VALUES_COL_NAME.into(),
+                "status".into(),
+            ])
+        );
+        assert_eq!(
+            fields(&schema, &fts, true),
+            HashSet::from([config::ALL_VALUES_COL_NAME.into(), "status".into()])
+        );
     }
 
     #[tokio::test]

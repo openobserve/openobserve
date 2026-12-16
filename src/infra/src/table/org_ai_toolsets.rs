@@ -364,26 +364,25 @@ pub async fn update_if_unchanged(
     .await
 }
 
-/// `(id, name, enabled)` of every toolset of `org`, newest first; `data` is never decrypted.
-pub async fn list_names(org: &str) -> Result<Vec<(String, String, bool)>, errors::Error> {
+/// Every toolset of `org` with `data` left `None`, newest first; nothing is decrypted.
+// shortcut: name-only reads skip the turn's `ai_toolsets` grants and repeat its row handling;
+// fold them into ENT `push.rs`'s grant-filtered loader.
+pub async fn list_names(org: &str) -> Result<Vec<OrgToolset>, errors::Error> {
     list_names_with(get_orm_client_ro().await, org).await
 }
 
 pub async fn list_names_with<C: ConnectionTrait>(
     client: &C,
     org: &str,
-) -> Result<Vec<(String, String, bool)>, errors::Error> {
-    let names = Entity::find()
-        .select_only()
-        .column(Column::Id)
-        .column(Column::Name)
-        .column(Column::Enabled)
+) -> Result<Vec<OrgToolset>, errors::Error> {
+    let rows = Entity::find()
         .filter(Column::Org.eq(org))
         .order_by(Column::CreatedAt, Order::Desc)
-        .into_tuple::<(String, String, bool)>()
         .all(client)
         .await?;
-    Ok(names)
+    rows.into_iter()
+        .map(|row| model_to_toolset(Model { data: None, ..row }, &[]))
+        .collect()
 }
 
 /// Name and health of the org's toolsets among `ids`, unordered. Unlike [`get_with`] it fetches
@@ -632,7 +631,9 @@ fn to_tombstone(m: tombstones::Model) -> Tombstone {
     }
 }
 
-async fn encrypt_entry_data(entry: &OrgToolset) -> Result<Option<String>, errors::Error> {
+pub(crate) async fn encrypt_entry_data(
+    entry: &OrgToolset,
+) -> Result<Option<String>, errors::Error> {
     match entry.data.as_deref() {
         Some(plaintext) => Ok(Some(encrypt_data(
             &cipher::get_dek(&entry.org).await?,
@@ -699,7 +700,7 @@ async fn add_checked_with<C: TransactionTrait>(
     Ok(None)
 }
 
-async fn write_if_unchanged<C: ConnectionTrait>(
+pub(crate) async fn write_if_unchanged<C: ConnectionTrait>(
     conn: &C,
     entry: &OrgToolset,
     encrypted_data: Option<String>,
@@ -720,7 +721,13 @@ async fn write_if_unchanged<C: ConnectionTrait>(
         .filter(Column::Id.eq(&entry.id))
         .filter(Column::UpdatedAt.eq(read_updated_at))
         .exec(conn)
-        .await?;
+        .await
+        .map_err(|e| match e.sql_err() {
+            Some(SqlErr::UniqueConstraintViolation(_)) => {
+                errors::Error::DbError(errors::DbError::UniqueViolation)
+            }
+            _ => e.into(),
+        })?;
     Ok(res.rows_affected == 1)
 }
 
@@ -1037,12 +1044,13 @@ mod tests {
             .unwrap();
         }
         let names = list_names_with(&db, "o").await.unwrap();
+        let names: Vec<_> = names
+            .iter()
+            .map(|t| (t.id.as_str(), t.name.as_str(), t.enabled, t.data.is_none()))
+            .collect();
         assert_eq!(
             names,
-            vec![
-                ("b".to_string(), "Kube".to_string(), true),
-                ("a".to_string(), "GitHub".to_string(), false)
-            ]
+            [("b", "Kube", true, true), ("a", "GitHub", false, true)]
         );
     }
 

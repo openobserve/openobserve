@@ -406,34 +406,6 @@ pub async fn org_summary(Path(org_id): Path<String>) -> impl IntoResponse {
     Json(org_summary)
 }
 
-/// GetOrganizationOverview
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/overview",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "GetOrganizationOverview",
-    summary = "Get organization overview",
-    description = "Returns the streams, alerts, pipelines and license limits sections the Overview page needs in one call. Each section carries its own status (ok, error, locked or forbidden), so one failing section never fails the response, and results only include objects the caller may see. Responses are cached briefly per caller.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("top" = Option<u32>, Query, description = "Rows per list (top streams per type, firing alerts). Default 5, clamped to 1..20."),
-        ("refresh" = Option<bool>, Query, description = "Set true (or 1) to skip the short-lived cache and rebuild now."),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Summary", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn org_overview(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

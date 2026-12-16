@@ -16,6 +16,7 @@
 import type { AgentSignalRecord } from "@/services/agent_signals";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { UNSET } from "@/enterprise/composables/useAgentScope";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 
 /** Does signal `s` match the agent scope? null = unconstrained, UNSET = must have no value. */
 export const matchesAgentScope = (
@@ -45,7 +46,7 @@ export const selectedAgentScope = (
     value || (siblings.some((a) => !!a[key]) ? UNSET : null);
   return {
     name: agent.name,
-    env: pin(agent.env, "env"),
+    env: agent.env === ALL_AGENTS_VALUE ? null : pin(agent.env, "env"),
     version: allVersions ? null : pin(agent.version, "version"),
   };
 };
