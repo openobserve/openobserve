@@ -15,13 +15,16 @@
 
 use std::{
     collections::HashSet,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use config::meta::{service_identity::WhereSummaryRecord, stream::StreamType};
 
 use crate::{
-    auth::check_permissions,
+    auth::try_check_permissions,
     authz::{
         StreamReadMemo, active_checker,
         list::{
@@ -171,13 +174,10 @@ impl ReadableStreams {
         }
         match &self.answers {
             ModeAnswers::Legacy | ModeAnswers::SmallOn => {
-                let (folded, _) = legacy_evidence(org, user, &parsed, memo, calls).await;
-                match folded.outcome {
-                    Some(Outcome::Error(_)) if matches!(self.answers, ModeAnswers::Legacy) => {
-                        Some(Outcome::Deny)
-                    }
-                    outcome => outcome,
-                }
+                legacy_evidence(org, user, &parsed, memo, calls)
+                    .await
+                    .0
+                    .outcome
             }
             ModeAnswers::Serve(answers) => {
                 let objects = evidence_objects(&parsed);
@@ -192,14 +192,15 @@ impl ReadableStreams {
                     .outcome
             }
             ModeAnswers::Shadow(_) if calls == Calls::HeldOnly => {
-                let (folded, _) = legacy_evidence(org, user, &parsed, memo, calls).await;
-                folded.outcome.map(|outcome| match outcome {
-                    Outcome::Error(_) => Outcome::Deny,
-                    outcome => outcome,
-                })
+                legacy_evidence(org, user, &parsed, memo, calls)
+                    .await
+                    .0
+                    .outcome
             }
             ModeAnswers::Shadow(answers) => {
                 let objects = evidence_objects(&parsed);
+                // A verdict cannot carry an outage, so the served legacy side reports it here.
+                let legacy_error = OnceLock::new();
                 let verdict = shadow_verdict(
                     SITE_SERVICE_EVIDENCE,
                     answers,
@@ -212,7 +213,11 @@ impl ReadableStreams {
                             Some(Outcome::Deny) => Err(parsed
                                 .get(folded.decided.saturating_sub(1))
                                 .map(|&(kind, _)| kind)),
-                            Some(Outcome::Error(_)) | None => Err(None),
+                            Some(Outcome::Error(reason)) => {
+                                let _ = legacy_error.set(reason);
+                                Err(None)
+                            }
+                            None => Err(None),
                         };
                         (
                             Decision {
@@ -234,10 +239,10 @@ impl ReadableStreams {
                     },
                 )
                 .await;
-                Some(if verdict.is_ok() {
-                    Outcome::Allow
-                } else {
-                    Outcome::Deny
+                Some(match (legacy_error.into_inner(), verdict) {
+                    (Some(reason), _) => Outcome::Error(reason),
+                    (None, Ok(())) => Outcome::Allow,
+                    (None, Err(_)) => Outcome::Deny,
                 })
             }
         }
@@ -259,8 +264,9 @@ impl ReadableStreams {
     }
 }
 
-pub async fn endpoint(org: &str, user: &str, method: &str) -> bool {
-    check_permissions(
+/// The `service_streams` endpoint permission; an OpenFGA outage is `Err`, never a deny.
+pub async fn try_endpoint(org: &str, user: &str, method: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         org,
         org,
         user,
@@ -281,15 +287,18 @@ pub async fn evidence(
     overflow: bool,
     org_wide_read: bool,
     memo: &StreamReadMemo,
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     let Some(parsed) = parse_evidence(streams, overflow, org_wide_read) else {
-        return false;
+        return Ok(false);
     };
     if org_wide_read {
-        return true;
+        return Ok(true);
     }
     let (folded, _) = legacy_evidence(org, user, &parsed, memo, Calls::Send).await;
-    folded.outcome == Some(Outcome::Allow)
+    match folded.outcome {
+        Some(Outcome::Error(reason)) => Err(evidence_unavailable(reason)),
+        outcome => Ok(outcome == Some(Outcome::Allow)),
+    }
 }
 
 pub fn evidence_unavailable(reason: UnavailableReason) -> AuthzUnavailable {
@@ -484,8 +493,8 @@ mod tests {
                 name: "kube_pod_container_info".into(),
             },
         );
-        assert!(
-            !evidence(
+        assert_eq!(
+            evidence(
                 org,
                 user,
                 &["metrics/kube_pod_container_info".into()],
@@ -493,10 +502,11 @@ mod tests {
                 false,
                 &StreamReadMemo::default()
             )
-            .await
+            .await,
+            Ok(false)
         );
-        assert!(
-            !evidence(
+        assert_eq!(
+            evidence(
                 org,
                 user,
                 &["allowed".into()],
@@ -504,7 +514,8 @@ mod tests {
                 true,
                 &StreamReadMemo::default()
             )
-            .await
+            .await,
+            Ok(false)
         );
     }
 
@@ -583,10 +594,12 @@ mod tests {
         let checker = fake_checker();
         let summaries = [row(org, "rum", "_rumdata")];
         checker.fail_stream_read_once(user, "_rumdata");
-        let readable = ReadableStreams::load(org, user, &summaries, RumReads::Summaries)
-            .await
-            .unwrap();
-        assert!(!readable.rum && readable.traces.is_empty());
+        assert_eq!(
+            ReadableStreams::load(org, user, &summaries, RumReads::Summaries)
+                .await
+                .err(),
+            Some(UnavailableReason::Timeout.into())
+        );
         assert!(checker.calls(user).org_wide.is_empty());
         assert_eq!(checker.calls(user).streams, 1);
 
@@ -760,7 +773,7 @@ mod tests {
             .await,
             Ok(true)
         );
-        assert!(
+        assert_eq!(
             within_budget(
                 2,
                 evidence(
@@ -772,7 +785,8 @@ mod tests {
                     &StreamReadMemo::default()
                 ),
             )
-            .await
+            .await,
+            Ok(true)
         );
 
         let on_after = checker.calls(on_user);
@@ -820,7 +834,7 @@ mod tests {
                 .await,
             Ok(true)
         );
-        assert!(
+        assert_eq!(
             evidence(
                 org,
                 off_user,
@@ -829,7 +843,8 @@ mod tests {
                 false,
                 &StreamReadMemo::default()
             )
-            .await
+            .await,
+            Ok(true)
         );
         let on_after = checker.calls(on_user);
         let off_after = checker.calls(off_user);
@@ -900,8 +915,8 @@ mod tests {
                 .await,
             Err(UnavailableReason::Timeout.into())
         );
-        assert!(
-            !evidence(
+        assert_eq!(
+            evidence(
                 org,
                 off_user,
                 &streams,
@@ -909,7 +924,8 @@ mod tests {
                 false,
                 &StreamReadMemo::default()
             )
-            .await
+            .await,
+            Err(UnavailableReason::Timeout.into())
         );
         let calls = checker.calls(user);
         assert_eq!((calls.types_access, calls.lists), (0, 0));
@@ -1044,8 +1060,8 @@ mod tests {
             ),
         )
         .await;
-        assert!(legacy);
-        assert_eq!(actual, Ok(legacy));
+        assert_eq!(legacy, Ok(true));
+        assert_eq!(actual, legacy);
         assert_eq!(checker.calls(user).types_access, 0);
     }
 
@@ -1097,7 +1113,10 @@ mod tests {
         let fallback = format!("logs/{}", "x".repeat(201));
         let streams = ["traces/denied".into(), fallback.clone()];
         let memo = StreamReadMemo::default();
-        assert!(!evidence(org, user, &streams, false, false, &memo).await);
+        assert_eq!(
+            evidence(org, user, &streams, false, false, &memo).await,
+            Ok(false)
+        );
         assert_eq!(
             readable
                 .evidence(org, user, &streams, false, false, &memo)
@@ -1361,16 +1380,38 @@ mod tests {
         let memo = StreamReadMemo::default();
         within_budget(1, async {
             for _ in 0..2 {
-                assert!(
-                    !readable
-                        .evidence(org, user, &streams, false, false, &memo)
-                        .await
-                        .unwrap()
-                );
+                let err = readable
+                    .evidence(org, user, &streams, false, false, &memo)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.reason, UnavailableReason::Timeout);
             }
         })
         .await;
         assert_eq!(checker.calls(user).streams - before, 1);
+        assert_eq!(
+            readable
+                .evidence(org, user, &["traces/denied".into()], false, false, &memo)
+                .await,
+            Ok(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn free_evidence_surfaces_an_outage_and_keeps_a_deny() {
+        let org = "c8_free_evidence";
+        let user = "c8-free-evidence@example.com";
+        let checker = fake_checker();
+        checker.fail_stream_read_once(user, "failing");
+        let memo = StreamReadMemo::default();
+        let err = evidence(org, user, &["traces/failing".into()], false, false, &memo)
+            .await
+            .unwrap_err();
+        assert_eq!(err.reason, UnavailableReason::Timeout);
+        assert_eq!(
+            evidence(org, user, &["traces/denied".into()], false, false, &memo).await,
+            Ok(false)
+        );
     }
 
     #[tokio::test]
@@ -1406,18 +1447,45 @@ mod tests {
         let memo = StreamReadMemo::default();
         within_budget(1, async {
             for _ in 0..2 {
-                assert!(
-                    !readable
-                        .evidence(org, user, &streams, false, false, &memo)
-                        .await
-                        .unwrap()
-                );
+                let err = readable
+                    .evidence(org, user, &streams, false, false, &memo)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.reason, UnavailableReason::Timeout);
             }
         })
         .await;
         assert_eq!(checker.calls(user).streams - before.0, 1);
         assert_eq!(evidence_mismatches(), before.1);
         assert_eq!(skipped.get() - before.2, 2);
+        assert_eq!(
+            readable
+                .evidence_outcome(org, user, &streams, false, false, &memo, Calls::HeldOnly)
+                .await,
+            Some(Outcome::Error(UnavailableReason::Timeout))
+        );
+    }
+
+    #[tokio::test]
+    async fn shadow_mode_restricts_explicitly_denied_evidence() {
+        let _serial = SHADOW_TESTS.lock().await;
+        let org = "c8_evidence_shadow_deny";
+        let user = "c8-evidence-shadow-deny@example.com";
+        let checker = fake_checker();
+        checker.set_list_mode(user, ListMode::Shadow);
+        checker.set_shadow_sample(user, 1.0);
+        let readable =
+            ReadableStreams::load(org, user, &[row(org, "traces", "t1")], RumReads::Summaries)
+                .await
+                .unwrap();
+        assert!(matches!(readable.answers, ModeAnswers::Shadow(_)));
+        let memo = StreamReadMemo::default();
+        assert_eq!(
+            readable
+                .evidence(org, user, &["traces/denied".into()], false, false, &memo)
+                .await,
+            Ok(false)
+        );
     }
 
     #[tokio::test]
