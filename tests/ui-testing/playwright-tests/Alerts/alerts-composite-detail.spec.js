@@ -132,7 +132,11 @@ test.describe('Composite alerts — detail', {
     await pm.compositeAlertsPage.openDetail(parent.id);
 
     await expect(pm.compositeAlertsPage.detailConfig()).toBeVisible();
-    await expect(pm.compositeAlertsPage.detailStalePolicy()).toContainText('treat_as_false');
+    // The detail shows en-US alerts.composite.treatStaleFalse (48e220f385); the stored code stays treat_as_false.
+    await expect(pm.compositeAlertsPage.detailStalePolicy()).toHaveText('Count as not firing');
+    const saved = await pm.compositeAlertsPage.savedCompositeCondition(parent.id);
+    expect(saved.stale_child_policy).toBe('treat_as_false');
+    expect(saved.warning_counts_as_firing).toBe(false);
   });
 
   test('G5 · an enabled composite with no scheduler job is called out', async ({ page }) => {

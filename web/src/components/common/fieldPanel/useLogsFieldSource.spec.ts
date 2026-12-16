@@ -8,6 +8,7 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useStreamFields } from "@/composables/useLogs/useStreamFields";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { useHideInternalStreams } from "@/composables/useHideInternalStreams";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 import { LOGS_FIELD_VALUES_PARITY } from "@/test/unit/mockData/logsFieldValuesParity";
@@ -30,8 +31,11 @@ const inFlight = vi.hoisted(
     }[],
 );
 const onStreamChangeMock = vi.hoisted(() => vi.fn());
+const toastMock = vi.hoisted(() => vi.fn(() => () => undefined));
 const getStreamsMock = vi.hoisted(() => vi.fn(async () => ({ list: [] as unknown[] })));
 const keyFields = vi.hoisted(() => ({ logs: { fields: ["host"], groups: [] as string[] } }));
+
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: toastMock }));
 
 vi.mock("@/stores", async () => ({
   default: (await import("@/test/unit/helpers/store")).default,
@@ -198,6 +202,7 @@ describe("useLogsFieldSource", () => {
     searchObj.data.streamResults = { list: [] };
     store.state.zoConfig = zoConfig;
     vi.restoreAllMocks();
+    toastMock.mockClear();
   });
 
   // ─── Stream picker ───────────────────────────────────────────────
@@ -739,6 +744,101 @@ describe("useLogsFieldSource", () => {
       source.toggleColumn(field("level"));
       expect(searchObj.data.stream.selectedFields).toEqual([]);
       expect(source.tableColumns!.value).toEqual([]);
+    });
+
+    describe("in quick mode", () => {
+      const seedQuickRows = () => {
+        seed([stream("app")]);
+        searchObj.data.stream.selectedStreamFields = [
+          { name: "String", label: true, group: "type_string" },
+          {
+            name: "host",
+            group: "type_string",
+            isInterestingField: false,
+            isSchemaField: true,
+            streams: ["app"],
+          },
+          {
+            name: "level",
+            group: "type_string",
+            isInterestingField: true,
+            isSchemaField: true,
+            streams: ["app"],
+          },
+        ];
+        searchObj.data.stream.interestingFieldList = ["level"];
+        streamSchemaFieldsIndexMapping.value = { String: 0, host: 1, level: 2 };
+        searchObj.meta.quickMode = true;
+      };
+      const host = () => field("host", { streams: ["app"], isInterestingField: false });
+
+      it("adds a column that quick mode would leave out to the interesting fields and asks for a run", () => {
+        seedQuickRows();
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.selectedFields).toEqual(["host"]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level", "host"]);
+        expect(request).toHaveBeenCalledWith("filter");
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone for a column they already hold", () => {
+        seedQuickRows();
+        source.toggleColumn(field("level", { streams: ["app"], isInterestingField: true }));
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("does not warn for the timestamp column", () => {
+        seedQuickRows();
+        source.toggleColumn(field("_timestamp", { streams: ["app"], isInterestingField: false }));
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone when the column is removed", () => {
+        seedQuickRows();
+        searchObj.data.stream.selectedFields = ["host"];
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.selectedFields).toEqual([]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone with quick mode off", () => {
+        seedQuickRows();
+        searchObj.meta.quickMode = false;
+        searchObj.meta.sqlMode = true;
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("warns once, and neither stars nor runs, for a hand-written SQL query", () => {
+        seedQuickRows();
+        searchObj.meta.sqlMode = true;
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(onInterestingFieldChange).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
+        expect(toastMock).toHaveBeenCalledTimes(1);
+        expect(toastMock).toHaveBeenCalledWith({
+          variant: "warning",
+          message: i18n.global.t("search.quickModeColumnBlank"),
+        });
+      });
+
+      it("warns once, and neither stars nor runs, for a field that is not backed by the schema", () => {
+        seedQuickRows();
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(
+          field("vrl_out", { streams: ["app"], isInterestingField: false, isSchemaField: false }),
+        );
+        expect(searchObj.data.stream.selectedFields).toEqual(["vrl_out"]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(request).not.toHaveBeenCalled();
+        expect(toastMock).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("resets every column and persists the empty selection", () => {

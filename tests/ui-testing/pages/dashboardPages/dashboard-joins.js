@@ -81,6 +81,19 @@ export class JoinHelper {
     await this.page.waitForTimeout(500);
   }
 
+  /** Pick the joined stream's type (dashboards only); its stream list reloads for that type. */
+  async selectJoinStreamType(streamType) {
+    const select = this.page.locator('[data-test="dashboard-config-panel-join-stream-type"]');
+    await select.waitFor({ state: "visible", timeout: 10000 });
+    await select.click();
+    const option = this.page.locator(
+      `[data-test="dashboard-config-panel-join-stream-type-option"][data-test-value="${streamType}"]`
+    );
+    await option.waitFor({ state: "visible", timeout: 10000 });
+    await option.click();
+    await option.waitFor({ state: "hidden", timeout: 10000 });
+  }
+
   /**
    * Configure a join condition
    * @param {number} conditionIndex - Index of the condition (0-based)
@@ -229,9 +242,10 @@ export class JoinHelper {
    * @param {Array} conditions - Array of condition objects: [{leftField, operation, rightField}]
    * @param {number} joinIndex - The index of this join (0 for first, 1 for second, etc.)
    */
-  async configureJoin(joinType, streamName, conditions, joinIndex = 0) {
+  async configureJoin(joinType, streamName, conditions, joinIndex = 0, { streamType } = {}) {
     await this.clickAddJoin(joinIndex);
     await this.selectJoinType(joinType);
+    if (streamType) await this.selectJoinStreamType(streamType);
     await this.selectJoinStream(streamName);
 
     // Configure first condition

@@ -488,3 +488,11 @@ describe("cheatsheet with the assistant", () => {
     wrapper.unmount();
   });
 });
+
+describe("alert editor paging entries", () => {
+  it("are gone, since the alert form does not snap", () => {
+    expect(SHORTCUT_REGISTRY.find((g) => g.scope === "sectioned-form")).toBeUndefined();
+    expect(getShortcutDef("sectionedFormNextStop")).toBeUndefined();
+    expect(SHORTCUT_MODULES.flatMap((m) => m.pages)).not.toContain("shortcuts.pages.alertEditor");
+  });
+});

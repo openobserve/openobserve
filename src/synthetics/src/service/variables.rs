@@ -239,7 +239,7 @@ pub async fn list_environments<F, Fut>(
 ) -> anyhow::Result<Vec<SyntheticsEnvironmentView>>
 where
     F: FnOnce(Vec<String>) -> Fut,
-    Fut: Future<Output = HashSet<String>>,
+    Fut: Future<Output = anyhow::Result<HashSet<String>>>,
 {
     global_environment(org_id).await?;
     let conn = get_orm_client_rw().await;
@@ -450,7 +450,7 @@ pub async fn list_global_variables<F, Fut>(
 ) -> anyhow::Result<Vec<SyntheticsVariableView>>
 where
     F: FnOnce(Vec<String>) -> Fut,
-    Fut: Future<Output = HashSet<String>>,
+    Fut: Future<Output = anyhow::Result<HashSet<String>>>,
 {
     let conn = get_orm_client_ro().await;
     let global_id = synthetics_environments::global_environment_id(org_id);
@@ -478,7 +478,7 @@ pub async fn list_environment_variables<F, Fut>(
 ) -> anyhow::Result<Option<Vec<SyntheticsVariableView>>>
 where
     F: FnOnce(Vec<String>) -> Fut,
-    Fut: Future<Output = HashSet<String>>,
+    Fut: Future<Output = anyhow::Result<HashSet<String>>>,
 {
     let conn = get_orm_client_ro().await;
     let Some(env) = synthetics_environments::get_by_id(conn, org_id, env_id)
@@ -647,7 +647,8 @@ pub async fn delete_variable(
     Ok(deleted)
 }
 
-/// A check's resolved set; an environment `readable_envs` withholds contributes no rows.
+/// A check's resolved set; an environment `readable_envs` withholds contributes no rows, and its
+/// error (a permission outage) fails the call instead of hiding rows.
 pub async fn resolved_variables<F, Fut>(
     org_id: &str,
     check_id: &str,
@@ -655,7 +656,7 @@ pub async fn resolved_variables<F, Fut>(
 ) -> anyhow::Result<Option<Vec<ResolvedVariableView>>>
 where
     F: FnOnce(Vec<String>) -> Fut,
-    Fut: Future<Output = HashSet<String>>,
+    Fut: Future<Output = anyhow::Result<HashSet<String>>>,
 {
     let conn = get_orm_client_ro().await;
     let Some(check) = synthetics_checks::get(conn, org_id, check_id)
@@ -675,7 +676,7 @@ where
         .first()
         .and_then(|id| envs.iter().find(|e| &e.id == id));
     let readable = match first {
-        Some(env) => readable_envs(vec![env.fga_key().to_string()]).await,
+        Some(env) => readable_envs(vec![env.fga_key().to_string()]).await?,
         None => HashSet::new(),
     };
     let env_id = first
@@ -698,7 +699,7 @@ pub async fn resolved_variables_grouped<F, Fut>(
 ) -> anyhow::Result<Option<ResolvedVariablesGrouped>>
 where
     F: FnOnce(Vec<String>) -> Fut,
-    Fut: Future<Output = HashSet<String>>,
+    Fut: Future<Output = anyhow::Result<HashSet<String>>>,
 {
     let conn = get_orm_client_ro().await;
     let Some(check) = synthetics_checks::get(conn, org_id, check_id)
@@ -723,7 +724,7 @@ where
     let readable = if named.is_empty() {
         HashSet::new()
     } else {
-        readable_envs(named.iter().map(|env| env.fga_key().to_string()).collect()).await
+        readable_envs(named.iter().map(|env| env.fga_key().to_string()).collect()).await?
     };
     let mut grouped = ResolvedVariablesGrouped::default();
     if check.environments.is_empty() {
@@ -1173,14 +1174,14 @@ async fn usage_views<F, Fut>(
 ) -> anyhow::Result<Vec<SyntheticsVariableView>>
 where
     F: FnOnce(Vec<String>) -> Fut,
-    Fut: Future<Output = HashSet<String>>,
+    Fut: Future<Output = anyhow::Result<HashSet<String>>>,
 {
     let users: Vec<Vec<&Synthetic>> = rows.iter().map(|row| scan.users(row)).collect();
     let ids: BTreeSet<String> = users.iter().flatten().map(|c| c.id.clone()).collect();
     let readable = if ids.is_empty() {
         HashSet::new()
     } else {
-        readable_checks(ids.into_iter().collect()).await
+        readable_checks(ids.into_iter().collect()).await?
     };
     let views = project_views(org_id, rows.iter().copied()).await?;
     Ok(views

@@ -158,7 +158,7 @@ pub(crate) async fn search(
                 user_id.as_deref(),
                 &in_req.query.sql,
             )
-            .await
+            .await?
         }
     };
     request.set_raw_streams(raw_streams);

@@ -20,7 +20,8 @@ use axum::{
 use infra::table::score_configs::ScoreConfig;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions, is_ofga_object_visible},
+    auth::{UserEmail, is_ofga_object_visible, try_check_permissions},
+    authz::unavailable::{SITE_PERMISSION_CHECK, list_error_response, unavailable_response},
     http::map_error_to_http_response,
     llm_evaluations::quality::{
         self, QualityConfigList, QualityError, QualityScorePage, QualityTimeline,
@@ -41,7 +42,7 @@ async fn visible_configs(org_id: &str, user_id: &str) -> Result<impl Fn(&str) ->
         "score_config",
     )
     .await
-    .map_err(|error| MetaHttpResponse::forbidden(error.to_string()))?;
+    .map_err(|error| list_error_response(&error))?;
     let org_id = org_id.to_string();
     Ok(move |entity_id: &str| config_visible(&org_id, entity_id, permitted_objects.as_deref()))
 }
@@ -52,7 +53,7 @@ fn config_visible(org_id: &str, entity_id: &str, permitted_objects: Option<&[Str
 
 /// The per-config grant GetScoreConfig gets; the route itself only checks the org trace grant.
 async fn check_config_access(org_id: &str, entity_id: &str, user_id: &str) -> Result<(), Response> {
-    let allowed = check_permissions(
+    let allowed = try_check_permissions(
         entity_id,
         org_id,
         user_id,
@@ -63,7 +64,8 @@ async fn check_config_access(org_id: &str, entity_id: &str, user_id: &str) -> Re
         false,
         true,
     )
-    .await;
+    .await
+    .map_err(|err| unavailable_response(SITE_PERMISSION_CHECK, err))?;
     require_visible(allowed, entity_id).map_err(quality_error_response)
 }
 

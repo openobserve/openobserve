@@ -17,7 +17,7 @@ const FULL_COUNT = MANIFEST.length;
 const CORE_PLUS_CANARY = [...CONFIG.core_shards, ...CONFIG.always_run].sort();
 const SPEC_TIMES = JSON.parse(fs.readFileSync(path.join(CI_MATRIX_DIR, "ci_spec_times.json"), "utf8")).specs;
 const LANE_BUDGET_SEC = 390;
-const ALERTS_PLUS_CANARY = ["Alerts-Composite-Library", "Alerts-Destinations-Templates", "Alerts-Rules", "Logs-SelectStar"];
+const ALERTS_PLUS_CANARY = ["Alerts-Composite-Library", "Alerts-Destinations-Templates", "Alerts-Form", "Alerts-Rules", "Logs-SelectStar"];
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ci-matrix-test-"));
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));

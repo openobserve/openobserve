@@ -1053,7 +1053,7 @@ pub(crate) async fn views(
     let links = links::list_for_autoresolves(org, &ids).await?;
     let alerts = linked_alerts(org, &links).await?;
     let readable = reader.readable(org, alerts.keys().cloned().collect());
-    let readable = readable.await?;
+    let readable = readable.await.map_err(SavedError::Db)?;
     let last_runs = last_runs(org, &ids).await?;
     let mut linked = saved_triggers(links, &alerts, &readable, last_runs);
     let mut out = Vec::with_capacity(rows.len());
