@@ -3484,9 +3484,9 @@ mod tests {
         let filtered = get_user_roles_by_org_id(roles, Some("org1"));
 
         assert_eq!(filtered.len(), 2);
-        assert!(filtered.contains(&"admin".to_string()));
-        assert!(filtered.contains(&"editor".to_string()));
-        assert!(!filtered.contains(&"viewer".to_string()));
+        assert!(filtered.iter().any(|r| r == "admin"));
+        assert!(filtered.iter().any(|r| r == "editor"));
+        assert!(!filtered.iter().any(|r| r == "viewer"));
     }
 
     #[cfg(feature = "enterprise")]

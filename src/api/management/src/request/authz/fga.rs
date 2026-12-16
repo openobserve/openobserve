@@ -2446,10 +2446,10 @@ mod tests {
         };
         let all: Vec<&Resource> = OFGA_MODELS.values().collect();
         let off = hide_slack_unless_enabled(all.clone(), false);
-        assert!(!keys(&off).contains(&"slack_integration".to_string()));
+        assert!(!keys(&off).iter().any(|k| k == "slack_integration"));
         assert_eq!(off.len(), all.len() - 1);
         let on = hide_slack_unless_enabled(all.clone(), true);
-        assert!(keys(&on).contains(&"slack_integration".to_string()));
+        assert!(keys(&on).iter().any(|k| k == "slack_integration"));
         assert_eq!(on.len(), all.len());
     }
 
