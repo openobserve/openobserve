@@ -120,8 +120,8 @@ pub async fn resolve_and_audit(
     raw
 }
 
-/// The protected streams `sql` reads that `user_id` may read unredacted; a stream that is
-/// refused, or whose Check OpenFGA cannot answer, is left out so the scanning node redacts it.
+/// The protected streams `sql` reads that `user_id` may read unredacted; a refused stream, and
+/// every stream from the first Check OpenFGA cannot answer on, is left out so it is redacted.
 #[cfg(feature = "enterprise")]
 pub async fn resolve(
     org_id: &str,
@@ -238,8 +238,11 @@ async fn raw_for<A: RawAccess>(
         match access.may_read_raw_logs(name).await {
             Ok(true) => raw.insert(*stype, name),
             Ok(false) => {}
-            // Redacting is the fail-closed answer, and it keeps the search answering.
-            Err(err) => log::warn!("[RAW_STREAMS] raw-read check on {name} unavailable: {err:?}"),
+            // Redacting is the fail-closed answer; stopping spares the search a timeout per stream.
+            Err(err) => {
+                log::warn!("[RAW_STREAMS] raw-read check on {name} unavailable: {err:?}");
+                break;
+            }
         }
     }
     raw
@@ -346,6 +349,7 @@ mod tests {
         rbac: bool,
         granted: HashSet<&'static str>,
         failing: HashSet<&'static str>,
+        asked: std::cell::Cell<usize>,
     }
 
     #[cfg(feature = "enterprise")]
@@ -361,6 +365,7 @@ mod tests {
         }
 
         async fn may_read_raw_logs(&self, stream: &str) -> Result<bool, &'static str> {
+            self.asked.set(self.asked.get() + 1);
             if self.failing.contains(stream) {
                 return Err("timeout");
             }
@@ -384,6 +389,7 @@ mod tests {
             rbac: true,
             granted: granted.iter().copied().collect(),
             failing: HashSet::new(),
+            asked: Default::default(),
         }
     }
 
@@ -417,6 +423,7 @@ mod tests {
             rbac: false,
             granted: HashSet::new(),
             failing: HashSet::new(),
+            asked: Default::default(),
         };
         let raw = raw_for(&protected(), &root).await;
         assert_eq!(raw.to_vec().len(), 3);
@@ -441,6 +448,7 @@ mod tests {
             rbac: true,
             granted: HashSet::new(),
             failing: HashSet::new(),
+            asked: Default::default(),
         };
         assert_eq!(raw_covers(&protected(), &root).await, Ok(true));
         let logs_only = &protected()[..2];
@@ -470,6 +478,16 @@ mod tests {
         flaky.failing.insert("billing");
         let raw = raw_for(logs_only, &flaky).await;
         assert_eq!(raw.to_vec(), vec!["logs/app".to_string()]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_outage_stops_the_raw_read_checks_and_redacts_the_rest() {
+        let logs_only = &protected()[..2];
+        let mut down = user(&["app", "billing"]);
+        down.failing.extend(["app", "billing"]);
+        assert!(raw_for(logs_only, &down).await.is_empty());
+        assert_eq!(down.asked.get(), 1);
     }
 
     #[tokio::test]
