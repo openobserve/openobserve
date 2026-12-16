@@ -3173,6 +3173,8 @@ where
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = BulkDeleteAlertResponse),
         (status = 500, description = "Failure",  content_type = "application/json", body = ()),
+        (status = 503, description = "Permission service unavailable; the alerts deleted before the outage are not listed in the body", body = inline(openobserve_core::authz::list::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "delete"})),
