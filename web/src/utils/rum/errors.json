@@ -69,7 +69,7 @@
       "queryType": "sql",
       "queries": [
         {
-          "query": "SELECT SPLIT_PART(view_url, '?', 1) as \"x_axis_1\", count(*) as \"y_axis_1\"  FROM \"_rumdata\" where type='error' and service in ($service) and env in ($env) and version in ($version) GROUP BY x_axis_1 ORDER BY x_axis_1",
+          "query": "SELECT SPLIT_PART(view_url, '?', 1) as \"x_axis_1\", count(*) as \"y_axis_1\"  FROM \"_rumdata\" where type='error' and service in ($service) and env in ($env) and version in ($version) GROUP BY x_axis_1 ORDER BY y_axis_1 DESC",
           "customQuery": true,
           "fields": {
             "stream": "_rumdata",
