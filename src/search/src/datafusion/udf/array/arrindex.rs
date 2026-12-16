@@ -50,7 +50,6 @@ pub static ARR_INDEX_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
 
 /// arrindex function for datafusion
 pub fn arr_index_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
-    log::debug!("Inside arrindex");
     if args.len() < 2 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(

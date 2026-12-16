@@ -47,7 +47,6 @@ pub static CAST_TO_ARR_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
 /// cast_to_arr function for datafusion
 pub fn cast_to_arr_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
     let args = ColumnarValue::values_to_arrays(args)?;
-    log::debug!("Inside cast_to_arr_impl");
     if args.len() != 1 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(

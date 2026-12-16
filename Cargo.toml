@@ -41,6 +41,7 @@ cloud = [
     "openobserve-jobs/cloud",
 ]
 mimalloc = ["dep:mimalloc"]
+mimalloc-override = ["mimalloc", "mimalloc/override"]
 jemalloc = ["dep:tikv-jemallocator"]
 cpu-profiling = [
     "openobserve-api-http/cpu-profiling",
@@ -629,10 +630,8 @@ utoipa-swagger-ui = { version = "9", features = ["axum", "vendored"] }
 uuid = { version = "1.20", features = ["v7"] }
 vector-enrichment = { version = "0.1.0", package = "enrichment", git = "https://github.com/openobserve/vector", branch = "branch-v0.54" }
 vrl = { version = "0.31", features = [
-    "arbitrary",
     "value",
     "compiler",
-    "test",
 ] }
 zeroize = { version = "1.9", features = ["serde"] }
 zip = "9.0"

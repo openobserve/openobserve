@@ -40,6 +40,12 @@ use utoipa::OpenApi;
 #[cfg(feature = "enterprise")]
 use {config::Config, o2_enterprise::enterprise::common::config::O2Config};
 
+#[cfg(all(
+    feature = "mimalloc-override",
+    any(feature = "jemalloc", feature = "profiling")
+))]
+compile_error!("features `mimalloc-override` and `jemalloc`/`profiling` are mutually exclusive");
+
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

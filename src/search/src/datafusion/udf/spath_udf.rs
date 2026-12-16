@@ -47,7 +47,6 @@ pub static SPATH_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
 
 /// arrjoin function for datafusion
 pub fn spath_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
-    log::debug!("Inside spath");
     if args.len() != 2 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(
