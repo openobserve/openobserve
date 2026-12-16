@@ -2886,9 +2886,10 @@ export default defineComponent({
     });
 
     const showSql = ref(false);
-    // A realtime alert checks each event as it arrives and runs no SQL.
+    // A realtime alert checks each event as it arrives and runs no SQL; without a stream there is none yet.
     const showsSqlPeek = computed(
       () =>
+        !!alertForm.formData.value.stream_name &&
         alertForm.formData.value.is_real_time !== "true" &&
         !alertForm.isAnomalyMode.value &&
         !isCompositeMode.value &&

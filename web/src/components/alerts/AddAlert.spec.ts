@@ -4945,9 +4945,10 @@ describe("AddAlert (OForm owner)", () => {
       expect(find("add-alert-sql-preview-empty")).toBeNull();
     });
 
-    it("shows on a new alert's Count events sentence too", async () => {
+    it("shows on a new alert's Count events sentence too, once a stream is picked", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
+      expect(find("add-alert-show-sql-toggle")).toBeNull();
       wrapper.vm.form.setFieldValue("stream_name", "payments");
       await flushPromises();
       expect(wrapper.vm.showsSentence).toBe(true);
