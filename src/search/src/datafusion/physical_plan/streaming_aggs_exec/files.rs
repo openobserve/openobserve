@@ -32,20 +32,9 @@ use tokio::sync::mpsc;
 
 pub const STREAMING_AGGS_CACHE_DIR: &str = "aggregations";
 
-#[derive(Debug)]
-pub struct RecordBatchCacheRequest {
-    pub streaming_id: String,
-    pub file_path: String,
-    pub schema: SchemaRef,
-    pub records: Vec<Arc<RecordBatch>>,
-    pub overwrite_cache: bool,
-}
-
-// Global queue for cache requests
 static CACHE_QUEUE: LazyLock<mpsc::UnboundedSender<(String, String)>> = LazyLock::new(|| {
     let (sender, mut receiver) = mpsc::unbounded_channel::<(String, String)>();
 
-    // Spawn background task to process cache requests
     tokio::spawn(async move {
         while let Some((streaming_id, file_key)) = receiver.recv().await {
             log::debug!("[streaming_id: {streaming_id}] Received cache request");
@@ -64,23 +53,21 @@ async fn load_record_batches_file_to_disk_cache(
     streaming_id: &str,
     file_key: &str,
 ) -> Result<(), std::io::Error> {
-    // Skip caching if record batch for the time range is already cached
     let Some(file_path) = disk::get_file_path(file_key) else {
-        return Ok(()); // no need to cache, it's not a valid file path
+        return Ok(());
     };
     let Some(file_meta) = config::utils::file::get_file_meta(&file_path).ok() else {
-        return Ok(()); // no need to cache, it's not a valid file path
+        return Ok(());
     };
     let file_size = file_meta.len();
     if file_size == 0 {
-        return Ok(()); // no need to cache, it's not a valid file
+        return Ok(());
     }
 
     log::debug!(
         "load_record_batches_file_to_disk_cache: streaming_id: {streaming_id}, file_key: {file_key}, file_size: {file_size}"
     );
 
-    // set to disk cache
     disk::set_size(file_key, file_size as usize)
         .await
         .map_err(|e| std::io::Error::other(format!("Failed to set size to disk cache: {e}")))?;
@@ -88,22 +75,16 @@ async fn load_record_batches_file_to_disk_cache(
     Ok(())
 }
 
-// Main handler to write record batches to disk
+/// Writes a window's states to `file_key` and registers the file with the disk cache.
 pub fn cache_record_batches_to_disk(
-    request: RecordBatchCacheRequest,
+    streaming_id: &str,
+    file_key: &str,
+    schema: SchemaRef,
+    records: Vec<Arc<RecordBatch>>,
+    overwrite_cache: bool,
 ) -> Result<(), std::io::Error> {
     let start = std::time::Instant::now();
-    let RecordBatchCacheRequest {
-        streaming_id,
-        file_path,
-        schema,
-        records,
-        overwrite_cache,
-    } = request;
-
-    // Skip caching if record batch for the time range is already cached
-    let file_key = file_path.clone();
-    let Some(file_path) = disk::get_file_path(&file_path) else {
+    let Some(file_path) = disk::get_file_path(file_key) else {
         return Err(std::io::Error::other(
             "ZO_DISK_CACHE_ENABLED is not enabled",
         ));
@@ -130,7 +111,6 @@ pub fn cache_record_batches_to_disk(
         .map(|r| Arc::new(gc_string_view_batch(r)))
         .collect::<Vec<Arc<RecordBatch>>>();
 
-    // Serialize the record batches into bytes
     let data = match serialize_record_batches(schema, batches) {
         Ok(data) => data,
         Err(e) => {
@@ -139,9 +119,7 @@ pub fn cache_record_batches_to_disk(
         }
     };
 
-    // create the directory if it doesn't exist
     std::fs::create_dir_all(Path::new(&file_path).parent().unwrap())?;
-    // write the data to the file
     match config::utils::file::put_file_contents(&file_path, &data) {
         Ok(_) => {
             log::info!(
@@ -149,9 +127,8 @@ pub fn cache_record_batches_to_disk(
                 start.elapsed().as_millis()
             );
 
-            // add to cache list
-            // Send to background queue (non-blocking)
-            if let Err(e) = CACHE_QUEUE.send((streaming_id.clone(), file_key)) {
+            // Registering the size is async, so a background task does it.
+            if let Err(e) = CACHE_QUEUE.send((streaming_id.to_string(), file_key.to_string())) {
                 log::error!(
                     "[streaming_id: {streaming_id}] Failed to queue cache file to disk: {file_path}, error: {e:?}",
                 );
@@ -168,7 +145,6 @@ pub fn cache_record_batches_to_disk(
     }
 }
 
-// write to arrow ipc format
 fn serialize_record_batches(
     schema: SchemaRef,
     batches: Vec<Arc<RecordBatch>>,
@@ -249,21 +225,8 @@ pub fn get_record_batches(
     Ok(batches)
 }
 
-/// Recursively checks if two data types need casting and performs the cast if needed.
-/// This function handles:
-/// - String type conversions (Utf8, LargeUtf8, Utf8View)
-/// - Nested List types (recursively checks inner types)
-/// - Nested Struct types (recursively checks field types)
-/// - Other types (returns None if no cast needed)
-///
-/// # Arguments
-/// * `array` - The array to potentially cast
-/// * `from_type` - The source data type
-/// * `to_type` - The target data type
-///
-/// # Returns
-/// * `Some(ArrayRef)` - If casting was needed and successful
-/// * `None` - If no casting is needed (types are compatible)
+/// Casts a cached column to the type the plan now expects, through lists and structs; `None`
+/// when the types already match.
 fn cast_array_recursive(
     array: &ArrayRef,
     from_type: &DataType,
@@ -345,7 +308,6 @@ fn cast_array_recursive(
     }
 }
 
-/// Helper function to check if two types need recursive casting
 fn needs_recursive_cast(from_type: &DataType, to_type: &DataType) -> bool {
     if from_type == to_type {
         return false;
@@ -383,27 +345,8 @@ fn needs_recursive_cast(from_type: &DataType, to_type: &DataType) -> bool {
     }
 }
 
-/// refer to: https://github.com/apache/datafusion/pull/11587
-/// Heuristically compact `StringViewArray`s to reduce memory usage, if needed
-///
-/// Decides when to consolidate the StringView into a new buffer to reduce
-/// memory usage and improve string locality for better performance.
-///
-/// This differs from `StringViewArray::gc` because:
-/// 1. It may not compact the array depending on a heuristic.
-/// 2. It uses a precise block size to reduce the number of buffers to track.
-///
-/// # Heuristic
-///
-/// If the average size of each view is larger than 32 bytes, we compact the array.
-///
-/// `StringViewArray` include pointers to buffer that hold the underlying data.
-/// One of the great benefits of `StringViewArray` is that many operations
-/// (e.g., `filter`) can be done without copying the underlying data.
-///
-/// However, after a while (e.g., after `FilterExec` or `HashJoinExec`) the
-/// `StringViewArray` may only refer to a small portion of the buffer,
-/// significantly increasing memory usage.
+/// Compacts string views that point into large shared buffers before they are written, as
+/// DataFusion does (apache/datafusion#11587).
 fn gc_string_view_batch(batch: &RecordBatch) -> RecordBatch {
     let new_columns: Vec<ArrayRef> = batch
         .columns()

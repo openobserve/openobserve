@@ -30,8 +30,7 @@ use parking_lot::Mutex;
 
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
     files::{
-        RecordBatchCacheRequest, cache_record_batches_to_disk,
-        generate_aggregation_cache_file_name, get_cache_file_path,
+        cache_record_batches_to_disk, generate_aggregation_cache_file_name, get_cache_file_path,
     },
     merge::cache_buf::CacheBuf,
     state::{StreamingAggsState, WindowFile},
@@ -103,15 +102,15 @@ impl MonitorStream {
             durable,
         );
         let file_path = get_cache_file_path(&self.state.cache_dir, &file_name);
-        let request = RecordBatchCacheRequest {
-            streaming_id: self.state.id.clone(),
-            file_path: file_path.clone(),
-            schema: self.schema.clone(),
-            records: self.root_cache_buf.lock().take_data(),
-            overwrite_cache: self.state.overwrite_cache,
-        };
+        let records = self.root_cache_buf.lock().take_data();
         let start = std::time::Instant::now();
-        match cache_record_batches_to_disk(request) {
+        match cache_record_batches_to_disk(
+            &self.state.id,
+            &file_path,
+            self.schema.clone(),
+            records,
+            self.state.overwrite_cache,
+        ) {
             Ok(()) => self.state.add_file(&file_path, !durable),
             Err(e) => log::error!(
                 "[streaming_id: {}] Error caching streaming aggs record batches to disk file: {file_path}, error: {e:?}",
