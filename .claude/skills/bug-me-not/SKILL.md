@@ -93,6 +93,7 @@ The Bug Description is always a checklist, even for one problem:
 - Priority rubric: **P0** data loss or a whole feature unusable (a security bug never gets here, see above); **P1** core path broken with no reasonable workaround; **P2** real bug with a workaround or limited blast radius; **P3** minor, cosmetic, or edge case. Only P2/P3 items are ever considered for autofix, so do not downgrade an item to get it fixed.
 - Under each item, a collapsed `<details>` block with exactly three parts: **Where:** list EVERY repo-relative file path the fix touches (backticked) + function names (`` `web/src/components/Foo.vue` → `onSave()` ``) and the mechanism — autofix triage declines items touching more than 3 files, so completeness matters; **Proposed fix:** the concrete change; **How to verify:** one line, the check or unit test that proves the fix.
 - Markdown gotchas: a blank line after `<summary>…</summary>` so the inner markdown renders, and the whole `<details>` block indented 2 spaces so it stays inside the list item.
+- Media: one placeholder line per file right where it belongs, ``📎 _drop `<name>.png` here_``, indented 2 spaces inside an item. `<name>` is short with no spaces; step 6d attaches the file under it.
 - Refer to other items as "item N", never `#N` (that links an issue).
 
 ````markdown
@@ -114,7 +115,7 @@ The Bug Description is always a checklist, even for one problem:
 
 - [ ] **`P<n>` · <next problem, same shape>** …
 
-<Only when media was given:> _A screenshot/recording demonstrating this is available and will be attached to this issue._
+<Only when media was given and not placed inside an item:> 📎 _drop `<name>.png` here_
 
 ### Priority
 
@@ -157,7 +158,7 @@ Browser: <if known, else Unknown>
 
 Stay grounded in what you saw and what the code says. Never invent versions, commits, or environments.
 
-**6. File, set the type, triage.**
+**6. File, set the type, triage, attach media.**
 
 a. Write the body with the Write tool to `<tmp>/body.md` in a fresh temp directory and create the issue. Text you or the user wrote never goes into a double-quoted argument, where backticks and `$(...)` would execute: the title goes in single quotes, with any `'` in it written as `'\''`, and the body only via `--body-file`. Title: area first, then the symptom, e.g. `IAM Roles > Users: info (ⓘ) icon next to user name does nothing on hover or click`.
 ```bash
@@ -175,12 +176,19 @@ Confirm the response shows `issueType.name == "Bug"`. Repo automation may alread
 
 c. Run autofix triage on the new issue: follow `/bounty-board triage <REPO> <N>` (`.claude/skills/bounty-board/SKILL.md`), where `<REPO>` is `openobserve` or the private repo name from the config. Run it for every filed issue, including one whose items are all P0/P1: triage then declines them all and the issue gets `autofix-declined` and the standard verdict comment, so every `bug-me-not` issue ends up in the same state. Triage shows its comment and asks before posting. If the bounty-board skill is not present in this checkout (`git pull` main), say so and leave the issue untriaged; never fix anything from here.
 
+d. Attach the media (skip when none was given). `gh` cannot upload files, so the user drops them once and you put them in place. The same flow works for a comment you posted (e.g. a retest): use the comment's text and PATCH it instead.
+1. Copy every file still to attach into a fresh `<tmp>/attach/` under its placeholder name, run `open "<tmp>/attach"`, and ask the user to select all, drop them into ONE new comment on issue `<N>`, post it, and say done.
+2. Back up the text first: `gh issue view <N> --repo 'openobserve/<REPO>' --json body -q .body > "<tmp>/orig.md"` (a comment: `gh api 'repos/openobserve/<REPO>/issues/comments/<id>' -q .body`). Fetch the scratch comment: the newest one by your login in `gh api 'repos/openobserve/<REPO>/issues/<N>/comments' --paginate`.
+3. Each `<img … alt="<name>" src="https://github.com/user-attachments/assets/…">` in it (alt = file name without extension) replaces the line ``📎 _drop `<name>.png` here_`` as `<img width="800" alt="<name>" src="<src>" />`, same indent. A recording drops as a bare `user-attachments` URL with no name: attach one per scratch comment and put the URL on its placeholder line. An image with no matching placeholder, or a placeholder with no image: report it, never guess.
+4. Write the result to `<tmp>/new.md` and apply it: `gh issue edit <N> --repo 'openobserve/<REPO>' --body-file "<tmp>/new.md"` (a comment: `gh api -X PATCH 'repos/openobserve/<REPO>/issues/comments/<id>' -F body=@"<tmp>/new.md"`).
+5. Re-fetch and confirm no `📎` remains and every image is present. Only then delete the scratch comment (`gh api -X DELETE 'repos/openobserve/<REPO>/issues/comments/<scratch id>'`), and only if it is yours and holds nothing but those images and whitespace; otherwise leave it and say why.
+
 **7. Report.**
 - The issue URL.
 - One line on what you verified from the media, or that it was text-only.
 - Repo, edition, priority, severity, regression, affected areas.
 - The triage outcome: posted (accepted items or declined), skipped by the user, or not run and why.
-- Media: `gh` cannot upload images or videos. Give the original media path and ask the user to drag it into the issue. Offer `open <media>` and `gh issue view <N> --repo 'openobserve/<REPO>' --web` so both are ready side by side.
+- Media: the step 6d outcome: files placed, `📎` left (0) and whether the scratch comment was deleted; or skipped and why (no media, user declined, a mismatch left as reported).
 
 ## Rules
 
