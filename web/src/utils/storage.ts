@@ -165,9 +165,6 @@ export const useLocalWrapTracesContent = (val = "", isDelete = false) => {
 export const useLocalHideInternalStreams = (key: string, val: "" | "true" | "false" = "") =>
   useLocalStorage(key, val) as Ref<string | null> | undefined;
 
-export const useLocalRumSessionUserLabelOrder = (key: string, value = "") =>
-  useLocalStorage(key, value) as Ref<string | null> | undefined;
-
 /** Reads (no `ids`) or writes the MCPs a person last chose for an alert's AutoResolve, under `key`. */
 export const useLocalAutoResolveMcps = (key: string, ids: readonly string[] | "" = "") =>
   useLocalStorage(key, ids, false, true) as Ref<string[] | null> | undefined;

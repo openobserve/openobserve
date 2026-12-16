@@ -9,7 +9,6 @@ import { PA_ROUTES } from "@/utils/rum/productAnalyticsRoutes";
 import ShareButton from "@/components/common/ShareButton.vue";
 import searchService from "@/services/search";
 import analytics from "@/services/product_analytics";
-import OSelect from "@/lib/forms/Select/OSelect.vue";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -155,7 +154,6 @@ describe("AppSessions.vue", () => {
         selectedOrganization: {
           identifier: "test-org-123",
         },
-        userInfo: { email: "viewer@example.com" },
         zoConfig: {
           timestamp_column: "_timestamp",
         },
@@ -727,11 +725,7 @@ describe("AppSessions.vue", () => {
   });
 
   describe("session user labels", () => {
-    const orderStorageKey = "o2:rumSessionUserLabelOrder:viewer%40example.com:test-org-123";
-
-    afterEach(() => localStorage.removeItem(orderStorageKey));
-
-    it("renders and sorts by the preferred identity without repeating the search", async () => {
+    it("displays and sorts by email, then name, then ID without a label picker", async () => {
       const search = vi.mocked(searchService.search);
       const originalSearch = search.getMockImplementation();
       await flushPromises();
@@ -752,11 +746,12 @@ describe("AppSessions.vue", () => {
           hits: request.query.query.sql?.includes("GROUP BY session_id")
             ? [
                 {
-                  session_id: "named-user",
+                  session_id: "email-user",
                   user_name: "Jane Doe",
                   user_email: "jane@example.com",
                   user_id: "user-1",
                 },
+                { session_id: "named-user", user_email: " ", user_name: "Ada" },
                 { session_id: "identified-user", user_name: "  ", user_id: "user-2" },
                 { session_id: "anonymous-user" },
               ]
@@ -768,27 +763,23 @@ describe("AppSessions.vue", () => {
         wrapper.vm.getSessions();
         await flushPromises();
 
-        const userLabels = () =>
-          wrapper.findAll('[data-test="rum-app-sessions-user-label"]').map((cell) => cell.text());
+        const userLabels = wrapper
+          .findAll('[data-test="rum-app-sessions-user-label"]')
+          .map((cell) => cell.text());
         const labelColumn = wrapper.vm.tableColumns.find(
           (column: { id: string }) => column.id === "session",
         );
-        const sortValues = () =>
-          wrapper.vm.tableRows.map((row: Record<string, unknown>) => row[labelColumn.accessorKey]);
+        const sortValues = wrapper.vm.tableRows.map(
+          (row: Record<string, unknown>) => row[labelColumn.accessorKey],
+        );
         const query = search.mock.calls[0][0].query.query.sql;
         expect(query).toMatch(/\busr_name\b.*\buser_name\b/i);
         expect(query).toMatch(/\busr_id\b.*\buser_id\b/i);
-        expect(userLabels()).toEqual(["Jane Doe", "user-2", "Unknown"]);
-        expect(sortValues()).toEqual(userLabels());
-
-        const order = wrapper.getComponent(OSelect);
-        const searchCount = search.mock.calls.length;
-        order.vm.$emit("update:modelValue", "email-name-id");
-        await flushPromises();
-
-        expect(userLabels()).toEqual(["jane@example.com", "user-2", "Unknown"]);
-        expect(sortValues()).toEqual(userLabels());
-        expect(search).toHaveBeenCalledTimes(searchCount);
+        expect(userLabels).toEqual(["jane@example.com", "Ada", "user-2", "Unknown"]);
+        expect(sortValues).toEqual(userLabels);
+        expect(wrapper.find('[data-test="rum-app-sessions-user-label-order"]').exists()).toBe(
+          false,
+        );
       } finally {
         if (originalSearch) search.mockImplementation(originalSearch);
       }

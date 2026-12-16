@@ -15,26 +15,45 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  RUM_SESSION_USER_LABEL_ORDERS,
+  firstRumEventIdentity,
   resolveRumSessionUserLabel,
   rumSessionUserIdentitySelect,
 } from "./sessionUserIdentity";
 
-const identity = { user_name: " Ada ", user_email: "ada@example.test", user_id: "42" };
-
 describe("RUM session user labels", () => {
-  it.each(RUM_SESSION_USER_LABEL_ORDERS)("uses the first configured field in %s", (order) => {
-    const first = order.split("-")[0] as "name" | "email" | "id";
-    expect(resolveRumSessionUserLabel(identity, order)).toBe(identity[`user_${first}`].trim());
+  it.each([
+    [{ user_email: " ada@example.test ", user_name: "Ada", user_id: "42" }, "ada@example.test"],
+    [{ user_email: " \t\n ", user_name: " Ada ", user_id: "42" }, "Ada"],
+    [{ user_name: " ", user_id: " 42 " }, "42"],
+    [{ user_email: null, user_name: " ", user_id: "" }, null],
+  ] as const)("resolves %o in email, name, ID order", (identity, expected) => {
+    expect(resolveRumSessionUserLabel(identity)).toBe(expected);
   });
 
-  it("uses the requested fallback order and skips blank values", () => {
-    const withoutName = { ...identity, user_name: " \t\n " };
-    expect(resolveRumSessionUserLabel(withoutName, "name-id-email")).toBe("42");
-    expect(resolveRumSessionUserLabel(withoutName, "name-email-id")).toBe("ada@example.test");
-    expect(
-      resolveRumSessionUserLabel({ user_email: " ", user_name: null }, "name-email-id"),
-    ).toBeNull();
+  it("uses the earliest nonblank value across the breadcrumb and failed request batches", () => {
+    const breadcrumbs = [
+      { date: 10, usr_name: " " },
+      { date: 30, usr_name: "Later" },
+    ];
+    const failedRequests = [{ date: 20, usr_name: " Earlier " }];
+    expect(firstRumEventIdentity([...breadcrumbs, ...failedRequests], {})).toEqual({
+      user_name: "Earlier",
+    });
+  });
+
+  it("skips malformed identity fields without rendering their string representations", () => {
+    const rows = [{ usr_email: false, usr_name: { value: "Ada" }, usr_id: 0 }];
+    expect(firstRumEventIdentity(rows, {})).toEqual({ user_id: "0" });
+  });
+
+  it("keeps the first label across polls until a higher priority field arrives", () => {
+    const previous = { user_name: "First" };
+    expect(firstRumEventIdentity([{ usr_name: "Later", usr_id: "42" }], previous)).toEqual(
+      previous,
+    );
+    expect(firstRumEventIdentity([{ usr_email: "new@example.test" }], previous)).toEqual({
+      user_email: "new@example.test",
+    });
   });
 
   it("emits typed nulls for missing columns and normalizes present values before aggregation", () => {

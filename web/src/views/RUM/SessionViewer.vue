@@ -326,7 +326,6 @@ import { sessionEventsProbeSql, type StepKind } from "@/utils/rum/productAnalyti
 import { MAX_KEY_LENGTH } from "@/utils/rum/productAnalyticsModel";
 import ShareButton from "@/components/common/ShareButton.vue";
 import useRum from "@/composables/rum/useRum";
-import { useRumSessionUserLabelOrder } from "@/composables/rum/useRumSessionUserLabelOrder";
 import useSessionHeatmap from "@/composables/rum/useSessionHeatmap";
 import analytics from "@/services/product_analytics";
 
@@ -339,9 +338,8 @@ import {
 } from "@/utils/zincutils";
 import { sqlEquals, sqlIn } from "@/utils/query/sqlFilterBuilder";
 import {
-  RUM_SESSION_USER_IDENTITY_COLUMNS,
+  firstRumEventIdentity,
   resolveRumSessionUserLabel,
-  rumSessionUserIdentitySelect,
   type RumSessionUserIdentity,
 } from "@/utils/rum/sessionUserIdentity";
 import { collapseViewDocuments } from "@/utils/rum/viewDocuments";
@@ -662,7 +660,7 @@ const sessionMetadata = ref({
   country: "",
   id: "",
 });
-const userLabelOrder = useRumSessionUserLabelOrder();
+const eventIdentity = shallowRef<RumSessionUserIdentity>({});
 const organizationIdentifier = computed(() => store.state.selectedOrganization.identifier);
 const selectedSessionInScope = () => {
   const selected = sessionState.data.selectedSession;
@@ -678,7 +676,9 @@ const sessionDetails = computed(() => {
   const identity = sessionMetadata.value.id ? selectedSessionInScope() : undefined;
   return {
     ...sessionMetadata.value,
-    user_label: resolveRumSessionUserLabel(identity ?? {}, userLabelOrder.value),
+    user_label: identity
+      ? (resolveRumSessionUserLabel(identity) ?? resolveRumSessionUserLabel(eventIdentity.value))
+      : null,
   };
 });
 
@@ -870,15 +870,18 @@ async function ensureReplaySchema(): Promise<StreamLookup> {
   return readStreamSchema("_sessionreplay");
 }
 
-async function rumColumns(): Promise<Record<string, boolean>> {
-  try {
-    const stream = await getStream("_rumdata", "logs", true);
-    return Object.fromEntries(
-      (stream?.schema ?? []).map(({ name }: { name: string }) => [name, true]),
-    );
-  } catch {
-    return {};
-  }
+let viewerColumns: Promise<Record<string, boolean>> | undefined;
+
+function rumColumns(): Promise<Record<string, boolean>> {
+  viewerColumns ??= getStream("_rumdata", "logs", true)
+    .then((stream) =>
+      Object.fromEntries((stream?.schema ?? []).map(({ name }: { name: string }) => [name, true])),
+    )
+    .catch(() => {
+      viewerColumns = undefined;
+      return {};
+    });
+  return viewerColumns;
 }
 
 const readUserIdentity = (hit: RumSessionUserIdentity) => ({
@@ -922,7 +925,7 @@ async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> 
       start_time: Number(hit.start_time),
       end_time: Number(hit.end_time),
       time_spent: existingSpent > 0 ? existingSpent : Number(hit.end_time) - Number(hit.start_time),
-      ...readUserIdentity(hit),
+      ...(stored && resolveRumSessionUserLabel(stored) ? {} : readUserIdentity(hit)),
       source: hit.source,
       replay_start: null,
     };
@@ -932,40 +935,6 @@ async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> 
     return searchErrorCode(e) === SEARCH_STREAM_NOT_FOUND ? "missing" : "failed";
   } finally {
     isLoading.value.pop();
-  }
-}
-
-async function loadReplayUserIdentity(
-  id: string,
-  window: QueryWindow,
-  columns: ReturnType<typeof rumColumns>,
-): Promise<void> {
-  console.debug("Loading replay session user identity");
-  const org = organizationIdentifier.value;
-  try {
-    const schema = await columns;
-    if (
-      cancelled ||
-      organizationIdentifier.value !== org ||
-      !RUM_SESSION_USER_IDENTITY_COLUMNS.some((field) => schema[field])
-    )
-      return;
-    const fields = rumSessionUserIdentitySelect(schema).join(", ");
-    const sql = `SELECT ${fields} FROM "_rumdata" WHERE ${sqlEquals("session_id", id)}`;
-    const { hits, complete } = await runStreamQuery(buildSegmentRequest(sql, 0, 1, window), "logs");
-    const current = selectedSessionInScope();
-    if (cancelled || organizationIdentifier.value !== org || current?.session_id !== id) return;
-    if (!complete) {
-      console.warn("Replay session user identity search returned an incomplete result");
-      return;
-    }
-    // Streaming aggregates replace previous partitions with the cumulative value.
-    const hit = hits.at(-1);
-    if (hit) Object.assign(current, readUserIdentity(hit));
-  } catch (error) {
-    if (!cancelled) {
-      console.warn("Failed to load replay session user identity", { code: searchErrorCode(error) });
-    }
   }
 }
 
@@ -980,12 +949,6 @@ const failSessionLoad = () => {
 async function openSession(): Promise<void> {
   const org = organizationIdentifier.value;
   const isCurrent = () => !cancelled && organizationIdentifier.value === org;
-  const stored = selectedSessionInScope();
-  const hasCachedIdentity =
-    stored?.identity_from_list === true &&
-    ["user_name", "user_email", "user_id"].every((field) => Object.hasOwn(stored, field)) &&
-    !!resolveRumSessionUserLabel(stored, userLabelOrder.value);
-  if (stored) delete stored.identity_from_list;
   const replay = await ensureReplaySchema();
   if (!isCurrent()) return;
   if (replay === "failed") return failSessionLoad();
@@ -1007,13 +970,10 @@ async function openSession(): Promise<void> {
     return;
   }
   // The events' window, so the Traces tab lists the calls the breadcrumbs show.
-  const window = serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
-  rumWindowUs.value = window;
-  const columns = rumColumns();
+  rumWindowUs.value = serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
   openEventSeek();
   getSessionSegments();
-  getSessionEvents(columns);
-  if (!hasCachedIdentity) void loadReplayUserIdentity(sessionId.value, window, columns);
+  getSessionEvents();
 }
 
 onBeforeMount(async () => {
@@ -1837,9 +1797,9 @@ const fetchEventPages = async (sql: string, window: QueryWindow) => {
 };
 
 // Mobile streams, and streams with no resources yet, lack these columns; that must not cost the other events.
-const fetchFailedRequests = async (window: QueryWindow, schema = rumColumns()) => {
+const fetchFailedRequests = async (window: QueryWindow) => {
   try {
-    const columns = await schema;
+    const columns = await rumColumns();
     if (!columns.resource_status_code || !columns.resource_type) return [];
     return await fetchEventPages(failedRequestsSql(), window);
   } catch (error) {
@@ -2190,6 +2150,10 @@ const isNewerRumEvent = (key: string, hit: any, field: string) => {
 
 // A re-sent view merges into the stored one (latest document, earliest date), because a view is updated under the same view_id; other rows are kept once.
 const addRumEvents = (hits: any[]) => {
+  const selected = selectedSessionInScope();
+  if (!cancelled && selected && !resolveRumSessionUserLabel(selected)) {
+    eventIdentity.value = firstRumEventIdentity(hits, eventIdentity.value);
+  }
   const start = Number(sessionState.data.selectedSession?.start_time);
   const field = timestampField();
   let changed = false;
@@ -2237,12 +2201,12 @@ const publishEvents = () => {
 };
 
 // Paged in full, because the live cursor is the largest arrival time seen and a cut-off first page would skip the rest.
-const getSessionEvents = (columns = rumColumns()) => {
+const getSessionEvents = () => {
   isLoading.value.push(true);
   eventsLoading.value = true;
   Promise.all([
     fetchEventPages(rumEventsSql(), serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
-    fetchFailedRequests(serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US), columns),
+    fetchFailedRequests(serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
   ])
     .then(([hits, failed]: [any[], any[]]) => {
       addRumEvents([...hits, ...failed]);

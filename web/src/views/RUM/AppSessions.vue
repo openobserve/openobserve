@@ -91,17 +91,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 {{ t("metrics.runQuery") }}
               </OButton>
-              <OSelect
-                :model-value="userLabelOrder"
-                :options="userLabelOrderOptions"
-                :searchable="false"
-                :label="t('rum.userLabelOrder')"
-                label-position="inside"
-                size="sm"
-                width="md"
-                data-test="rum-app-sessions-user-label-order"
-                @update:model-value="setUserLabelOrder"
-              />
               <OTableColumnToggle
                 :columns="tableColumns"
                 :column-visibility="columnVisibility"
@@ -529,10 +518,7 @@ import useSessionHeatmap from "@/composables/rum/useSessionHeatmap";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import useRum from "@/composables/rum/useRum";
-import OSelect from "@/lib/forms/Select/OSelect.vue";
-import { useRumSessionUserLabelOrder } from "@/composables/rum/useRumSessionUserLabelOrder";
 import {
-  RUM_SESSION_USER_LABEL_ORDERS,
   resolveRumSessionUserLabel,
   rumSessionUserIdentitySelect,
   type RumSessionUserIdentity,
@@ -603,22 +589,6 @@ const { sessionState } = useSession();
 const store = useStore();
 const isLoading = ref<boolean[]>([]);
 const { t } = useI18nTyped();
-const userLabelOrder = useRumSessionUserLabelOrder();
-const userLabelOrderOptions = computed(() => {
-  const fieldLabels: Record<string, I18nText> = {
-    name: t("common.name"),
-    email: t("user.email"),
-    id: t("user.id"),
-  };
-  return RUM_SESSION_USER_LABEL_ORDERS.map((value) => {
-    const [first, second, third] = value.split("-").map((field) => fieldLabels[field]);
-    return { value, label: t("rum.userLabelOrderOption", { first, second, third }) };
-  });
-});
-const setUserLabelOrder = (value: unknown) => {
-  const order = RUM_SESSION_USER_LABEL_ORDERS.find((order) => order === value);
-  if (order) userLabelOrder.value = order;
-};
 const dateTime = ref({
   startTime: 0,
   endTime: 0,
@@ -1558,6 +1528,7 @@ const isMobilePlatform = (source?: string): boolean => isMobileReplaySource(sour
 const enrichedRows = computed(() =>
   rows.value.map((row) => ({
     ...row,
+    userLabel: resolveRumSessionUserLabel(row) ?? t("rum.unknown"),
     is_bounce: (row.events ?? 0) <= 1 || (row.time_spent ?? 0) < BOUNCE_MAX_MS,
     is_active: isSessionLive(row.end_time ?? row.rum_end_time, Date.now()),
     device_type: classifyDevice(row.device_family, row.os),
@@ -1705,24 +1676,19 @@ const openInsightInErrorTracking = (insight: SessionInsight) => {
 };
 
 const tableRows = computed(() =>
-  enrichedRows.value
-    .filter((row) => {
-      if (healthSegment.value === "errors" && !((row.error_count || 0) > 0)) return false;
-      if (healthSegment.value === "frustrated" && !((row.frustration_count || 0) > 0)) return false;
-      if (
-        healthSegment.value === "clean" &&
-        ((row.error_count || 0) > 0 || (row.frustration_count || 0) > 0)
-      )
-        return false;
-      if (typeSegment.value === "bounced" && !row.is_bounce) return false;
-      if (typeSegment.value === "engaged" && row.is_bounce) return false;
-      if (deviceSegment.value !== "all" && row.device_type !== deviceSegment.value) return false;
-      return true;
-    })
-    .map((row) => ({
-      ...row,
-      userLabel: resolveRumSessionUserLabel(row, userLabelOrder.value) ?? t("rum.unknown"),
-    })),
+  enrichedRows.value.filter((row) => {
+    if (healthSegment.value === "errors" && !((row.error_count || 0) > 0)) return false;
+    if (healthSegment.value === "frustrated" && !((row.frustration_count || 0) > 0)) return false;
+    if (
+      healthSegment.value === "clean" &&
+      ((row.error_count || 0) > 0 || (row.frustration_count || 0) > 0)
+    )
+      return false;
+    if (typeSegment.value === "bounced" && !row.is_bounce) return false;
+    if (typeSegment.value === "engaged" && row.is_bounce) return false;
+    if (deviceSegment.value !== "all" && row.device_type !== deviceSegment.value) return false;
+    return true;
+  }),
 );
 
 const hasSegmentFilteredOutAllRows = computed(
@@ -1846,7 +1812,6 @@ const handleCellClick = (payload: any) => {
   if (payload.columnName !== "action_play") return;
   sessionState.data.selectedSession = {
     ...sessionState.data.sessions[payload.row.session_id],
-    identity_from_list: true,
   };
   const start = sessionStartUs(payload.row);
   const end = sessionEndUs(payload.row);

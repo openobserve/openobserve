@@ -41,7 +41,6 @@ vi.mock("@/composables/useSessionReplay", async (importOriginal) => {
             user_email: "user@example.com",
             user_id: null,
             identity_org: "default",
-            identity_from_list: true,
             city: "San Francisco",
             country: "US",
             session_id: "session-abc",
@@ -259,20 +258,6 @@ vi.mock("@/composables/useStreamingSearch", () => ({
         return;
       }
       handlers.onActivity?.();
-      if (sql.includes("AS user_name") && sql.includes('FROM "_rumdata"')) {
-        for (const row of result) {
-          handlers.data(data, {
-            type: "search_response_metadata",
-            content: { results: {}, streaming_aggs: true },
-          });
-          handlers.data(data, {
-            type: "search_response_hits",
-            content: { results: { hits: [row] } },
-          });
-        }
-        handlers.complete(data, null);
-        return;
-      }
       handlers.data(data, {
         type: "search_response_hits",
         content: { results: { hits: result } },
@@ -307,10 +292,10 @@ import store from "@/test/unit/helpers/store";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import searchService from "@/services/search";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import i18n from "@/locales";
 import { ACTIVE_WINDOW_MS, LIVE_POLL_MS } from "@/utils/rum/sessionReplayLive";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
-import { useRumSessionUserLabelOrder } from "@/composables/rum/useRumSessionUserLabelOrder";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 import analytics from "@/services/product_analytics";
 
@@ -1222,74 +1207,67 @@ describe("SessionViewer.vue — session user label", () => {
     resetStreaming(() => []);
   });
 
-  it("uses the list identity for the header and side panel when it belongs to this session", async () => {
-    seededSession.extra = {
-      user_name: "Replay user",
-      user_email: "user@example.com",
-      user_id: "user-42",
-    };
-    const preference = mount(
-      defineComponent({
-        setup: () => ({ order: useRumSessionUserLabelOrder() }),
-        template: "<div />",
-      }),
-      { global: { plugins: [store] } },
-    );
-    resetStreaming(rowsResponder(fixtureRows));
-    const wrapper = await mountLoaded();
-    try {
-      expect(wrapper.find('[data-test="session-viewer-subtitle"]').text()).toContain("Replay user");
-      expect(
-        wrapper.findComponent({ name: "PlayerEventsSidebar" }).props("sessionDetails"),
-      ).toMatchObject({
-        user_label: "Replay user",
-      });
-      expect(streaming.sqls.some((sql) => sql.includes('FROM "_rumdata"'))).toBe(false);
-      expect((wrapper.vm as any).sessionState.data.selectedSession).not.toHaveProperty(
-        "identity_from_list",
-      );
-      preference.vm.order = "id-email-name";
-      await wrapper.vm.$nextTick();
-      expect(wrapper.find('[data-test="session-viewer-subtitle"]').text()).toContain("user-42");
-      expect(
-        wrapper.findComponent({ name: "PlayerEventsSidebar" }).props("sessionDetails"),
-      ).toMatchObject({
-        user_label: "user-42",
-      });
-      expect(streaming.sqls.some((sql) => sql.includes('FROM "_rumdata"'))).toBe(false);
-    } finally {
-      preference.vm.order = "name-email-id";
-      preference.unmount();
-      wrapper.unmount();
-    }
-  });
-
   it.each([
-    ["another session", { session_id: "other-session" }],
-    ["another organization", { identity_org: "other-org" }],
-    ["an empty identity snapshot", { user_name: null, user_email: " ", user_id: null }],
-    ["a previous viewer snapshot", { identity_from_list: undefined }],
-  ])("looks up the shared link's identity when the cache holds %s", async (_reason, overrides) => {
-    seededSession.extra = { user_name: "Other user", ...overrides };
+    {
+      scenario: "a matching list selection takes precedence over the events",
+      selection: { user_name: "Replay user", user_id: "user-42" },
+      events: [{ usr_email: "other@example.com" }],
+      expected: "user@example.com",
+    },
+    {
+      scenario: "a different session cannot supply the label",
+      selection: { session_id: "other-session" },
+      events: [{}, { usr_email: " ", usr_name: " Replay user " }],
+      expected: "Replay user",
+    },
+    {
+      scenario: "a different organization cannot supply the label",
+      selection: { identity_org: "other-org" },
+      events: [{}, { usr_id: 0 }],
+      expected: "0",
+    },
+    {
+      scenario: "a later email outranks a name and ID on a shared link",
+      selection: { user_email: " " },
+      events: [{}, { usr_id: "42", usr_name: "Ada" }, { usr_email: " ada@example.test " }],
+      expected: "ada@example.test",
+    },
+    {
+      scenario: "anonymous events leave the session unidentified",
+      selection: { user_email: null },
+      events: [{}, { usr_email: " ", usr_name: " " }],
+      expected: null,
+    },
+  ])("$scenario", async ({ selection, events, expected }) => {
+    seededSession.extra = selection;
     streamsMock.getStream = async () => ({
       name: "_rumdata",
-      schema: [{ name: "usr_id" }],
+      schema: [{ name: "usr_id" }, { name: "usr_email" }, { name: "usr_name" }],
     });
-    const replayRows = rowsResponder(fixtureRows);
-    resetStreaming((sql, from) =>
-      sql.includes('FROM "_rumdata"') ? [{}, { user_id: "employee-42" }] : replayRows(sql, from),
-    );
+    resetStreaming(rowsResponder(fixtureRows));
+    const search = vi.mocked(searchService.search);
+    search.mockClear();
+    const hits = events.map((identity, index) => ({
+      type: "action",
+      action_id: String(index),
+      date: S + index,
+      ...identity,
+    }));
+    search.mockResolvedValueOnce(axiosReply({ hits: [sessionLookupRow] }));
+    search.mockResolvedValueOnce(axiosReply({ hits }));
     const wrapper = await mountLoaded();
     try {
-      const subtitle = wrapper.find('[data-test="session-viewer-subtitle"]').text();
-      expect(subtitle).toContain("employee-42");
-      expect(subtitle).not.toContain("Other user");
-      expect(subtitle).not.toContain("user@example.com");
-      const identityQueries = streaming.sqls.filter((sql) => sql.includes('FROM "_rumdata"'));
-      expect(identityQueries).toHaveLength(1);
-      expect(identityQueries[0]).toContain("session-abc");
-      expect(identityQueries[0]).not.toContain("usr_name");
-      expect(identityQueries[0]).not.toContain("usr_email");
+      const subtitle = wrapper.get('[data-test="session-viewer-subtitle"]').text();
+      expect(subtitle).toContain(expected ?? "Unknown User");
+      expect(
+        wrapper.findComponent({ name: "PlayerEventsSidebar" }).props("sessionDetails"),
+      ).toMatchObject({ user_label: expected });
+      const queries = [
+        ...streaming.sqls,
+        ...search.mock.calls.map(([request]) => request.query.query.sql),
+      ].filter((sql) => /from "_rumdata"/i.test(sql));
+      expect(queries).toHaveLength(1);
+      expect(queries[0]).toMatch(/select \* from "_rumdata"/i);
     } finally {
       wrapper.unmount();
     }
@@ -3293,10 +3271,13 @@ describe("SessionViewer.vue — sessions still being recorded (G9)", () => {
   });
 
   it("picks up failed requests from the live tail", async () => {
-    streamsMock.getStream = async () => ({
-      name: "_rumdata",
-      schema: [{ name: "resource_type" }, { name: "resource_status_code" }],
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const getStream = vi.fn(async (name: string) => {
+      if (name === "_rumdata") await gate;
+      return { name, schema: [{ name: "resource_type" }, { name: "resource_status_code" }] };
     });
+    streamsMock.getStream = getStream;
     const wrapper = await mountLive();
     const vm = wrapper.vm as any;
     expect(vm.segmentEvents).toHaveLength(0);
@@ -3313,10 +3294,16 @@ describe("SessionViewer.vue — sessions still being recorded (G9)", () => {
       },
     ];
     await vi.advanceTimersByTimeAsync(30_000);
+    expect(manifestPolls().length).toBeGreaterThan(0);
+    expect(vm.segmentEvents).toHaveLength(0);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(vm.segmentEvents.map((event: any) => event.name)).toEqual([
       "No response GET https://api.test/live",
     ]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(getStream.mock.calls.filter(([name]) => name === "_rumdata")).toHaveLength(1);
     wrapper.unmount();
   });
 

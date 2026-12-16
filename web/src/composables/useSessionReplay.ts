@@ -18,7 +18,6 @@ import type { RumSessionUserIdentity } from "@/utils/rum/sessionUserIdentity";
 
 const defaultUserIdentity: RumSessionUserIdentity & {
   identity_org?: string;
-  identity_from_list?: boolean;
 } = {
   user_email: "",
 };

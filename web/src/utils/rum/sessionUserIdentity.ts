@@ -13,24 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-const LABEL_FIELDS = ["name", "email", "id"] as const;
+const LABEL_FIELDS = ["email", "name", "id"] as const;
 type LabelField = (typeof LABEL_FIELDS)[number];
 export type RumSessionUserIdentity = Partial<Record<`user_${LabelField}`, string | null>>;
-
-export const RUM_SESSION_USER_LABEL_ORDERS = [
-  "name-email-id",
-  "name-id-email",
-  "email-name-id",
-  "email-id-name",
-  "id-name-email",
-  "id-email-name",
-] as const;
-export type RumSessionUserLabelOrder = (typeof RUM_SESSION_USER_LABEL_ORDERS)[number];
-export const DEFAULT_RUM_SESSION_USER_LABEL_ORDER = RUM_SESSION_USER_LABEL_ORDERS[0];
-
-export const RUM_SESSION_USER_IDENTITY_COLUMNS = LABEL_FIELDS.map(
-  (field) => `usr_${field}` as const,
-);
 
 export function rumSessionUserIdentitySelect(schema: Record<string, unknown>): string[] {
   return LABEL_FIELDS.map((field) => {
@@ -42,13 +27,41 @@ export function rumSessionUserIdentitySelect(schema: Record<string, unknown>): s
   });
 }
 
-export function resolveRumSessionUserLabel(
-  identity: RumSessionUserIdentity,
-  order: RumSessionUserLabelOrder,
-): string | null {
-  for (const field of order.split("-") as LabelField[]) {
+export function resolveRumSessionUserLabel(identity: RumSessionUserIdentity): string | null {
+  for (const field of LABEL_FIELDS) {
     const value = identity[`user_${field}`]?.trim();
     if (value) return value;
   }
   return null;
+}
+
+type RumEventIdentity = Partial<Record<`usr_${LabelField}`, unknown>> & { date?: number };
+
+function earliestValue(rows: RumEventIdentity[], field: LabelField): string | undefined {
+  let earliest: string | undefined;
+  let firstDate = Infinity;
+  for (const row of rows) {
+    const raw = row[`usr_${field}`];
+    if (typeof raw !== "string" && !(field === "id" && typeof raw === "number")) continue;
+    const value = String(raw).trim();
+    const date = row.date ?? Infinity;
+    if (value && (!earliest || date < firstDate)) {
+      earliest = value;
+      firstDate = date;
+    }
+  }
+  return earliest;
+}
+
+export function firstRumEventIdentity(
+  rows: RumEventIdentity[],
+  previous: RumSessionUserIdentity,
+): RumSessionUserIdentity {
+  for (const field of LABEL_FIELDS) {
+    const key = `user_${field}` as const;
+    if (previous[key]) return previous;
+    const value = earliestValue(rows, field);
+    if (value) return { [key]: value };
+  }
+  return previous;
 }
