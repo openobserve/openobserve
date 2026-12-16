@@ -91,19 +91,14 @@ async fn watch(
         match ev {
             infra::db::Event::Put(ev) => {
                 let key_columns = ev.key.split('/').collect::<Vec<&str>>();
-                let (ev_key, mut ev_start_dt) = if key_columns.len() > 5 {
+                let (ev_key, ev_start_dt) = if key_columns.len() > 5 {
                     (
                         key_columns[..5].join("/"),
-                        key_columns[5].parse::<i64>().unwrap_or(0),
+                        key_columns[5].parse().ok().or(ev.start_dt),
                     )
                 } else {
-                    (ev.key.to_string(), ev.start_dt.unwrap_or_default())
+                    (ev.key.to_string(), ev.start_dt)
                 };
-                if ev_start_dt == 0
-                    && let Some(start_dt) = ev.start_dt
-                {
-                    ev_start_dt = start_dt;
-                }
 
                 let item_key = ev_key.strip_prefix(key).unwrap();
                 let r = STREAM_SCHEMAS.read().await;
@@ -118,7 +113,7 @@ async fn watch(
                     0
                 };
                 drop(r);
-                let ts_range = version_range(ev_start_dt, prev_start_dt);
+                let ts_range = Some(version_range(ev_start_dt, prev_start_dt));
 
                 let mut schema_versions =
                     match db::list_values_by_start_dt(&format!("{ev_key}/"), ts_range).await {
@@ -351,14 +346,13 @@ async fn flush_cache_for_stream(
     Ok(())
 }
 
-fn version_range(event: i64, previous: i64) -> Option<(i64, i64)> {
-    if event == 0 && previous == 0 {
-        None
-    } else if event == 0 || (previous > 0 && event > previous) {
-        Some((previous, i64::MAX))
-    } else {
-        Some((event, i64::MAX))
-    }
+fn version_range(event: Option<i64>, previous: i64) -> (i64, i64) {
+    // Some(0) refreshes a rewritten legacy row. An unbounded SQL read loses the physical starts.
+    let start = match event {
+        Some(ts) if previous == 0 || ts < previous => ts,
+        _ => previous,
+    };
+    (start, i64::MAX)
 }
 
 /// The schema version a delete event removes; 0 means the whole stream.
@@ -392,12 +386,41 @@ mod tests {
 
     fn ignore(_: &str, _: StreamType, _: &str) {}
 
+    #[tokio::test]
+    async fn widening_watch_keeps_physical_starts_after_version_zero() -> anyhow::Result<()> {
+        infra::db::create_table().await?;
+        let org = format!("legacy_{}", config::utils::time::now_micros());
+        let key = infra::schema::mk_key(&org, StreamType::Logs, "app");
+        let db = infra::db::get_db().await;
+        for start in [0, 100, 200, 300] {
+            let mut schema = Schema::empty();
+            schema.metadata.insert("start_dt", start.to_string());
+            db.put(
+                &key,
+                json::to_vec(&[schema])?.into(),
+                infra::db::NO_NEED_WATCH,
+                Some(start),
+            )
+            .await?;
+        }
+        for previous in [200, 0] {
+            let versions = db
+                .list_values_by_start_dt(&format!("{key}/"), Some(version_range(Some(0), previous)))
+                .await?;
+            assert_eq!(
+                versions.iter().map(|(ts, _)| *ts).collect::<Vec<_>>(),
+                [0, 100, 200, 300]
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn widening_watch_refresh_includes_future_versions() {
         let now = config::utils::time::now_micros();
         let future = now + 3_600_000_000;
         for (event, previous) in [(now, future), (future, now), (0, future)] {
-            let (start, end) = version_range(event, previous).unwrap();
+            let (start, end) = version_range(Some(event), previous);
             assert!(start <= future && end > future);
         }
     }

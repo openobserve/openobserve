@@ -2030,6 +2030,18 @@ mod tests {
             assert_eq!(schema.metadata()["created_at"], first.to_string());
         }
 
+        let mut stale = rows[1].1.clone();
+        stale.metadata.insert("start_dt", (first + 2).to_string());
+        let key = infra::schema::mk_key(&org, StreamType::Logs, "widening");
+        infra::db::get_db()
+            .await
+            .put(
+                &key,
+                json::to_vec(&[stale])?.into(),
+                infra::db::NO_NEED_WATCH,
+                Some(first),
+            )
+            .await?;
         let between = first + 1;
         ingest(&org, &mut cache, between, json!({"status": "failed"})).await?;
         let repeated = versions(&org, &cache).await;

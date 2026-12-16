@@ -1178,6 +1178,7 @@ async fn backfill_version(
     let mut notify_at = ts;
     if let Some(row) = previous {
         let mut prior = stored_schema(row.value.as_bytes())?;
+        prior.metadata.insert("start_dt", row.start_dt.to_string());
         prior.metadata.insert("end_dt", ts.to_string());
         infra_db::write_version(
             tx,
