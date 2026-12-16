@@ -16,6 +16,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
 import { useStore } from "vuex";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
+import { clampDecimals, MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
 import {
   valueMappingPatternError,
   type ValueMappingPatternError,
@@ -191,11 +192,18 @@ export const toSeriesOverrideDraft = (stored: any): SeriesOverrideDraft => {
   return draft;
 };
 
-/** A whole number of decimals, or null when the field is empty or not a number >= 0. */
+/** A whole number of decimals up to 100, or null when the field is empty or not a number >= 0. */
 export const parseDecimals = (text: string | number | null | undefined): number | null => {
   if (text === null || text === undefined || String(text).trim() === "") return null;
   const parsed = Number(text);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+  return Number.isFinite(parsed) && parsed >= 0 ? clampDecimals(parsed) : null;
+};
+
+/** True when a typed Decimals value lies outside 0–100; Save refuses it rather than clamping it. */
+export const isDecimalsOutOfRange = (text: string | number | null | undefined): boolean => {
+  if (text === null || text === undefined || String(text).trim() === "") return false;
+  const parsed = Number(text);
+  return !Number.isFinite(parsed) || parsed < 0 || parsed > MAX_DECIMALS;
 };
 
 /** Why a regex override can never match, or null when it compiles (name overrides never fail). */

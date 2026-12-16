@@ -423,6 +423,7 @@ import {
   isSeriesOverrideEntry,
   serializeSeriesOverrides,
   seriesPatternError,
+  isDecimalsOutOfRange,
   toSeriesOverrideDraft,
   useSeriesOverridePreview,
   withSeriesOverrideEntries,
@@ -785,11 +786,12 @@ export default defineComponent({
       }
     };
 
-    // An invalid pattern can never match, so Save stays on the dialog and shows its error.
+    // An invalid pattern or Decimals value keeps Save on the dialog, which shows the error.
     const saveSeriesOverrides = () => {
       const invalidIdx = seriesDrafts.value.findIndex(
         (d) =>
           seriesPatternError(d) !== null ||
+          isDecimalsOutOfRange(d.decimals) ||
           Object.keys(valueMappingPatternErrors(d.valueMappings, t)).length > 0,
       );
       if (invalidIdx !== -1) {

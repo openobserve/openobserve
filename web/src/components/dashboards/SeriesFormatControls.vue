@@ -119,18 +119,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
             <div class="w-20 min-w-12 shrink">
               <OInput
+                ref="decimalsInputRef"
                 :id="decimalsId"
                 type="number"
                 :min="0"
-                :max="20"
+                :max="100"
                 :model-value="override.decimals"
                 :placeholder="decimalsPlaceholder"
+                :error="decimalsOutOfRange"
                 data-test="dashboard-series-format-decimals"
-                @update:model-value="patch({ decimals: String($event ?? '') })"
+                @update:model-value="onDecimalsInput"
               />
             </div>
           </div>
         </div>
+        <span
+          v-if="decimalsOutOfRange"
+          class="text-input-error-text text-xs leading-snug"
+          role="alert"
+          data-test="dashboard-series-format-decimals-error"
+          >{{ t("dashboard.decimalsMustBeBetween") }}</span
+        >
         <OInput
           v-if="override.unit === 'custom'"
           :model-value="override.unitCustom"
@@ -366,7 +375,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { computed, nextTick, ref, useId } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -385,10 +394,12 @@ import { SERIES_STYLE_CHART_TYPES } from "@/utils/dashboard/seriesStyleOverrides
 import { valueMappingPatternErrors } from "./addPanel/valueMappingErrors";
 import { getColorPalette } from "@/utils/dashboard/colorPalette";
 import { matchesSeriesOverride } from "@/utils/dashboard/seriesOverrides";
+import { MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
 import { getUnitOptions, type UnitOption } from "@/composables/dashboard/useColumnFormatting";
 import { THRESHOLD_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import {
+  isDecimalsOutOfRange,
   parseDecimals,
   seriesPatternError,
   type SeriesOverrideDraft,
@@ -619,6 +630,26 @@ const effectiveUnit = computed(() => props.override.unit ?? props.panelUnit ?? n
 const effectiveUnitCustom = computed(() =>
   props.override.unit ? props.override.unitCustom : (props.panelUnitCustom ?? null),
 );
+const decimalsOutOfRange = computed(() => isDecimalsOutOfRange(props.override.decimals));
+
+const decimalsInputRef = ref<any>(null);
+// Typing past 100 (or below 0) snaps to the limit, like the panel's Decimals. A repeat
+// 100 does not re-render the field, so its text is set directly.
+const onDecimalsInput = (value: string | number | null | undefined) => {
+  const text = String(value ?? "");
+  const typed = Number(text);
+  if (text.trim() === "" || !Number.isFinite(typed) || !isDecimalsOutOfRange(text)) {
+    patch({ decimals: text });
+    return;
+  }
+  const clamped = String(Math.min(Math.max(typed, 0), MAX_DECIMALS));
+  patch({ decimals: clamped });
+  nextTick(() => {
+    const input = decimalsInputRef.value?.$el?.querySelector?.("input");
+    if (input && input.value !== clamped) input.value = clamped;
+  });
+};
+
 const effectiveDecimals = computed(
   () => parseDecimals(props.override.decimals) ?? props.panelDecimals ?? null,
 );
