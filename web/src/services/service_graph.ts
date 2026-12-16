@@ -22,6 +22,7 @@ export interface ServiceGraphParams {
   agentId?: string | null;
   agentName?: string | null;
   agentEnv?: string | null;
+  signal?: AbortSignal;
 }
 
 export interface EdgeTrendParams {
@@ -65,6 +66,7 @@ const serviceGraphService = {
 
     return http().get(`/api/${orgId}/traces/service_graph/topology/current`, {
       params,
+      signal: options?.signal,
     });
   },
 

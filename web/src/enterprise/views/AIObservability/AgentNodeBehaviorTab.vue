@@ -28,12 +28,12 @@
   opens the existing detail drawer scoped to that signal.
 -->
 <template>
-  <div class="flex flex-col gap-4 p-1" data-test="agent-node-behavior-tab">
+  <div class="flex flex-col gap-4 pt-3" data-test="agent-node-behavior-tab">
     <!-- Cost headline: a KPI line, not a table (design §2 keeps cost out of the
          behavior tables — it stays a summary stat). -->
     <div
       v-if="costSummary"
-      class="text-text-secondary flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
+      class="text-text-secondary px-page-edge flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
       data-test="agent-node-behavior-cost"
     >
       <span>
@@ -52,7 +52,7 @@
 
     <!-- Looping tools for this agent -->
     <div class="flex flex-col gap-1.5">
-      <div class="text-text-heading text-xs font-semibold">
+      <div class="text-text-heading px-page-edge text-xs font-semibold">
         {{ t("aiObservability.behavior.loopsTitle") }}
       </div>
       <OTable
@@ -72,7 +72,7 @@
 
     <!-- Failure classes for this agent -->
     <div class="flex flex-col gap-1.5">
-      <div class="text-text-heading text-xs font-semibold">
+      <div class="text-text-heading px-page-edge text-xs font-semibold">
         {{ t("aiObservability.behavior.failuresTitle") }}
       </div>
       <OTable
@@ -96,7 +96,7 @@
 
     <div
       v-if="disabledHint"
-      class="text-text-secondary text-xs italic"
+      class="text-text-secondary px-page-edge text-xs italic"
       data-test="agent-node-behavior-disabled"
     >
       {{ disabledHint }}
@@ -116,14 +116,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onBeforeUnmount } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import AgentSignalDetailPanel from "./AgentSignalDetailPanel.vue";
-import { formatTokens } from "@/utils/llmUtils";
+import { formatCost, formatTokens } from "@/utils/llmUtils";
 import agentSignalsService, { type AgentSignalRecord } from "@/services/agent_signals";
 import { buildFailureRows, buildLoopRows, matchesAgentScope } from "./agentScope";
 
@@ -178,7 +178,7 @@ const costSummary = computed(() => {
   const sum = (key: "cost" | "tokens" | "errors") =>
     rows.reduce((acc, s) => acc + Number(s[key] ?? 0), 0);
   return {
-    cost: hasCost ? `$${sum("cost").toFixed(2)}` : "—",
+    cost: hasCost ? `$${formatCost(sum("cost"))}` : "—",
     tokens: formatTokens(sum("tokens")),
     errors: sum("errors"),
   };
@@ -232,18 +232,26 @@ const failureColumns = computed<OTableColumnDef[]>(() => [
 
 // Picking another node or range refetches; only the latest call's answer lands.
 let seq = 0;
+let controller: AbortController | null = null;
 const fetchSignals = async () => {
   const mine = ++seq;
+  controller?.abort();
+  controller = null;
   if (!orgId.value || !props.sourceStream || !props.agentName) {
     signals.value = [];
     return;
   }
+  controller = new AbortController();
   try {
-    const res = await agentSignalsService.getAgentSignals(orgId.value, {
-      start_time: props.startTime,
-      end_time: props.endTime,
-      source_stream: props.sourceStream,
-    });
+    const res = await agentSignalsService.getAgentSignals(
+      orgId.value,
+      {
+        start_time: props.startTime,
+        end_time: props.endTime,
+        source_stream: props.sourceStream,
+      },
+      controller.signal,
+    );
     if (mine !== seq) return;
     signals.value = res.data?.signals ?? [];
     disabledHint.value = "";
@@ -261,4 +269,8 @@ watch(
   fetchSignals,
   { immediate: true },
 );
+onBeforeUnmount(() => {
+  seq++;
+  controller?.abort();
+});
 </script>

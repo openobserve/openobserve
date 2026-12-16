@@ -1013,6 +1013,20 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     why: "a filled button's label sits on the button",
   },
   {
+    fg: "--color-cancel-query-foreground",
+    bg: "--color-cancel-query-bg",
+    category: "text",
+    why: "a Cancel button's label sits on the button",
+  },
+  {
+    fg: "--color-cancel-query-foreground",
+    bg: "--color-cancel-query-bg",
+    category: "pending",
+    why: "a Cancel button's label sits on the button",
+    issue: "WCAG-AA colour remediation (follow-up PR)",
+    themes: ["light"],
+  },
+  {
     fg: "--color-button-primary-foreground",
     bg: "--color-button-primary",
     category: "text",

@@ -308,6 +308,12 @@
       "action": "Novo prompt",
       "actionDesc": "Escreva um prompt de texto ou de chat"
     },
+    "noPromptsInFolder": {
+      "title": "Não há prompts nesta pasta",
+      "description": "Esta pasta está vazia. Adicione um prompt aqui ou mova um de outra pasta.",
+      "action": "Novo prompt",
+      "actionDesc": "Criar um prompt nesta pasta"
+    },
     "noDatasets": {
       "title": "Crie o seu primeiro dataset",
       "description": "Os conjuntos de dados dourados coletam traces anotados e avaliações em conjuntos de avaliação versionados. Crie um para começar a curar.",
@@ -651,6 +657,11 @@
       "action": "Executar consulta",
       "actionDesc": "Executar a mesma consulta novamente"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "Nada precisa de um responsável",
       "description": "Todos os alertas que dispararam chegaram a uma equipa."
@@ -888,7 +899,6 @@
     "getStartedRUM": "Comece com o RUM",
     "beta": "Beta",
     "alpha": "Alfa",
-    "optional": "opcional",
     "play": "Reproduzir",
     "pause": "Pausar",
     "close": "Fechar",
@@ -950,6 +960,7 @@
     "filters": "Filtros",
     "more": "Mais",
     "sidePanel": "Painel lateral",
+    "showSections": "Mostrar secções",
     "selectFilter": "Selecionar filtro",
     "confirm": "Confirmar",
     "json": "JSON",
@@ -6918,6 +6929,7 @@
       "openInLogs": "Abrir em Logs",
       "openInMetrics": "Abrir em Métricas",
       "openInTraces": "Abrir em Traces",
+      "openInAiObservability": "Abrir em Observabilidade de IA",
       "openInProfiles": "Abrir em Perfis",
       "setupAnother": "Configurar outra fonte",
       "connectSource": "Ligue a sua fonte real",
@@ -17383,9 +17395,6 @@
     "modelPricingEditor": {
       "copySuffix": " (Cópia)"
     },
-    "modelPricingList": {
-      "subtitle": "Configuração de custo do modelo LLM"
-    },
     "orgStorageSettings": {
       "subtitle": "Configuração de armazenamento por organização",
       "awsCredentials": "Credenciais AWS",
@@ -18549,7 +18558,6 @@
     "viewFilters": "Exibir filtros",
     "reviewAndApplyFilters": "Rever e aplicar filtros aos Traces",
     "spansLabel": "spans",
-    "errorsLabel": "erros",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "Spans com erro, mais profundos primeiro"
@@ -18591,12 +18599,14 @@
       "templateBadge": "modelo"
     },
     "sessionsList": {
-      "streamLabel": "Stream",
       "failedToLoad": "Falha ao carregar sessões",
       "retry": "Tente novamente",
       "tokenTooltip": "Entrada: {input} · Saída: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Utilizador desconhecido",
+      "errorCount": "{n} span com erro | {n} spans com erro",
+      "copySessionId": "Copiar ID da sessão",
+      "sessionIdCopied": "ID da sessão copiado",
       "columns": {
         "lastActivity": "Última atividade",
         "sessionId": "ID da sessão",
@@ -18608,8 +18618,6 @@
         "cost": "Custo",
         "status": "Estado"
       },
-      "stream": "Stream",
-      "agent": "Agente",
       "noAgentsTitle": "Nenhum Agente Neste Intervalo",
       "noAgentsDescription": "Nenhum agente GenAI foi detetado para a janela de tempo selecionada. Tente um intervalo maior ou volte para a visualização de stream.",
       "viewByStream": "Visualizar por Stream",
@@ -18652,6 +18660,7 @@
         "call": "{n} chamada | {n} chamadas",
         "usedIn": "Usado em",
         "noTools": "Nenhuma chamada de ferramenta nesta sessão",
+        "noCost": "Sem custo nesta sessão",
         "toolsFailed": "Exclui {n} turno cujos spans não foram carregados | Exclui {n} turnos cujos spans não foram carregados"
       },
       "kpi": {
@@ -18671,12 +18680,12 @@
         "errorsLeadManyLoaded": "{errors} de {total} turnos carregados",
         "filterErrors": "Filtrar erros",
         "resetFilters": "Repor filtros",
-        "errorsNone": "Sem erros · {total} turnos",
-        "errorsNoneLoaded": "Sem erros · {total} turnos carregados",
-        "latencyLead": "Turno médio {avg} · Mais lento {slowest} ·",
-        "costLead": "Pico {peak} ·",
+        "errorsNone": "Sem erros · {total} turno | Sem erros · {total} turnos",
+        "errorsNoneLoaded": "Sem erros · {total} turno carregado | Sem erros · {total} turnos carregados",
+        "latencyLead": "Turno médio {avg} · Mais lento {slowest}",
+        "costLead": "Pico {peak}",
         "tokens": "{ratio}% em cache",
-        "cacheImpact": "{ratio}% Reutilizado · {tokens} Tok. lidos",
+        "cacheImpact": "{impact} · {tokens} Tok. lidos",
         "cacheHits": "· {hits} de {calls} chamadas com acerto",
         "cacheEstimate": "O impacto líquido inclui leituras de cache e custos de criação de cache.",
         "cacheImpactTooltipTitle": "Discriminação do custo do cache",
@@ -18696,6 +18705,8 @@
       "statusError": "Erro",
       "noUserMessage": "Nenhuma mensagem do utilizador foi capturada para este turno.",
       "spansFailed": "Não foi possível carregar os spans deste turno.",
+      "turnLoadFailed": "Não foi possível carregar este turno",
+      "noMessagesCaptured": "Nenhuma mensagem capturada neste turno",
       "noAssistantMessage": "Nenhuma resposta do assistente foi capturada para este turno.",
       "roles": {
         "user": "Utilizador",
@@ -18854,13 +18865,9 @@
       "cost": "Custo"
     },
     "lLMInsightsDashboard": {
-      "stream": "Stream",
-      "agent": "Agente",
       "compareEntry": "Comparar versões",
-      "compareEntryHint": "Compare duas versões deste agente lado a lado",
       "failedToLoad": "Falha ao carregar Insights",
       "retry": "Tentar novamente",
-      "cancelledDescription": "Não foram carregados resultados. Atualize para carregar os Insights.",
       "noAgentsInRange": "Nenhum Agente Neste Intervalo",
       "noAgentsDescription": "Nenhum agente GenAI foi detetado para o período selecionado. Tente um intervalo maior, mude para o separador Stream ou configure o mapeamento de agentes nas definições.",
       "viewByStream": "Visualizar por Stream",
@@ -18959,6 +18966,7 @@
       "showCalls": "Mostrar chamadas",
       "openSpanDetails": "Abrir detalhes do span",
       "arguments": "Argumentos",
+      "errorType": "Tipo de erro",
       "result": "Resultado",
       "empty": "(vazio)",
       "noResult": "Nenhum resultado registado",
@@ -18973,6 +18981,7 @@
       "cost": "Custo",
       "model": "Modelo",
       "errors": "Erros",
+      "turnsWithoutErrorsHidden": "1 turno sem erros oculto | {n} turnos sem erros ocultos",
       "noSpansLoaded": "Nenhum span carregado para este trace.",
       "noLlmTurns": "Nenhum turno de LLM detetado. O trace não contém spans com",
       "system": "Sistema",
@@ -18987,8 +18996,14 @@
       "cacheMiss": "Falha de cache",
       "cacheMissCount": "{n} falhas de cache",
       "cacheDetail": "{read} tokens lidos da cache, {written} tokens escritos",
+      "tokensDetail": "Entrada {input} + saída {output} tokens",
+      "costDetail": "Custo {cost}",
+      "cacheReadDetail": "{tokens} tokens de entrada lidos da cache",
+      "cacheWriteDetail": "{tokens} tokens de entrada escritos na cache",
       "error": "Erro",
-      "viewSpan": "Ver span"
+      "viewSpan": "Ver span",
+      "showMore": "Mostrar mais",
+      "showLess": "Mostrar menos"
     },
     "traceHeader": {
       "operationName": "Nome da Operação"
@@ -19000,10 +19015,18 @@
       "invalidParameters": "Parâmetros inválidos para obter o DAG"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "Serviço",
-      "duration": "Duração",
-      "start": "Início",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} entrada / {output} saída",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Desvio de início em relação ao início do rastreamento",
+      "copySpanId": "Copiar ID do span {id}",
+      "spanActions": "Ações do span",
+      "annotateSpan": "Anotar span",
+      "addSpanToDataset": "Adicionar span ao conjunto de dados",
+      "addSpanToQueue": "Adicionar span à fila",
+      "noOutputRecorded": "Nenhuma saída registada neste span",
+      "noInputRecorded": "Nenhuma entrada registada neste span",
       "operationPercentileBand": "{band} de {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} amostras",
       "operationBandBelowP50": "< p50",
@@ -19012,15 +19035,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "Pedido reenviado {count} vez | Pedido reenviado {count} vezes",
-      "resends": "Reenvios",
       "spanIdTitle": "ID do Span: {id}",
-      "inputTokens": "Tokens de Entrada",
-      "in": "Entrada",
-      "outputTokens": "Tokens de Saída",
-      "out": "Saída",
       "totalCost": "Custo Total",
-      "scores": "Pontuações",
-      "notScoredYet": "Ainda sem pontuação",
       "preview": "Pré-visualização",
       "input": "Entrada",
       "output": "Saída",
@@ -19029,7 +19045,6 @@
       "copyInput": "Copiar entrada",
       "copyOutput": "Copiar saída",
       "systemInstructions": "Instruções do Sistema",
-      "noDataAvailable": "Nenhum dado disponível",
       "modelParameters": "Parâmetros do Modelo",
       "table": "Tabela",
       "field": "Campo",
@@ -19042,10 +19057,15 @@
       "copiedToClipboard": "{type} copiado para a área de transferência",
       "failedToCopyClipboard": "Falha ao copiar para a área de transferência",
       "failedToCopyContent": "Falha ao copiar conteúdo",
-      "contentCopied": "Conteúdo copiado com sucesso!"
+      "contentCopied": "Conteúdo copiado com sucesso!",
+      "notScoredYet": "Ainda sem pontuação"
     },
     "traceDetails": {
       "sessionId": "ID da Sessão",
+      "viewSession": "Ver sessão",
+      "evaluate": "Avaliar",
+      "annotate": "Anotar",
+      "addToDataset": "Adicionar ao conjunto de dados",
       "copySessionId": "Copiar ID da Sessão",
       "filterAdded": "Filtro adicionado: {field} {operator} '{value}'",
       "timeline": "Cronologia",
@@ -19819,7 +19839,6 @@
     "tokenPricesUnit": "— $ por 1 milhão de tokens",
     "usageKeyCol": "Chave de utilização",
     "noPricesDefined": "Ainda não há preços definidos",
-    "noPricesDesc": "Use a configuração rápida acima ou adicione um preço abaixo",
     "usageType": "Tipo de utilização",
     "addTier": "Adicionar escalão",
     "cancel": "Cancelar",
@@ -20029,6 +20048,7 @@
         "cost": "Custo / trace"
       },
       "insufficientLabel": "indicativo",
+      "vsValue": "vs. {value}",
       "tooltip": {
         "ciRange": "IC {level}%: {lower} a {upper}",
         "method": "Método: {method}",
@@ -20062,9 +20082,6 @@
       "fixed": "Corrigidas",
       "shared": "Partilhadas",
       "noData": "Não há dados de falha para comparar nesta janela.",
-      "subtitle": "Como cada classe de falha mudou de {a} para {b}.",
-      "introducedHint": "nova em {b}",
-      "fixedHint": "desaparecida em {b}",
       "legendA": "A",
       "legendB": "B"
     },
@@ -20078,7 +20095,7 @@
     "nav": {
       "llmInsights": "Insights",
       "sessions": "Sessões",
-      "agentGraph": "Grafo do Agente",
+      "agentGraph": "Grafo do agente",
       "agentBehavior": "Comportamento do agente",
       "users": "Utilizadores",
       "budgets": "Orçamentos",
@@ -20090,16 +20107,14 @@
       "evalJobs": "Trabalhos de avaliação",
       "scorers": "Avaliadores",
       "scoreConfigs": "Configurações de pontuação",
-      "remoteTasks": "Tarefas Remotas",
+      "remoteTasks": "Tarefas remotas",
       "playground": "Playground",
       "prompts": "Prompts",
       "agents": "Agentes",
       "costUsage": "Custo e utilização",
-      "evaluations": "Avaliações",
-      "tools": "Ferramentas"
+      "evaluations": "Avaliações"
     },
     "promptManagement": {
-      "subtitle": "Crie, versione e lance prompts reutilizáveis.",
       "promptSubtitle": "Prompt de {type}",
       "prompt": "Prompt",
       "promptId": "ID do prompt",
@@ -20110,6 +20125,7 @@
       "versionNumber": "v{version}",
       "deleted": "eliminado",
       "openInPlayground": "Abrir no Playground",
+      "createExperiment": "Criar experimento",
       "testInPlayground": "Testar no Playground",
       "newVersion": "Nova versão",
       "createNewVersion": "Criar nova versão",
@@ -20239,7 +20255,6 @@
       "webhookUrlInvalid": "Introduza um endpoint HTTP ou HTTPS válido.",
       "webhookEventsRequired": "Selecione pelo menos um evento para este webhook.",
       "secretSavePartial": "As definições foram guardadas, mas o segredo de assinatura não pôde ser atualizado. Tente novamente para aplicar o segredo.",
-      "settingsLoading": "A carregar definições do prompt…",
       "selectActivePrompt": "Selecione um prompt ativo com o mesmo tipo de prompt.",
       "noCompatiblePrompts": "Nenhum prompt ativo corresponde a este tipo de prompt. Crie um novo prompt em vez disso.",
       "savedPromptVersion": "{name} guardado como v{version}.",
@@ -20248,7 +20263,6 @@
       "protectedLabelMoveMessage": "Mover o rótulo protegido {label} para v{version}? Os chamadores que usam este rótulo receberão esta versão.",
       "protectedLabelDeleteMessage": "Eliminar a etiqueta protegida {name} de v{version}? Os chamadores que utilizam esta etiqueta deixarão de resolver um prompt.",
       "webhook": "Webhook",
-      "enabled": "Ativado",
       "endpoint": "Endpoint",
       "subscriptions": "Subscrições",
       "webhookEvent": {
@@ -20317,30 +20331,8 @@
       "createDuplicate": "Criar prompt mesmo assim",
       "tagsHelp": "As tags organizam os prompts. Rótulos como production apontam para uma versão específica.",
       "settingsSaved": "Definições de prompt guardadas.",
-      "settingsSaveError": "Não foi possível guardar as definições de prompt."
-    },
-    "itemSubtitle": {
-      "agents": "Veja o que os seus agentes chamam e onde entram em ciclo ou falham",
-      "costUsage": "Veja quem utiliza os seus agentes, quanto custam e limite os gastos",
-      "evaluations": "Avalie o tráfego em tempo real e execute as tarefas que o avaliam",
-      "scorers": "Os avaliadores que classificam as saídas dos LLM e as rubricas com que as avaliam",
-      "experiments": "Executar agentes sobre conjuntos de dados e os serviços HTTP que estes chamam"
-    },
-    "subtitle": {
-      "llmInsights": "Acompanhe latência, erros, tokens e custos em todo o seu tráfego de LLM",
-      "sessions": "Navegue e inspecione as sessões dos agentes, passo a passo",
-      "agentGraph": "Veja com o que os seus agentes interagem — ferramentas, modelos, serviços e bases de dados",
-      "agentBehavior": "Identifique agentes presos em loops e os erros que os fazem falhar",
-      "discovery": "Encontre traces problemáticos que vale a pena rever",
-      "queues": "Listas de tarefas de revisão com estado",
-      "datasets": "Crie conjuntos de dados dourados a partir de traces anotados e revisões",
-      "experiments": "Pré-visualize e crie execuções de avaliação offline imutáveis",
-      "quality": "Acompanhe a qualidade das pontuações nas avaliações de span, trace e sessão",
-      "evalJobs": "Execute e monitorize trabalhos de avaliação nas suas sessões",
-      "scorers": "Crie e gira os avaliadores que classificam os resultados do LLM",
-      "scoreConfigs": "Configure as rubricas de pontuação usadas pelas suas avaliações",
-      "playground": "Experimente prompts e modelos lado a lado antes de se comprometer com um experimento",
-      "remoteTasks": "Serviços HTTP que os experimentos podem chamar — publicados uma vez, versionados, reutilizados"
+      "settingsSaveError": "Não foi possível guardar as definições de prompt.",
+      "noTraffic": "Sem chamadas a esta versão no período selecionado"
     },
     "annotate": {
       "button": "Anotar",
@@ -20379,9 +20371,7 @@
         "error": "Não foi possível adicionar este item à fila de anotação"
       },
       "dataset": {
-        "button": "Adicionar ao dataset",
         "title": "Adicionar ao dataset",
-        "hint": "Transforme {ref} num golden. A entrada é lida do trace — o utilizador escreve a saída esperada.",
         "errors": {
           "dataset": "Selecionar um dataset",
           "expectedOutput": "Escreva a saída esperada"
@@ -20390,7 +20380,6 @@
         "datasetPlaceholder": "Selecionar um dataset...",
         "noDatasets": "Ainda não há datasets — crie um na página de Datasets primeiro.",
         "inputLabel": "Entrada",
-        "inputReadOnly": "lido do trace",
         "expectedLabel": "Saída esperada",
         "expectedPlaceholder": "Escreva a saída que isto deveria ter produzido...",
         "confirm": "Adicionar ao dataset",
@@ -20442,8 +20431,9 @@
         "issue": "Problema",
         "multiple": "Múltiplo",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (saudável {operator} {threshold})",
-        "namedIssue": "{name}: {value} (saudável: {rule})",
+        "failsAtLeast": "{name} {value} · falha, precisa de pelo menos {threshold}",
+        "failsAtMost": "{name} {value} · falha, precisa de no máximo {threshold}",
+        "namedIssue": "{name} {value} · falha, precisa de {rule}",
         "failingScores": "Pontuações com falha",
         "failingCount": "{count} com falha",
         "failingScoresLabel": "{count} pontuação com falha: {names} | {count} pontuações com falha: {names}",
@@ -20456,6 +20446,8 @@
         "multiple": "Em {count} filas de anotação"
       },
       "addToQueue": "Adicionar à fila de anotação",
+      "addToQueueShort": "Adicionar à fila",
+      "addSelectedToQueue": "Adicionar {count} à fila",
       "addToQueueMenu": {
         "loading": "A carregar filas de anotação...",
         "noQueues": "Ainda não há filas de anotação — crie primeiro uma na página Filas de anotação.",
@@ -20471,12 +20463,19 @@
     },
     "queues": {
       "searchPlaceholder": "Pesquisar filas de anotação...",
-      "newButton": "Nova fila de anotação",
+      "newButton": "Nova fila",
       "loadError": "Não foi possível carregar as filas de anotação",
       "optionsLoadError": "Falha ao carregar configurações de pontuação",
       "review": "Rever",
       "cleared": "Limpo",
       "reviewedCount": "{reviewed} / {total} revistos",
+      "editTitle": "Editar fila de anotação",
+      "editSuccess": "Fila de anotação atualizada",
+      "editError": "Não foi possível atualizar a fila de anotação",
+      "deleteTitle": "Eliminar fila de anotação",
+      "deleteMessage": "Eliminar a fila de anotação {name} e os seus itens? As pontuações de revisão são mantidas.",
+      "deleteSuccess": "Fila de anotação eliminada",
+      "deleteError": "Não foi possível eliminar a fila de anotação",
       "columns": {
         "name": "Nome",
         "description": "Descrição",
@@ -20498,7 +20497,6 @@
         "descriptionPlaceholder": "Para que serve esta fila de anotação e quem a revê...",
         "scoreConfigsLabel": "Configurações de Pontuação",
         "scoreConfigsHint": "Uma fila de anotação pontua itens numa ou mais dimensões. Cada Configuração de Pontuação é uma única dimensão — escolha as configurações a associar e fixe cada uma numa versão.",
-        "scoreConfigsEmpty": "Escolha as Configurações de Pontuação para vincular.",
         "addScoreConfig": "Adicionar Configuração de Pontuação",
         "allScoreConfigsAdded": "Todas as configurações de pontuação foram adicionadas.",
         "loadingScoreConfigs": "A carregar Configurações de Pontuação...",
@@ -20526,13 +20524,16 @@
         "startReviewing": "Começar Revisão",
         "scoreConfigs": "Configurações de Pontuação ({count})",
         "targetDataset": "Dataset de Destino",
-        "noTargetDataset": "Nenhum Dataset de Destino",
         "searchPlaceholder": "Pesquisar Itens...",
         "allItems": "Todos",
         "inTrace": "No trace {traceId}",
         "reviewAgain": "Rever Novamente",
         "emptyTitle": "Nada para Rever",
         "emptyBody": "Adicione traces, spans ou sessões a esta fila de anotação a partir de Discovery ou de uma vista de trace.",
+        "removeItemTitle": "Remover item",
+        "removeItemMessage": "Remover {name} desta fila de anotação? As pontuações de revisão são mantidas.",
+        "removeItemSuccess": "Item removido",
+        "removeItemError": "Não foi possível remover o item",
         "columns": {
           "refType": "Ref",
           "refId": "Referência",
@@ -20648,7 +20649,7 @@
       "datasetFilter": "Conjunto de dados",
       "nameSearch": "Pesquisar experimentos",
       "emptyFiltered": "Nenhum experimento corresponde a estes filtros.",
-      "groupCount": "{count} experimento(s)",
+      "groupCount": "{count} experimento | {count} experimentos",
       "viewAll": "Ver experimentos",
       "baseline": "Linha de base",
       "setBaseline": "Definir linha de base",
@@ -20982,7 +20983,24 @@
         }
       },
       "selectionCount": "{count} de 2 selecionados",
-      "clearBaseline": "Limpar linha de base"
+      "clearBaseline": "Limpar linha de base",
+      "statusLabel": {
+        "pending": "Pendente",
+        "queued": "Em fila",
+        "running": "Em execução",
+        "in_progress": "Em curso",
+        "scoring": "A pontuar",
+        "completed": "Concluído",
+        "ok": "OK",
+        "skipped": "Ignorado",
+        "error": "Erro",
+        "failed": "Falhado",
+        "cancelled": "Cancelado",
+        "execution_failed": "Falha na execução",
+        "scoring_failed": "Falha na pontuação",
+        "task_failed": "Falha na tarefa",
+        "score_failed": "Falha na classificação"
+      }
     },
     "datasets": {
       "searchPlaceholder": "Pesquisar Datasets...",
@@ -21047,7 +21065,6 @@
         "csvImport": {
           "button": "Importar itens",
           "title": "Importar itens do conjunto de dados",
-          "description": "Importe itens do dataset a partir de um ficheiro CSV.",
           "fileLabel": "Ficheiro CSV",
           "placeholder": "Escolha um ficheiro CSV",
           "help": "Coluna obrigatória: input. Colunas opcionais: expected_output e tags (separadas por pipe ou array JSON). Tamanho máximo: 10 MiB.",
@@ -21074,7 +21091,6 @@
             "item": "Item",
             "versions": "Versões"
           },
-          "versionPill": "{count} Versão | {count} Versões",
           "sourceSection": "Origem",
           "sourceTrace": "Trace",
           "sourceSpan": "Span",
@@ -21088,7 +21104,6 @@
           "metadataSection": "Metadados",
           "metadataNote": "dimensões do filtro de subconjunto",
           "deleteButton": "Eliminar item",
-          "versionsIntro": "Cada edição acrescenta uma versão imutável. A mais recente é o item ativo.",
           "versionCurrent": "Atual",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "Sem histórico de versões",
@@ -21117,15 +21132,13 @@
       "agent": "Agente",
       "version": "Versão",
       "stream": "Stream",
-      "streamHint": "Esta versão do agente envia traces para {count} streams. É mostrado o stream que utiliza há mais tempo, a menos que escolha outro.",
-      "agentIdHint": "ID do agente: {ids}",
       "noAgentIdentity": "Nenhuma identidade de agente encontrada",
       "noAgentIdentityDescription": "Estes spans LLM não têm nome de agente, por isso são apresentados por stream. Mapeie o atributo que dá nome ao seu agente para os ver por agente.",
-      "noAgentIdentityAction": "Abrir mapeamento de agentes GenAI"
+      "noAgentIdentityAction": "Abrir mapeamento de agentes GenAI",
+      "allAgents": "Todos os agentes",
+      "allEnvs": "Todos os ambientes"
     },
     "agentGraph": {
-      "stream": "Stream",
-      "agent": "Agente",
       "noAgentsTitle": "Nenhum agente encontrado",
       "noAgentsDescription": "Nenhum agente foi descoberto neste intervalo de tempo. Tente ampliar o intervalo ou verifique se os seus traces incluem atributos de agente gen_ai.",
       "versionAgnosticHint": "A topologia é a mesma entre as versões — o grafo é delimitado por ambiente, não por versão. Use a comparação de versões para comparar versões."
@@ -21133,27 +21146,24 @@
     "panels": {
       "costTrend": {
         "title": "Tendência de custo",
-        "subtitle": "USD por modelo"
+        "axis": "Custo"
       },
       "tokenTrend": {
         "title": "Tendência de tokens",
-        "subtitle": "tokens por modelo",
         "input": "Entrada",
         "output": "Saída"
       },
       "latencyByModel": {
         "title": "Latência por modelo",
-        "subtitle": "p50/p90/p95/p99"
+        "axis": "Latência P95"
       },
       "tracesOverTime": {
         "title": "Pedidos ao longo do tempo",
-        "subtitle": "contagem de pedidos por serviço",
         "ok": "OK",
         "errored": "Com erro"
       },
       "topErrors": {
         "title": "Principais erros",
-        "subtitle": "10 principais mensagens de erro por traces afetados",
         "empty": "Sem erros neste intervalo",
         "loadFailed": "Não foi possível carregar os erros",
         "noMessage": "Sem mensagem de erro",
@@ -21166,7 +21176,6 @@
       },
       "failingTools": {
         "title": "Ferramentas com falhas",
-        "subtitle": "10 principais ferramentas por chamadas falhadas",
         "empty": "Nenhuma chamada de ferramenta falhou neste intervalo",
         "loadFailed": "Não foi possível carregar as ferramentas com falhas",
         "columns": {
@@ -21234,6 +21243,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "Comparar {a} com {b}",
+      "charts": {
+        "errorRate": "Taxa de erros ao longo do tempo",
+        "p95": "Latência P95 ao longo do tempo",
+        "cost": "Custo ao longo do tempo"
+      },
       "datePickerDisabled": "As janelas são por versão neste modo",
       "sampledNote": "Os intervalos de latência e custo são calculados a partir de até {cap} traces amostrados aleatoriamente por versão.",
       "bar": {
@@ -21243,12 +21258,13 @@
         "alignSinceRollout": "Desde cada implementação",
         "alignSameWallClock": "Mesmo horário",
         "alignManual": "Manual",
-        "exit": "Sair da comparação",
-        "samePickHint": "Escolha duas versões diferentes para comparar",
-        "autoWindow": "automático: {duration}"
+        "samePickHint": "Escolha duas versões diferentes para comparar"
       },
       "banner": {
         "smallSample": "Dados insuficientes para comparar — A tem {nA}, B tem {nB}. Amplie a janela ou aguarde mais tráfego.",
+        "smallSampleShort": "Dados insuficientes para avaliar",
+        "disjointShort": "Executadas em momentos diferentes",
+        "partialShort": "Executadas em parte ao mesmo tempo",
         "disjoint": "Estas versões foram executadas em momentos diferentes — as diferenças podem refletir mudanças de tráfego, não a versão em si.",
         "partial": "Estas versões foram parcialmente concorrentes — as diferenças podem ser parcialmente explicadas por quando cada uma foi executada."
       },
@@ -21762,7 +21778,9 @@
       "noReasoning": "Nenhum raciocínio registado para esta pontuação.",
       "scoredAt": "Pontuado {time}",
       "moreCount": "+{count} mais",
-      "allScores": "Todas as pontuações ({count})"
+      "allScores": "Todas as pontuações ({count})",
+      "loadFailed": "Não foi possível carregar as pontuações",
+      "forThisAnswer": "Pontuações do juiz para esta resposta"
     },
     "importNameRequired": "Nome *",
     "importNewNameRequired": "Novo Nome *",
@@ -21876,12 +21894,9 @@
         "session": "sessão"
       },
       "tiles": {
-        "attention": "Configurações que precisam de atenção",
-        "ofTotal": "de {total}",
-        "attentionNote": "Mostrar",
+        "attention": "Precisa de atenção",
         "attentionTooltip": "Configurações com pelo menos uma pontuação não saudável",
-        "withoutResult": "Configurações sem resultado",
-        "withoutResultTooltip": "Configurações sem pontuações neste intervalo de tempo ou sem um limiar saudável. Clique para as mostrar.",
+        "withoutResult": "Sem resultado",
         "noScores": "{count} não recebeu pontuações | {count} não receberam pontuações",
         "noThreshold": "{count} não tem limiar | {count} não têm limiar",
         "allGiveResult": "Cada configuração dá um resultado"
@@ -21889,7 +21904,7 @@
       "table": {
         "searchPlaceholder": "Filtrar configurações…",
         "openUnhealthy": "Abrir as pontuações não saudáveis",
-        "configLink": "Configuração",
+        "configLink": "Ver configuração de pontuação",
         "averageRange": "média, {min} a {max}",
         "mostCommon": "mais comum · {count} de {total}",
         "columns": {
@@ -21930,8 +21945,7 @@
           "count": "Pontuações"
         },
         "legendAvg": "Média",
-        "legendThreshold": "limiar {direction} {value}",
-        "markLineHealthy": "saudável {direction} {value}",
+        "legendThreshold": "Saudável {direction} {value}",
         "filterRange": "{from} a {to}",
         "filterBelow": "Abaixo de {to}",
         "filterAtLeast": "{from} ou mais",
@@ -21997,16 +22011,13 @@
       "intro": "Escolha o tipo de avaliador. Ambas são opções de primeira classe — escolha a que melhor se adequa à forma como pretende criá-lo e executá-lo.",
       "llmJudgeTitle": "Juiz LLM",
       "llmJudgeDescription": "Use um modelo de linguagem — através de um fornecedor que configurou — para avaliar semanticamente.",
-      "llmJudgeCta": "Configurar Avaliador",
       "remoteTitle": "Remoto",
-      "remoteDescription": "Chame o seu próprio endpoint HTTP — mantenha a lógica de avaliação dentro do seu ambiente.",
-      "remoteCta": "Configurar Endpoint"
+      "remoteDescription": "Chame o seu próprio endpoint HTTP — mantenha a lógica de avaliação dentro do seu ambiente."
     },
     "provider": {
       "backTo": "Fornecedores",
       "createTitle": "Criar fornecedor LLM",
       "editTitle": "Editar fornecedor LLM",
-      "subtitle": "Configure o endpoint do modelo usado pelos avaliadores de juiz LLM.",
       "sectionTitle": "Fornecedor",
       "nameLabel": "Nome",
       "typeLabel": "Tipo de fornecedor",
@@ -22055,7 +22066,6 @@
         "thresholdHint": "Considera uma pontuação como saudável",
         "noThreshold": "Não declarado",
         "noThresholdHint": "Nenhum limite declarado — as pontuações nesta dimensão não contribuirão para os sinais de estado de qualidade.",
-        "usedByIntro": "Qualquer avaliador que emita um valor com este nome de dimensão.",
         "usedByEmpty": "Ainda nenhum avaliador faz referência a esta configuração.",
         "versionsIntro": "Cada alteração no intervalo, categorias ou limite saudável cria uma nova versão. As pontuações históricas permanecem vinculadas à versão que as produziu.",
         "activeVersionChip": "Ativo",
@@ -22148,7 +22158,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "Avaliador",
-        "refresh": "Atualizar",
         "scorerTypeLabel": "Tipo de Avaliador",
         "providerLabel": "Fornecedor",
         "providerUnknown": "Desconhecido",
@@ -22160,7 +22169,6 @@
         "requestTemplateSection": "Modelo de Pedido",
         "variablesSuffix": "variável | variáveis",
         "outputSchemaSection": "Esquema de Saída",
-        "usedByIntro": "Tarefas e experimentos que fazem referência a este avaliador.",
         "usedByEmpty": "Ainda não há tarefas ou experimentos que referenciem este avaliador.",
         "usedByExperiment": "Experimento",
         "versions": {
@@ -22259,7 +22267,6 @@
       "providerHelp": "Escolha o Fornecedor de LLM que este avaliador chama. Gira os fornecedores em {settingsLink}.",
       "providerHelpLink": "Fornecedores de LLM",
       "refreshProviders": "Atualizar Fornecedores",
-      "selectedPrefix": "Selecionado:",
       "endpointLabel": "Endpoint:",
       "defaultModelPreviewLabel": "Modelo padrão:",
       "authLabel": "Autenticação:",
@@ -22286,7 +22293,7 @@
       "includeReasoningLabel": "Incluir Raciocínio",
       "includeReasoningHint": "O juiz explica porque atribuiu esta pontuação; a explicação é guardada com cada resultado.",
       "decisionProviderNote": "Os modelos de decisão devolvem apenas uma pontuação e uma justificação, pelo que não estão disponíveis campos adicionais.",
-      "extraFieldsLabel": "Campos de Metadados Adicionais (Opcional)",
+      "extraFieldsLabel": "Campos de Metadados Adicionais",
       "extraFieldsHint": "Peça ao juiz para devolver valores adicionais com cada pontuação — uma categoria ou uma confiança, por exemplo.",
       "extraFields": {
         "colName": "Nome do Campo",
@@ -22387,7 +22394,6 @@
         "secondsSuffix": "s",
         "versionPrefix": "v",
         "eyebrow": "Trabalho de Avaliação",
-        "refresh": "Atualizar",
         "targetSection": "Alvo da Avaliação",
         "streamLabel": "Stream",
         "streamTypeLabel": "Tipo de Stream",
@@ -22402,7 +22408,6 @@
         "scorerTypeLlmJudge": "Juiz LLM",
         "scorerTypeRemote": "Remoto",
         "producesPrefix": "Produz",
-        "viewScorerHint": "Ver",
         "samplingSection": "Amostragem",
         "samplingModeLabel": "Modo",
         "samplingValueLabel": "Valor",
@@ -22557,7 +22562,7 @@
         }
       },
       "endSignal": {
-        "title": "Sinal de fim (opcional)",
+        "title": "Sinal de fim",
         "hint": {
           "trace": "Defina uma condição de span que feche o trace imediatamente quando algum span lhe corresponder.",
           "session": "Defina uma condição de span que feche a sessão imediatamente quando algum span lhe corresponder."
@@ -22646,26 +22651,22 @@
         "scopes": {
           "span": {
             "title": "Spans Correspondentes",
-            "hint": "Depois de escolher um stream e um filtro, este painel mostrará a quantos spans o seu job corresponderá.",
             "matchedSuffix": "spans correspondentes · última 1h",
             "matchedLoading": "A contar spans correspondentes…"
           },
           "trace": {
             "title": "Traces Correspondentes",
-            "hint": "Depois de escolher um stream e um filtro, este painel mostrará a quantos traces o seu job corresponderá.",
             "matchedSuffix": "traces correspondentes · última 1h",
             "matchedLoading": "A contar traces correspondentes…"
           },
           "session": {
             "title": "Sessões Correspondentes",
-            "hint": "Depois de escolher um stream e um filtro, este painel mostrará a quantas sessões o seu job corresponderá.",
             "matchedSuffix": "sessões correspondentes · última 1h",
             "matchedLoading": "A contar sessões correspondentes…"
           }
         },
         "matchedError": "Não foi possível carregar a contagem de correspondências",
         "noSessionColumn": "Este stream não tem uma coluna de ID de sessão (session_id ou gen_ai_conversation_id), pelo que as sessões não podem ser contadas nem estimadas.",
-        "matchedIncomplete": "Conclua a condição do filtro para atualizar a contagem.",
         "summaryTitle": "Resumo",
         "summaryName": "Nome",
         "summaryType": "Tipo",
@@ -22722,7 +22723,6 @@
   "llmProviders": {
     "tabLabel": "Fornecedores de LLM",
     "title": "Fornecedores de LLM",
-    "subtitle": "Fornecedores de LLM para avaliações online",
     "newButton": "Novo fornecedor",
     "searchPlaceholder": "Pesquisar fornecedores",
     "defaultBadge": "Padrão",
@@ -22741,14 +22741,14 @@
   "genAiAgentMapping": {
     "tabLabel": "Mapeamento de agentes",
     "title": "Mapeamento de agentes",
-    "subtitle": "Como a identidade do agente, a atribuição de custos e os títulos de sessão são lidos a partir da telemetria",
     "identity": {
       "title": "Campos de identidade do agente",
       "help": "Como o OpenObserve atribui nome a cada agente e lê o respetivo ambiente e versão. Lê primeiro o atributo padrão. Quando um span não o tem, é utilizado o primeiro campo alternativo presente no span.",
       "agentName": "Nome do agente",
       "agentId": "ID do agente",
       "env": "Ambiente",
-      "version": "Versão"
+      "version": "Versão",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Campos alternativos do nome do agente",
     "agentNameHelp": "Atributos recebidos a utilizar como alternativas para gen_ai.agent.name.",
@@ -25152,7 +25152,8 @@
       "synthetics": "Sintéticos",
       "fleet": "Frota",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "Monitorização de IA"
     },
     "pages": {
       "global": "Global",
@@ -25217,7 +25218,18 @@
       "securityRecord": "Segurança — abrir registo",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "Compositor do {product}",
-      "queryEditor": "Editor de consultas"
+      "queryEditor": "Editor de consultas",
+      "aiPrompts": "Prompts",
+      "aiDatasets": "Datasets",
+      "aiDatasetItems": "Itens do conjunto de dados",
+      "aiQueues": "Filas de anotação",
+      "aiQueueItems": "Itens da fila",
+      "aiExperiments": "Experimentos",
+      "aiExperimentResults": "Resultados da experiência",
+      "aiRemoteTasks": "Tarefas remotas",
+      "aiPage": "AI Observability",
+      "aiDrawer": "Painel de detalhes",
+      "modelPricingGaps": "Lacunas de preços"
     },
     "actions": {
       "openCheatsheet": "Abrir o guia rápido de atalhos de teclado",
@@ -25367,7 +25379,18 @@
       "assistantOpen": "Abrir {product}",
       "editorTabFocusMode": "Permitir que o Tab saia do editor",
       "threadsBarOpen": "Abrir conversas",
-      "homeFocusAsk": "Focar a caixa Perguntar"
+      "homeFocusAsk": "Focar a caixa Perguntar",
+      "aiPromptsRefresh": "Atualizar lista",
+      "aiDatasetsRefresh": "Atualizar lista",
+      "aiDatasetItemsRefresh": "Atualizar lista",
+      "aiQueuesRefresh": "Atualizar lista",
+      "aiQueueItemsRefresh": "Atualizar lista",
+      "aiExperimentsRefresh": "Atualizar lista",
+      "aiExperimentResultsRefresh": "Atualizar lista",
+      "aiRemoteTasksRefresh": "Atualizar lista",
+      "aiPageRefresh": "Atualizar dados",
+      "aiDrawerRefresh": "Atualizar dados",
+      "modelPricingGapsRefresh": "Atualizar lista"
     }
   },
   "components": {
@@ -25609,8 +25632,8 @@
         "true": "Normalizado"
       },
       "scorerType": {
-        "llmjudge": "Avaliador de LLM",
-        "llm": "Avaliador de LLM",
+        "llmjudge": "Juiz LLM",
+        "llm": "Juiz LLM",
         "remote": "Remoto",
         "code": "Código"
       },
@@ -32623,7 +32646,8 @@
       "fallbacks": "Campos alternativos, separados por vírgulas",
       "fallbacksFor": "Campos alternativos para {dim}",
       "coverage": "Traces com valor, nas últimas 24 horas",
-      "note": "Os campos alternativos aplicam-se aos spans ingeridos depois de guardar. Os spans já armazenados mantêm os seus atributos."
+      "note": "Os campos alternativos aplicam-se aos spans ingeridos depois de guardar. Os spans já armazenados mantêm os seus atributos.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Mapear atributos",
     "title": "Custo por",
@@ -32654,16 +32678,11 @@
     },
     "users": {
       "title": "Utilizadores",
-      "subtitle": "Veja quem utiliza os seus agentes e quanto custam",
       "stream": "stream",
-      "agent": "Agente",
       "search": "Pesquisar por ID de utilizador",
       "empty": "Sem spans com user.id neste intervalo",
-      "sessions": "Sessões",
       "sessionsCol": "Sessões",
       "lastSeen": "Visto pela última vez",
-      "count": "{n} utilizador · ordenado por custo | {n} utilizadores · ordenados por custo",
-      "capped": "Os {n} principais utilizadores por custo. Pesquise ou filtre para encontrar outros.",
       "loadFailed": "Não foi possível carregar os utilizadores",
       "noStream": "Ainda não há traces de LLM",
       "noStreamHint": "Envie traces de uma aplicação LLM para esta organização para ver os seus utilizadores aqui.",
@@ -32674,7 +32693,6 @@
   },
   "aiBudgets": {
     "title": "Orçamentos",
-    "subtitle": "Limites de gasto por agente, funcionalidade e utilizador, com um sinal que o seu gateway pode impor",
     "new": "Novo orçamento",
     "create": "Criar orçamento",
     "edit": "Editar orçamento",
@@ -32694,7 +32712,6 @@
     "legacyEdit": "Criado antes dos orçamentos de alerta único. Elimine-o e volte a criá-lo para editar.",
     "empty": "Ainda não há orçamentos. Um orçamento avisa aos 80% e sinaliza aos 100%.",
     "noStream": "Ainda não existe nenhum stream de traces de LLM nesta organização. Um orçamento lê os gastos a partir de um: envie primeiro traces de LLM.",
-    "signalNote": "Um orçamento é um alerta: aviso aos 80%, crítico aos 100%. Aponte-o para o webhook do seu gateway (LiteLLM, Portkey) e interrompa as chamadas no estado crítico. O OpenObserve nunca bloqueia uma chamada.",
     "unpriced": "{n} chamada não tem preço este mês. Não é contabilizada em nenhum orçamento. | {n} chamadas não têm preço este mês. Não são contabilizadas em nenhum orçamento.",
     "name": "Nome",
     "limits": "O que limita",
@@ -32767,6 +32784,10 @@
     "summary": "Adiciona {n} alerta à pasta {folder}. Os restantes {waiting} aguardam os respetivos dados e ainda não são instalados. | Adiciona {n} alertas à pasta {folder}. Os restantes {waiting} aguardam os respetivos dados e ainda não são instalados.",
     "installed": "Instalado",
     "allInstalled": "Todos instalados",
+    "outdated": "Desatualizado",
+    "update": "Atualizar {n} alerta | Atualizar {n} alertas",
+    "installAndUpdate": "Criar {n}, atualizar {m}",
+    "updatedAll": "{n} alerta atualizado | {n} alertas atualizados",
     "skipped": "{n} já está instalado e é ignorado. | {n} já estão instalados e são ignorados.",
     "nothingToAdd": "Todos os alertas que podem ser executados já estão instalados. Os restantes {waiting} aguardam os respetivos dados.",
     "folderDescription": "Alertas do pacote ai-agents",
@@ -32779,7 +32800,8 @@
       "scores": "Aguarda pontuações",
       "traceStream": "Aguarda um stream de traces",
       "evaluator": "Aguarda spans do avaliador",
-      "perConfig": "Configurar por configuração em Qualidade"
+      "perConfig": "Configurar por configuração em Qualidade",
+      "scoreRules": "Aguarda uma configuração de pontuação com regra de estado saudável"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -32820,11 +32842,11 @@
       },
       "scoreDrop": {
         "title": "Queda da pontuação",
-        "when": "A taxa de estado saudável de uma configuração de pontuação desce abaixo do objetivo"
+        "when": "Um juiz falha mais de 25% das execuções de um dia (10+ execuções)"
       },
       "evaluatorLag": {
         "title": "Atraso do avaliador",
-        "when": "As pontuações chegam mais de 10 min depois dos respetivos alvos (p95)"
+        "when": "As pontuações chegam mais de 30 min depois dos respetivos alvos (p95)"
       }
     }
   },
@@ -32832,7 +32854,6 @@
     "title": "Avaliar {agent}",
     "titleAll": "Avaliar traces",
     "noStream": "Ainda não existe nenhum stream de traces de LLM nesta organização. Envie traces de LLM e depois avalie-os aqui.",
-    "subtitle": "Cria um avaliador, uma configuração de pontuação e uma tarefa com amostragem",
     "start": "Começar a avaliar",
     "fullForm": "Abrir o formulário completo da tarefa",
     "what": "O que verificar",
@@ -32870,9 +32891,11 @@
   "llmInsightsDrill": {
     "all": "Todos",
     "searchPlaceholder": "Filtrar traces por campos de span, por exemplo, gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1'; depois prima Enter",
+    "searchRemoveClause": "Remover {clause}",
     "searchApply": "Aplicar",
     "searchClear": "Limpar o filtro",
     "searchFailed": "Este filtro não foi executado: {reason}",
+    "searchDottedField": "Não existe nenhum campo chamado {field}. Use {name}.",
     "title": "{panel} · {series}",
     "window": "{from} a {to}",
     "trace": "Trace",
@@ -32880,7 +32903,7 @@
     "duration": "Duração",
     "empty": "Nenhum trace corresponde a esta seleção",
     "loadFailed": "Não foi possível carregar os traces correspondentes",
-    "capped": "A mostrar os {n} traces mais recentes. Abra em Traces para os ver todos.",
+    "capped": "Os {n} mais recentes · {window}",
     "filterToThis": "Filtrar os Insights por isto"
   },
   "requestTimeline": {
@@ -32895,6 +32918,8 @@
     "selfModel": "Todo esse tempo foi a chamada ao modelo.",
     "selfWork": "O tempo foi consumido pelo próprio passo, não por um span filho.",
     "sameSteps": "{count} passos idênticos, cada um: {sentence}",
+    "sameStepsRange": "{count} passos {step} demoraram de {min} a {max}.",
+    "sameStepsRangeOf": "{count} de {total} passos de {step} demoraram de {min} a {max}.",
     "logsAndMetrics": "Logs e métricas",
     "locked": "Logs, métricas e estado dos pods correlacionados exigem uma licença enterprise.",
     "lanesEmpty": "Não existem logs nem métricas correlacionados para estes serviços.",
@@ -32975,10 +33000,8 @@
     "clientScoreTooltip": "Comunicado pelo seu próprio código (chave de cliente {key}), na escala desta configuração de pontuação e avaliado pela respetiva política de saúde."
   },
   "codeScorer": {
-    "typeDialogIntro": "Escolha o tipo de avaliador. As três são opções de pleno direito.",
     "typeTitle": "Código",
     "typeDescription": "Execute uma pequena função JavaScript dentro do OpenObserve. Sem fornecedor, sem custo de tokens.",
-    "typeCta": "Escrever código",
     "createTitle": "Novo avaliador de código",
     "editTitle": "Atualizar avaliador de código",
     "codeSection": "Código",
@@ -33072,7 +33095,6 @@
       }
     },
     "preview": {
-      "note": "Atualiza à medida que altera o filtro, a amostragem ou os avaliadores.",
       "estimating": "A estimar o custo…",
       "cannot": "Não é possível estimar o custo",
       "perDay": "≈ {amount} por dia"
@@ -33150,6 +33172,7 @@
       "partial": "parcial",
       "unknown": "custo desconhecido",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "Custo parcial. Sem preço para {models}: os {tokens} tokens neste âmbito ({scope}) não são contabilizados.",
       "unknownTooltip": "Custo desconhecido. Sem preço para {models}: nenhum dos {tokens} tokens neste âmbito ({scope}) tem um custo.",
       "scopeSession": "sessão",
@@ -33163,7 +33186,8 @@
       "unpricedTooltip": "O custo é um limite inferior: {tokens} tokens em {models} não têm preço. Abra o separador Sem preço em Preços de modelos LLM.",
       "pricedSinceTooltip": "O custo é um limite inferior: {tokens} tokens em {models} foram registados antes de ser adicionado um preço e ficam sem custo.",
       "unpricedWindow": "{tokens} sem preço neste intervalo de tempo",
-      "unpricedWindowTooltip": "{tokens} tokens em {models} não têm preço neste intervalo de tempo. Esta contagem ignora os filtros, pelo que o custo filtrado pode ou não incluí-los. Abra o separador Sem preço em Preços de modelos LLM."
+      "unpricedWindowTooltip": "{tokens} tokens em {models} não têm preço neste intervalo de tempo. Esta contagem ignora os filtros, pelo que o custo filtrado pode ou não incluí-los. Abra o separador Sem preço em Preços de modelos LLM.",
+      "addPricing": "Adicionar preços"
     },
     "health": {
       "title": "Saúde dos dados",

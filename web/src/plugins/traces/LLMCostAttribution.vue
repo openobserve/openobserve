@@ -16,11 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- Spans with no value land in an Unattributed row so the shares add up. -->
 <template>
-  <LLMPanelCard
-    :title="t('llmAttribution.title')"
-    :subtitle="summary || undefined"
-    data-test="llm-cost-attribution"
-  >
+  <LLMPanelCard :title="t('llmAttribution.title')" data-test="llm-cost-attribution">
     <template #actions>
       <OToggleGroup :model-value="dim" @update:model-value="(v) => (dim = v as FilterDim)">
         <OToggleGroupItem
@@ -142,6 +138,7 @@ import {
   getDistinctSeriesColors,
 } from "@/utils/dashboard/colorPalette";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
+import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import {
   ATTRIBUTION_ATTRIBUTES,
   costByDimensionSql,
@@ -172,7 +169,7 @@ const router = useRouter();
 const store = useStore();
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 const { getStream } = useStreams(t);
-const { executeQuery, cancelAll } = useLLMStreamQuery();
+const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 
 const dim = ref<FilterDim>("model");
 const schemaColumns = ref<Set<string>>(new Set());
@@ -368,6 +365,12 @@ watch(() => [props.stream, dim.value, props.scope, props.startTime, props.endTim
 onBeforeUnmount(() => {
   seq++;
   cancelAll();
+});
+// The page's Cancel keeps the rows already shown.
+useAiOnCancel(() => {
+  seq++;
+  cancelAll();
+  loading.value = false;
 });
 defineExpose({ cancelAll });
 </script>

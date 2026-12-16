@@ -22,9 +22,22 @@
 import { ref, type Ref } from "vue";
 import type { TranslateFn } from "@/types/i18n";
 import useStreams from "@/composables/useStreams";
+import { useStore } from "vuex";
+import { queryClient } from "@/composables/query/queryClient";
+import { genAiAgentsQuery } from "@/services/gen-ai-agent-mapping.queries";
+import config from "@/aws-exports";
+import { defaultLlmStream, defaultStreamFor } from "./aiScopeOptions";
+
+export { defaultLlmStream, isTraceAgent } from "./aiScopeOptions";
+
+/** The gen_ai agents API exists only in enterprise and cloud builds; OSS would 404 on every call. */
+export function agentsApiAvailable(): boolean {
+  return config.isEnterprise === "true" || config.isCloud === "true";
+}
 
 export function useLlmTraceStreams(activeStream: Ref<string>, t: TranslateFn) {
   const { getStreams } = useStreams(t);
+  const store = useStore();
 
   const availableStreams = ref<string[]>([]);
   const streamsLoaded = ref(false);
@@ -47,7 +60,13 @@ export function useLlmTraceStreams(activeStream: Ref<string>, t: TranslateFn) {
       const llmStreams = list.filter((stream: any) => stream?.settings?.is_llm_stream !== false);
       availableStreams.value = llmStreams.map((stream: any) => stream.name);
       if (!availableStreams.value.includes(activeStream.value)) {
-        activeStream.value = defaultLlmStream(availableStreams.value);
+        const busiest = await busiestAgentStream(
+          store.state.selectedOrganization?.identifier ?? "",
+          availableStreams.value,
+          lastTrafficByStream(llmStreams),
+        );
+        // A stream picked while the agents were read wins over the default.
+        if (!availableStreams.value.includes(activeStream.value)) activeStream.value = busiest;
       }
     } catch (e) {
       console.error("Error loading trace streams:", e);
@@ -61,7 +80,33 @@ export function useLlmTraceStreams(activeStream: Ref<string>, t: TranslateFn) {
   return { availableStreams, streamsLoaded, loadTraceStreams, ensureStreamsLoaded };
 }
 
-/** `_`-prefixed system streams are never the default, so a page does not open on the judge's calls. */
-export function defaultLlmStream(streams: string[]): string {
-  return streams.find((s) => !s.startsWith("_")) ?? streams[0] ?? "";
+/** Newest event time per stream, from the stream list's stats. */
+export function lastTrafficByStream(
+  list: ReadonlyArray<{ name?: unknown; stats?: { doc_time_max?: unknown } }>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const stream of list) {
+    if (typeof stream.name !== "string") continue;
+    const max = Number(stream.stats?.doc_time_max ?? 0);
+    out[stream.name] = Number.isFinite(max) ? max : 0;
+  }
+  return out;
+}
+
+/** Newest agent activity per stream: a broad trace stream with a few LLM spans loses to the agent's own stream. */
+export async function busiestAgentStream(
+  org: string,
+  streams: string[],
+  fallbackTraffic: Record<string, number> = {},
+): Promise<string> {
+  const end = Date.now() * 1000;
+  const start = end - 24 * 3600 * 1_000_000;
+  try {
+    if (!org || !agentsApiAvailable()) throw new Error("no agents api");
+    const { agents } = await queryClient.fetchQuery(genAiAgentsQuery(org, start, end));
+    return defaultStreamFor(streams, agents ?? [], fallbackTraffic);
+  } catch {
+    // Without agent mapping, the stream list's own stats decide.
+  }
+  return defaultLlmStream(streams, fallbackTraffic);
 }

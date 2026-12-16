@@ -98,6 +98,17 @@ describe("traceListSql", () => {
     expect(sql).toContain("HAVING max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) = 0");
   });
 
+  it("keeps only the traces that start in the clicked bucket, judged over the whole window", () => {
+    const sql = traceListSql(
+      "s",
+      { startTime: 0, endTime: 100, errored: true, startedFrom: 10, startedTo: 20 },
+      "",
+    );
+    expect(sql).toContain(
+      "HAVING max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) = 1 AND MIN(_timestamp) >= 10 AND MIN(_timestamp) < 20",
+    );
+  });
+
   it("has no HAVING for a whole-window list", () => {
     expect(traceListSql("s", { startTime: 0, endTime: 1 }, "")).not.toContain("HAVING");
   });
@@ -260,10 +271,10 @@ describe("traceRowTimeFormat", () => {
   it("dates the rows when the window spans more than one calendar day", () => {
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + HOUR }, "UTC")).toBe("HH:mm:ss");
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + 3 * HOUR }, "UTC")).toBe(
-      "MMM d HH:mm:ss",
+      "MMM d, HH:mm",
     );
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + 7 * 24 * HOUR }, "UTC")).toBe(
-      "MMM d HH:mm:ss",
+      "MMM d, HH:mm",
     );
   });
 });

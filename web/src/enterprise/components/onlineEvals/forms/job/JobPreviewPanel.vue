@@ -1,23 +1,13 @@
 <template>
   <aside
-    class="border-border-default max-[68.75rem]:border-border-default min-w-0 flex-[3.5] overflow-auto border-s p-3 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t"
+    class="border-border-default max-[68.75rem]:border-border-default p-page-edge min-w-0 flex-[3.5] overflow-auto border-s max-[68.75rem]:border-s-0 max-[68.75rem]:border-t"
   >
-    <section
-      class="border-dialog-header-border rounded-default mb-3 border px-4 py-3.5"
+    <OFormSection
+      class="mb-3"
+      :title="t(`onlineEvals.job.preview.scopes.${targetScope}.title`)"
       data-test="job-preview-matched-targets"
     >
-      <header class="text-text-secondary mb-1.5 flex items-center gap-1.5">
-        <OIcon name="visibility" size="xs" />
-        <span class="text-compact text-text-heading m-0 font-semibold">{{
-          t(`onlineEvals.job.preview.scopes.${targetScope}.title`)
-        }}</span>
-      </header>
-      <div v-if="!stream" class="text-text-secondary m-0 text-xs leading-normal">
-        {{ t(`onlineEvals.job.preview.scopes.${targetScope}.hint`) }}
-      </div>
-      <div v-else-if="!filterReady" class="text-text-secondary m-0 text-xs leading-normal">
-        {{ t("onlineEvals.job.preview.matchedIncomplete") }}
-      </div>
+      <div v-if="!stream || !filterReady" class="text-text-secondary text-2xl font-bold">—</div>
       <div v-else-if="matchedLoading" class="text-text-secondary m-0 text-xs leading-normal">
         {{ t(`onlineEvals.job.preview.scopes.${targetScope}.matchedLoading`) }}
       </div>
@@ -42,37 +32,31 @@
         <span class="text-text-heading text-sm font-semibold tabular-nums">{{
           dailyCostText
         }}</span>
-        <span class="text-2xs text-text-secondary">{{ t("evalSpend.preview.note") }}</span>
       </div>
-    </section>
+    </OFormSection>
 
-    <section class="border-dialog-header-border rounded-default mb-0 border px-4 py-3.5">
-      <header class="text-text-secondary mb-1.5 flex items-center gap-1.5">
-        <OIcon name="fact-check" size="xs" />
-        <span class="text-compact text-text-heading m-0 font-semibold">{{
-          t("onlineEvals.job.preview.summaryTitle")
-        }}</span>
-      </header>
-      <dl
-        class="[&_dt]:text-text-secondary [&_dd]:text-text-body m-0 grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 text-xs [&_dd]:m-0"
-      >
-        <dt>{{ t("onlineEvals.job.preview.summaryName") }}</dt>
-        <dd>{{ name || t("onlineEvals.job.preview.emptyValue") }}</dd>
-        <dt>{{ t("onlineEvals.job.preview.summaryType") }}</dt>
-        <dd class="sc-mono-cell">{{ streamType }}</dd>
-        <dt>{{ t("onlineEvals.job.preview.summaryStatus") }}</dt>
-        <dd>
+    <OFormSection :title="t('onlineEvals.job.preview.summaryTitle')">
+      <ODescriptionList dense label-width="narrow">
+        <ODescriptionItem :label="t('onlineEvals.job.preview.summaryName')">
+          {{ name || t("onlineEvals.job.preview.emptyValue") }}
+        </ODescriptionItem>
+        <ODescriptionItem :label="t('onlineEvals.job.preview.summaryType')">
+          <span class="sc-mono-cell">{{ streamType }}</span>
+        </ODescriptionItem>
+        <ODescriptionItem :label="t('onlineEvals.job.preview.summaryStatus')">
           <OTag type="jobPreviewState" :value="mode === 'edit' ? 'editing' : 'draft'" />
-        </dd>
-      </dl>
-    </section>
+        </ODescriptionItem>
+      </ODescriptionList>
+    </OFormSection>
   </aside>
 </template>
 
 <script setup lang="ts">
 import { computed, toRef } from "vue";
 import { useI18nTyped } from "@/types/i18n";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import type { EvalTargetScope } from "@/services/online-evals.service";
 import { useJobMatchedTargets } from "../../composables/useJobMatchedTargets";

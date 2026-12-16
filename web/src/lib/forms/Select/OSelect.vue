@@ -2006,9 +2006,10 @@ const fieldWidthClass = computed(() => {
                                   >{{ filteredOptions[vRow.index].badge }}</span
                                 >
                               </span>
+                              <!-- Line count must match estimateSize, or a long sub-label is cut mid-word by the fixed row. -->
                               <OTruncatedText
                                 v-if="filteredOptions[vRow.index].subLabel"
-                                :lines="2"
+                                :lines="filteredOptions[vRow.index].colorPalette?.length ? 2 : 1"
                                 class="text-text-secondary w-full text-xs leading-snug whitespace-normal"
                                 >{{ filteredOptions[vRow.index].subLabel }}</OTruncatedText
                               >

@@ -14,6 +14,8 @@
 const mockCancelStreamQuery = vi.fn();
 const mockFetchQueryDataWithHttpStream = vi.fn();
 const mockSearch = vi.hoisted(() => vi.fn());
+const mockDeleteRunningQueries = vi.hoisted(() => vi.fn());
+const mockConfig = vi.hoisted(() => ({ isEnterprise: "false" }));
 const mockStoreState = {
   selectedOrganization: { identifier: "test-org" },
   zoConfig: { sql_base64_enabled: false },
@@ -33,12 +35,17 @@ vi.mock("vuex", () => ({
 vi.mock("@/services/search", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
-    default: { search: mockSearch },
+    default: { search: mockSearch, delete_running_queries: mockDeleteRunningQueries },
   });
 });
 
+vi.mock("@/aws-exports", () => ({ default: mockConfig }));
+
 vi.mock("@/utils/zincutils", () => ({
-  generateTraceContext: vi.fn(() => ({ traceId: "trace-fixed-id" })),
+  generateTraceContext: vi.fn(() => ({
+    traceId: "trace-fixed-id",
+    traceparent: "00-trace-fixed-id-span-01",
+  })),
   b64EncodeUnicode: vi.fn((s: string) => `b64(${s})`),
 }));
 
@@ -52,6 +59,8 @@ import { budgetSpend, type BudgetDef } from "@/utils/alerts/aiBudgets";
 beforeEach(() => {
   vi.clearAllMocks();
   mockSearch.mockResolvedValue({ data: { hits: [] } });
+  mockDeleteRunningQueries.mockResolvedValue({ data: [] });
+  mockConfig.isEnterprise = "false";
   // Reset config to default for every test
   mockStoreState.zoConfig.sql_base64_enabled = false;
 });
@@ -86,6 +95,9 @@ describe("useLLMStreamQuery — executeQueryOnce", () => {
         },
       },
       page_type: "logs",
+      traceparent: "00-trace-fixed-id-span-01",
+      cancel_by_traceparent: true,
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -406,6 +418,69 @@ describe("useLLMStreamQuery — cancelAll", () => {
 
     cancelAll();
     expect(mockCancelStreamQuery).not.toHaveBeenCalled();
+  });
+
+  it("aborts an in-flight full-range search, and a caller's own abort reaches it too", async () => {
+    mockSearch.mockImplementation(() => new Promise(() => {}));
+    const { executeQueryOnce, cancelAll } = useLLMStreamQuery();
+    void executeQueryOnce("SELECT 1", 1, 2);
+    const first: AbortSignal = mockSearch.mock.calls[0][0].signal;
+    expect(first.aborted).toBe(false);
+    cancelAll();
+    expect(first.aborted).toBe(true);
+
+    const caller = new AbortController();
+    void executeQueryOnce("SELECT 2", 1, 2, "traces", caller.signal);
+    const second: AbortSignal = mockSearch.mock.calls[1][0].signal;
+    caller.abort();
+    expect(second.aborted).toBe(true);
+  });
+
+  it("stops the queries on the server by trace id in enterprise builds", () => {
+    mockConfig.isEnterprise = "true";
+    mockSearch.mockImplementation(() => new Promise(() => {}));
+    const { executeQuery, executeQueryOnce, cancelAll } = useLLMStreamQuery({
+      cancelOnServer: true,
+    });
+    executeQuery("SELECT 1", 1, 2);
+    void executeQueryOnce("SELECT 2", 1, 2);
+
+    cancelAll();
+    expect(mockDeleteRunningQueries).toHaveBeenCalledWith("test-org", [
+      "trace-fixed-id",
+      "trace-fixed-id",
+    ]);
+  });
+
+  it("keeps the cancel client-side outside enterprise builds or without cancelOnServer", () => {
+    const oss = useLLMStreamQuery({ cancelOnServer: true });
+    oss.executeQuery("SELECT 1", 1, 2);
+    oss.cancelAll();
+
+    mockConfig.isEnterprise = "true";
+    const local = useLLMStreamQuery();
+    local.executeQuery("SELECT 1", 1, 2);
+    local.cancelAll();
+
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(2);
+    expect(mockDeleteRunningQueries).not.toHaveBeenCalled();
+  });
+
+  it("server-cancels requests run under runCancellable only when they are marked onServer", () => {
+    mockConfig.isEnterprise = "true";
+    const { runCancellable, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+    const seen: AbortSignal[] = [];
+    void runCancellable(({ signal }) => {
+      seen.push(signal);
+      return new Promise(() => {});
+    });
+    cancelAll();
+    expect(seen[0].aborted).toBe(true);
+    expect(mockDeleteRunningQueries).not.toHaveBeenCalled();
+
+    void runCancellable(() => new Promise(() => {}), { onServer: true });
+    cancelAll();
+    expect(mockDeleteRunningQueries).toHaveBeenCalledWith("test-org", ["trace-fixed-id"]);
   });
 });
 

@@ -283,7 +283,7 @@ describe("JobInputMapping", () => {
     expect(wrapper.find('[data-test="span-selector-binding-scorer-1"]').exists()).toBe(false);
     const createButton = wrapper.get('[data-test="span-selector-create-scorer-1"]');
     expect(createButton.text()).toContain("Create for scorer");
-    expect(createButton.attributes("title")).toBe("Create a Span Selector for this scorer");
+    expect(createButton.attributes("aria-label")).toBe("Create a Span Selector for this scorer");
 
     await wrapper.setProps({
       spanSelectors: [
@@ -411,9 +411,11 @@ describe("JobInputMapping", () => {
       const wrapper = mountMapping("trace");
 
       expect(wrapper.text()).toContain("Scorer variables");
-      expect(wrapper.text()).toContain(
-        "Map each variable to a system-provided value or span attribute.",
-      );
+      expect(
+        wrapper
+          .find('[aria-label="Map each variable to a system-provided value or span attribute."]')
+          .exists(),
+      ).toBe(true);
     });
 
     it("keeps the reference drawer reachable in every case", async () => {
