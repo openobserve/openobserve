@@ -170,7 +170,8 @@ function applyRouteStream() {
 
 function onStreamChange(s: string) {
   stream.value = s;
-  rememberScope({ stream: s, agent: "", env: "", version: "" });
+  // Pages that read the scope drop an agent, env or version the new stream lacks, so keep them.
+  rememberScope({ agent: "", env: "", version: "", ...storedScope(), stream: s });
   router.replace({ query: { ...router.currentRoute.value.query, stream: s } });
 }
 

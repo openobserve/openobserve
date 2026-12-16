@@ -36,7 +36,6 @@
     </div>
 
     <template v-else>
-      <!-- Full row width, so the cards and Save end where the header's Clear registry ends. -->
       <ConstrainedPage
         size="full"
         align="left"

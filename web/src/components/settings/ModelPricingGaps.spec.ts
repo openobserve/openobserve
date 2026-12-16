@@ -179,6 +179,23 @@ describe("ModelPricingGaps", () => {
     });
   });
 
+  it("keeps the agent, env and version picked on the other AI pages", async () => {
+    localStorage.setItem(
+      "aiObservability_scope",
+      JSON.stringify({ stream: "default", agent: "omp", env: "prod", version: "2" }),
+    );
+    w = mountPage({ stream: "default" });
+    await flushPromises();
+    w.findComponent({ name: "UnpricedModelsTable" }).vm.$emit("update:stream", "llm");
+    await flushPromises();
+    expect(JSON.parse(localStorage.getItem("aiObservability_scope") ?? "{}")).toEqual({
+      stream: "llm",
+      agent: "omp",
+      env: "prod",
+      version: "2",
+    });
+  });
+
   it("writes a picked stream to the route query, so a reload reopens it", async () => {
     w = mountPage({ stream: "default", org_identifier: "test-org" });
     await flushPromises();

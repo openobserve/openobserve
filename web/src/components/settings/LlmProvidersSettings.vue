@@ -110,7 +110,6 @@
           </template>
 
           <template #cell-endpoint="{ row }">
-            <!-- Ellipsis with the full URL in the tooltip, instead of a hard cut at the column edge. -->
             <OTruncatedText class="font-mono text-xs">{{
               resolvedEndpointOf(row) || "—"
             }}</OTruncatedText>

@@ -250,7 +250,7 @@ async function load() {
           module: "alert",
         })
         .catch(() => ({ data: [] })),
-      // Unknown on a failed listing: nothing is marked, as before.
+      // Unknown on a failed listing, so nothing is marked.
       loadInstalled().catch(() => new Set<string>()),
       // No configs (or no evals on this edition) leaves Score drop waiting, not failing.
       queryClient.fetchQuery(scoreConfigsQuery(org())).catch(() => [] as ScoreConfig[]),

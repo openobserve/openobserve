@@ -155,10 +155,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #cell-name="{ row }">
                 <OText variant="body-strong" class="text-xs">{{ row.name }}</OText>
               </template>
-              <!-- Presentation only. The copy button beside it keeps using
-                   @/utils/clipboard: OCode's own `copyable` is
-                   navigator.clipboard-only, which fails silently on HTTP and
-                   inside reka-ui's focus trap. -->
+              <!-- Not `copyable`: navigator.clipboard fails on HTTP and inside the focus trap. -->
               <template #cell-match_pattern="{ row }">
                 <OCode truncate>{{ row.match_pattern }}</OCode>
               </template>
