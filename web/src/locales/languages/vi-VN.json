@@ -5132,6 +5132,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "Chia sẻ cuộc trò chuyện trong tổ chức và mở cuộc trò chuyện mà người khác đã chia sẻ. Chỉ quản trị viên cho đến khi được cấp quyền.",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "Truy vết, đánh giá và prompt cho các ứng dụng LLM của riêng bạn. Không phải {product}.",
         "mcp": "Kết nối các ứng dụng AI bên ngoài ({clients}) với tổ chức này qua MCP."
@@ -5143,6 +5144,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Chia sẻ trò chuyện",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "Bộ công cụ",
         "mcp": "Truy cập MCP"
       }
@@ -40546,6 +40548,7 @@
         "maskValue": "*** là cách bí mật đã lưu được gửi đi. Nhập giá trị thực.",
         "mcpSection": "Máy chủ MCP",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "Bộ công cụ mới",
         "reenterDestination": "Nhập lại mọi bí mật trước khi lưu URL đã thay đổi.",
         "reenterRefused": "Máy chủ đã bỏ các bí mật đã lưu cho thay đổi này. Hãy nhập lại mọi bí mật, rồi lưu.",

@@ -5132,6 +5132,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "在組織內分享對話，並開啟他人分享的對話。未授權前僅限管理員。",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "為您自己的 LLM 應用程式提供追蹤、評估與提示詞。不是 {product}。",
         "mcp": "透過 MCP 將外部 AI 用戶端（{clients}）連線到此組織。"
@@ -5143,6 +5144,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "對話分享",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "工具集",
         "mcp": "MCP 存取"
       }
@@ -40541,6 +40543,7 @@
         "maskValue": "保留的密鑰會以 *** 形式傳送。請輸入真實值。",
         "mcpSection": "MCP 伺服器",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "新增工具組",
         "reenterDestination": "變更 URL 後，請重新輸入所有密鑰再儲存。",
         "reenterRefused": "伺服器已因這項變更捨棄所儲存的密鑰。請重新輸入所有密鑰，然後儲存。",
