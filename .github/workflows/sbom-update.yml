@@ -1,6 +1,6 @@
 name: Update SBOM
 
-# Regenerates the CycloneDX SBOMs (openobserve.cdx.xml and web/sbom.json) and
+# Regenerates the CycloneDX SBOMs (*.cdx.xml and web/sbom.json) and
 # opens a PR when they change, so the committed SBOMs stay in step with the
 # dependencies of supported releases (see SECURITY.md "Security Updates & SBOM").
 on:
@@ -61,18 +61,21 @@ jobs:
           # rust-toolchain.toml pins the toolchain; install the generator and run it.
           cargo install cargo-cyclonedx --locked
           cargo cyclonedx --format xml
+          # src/enterprise holds OSS stubs of the private crates; their SBOMs describe nothing shipped.
+          rm -f src/enterprise/*/*.cdx.xml
 
       - name: Regenerate JavaScript SBOM
         run: |
           cd web
           npm ci
           npm install --global @cyclonedx/cyclonedx-npm
-          cyclonedx-npm > sbom.json
+          # npm ls flags jsdom's optional @noble/hashes peer as invalid (pkijs pins 1.4.0); that must not block the SBOM.
+          cyclonedx-npm --ignore-npm-errors > sbom.json
 
       - name: Check for SBOM changes
         id: check
         run: |
-          if [[ -n $(git status --porcelain openobserve.cdx.xml web/sbom.json) ]]; then
+          if [[ -n $(git status --porcelain -- '*.cdx.xml' web/sbom.json) ]]; then
             echo "has_changes=true" >> $GITHUB_OUTPUT
           else
             echo "has_changes=false" >> $GITHUB_OUTPUT
@@ -82,10 +85,10 @@ jobs:
       - name: Commit changes
         if: steps.check.outputs.has_changes == 'true'
         run: |
-          git add openobserve.cdx.xml web/sbom.json
+          git add -- '*.cdx.xml' web/sbom.json
           git commit -m "chore: regenerate SBOMs ($(date +%Y-%m-%d))
 
-          Refresh openobserve.cdx.xml and web/sbom.json to match current
+          Refresh the *.cdx.xml files and web/sbom.json to match current
           dependencies.
 
           🤖 Automated update by GitHub Actions"
@@ -102,7 +105,7 @@ jobs:
           This automated PR regenerates the CycloneDX SBOMs so they match the
           current dependency set:
 
-          - `openobserve.cdx.xml` (Rust, via `cargo cyclonedx`)
+          - `openobserve.cdx.xml` and per-crate `*.cdx.xml` (Rust, via `cargo cyclonedx`)
           - `web/sbom.json` (JavaScript, via `cyclonedx-npm`)
 
           Keeping these current is what `SECURITY.md` promises under
