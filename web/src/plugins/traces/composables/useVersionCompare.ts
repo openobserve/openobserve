@@ -45,7 +45,7 @@ import {
   type CompareResult,
 } from "../versionCompare/compareResult";
 import { fetchRawSample, type RawSampleQueryRunner } from "../versionCompare/rawSample";
-import { buildAgentTraceFilter, rollsUpSubagents } from "../llmAgentFilter";
+import { buildAgentTraceFilter } from "../llmAgentFilter";
 import { SAMPLE_CAP } from "../versionCompare/constants";
 
 const UNSET_ERROR = "Cannot compare an UNSET (no version) slot";
@@ -280,30 +280,26 @@ export function useVersionCompare() {
     // — no valid trace denominator in the rollup) and stay computed from the
     // KPI fetches above, unchanged.
     const orgId = store.state.selectedOrganization.identifier;
-    // The endpoint matches the owner's name, so it leaves a root agent's subagent spans out.
-    const endpointPromise: Promise<CompareAgentVersionsResponse | null> =
-      rollsUpSubagents(va) || rollsUpSubagents(vb)
-        ? Promise.resolve(null)
-        : compareAgentVersions(
-            orgId,
-            {
-              agent_name: va.name,
-              // "" = the env-less variant; null would mean any env.
-              env: va.env ?? "",
-              version: va.version ?? null,
-              start_time: queryA.start,
-              end_time: queryA.end,
-            },
-            {
-              agent_name: vb.name,
-              env: vb.env ?? "",
-              version: vb.version ?? null,
-              start_time: queryB.start,
-              end_time: queryB.end,
-            },
-          )
-            .then((res: any) => res.data as CompareAgentVersionsResponse)
-            .catch(() => null);
+    const endpointPromise: Promise<CompareAgentVersionsResponse | null> = compareAgentVersions(
+      orgId,
+      {
+        agent_name: va.name,
+        // "" = the env-less variant; null would mean any env.
+        env: va.env ?? "",
+        version: va.version ?? null,
+        start_time: queryA.start,
+        end_time: queryA.end,
+      },
+      {
+        agent_name: vb.name,
+        env: vb.env ?? "",
+        version: vb.version ?? null,
+        start_time: queryB.start,
+        end_time: queryB.end,
+      },
+    )
+      .then((res: any) => res.data as CompareAgentVersionsResponse)
+      .catch(() => null);
 
     const [snapshotA, snapshotB, endpointResponse] = await Promise.all([
       fetchAPromise,

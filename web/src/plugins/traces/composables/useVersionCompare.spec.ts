@@ -477,55 +477,39 @@ describe("useVersionCompare — sketch endpoint (Task 7)", () => {
     expect(mockFetchRawSample).toHaveBeenCalledTimes(2);
   });
 
-  it("takes no result from the endpoint for an agent that rolls up its subagents", async () => {
+  it("asks the endpoint for an agent that rolls up its subagents and keeps its error diff", async () => {
+    const errorDiff = {
+      introduced: [{ fail_class: "timeout", count: 3 }],
+      fixed: [],
+      shared: [],
+      insufficient: false,
+    };
     mockCompareAgentVersions.mockResolvedValue({
       data: {
         p50: sufficientDelta(100, 90, 10, 2, 18),
         p95: sufficientDelta(300, 250, 50, 10, 90),
         p99: sufficientDelta(500, 400, 100, 20, 180),
         cost: sufficientDelta(0.01, 0.008, 0.002, 0.0005, 0.0035),
+        error_diff: errorDiff,
       },
     });
-    const older = {
-      first_seen: 1000 * H - 200 * H,
-      last_seen: 1000 * H - 100 * H,
-    };
 
     const vc = useVersionCompare();
     vc.setPair(
       makeAgent({ id: null, tracks_subagents: true, version: "1.5.0" }),
-      makeAgent({ id: null, tracks_subagents: true, version: "1.4.0", ...older }),
-    );
-    await vc.run("traces_stream");
-
-    expect(mockCompareAgentVersions).not.toHaveBeenCalled();
-    expect(mockFetchRawSample).toHaveBeenCalledTimes(2);
-    expect(vc.errorDiff.value).toBeNull();
-    expect(vc.sampledNote.value).not.toBeNull();
-
-    // Agents scope by name, so one with an id rolls up its subagents too.
-    mockCompareAgentVersions.mockClear();
-    mockFetchRawSample.mockClear();
-    vc.setPair(
-      makeAgent({ tracks_subagents: true, version: "1.5.0" }),
-      makeAgent({ tracks_subagents: true, version: "1.4.0", ...older }),
-    );
-    await vc.run("traces_stream");
-
-    expect(mockCompareAgentVersions).not.toHaveBeenCalled();
-    expect(mockFetchRawSample).toHaveBeenCalledTimes(2);
-
-    // A stream that stores no root agent still asks the endpoint.
-    mockCompareAgentVersions.mockClear();
-    mockFetchRawSample.mockClear();
-    vc.setPair(
-      makeAgent({ tracks_subagents: false, version: "1.5.0" }),
-      makeAgent({ tracks_subagents: false, version: "1.4.0", ...older }),
+      makeAgent({
+        id: null,
+        tracks_subagents: true,
+        version: "1.4.0",
+        first_seen: 1000 * H - 200 * H,
+        last_seen: 1000 * H - 100 * H,
+      }),
     );
     await vc.run("traces_stream");
 
     expect(mockCompareAgentVersions).toHaveBeenCalledTimes(1);
     expect(mockFetchRawSample).not.toHaveBeenCalled();
+    expect(vc.errorDiff.value).toEqual(errorDiff);
   });
 
   it("falls back to fetchRawSample when the endpoint call rejects/errors", async () => {

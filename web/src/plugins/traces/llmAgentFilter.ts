@@ -28,7 +28,7 @@ export function agentOptionKey(agent: GenAiAgentListItem): string {
 }
 
 /** Whether the agent's filter also selects its subagents: its stream stores the root agent. */
-export function rollsUpSubagents(agent: GenAiAgentListItem | null | undefined): boolean {
+function rollsUpSubagents(agent: GenAiAgentListItem | null | undefined): boolean {
   return !!agent && agent.tracks_subagents === true;
 }
 
