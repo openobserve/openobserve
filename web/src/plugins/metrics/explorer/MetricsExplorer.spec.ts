@@ -63,6 +63,9 @@ const grid = vi.hoisted(() => {
     prefixFacets: { value: [] },
     suffixFacets: { value: [] },
     typeFacets: { value: [] },
+    countsPending: { value: false },
+    countsFailed: { value: false },
+    refreshFacetCounts: vi.fn(),
     labelNames: { value: [] },
     labelNamesLoading: { value: false },
     schemaLoading: { value: false },
@@ -600,6 +603,18 @@ describe("MetricsExplorer wiring", () => {
       await flushPromises();
 
       expect(grid.sweepSlice).toHaveBeenCalledWith({ skipCache: false });
+    });
+
+    it("a MANUAL refresh asks again which metrics have data; an auto tick does not", async () => {
+      const wrapper = mountExplorer();
+
+      await (wrapper.vm as any).onRefreshTick();
+      await flushPromises();
+      expect(grid.refreshFacetCounts).not.toHaveBeenCalled();
+
+      await (wrapper.vm as any).onRefresh();
+      await flushPromises();
+      expect(grid.refreshFacetCounts).toHaveBeenCalledTimes(1);
     });
 
     /// The route remounts on every visit, so a force here is one request per visit for nothing.

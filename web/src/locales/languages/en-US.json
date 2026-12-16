@@ -16822,10 +16822,11 @@
         "searchSuffixesAria": "Search suffix filters",
         "searchTypesAria": "Search type filters",
         "facetAria": "{label}, {count} metrics",
-        "facetAriaUnchecked": "{label}, {count} with data, {unchecked} not checked yet",
+        "facetAriaCounting": "{label}, counting metrics with data",
+        "facetAriaCountFailed": "{label}, count unavailable, refresh to retry",
         "noPrefixMatch": "No prefixes match.",
         "noSuffixMatch": "No suffixes match.",
-        "uncheckedTooltip": "{count} with data · {unchecked} not checked yet",
+        "countsFailedTooltip": "Counts could not be loaded. Refresh or change the time range to retry.",
         "noTypeMatch": "No types match."
       },
       "views": {
