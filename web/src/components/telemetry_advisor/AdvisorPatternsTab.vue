@@ -97,8 +97,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }}</OText>
             </span>
           </template>
-          <template #cell-bar="{ row }">
-            <OProgressBar :value="row.pattern_share" size="sm" class="w-full" />
+          <template #cell-share="{ row }">
+            <span class="flex min-w-0 items-center gap-2">
+              <OProgressBar :value="row.pattern_share" size="sm" class="w-24 shrink-0" />
+              <span class="tabular-nums">{{ formatShare(row.pattern_share) }}</span>
+            </span>
           </template>
           <template #cell-estimate="{ row }">{{ estimate(row) }}</template>
           <template #cell-condition="{ row }">
@@ -365,14 +368,7 @@ const openLogs = (row: PatternView) =>
 
 const columns = computed<OTableColumnDef<PatternView>[]>(() => [
   { id: "template", header: t("telemetryAdvisor.columns.template"), size: 480 },
-  { id: "bar", header: raw(""), size: 120 },
-  {
-    id: "share",
-    header: t("telemetryAdvisor.columns.sampleShare"),
-    accessorFn: (r) => formatShare(r.pattern_share),
-    size: 110,
-    meta: { align: "right" },
-  },
+  { id: "share", header: t("telemetryAdvisor.columns.sampleShare"), size: 180 },
   {
     id: "estimate",
     header: t("telemetryAdvisor.columns.estRows7d"),
