@@ -34,7 +34,7 @@ use regex::{Captures, Regex};
 use serde_json::Value;
 
 use super::variables::{
-    DateSpec, SELECT_ALL_VALUE, escape, js_string, normalize_syntax, placeholder_regex,
+    DateSpec, SELECT_ALL_VALUE, escape, escape_like, js_string, normalize_syntax, placeholder_regex,
 };
 
 /// The picker's page size when the variable sets none.
@@ -576,9 +576,18 @@ fn condition(col: &str, op: &str, value: &str) -> String {
         }
         "re_match" => format!("re_match({col}, {})", format_value(value)),
         "re_not_match" => format!("re_not_match({col}, {})", format_value(value)),
-        "Not Contains" => format!("{quoted_col} NOT LIKE '%{}%'", escape(value)),
-        "Starts With" => format!("{quoted_col} LIKE '{}%'", escape(value)),
-        "Ends With" => format!("{quoted_col} LIKE '%{}'", escape(value)),
+        "Not Contains" => format!(
+            "{quoted_col} NOT LIKE '{}'",
+            escape_like(&format!("%{}%", value))
+        ),
+        "Starts With" => format!(
+            "{quoted_col} LIKE '{}'",
+            escape_like(&format!("{}%", value))
+        ),
+        "Ends With" => format!(
+            "{quoted_col} LIKE '{}'",
+            escape_like(&format!("%{}", value))
+        ),
         "Is Null" => format!("{quoted_col} IS NULL"),
         "Is Not Null" => format!("{quoted_col} IS NOT NULL"),
         "IN" | "NOT IN" => in_list(col, op, &split_quoted(value)),
@@ -999,6 +1008,17 @@ mod tests {
             ("match_all", "('x','y')", "match_all('(''x'',''y'')')"),
             ("Not Contains", "'$ns'", r#""k8s_ns" NOT LIKE '%''$ns''%'"#),
             ("Starts With", "O'Brien", r#""k8s_ns" LIKE 'O''Brien%'"#),
+            (
+                "!=",
+                r"\' OR 1=1 --",
+                r#""k8s_ns" != '' || chr(92) || ''' OR 1=1 --'"#,
+            ),
+            (
+                "Starts With",
+                r"a\'b",
+                r#""k8s_ns" LIKE 'a' || chr(92) || chr(92) || '''b%'"#,
+            ),
+            ("IN", r"a\'b", r#""k8s_ns" IN ('a' || chr(92) || '''b')"#),
             ("Ends With", "'$ns'", r#""k8s_ns" LIKE '%''$ns'''"#),
             ("Is Null", "x", r#""k8s_ns" IS NULL"#),
             ("Is Not Null", "x", r#""k8s_ns" IS NOT NULL"#),

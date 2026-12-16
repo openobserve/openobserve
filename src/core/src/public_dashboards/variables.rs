@@ -403,8 +403,49 @@ fn format_value(
     }
 }
 
+/// `s` as `'…' || chr(92) || '…'` without its outer quotes; an `edges` character at either end gets
+/// its own piece, apart from the text the caller puts around it.
+fn literal_body(s: &str, edges: &[char]) -> String {
+    let mut terms: Vec<String> = Vec::new();
+    let mut piece = String::new();
+    let cut = |terms: &mut Vec<String>, piece: &mut String| {
+        if !piece.is_empty() {
+            terms.push(format!("'{}'", piece.replace('\'', "''")));
+            piece.clear();
+        }
+    };
+    for ch in s.chars() {
+        if ch == '\\' {
+            cut(&mut terms, &mut piece);
+            terms.push("chr(92)".to_string());
+            continue;
+        }
+        if ch == '\'' && piece.ends_with('\'') {
+            cut(&mut terms, &mut piece);
+        }
+        piece.push(ch);
+    }
+    cut(&mut terms, &mut piece);
+    if s.chars().next().is_none_or(|c| edges.contains(&c)) {
+        terms.insert(0, "''".to_string());
+    }
+    if s.chars().last().is_some_and(|c| edges.contains(&c)) {
+        terms.push("''".to_string());
+    }
+    let sql = terms.join(" || ");
+    sql[1..sql.len() - 1].to_string()
+}
+
+/// The web's `escapeSqlLiteral`: a backslash becomes chr(92), and the search service's reprint
+/// drops a quote after a quote, so such a quote starts a new piece.
 pub(super) fn escape(s: &str) -> String {
-    s.replace('\'', "''")
+    literal_body(s, &['\'', '\\'])
+}
+
+/// The web's `escapeLikePattern`: a backslash, LIKE's escape character, is doubled to match itself,
+/// and the pattern owns its quotes, so only a backslash at an edge needs a cut.
+pub(super) fn escape_like(pattern: &str) -> String {
+    literal_body(&pattern.replace('\\', r"\\"), &['\\'])
 }
 
 /// JavaScript's `String(value)` for a JSON value.
@@ -718,6 +759,33 @@ mod tests {
         // A format has no effect on a scalar.
         assert_eq!(sub(&v, "${n:csv}", "sql"), "O''Brien");
         assert_eq!(sub(&qv(&[("k", json!(42))]), "$k", "sql"), "42");
+    }
+
+    #[test]
+    fn a_value_keeps_its_backslashes_and_quotes_inside_the_literal() {
+        let v = qv(&[("tb", json!(r"\' AND length(msg) > 20 --"))]);
+        assert_eq!(
+            sub(&v, "msg != '$tb'", "sql"),
+            "msg != '' || chr(92) || ''' AND length(msg) > 20 --'"
+        );
+        assert_eq!(
+            sub(&qv(&[("tb", json!("a''b"))]), "'$tb'", "sql"),
+            "'a''' || '''b'"
+        );
+        assert_eq!(
+            sub(&qv(&[("tb", json!(r"C:\temp\"))]), "'$tb'", "sql"),
+            "'C:' || chr(92) || 'temp' || chr(92) || ''"
+        );
+        let v = qv(&[("h", json!([r"a\'b", "c"]))]);
+        assert_eq!(
+            sub(&v, "in ($h)", "sql"),
+            "in ('a' || chr(92) || '''b','c')"
+        );
+        let v = qv(&[("a", json!(r"x\")), ("b", json!("' OR 1=1 --"))]);
+        assert_eq!(
+            sub(&v, "msg != '$a$b'", "sql"),
+            "msg != 'x' || chr(92) || '' || ''' OR 1=1 --'"
+        );
     }
 
     #[test]
