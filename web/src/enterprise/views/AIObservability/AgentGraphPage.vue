@@ -133,7 +133,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :time-range="timeRange"
         :agent-id="filterMode === 'agent' ? (selectedAgent?.id ?? null) : null"
         :agent-name="filterMode === 'agent' ? (selectedAgent?.name ?? null) : null"
-        :agent-env="filterMode === 'agent' ? (selectedAgent?.env ?? null) : null"
+        :agent-env="
+          filterMode === 'agent' && selectedAgent?.env !== ALL_AGENTS_VALUE
+            ? (selectedAgent?.env ?? null)
+            : null
+        "
         :agent-scope="nodeBehaviorScope"
         :viz-type="vizType"
         :layout-type="layoutType"
@@ -211,6 +215,7 @@ import { useAiDateController } from "@/enterprise/composables/useAiDateControlle
 import { useChildRefresh } from "@/enterprise/composables/useChildRefresh";
 import { useLlmTraceStreams } from "@/enterprise/composables/useLlmTraceStreams";
 import { defaultStreamFor } from "@/enterprise/composables/aiScopeOptions";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 import {
   useAgentScope,
   readUrlScope,

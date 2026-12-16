@@ -343,7 +343,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span class="flex-1" />
                 <OButton
                   v-if="issue.evaluatorTraceId"
-                  variant="ghost"
+                  variant="ghost-primary"
                   size="xs"
                   icon-right="arrow-forward"
                   class="ms-auto shrink-0"

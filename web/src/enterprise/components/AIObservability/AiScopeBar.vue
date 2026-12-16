@@ -74,6 +74,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template v-else>
         <OSkeleton v-if="agentSkeleton && !agentsLoaded" type="text" class="h-8.5 w-64" />
         <template v-else>
+          <div class="w-40 flex-shrink-0">
+            <OSelect
+              :model-value="envValue"
+              :label="t('aiObservability.scope.env')"
+              label-position="inside"
+              :options="agentEnvOptions"
+              labelKey="label"
+              valueKey="value"
+              class="rounded-default w-full"
+              :data-test="`${dataTest}-cascade-env`"
+              @update:model-value="onEnvPick"
+            />
+          </div>
           <div class="w-64 flex-shrink-0" :data-test="`${dataTest}-agent-selector`">
             <OSelect
               ref="agentSelectRef"
@@ -89,7 +102,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:model-value="onAgentPick"
             />
           </div>
-          <!-- Env and version lists are per stream, so an agent on several streams picks one first. -->
+          <div v-if="showVersion" class="w-40 flex-shrink-0">
+            <OSelect
+              :model-value="selectedVersion"
+              :label="t('aiObservability.scope.version')"
+              label-position="inside"
+              :options="agentVersionOptions"
+              labelKey="label"
+              valueKey="value"
+              class="rounded-default w-full"
+              :data-test="`${dataTest}-cascade-version`"
+              @update:model-value="onVersionPick"
+            />
+          </div>
           <div v-if="agentStreamOptions.length > 1" class="w-56 flex-shrink-0">
             <OSelect
               :model-value="shownStream"
@@ -159,7 +184,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </template>
 
-    <div v-if="envShown" class="w-40 flex-shrink-0">
+    <div v-if="envShown && !cascadeRow" class="w-40 flex-shrink-0">
       <OSelect
         :model-value="envValue"
         :label="t('aiObservability.scope.env')"
@@ -174,7 +199,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div class="flex flex-shrink-0 items-center gap-1">
-      <div v-if="versionShown" class="w-40">
+      <div v-if="versionShown && !cascadeRow" class="w-40">
         <OSelect
           :model-value="selectedVersion"
           :label="t('aiObservability.scope.version')"
@@ -219,6 +244,7 @@ import {
   agentStreamFor,
   envOf,
   scopeAgents,
+  versionOf,
   scopeControls,
 } from "@/enterprise/composables/aiScopeOptions";
 
@@ -291,6 +317,8 @@ function onLockedAgentOpen() {
 const agentLocked = computed(() => !props.showAgentToggle || aiObsLock.locked.value);
 
 const isAgentMode = computed(() => props.filterMode === "agent" && !agentLocked.value);
+// Agent mode runs Env → Agent → Version → Stream, each narrowing the next.
+const cascadeRow = computed(() => props.modeToggle && isAgentMode.value);
 
 const emit = defineEmits<{
   (e: "update:filterMode", value: FilterMode): void;
@@ -326,7 +354,7 @@ const envValue = computed(() =>
 
 const optionLabels = () => ({
   allAgents: t("aiObservability.scope.allAgents"),
-  allEnvs: t("aiObservability.scope.allEnvs"),
+  allEnvs: t("llmInsightsDrill.all"),
   allVersions: t("llmInsightsDrill.all"),
   noEnv: t("traces.agentNoEnv"),
   noVersion: t("traces.agentNoVersion"),
@@ -351,20 +379,34 @@ const envOptions = computed(() =>
     ? controls.value.envOptions
     : controls.value.envOptions.filter((o) => o.value !== ALL_AGENTS_VALUE),
 );
-const envShown = computed(() => controls.value.showEnv && (isAgentMode.value || !!scope?.scopeEnv));
-// Agent mode lists every agent on any customer stream; picking one moves the page to its stream.
+// Shown even with one value or none, so the scope always reads the same way.
+const envShown = computed(() => isAgentMode.value || !!scope?.scopeEnv);
+const everyAgent = { env: ALL_AGENTS_VALUE, agentName: "", agentStream: "" };
+const agentEnvOptions = computed(
+  () => scopeControls(scope?.agents.value ?? [], everyAgent, optionLabels()).envOptions,
+);
+const envRows = computed(() =>
+  scopeAgents(scope?.agents.value ?? []).filter(
+    (a) => envValue.value === ALL_AGENTS_VALUE || envOf(a) === envValue.value,
+  ),
+);
+// Agent mode lists the env's agents on any customer stream; picking one moves the page to its stream.
 const agentModeOptions = computed(() =>
-  scopeControls(
-    scope?.agents.value ?? [],
-    { env: ALL_AGENTS_VALUE, agentName: "", agentStream: "" },
-    optionLabels(),
-  ).agentOptions.filter((o) => o.value !== ALL_AGENTS_VALUE),
+  scopeControls(envRows.value, everyAgent, optionLabels()).agentOptions.filter(
+    (o) => o.value !== ALL_AGENTS_VALUE,
+  ),
+);
+const agentVersionOptions = computed(
+  () =>
+    scopeControls(
+      scope?.agents.value ?? [],
+      { env: envValue.value, agentName: pickedName.value, agentStream: "" },
+      optionLabels(),
+    ).versionOptions,
 );
 const streamAgentCount = computed(() => controls.value.agentOptions.length - 1);
 
-const versionShown = computed(
-  () => props.showVersion && isAgentMode.value && controls.value.showVersion,
-);
+const versionShown = computed(() => props.showVersion && isAgentMode.value);
 
 const shownAgent = computed(() => pickedName.value || ALL_AGENTS_VALUE);
 
@@ -385,11 +427,16 @@ function remember(stream: string, agent: string, env = "", version = "") {
   rememberScope({ stream, agent, env, version });
 }
 
-// Streams the picked agent writes to, newest first.
+// Streams the picked agent writes to in this env and version, newest first.
 const agentStreamOptions = computed(() => {
+  const version = props.selectedVersion;
   const streams: string[] = [];
-  for (const a of scopeAgents(scope?.agents.value ?? [])
-    .filter((r) => r.name === pickedName.value)
+  for (const a of envRows.value
+    .filter(
+      (r) =>
+        r.name === pickedName.value &&
+        (!version || version === ALL_AGENTS_VALUE || versionOf(r) === version),
+    )
     .sort(newest)) {
     if (!streams.includes(a.source_stream)) streams.push(a.source_stream);
   }
@@ -433,20 +480,21 @@ const onStreamPick = (value: unknown) => {
   else emit("stream-change", stream);
 };
 
-function pickAgent(name: string, stream: string, env: string) {
+function pickAgent(name: string, stream: string, env: string, version = "") {
   const rows = scopeAgents(scope?.agents.value ?? [])
     .filter((a) => a.name === name && a.source_stream === stream)
     .sort(newest);
-  const latest = rows.find((a) => env === ALL_AGENTS_VALUE || envOf(a) === env) ?? rows[0];
+  const inEnv = rows.filter((a) => env === ALL_AGENTS_VALUE || envOf(a) === env);
+  const latest = inEnv.find((a) => !version || versionOf(a) === version) ?? inEnv[0] ?? rows[0];
   if (!latest) return;
-  scope?.selectAgentByScope(envOf(latest), name, "", stream);
+  scope?.selectAgentByScope(env === ALL_AGENTS_VALUE ? env : envOf(latest), name, version, stream);
   if (envIndependent.value) {
     // Env and version stay filters of their own: the agent pick narrows by name only.
     if (scope?.scopeEnv) scope.scopeEnv.value = env;
     emit("update:selectedVersion", ALL_AGENTS_VALUE);
   }
   emit("update:selectedAgentStream", stream);
-  remember(stream, name, envOf(latest));
+  remember(stream, name, env === ALL_AGENTS_VALUE ? env : envOf(latest), version);
   emit("agent-pick");
   setMode("agent");
 }
@@ -460,16 +508,13 @@ const onAgentPick = (value: unknown) => {
     setMode("stream");
     return;
   }
-  pickAgent(
-    name,
-    agentStreamFor(scope?.agents.value ?? [], name, shownStream.value),
-    envValue.value,
-  );
+  pickAgent(name, agentStreamFor(envRows.value, name, shownStream.value), envValue.value);
 };
 
 const onAgentStreamPick = (value: unknown) => {
   const stream = String(value ?? "");
-  if (stream && pickedName.value) pickAgent(pickedName.value, stream, envValue.value);
+  const version = props.selectedVersion === ALL_AGENTS_VALUE ? "" : props.selectedVersion;
+  if (stream && pickedName.value) pickAgent(pickedName.value, stream, envValue.value, version);
 };
 
 const onEnvPick = (value: unknown) => {
@@ -485,27 +530,12 @@ const onEnvPick = (value: unknown) => {
     remember(shownStream.value, keepsAgent ? name : "", env === ALL_AGENTS_VALUE ? "" : env);
     return;
   }
-  const variant =
-    env === ALL_AGENTS_VALUE ? undefined : pickedRows.value.find((a) => envOf(a) === env);
-  if (variant) {
-    emit("update:selectedEnv", env);
-    emit("update:selectedVersion", ALL_AGENTS_VALUE);
-    remember(shownStream.value, name, env);
-    emit("agent-pick");
-    return;
-  }
-  if (scope?.scopeEnv) {
-    const stream = shownStream.value;
-    emit("update:activeStream", stream);
-    remember(stream, "", env === ALL_AGENTS_VALUE ? "" : env);
-    setMode("stream");
-    return;
-  }
-  // No page-level env filter here: the newest agent in that env takes over.
-  const next = scopeAgents(scope?.agents.value ?? [])
-    .filter((a) => envOf(a) === env)
-    .sort(newest)[0];
-  if (next) pickAgent(next.name, next.source_stream, env);
+  // The picked agent stays when it reports in that env, else the env's newest agent takes over.
+  const inEnv = scopeAgents(scope?.agents.value ?? []).filter(
+    (a) => env === ALL_AGENTS_VALUE || envOf(a) === env,
+  );
+  const next = inEnv.some((a) => a.name === name) ? name : [...inEnv].sort(newest)[0]?.name;
+  if (next) pickAgent(next, agentStreamFor(inEnv, next, shownStream.value), env);
 };
 
 const onVersionPick = (value: unknown) => {
