@@ -1004,7 +1004,7 @@ mod tests {
                 "attempt {attempt}"
             );
             assert!(
-                orgs_to_flush().contains(&org.to_string()),
+                orgs_to_flush().iter().any(|o| o == org),
                 "requeued after {attempt}"
             );
         }
@@ -1021,7 +1021,7 @@ mod tests {
             assert!(flush_org_with(&broken, org).await.is_err());
         }
         assert!(
-            !registry::pending_orgs().contains(&org.to_string()),
+            !registry::pending_orgs().iter().any(|o| o == org),
             "dropped past the cap"
         );
         assert!(
@@ -1138,7 +1138,7 @@ mod tests {
         assert!(flush_org_with(&broken, org).await.is_err());
         assert!(!registry::is_seeded(org));
         assert!(
-            registry::pending_orgs().contains(&org.to_string()),
+            registry::pending_orgs().iter().any(|o| o == org),
             "no drain without a seed"
         );
         flush_org_with(&good, org).await.unwrap();
@@ -1204,8 +1204,8 @@ mod tests {
         let released = releases(org);
         assert_eq!(released.len(), 1, "exactly one release per lookup");
         assert!(released[0].1.is_empty(), "a failed lookup confirms nothing");
-        assert!(!registry::pending_orgs().contains(&org.to_string()));
-        assert!(orgs_to_flush().contains(&org.to_string()), "still held");
+        assert!(!registry::pending_orgs().iter().any(|o| o == org));
+        assert!(orgs_to_flush().iter().any(|o| o == org), "still held");
 
         let lookup = registry::take_held(org);
         assert_ne!(lookup.id, released[0].0, "the failed lookup was closed");
@@ -1235,8 +1235,8 @@ mod tests {
         exhaust_scope(&db, org, "cart", now).await;
         let rollback = obs("cart", "v0.9", now, now);
         assert_eq!(queue(org, vec![rollback.clone()]).held.len(), 1);
-        assert!(!registry::pending_orgs().contains(&org.to_string()));
-        assert!(orgs_to_flush().contains(&org.to_string()));
+        assert!(!registry::pending_orgs().iter().any(|o| o == org));
+        assert!(orgs_to_flush().iter().any(|o| o == org));
         flush_org_with(&db, org).await.unwrap();
         assert_eq!(row(&db, org, &rollback).await.unwrap().last_seen, now);
     }

@@ -15554,10 +15554,9 @@ mod tests {
             .map(|l| l.alert_id)
             .collect();
         assert!(
-            linked.contains(&"powershell".to_string())
-                && linked.contains(&"office-macro".to_string())
+            linked.iter().any(|l| l == "powershell") && linked.iter().any(|l| l == "office-macro")
         );
-        assert!(!linked.contains(&"rare-dns".to_string()));
+        assert!(!linked.iter().any(|l| l == "rare-dns"));
     }
 
     /// A case spans its evidence, stays historical while every firing is, and an event widens it.
