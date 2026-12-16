@@ -79,10 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :show-global-filter="false"
           :loading="patternsQuery.isPending.value"
           :error="patternsQuery.isError.value ? t('telemetryAdvisor.patterns.loadFailed') : null"
-          :row-class="
-            (row: PatternView) =>
-              row.pattern_key === selectedKey ? 'bg-table-row-selected-bg' : ''
-          "
+          :selected-ids="selectedKey ? [selectedKey] : []"
           data-test="telemetry-advisor-patterns-table"
           @row-click="(row: PatternView) => open(row)"
           @update:expanded-ids="onExpand"
