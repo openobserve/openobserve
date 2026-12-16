@@ -196,13 +196,6 @@ describe("LLMCostAttribution dimensions", () => {
     expect(executeQuery.mock.calls.at(-1)![0]).toContain("MAX(user_id)");
   });
 
-  // Partitions stream the running answer; appending them listed a value per partition with the first one's total.
-  it("takes each streamed batch as the whole answer rather than appending partitions", async () => {
-    respond([hit("u_1", 6)]);
-    await mountPanel();
-    expect(executeQuery.mock.calls[0][4]).toEqual({ replaceStreamingAggs: true });
-  });
-
   it("explains the view and links to the mapping when no span in the window sets the attribute", async () => {
     respond([hit("", 4)]);
     const wrapper = await mountPanel();

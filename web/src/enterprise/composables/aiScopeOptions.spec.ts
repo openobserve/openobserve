@@ -52,7 +52,7 @@ const names = (agents: GenAiAgentListItem[], sel: ScopeSelection = NONE) =>
     .map((o) => o.value);
 
 describe("scopeControls: shapes of customer data", () => {
-  it("(a) readable names: newest first, one option each, no Env/Version", () => {
+  it("(a) readable names: newest first, one option each", () => {
     const agents = [
       agent({ name: "billing-bot", last_seen: 10 }),
       agent({ name: "Support Assistant", last_seen: 30 }),
@@ -61,8 +61,6 @@ describe("scopeControls: shapes of customer data", () => {
     const c = scopeControls(agents, NONE, labels);
     expect(c.agentOptions[0].value).toBe(ALL_AGENTS_VALUE);
     expect(names(agents)).toEqual(["Support Assistant", "research", "billing-bot"]);
-    expect(c.showEnv).toBe(false);
-    expect(c.showVersion).toBe(false);
   });
 
   it("(b) generated ids are listed like any name, never grouped by shape", () => {
@@ -81,7 +79,7 @@ describe("scopeControls: shapes of customer data", () => {
     expect(c.agentOptions.slice(1).map((o) => String(o.label))).toEqual(names(agents));
   });
 
-  it("(c) three envs: Env shows, sorted with no-env last, and never narrows the agent list before it", () => {
+  it("(c) three envs: Env lists them sorted with no-env last, and never narrows the agent list before it", () => {
     const agents = [
       agent({ name: "triage", env: "prod", last_seen: 3 }),
       agent({ name: "triage", env: "staging", last_seen: 2 }),
@@ -89,7 +87,6 @@ describe("scopeControls: shapes of customer data", () => {
       agent({ name: "legacy", env: null, last_seen: 1 }),
     ];
     const c = scopeControls(agents, NONE, labels);
-    expect(c.showEnv).toBe(true);
     expect(c.envOptions.map((o) => o.value)).toEqual([
       ALL_AGENTS_VALUE,
       "dev",
@@ -108,7 +105,6 @@ describe("scopeControls: shapes of customer data", () => {
     ];
     const c = scopeControls(agents, { ...NONE, agentName: "triage", env: "prod" }, labels);
     expect(c.envOptions.map((o) => o.value)).toEqual(["prod", "staging"]);
-    expect(c.showEnv).toBe(true);
   });
 
   it("(f) the Agent list holds only the chosen stream's agents, so a pick never moves the stream", () => {
@@ -130,17 +126,15 @@ describe("scopeControls: shapes of customer data", () => {
     expect(c.envOptions.map((o) => o.value)).toEqual([ALL_AGENTS_VALUE, "prod"]);
   });
 
-  it("(d) one agent with four versions: Version shows for the picked agent, newest first", () => {
+  it("(d) one agent with four versions: Version lists them for the picked agent, newest first", () => {
     const agents = ["v1", "v2", "v3", "v4"].map((version, i) =>
       agent({ name: "coder", version, last_seen: i + 1 }),
     );
-    expect(scopeControls(agents, NONE, labels).showVersion).toBe(false);
     const picked = scopeControls(
       agents,
       { ...NONE, agentName: "coder", agentStream: "default" },
       labels,
     );
-    expect(picked.showVersion).toBe(true);
     expect(picked.versionOptions.map((o) => o.value)).toEqual([
       ALL_AGENTS_VALUE,
       "v4",
@@ -151,14 +145,14 @@ describe("scopeControls: shapes of customer data", () => {
     expect(names(agents)).toEqual(["coder"]);
   });
 
-  it("(d) a single version hides Version", () => {
+  it("(d) a single version still offers All, so Version reads the same as with many", () => {
     const agents = [agent({ name: "coder", version: "v1" })];
     const c = scopeControls(
       agents,
       { ...NONE, agentName: "coder", agentStream: "default" },
       labels,
     );
-    expect(c.showVersion).toBe(false);
+    expect(c.versionOptions.map((o) => o.value)).toEqual([ALL_AGENTS_VALUE, "v1"]);
   });
 
   it("(e) registered ids ride on the name as a sub label, like main", () => {
@@ -193,11 +187,11 @@ describe("scopeControls: shapes of customer data", () => {
     expect(agentStreamFor(agents, "missing", "batch")).toBe("batch");
   });
 
-  it("(g) no agents: only All agents, no Env or Version", () => {
+  it("(g) no agents: only All agents, All envs and All versions", () => {
     const c = scopeControls([], NONE, labels);
     expect(c.agentOptions.map((o) => o.value)).toEqual([ALL_AGENTS_VALUE]);
-    expect(c.showEnv).toBe(false);
-    expect(c.showVersion).toBe(false);
+    expect(c.envOptions.map((o) => o.value)).toEqual([ALL_AGENTS_VALUE]);
+    expect(c.versionOptions.map((o) => o.value)).toEqual([ALL_AGENTS_VALUE]);
   });
 
   it("(h) agents only on log or metric streams, or internal streams, are not offered", () => {

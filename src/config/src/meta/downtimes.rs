@@ -662,14 +662,14 @@ pub struct ExtendDowntimeRequest {
 }
 
 /// Which of the downtime's destinations a test send reaches; empty means all of them.
-#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct DowntimeTestRequest {
     #[serde(default)]
     pub destinations: Vec<String>,
 }
 
 /// One destination's test send; `unsupported` is a destination the shared path skips for downtimes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DowntimeTestResult {
     pub destination: String,
     pub ok: bool,

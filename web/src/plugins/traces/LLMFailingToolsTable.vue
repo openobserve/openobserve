@@ -162,10 +162,7 @@ async function load() {
       interval: "",
       agentFilter: props.agentFilter,
     });
-    // A long range arrives as many batches, each the running top 10; appending them repeats every row.
-    const hits = (await executeQuery(sql, props.startTime, props.endTime, "traces", {
-      replaceStreamingAggs: true,
-    })) as any[];
+    const hits = (await executeQuery(sql, props.startTime, props.endTime)) as any[];
     if (mine !== seq) return;
     rows.value = hits;
     landed = true;

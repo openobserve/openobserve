@@ -229,12 +229,9 @@ async function load() {
   const schema = await getStream(props.stream, "traces", true).catch(() => null);
   const fields: string[] = (schema?.schema ?? []).map((f: any) => f.name);
   const hasMsg = fields.includes("status_message");
-  // Both reads aggregate, and their partitions stream the running answer, so each batch replaces the last.
   const run = (sql: string, w: { start: number; end: number }) =>
     sql
-      ? (executeQuery(sql, w.start, w.end, "traces", { replaceStreamingAggs: true }).catch(
-          () => [],
-        ) as Promise<any[]>)
+      ? (executeQuery(sql, w.start, w.end).catch(() => []) as Promise<any[]>)
       : Promise.resolve([]);
   const [prevRow, nextRow, prevMsgs, nextMsgs] = await Promise.all([
     run(versionWindowSql(props.stream, p.prev), wp),

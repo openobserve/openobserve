@@ -1232,7 +1232,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         .with_track_total_hits(true);
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
                         count_req,
@@ -1242,14 +1242,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
                         return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
-                            total: count_response.total,
+                            total: count_response.total_hits(),
                             is_partial: count_response.is_partial,
                             function_error: count_response.function_error,
                             ..Default::default()
                         });
                     }
 
-                    let total = count_response.total;
+                    let total = count_response.total_hits();
                     if total == 0 {
                         return Ok(Default::default());
                     }
@@ -1269,7 +1269,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     let size = (if over_limit { max_rows } else { total + 1 }) as i64;
                     let data_req = Request::new(sql, start_time, end_time).with_size(size);
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
                         data_req,
@@ -1307,17 +1307,23 @@ pub async fn init() -> Result<(), anyhow::Error> {
                             req.with_regions(vec!["local".to_string()], vec!["local".to_string()]);
                     }
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &request.org_id,
                         stream_type,
                         req,
                     );
+                    let track_total_hits = request.track_total_hits;
                     search_service::search(input)
                     .await
                     .map(|response| {
+                        let total = if track_total_hits {
+                            response.total_hits()
+                        } else {
+                            response.total
+                        };
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {
                             hits: response.hits,
-                            total: response.total,
+                            total,
                             is_partial: response.is_partial,
                             function_error: response.function_error,
                         }

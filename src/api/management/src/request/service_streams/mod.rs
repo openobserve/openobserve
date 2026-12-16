@@ -282,35 +282,6 @@ pub async fn list_services(
 /// - Which dimensions are available for additional filtering
 /// - The related streams (logs/traces/metrics/profiles) the caller can read, with their dimension
 ///   requirements; with RBAC enforced, a non-admin caller may get empty lists for a matched service
-#[utoipa::path(
-    post,
-    path = "/{org_id}/service_streams/_correlate",
-    context_path = "/api",
-    tag = "Service Streams",
-    operation_id = "CorrelateServiceStreams",
-    params(
-        ("org_id" = String, Path, description = "Organization ID")
-    ),
-    request_body(
-        content = CorrelationRequest,
-        description = "Correlation request parameters"
-    ),
-    responses(
-        (status = 200, description = "Correlation results", body = CorrelationResponse),
-        (status = 400, description = "Bad request"),
-        (status = 401, description = "Unauthorized - Authentication required"),
-        (status = 403, description = "Forbidden - Enterprise feature, or no service_streams permission"),
-        (status = 404, description = "No matching service found"),
-        (status = 500, description = "Internal server error")
-    ),
-    security(
-        ("Authorization" = [])
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "create"}))
-    )
-)]
 pub async fn correlate_streams(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>, // Require authentication
@@ -466,7 +437,7 @@ pub async fn correlate_streams(
     }
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct CorrelationRequest {
     /// Source stream name
     pub source_stream: String,
@@ -714,30 +685,6 @@ pub async fn save_identity_config(
 /// Services will be automatically re-discovered as new telemetry data arrives.
 /// This is useful after changing service identity configuration to force
 /// a clean re-discovery with the updated settings.
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/service_streams/_reset",
-    context_path = "/api",
-    tag = "Service Streams",
-    operation_id = "ResetServiceStreams",
-    summary = "Reset service stream discovery",
-    params(
-        ("org_id" = String, Path, description = "Organization ID")
-    ),
-    responses(
-        (status = 200, description = "Services reset successfully", content_type = "application/json", body = Object),
-        (status = 401, description = "Unauthorized - Authentication required"),
-        (status = 403, description = "Forbidden - Enterprise feature"),
-        (status = 500, description = "Internal server error")
-    ),
-    security(
-        ("Authorization" = [])
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn reset_services(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

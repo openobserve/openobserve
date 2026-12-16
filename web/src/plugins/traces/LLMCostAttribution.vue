@@ -346,10 +346,7 @@ async function load() {
       by === "model"
         ? costByModelSql(stream, scope, cols)
         : costByDimensionSql(stream, column, scope, cols);
-    // Each partition's batch is the running answer with its own window totals, so it replaces the last.
-    const rows = await executeQuery(sql, startTime, endTime, "traces", {
-      replaceStreamingAggs: true,
-    });
+    const rows = await executeQuery(sql, startTime, endTime);
     if (mine === seq) hits.value = rows;
   } catch (e) {
     if (mine !== seq) return;

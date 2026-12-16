@@ -116,17 +116,6 @@ describe("useEvalJobRuns — KPI refresh", () => {
     expect(pageType).toBe("traces");
   });
 
-  // Partitions stream the KPI's running totals; reading the first batch showed 0 runs on a long window.
-  it("takes the KPI's last streamed batch, and joins the runs and failures lists' batches", async () => {
-    mockExecuteQuery.mockResolvedValue([]);
-    useEvalJobRuns(ref<string | null>("job-1"), ref(DEFAULT_WINDOW), ref(true));
-    await flushAsync();
-    const options = (part: string) =>
-      mockExecuteQuery.mock.calls.filter(([sql]) => sql.includes(part)).map((c) => c[4]);
-    expect(options("COUNT(*) AS total_runs")).toEqual([{ replaceStreamingAggs: true }]);
-    expect(options("LIMIT 200")).toEqual([undefined, undefined]);
-  });
-
   // The KPI strip displays a percentage; the composable derives it from the
   // total + success counts because the backend doesn't compute the ratio.
   it("derives successRate from total and success counts", async () => {

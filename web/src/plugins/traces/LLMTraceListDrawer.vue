@@ -161,13 +161,10 @@ async function load() {
   loading.value = true;
   failed.value = false;
   try {
-    // A grouped query streams back the running answer batch by batch; appending them repeats every trace.
     const hits = (await executeQuery(
       traceListSql(props.stream, sel, props.scope),
       sel.startTime,
       sel.endTime,
-      "traces",
-      { replaceStreamingAggs: true },
     )) as any[];
     if (mine !== seq) return;
     rows.value = hits.map((h) => ({

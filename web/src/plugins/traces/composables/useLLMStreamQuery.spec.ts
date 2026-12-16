@@ -53,6 +53,7 @@ vi.mock("@/utils/zincutils", () => ({
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useLLMStreamQuery } from "./useLLMStreamQuery";
+import { budgetSpend, type BudgetDef } from "@/utils/alerts/aiBudgets";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -457,42 +458,71 @@ describe("useLLMStreamQuery — executeQuery: streaming aggregates", () => {
     type: "search_response_hits",
     content: { results: { hits: rows } },
   });
-  const run = (replies: unknown[], options?: { replaceStreamingAggs?: boolean }) => {
+  const run = (replies: unknown[]) => {
     const { executeQuery } = useLLMStreamQuery();
-    const promise = executeQuery("SELECT 1", 1, 2, "traces", options);
+    const promise = executeQuery("SELECT 1", 1, 2);
     const [, handlers] = mockFetchQueryDataWithHttpStream.mock.calls.at(-1);
     for (const reply of replies) handlers.data({}, reply);
     handlers.complete({});
     return promise;
   };
 
-  it("keeps only each partition's running answer when asked to", async () => {
+  // o2-enterprise#4140: 7 days streamed in parts listed each user once per part.
+  it("returns one row per group, the last partition's totals", async () => {
     await expect(
-      run(
-        [
-          meta(true),
-          hits([{ v: "a", n: 1 }]),
-          meta(true),
-          hits([{ v: "a", n: 4 }]),
-          meta(true),
-          hits([]),
-        ],
-        {
-          replaceStreamingAggs: true,
-        },
-      ),
-    ).resolves.toEqual([{ v: "a", n: 4 }]);
+      run([
+        meta(true),
+        hits([{ user_id: "user-42", cost: 1 }]),
+        meta(true),
+        hits([
+          { user_id: "user-42", cost: 3 },
+          { user_id: "user-101", cost: 2 },
+        ]),
+        meta(true),
+        hits([]),
+      ]),
+    ).resolves.toEqual([
+      { user_id: "user-42", cost: 3 },
+      { user_id: "user-101", cost: 2 },
+    ]);
   });
 
-  it("replaces with each later chunk of one partition when asked to", async () => {
-    await expect(
-      run([meta(true), hits([{ v: "a" }]), hits([{ v: "b" }])], { replaceStreamingAggs: true }),
-    ).resolves.toEqual([{ v: "b" }]);
+  it("reads a budget's spend from the final total, not the first partition", async () => {
+    const budget: BudgetDef = {
+      name: "gpt",
+      scope: "model",
+      value: "gpt-4o",
+      limitUsd: 10,
+      period: "month",
+      stream: "default",
+    };
+    const rows = await run([
+      meta(true),
+      hits([{ gen_ai_response_model: "gpt-4o", spent: 3.03 }]),
+      meta(true),
+      hits([{ gen_ai_response_model: "gpt-4o", spent: 13.86 }]),
+    ]);
+    expect(budgetSpend(budget, rows)).toMatchObject({ spent: 13.86, over: 1 });
   });
 
-  it("still joins every batch for callers that do not ask", async () => {
+  it("joins the hits chunks of one partition's answer", async () => {
     await expect(
-      run([meta(true), hits([{ v: "a" }]), meta(true), hits([{ v: "a" }])]),
-    ).resolves.toEqual([{ v: "a" }, { v: "a" }]);
+      run([
+        meta(true),
+        hits([{ v: "a", n: 1 }]),
+        meta(true),
+        hits([{ v: "a", n: 2 }]),
+        hits([{ v: "b", n: 1 }]),
+      ]),
+    ).resolves.toEqual([
+      { v: "a", n: 2 },
+      { v: "b", n: 1 },
+    ]);
+  });
+
+  it("joins every partition of a query that is not a streaming aggregate", async () => {
+    await expect(
+      run([meta(), hits([{ v: "a" }]), meta(), hits([{ v: "b" }]), hits([{ v: "c" }])]),
+    ).resolves.toEqual([{ v: "a" }, { v: "b" }, { v: "c" }]);
   });
 });

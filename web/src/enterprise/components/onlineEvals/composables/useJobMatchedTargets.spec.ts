@@ -26,7 +26,6 @@ describe("useJobMatchedTargets", () => {
         ref<readonly string[] | null>([]),
       );
       await vi.runAllTimersAsync();
-      expect(mockExecuteQuery.mock.calls[0][4]).toEqual({ replaceStreamingAggs: true });
       expect(count.value).toBe(42);
     } finally {
       vi.useRealTimers();
