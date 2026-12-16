@@ -16,7 +16,7 @@
 //! Dry run of an unsaved alert at past check times: the scheduler's decisions, with no state
 //! written and nothing sent.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_trait::async_trait;
 use config::meta::{
@@ -27,7 +27,7 @@ use config::meta::{
             alert_level_delivery_applies, delivery_success_update, evaluates_through_silence,
             plan_dispatch, rows_by_group_key, rows_by_series_key,
         },
-        grouping::{ClassifiedGroup, GroupClassification, group_key, plan_group_updates},
+        grouping::{ClassifiedGroup, group_key, plan_group_updates},
         level::{
             AlertLevel, DeliveryDecision, delivery_decision, is_multi_level,
             level_for_successful_evaluation, threshold_context,
@@ -326,6 +326,8 @@ struct Decision {
     skipped: bool,
     level: Option<AlertLevel>,
     fired_groups: Vec<String>,
+    /// The key of each classified group, in order: a key is a hash, so a check computes each once.
+    group_keys: Vec<String>,
 }
 
 /// The scheduler's state for one alert, kept in memory across the checks of one run.
@@ -488,7 +490,7 @@ impl<'a> Simulation<'a> {
             held_by: (matched && !notified).then(|| held_by(&delivery)),
             skipped: false,
             level: if matched { r.level } else { self.last_level },
-            fired_groups: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -592,7 +594,12 @@ impl<'a> Simulation<'a> {
                 self.groups.insert(item.group_key.clone(), next);
             }
         }
-        let fired_groups = self.fired_group_keys(classification);
+        let group_keys: Vec<String> = classification
+            .groups
+            .iter()
+            .map(|g| group_key(&g.labels))
+            .collect();
+        let fired_groups = self.fired_group_keys(&group_keys);
         let notified = !dispatch.items.is_empty();
         let state = if !fired_groups.is_empty() {
             CheckState::Firing
@@ -617,23 +624,21 @@ impl<'a> Simulation<'a> {
             skipped: false,
             level: classification.rollup.filter(|l| l.is_firing()),
             fired_groups,
+            group_keys,
         }
     }
 
     /// Groups firing after this check: matched past Must last, or held by Keep firing for.
-    fn fired_group_keys(&self, classification: &GroupClassification) -> Vec<String> {
+    fn fired_group_keys(&self, group_keys: &[String]) -> Vec<String> {
         // Tracked states, not only the current series: an absent one can still be held.
-        let current: std::collections::HashSet<String> = classification
-            .groups
-            .iter()
-            .map(|g| group_key(&g.labels))
-            .collect();
+        let current = positions(group_keys);
         let rule_mode = self.alert.query_condition.promql_rule_mode;
         let mut keys: Vec<String> = self
             .groups
             .iter()
             .filter(|(key, _)| {
-                key.as_str() != ROLLUP_GROUP_KEY && (rule_mode || current.contains(*key))
+                key.as_str() != ROLLUP_GROUP_KEY
+                    && (rule_mode || current.contains_key(key.as_str()))
             })
             .filter(|(_, s)| {
                 let matched = s.level.is_some_and(|l| l.is_firing())
@@ -642,14 +647,10 @@ impl<'a> Simulation<'a> {
             })
             .map(|(key, _)| key.clone())
             .collect();
-        let order = |key: &String| {
-            classification
-                .groups
-                .iter()
-                .position(|g| &group_key(&g.labels) == key)
-                .unwrap_or(usize::MAX)
-        };
-        keys.sort_by_key(|key| (order(key), key.clone()));
+        keys.sort_unstable_by(|a, b| {
+            let order = |key: &str| current.get(key).copied().unwrap_or(usize::MAX);
+            order(a).cmp(&order(b)).then_with(|| a.cmp(b))
+        });
         keys
     }
 }
@@ -799,10 +800,21 @@ fn simulate(
     let mut fired_by_group: HashMap<String, (BTreeMap<String, String>, u64)> = HashMap::new();
     for (time, result) in results {
         let decision = simulation.step(*time, result.as_ref().ok());
-        for key in decision.fired_groups.iter() {
-            if let Ok(r) = result.as_ref() {
-                let labels = group_labels_for(r, key);
-                fired_by_group.entry(key.clone()).or_insert((labels, 0)).1 += 1;
+        if let Ok(r) = result.as_ref() {
+            let current = positions(&decision.group_keys);
+            let groups = r.group_classification.as_ref().map(|c| &c.groups);
+            for key in decision.fired_groups.iter() {
+                let labels = || {
+                    groups
+                        .zip(current.get(key.as_str()))
+                        .and_then(|(groups, &at)| groups.get(at))
+                        .map(|g| g.labels.clone())
+                        .unwrap_or_default()
+                };
+                fired_by_group
+                    .entry(key.clone())
+                    .or_insert_with(|| (labels(), 0))
+                    .1 += 1;
             }
         }
         checks.push(build_check(
@@ -870,7 +882,14 @@ fn build_check(
             check.reason = (!fired).then_some(NotFiredReason::Error);
         }
         Ok(r) => {
-            fill_observation(alert, &mut check, r, &decision.fired_groups, is_real_time);
+            fill_observation(
+                alert,
+                &mut check,
+                r,
+                &decision.group_keys,
+                &decision.fired_groups,
+                is_real_time,
+            );
             check.reason = (!fired).then(|| not_fired_reason(alert, state, &check, is_real_time));
         }
     }
@@ -1019,6 +1038,7 @@ fn fill_observation(
     alert: &Alert,
     check: &mut Check,
     r: &TriggerEvalResults,
+    group_keys: &[String],
     fired_groups: &[String],
     is_real_time: bool,
 ) {
@@ -1032,7 +1052,13 @@ fn fill_observation(
     if let Some(classification) = r.group_classification.as_ref() {
         check.groups_total = (classification.groups.len() + classification.dropped.len()) as u64;
         check.matched = check.groups_total;
-        check.groups = ranked_groups(&classification.groups, fired_groups, critical, warning);
+        check.groups = ranked_groups(
+            &classification.groups,
+            group_keys,
+            fired_groups,
+            critical,
+            warning,
+        );
         return;
     }
     let rows = r.data.as_ref().map_or(0, |d| d.len() as u64);
@@ -1059,20 +1085,25 @@ fn fill_observation(
             .collect();
         let keys: Vec<String> = groups.iter().map(|g| group_key(&g.labels)).collect();
         check.groups_total = groups.len() as u64;
-        check.groups = ranked_groups(&groups, &keys, critical, warning);
+        check.groups = ranked_groups(&groups, &keys, &keys, critical, warning);
     }
 }
 
 fn ranked_groups(
     groups: &[ClassifiedGroup],
+    group_keys: &[String],
     fired_keys: &[String],
     critical: f64,
     warning: Option<f64>,
 ) -> Vec<EvaluatedGroup> {
+    let fired_keys: HashSet<&str> = fired_keys.iter().map(String::as_str).collect();
     let mut out: Vec<EvaluatedGroup> = groups
         .iter()
-        .map(|g| {
-            let fired = fired_keys.contains(&group_key(&g.labels));
+        .enumerate()
+        .map(|(at, g)| {
+            let fired = group_keys
+                .get(at)
+                .is_some_and(|key| fired_keys.contains(key.as_str()));
             let threshold = match g.level {
                 Some(AlertLevel::Warning) => warning.or(Some(critical)),
                 _ => Some(critical),
@@ -1190,12 +1221,13 @@ fn value_column(alert: &Alert) -> String {
         .unwrap_or_else(|| "alert_agg_value".to_string())
 }
 
-fn group_labels_for(r: &TriggerEvalResults, key: &str) -> BTreeMap<String, String> {
-    r.group_classification
-        .as_ref()
-        .and_then(|c| c.groups.iter().find(|g| group_key(&g.labels) == key))
-        .map(|g| g.labels.clone())
-        .unwrap_or_default()
+/// Where each key first appears.
+fn positions(keys: &[String]) -> HashMap<&str, usize> {
+    let mut out = HashMap::with_capacity(keys.len());
+    for (at, key) in keys.iter().enumerate() {
+        out.entry(key.as_str()).or_insert(at);
+    }
+    out
 }
 
 fn query_type_name(query_type: &QueryType) -> &'static str {
@@ -1523,8 +1555,8 @@ mod tests {
         assert_eq!(resp.checks[5].matched, 0);
     }
 
-    #[tokio::test]
-    async fn grouped_alert_waits_must_last_then_pages_each_group_once_per_silence() {
+    /// Counts per service: critical at 10, warning at 5.
+    fn per_service_alert() -> Alert {
         let mut alert = Alert::default();
         alert.query_condition.query_type = QueryType::Custom;
         alert.query_condition.aggregation = Some(Aggregation {
@@ -1540,6 +1572,41 @@ mod tests {
             warning_value: Some(5.0),
             multi_alert: true,
         });
+        alert
+    }
+
+    /// The default group cap, all firing: one hash per comparison would take minutes here.
+    #[tokio::test]
+    async fn every_firing_group_is_counted_under_its_own_labels() {
+        let names: Vec<String> = (0..500).map(|n| format!("svc-{n:03}")).collect();
+        let values: Vec<(&str, f64)> = names
+            .iter()
+            .enumerate()
+            .map(|(n, name)| (name.as_str(), 1_000.0 - n as f64))
+            .collect();
+        let mut alert = per_service_alert();
+        alert.trigger_condition.period = 1;
+        let results = (0..20)
+            .map(|n| (T0 + n * MIN, grouped(&values, 5.0, 10.0)))
+            .collect();
+        let resp = run(&alert, results).await;
+        assert_eq!(resp.summary.groups_fired_total, 500);
+        assert!(resp.summary.groups_fired.iter().all(|g| g.checks == 20));
+        for check in resp.checks.iter() {
+            assert_eq!(check.groups_total, 500);
+            let shown: Vec<_> = check.groups.iter().map(|g| g.key.clone()).collect();
+            let expected: Vec<_> = names[..MAX_GROUPS_PER_CHECK]
+                .iter()
+                .map(|name| format!("service={name}"))
+                .collect();
+            assert_eq!(shown, expected);
+            assert!(check.groups.iter().all(|g| g.fired));
+        }
+    }
+
+    #[tokio::test]
+    async fn grouped_alert_waits_must_last_then_pages_each_group_once_per_silence() {
+        let mut alert = per_service_alert();
         alert.pending_period_sec = 300;
         alert.trigger_condition.period = 5;
         alert.trigger_condition.frequency = 300;
