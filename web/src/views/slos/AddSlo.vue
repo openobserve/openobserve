@@ -598,6 +598,7 @@ import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { makeAddSloSchema } from "./AddSlo.schema";
 import { scrollToFirstError } from "@/lib/forms/Form/scrollToFirstError";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -643,11 +644,17 @@ const isEdit = computed(() => !!sloId.value);
 const isLoadingSlo = ref(isEdit.value);
 const org = computed(() => store.state.selectedOrganization?.identifier);
 
+const SLI_TYPES = ["count", "time_slice", "alert"];
+const seededType = () =>
+  !isEdit.value && SLI_TYPES.includes(String(route.query.sli_type))
+    ? String(route.query.sli_type)
+    : "count";
+
 const form = reactive<any>({
   name: "",
   description: "",
   tags: [],
-  sli_type: "count",
+  sli_type: seededType(),
   config: { stream_type: "logs", stream: "", scope: "", good_expr: "" },
   target: 99.9,
   window_secs: 30 * 86400,
@@ -667,6 +674,17 @@ const form = reactive<any>({
   // inside a folder lands in it, not in default.
   folder_id: (route.query.folder as string) || "default",
 });
+
+// Command K can pick a type while the form is already open.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "sli_type",
+  (type) => {
+    if (!isEdit.value && SLI_TYPES.includes(String(type))) form.sli_type = String(type);
+  },
+  { immediate: true, routeName: () => route.name },
+);
 
 const groupByList = ref<string[]>([]);
 const isGrouped = computed(() => groupByList.value.length > 0);

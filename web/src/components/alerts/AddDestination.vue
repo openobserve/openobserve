@@ -632,7 +632,11 @@ import {
   usePrebuiltDestinations,
   type SlackSetupMetadata,
 } from "@/composables/usePrebuiltDestinations";
-import { detectPrebuiltType, getPrebuiltConfig } from "@/utils/prebuilt-templates";
+import {
+  PREBUILT_DESTINATION_TYPES,
+  detectPrebuiltType,
+  getPrebuiltConfig,
+} from "@/utils/prebuilt-templates";
 import { isValidSlackWebhookUrl } from "@/utils/prebuilt-templates/slack";
 import { jiraCredentialsFromMetadata } from "@/utils/prebuilt-templates/jira";
 import { PAGERDUTY_EU_EVENTS_URL } from "@/utils/prebuilt-templates/pagerduty";
@@ -652,6 +656,7 @@ import SlackDestinationSetup from "./SlackDestinationSetup.vue";
 import SlackAppDestinationForm from "./SlackAppDestinationForm.vue";
 import SlackAppSwitchBanner from "./SlackAppSwitchBanner.vue";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
+import { clearPaletteIntent, watchPaletteOption } from "@/utils/paletteIntent";
 import { orgAdminFlag } from "@/components/ai-assistant/share/chatShare";
 import type { SlackDisabledReason } from "@/types/slack";
 import {
@@ -1949,10 +1954,32 @@ function whenLoaded(): Promise<void> {
   });
 }
 
+// Command K names a type; it applies only while no type is picked or the form still equals what the last link seeded.
+const LINKABLE_TYPES = new Set([...PREBUILT_DESTINATION_TYPES.map((type) => type.id), "custom"]);
+let linkSeededValues: string | null = null;
+async function applyLinkedType() {
+  const type = router.currentRoute.value.query.type;
+  if (!props.isAlerts || props.destination || typeof type !== "string" || type === dtVal.value)
+    return;
+  if (dtVal.value && JSON.stringify(form.state.values) !== linkSeededValues) return;
+  if (LINKABLE_TYPES.has(type) || (type === "slack_app" && slackAppAvailable.value)) {
+    selectDestinationType(type);
+    // The type's own watchers normalise defaults on the next tick; the snapshot must include them.
+    await nextTick();
+    linkSeededValues = JSON.stringify(form.state.values);
+  }
+}
+watchPaletteOption(router, () => router.currentRoute.value.query, "type", applyLinkedType, {
+  routeName: () => router.currentRoute.value.name,
+});
+
 onMounted(async () => {
-  if (!draftsActive) return;
-  await whenLoaded();
-  await destinationDraft.start();
+  if (draftsActive) {
+    await whenLoaded();
+    await destinationDraft.start();
+  }
+  if (!dtVal.value) applyLinkedType();
+  clearPaletteIntent(router, () => router.currentRoute.value.query);
 });
 
 function finishSave() {

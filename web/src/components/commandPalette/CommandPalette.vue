@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
-import { RouterLink, useRouter, type NavigationFailure, type RouteLocationRaw } from "vue-router";
+import {
+  NavigationFailureType,
+  RouterLink,
+  isNavigationFailure,
+  useRouter,
+  type NavigationFailure,
+  type RouteLocationRaw,
+} from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -19,12 +26,21 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { NavItem } from "@/lib/core/Navbar/ONavbar.types";
 import { useNavGateContext } from "@/lib/core/Navbar/useNavGateContext";
 import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
-import { isOrgAdmin } from "@/utils/orgAdmin";
 import type { ResourceKind, ResourceSearchResponse } from "@/ts/interfaces/resources";
 import { palettePages, type PalettePage } from "./palettePages";
 import { ingestionSearchIndex } from "@/utils/ingestionSearchIndex";
+import { extraIngestionPages } from "./ingestionPages";
 import { createPaletteEnv } from "./pageTable";
-import { BROWSE_ROW_CAP, MATCHED_ROW_CAP, rankMatches } from "./pageRanking";
+import {
+  MATCHED_ROW_CAP,
+  intentTerm,
+  isQuestion,
+  matchesTopic,
+  rankMatches,
+  rowLimit,
+  type Rankable,
+} from "./pageRanking";
+import { CREATE_INTENT } from "./searchIntent";
 import { CREATION_ACTIONS } from "./creationActions";
 import { useResourceSearch, retryable } from "@/composables/useResourceSearch";
 import { queryClient } from "@/composables/query/queryClient";
@@ -35,6 +51,12 @@ import { KIND_LABELS, KIND_ICONS, enabledResourceKinds } from "./presentation";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useAutobotAvailable } from "@/composables/useAutobotAvailable";
 import { useHomeAiTab } from "@/composables/useHomeAiTab";
+import useStreams from "@/composables/useStreams";
+import { useTrialPaywall } from "@/composables/useTrialPaywall";
+import { useOnCallPermissions } from "@/composables/useOnCallPermissions";
+import { fullConfigLoad } from "@/composables/useFullConfigLoad";
+import { isOrgAdmin, orgAdminFlag } from "@/utils/orgAdmin";
+import { switchOrganizationConfirmed, toOrganizationOption } from "@/utils/organizationSwitch";
 
 const props = defineProps<{ open: boolean; links: NavItem[]; flat?: boolean }>();
 const emit = defineEmits<{ (_e: "update:open", _open: boolean): void }>();
@@ -83,20 +105,61 @@ const search = useResourceSearch({
   picked,
   kinds: peerKinds,
 });
-const pages = computed(() => {
+const { isPaywalled } = useTrialPaywall();
+const { resetStreams } = useStreams(t);
+const { canConfigure: canConfigureOnCall } = useOnCallPermissions();
+// The store keeps the previous org's config until the selected org's load lands (or fails).
+const configCurrent = computed(
+  () =>
+    !org.value || fullConfigLoad.loadedOrg === org.value || fullConfigLoad.failedOrg === org.value,
+);
+// The meta org the user may switch to, set only while another org is selected.
+const metaOrg = computed<string | undefined>(() => {
+  const meta: string | undefined = store.state.zoConfig?.meta_org;
+  const member = (store.state.organizations ?? []).some(
+    (candidate: { identifier?: string }) => candidate.identifier === meta,
+  );
+  return meta && member && org.value !== meta ? meta : undefined;
+});
+const integrations = computed(() => {
+  const known = new Set(ingestionSearchIndex.map((item) => item.name));
+  return [
+    ...ingestionSearchIndex,
+    ...extraIngestionPages(t).filter((item) => !known.has(item.name)),
+  ];
+});
+// Closed, the palette lists nothing: each config change would otherwise resolve every route again.
+const pages = computed<PalettePage[]>(() => {
+  if (!props.open || !configCurrent.value) return [];
   const featureContext = buildFeatureGateContext(store.state.zoConfig);
+  const meta = metaOrg.value;
   const env = createPaletteEnv(
     gate.value,
     featureContext,
     store.state.zoConfig ?? {},
     homeAiTab.value,
-    isOrgAdmin(store.state),
+    {
+      orgAdmin: orgAdminFlag(store.state) !== false,
+      adminKnown: isOrgAdmin(store.state),
+      metaOrg: meta,
+      metaOrgAdmin: meta
+        ? orgAdminFlag({ ...store.state, selectedOrganization: { identifier: meta } }) !== false
+        : undefined,
+      metaAdminKnown: meta
+        ? isOrgAdmin({ ...store.state, selectedOrganization: { identifier: meta } })
+        : undefined,
+    },
   );
   return palettePages(props.links, !!props.flat, gate.value, featureContext, router, org.value, t, {
     env,
-    integrations: ingestionSearchIndex,
+    integrations: integrations.value,
+    isPaywalled,
   });
 });
+// Rows can only be listed once the rail and the selected org's config are in.
+const pagesLoading = computed(
+  () => props.open && !asking.value && (!props.links.length || !configCurrent.value),
+);
 const matches = (text: string) => fold(text).includes(fold(query.value.trim()));
 interface Entry {
   id: string;
@@ -106,7 +169,25 @@ interface Entry {
   sub?: string;
   locked?: boolean;
   licenseLocked?: boolean;
+  lockedMessage?: I18nText;
+  /** Identifier of the meta org the row opens in, when the selected org cannot show the page. */
+  metaOrg?: string;
 }
+// The header switcher shows an org's name, so the hint names it too.
+const orgLabel = (identifier: string) =>
+  (store.state.organizations ?? []).find(
+    (candidate: { identifier?: string }) => candidate.identifier === identifier,
+  )?.name || identifier;
+const lockReason = (entry: Entry) =>
+  entry.locked || entry.licenseLocked ? String(entry.lockedMessage ?? "") : "";
+const metaText = (entry: Entry) =>
+  [
+    lockReason(entry),
+    entry.sub,
+    entry.metaOrg ? t("commandPalette.opensInMetaOrg", { org: raw(orgLabel(entry.metaOrg)) }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 // The assistant is a panel with no route, so it joins the pages as a row that opens it.
 type PageEntry = Entry | (Omit<Entry, "route"> & { route: null });
 type Row = Pick<Entry, "id" | "locked">;
@@ -116,50 +197,92 @@ const autobotPage = computed<PageEntry[]>(() =>
     ? [{ id: "autobot:", name: t("brand.askAutobot"), icon: "assistant-spark", route: null }]
     : [],
 );
-const rankedPages = computed<PalettePage[]>(() => rankMatches(pages.value, query.value, fold));
-const pageMatches = computed<PageEntry[]>(() => [
-  ...autobotPage.value.filter((p) => matches(`${p.name} ${p.id}`)),
-  ...rankedPages.value,
-]);
-const pageCap = computed(() => (query.value.trim() ? MATCHED_ROW_CAP : BROWSE_ROW_CAP));
-const shownPages = computed(() => pageMatches.value.slice(0, pageCap.value));
-const pageEntries = computed(() => (filtering.value ? [] : shownPages.value));
 // A cached empty list is how the Alerts list disables its New alert button.
 const alertTemplatesMissing = () => {
   const cached = queryClient.getQueryData(templatesQuery(org.value).queryKey);
   return Array.isArray(cached) && cached.length === 0;
 };
-const rankedActions = computed<Entry[]>(() => {
+// A leading verb (connect, add, make) is dropped when the noun after it finds something.
+const intent = computed(() => intentTerm(query.value, fold));
+const queryFor = <T extends Rankable>(items: T[]) =>
+  intent.value.verb && rankMatches(items, intent.value.term, fold).length
+    ? intent.value.term
+    : query.value;
+const listedPages = computed<PalettePage[]>(() => {
+  void openVersion.value;
+  const missing = alertTemplatesMissing();
+  return pages.value.filter((page) => !(page.needsTemplate && missing));
+});
+const pageQuery = computed(() => queryFor(listedPages.value));
+const rankedPages = computed<PalettePage[]>(() =>
+  rankMatches(listedPages.value, pageQuery.value, fold),
+);
+const pageMatches = computed<PageEntry[]>(() => [
+  ...autobotPage.value.filter((p) => matches(`${p.name} ${p.id}`)),
+  ...rankedPages.value,
+]);
+const pageCap = computed(() => rowLimit(pageMatches.value, pageQuery.value, fold, MATCHED_ROW_CAP));
+const shownPages = computed(() => pageMatches.value.slice(0, pageCap.value));
+const pageEntries = computed<PageEntry[]>(() => {
+  if (filtering.value) return [];
+  const ranked = new Map(rankedPages.value.map((page) => [page.id, page]));
+  return shownPages.value.map((entry) => {
+    const page = ranked.get(entry.id);
+    return page?.topicSub && !page.sub && matchesTopic(page, pageQuery.value, fold)
+      ? { ...entry, sub: page.topicSub }
+      : entry;
+  });
+});
+const actionRows = computed<Entry[]>(() => {
   void openVersion.value;
   const hosted = new Map(pages.value.map((p) => [p.id, p]));
   const typed = !!query.value.trim();
-  const rows = CREATION_ACTIONS.filter((action) => {
+  const rows = CREATION_ACTIONS.flatMap((action) => {
     const host = hosted.get(action.page);
-    if (!host || host.locked || host.licenseLocked) return false;
-    if (action.needsTemplate && alertTemplatesMissing()) return false;
-    const target = (action.route(org.value, "") as { name: string }).name;
-    if (action.mountOnly && router.currentRoute.value.name === target) return false;
-    return router.hasRoute(target) && (typed || action.core);
-  }).map((action) => ({
-    id: `create:${action.id}`,
-    name: action.label(t),
-    route: creationRoute(action.id, org.value),
-    icon: "add" as const,
-  }));
-  return rankMatches(rows, query.value, fold);
+    if (!host || host.locked || host.licenseLocked) return [];
+    if (action.needsTemplate && alertTemplatesMissing()) return [];
+    if (action.onCallWrite && !canConfigureOnCall.value) return [];
+    // A page only the meta org shows hosts its create flow there too.
+    const where = host.metaOrg ?? org.value;
+    const location = action.route(where, "") as { name: string };
+    if (action.mountOnly && router.currentRoute.value.name === location.name) return [];
+    if (!router.hasRoute(location.name) || !(typed || action.core)) return [];
+    const route = creationRoute(action.id, where);
+    if (!host.metaOrg && isPaywalled(route)) return [];
+    return [
+      {
+        id: `create:${action.id}`,
+        name: action.label(t),
+        route,
+        icon: "add" as const,
+        metaOrg: host.metaOrg,
+        keywords: CREATE_INTENT[action.id],
+      },
+    ];
+  });
+  return rows;
 });
+const rankedActions = computed<Entry[]>(() =>
+  rankMatches(actionRows.value, queryFor(actionRows.value), fold),
+);
+const actionsNamed = computed(
+  () => intent.value.verb && rankMatches(actionRows.value, intent.value.term, fold).length > 0,
+);
 const actionMatches = computed<Entry[]>(() =>
   rankedActions.value.slice(0, query.value.trim() ? MATCHED_ROW_CAP : undefined),
 );
 const actionEntries = computed(() => (filtering.value ? [] : actionMatches.value));
+// A page stays in Recent only while the palette still lists it, unlocked; `users` folds into the IAM row.
+const recentPage = (name: string) =>
+  pages.value.find((p) => p.id === `${name}:`) ??
+  (name === "users" ? pages.value.find((p) => p.id === "iam:") : undefined);
 const recentEntries = computed<Entry[]>(() =>
   !query.value.trim() && !filtering.value
     ? history.items.value.flatMap((item) => {
         const route = recentVisitRoute(item, org.value);
-        const icon =
-          item.kind === "page"
-            ? (pages.value.find((p) => p.id === `${item.id}:`)?.icon ?? "history")
-            : KIND_ICONS[item.kind];
+        const page = item.kind === "page" ? recentPage(item.id) : undefined;
+        if (item.kind === "page" && (!page || page.locked)) return [];
+        const icon = item.kind === "page" ? (page?.icon ?? "history") : KIND_ICONS[item.kind];
         return route
           ? [{ id: `recent:${item.kind}:${item.id}`, name: raw(item.name), route, icon }]
           : [];
@@ -198,24 +321,32 @@ const localGroups = computed(() =>
         { id: "pages", label: t("commandPalette.pages"), entries: pageEntries.value },
         { id: "actions", label: t("commandPalette.actions"), entries: actionEntries.value },
       ]
-  ).filter((g) => g.entries.length),
+  )
+    .filter((g) => g.entries.length)
+    // A verb of intent (make, add) asks for a create action, so those come first.
+    .sort(
+      (a, b) =>
+        Number(actionsNamed.value && b.id === "actions") -
+        Number(actionsNamed.value && a.id === "actions"),
+    ),
 );
 const found = computed(() => [
   ...localGroups.value.map((g) => g.entries),
   ...groups.value.map((g) => g.entries),
 ]);
+// Offline there is no remote answer to wait for, so the local sections alone decide.
 const noMatches = computed(
   () =>
     !asking.value &&
-    !search.pending.value &&
+    !pagesLoading.value &&
     !found.value.some((list) => list.length) &&
-    !search.error.value &&
-    !incomplete.value &&
-    !offline.value,
+    (offline.value || (!search.pending.value && !search.error.value && !incomplete.value)),
 );
 // A question that matches nothing still has somewhere to go.
 const askShown = computed(
-  () => asking.value || (autobotAvailable.value && hasQuery.value && noMatches.value),
+  () =>
+    asking.value ||
+    (autobotAvailable.value && hasQuery.value && (noMatches.value || isQuestion(query.value))),
 );
 const askText = computed(() => autobotQuestion.value ?? query.value.trim());
 // Display order, one list per section, for the arrow and page keys.
@@ -424,7 +555,25 @@ async function navigate(
   const failure = await action(event);
   // The page reads the pick while the navigation settles, so it ends with this task.
   setTimeout(() => markStreamPick(null));
-  if (!failure) emit("update:open", false);
+  if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated))
+    emit("update:open", false);
+}
+// The palette leaves first, so the unsaved-changes and assistant prompts of the switch are not stacked on it.
+async function openInMetaOrg(event: MouseEvent, entry: Entry) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+    return;
+  event.preventDefault();
+  const target = (store.state.organizations ?? []).find(
+    (candidate: { identifier?: string }) => candidate.identifier === entry.metaOrg,
+  );
+  if (!target) return;
+  emit("update:open", false);
+  await switchOrganizationConfirmed(
+    { store, router, resetStreams },
+    toOrganizationOption(target, store.state.userInfo?.email ?? ""),
+    entry.route,
+    { followTarget: true },
+  );
 }
 // The chat's composer takes focus only once no modal is up, so the ask waits for the palette to leave.
 let pendingAsk: string | null = null;
@@ -604,8 +753,11 @@ onScopeDispose(() => {
                 :disabled="entry.locked"
                 :data-test="`command-entry-${entry.id}`"
                 @pointermove="hover(entry)"
-                @select="navigate($event, go, entry.route)"
+                @select="
+                  entry.metaOrg ? openInMetaOrg($event, entry) : navigate($event, go, entry.route)
+                "
                 >{{ entry.name }}
+                <template v-if="metaText(entry)" #meta>{{ metaText(entry) }}</template>
                 <template v-if="entry.locked || entry.licenseLocked" #trailing>
                   <OIcon name="lock" size="xs" />
                 </template>
@@ -665,8 +817,16 @@ onScopeDispose(() => {
             }}</OText
           >
         </section>
+        <OText
+          v-if="pagesLoading"
+          variant="meta"
+          role="status"
+          class="ps-2"
+          data-test="command-palette-pages-loading"
+          >{{ t("rum.analytics.exclusions.pagesLoading") }}</OText
+        >
         <section
-          v-if="awaitingFirst"
+          v-if="awaitingFirst || pagesLoading"
           aria-hidden="true"
           class="flex flex-col"
           data-test="command-palette-searching"

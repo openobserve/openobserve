@@ -18,25 +18,38 @@ export interface PaletteEnv {
   zoConfig: Record<string, any>;
   /** Whether Home lists its AI tab and whether the license locks it, by the Home page's own rule. */
   homeAi: { visible: boolean; locked: boolean };
+  /** False only when the selected org's role is known not to be admin. */
+  orgAdmin: boolean;
   settings: (_key: SettingsSectionKey) => SectionAccess;
   iam: (_key: IamSectionKey) => SectionAccess;
+  /** The same rules read from inside the meta org, set only for a member of it who is in another org. */
+  meta?: { org: string; env: PaletteEnv };
 }
 
-export function createPaletteEnv(
+export interface PaletteEnvOptions {
+  orgAdmin?: boolean;
+  /** True only when the user is known to be an admin; unlike `orgAdmin`, an unknown role is not one. */
+  adminKnown?: boolean;
+  /** The meta org the user belongs to while another org is selected. */
+  metaOrg?: string;
+  metaOrgAdmin?: boolean;
+  metaAdminKnown?: boolean;
+}
+
+function buildEnv(
   context: NavGateContext,
   featureContext: FeatureGateContext,
-  zoConfig: Record<string, any> = {},
-  homeAi = { visible: false, locked: false },
-  isOrgAdmin = false,
+  zoConfig: Record<string, any>,
+  homeAi: { visible: boolean; locked: boolean },
+  isMeta: boolean,
+  admin: { orgAdmin: boolean; isOrgAdmin: boolean },
 ): PaletteEnv {
-  // The pages treat meta org as "a meta org is configured and selected", unlike the rail's context.
-  const isMeta = context.isMeta && !!zoConfig.meta_org;
   const settings = settingsSectionAccess({
     zoConfig,
     isEnterprise: context.isEnterprise,
     isCloud: context.isCloud,
     isMeta,
-    isOrgAdmin,
+    isOrgAdmin: admin.isOrgAdmin,
     orgStorageEnabled: context.orgStorage,
   });
   const iam = iamSectionAccess({ zoConfig, isCloud: context.isCloud, isMeta });
@@ -45,9 +58,45 @@ export function createPaletteEnv(
     featureContext,
     zoConfig,
     homeAi,
+    orgAdmin: admin.orgAdmin,
     settings: (key) => settings[key],
     iam: (key) => iam[key],
   };
+}
+
+export function createPaletteEnv(
+  context: NavGateContext,
+  featureContext: FeatureGateContext,
+  zoConfig: Record<string, any> = {},
+  homeAi = { visible: false, locked: false },
+  options: PaletteEnvOptions = {},
+): PaletteEnv {
+  // The pages treat meta org as "a meta org is configured and selected", unlike the rail's context.
+  const isMeta = context.isMeta && !!zoConfig.meta_org;
+  const orgAdmin = options.orgAdmin ?? true;
+  const adminKnown = options.adminKnown ?? false;
+  const env = buildEnv(context, featureContext, zoConfig, homeAi, isMeta, {
+    orgAdmin,
+    isOrgAdmin: adminKnown,
+  });
+  if (options.metaOrg && !isMeta) {
+    const inMeta = { ...context, isMeta: true };
+    env.meta = {
+      org: options.metaOrg,
+      env: buildEnv(
+        inMeta,
+        featureContext,
+        zoConfig,
+        homeAi,
+        true,
+        {
+          orgAdmin: options.metaOrgAdmin ?? orgAdmin,
+          isOrgAdmin: options.metaAdminKnown ?? adminKnown,
+        },
+      ),
+    };
+  }
+  return env;
 }
 
 /** A destination the palette can open: a route name plus the query or params that pick the tab. */
@@ -72,16 +121,35 @@ export const PAGE_PARENTS = {
   home: { titleKey: "menu.home", requires: "home" },
   logs: { titleKey: "menu.search", requires: "logs" },
   alerts: { titleKey: "menu.alerts", requires: "alertList" },
+  alertInsights: {
+    titleKey: "alerts.insights.title",
+    requires: "alertList",
+    landing: "alertInsights",
+  },
   alertCalibration: {
     titleKey: "menu.alertCalibration",
     requires: "alertList",
     landing: "alertCalibration",
+    hiddenBy: ["alertCalibration"],
+  },
+  autoResolve: {
+    titleKey: "menu.autoresolve",
+    requires: "alertList",
+    landing: "autoresolve",
+    hiddenBy: ["autoresolve"],
+  },
+  autoObserve: { titleKey: "menu.autoobserve", requires: "autoobserve" },
+  telemetryAdvisor: {
+    titleKey: "menu.telemetryAdvisor",
+    requires: "streams",
+    landing: "telemetryAdvisor",
+    hiddenBy: ["telemetryAdvisor"],
   },
   onCall: {
     titleKey: "menu.onCall",
     hiddenBy: ["onCallResponses", "onCallTeams", "onCallRouting", "onCallMine"],
   },
-  pipelines: { titleKey: "menu.pipeline", requires: "pipeline" },
+  pipelines: { titleKey: "menu.pipeline", requires: "pipeline", hiddenBy: ["pipelines"] },
   workflows: { titleKey: "menu.workflows", requires: "workflows" },
   dataSources: { titleKey: "menu.ingestion", requires: "ingestion" },
   fleet: { titleKey: "menu.fleet", hiddenBy: ["fleet"] },
@@ -120,6 +188,8 @@ export interface PageSpec {
   aliasOf?: string;
   /** The row reads as the child alone, for a page that is its own parent. */
   plain?: boolean;
+  /** The page reads its param again on a repeat pick, so the row's route carries a fresh nonce. */
+  intent?: boolean;
 }
 
 const tab = (name: string, key: string, value: string) => ({ name, query: { [key]: value } });
@@ -153,6 +223,15 @@ const anomalyTab = (env: PaletteEnv): SectionAccess => {
       edition.visible && (!entitled || z.anomaly_detection_enabled === true || licenseLocked),
     // An enterprise UI on an OSS backend has no anomaly detection to open.
     locked: !entitled && z.anomaly_detection_enabled !== true,
+  };
+};
+
+// The MCP page lists its Connected apps and Policy tabs only in builds that run the OAuth server.
+const mcpOauthTab = (env: PaletteEnv): SectionAccess => {
+  const section = env.iam("mcpServer");
+  return {
+    ...section,
+    visible: section.visible && (env.context.isEnterprise || env.context.isCloud),
   };
 };
 
@@ -269,12 +348,54 @@ export const PAGE_TABLE: PageSpec[] = [
   ),
   spec("alerts", "alerts.history", "history", "alertHistory"),
   spec("alerts", "alerts.insights.title", "insights", "alertInsights", { gate: "alertInsights" }),
+  spec(
+    "alerts",
+    "alerts.insights.tabs.overview",
+    "insights",
+    tab("alertInsights", "tab", "overview"),
+    {
+      aliasOf: "alertInsights:",
+    },
+  ),
+  ...(["frequency", "correlation", "quality"] as const).map((name) =>
+    spec(
+      "alertInsights",
+      `alerts.insights.tabs.${name}`,
+      "insights",
+      tab("alertInsights", "tab", name),
+      {
+        gate: "alertInsights",
+        intent: true,
+      },
+    ),
+  ),
   spec("alertCalibration", "alertCalibration.tabs.runs", "history", "alertCalibrationRuns", {
     gate: "alertCalibration",
   }),
   spec("alertCalibration", "menu.settings", "settings", "alertCalibrationSettings", {
     gate: "alertCalibration",
   }),
+  spec("autoResolve", "autoresolve.tabs.home", "bolt", "autoresolve", {
+    gate: "autoresolve",
+    aliasOf: "autoresolve:",
+  }),
+  spec("autoResolve", "autoresolve.tabs.saved", "bookmark", tab("autoresolve", "tab", "saved"), {
+    gate: "autoresolve",
+  }),
+  spec("autoResolve", "autoresolve.tabs.runs", "history", tab("autoresolve", "tab", "runs"), {
+    gate: "autoresolve",
+  }),
+  spec("autoObserve", "autoobserve.tabs.issues", "notifications-active", "autoobserve", {
+    aliasOf: "autoobserve:",
+  }),
+  spec("autoObserve", "autoobserve.tabs.coverage", "radar", tab("autoobserve", "tab", "coverage")),
+  spec(
+    "autoObserve",
+    "autoobserve.tabs.activity",
+    "history",
+    tab("autoobserve", "tab", "activity"),
+  ),
+  spec("autoObserve", "autoobserve.tabs.policy", "tune", tab("autoobserve", "tab", "policy")),
   spec("onCall", "oncall.policiesTitle", "alt-route", "onCallPolicies", { gate: "oncall" }),
   spec("onCall", "oncall.tabUnrouted", "alt-route", tab("onCallRouting", "tab", "signals"), {
     gate: "oncall",
@@ -293,6 +414,38 @@ export const PAGE_TABLE: PageSpec[] = [
   ...(["fleets", "configurations", "settings", "audit"] as const).map((name) =>
     spec("fleet", `fleet.tabs.${name}`, "workspaces", tab("fleet", "tab", name), { gate: "fleet" }),
   ),
+  spec("telemetryAdvisor", "telemetryAdvisor.tabs.overview", "data-usage", "telemetryAdvisor", {
+    gate: "telemetryAdvisor",
+    aliasOf: "telemetryAdvisor:",
+  }),
+  ...(
+    [
+      ["logs", "description"],
+      ["metrics", "bar-chart"],
+      ["traces", "timeline"],
+      ["sensitive", "lock"],
+      ["applied", "check-circle"],
+      ["ignored", "visibility-off"],
+    ] as const
+  ).map(([name, icon]) =>
+    spec(
+      "telemetryAdvisor",
+      `telemetryAdvisor.tabs.${name}`,
+      icon,
+      tab("telemetryAdvisor", "tab", name),
+      { gate: "telemetryAdvisor" },
+    ),
+  ),
+  spec(
+    "telemetryAdvisor",
+    "telemetryAdvisor.settings.title",
+    "settings",
+    "telemetryAdvisorSettings",
+    {
+      gate: "telemetryAdvisor",
+    },
+  ),
+  spec("dashboards", "routeTitles.dashboardTvPlaylist", "tv", "dashboardTvPlaylist"),
   spec("reports", "reports.cached", "database", tab("reports", "tab", "cached")),
   spec("reports", "reports.history.tab", "history", tab("reports", "tab", "history")),
   spec("hosts", "infra.hosts.viewDependencies", "hub", tab("infraHosts", "view", "dependencies")),
@@ -383,6 +536,17 @@ export const PAGE_TABLE: PageSpec[] = [
   spec("settings", "enterpriseFeature.featuresPageTitle", "star", "enterpriseFeatures"),
   spec("iam", "iam.basicUsers", "person", "users", { aliasOf: "iam:" }),
   ...sectionPages("iam", IAM_SECTIONS, (env, key) => env.iam(key)),
+  ...(
+    [
+      ["connected", "mcpOAuth.admin.tabConnected"],
+      ["policy", "mcpOAuth.admin.tabPolicy"],
+    ] as const
+  ).map(([name, titleKey]) =>
+    spec("iam", titleKey, "mcp", tab("mcpServer", "tab", name), {
+      keywords: ["mcp"],
+      access: mcpOauthTab,
+    }),
+  ),
   spec("about", "menu.about", "info", "about", { plain: true }),
   spec("about", "routeTitles.connectedApps", "link", "connectedApps"),
 ];
