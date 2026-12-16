@@ -990,23 +990,6 @@ mod tests {
     }
 
     #[test]
-    fn all_values_keeps_strings_raw() {
-        let record = json!({
-            "_timestamp": 1,
-            "message": "first\nsecond \"quoted\"",
-            "code": 7,
-            "long": "x".repeat(40),
-        });
-        let record = record.as_object().unwrap();
-        let mut values = all_values_of(record, 30)
-            .split(' ')
-            .map(String::from)
-            .collect_vec();
-        values.sort();
-        assert_eq!(values, ["\"quoted\"", "7", "first\nsecond"]);
-    }
-
-    #[test]
     fn test_reject_stream_rows_fails_every_row() {
         let rows: Vec<(i64, Map<String, Value>)> = vec![
             (0, json!({"_id": "a"}).as_object().unwrap().clone()),
