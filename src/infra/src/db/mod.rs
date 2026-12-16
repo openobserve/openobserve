@@ -222,37 +222,6 @@ where
     ))
 }
 
-pub(crate) async fn notify_version(key: &str, start_dt: Option<i64>) -> Result<()> {
-    if get_config().common.meta_store != SQLITE_STORE {
-        return send_until_delivered(
-            vec![key.to_string()],
-            SCHEMA_NOTIFICATION_RESENDS,
-            |key| async move {
-                put_into_db_coordinator(&key, Bytes::new(), NEED_WATCH, start_dt)
-                    .await
-                    .map_err(Into::into)
-            },
-        )
-        .await
-        .map_err(|source| Error::SchemaNotificationFailed {
-            key: key.to_string(),
-            source,
-        });
-    }
-    if let Err(e) = sqlite::CHANNEL
-        .watch_tx
-        .send(Event::Put(EventData {
-            key: key.to_string(),
-            value: Some(Bytes::new()),
-            start_dt,
-        }))
-        .await
-    {
-        log::error!("[SQLITE] send event error: {e}");
-    }
-    Ok(())
-}
-
 /// Deletes the locks and gate state the removed secret store left in the coordinator.
 pub async fn remove_old_secret_store_keys() -> Result<()> {
     get_coordinator()
@@ -632,6 +601,37 @@ impl<'a> IndexStatement<'a> {
             fields,
         }
     }
+}
+
+pub(crate) async fn notify_version(key: &str, start_dt: Option<i64>) -> Result<()> {
+    if get_config().common.meta_store != SQLITE_STORE {
+        return send_until_delivered(
+            vec![key.to_string()],
+            SCHEMA_NOTIFICATION_RESENDS,
+            |key| async move {
+                put_into_db_coordinator(&key, Bytes::new(), NEED_WATCH, start_dt)
+                    .await
+                    .map_err(Into::into)
+            },
+        )
+        .await
+        .map_err(|source| Error::SchemaNotificationFailed {
+            key: key.to_string(),
+            source,
+        });
+    }
+    if let Err(e) = sqlite::CHANNEL
+        .watch_tx
+        .send(Event::Put(EventData {
+            key: key.to_string(),
+            value: Some(Bytes::new()),
+            start_dt,
+        }))
+        .await
+    {
+        log::error!("[SQLITE] send event error: {e}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
