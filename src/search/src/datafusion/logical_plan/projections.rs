@@ -26,11 +26,10 @@ use datafusion::{
     prelude::Expr,
 };
 use hashbrown::HashSet;
-use sqlparser::ast::VisitMut;
 
 use crate::{
     datafusion::context::{SearchContextBuilder, register_table},
-    sql::{Sql, histogram::SetHistogramIntervalVisitor, parse_statement},
+    sql::{Sql, histogram::handle_histogram},
 };
 
 /// Structure to store the result schema info
@@ -492,12 +491,7 @@ pub async fn get_result_schema(
         && use_cache
         && let Some(interval) = sql.histogram_interval
     {
-        let mut statement = parse_statement(&sql.sql)?;
-        let _ = statement.visit(&mut SetHistogramIntervalVisitor::new(
-            sql.time_range,
-            interval,
-        ));
-        sql.sql = statement.to_string();
+        handle_histogram(&mut sql.sql, sql.time_range, interval);
     }
 
     let sql_arc = Arc::new(sql.clone());
