@@ -389,7 +389,7 @@ async fn run(
         let progress = ((idx + 1) * 100) / total_partitions;
         if sender
             .send(Ok(StreamResponses::SearchResponse {
-                results,
+                results: Box::new(results),
                 streaming_aggs: false,
                 streaming_id: None,
                 time_offset: TimeOffset {
@@ -455,7 +455,7 @@ async fn run(
 
         let _ = sender
             .send(Ok(StreamResponses::SearchResponse {
-                results,
+                results: Box::new(results),
                 streaming_aggs: false,
                 streaming_id: None,
                 time_offset: TimeOffset {

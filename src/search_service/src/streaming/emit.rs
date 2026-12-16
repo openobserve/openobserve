@@ -42,7 +42,7 @@ impl<E> Emitter<E> {
         (start_time, end_time): (i64, i64),
     ) -> bool {
         self.send(Ok(StreamResponses::SearchResponse {
-            results,
+            results: Box::new(results),
             streaming_aggs: streaming_id.is_some(),
             streaming_id: streaming_id.map(str::to_string),
             time_offset: TimeOffset {

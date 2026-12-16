@@ -125,8 +125,13 @@ pub enum Error {
         source: tokio::sync::mpsc::error::SendError<PathBuf>,
     },
     TokioMpscSendEntriesError {
-        source:
+        #[snafu(source(from(
             tokio::sync::mpsc::error::SendError<(crate::WriterSignal, crate::ProcessedBatch, bool)>,
+            Box::new
+        )))]
+        source: Box<
+            tokio::sync::mpsc::error::SendError<(crate::WriterSignal, crate::ProcessedBatch, bool)>,
+        >,
     },
     #[snafu(display("MemoryTableOverflowError"))]
     MemoryTableOverflowError {},
@@ -167,6 +172,8 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const _: () = assert!(std::mem::size_of::<Error>() <= 56);
 
     #[test]
     fn test_is_overload() {

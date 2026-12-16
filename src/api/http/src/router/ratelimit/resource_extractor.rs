@@ -312,7 +312,7 @@ async fn find_matching_rule(
 
     for rule in filter_rules {
         match rule.rule_type.as_deref() {
-            Some(type_str) if type_str == RatelimitRuleType::Exact.to_string() => {
+            Some("exact") => {
                 if resource == rule.get_resource() {
                     log::debug!(
                         "Matching resource: {} with exact rule: {}",
@@ -322,14 +322,12 @@ async fn find_matching_rule(
                     return Some(rule);
                 }
             }
-            Some(type_str) if type_str == RatelimitRuleType::Regex.to_string() => {
-                if let Ok(re) = Regex::new(&rule.get_resource())
+            Some("regex") => {
+                let pattern = rule.get_resource();
+                if let Ok(re) = Regex::new(&pattern)
                     && re.is_match(resource)
                 {
-                    log::debug!(
-                        "Matching resource: {resource} with regex rule: {}",
-                        rule.get_resource()
-                    );
+                    log::debug!("Matching resource: {resource} with regex rule: {pattern}");
                     return Some(rule);
                 }
             }

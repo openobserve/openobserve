@@ -545,7 +545,7 @@ mod tests {
         o2_dex::config::JWKS.write().await.insert(
             format!("{}{}", dex.dex_url, dex.dex_keys_ep_suffix),
             CachedJwks {
-                content: jwt_test_keys::jwks(),
+                content: std::sync::Arc::from(jwt_test_keys::jwks()),
                 fetched_at: chrono::Utc::now(),
                 max_age: std::time::Duration::from_secs(86_400),
                 ..Default::default()
@@ -727,7 +727,7 @@ mod tests {
         o2_dex::config::JWKS.write().await.insert(
             format!("{}{}", dex.dex_url, dex.dex_keys_ep_suffix),
             CachedJwks {
-                content: jwt_test_keys::jwks(),
+                content: std::sync::Arc::from(jwt_test_keys::jwks()),
                 fetched_at: chrono::Utc::now(),
                 max_age: std::time::Duration::from_secs(86_400),
                 ..Default::default()

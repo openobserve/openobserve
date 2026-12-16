@@ -26,12 +26,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use config::utils::CacheAligned;
+
 /// 512 KiB per cache; enough to remember several eviction rounds of the largest cache.
 const EVICTED_KEY_SLOTS: usize = 1 << 16;
 
 // Reading `Instant` on every hit added a third to hit latency, so a thread ticks this instead.
-static CLOCK: LazyLock<AtomicU32> = LazyLock::new(start_clock);
-static NEXT_INSERT: AtomicU64 = AtomicU64::new(0);
+static CLOCK: CacheAligned<LazyLock<AtomicU32>> = CacheAligned::new(LazyLock::new(start_clock));
+static NEXT_INSERT: CacheAligned<AtomicU64> = CacheAligned::new(AtomicU64::new(0));
 
 /// Last access second plus insert order of one cache entry.
 #[derive(Debug)]
@@ -155,5 +157,17 @@ mod tests {
         assert!(!evicted.take("b"));
         assert!(evicted.take("a"));
         assert!(!evicted.take("a"));
+    }
+
+    #[test]
+    fn test_hot_atomics_isolated_on_separate_cache_lines() {
+        assert_eq!(std::mem::align_of::<CacheAligned<AtomicU64>>(), 64);
+        assert_eq!(
+            std::mem::align_of::<CacheAligned<LazyLock<AtomicU32>>>(),
+            64
+        );
+        let clock_line = std::ptr::addr_of!(CLOCK) as usize / 64;
+        let insert_line = std::ptr::addr_of!(NEXT_INSERT) as usize / 64;
+        assert_ne!(clock_line, insert_line);
     }
 }

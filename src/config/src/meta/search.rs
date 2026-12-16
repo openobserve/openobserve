@@ -1817,7 +1817,7 @@ mod search_history_utils {
 pub enum StreamResponses {
     // Original variant - to be deprecated but kept for backward compatibility
     SearchResponse {
-        results: Response,
+        results: Box<Response>,
         streaming_aggs: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         streaming_id: Option<String>,
@@ -1825,7 +1825,7 @@ pub enum StreamResponses {
     },
     // New focused variants
     SearchResponseMetadata {
-        results: Response,
+        results: Box<Response>,
         streaming_aggs: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         streaming_id: Option<String>,
@@ -1835,7 +1835,7 @@ pub enum StreamResponses {
         hits: Vec<json::Value>,
     },
     PromqlResponse {
-        data: super::promql::QueryResult,
+        data: Box<super::promql::QueryResult>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1917,7 +1917,7 @@ impl StreamResponses {
 
                 // Create the iterator
                 let iterator = ResponseChunkIterator::new(
-                    results.clone(),
+                    results.as_ref().clone(),
                     None, // Use configured chunk size from environment
                 );
 
@@ -1972,7 +1972,7 @@ impl StreamResponses {
                         ResponseChunk::Metadata { response } => {
                             // Add streaming_aggs and time_offset from the original response
                             let metadata = StreamResponses::SearchResponseMetadata {
-                                results: *response,
+                                results: response,
                                 streaming_aggs,
                                 streaming_id: streaming_id.clone(),
                                 time_offset: time_offset.clone(),
@@ -2076,6 +2076,8 @@ impl StreamResponses {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const _: () = assert!(std::mem::size_of::<StreamResponses>() <= 80);
 
     #[test]
     fn test_response_took_add_sums_total_like_took() {
@@ -3642,7 +3644,6 @@ mod tests {
         let req: MultiStreamRequest = serde_json::from_str(json).unwrap();
         assert!(req.sql.is_empty());
     }
-
     #[test]
     fn agent_search_mode_defaults_to_partition_and_default_selects_the_whole_window() {
         let opts: AgentOptions = serde_json::from_str("{}").unwrap();
@@ -3665,5 +3666,22 @@ mod tests {
         };
         assert_eq!(res.total_hits(), 42);
         assert_eq!(Response::default().total_hits(), 0);
+    }
+
+    #[test]
+    fn test_stream_responses_boxed_variants_serialize_unchanged() {
+        let event = StreamResponses::SearchResponseMetadata {
+            results: Box::new(Response::default()),
+            streaming_aggs: false,
+            streaming_id: None,
+            time_offset: TimeOffset {
+                start_time: 10,
+                end_time: 20,
+            },
+        };
+        let v: serde_json::Value = serde_json::to_value(&event).unwrap();
+        assert!(v.get("results").is_some());
+        assert_eq!(v["streaming_aggs"], false);
+        assert_eq!(v["time_offset"]["start_time"], 10);
     }
 }

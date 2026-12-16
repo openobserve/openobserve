@@ -37,6 +37,7 @@ use config::{
         triggers::ScheduledTriggerData,
     },
     utils::{
+        CacheAligned,
         json::{self, *},
         schema::format_partition_key,
         time::{DAY_MICRO_SECS, HOUR_MICRO_SECS},
@@ -80,17 +81,16 @@ pub mod rejections;
 const REALTIME_FLOOR_PRUNE_MICROS: i64 = 60_000_000;
 
 /// Global atomic counter for round-robin distribution of requests across memory table buckets.
-/// This ensures even distribution of ingestion load across multiple buckets in axum.
-static REQUEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
+static REQUEST_COUNTER: CacheAligned<AtomicUsize> = CacheAligned::new(AtomicUsize::new(0));
 
 /// `org/alert` and `org/alert/downtime` -> until, so one node fires each once per floor.
 static REALTIME_FLOOR_CLAIMS: LazyLock<DashMap<String, (i64, u64)>> = LazyLock::new(DashMap::new);
 
 /// Tells claims of one key apart, so a request releases only its own.
-static REALTIME_FLOOR_TOKENS: AtomicU64 = AtomicU64::new(0);
+static REALTIME_FLOOR_TOKENS: CacheAligned<AtomicU64> = CacheAligned::new(AtomicU64::new(0));
 
 /// When a floor take last pruned expired floors, in microseconds.
-static REALTIME_FLOOR_PRUNED_AT: AtomicI64 = AtomicI64::new(0);
+static REALTIME_FLOOR_PRUNED_AT: CacheAligned<AtomicI64> = CacheAligned::new(AtomicI64::new(0));
 
 /// Each real-time alert with its matching rows and what is known of their downtime.
 pub type TriggerAlertData = Vec<(Arc<Alert>, Vec<Map<String, Value>>, RealtimeMute)>;
@@ -179,15 +179,9 @@ impl<'a> PartitionMemo<'a> {
     }
 }
 
-/// Get the next thread_id using round-robin distribution.
-/// This replaces the thread-local approach from actix-web with a request-level distribution.
-///
-/// The counter will wrap around safely when it reaches usize::MAX:
-/// - On 64-bit systems: ~5.8 million years at 100k req/s
-/// - On 32-bit systems: wraps after ~12 hours at 100k req/s, but continues working correctly
+/// Returns the next worker bucket id using atomic round-robin distribution across requests.
 pub fn get_thread_id() -> usize {
     let cfg = config::get_config();
-    // Use wrapping modulo to ensure even distribution across worker threads/buckets
     REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed) % cfg.limit.http_worker_num
 }
 
@@ -2404,5 +2398,19 @@ mod tests {
                 "{status:?}: {res:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_hot_ingestion_atomics_isolated_on_separate_cache_lines() {
+        assert_eq!(std::mem::align_of::<CacheAligned<AtomicUsize>>(), 64);
+        assert_eq!(std::mem::align_of::<CacheAligned<AtomicU64>>(), 64);
+        assert_eq!(std::mem::align_of::<CacheAligned<AtomicI64>>(), 64);
+
+        let req_line = std::ptr::addr_of!(REQUEST_COUNTER) as usize / 64;
+        let tok_line = std::ptr::addr_of!(REALTIME_FLOOR_TOKENS) as usize / 64;
+        let prune_line = std::ptr::addr_of!(REALTIME_FLOOR_PRUNED_AT) as usize / 64;
+        assert_ne!(req_line, tok_line);
+        assert_ne!(req_line, prune_line);
+        assert_ne!(tok_line, prune_line);
     }
 }

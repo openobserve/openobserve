@@ -30,13 +30,16 @@
 use std::{
     io::SeekFrom,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock as Lazy},
+    sync::{
+        Arc, LazyLock as Lazy,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use arrow::record_batch::RecordBatch;
 use arrow_schema::Schema;
 use config::{
-    FileFormat, RwAHashMap,
+    FileFormat, RwAHashMap, RwHashMap,
     meta::{search::ScanStats, stream::FileMeta},
     metrics,
     utils::hash::{Sum64, gxhash},
@@ -64,6 +67,12 @@ const PACK_MAGIC: [u8; 8] = *b"O2PACK\x00\x01";
 const PACK_VERSION: u16 = 1;
 // footer_len(u32) + footer_hash(u64) + version(u16) + magic(8)
 const PACK_TRAILER_LEN: usize = 4 + 8 + 2 + 8;
+// Periodic fsync bounds replay after power loss; writes already survive process crash.
+const CONSUMED_SYNC_EVERY: u32 = 32;
+
+/// Per-pack sidecar handles, serialized per pack so appends and fsyncs never race.
+static CONSUMED_FILES: Lazy<RwHashMap<PathBuf, Arc<tokio::sync::Mutex<Option<SidecarHandle>>>>> =
+    Lazy::new(Default::default);
 
 /// Metadata of one segment (a complete parquet file) inside a pack.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,6 +265,11 @@ impl PackWriter {
     }
 }
 
+struct SidecarHandle {
+    file: fs::File,
+    writes: u32,
+}
+
 /// Read and verify the footer of a pack file.
 pub async fn read_footer(path: &Path) -> Result<PackFooter> {
     let mut file = fs::File::open(path).await.context(OpenFileSnafu { path })?;
@@ -364,9 +378,9 @@ static PACK_SEGMENTS: Lazy<RwAHashMap<Arc<str>, StreamSegments>> = Lazy::new(Def
 
 /// Per-pack bookkeeping for consumption and deletion.
 struct PackEntry {
-    total: usize,    // total segments in the pack
-    consumed: usize, // segments uploaded (or dropped) by the mover
-    readers: usize,  // in-flight read_from_pack calls holding this pack
+    total: usize,         // total segments in the pack
+    consumed: usize,      // segments uploaded (or dropped) by the mover
+    readers: AtomicUsize, // in-flight read_from_pack calls holding this pack
 }
 
 /// Pack registry: pack path -> consumption/reader state.
@@ -401,7 +415,7 @@ pub async fn register_pack(
             PackEntry {
                 total: footer.segments.len(),
                 consumed: consumed_count,
-                readers: 0,
+                readers: AtomicUsize::new(0),
             },
         );
     }
@@ -443,18 +457,6 @@ fn consumed_sidecar_path(pack_path: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-/// Open sidecar file handles, cached for the pack lifetime (a sidecar gets
-/// one append per consumed stream, tens of thousands for a large pack). Also
-/// serializes appends so concurrent workers cannot interleave lines. Handles
-/// are dropped in delete_pack_file; live packs are few so the map stays small.
-static CONSUMED_FILES: Lazy<tokio::sync::Mutex<HashMap<PathBuf, (fs::File, u32)>>> =
-    Lazy::new(Default::default);
-
-/// fsync the sidecar every N appends: a successful write() already survives a
-/// process crash (page cache), the periodic fsync only bounds how many chunks
-/// can be re-uploaded after a power loss / kernel crash.
-const CONSUMED_SYNC_EVERY: u32 = 32;
-
 async fn append_consumed_sidecar(pack_path: &Path, offsets: &[u64]) -> std::io::Result<()> {
     if offsets.is_empty() {
         return Ok(());
@@ -465,15 +467,16 @@ async fn append_consumed_sidecar(pack_path: &Path, offsets: &[u64]) -> std::io::
         data.push_str(&offset.to_string());
         data.push('\n');
     }
-    let mut files = CONSUMED_FILES.lock().await;
+    let entry = Arc::clone(
+        &CONSUMED_FILES
+            .entry(path.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None))),
+    );
     let mut last_err = None;
     for attempt in 1..=3 {
-        match sidecar_append_once(&mut files, &path, &data).await {
+        match sidecar_append_once(&entry, &path, &data).await {
             Ok(_) => return Ok(()),
             Err(e) => {
-                // drop the handle so the next attempt reopens the file and
-                // truncates whatever partial record this attempt left behind
-                files.remove(&path);
                 log::warn!(
                     "[INGESTER:PACK] write consumed sidecar {} failed (attempt {attempt}/3): {e}",
                     path.display()
@@ -486,32 +489,39 @@ async fn append_consumed_sidecar(pack_path: &Path, offsets: &[u64]) -> std::io::
 }
 
 async fn sidecar_append_once(
-    files: &mut HashMap<PathBuf, (fs::File, u32)>,
-    path: &PathBuf,
+    entry: &tokio::sync::Mutex<Option<SidecarHandle>>,
+    path: &Path,
     data: &str,
 ) -> std::io::Result<()> {
-    if !files.contains_key(path) {
-        // a crashed or failed previous append can leave a partial record;
-        // appending after it would concatenate both into a different
-        // (possibly valid) offset, so cut back to the last complete line
+    let mut guard = entry.lock().await;
+    if guard.is_none() {
+        // Cut back any trailing partial line left by a crashed append before appending.
         truncate_partial_sidecar_line(path).await?;
-        let f = fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .await?;
-        files.insert(path.clone(), (f, 0));
+        *guard = Some(SidecarHandle { file, writes: 0 });
     }
-    let (f, writes) = files.get_mut(path).unwrap();
-    f.write_all(data.as_bytes()).await?;
-    // tokio's File finishes a write on a blocking thread; flush waits for it and surfaces its error
-    f.flush().await?;
-    *writes += 1;
-    if *writes >= CONSUMED_SYNC_EVERY {
-        *writes = 0;
-        f.sync_all().await?;
+    let handle = guard.as_mut().unwrap();
+    let res: std::io::Result<()> = async {
+        handle.file.write_all(data.as_bytes()).await?;
+        // tokio's File finishes a write on a blocking thread; flush waits and surfaces error.
+        handle.file.flush().await?;
+        handle.writes += 1;
+        if handle.writes >= CONSUMED_SYNC_EVERY {
+            handle.file.sync_all().await?;
+            handle.writes = 0;
+        }
+        Ok(())
     }
-    Ok(())
+    .await;
+    if res.is_err() {
+        // Clear handle before releasing the lock so concurrent movers truncate partial bytes.
+        *guard = None;
+    }
+    res
 }
 
 async fn truncate_partial_sidecar_line(path: &Path) -> std::io::Result<()> {
@@ -586,11 +596,18 @@ pub async fn collect_pack_metrics() {
 /// Acquire read guards so the mover will not delete these packs mid-read.
 /// Returns the paths actually acquired (already-deleted packs are skipped).
 async fn begin_read(paths: &[Arc<PathBuf>]) -> Vec<Arc<PathBuf>> {
+    let r = PACK_REGISTRY.read().await;
+    begin_read_shared(&r, paths)
+}
+
+fn begin_read_shared(
+    r: &HashMap<Arc<PathBuf>, PackEntry>,
+    paths: &[Arc<PathBuf>],
+) -> Vec<Arc<PathBuf>> {
     let mut acquired = Vec::with_capacity(paths.len());
-    let mut w = PACK_REGISTRY.write().await;
     for path in paths {
-        if let Some(entry) = w.get_mut(path) {
-            entry.readers += 1;
+        if let Some(entry) = r.get(path) {
+            entry.readers.fetch_add(1, Ordering::AcqRel);
             acquired.push(path.clone());
         }
     }
@@ -599,40 +616,63 @@ async fn begin_read(paths: &[Arc<PathBuf>]) -> Vec<Arc<PathBuf>> {
 
 /// Release read guards, deleting packs that became fully consumed meanwhile.
 async fn end_read(paths: &[Arc<PathBuf>]) {
+    let maybe_delete = {
+        let r = PACK_REGISTRY.read().await;
+        end_read_shared(&r, paths)
+    };
+    if !maybe_delete.is_empty() {
+        delete_consumed_packs(&maybe_delete).await;
+    }
+}
+
+/// Decrement reader counters under a shared lock and collect packs that may now be deleted.
+/// Sync so callers never cross a cancellation point between taking guards and decrementing.
+fn end_read_shared(
+    r: &HashMap<Arc<PathBuf>, PackEntry>,
+    paths: &[Arc<PathBuf>],
+) -> Vec<Arc<PathBuf>> {
+    let mut maybe_delete = Vec::new();
+    for path in paths {
+        if let Some(entry) = r.get(path) {
+            let prev = entry
+                .readers
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                    Some(n.saturating_sub(1))
+                })
+                .unwrap_or(0);
+            if prev <= 1 && entry.consumed >= entry.total {
+                maybe_delete.push(path.clone());
+            }
+        }
+    }
+    maybe_delete
+}
+
+async fn delete_consumed_packs(candidates: &[Arc<PathBuf>]) {
     let to_delete = {
         let mut w = PACK_REGISTRY.write().await;
-        end_read_locked(&mut w, paths)
+        let mut to_delete = Vec::new();
+        for path in candidates {
+            if let Some(entry) = w.get(path)
+                && entry.readers.load(Ordering::Acquire) == 0
+                && entry.consumed >= entry.total
+            {
+                to_delete.push(path.clone());
+            }
+        }
+        for path in to_delete.iter() {
+            w.remove(path);
+        }
+        to_delete
     };
     for path in to_delete {
         delete_pack_file(&path).await;
     }
 }
 
-/// Decrement reader counters and collect packs whose deferred deletion now
-/// falls to the caller. Sync on purpose: callers must not cross a cancellation
-/// point between taking the guard paths and decrementing the counters.
-fn end_read_locked(
-    w: &mut HashMap<Arc<PathBuf>, PackEntry>,
-    paths: &[Arc<PathBuf>],
-) -> Vec<Arc<PathBuf>> {
-    let mut to_delete = Vec::new();
-    for path in paths {
-        if let Some(entry) = w.get_mut(path) {
-            entry.readers = entry.readers.saturating_sub(1);
-            if entry.readers == 0 && entry.consumed >= entry.total {
-                to_delete.push(path.clone());
-            }
-        }
-    }
-    for path in to_delete.iter() {
-        w.remove(path);
-    }
-    to_delete
-}
-
 async fn delete_pack_file(path: &Path) {
     let sidecar = consumed_sidecar_path(path);
-    CONSUMED_FILES.lock().await.remove(&sidecar);
+    CONSUMED_FILES.remove(&sidecar);
     // delete the pack first: if it fails the sidecar must survive, otherwise
     // a restart would re-register the whole pack and re-upload every segment
     match fs::remove_file(path).await {
@@ -766,7 +806,7 @@ pub async fn mark_segments_consumed(
         for (path, _) in segments {
             if let Some(entry) = w.get_mut(path) {
                 entry.consumed += 1;
-                if entry.consumed >= entry.total && entry.readers == 0 {
+                if entry.consumed >= entry.total && entry.readers.load(Ordering::Acquire) == 0 {
                     to_delete.push(path.clone());
                 }
             }
@@ -803,16 +843,14 @@ impl ReadGuards {
     /// left the guards intact (Drop re-releases them) or has already fully
     /// released them. Pack deletion runs detached so a cancel cannot skip it.
     async fn release(mut self) {
-        let to_delete = {
-            let mut w = PACK_REGISTRY.write().await;
+        let maybe_delete = {
+            let r = PACK_REGISTRY.read().await;
             let paths = std::mem::take(&mut self.paths);
-            end_read_locked(&mut w, &paths)
+            end_read_shared(&r, &paths)
         };
-        if !to_delete.is_empty() {
+        if !maybe_delete.is_empty() {
             tokio::spawn(async move {
-                for path in to_delete {
-                    delete_pack_file(&path).await;
-                }
+                delete_consumed_packs(&maybe_delete).await;
             });
         }
     }
@@ -1485,7 +1523,10 @@ mod tests {
         for _ in 0..1000 {
             tokio::task::yield_now().await;
             let r = PACK_REGISTRY.read().await;
-            readers = r.get(&pack_path).map(|e| e.readers).unwrap_or(usize::MAX);
+            readers = r
+                .get(&pack_path)
+                .map(|e| e.readers.load(Ordering::Acquire))
+                .unwrap_or(usize::MAX);
             if readers == 0 {
                 break;
             }
@@ -1621,5 +1662,77 @@ mod tests {
         );
 
         unregister_pack(&pack.path).await;
+    }
+
+    #[tokio::test]
+    async fn test_begin_and_end_read_allow_concurrent_registry_readers() {
+        let dir = tempfile::tempdir().unwrap();
+        let finished = write_test_pack(dir.path(), 81).await;
+        let pack = &finished[0];
+        fs::rename(&pack.tmp_path, &pack.path).await.unwrap();
+        register_pack(
+            pack.path.clone(),
+            &pack.footer,
+            config::utils::time::now_micros(),
+            &Default::default(),
+        )
+        .await;
+
+        let pack_path = Arc::new(pack.path.clone());
+        let shared = PACK_REGISTRY.read().await;
+        let acquired = begin_read_shared(&shared, std::slice::from_ref(&pack_path));
+        assert_eq!(acquired.len(), 1);
+        assert_eq!(
+            shared
+                .get(&pack_path)
+                .unwrap()
+                .readers
+                .load(Ordering::Acquire),
+            1
+        );
+        let maybe_delete = end_read_shared(&shared, &acquired);
+        assert!(maybe_delete.is_empty());
+        assert_eq!(
+            shared
+                .get(&pack_path)
+                .unwrap()
+                .readers
+                .load(Ordering::Acquire),
+            0
+        );
+        drop(shared);
+
+        let live = begin_read(std::slice::from_ref(&pack_path)).await;
+        assert_eq!(live.len(), 1);
+        end_read(&live).await;
+
+        unregister_pack(&pack.path).await;
+    }
+
+    #[tokio::test]
+    async fn test_sidecar_append_across_sync_boundary_and_concurrent_packs() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack_a = dir.path().join("sync_a.pack");
+        let pack_b = dir.path().join("sync_b.pack");
+        fs::write(&pack_a, b"a").await.unwrap();
+        fs::write(&pack_b, b"b").await.unwrap();
+
+        let count = (CONSUMED_SYNC_EVERY + 4) as u64;
+        let append_all = |path: PathBuf| async move {
+            for i in 0..count {
+                append_consumed_sidecar(&path, &[i * 10]).await.unwrap();
+            }
+        };
+        tokio::join!(append_all(pack_a.clone()), append_all(pack_b.clone()));
+
+        for path in [&pack_a, &pack_b] {
+            let consumed = read_consumed_sidecar(path).await;
+            assert_eq!(consumed.len(), count as usize);
+            for i in 0..count {
+                assert!(consumed.contains(&(i * 10)));
+            }
+            delete_pack_file(path).await;
+            assert!(!CONSUMED_FILES.contains_key(&consumed_sidecar_path(path)));
+        }
     }
 }

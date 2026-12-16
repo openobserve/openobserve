@@ -13,10 +13,32 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::ops::Deref;
+
 use crate::meta::stream::StreamType;
 
 pub const DISTINCT_STREAM_PREFIX: &str = "distinct_values_";
 pub const TRACE_TIME_INDEX_STREAM_PREFIX: &str = "trace_time_index_";
+
+/// Isolates a hot value onto its own 64-byte cache line to avoid cross-core false sharing.
+#[repr(align(64))]
+#[derive(Debug)]
+pub struct CacheAligned<T>(T);
+
+impl<T> CacheAligned<T> {
+    pub const fn new(value: T) -> Self {
+        Self(value)
+    }
+}
+
+impl<T> Deref for CacheAligned<T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 pub fn zero_or<T>(v: T, def: T) -> T
 where

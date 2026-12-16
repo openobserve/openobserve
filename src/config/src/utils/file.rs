@@ -20,8 +20,6 @@ use std::{
     path::Path,
 };
 
-use async_recursion::async_recursion;
-
 #[inline(always)]
 pub fn get_file_meta(path: impl AsRef<Path>) -> Result<Metadata, std::io::Error> {
     metadata(path)
@@ -122,52 +120,66 @@ pub fn scan_files<P: AsRef<Path>>(
     Ok(files)
 }
 
-#[async_recursion]
 pub async fn scan_files_with_channel(
     root: &Path,
     ext: &str,
     limit: Option<usize>,
     tx: tokio::sync::mpsc::Sender<Vec<String>>,
 ) -> Result<(), std::io::Error> {
-    let limit = limit.unwrap_or_default();
-    let mut files = Vec::with_capacity(std::cmp::max(16, limit));
-    let dir = match std::fs::read_dir(root) {
-        Ok(dir) => dir,
-        // the upload workers drop emptied directories while this scan is running
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(std::io::Error::other(format!(
-                "Error reading directory: {}, err: {e}",
-                root.display(),
-            )));
-        }
+    let batch_size = limit.unwrap_or_default();
+    let Some(root_dir) = open_scan_dir(root).await? else {
+        return Ok(());
     };
-    for entry in dir {
-        let path = entry?.path();
-        if !path.is_file() {
-            scan_files_with_channel(&path, ext, Some(limit), tx.clone()).await?;
-        } else {
-            let path_ext = path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            if path_ext == ext {
-                files.push(path.to_str().unwrap().to_string());
-                if limit > 0 && files.len() >= limit {
-                    tx.send(files.clone())
-                        .await
-                        .map_err(|e| std::io::Error::other(e.to_string()))?;
-                    files.clear();
+    let mut stack = vec![root_dir];
+    // Grow lazily so idle scans over empty directory trees allocate nothing.
+    let mut files = Vec::new();
+    while let Some(dir) = stack.last_mut() {
+        let entry = match dir.next_entry().await {
+            Ok(Some(entry)) => entry,
+            Ok(None) => {
+                stack.pop();
+                continue;
+            }
+            Err(e) => {
+                let _ = flush_scan_files(&mut files, &tx).await;
+                return Err(e);
+            }
+        };
+        let path = entry.path();
+        let is_file = match entry.file_type().await {
+            Ok(ft) if ft.is_symlink() => tokio::fs::metadata(&path)
+                .await
+                .is_ok_and(|meta| meta.is_file()),
+            Ok(ft) => ft.is_file(),
+            Err(_) => false,
+        };
+        if !is_file {
+            match open_scan_dir(&path).await {
+                Ok(Some(child)) => stack.push(child),
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = flush_scan_files(&mut files, &tx).await;
+                    return Err(e);
                 }
             }
+            continue;
+        }
+        let path_ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if path_ext != ext {
+            continue;
+        }
+        let Some(path_str) = path.to_str() else {
+            continue;
+        };
+        files.push(path_str.to_string());
+        if batch_size > 0 && files.len() >= batch_size {
+            flush_scan_files(&mut files, &tx).await?;
         }
     }
-    if !files.is_empty() {
-        tx.send(files)
-            .await
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
-    }
-    Ok(())
+    flush_scan_files(&mut files, &tx).await
 }
 
 #[cfg(unix)]
@@ -201,6 +213,30 @@ pub fn get_dir_size(dir: &str) -> usize {
         }
     }
     total
+}
+
+async fn open_scan_dir(path: &Path) -> Result<Option<tokio::fs::ReadDir>, std::io::Error> {
+    match tokio::fs::read_dir(path).await {
+        Ok(dir) => Ok(Some(dir)),
+        // Upload workers drop emptied directories while this scan is running.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(std::io::Error::other(format!(
+            "Error reading directory: {}, err: {e}",
+            path.display(),
+        ))),
+    }
+}
+
+async fn flush_scan_files(
+    files: &mut Vec<String>,
+    tx: &tokio::sync::mpsc::Sender<Vec<String>>,
+) -> Result<(), std::io::Error> {
+    if !files.is_empty() {
+        tx.send(std::mem::take(files))
+            .await
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -428,6 +464,169 @@ mod tests {
             .await
             .unwrap();
         assert!(rx.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_scan_files_with_channel_nested_empty_and_chunked_batches() {
+        let temp_dir = TempDir::new().unwrap();
+        let empty_nested = temp_dir.path().join("org1/logs/empty/2026/01/01/00");
+        let dir_a = temp_dir.path().join("org1/logs/stream_a/2026/01/01/01");
+        let dir_b = temp_dir.path().join("org1/logs/stream_b/2026/01/01/02");
+        fs::create_dir_all(&empty_nested).unwrap();
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        for i in 0..3 {
+            fs::write(dir_a.join(format!("a_{i}.parquet")), b"p").unwrap();
+        }
+        fs::write(dir_a.join("ignored.json"), b"j").unwrap();
+        for i in 0..2 {
+            fs::write(dir_b.join(format!("b_{i}.parquet")), b"p").unwrap();
+        }
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let root = temp_dir.path().to_path_buf();
+        let producer =
+            tokio::spawn(
+                async move { scan_files_with_channel(&root, "parquet", Some(2), tx).await },
+            );
+
+        let mut batches = Vec::new();
+        while let Some(batch) = rx.recv().await {
+            batches.push(batch);
+        }
+        producer.await.unwrap().unwrap();
+
+        let sizes: Vec<usize> = batches.iter().map(Vec::len).collect();
+        assert_eq!(sizes, vec![2, 2, 1]);
+        let mut found: Vec<String> = batches
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                Path::new(&p)
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                "a_0.parquet",
+                "a_1.parquet",
+                "a_2.parquet",
+                "b_0.parquet",
+                "b_1.parquet",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_scan_files_with_channel_empty_nested_dirs_sends_nothing() {
+        let temp_dir = TempDir::new().unwrap();
+        fs::create_dir_all(temp_dir.path().join("a/b/c")).unwrap();
+        fs::create_dir_all(temp_dir.path().join("d/e")).unwrap();
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        scan_files_with_channel(temp_dir.path(), "parquet", Some(10_000), tx)
+            .await
+            .unwrap();
+        assert!(rx.recv().await.is_none());
+    }
+
+    #[test]
+    fn test_scan_files_with_channel_no_deadlock_with_single_blocking_worker() {
+        let temp_dir = TempDir::new().unwrap();
+        for i in 0..4 {
+            fs::write(temp_dir.path().join(format!("f_{i}.parquet")), b"p").unwrap();
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+            let root = temp_dir.path().to_path_buf();
+            let producer = tokio::spawn(async move {
+                scan_files_with_channel(&root, "parquet", Some(1), tx).await
+            });
+
+            let mut count = 0usize;
+            while let Some(batch) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                    .await
+                    .expect("scan_files_with_channel deadlocked")
+            {
+                assert_eq!(batch.len(), 1);
+                tokio::fs::metadata(&batch[0]).await.unwrap();
+                count += batch.len();
+            }
+            producer.await.unwrap().unwrap();
+            assert_eq!(count, 4);
+        });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_scan_files_with_channel_flushes_valid_files_before_read_dir_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = TempDir::new().unwrap();
+        let dir_a = temp_dir.path().join("dir_a");
+        let dir_b = temp_dir.path().join("dir_b");
+        fs::create_dir(&dir_a).unwrap();
+        fs::create_dir(&dir_b).unwrap();
+        for dir in [&dir_a, &dir_b] {
+            for i in 0..7 {
+                fs::write(dir.join(format!("good_{i}.parquet")), b"p").unwrap();
+            }
+        }
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let root = temp_dir.path().to_path_buf();
+        let producer =
+            tokio::spawn(
+                async move { scan_files_with_channel(&root, "parquet", Some(2), tx).await },
+            );
+
+        // Channel cap 1 + 7 files keeps producer inside first_dir before reading second_dir.
+        let first_batch = rx.recv().await.expect("first batch");
+        let first_dir = Path::new(&first_batch[0]).parent().unwrap().to_path_buf();
+        let second_dir = if first_dir == dir_a { dir_b } else { dir_a };
+
+        fs::set_permissions(&second_dir, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root bypasses mode 000; swap in a Unix socket so read_dir still fails with ENOTDIR.
+        let _sock = fs::read_dir(&second_dir).ok().map(|_| {
+            fs::remove_dir_all(&second_dir).unwrap();
+            std::os::unix::net::UnixListener::bind(&second_dir).unwrap()
+        });
+
+        let mut found = first_batch;
+        while let Some(batch) = rx.recv().await {
+            found.extend(batch);
+        }
+        let res = producer.await.unwrap();
+        let _ = fs::set_permissions(&second_dir, fs::Permissions::from_mode(0o755));
+
+        assert!(res.is_err());
+        found.sort();
+        let mut expected: Vec<String> = (0..7)
+            .map(|i| {
+                first_dir
+                    .join(format!("good_{i}.parquet"))
+                    .to_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        expected.sort();
+        assert_eq!(found, expected);
     }
 
     #[test]

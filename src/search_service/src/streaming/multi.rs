@@ -240,7 +240,7 @@ async fn run_query(
                     time_offset,
                 }) => {
                     if buffer {
-                        merge_chunk(&mut buffered, results, streaming_aggs);
+                        merge_chunk(&mut buffered, *results, streaming_aggs);
                         continue;
                     }
                     results.query_index = Some(query_index);
@@ -300,7 +300,7 @@ async fn send_post_vrl_pages(
 
     for results in pages {
         let chunk = StreamResponses::SearchResponse {
-            results,
+            results: Box::new(results),
             streaming_aggs: false,
             streaming_id: None,
             time_offset: TimeOffset {
