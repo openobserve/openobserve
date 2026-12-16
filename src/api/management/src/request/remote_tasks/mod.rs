@@ -982,12 +982,14 @@ pub async fn save_remote_task_draft(
 ) -> Response {
     let description = body.description.clone();
     let from_version = body.from_version;
+    let auth_omitted = body.auth.is_none();
     match remote_tasks::save_draft(
         &org_id,
         &user_email.user_id,
         &entity_id,
         from_version,
         body.into_spec(),
+        auth_omitted,
         description,
     )
     .await
