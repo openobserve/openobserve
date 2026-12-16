@@ -37838,6 +37838,8 @@
       "failedReason": "Test nicht möglich: {reason}"
     },
     "shell": {
+      "aiDescription": "Beschreiben Sie ihn; Sie prüfen ihn, bevor er gespeichert wird",
+      "createWithAi": "Mit KI erstellen",
       "dialogTitle": "Neuen Alarm starten",
       "libraryDescription": "Fertige Alarme, die zu Ihren Daten passen",
       "formName": "Das Formular",

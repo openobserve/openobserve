@@ -37838,6 +37838,8 @@
       "failedReason": "Impossible de tester : {reason}"
     },
     "shell": {
+      "aiDescription": "Décrivez-la ; vous vérifiez avant l'enregistrement.",
+      "createWithAi": "Créer avec l'IA",
       "dialogTitle": "Créer une nouvelle alerte",
       "libraryDescription": "Alertes prêtes à l'emploi adaptées à vos données",
       "formName": "Le formulaire",

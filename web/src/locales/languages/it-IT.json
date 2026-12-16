@@ -37838,6 +37838,8 @@
       "failedReason": "Impossibile eseguire il test: {reason}"
     },
     "shell": {
+      "aiDescription": "Descrivilo; lo rivedi prima di salvarlo",
+      "createWithAi": "Crea con l'AI",
       "dialogTitle": "Crea un nuovo avviso",
       "libraryDescription": "Avvisi pronti all'uso che corrispondono ai tuoi dati",
       "formName": "Il modulo",

@@ -37833,6 +37833,8 @@
       "failedReason": "無法測試：{reason}"
     },
     "shell": {
+      "aiDescription": "描述即可；儲存前由您審閱",
+      "createWithAi": "以 AI 建立",
       "dialogTitle": "建立新警示",
       "libraryDescription": "符合您資料的現成警示",
       "formName": "表單",

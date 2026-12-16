@@ -27,6 +27,8 @@ export interface StarterPane {
   availability: ChoiceAvailability;
   /** Why a locked choice cannot be picked; shown in its row. */
   lockedReason?: I18nText;
+  /** Set when this way opens elsewhere in the app: the menu closes, then this runs with the button it hung on. */
+  run?: (invoker: HTMLElement | null) => void;
 }
 
 /** Library scope; "all" = every service. Dimension names come from service_streams identity config, never hard-coded. */

@@ -37838,6 +37838,8 @@
       "failedReason": "Não foi possível testar: {reason}"
     },
     "shell": {
+      "aiDescription": "Descreva-o; reveja antes de guardar",
+      "createWithAi": "Criar com IA",
       "dialogTitle": "Criar um novo alerta",
       "libraryDescription": "Alertas prontos a usar que correspondem aos seus dados",
       "formName": "O formulário",

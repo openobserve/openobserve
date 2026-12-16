@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- New alert's button and its starter: the library and the form. -->
+<!-- New alert's button and its starter: the library, the assistant panel and the form. -->
 <template>
   <CreateStarter
     ref="starterRef"
@@ -132,6 +132,9 @@ import type {
 import AlertLibraryPane from "@/components/alerts/starter/AlertLibraryPane.vue";
 import BulkAddReview from "@/components/alerts/starter/BulkAddReview.vue";
 import { useLibraryReadiness } from "@/components/alerts/starter/libraryPaneData";
+import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import { menuState } from "@/utils/featureGate";
+import { useFeatureNames } from "@/composables/useFeatureLock";
 import { markJustAdded, type JustAddedAlerts } from "@/utils/alerts/justAddedAlerts";
 import { formatEditorDraftTime } from "@/utils/drafts/editorDraftStore";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
@@ -167,6 +170,7 @@ const emit = defineEmits<{
 
 const store = useStore();
 const { t, locale } = useI18nTyped();
+const { featureName } = useFeatureNames();
 
 const open = ref(false);
 const starterRef = ref<InstanceType<typeof CreateStarter> | null>(null);
@@ -191,6 +195,42 @@ const loadLibrary = () => {
 };
 onMounted(loadLibrary);
 
+// The same gates as the header assistant: edition, licence, then the org's own switch.
+const aiAccess = computed(() =>
+  checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig ?? {})),
+);
+const aiAvailability = computed<ChoiceAvailability>(() => {
+  const zo = store.state.zoConfig ?? {};
+  if (!aiAccess.value.allowed) return aiAccess.value.visible ? "locked" : "hidden";
+  const state = menuState(zo.features, "ai_assistant", Boolean(zo.ai_enabled));
+  return state === "enabled" ? "on" : state;
+});
+const aiLockedReason = computed(() =>
+  aiAccess.value.allowed
+    ? t("featureLock.headerLocked", {
+        feature: featureName("ai_assistant") ?? t("featureLock.thisFeature"),
+      })
+    : t("featureLock.availableInEnterprise", { feature: t("menu.aiAssistant") }),
+);
+// The assistant panel takes it from here: a new chat with the sentence begun, which the user ends and sends.
+const askAssistant = async (invoker: HTMLElement | null) => {
+  const { openAssistant } = await import("@/composables/assistant");
+  const result = await openAssistant({
+    entryKind: "object_verb",
+    entryVerb: "ask",
+    objectKind: "alert",
+    intent: "stage",
+    thread: "new",
+    payload: { chips: [], text: `${t("alertStarter.shell.aiPrompt")} ` },
+    invoker,
+  });
+  // A refused door opens nothing, so the locked panel says why, as the header button does.
+  if (!result.ok && ["no_permission", "off_for_org"].includes(result.reason)) {
+    const { openLockedPanel } = await import("@/components/ai-assistant/shell/shellHelpers");
+    openLockedPanel(invoker);
+  }
+};
+
 // Raw split, the same rule AlertSectionTabs hides the Library tab by.
 const libraryAvailability = computed<ChoiceAvailability>(() =>
   (store.state.zoConfig?.custom_hide_menus ?? "").split(",").includes("alertLibrary")
@@ -205,6 +245,15 @@ const panes = computed<StarterPane[]>(() => [
     description: t("alertStarter.shell.libraryDescription"),
     count: library.count.value,
     availability: libraryAvailability.value,
+  },
+  {
+    id: "ai",
+    label: t("alertStarter.shell.createWithAi"),
+    description: t("alertStarter.shell.aiDescription"),
+    count: null,
+    availability: aiAvailability.value,
+    lockedReason: aiLockedReason.value,
+    run: askAssistant,
   },
 ]);
 

@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :label="pane.label"
       :description="pane.description"
       :meta="pane.count ? matchText(pane.count) : null"
+      :affordance="pane.run ? 'go' : 'open'"
       :locked-reason="pane.availability === 'locked' ? pane.lockedReason : undefined"
       :data-test="`create-starter-pane-${pane.id}`"
       @click="emit('pick', pane.id)"

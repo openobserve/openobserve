@@ -37838,6 +37838,8 @@
       "failedReason": "Không thể kiểm tra: {reason}"
     },
     "shell": {
+      "aiDescription": "Mô tả cảnh báo; bạn xem lại trước khi lưu",
+      "createWithAi": "Tạo bằng AI",
       "dialogTitle": "Bắt đầu cảnh báo mới",
       "libraryDescription": "Cảnh báo dựng sẵn phù hợp với dữ liệu của bạn",
       "formName": "Biểu mẫu",

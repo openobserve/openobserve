@@ -37838,6 +37838,8 @@
       "failedReason": "Nie udało się przetestować: {reason}"
     },
     "shell": {
+      "aiDescription": "Opisz go; sprawdzisz go przed zapisaniem.",
+      "createWithAi": "Utwórz z AI",
       "dialogTitle": "Rozpocznij nowy alert",
       "libraryDescription": "Gotowe alerty pasujące do Twoich danych",
       "formName": "Formularz",

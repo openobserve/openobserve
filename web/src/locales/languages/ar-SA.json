@@ -37838,6 +37838,8 @@
       "failedReason": "تعذّر الاختبار: {reason}"
     },
     "shell": {
+      "aiDescription": "صفه؛ راجع قبل حفظه.",
+      "createWithAi": "إنشاء باستخدام الذكاء الاصطناعي",
       "dialogTitle": "بدء تنبيه جديد",
       "libraryDescription": "تنبيهات جاهزة تطابق بياناتك",
       "formName": "النموذج",

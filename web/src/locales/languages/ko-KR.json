@@ -37838,6 +37838,8 @@
       "failedReason": "테스트할 수 없음: {reason}"
     },
     "shell": {
+      "aiDescription": "설명만 하세요. 저장 전에 검토합니다",
+      "createWithAi": "AI로 생성",
       "dialogTitle": "새 알림 시작",
       "libraryDescription": "데이터에 맞는 바로 사용 가능한 알림",
       "formName": "양식",

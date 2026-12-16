@@ -19,7 +19,14 @@ import { ref } from "vue";
 import { createStore } from "vuex";
 import { routerKey } from "vue-router";
 
+const edition = vi.hoisted(() => ({ isEnterprise: "true", isCloud: "false" }));
 const loadLibrary = vi.hoisted(() => vi.fn());
+const openAssistant = vi.hoisted(() => vi.fn());
+const openLockedPanel = vi.hoisted(() => vi.fn());
+
+vi.mock("@/aws-exports", () => ({ default: edition }));
+vi.mock("@/composables/assistant", () => ({ openAssistant }));
+vi.mock("@/components/ai-assistant/shell/shellHelpers", () => ({ openLockedPanel }));
 
 vi.mock("./libraryPaneData", () => ({
   useLibraryReadiness: () => ({ count: ref(44), load: loadLibrary }),
@@ -81,21 +88,70 @@ const pick = async (sel: string) => {
 
 describe("AlertStarter", () => {
   beforeEach(() => {
+    edition.isEnterprise = "true";
     loadLibrary.mockClear();
+    openAssistant.mockReset().mockResolvedValue({ ok: true });
+    openLockedPanel.mockClear();
     document.body.innerHTML = "";
     takeJustAdded();
   });
 
-  it("opens a menu of ways to start, nothing picked, with no AI row yet", async () => {
-    const w = await openStarter({ ai_enabled: true });
+  it.each([
+    { name: "on", enterprise: "true", zo: { ai_enabled: true }, ai: "on" },
+    {
+      name: "locked by the licence",
+      enterprise: "true",
+      zo: { ai_enabled: true, features: { ai_assistant: "locked" } },
+      ai: "locked",
+    },
+    { name: "hidden by the edition", enterprise: "false", zo: {}, ai: "hidden" },
+    { name: "off in the org", enterprise: "true", zo: { ai_enabled: false }, ai: "hidden" },
+  ])("opens a menu of ways to start, nothing picked, with Create with AI $name", async (c) => {
+    edition.isEnterprise = c.enterprise;
+    const w = await openStarter(c.zo);
     const rows = [...document.body.querySelectorAll("[data-test=create-starter-choices] > *")];
-    expect(rows.map((el) => el.getAttribute("data-test"))).toEqual([
-      "create-starter-pane-library",
-      "create-starter-use-form",
-    ]);
-    expect(rows.some((el) => el === document.activeElement)).toBe(false);
-    expect(document.body.querySelector("[data-test^=create-starter-body-]")).toBeNull();
-    expect(rows[0].textContent).toContain("44 match your data");
+    const aiRow = q("create-starter-pane-ai");
+    expect({
+      rows: rows.map((el) => el.getAttribute("data-test")),
+      ai: !aiRow ? "hidden" : aiRow.getAttribute("aria-disabled") ? "locked" : "on",
+      focusedRow: rows.some((el) => el === document.activeElement),
+      body: document.body.querySelector("[data-test^=create-starter-body-]"),
+      count: q("create-starter-pane-library")?.textContent?.includes("44 match your data"),
+    }).toEqual({
+      rows: [
+        "create-starter-pane-library",
+        ...(c.ai === "hidden" ? [] : ["create-starter-pane-ai"]),
+        "create-starter-use-form",
+      ],
+      ai: c.ai,
+      focusedRow: false,
+      body: null,
+      count: true,
+    });
+    if (c.ai === "locked") {
+      aiRow!.click();
+      await flushPromises();
+      expect(openAssistant).not.toHaveBeenCalled();
+    }
+    w.unmount();
+  });
+
+  it.each([
+    { name: "opens", result: { ok: true }, lockedPanel: 0 },
+    { name: "is refused by", result: { ok: false, reason: "no_permission" }, lockedPanel: 1 },
+  ])("Create with AI closes the menu and $name the assistant panel", async (c) => {
+    openAssistant.mockResolvedValue(c.result);
+    const w = await openStarter();
+    await pick("create-starter-pane-ai");
+    await vi.waitFor(() => expect(openLockedPanel).toHaveBeenCalledTimes(c.lockedPanel));
+    expect([q("create-starter-menu"), q("create-starter")]).toEqual([null, null]);
+    expect(openAssistant).toHaveBeenCalledTimes(1);
+    expect(openAssistant.mock.calls[0][0]).toMatchObject({
+      intent: "stage",
+      thread: "new",
+      payload: { text: "Create an alert that fires when " },
+      invoker: q("alert-list-add-alert-btn"),
+    });
     w.unmount();
   });
 

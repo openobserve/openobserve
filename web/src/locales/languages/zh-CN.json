@@ -37838,6 +37838,8 @@
       "failedReason": "无法测试：{reason}"
     },
     "shell": {
+      "aiDescription": "描述需求；保存前由您审核",
+      "createWithAi": "使用 AI 创建",
       "dialogTitle": "开始新建告警",
       "libraryDescription": "与您的数据匹配的现成告警",
       "formName": "表单",

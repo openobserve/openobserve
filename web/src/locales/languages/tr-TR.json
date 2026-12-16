@@ -37838,6 +37838,8 @@
       "failedReason": "Test edilemedi: {reason}"
     },
     "shell": {
+      "aiDescription": "Tarif edin; kaydedilmeden önce inceleyin.",
+      "createWithAi": "Yapay zeka ile oluştur",
       "dialogTitle": "Yeni uyarı başlat",
       "libraryDescription": "Verilerinizle eşleşen hazır uyarılar",
       "formName": "Form",

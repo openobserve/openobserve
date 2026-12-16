@@ -37849,6 +37849,9 @@
       "failedReason": "Couldn't test: {reason}"
     },
     "shell": {
+      "aiDescription": "Describe it; you review before it's saved",
+      "createWithAi": "Create with AI",
+      "aiPrompt": "Create an alert that fires when",
       "dialogTitle": "Start a new alert",
       "libraryDescription": "Ready-made alerts that match your data",
       "formName": "The form",

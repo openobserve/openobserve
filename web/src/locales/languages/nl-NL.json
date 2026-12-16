@@ -37838,6 +37838,8 @@
       "failedReason": "Kon niet testen: {reason}"
     },
     "shell": {
+      "aiDescription": "Beschrijf het; je controleert het voordat het wordt opgeslagen",
+      "createWithAi": "Maak met AI",
       "dialogTitle": "Start een nieuw alarm",
       "libraryDescription": "Kant-en-klare alarmen die bij je gegevens passen",
       "formName": "Het formulier",

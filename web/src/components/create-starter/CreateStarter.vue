@@ -126,8 +126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="flex min-h-0 flex-col"
           :data-test="`create-starter-body-${id}`"
         >
-          <slot v-if="id === 'ai'" name="pane-ai" />
-          <slot v-else name="pane-library" />
+          <slot name="pane-library" />
         </div>
       </div>
 
@@ -179,7 +178,6 @@ const open = defineModel<boolean>("open", { default: false });
 
 const slots = defineSlots<{
   default?(props: { open: boolean; toggle: () => void }): unknown;
-  "pane-ai"?(): unknown;
   "pane-library"?(): unknown;
   "footer-end"?(props: { pane: PaneId }): unknown;
   resume?(): unknown;
@@ -195,9 +193,11 @@ const isSheet = ref(false);
 // A row that opens under a resting pointer shows no hover until the pointer moves.
 const pointerMoved = ref(false);
 
-const hasBody = (p: StarterPane) => !!slots[`pane-${p.id}`];
-const listed = computed(() => props.panes.filter((p) => p.availability !== "hidden" && hasBody(p)));
-const switchable = computed(() => listed.value.filter((p) => p.availability === "on"));
+const hasBody = (p: StarterPane) => !!slots[`pane-${p.id}` as keyof typeof slots];
+const listed = computed(() =>
+  props.panes.filter((p) => p.availability !== "hidden" && (p.run || hasBody(p))),
+);
+const switchable = computed(() => listed.value.filter((p) => p.availability === "on" && !p.run));
 const activeLabel = computed(() => listed.value.find((p) => p.id === activePane.value)?.label);
 const otherPane = computed(() =>
   switchable.value.find((p) => activePane.value && p.id !== activePane.value),
@@ -260,6 +260,14 @@ const keepFocusInPanel = () =>
   });
 
 const selectPane = (id: PaneId) => {
+  const away = listed.value.find((p) => p.id === id && p.availability === "on")?.run;
+  if (away) {
+    const invoker = triggerButton();
+    open.value = false;
+    // The menu hands focus back as it closes, so what opens next has to take focus after that.
+    void nextTick(() => away(invoker));
+    return;
+  }
   if (props.busy || !switchable.value.some((p) => p.id === id)) return;
   activePane.value = id;
   if (!visited.value.includes(id)) visited.value = [...visited.value, id];

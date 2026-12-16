@@ -37838,6 +37838,8 @@
       "failedReason": "テストできませんでした: {reason}"
     },
     "shell": {
+      "aiDescription": "説明すると、保存前に確認できます",
+      "createWithAi": "AI で作成",
       "dialogTitle": "新しいアラートを開始",
       "libraryDescription": "データに合った既製のアラート",
       "formName": "フォーム",
