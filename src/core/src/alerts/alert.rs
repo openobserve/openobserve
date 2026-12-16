@@ -3863,12 +3863,14 @@ async fn send_to_destination(
     template: &Template,
     ctx: &mut NotificationContext,
 ) -> Result<String, anyhow::Error> {
+    ctx.secret_metadata = secret_headers::secret_metadata_keys(dest_type);
     let send = async |resolved: &DestinationType| {
         send_resolved_destination(alert, destination_id, resolved, template, ctx).await
     };
     let sent = secret_headers::send_resolved(&alert.org_id, dest_name, dest_type, send).await;
     // Resolved metadata must not outlive its send: the next destination renders this ctx again.
     ctx.metadata.clear();
+    ctx.secret_metadata.clear();
     sent
 }
 
@@ -6277,12 +6279,15 @@ mod send_path_tests {
 
         let mut alert = Alert::default();
         alert.org_id = org.clone();
-        alert.name = "cpu".into();
+        alert.name = "cpu {routing_key}".into();
         let template = Template {
-            body: r#"{"routing_key":"{routing_key}","team":"{team}"}"#.into(),
+            body: r#"{"routing_key":"{routing_key}","team":"{team}","name":"{alert_name}"}"#.into(),
             ..Default::default()
         };
-        let mut ctx = crate::alerts::notifications::NotificationContext::default();
+        let mut ctx = crate::alerts::notifications::NotificationContext {
+            alert_name: alert.name.clone(),
+            ..Default::default()
+        };
         let http = DestinationType::Http(saved.clone());
         let fired = send_to_destination(&alert, "pd", "d1", &http, &template, &mut ctx);
         let (fired, audits) = licensed(fetch_audits(fired)).await;
@@ -6298,13 +6303,18 @@ mod send_path_tests {
         assert_eq!(audits[0]["slot"], "metadata.routing_key");
         let bodies = seen.lock().unwrap().clone();
         assert_eq!(bodies.len(), 3, "{bodies:?}");
-        for body in &bodies {
-            let sent: serde_json::Value = serde_json::from_str(body).expect("valid JSON");
-            assert!(
-                sent.to_string().contains(r#""routing_key":"pd\"key-1234""#),
-                "{body}"
-            );
-        }
+        let sent: Vec<serde_json::Value> = bodies
+            .iter()
+            .map(|b| serde_json::from_str(b).expect("valid JSON"))
+            .collect();
+        assert_eq!(sent[0]["routing_key"], value, "custom template");
+        assert_eq!(
+            sent[0]["name"], "cpu {routing_key}",
+            "an alert name stays literal"
+        );
+        assert_eq!(bodies[0].matches("key-1234").count(), 1, "{}", bodies[0]);
+        assert_eq!(sent[1]["routing_key"], value, "PagerDuty resolve");
+        assert_eq!(sent[2]["context"]["routing_key"], value, "webhook envelope");
         let notified = notified.expect_err("the receiver answers 401").to_string();
         let shown = [
             fired.map_err(|e| format!("{e:#}")),
@@ -6328,6 +6338,17 @@ mod send_path_tests {
             "the failure line quotes the payload: {lines:?}"
         );
         assert!(lines.iter().all(|l| !l.contains("key-1234")), "{lines:?}");
+
+        // A test-send renders a sample, so it never fetches a metadata ref.
+        let spec = config::meta::alerts::content_spec::ContentSpec {
+            title: "t".into(),
+            body: "b".into(),
+            ..Default::default()
+        };
+        let kind = config::meta::alerts::notification_kind::NotificationKind::Alert;
+        let tested = crate::alerts::notifications::test_send(&org, "u", "pd", &http, &spec, kind);
+        let (_, audits) = licensed(fetch_audits(as_admin(tested))).await;
+        assert!(audits.is_empty(), "{audits:?}");
     }
 
     #[cfg(feature = "enterprise")]

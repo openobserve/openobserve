@@ -23,7 +23,7 @@ use base64::{
 };
 use zeroize::Zeroizing;
 
-const NEEDLE_FORMS: usize = 18;
+const NEEDLE_FORMS: usize = 19;
 
 pub struct Redactor {
     needles: Vec<Zeroizing<String>>,
@@ -98,6 +98,8 @@ impl Redactor {
             hex::encode(value),
             hex::encode_upper(value),
             json_escaped(value, |_| false),
+            // A receiver that quotes a JSON body it was sent escapes the value twice.
+            json_escaped(&json_escaped(value, |_| false), |_| false),
             json_escaped(value, |_| false).replace('/', "\\/"),
             json_escaped(value, |c| !c.is_ascii()),
             json_escaped(value, |c| !c.is_ascii()).replace('/', "\\/"),
@@ -241,7 +243,11 @@ mod tests {
         let escaped = quoted.trim_matches('"').to_string();
         let ascii_escaped = escaped.replace('ö', "\\u00f6");
         // Receivers and runners echo request headers inside JSON error bodies.
-        for echo in [escaped, ascii_escaped] {
+        let twice = serde_json::to_string(&escaped)
+            .unwrap()
+            .trim_matches('"')
+            .to_string();
+        for echo in [escaped, ascii_escaped, twice] {
             let body = format!(r#"{{"error":"unauthorized","authorization":"Bearer {echo}"}}"#);
             let shown = redactor.redact(&body);
             assert!(!shown.contains(&echo), "{shown}");

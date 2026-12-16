@@ -179,11 +179,16 @@ pub fn loggable(text: &str) -> Cow<'_, str> {
         .unwrap_or(Cow::Borrowed(text))
 }
 
-/// Whether `text` holds a value of the send in flight.
-pub fn holds_sent_value(text: &str) -> bool {
-    SENT_VALUES
-        .try_with(|redactor| redactor.redact(text) != text)
-        .unwrap_or(false)
+/// The metadata keys of an alert destination whose value a send fills in from the store.
+pub fn secret_metadata_keys(dest_type: &DestinationType) -> Vec<String> {
+    let DestinationType::Http(endpoint) = dest_type else {
+        return Vec::new();
+    };
+    let refs = endpoint
+        .metadata
+        .iter()
+        .filter(|(_, v)| mentions_secrets(v));
+    refs.map(|(key, _)| key.clone()).collect()
 }
 
 /// `result` with every fetched value hidden; an error keeps its type when it shows none.
@@ -264,9 +269,6 @@ mod tests {
         let inside = scoped(&redactor, async { loggable("token key-1234").into_owned() });
         assert_eq!(inside.await, "token [REDACTED]");
         assert_eq!(loggable("token key-1234"), "token key-1234");
-        assert!(scoped(&redactor, async { holds_sent_value("a key-1234") }).await);
-        assert!(!scoped(&redactor, async { holds_sent_value("plain") }).await);
-        assert!(!holds_sent_value("a key-1234"));
     }
 
     #[tokio::test]

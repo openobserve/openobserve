@@ -134,6 +134,8 @@ pub(crate) fn apply_custom_template_plain(
             v.to_string()
         }
     };
+    let filled = fill_secret_metadata(tpl, ctx, is_email);
+    let tpl = filled.as_str();
     // D20: only an anomaly send owns `{chart_url}`; another kind keeps the literal token.
     let charted;
     let tpl = if ctx.kind == NotificationKind::Anomaly {
@@ -360,15 +362,9 @@ pub(crate) fn apply_custom_template_plain(
     // Substitute endpoint metadata variables (e.g., credential_assignmentGroup,
     // credential_priority)
     for (key, value) in ctx.metadata.iter() {
-        // A store value in a JSON body is escaped; plain metadata keeps its legacy raw insert.
-        let stored =
-            !is_email && looks_like_json(tpl) && super::secret_headers::holds_sent_value(value);
-        let value = if stored {
-            json_string_contents(value)
-        } else {
-            value.clone()
-        };
-        resp = resp.replace(&format!("{{{}}}", key), &value);
+        if !ctx.secret_metadata.contains(key) {
+            resp = resp.replace(&format!("{{{}}}", key), value);
+        }
     }
 
     // ── Group variables, LAST (M-4) ─────────────────────────────────────────
@@ -622,6 +618,24 @@ impl VarValue<'_> {
             }
         }
     }
+}
+
+/// `tpl` with its own `{key}` placeholders of store-filled metadata replaced, before any other
+/// value goes in, so an inserted `{key}` stays literal; a JSON body gets the value escaped.
+fn fill_secret_metadata(tpl: &str, ctx: &NotificationContext, is_email: bool) -> String {
+    let json = !is_email && looks_like_json(tpl);
+    let mut filled = tpl.to_string();
+    for (key, value) in &ctx.metadata {
+        if ctx.secret_metadata.contains(key) {
+            let value = if json {
+                json_string_contents(value)
+            } else {
+                value.clone()
+            };
+            filled = filled.replace(&format!("{{{key}}}"), &value);
+        }
+    }
+    filled
 }
 
 /// format_variable_value leaves some control characters raw, which breaks a JSON body.
@@ -987,30 +1001,42 @@ mod golden {
         assert_eq!(out, GOLDEN_META);
     }
 
-    #[tokio::test]
-    async fn a_store_value_in_metadata_stays_valid_json_and_plain_metadata_stays_raw() {
-        use std::sync::Arc;
-
-        use crate::alerts::notifications::secret_headers::scoped;
+    #[test]
+    fn a_store_value_is_escaped_in_json_and_plain_metadata_keeps_its_raw_insert() {
         let mut ctx = fixture_ctx();
         ctx.metadata = vec![
             ("routing_key".into(), "pd\"key-1234".into()),
-            ("team".into(), "a\"b".into()),
+            ("team".into(), r#"{"lead":"ann"}"#.into()),
         ];
-        let tpl = r#"{"routing_key":"{routing_key}","team":"{team}"}"#;
-        let redactor = Arc::new(infra::redact::Redactor::for_attempt(["pd\"key-1234"]));
-        let out = scoped(&redactor, async { apply_custom_template(tpl, &ctx, false) }).await;
-        assert_eq!(out, r#"{"routing_key":"pd\"key-1234","team":"a"b"}"#);
-        let text = scoped(&redactor, async {
-            apply_custom_template("{routing_key}", &ctx, false)
-        });
+        ctx.secret_metadata = vec!["routing_key".into()];
+        // Plain metadata stays raw because a template may place a JSON fragment outside quotes.
+        let tpl = r#"{"routing_key":"{routing_key}","team":{team}}"#;
+        let out = apply_custom_template(tpl, &ctx, false);
         assert_eq!(
-            text.await,
-            "pd\"key-1234",
+            out,
+            r#"{"routing_key":"pd\"key-1234","team":{"lead":"ann"}}"#
+        );
+        serde_json::from_str::<Value>(&out).expect("valid JSON");
+        let text = apply_custom_template("key {routing_key}", &ctx, false);
+        assert_eq!(
+            text, "key pd\"key-1234",
             "a text body gets the value as written"
         );
-        let unsent = apply_custom_template(tpl, &ctx, false);
-        assert_eq!(unsent, r#"{"routing_key":"pd"key-1234","team":"a"b"}"#);
+    }
+
+    #[test]
+    fn an_inserted_placeholder_never_pulls_in_a_store_value() {
+        let mut ctx = fixture_ctx();
+        ctx.alert_name = "x {routing_key}".into();
+        ctx.row_columns = vec![("path".into(), vec!["GET /{routing_key}".into()])];
+        ctx.context_attributes = vec![("env".into(), "{routing_key}".into())];
+        ctx.metadata = vec![("routing_key".into(), "key-1234".into())];
+        ctx.secret_metadata = vec!["routing_key".into()];
+        let tpl = r#"{"k":"{routing_key}","a":"{alert_name}","p":"{path}","e":"{env}"}"#;
+        let out = apply_custom_template(tpl, &ctx, false);
+        assert_eq!(out.matches("key-1234").count(), 1, "{out}");
+        assert!(out.contains(r#""k":"key-1234""#), "{out}");
+        assert_eq!(out.matches("{routing_key}").count(), 3, "{out}");
     }
 
     /// Diagnostic companion to `golden_scalars`: proves JSON escaping is alive
