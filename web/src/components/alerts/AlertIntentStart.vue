@@ -1217,18 +1217,16 @@ const loadingText = computed<I18nText | null>(() => {
 const valueSuggesting = computed(
   () => !!choosing.value && choosing.value !== "anyEvent" && !slots.values?.length,
 );
-// A default starter nobody picked saves as it stands, on every event, so its empty filter is no gap.
-const missingSlot = computed(() =>
-  !props.active || (props.defaultPick && wantsValue(props.active) && !choosing.value)
-    ? null
-    : missingSlotFor(props.active),
-);
+const missingSlot = computed(() => (props.active ? missingSlotFor(props.active) : null));
 const needsChoice = computed(() => missingSlot.value !== null);
 // The empty slot shows as a field error only after a Save, like the form's other fields.
+// A default starter nobody picked saves as it stands, on every event, so its empty filter is no error.
 const submitAttempted = form?.useStore(
   (s: { submissionAttempts: number }) => s.submissionAttempts > 0,
 );
-const missingShown = computed(() => (submitAttempted?.value ? missingSlot.value : null));
+const missingShown = computed(() =>
+  submitAttempted?.value && (!props.defaultPick || choosing.value) ? missingSlot.value : null,
+);
 
 // ── The threshold: step 2's own form fields, typed at the end of the sentence ──
 const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
@@ -1250,8 +1248,7 @@ const threshold = computed(() => {
   if (!paths || !guide?.value) return null;
   const type = fillFor(props.active!).values["query_condition.type"];
   if (read("query_condition.type") !== type) return null;
-  // A plain count nobody picked keeps the form's unused measure beside it.
-  if (type === "promql" || props.defaultPick) return paths;
+  if (type === "promql") return paths;
   const aggregated = paths.value.startsWith("query_condition.aggregation");
   return aggregated === !!read("query_condition.aggregation") ? paths : null;
 });

@@ -2990,11 +2990,11 @@ describe("AddAlert (OForm owner)", () => {
         expect(sql()).toContain('FROM "third_logs" WHERE a = 1');
       });
 
-      it("a default count saves on every event with its limit shown and no red message", async () => {
+      it("a default count waits for its filter in words, and saves with no red message", async () => {
         await open();
-        const input = () =>
-          wrapper.find('[data-test="add-alert-intent-slot-threshold-input"]').exists();
-        expect(input()).toBe(true);
+        expect(wrapper.find('[data-test="add-alert-intent-threshold-waits"]').text()).toBe(
+          "Pick a field and value in Where first",
+        );
         expect((await body()).trigger_condition.threshold).toBe(3);
         expect(wrapper.find('[data-test="add-alert-intent-value-error"]').exists()).toBe(false);
       });
