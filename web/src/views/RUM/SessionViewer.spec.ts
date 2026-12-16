@@ -4532,7 +4532,7 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
 
   const seen: string[] = [];
 
-  async function mountEventsOnly() {
+  async function mountEventsOnly(probeExtra: Record<string, unknown> = {}) {
     vi.clearAllMocks();
     seen.length = 0;
     vi.mocked(searchService.search).mockImplementation((async (params: any) => {
@@ -4548,6 +4548,7 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
                 end_time: 1692884769270,
                 user_email: null,
                 source: "browser",
+                ...probeExtra,
               },
             ],
           },
@@ -4581,6 +4582,23 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
     ).toBe(false);
     const events = seen.find((q) => q.includes('from "_rumdata"') && q.includes("type='view'"));
     expect(events).toContain("order by date asc");
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["both are known", { browser: "Chrome", os: "Mac OS X" }, "Chrome, Mac OS X"],
+    ["only the browser is known", { browser: "Chrome", os: null }, "Chrome"],
+    ["only the OS is known", { browser: null, os: "Mac OS X" }, "Mac OS X"],
+    ["neither is known", { browser: null, os: null }, "Unknown"],
+  ])("shows the browser and OS without a stray comma when %s", async (_label, probe, text) => {
+    const wrapper = await mountEventsOnly(probe);
+    expect(wrapper.find('[data-test="session-viewer-browser-os"]').text()).toBe(text);
+    wrapper.unmount();
+  });
+
+  it("shows the location _rumdata recorded for a session without a replay", async () => {
+    const wrapper = await mountEventsOnly({ city: "Pune", country: "India" });
+    expect(wrapper.text()).toContain("Pune, India");
     wrapper.unmount();
   });
 
