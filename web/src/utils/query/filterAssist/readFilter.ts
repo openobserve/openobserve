@@ -84,6 +84,15 @@ export type Node =
 export type Group = Extract<Node, { k: "group" }>;
 export type Cond = Extract<Node, { k: "cond" }>;
 
+export interface WhereClause {
+  /** Where the WHERE keyword starts, so a clause left with no condition can take it out too. */
+  keyword: number;
+  /** Right after the keyword. */
+  start: number;
+  /** Where the next clause, a closing bracket or a semicolon starts, else the end of the text. */
+  end: number;
+}
+
 const OPS = [">=", "<=", "!=", "<>", "==", "=", ">", "<"];
 const TEXT_FNS = new Set([
   "match_all",
@@ -100,9 +109,79 @@ export const FIELD_FNS = new Set([
 ]);
 const OP_WORDS = ["IN", "LIKE", "ILIKE", "IS"];
 const SINGLE: Record<string, TokenKind> = { "(": "lp", ")": "rp", ",": "comma" };
+const CLAUSE_AFTER_WHERE =
+  /(?:group|order)\s+by\b|(?:having|limit|offset|union|intersect|except|window|qualify)\b/iy;
+const WORD = /[A-Za-z_]\w*/y;
 
 export const startsStatement = (text: string): boolean =>
   /^\s*\(*\s*(select|with|explain)[\s(]/i.test(text);
+
+/** Where a quoted run that opens at `at` ends; a doubled quote stays inside it. */
+function quotedEnd(text: string, at: number): { end: number; closed: boolean } {
+  const ch = text[at];
+  let end = at + 1;
+  while (end < text.length) {
+    if (text[end] === ch && text[end + 1] === ch) {
+      end += 2;
+      continue;
+    }
+    end++;
+    if (text[end - 1] === ch) return { end, closed: true };
+  }
+  return { end, closed: false };
+}
+
+/** The end of a comment that opens at `at`, or -1 when none does. */
+function commentEnd(text: string, at: number): number {
+  if (text.startsWith("--", at)) {
+    const line = text.indexOf("\n", at);
+    return line < 0 ? text.length : line + 1;
+  }
+  if (!text.startsWith("/*", at)) return -1;
+  const close = text.indexOf("*/", at + 2);
+  return close < 0 ? text.length : close + 2;
+}
+
+/** The WHERE clauses of a statement outside brackets; a sub-query's own WHERE stays with the SQL menus. */
+export function whereClauses(text: string): WhereClause[] {
+  const out: WhereClause[] = [];
+  let open: { keyword: number; start: number } | null = null;
+  const close = (end: number) => {
+    if (open) out.push({ ...open, end });
+    open = null;
+  };
+  let depth = 0;
+  let at = 0;
+  while (at < text.length) {
+    const ch = text[at];
+    const comment = commentEnd(text, at);
+    if (comment >= 0) {
+      at = comment;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      at = quotedEnd(text, at).end;
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    else if ((ch === ")" || ch === ";") && depth === 0) close(at);
+    else if (/[A-Za-z_]/.test(ch) && !/[\w$.]/.test(text[at - 1] ?? "")) {
+      WORD.lastIndex = at;
+      const word = WORD.exec(text)![0];
+      CLAUSE_AFTER_WHERE.lastIndex = at;
+      if (depth === 0 && word.toLowerCase() === "where") {
+        close(at);
+        open = { keyword: at, start: at + word.length };
+      } else if (depth === 0 && CLAUSE_AFTER_WHERE.test(text)) close(at);
+      at += word.length;
+      continue;
+    }
+    at++;
+  }
+  close(text.length);
+  return out;
+}
 
 function tokenize(text: string): Token[] {
   const out: Token[] = [];
@@ -115,19 +194,7 @@ function tokenize(text: string): Token[] {
     }
     const start = at;
     if (ch === "'" || ch === '"') {
-      let end = at + 1;
-      let closed = false;
-      while (end < text.length) {
-        if (text[end] === ch && text[end + 1] === ch) {
-          end += 2;
-          continue;
-        }
-        end++;
-        if (text[end - 1] === ch) {
-          closed = true;
-          break;
-        }
-      }
+      const { end, closed } = quotedEnd(text, at);
       const kind = ch === "'" ? "str" : "dstr";
       out.push({ t: kind, text: text.slice(start, end), start, end, open: !closed });
       at = end;
@@ -168,9 +235,10 @@ export function makeReader(fields: FilterField[]) {
   const byLower = new Map(fields.map((field) => [field.name.toLowerCase(), field]));
   const known = (name: string) => byLower.get(name.toLowerCase());
 
-  function parse(raw: string): Group {
-    const where = /^\s*where\s+/i.exec(raw);
-    const offset = where ? where[0].length : 0;
+  /** Reads from `from` to the end of `raw`: the whole filter, or a statement cut after its WHERE clause. */
+  function parse(raw: string, from = 0): Group {
+    const where = /^\s*where\s+/i.exec(raw.slice(from));
+    const offset = from + (where ? where[0].length : 0);
     const toks = tokenize(raw.slice(offset)).map((tok) => ({
       ...tok,
       start: tok.start + offset,

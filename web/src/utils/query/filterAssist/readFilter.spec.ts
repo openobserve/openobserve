@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { makeReader, startsStatement, type Cond, type Node } from "./readFilter";
+import { makeReader, startsStatement, whereClauses, type Cond, type Node } from "./readFilter";
 
 const reader = makeReader([
   { name: "level", type: "string" },
@@ -91,4 +91,42 @@ describe("startsStatement", () => {
     "keeps the filter %s",
     (text) => expect(startsStatement(text)).toBe(false),
   );
+});
+
+describe("whereClauses", () => {
+  const clauses = (sql: string) =>
+    whereClauses(sql).map(({ keyword, start, end }) => [
+      sql.slice(keyword, start),
+      sql.slice(start, end),
+    ]);
+
+  it("runs from WHERE to the next clause or the end", () => {
+    expect(clauses("SELECT * FROM logs WHERE level = 'error'")).toEqual([
+      ["WHERE", " level = 'error'"],
+    ]);
+    expect(clauses("select * from logs where a = 1 order by b limit 5")).toEqual([
+      ["where", " a = 1 "],
+    ]);
+    expect(clauses("SELECT a FROM t WHERE a = 1\nGROUP\n BY a")).toEqual([["WHERE", " a = 1\n"]]);
+  });
+
+  it("skips a sub-query's WHERE and every WHERE inside quotes or comments", () => {
+    const sql =
+      "SELECT * FROM (SELECT * FROM t WHERE x = 1) -- WHERE no\nWHERE msg = 'a WHERE b' /* WHERE */ AND \"where\" = 2";
+    expect(clauses(sql)).toEqual([["WHERE", " msg = 'a WHERE b' /* WHERE */ AND \"where\" = 2"]]);
+  });
+
+  it("finds none in a statement without one", () => {
+    expect(whereClauses("SELECT count(*) FROM logs GROUP BY level")).toEqual([]);
+    expect(whereClauses("SELECT somewhere FROM logs")).toEqual([]);
+  });
+
+  it("parses a clause from its start, with offsets in the whole statement", () => {
+    const sql = "SELECT * FROM logs WHERE level = 'error' ORDER BY level";
+    const [clause] = whereClauses(sql);
+    const tree = reader.parse(sql.slice(0, clause.end), clause.start);
+    const [cond] = tree.items as Cond[];
+    expect(tree.items).toHaveLength(1);
+    expect(sql.slice(cond.start, cond.end)).toBe("level = 'error'");
+  });
 });

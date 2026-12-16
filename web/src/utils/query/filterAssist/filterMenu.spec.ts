@@ -184,3 +184,34 @@ describe("filterMenu — dangling ends cut before a run", () => {
     expect(danglingEnds(reader.parse(raw), raw)).toEqual([]);
   });
 });
+
+describe("filterMenu — inside a SQL statement's WHERE clause", () => {
+  const sql = "SELECT * FROM logs WHERE ";
+  const from = sql.length - 1;
+  const inClause = (text: string, extra: Partial<MenuInput> = {}) =>
+    labels(sql + text, undefined, { from, statement: true, ...extra });
+
+  it("offers fields, operators and values as the filter does", () => {
+    expect(inClause("")).toEqual(["level", "status_code", "method", "msg"]);
+    expect(inClause("method ")).toEqual(expect.arrayContaining(["=", "IN", "LIKE"]));
+    expect(inClause("method = ")).toEqual(["DELETE", "GET", "POST", "filterAssist.pickSeveral"]);
+  });
+
+  it("leaves a word that names no field to the SQL menus, which offer functions", () => {
+    expect(inClause("meth")[0]).toBe("method");
+    expect(inClause("lower")).toEqual([]);
+    expect(labels("lower")).toEqual(expect.arrayContaining([expect.stringMatching(/^str_match/)]));
+  });
+
+  it("leaves what follows a finished condition to the SQL menus", () => {
+    expect(menu(`${sql}level = 'error' `, undefined, { from, statement: true })).toBeNull();
+    expect(menu(`${sql}level = 'error' ORD`, undefined, { from, statement: true })).toBeNull();
+    expect(menu(`${sql}level = 'error' AND`, undefined, { from, statement: true })).toBeNull();
+  });
+
+  it("still offers AND and OR when the caret moves into one", () => {
+    const raw = `${sql}level = 'error' AND method = 'GET'`;
+    const caret = raw.indexOf("AND") + 1;
+    expect(labels(raw, caret, { from, statement: true, entered: true })).toEqual(["AND", "OR"]);
+  });
+});

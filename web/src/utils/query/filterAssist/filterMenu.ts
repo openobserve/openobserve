@@ -78,6 +78,10 @@ export interface MenuInput {
   say: Say;
   /** The tick row to highlight after a tick; `again` means Enter on it finishes the list. */
   focus?: { value: string; again: boolean } | null;
+  /** Where the filter starts in `raw`; a statement's `raw` ends with its WHERE clause. */
+  from?: number;
+  /** In a statement a finished condition may be followed by the next clause, so no list is offered there. */
+  statement?: boolean;
 }
 
 const SEARCH_FNS: [string, string][] = [
@@ -198,7 +202,7 @@ type Prev =
 
 /** What ends at offset p, the last character before the caret's spaces. */
 function prevAt(tree: Group, raw: string, p: number): Prev {
-  if (p === 0) return { k: "start" };
+  if (p <= tree.start) return { k: "start" };
   if (raw[p - 1] === "(") {
     // A group's bracket, or str_match( whose first argument is a field; any other call takes no field.
     const name = /([A-Za-z_]\w*)\($/.exec(raw.slice(0, p))?.[1]?.toLowerCase();
@@ -264,12 +268,12 @@ class FilterMenu {
   private readonly parts: Part[];
 
   constructor(private readonly input: MenuInput) {
-    this.tree = input.reader.parse(input.raw);
+    this.tree = input.reader.parse(input.raw, input.from);
     this.parts = partsOf(this.tree, input.raw);
   }
 
   rows(): Row[] | null {
-    const { raw, caret, entered } = this.input;
+    const { raw, caret, entered, statement } = this.input;
     const part = partAt(this.parts, caret);
     if (part) return this.partRows(part);
     if (entered) return null;
@@ -283,13 +287,13 @@ class FilterMenu {
       const listOp = /IN$/.test(prev.node.op.text);
       return listOp ? this.tickRows(prev.node, null) : this.valueRows(caret, caret, "", prev.node);
     }
-    if (prev.k === "done") return this.joinRows(caret, caret, "", null);
+    if (prev.k === "done") return statement ? null : this.joinRows(caret, caret, "", null);
     if (prev.k === "start") return this.fieldRows(caret, caret, "", null);
     return null;
   }
 
   private partRows(part: Part): Row[] | null {
-    const { raw, caret, entered } = this.input;
+    const { raw, caret, entered, statement } = this.input;
     const typed = raw.slice(part.start, caret);
     const before = part.index > 0 ? part.group.items[part.index - 1] : null;
     const implicit = part.index > 0 && part.group.joins[part.index - 1]?.implicit;
@@ -298,7 +302,7 @@ class FilterMenu {
     switch (part.kind) {
       case "field":
         if (part.node.k === "label" && !entered && afterDone)
-          return this.joinRows(part.start, part.end, typed, null);
+          return statement ? null : this.joinRows(part.start, part.end, typed, null);
         if (part.node.k === "label" && !entered && afterLabel)
           return this.opRows(part.start, part.end, typed, afterLabel.field.name, null);
         return this.withRemove(
@@ -309,7 +313,7 @@ class FilterMenu {
         if (entered) return null;
         if (afterLabel)
           return this.opRows(part.start, part.end, typed, afterLabel.field.name, null);
-        if (afterDone) return this.joinRows(part.start, part.end, typed, null);
+        if (afterDone) return statement ? null : this.joinRows(part.start, part.end, typed, null);
         return this.fieldRows(part.start, part.end, typed, null);
       case "op": {
         const cond = part.node as Cond;
@@ -324,6 +328,7 @@ class FilterMenu {
         return this.valueRows(part.start, part.end, typed, cond, current);
       }
       case "join": {
+        if (statement && !entered) return null;
         const current = raw.slice(part.start, part.end).toUpperCase();
         return this.joinRows(part.start, part.end, typed, current);
       }
@@ -378,6 +383,8 @@ class FilterMenu {
       then,
     }));
     if (entered || !typed || reader.known(typed) || !/^[^\s'"()]+$/.test(typed)) return rows;
+    // In SQL a word that names no field may be a function or keyword, which the SQL menus offer.
+    if (this.input.statement && !rows.length) return rows;
     const base = { kind: "function" as const, start: at.start, end: at.end };
     if (this.input.fullTextSearch) {
       const call = `${prefix}match_all(${quote(typed)})`;

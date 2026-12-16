@@ -61,6 +61,7 @@ const monaco = {
       Issue: 23,
     },
     CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+    CompletionTriggerKind: { Invoke: 0, TriggerCharacter: 1, TriggerForIncompleteCompletions: 2 },
   },
 };
 
@@ -97,6 +98,7 @@ function fakeEditor(initial: string) {
   const cursor = hub();
   const selection = hub();
   const decorations = { set: vi.fn(), clear: vi.fn() };
+  const filterKeys = { set: vi.fn() };
   const selectionOf = ([from, to]: [number, number]) => ({
     isEmpty: () => from === to,
     getPosition: () => caret,
@@ -132,7 +134,7 @@ function fakeEditor(initial: string) {
     hasTextFocus: () => true,
     getDomNode: () => null,
     getContainerDomNode: () => document.createElement("div"),
-    createContextKey: () => ({ set: vi.fn() }),
+    createContextKey: () => filterKeys,
     createDecorationsCollection: () => decorations,
     executeEdits: (_source: string, edits: { range: Range; text: string }[]) => {
       const spans = edits.map(({ range, text: insert }) => ({
@@ -161,6 +163,8 @@ function fakeEditor(initial: string) {
     text: () => text,
     caret: () => offsetAt(caret),
     at: positionAt,
+    /** Whether Enter runs the filter and lists open highlighted, as last set. */
+    filterKeys: () => filterKeys.set.mock.calls.at(-1)?.[0],
     /** The chip backgrounds last painted, as [start, end] offsets. */
     chips: () =>
       (decorations.set.mock.calls.at(-1)?.[0] ?? [])
@@ -176,9 +180,9 @@ function fakeEditor(initial: string) {
       selection.fire();
     },
     /** The user moves the caret with a key or a click. */
-    moveTo: (offset: number) => {
+    moveTo: (offset: number, source = "keyboard") => {
       caret = positionAt(offset);
-      cursor.fire({ reason: EXPLICIT, source: "keyboard" });
+      cursor.fire({ reason: EXPLICIT, source });
     },
     /** The user types at the caret. */
     type: (insert: string) => {
@@ -204,6 +208,7 @@ describe("createFilterAssist — tidying the filter before it runs", () => {
     initial: string,
     recents: unknown[] = [],
     lookup: (field: string) => Promise<string[]> = async (field) => VALUES[field] ?? [],
+    filterMode = true,
   ) => {
     const fake = fakeEditor(initial);
     const run = vi.fn();
@@ -215,9 +220,10 @@ describe("createFilterAssist — tidying the filter before it runs", () => {
       resolveValues: () => lookup,
       fullTextSearch: () => true,
       isStatement: startsStatement,
+      filterMode: () => filterMode,
       say: (key) => key,
       setListState: vi.fn(),
-      sqlKeyOptions: () => ({}),
+      sqlKeyOptions: () => ({ acceptSuggestionOnEnter: "smart" }),
       recents: () => recents,
       hint,
       emptyValues: (field) => `no values for ${field}`,
@@ -327,26 +333,189 @@ describe("createFilterAssist — tidying the filter before it runs", () => {
     expect(failed.hint).not.toHaveBeenCalled();
   });
 
-  it("turns word and selection highlights off for a filter and back on for a statement", () => {
+  it("turns word and selection highlights off while chips are drawn and back on when none are", () => {
     const fake = setup("level = 'error'");
     fake.assist.sync();
-    expect(fake.editor.updateOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ occurrencesHighlight: "off", selectionHighlight: false }),
-    );
+    expect(fake.editor.updateOptions).toHaveBeenCalledWith({
+      occurrencesHighlight: "off",
+      selectionHighlight: false,
+    });
 
-    fake.moveTo(0);
-    fake.type("SELECT * FROM logs WHERE ");
-    expect(fake.editor.updateOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ occurrencesHighlight: "singleFile", selectionHighlight: true }),
-    );
+    fake.editor.executeEdits("spec", [
+      { range: fake.model.getFullModelRange(), text: "SELECT * FROM logs" },
+    ]);
+    expect(fake.editor.updateOptions).toHaveBeenLastCalledWith({
+      occurrencesHighlight: "singleFile",
+      selectionHighlight: true,
+    });
+  });
+});
+
+describe("createFilterAssist — the WHERE clause of a SQL statement", () => {
+  let assist: FilterAssist | null = null;
+
+  afterEach(() => {
+    assist?.dispose();
+    assist = null;
   });
 
-  it("leaves a SQL statement to the editor's own menus and keys", () => {
-    const sql = "SELECT * FROM logs WHERE level = 'error' AND";
-    const fake = setup(sql);
+  // SQL mode: the editor holds a statement and only its WHERE clause is assisted.
+  const setup = (initial: string, filterMode = false) => {
+    const fake = fakeEditor(initial);
+    assist = createFilterAssist({
+      monaco: monaco as any,
+      editor: fake.editor as any,
+      fields: () => FIELDS,
+      resolveValues: () => async (field: string) => VALUES[field] ?? [],
+      fullTextSearch: () => true,
+      isStatement: startsStatement,
+      filterMode: () => filterMode,
+      say: (key) => key,
+      setListState: vi.fn(),
+      sqlKeyOptions: () => ({ acceptSuggestionOnEnter: "smart" }),
+      recents: () => [],
+      hint: vi.fn(),
+      emptyValues: (field) => `no values for ${field}`,
+      run: vi.fn(),
+    });
+    return { ...fake, assist };
+  };
+  const labels = async (fake: ReturnType<typeof setup>, caret: number) => {
+    const list = await fake.assist.provide(fake.model as any, fake.at(caret) as any, {});
+    return list ? list.suggestions.map((item: any) => item.label.label) : null;
+  };
+  /** Clicks into the part at `caret` and picks the list row with that label. */
+  const pick = async (fake: ReturnType<typeof setup>, caret: number, label: string) => {
+    fake.moveTo(caret, "mouse");
+    await settle();
+    const list = await fake.assist.provide(fake.model as any, fake.at(caret) as any, {});
+    const row = list?.suggestions.find((item: any) => item.label.label === label);
+    const command = monaco.editor.addCommand.mock.calls[0][0] as any;
+    command.run(null, ...row.command.arguments);
+    await settle();
+  };
 
-    expect(fake.assist.provide(fake.model as any, fake.at(sql.length) as any, {})).toBeNull();
+  it("draws chips only inside the WHERE clause", () => {
+    const sql = "SELECT level FROM logs WHERE level = 'error' AND method = 'GET' ORDER BY level";
+    const fake = setup(sql);
+    fake.assist.sync();
+    const first = sql.indexOf("level =");
+    const second = sql.indexOf("method");
+    expect(fake.chips()).toEqual([
+      [first, first + "level = 'error'".length],
+      [second, second + "method = 'GET'".length],
+    ]);
+  });
+
+  it("leaves typing and arrow keys to the SQL menus, and opens a clicked part's list", async () => {
+    const sql = "SELECT * FROM logs WHERE method = 'GET' LIMIT 10";
+    const fake = setup(sql);
+    const value = sql.indexOf("'GET'") + 2;
+    expect(await labels(fake, sql.length)).toBeNull();
+    expect(await labels(fake, value)).toBeNull();
+
+    fake.moveTo(value);
+    await settle();
+    expect(fake.editor.trigger).not.toHaveBeenCalledWith("o2", "editor.action.triggerSuggest", {});
+
+    fake.moveTo(value, "mouse");
+    await settle();
+    expect(fake.editor.trigger).toHaveBeenCalledWith("o2", "editor.action.triggerSuggest", {});
+    expect((await labels(fake, value))?.[0]).toBe("GET");
+  });
+
+  it("keeps the clicked list while typing refines it, and gives other typing to the SQL menus", async () => {
+    const sql = "SELECT * FROM logs WHERE lev = 'x'";
+    const fake = setup(sql);
+    const end = sql.indexOf(" = ");
+    fake.moveTo(end, "mouse");
+    await settle();
+    expect(await labels(fake, end)).toContain("level");
+
+    fake.type("e");
+    const refine = {
+      triggerKind: monaco.languages.CompletionTriggerKind.TriggerForIncompleteCompletions,
+    };
+    const refined = await fake.assist.provide(
+      fake.model as any,
+      fake.at(end + 1) as any,
+      {},
+      refine,
+    );
+    expect(refined?.suggestions[0].label.label).toBe("level");
+    expect(await labels(fake, end + 1)).toBeNull();
+  });
+
+  it("gives Enter to a filter list and back to the SQL keys after it", async () => {
+    const sql = "SELECT * FROM logs WHERE method = 'GET'";
+    const fake = setup(sql);
+    fake.moveTo(sql.indexOf("method") + 1, "mouse");
+    await settle();
+    await labels(fake, sql.indexOf("method") + 1);
+    expect(fake.editor.updateOptions).toHaveBeenLastCalledWith({ acceptSuggestionOnEnter: "on" });
+
+    await labels(fake, 9);
+    expect(fake.editor.updateOptions).toHaveBeenLastCalledWith({
+      acceptSuggestionOnEnter: "smart",
+    });
+    expect(fake.filterKeys()).toBe(false);
+  });
+
+  it("leaves text that is not a statement alone in SQL mode", async () => {
+    const fake = setup("level = 'error'");
+    fake.assist.sync();
+    expect(fake.chips()).toEqual([]);
+    expect(await labels(fake, 3)).toBeNull();
+  });
+
+  it("drops a dangling AND before the next clause and keeps the clause", () => {
+    const fake = setup("SELECT * FROM logs WHERE level = 'error' AND\nORDER BY level");
     fake.assist.finish();
-    expect(fake.text()).toBe(sql);
+    expect(fake.text()).toBe("SELECT * FROM logs WHERE level = 'error'\nORDER BY level");
+  });
+
+  it("closes a tick list that ends the WHERE clause and keeps what follows it", async () => {
+    const fake = setup("SELECT * FROM logs WHERE method IN ('GET', 'POST', ) LIMIT 10");
+    const caret = fake.text().lastIndexOf(")");
+    fake.moveTo(caret, "mouse");
+    await settle();
+    await fake.assist.provide(fake.model as any, fake.at(caret) as any, {});
+
+    fake.assist.finish();
+
+    expect(fake.text()).toBe("SELECT * FROM logs WHERE method IN ('GET', 'POST') LIMIT 10");
+  });
+
+  it("opens no further list once a clicked tick list is done", async () => {
+    const sql = "SELECT * FROM logs WHERE method IN ('GET', 'POST', ) LIMIT 10";
+    const fake = setup(sql);
+    await pick(fake, sql.indexOf("'GET'") + 1, "filterAssist.done");
+    await settle();
+
+    expect(fake.text()).toBe("SELECT * FROM logs WHERE method IN ('GET', 'POST') LIMIT 10");
+    expect(fake.editor.trigger).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes a condition without touching the statement's line breaks", async () => {
+    const sql = "SELECT *\nFROM logs\nWHERE level = 'error'\n  AND method = 'GET'\nORDER BY level";
+    const fake = setup(sql);
+    await pick(fake, sql.indexOf("method") + 1, "filterAssist.remove");
+
+    expect(fake.text()).toBe("SELECT *\nFROM logs\nWHERE level = 'error'\nORDER BY level");
+  });
+
+  it("takes the WHERE keyword out with the last condition", async () => {
+    const sql = "SELECT * FROM logs WHERE level = 'error' ORDER BY level";
+    const fake = setup(sql);
+    await pick(fake, sql.indexOf("level =") + 1, "filterAssist.remove");
+
+    expect(fake.text()).toBe("SELECT * FROM logs ORDER BY level");
+  });
+
+  it("assists the WHERE clause of a statement typed in filter mode, with the SQL keys", () => {
+    const fake = setup("SELECT * FROM logs WHERE level = 'error'", true);
+    fake.assist.sync();
+    expect(fake.chips()).toHaveLength(1);
+    expect(fake.filterKeys()).toBe(false);
   });
 });

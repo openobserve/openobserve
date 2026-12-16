@@ -28,6 +28,7 @@ import {
 import {
   fnOpen,
   makeReader,
+  whereClauses,
   type FilterField,
   type Group,
   type Node,
@@ -39,7 +40,16 @@ type Monaco = typeof MonacoEditor;
 type Editor = MonacoEditor.editor.IStandaloneCodeEditor;
 type Model = MonacoEditor.editor.ITextModel;
 type TickAction = Extract<Action, { name: "tick" | "done" }>;
-type Located = { node: Node; outer: Node; group: Group; index: number };
+
+/** Text the assist reads: all of the logs filter, or one WHERE clause of a statement. */
+interface Region {
+  from: number;
+  to: number;
+  /** Where the clause's WHERE keyword starts; null for the logs filter. */
+  keyword: number | null;
+}
+
+type Located = { node: Node; outer: Node; group: Group; index: number; region: Region };
 
 export interface FilterAssistOptions {
   monaco: Monaco;
@@ -47,8 +57,10 @@ export interface FilterAssistOptions {
   fields: () => FilterField[];
   resolveValues: () => ((field: string, options?: ValueLookupOptions) => Promise<string[]>) | null;
   fullTextSearch: () => boolean;
-  /** A whole SQL statement gets the editor's SQL menus instead. */
+  /** A whole SQL statement keeps the editor's SQL menus outside its WHERE clauses. */
   isStatement: (text: string) => boolean;
+  /** False in SQL mode, where only a statement's WHERE clauses are assisted. */
+  filterMode: () => boolean;
   say: Say;
   /** Restyles the open list: no kind icons, no typed-letter marks after a move into a part, tick boxes in a tick list. */
   setListState: (state: { assisted: boolean; entered: boolean; ticks: boolean }) => void;
@@ -65,7 +77,12 @@ export interface FilterAssistOptions {
 
 export interface FilterAssist {
   /** Null when the editor's own SQL menus should answer; never a pending promise then. */
-  provide: (model: Model, position: MonacoEditor.Position, token: any) => Promise<any> | null;
+  provide: (
+    model: Model,
+    position: MonacoEditor.Position,
+    token: any,
+    context?: { triggerKind?: number },
+  ) => Promise<any> | null;
   /** Closes an open tick list and drops dangling commas and AND/OR/NOT, before a run or on blur. */
   finish: () => void;
   sync: () => void;
@@ -75,7 +92,7 @@ export interface FilterAssist {
 export const FILTER_ASSIST_CONTEXT_KEY = "o2FilterAssist";
 const ACTION_COMMAND = "o2.filterAssist.action";
 const NUMBER = /^-?\d+(\.\d+)?$/;
-// Word and selection highlights grey out the rest of a value beside a selection, so a filter turns them off.
+// Word and selection highlights grey out the rest of a value beside a selection, so chips turn them off.
 const FILTER_HIGHLIGHTS = { occurrencesHighlight: "off", selectionHighlight: false } as const;
 const EDITOR_HIGHLIGHTS = { occurrencesHighlight: "singleFile", selectionHighlight: true } as const;
 const quote = (text: string) => `'${text.replace(/'/g, "''")}'`;
@@ -102,6 +119,9 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   let readerFields: FilterField[] | null = null;
   let cachedReader: Reader | null = null;
   let enteredVersion = -1;
+  // In a statement typing keeps the SQL menus; the assist answers only a list it opened, and typing that refines it.
+  let openedVersion = -1;
+  let ownsList = false;
   // The tick list the menu shows, valid while the text is the version it was made for.
   let openTicks: { version: number; done: Extract<Action, { name: "done" }> } | null = null;
   // Set while this file edits the text, so its own caret moves are not read as the user's.
@@ -123,6 +143,24 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   const model = () => editor.getModel();
   const text = () => model()?.getValue() ?? "";
   const statement = () => options.isStatement(text());
+  // Filter keys (Enter runs, first row highlighted) belong to the logs filter; a statement keeps the SQL keys.
+  const filterKeys = () => options.filterMode() && !statement();
+
+  const regionsOf = (raw: string): Region[] => {
+    if (!raw.trim()) return [];
+    if (!options.isStatement(raw))
+      return options.filterMode() ? [{ from: 0, to: raw.length, keyword: null }] : [];
+    return whereClauses(raw).map(({ keyword, start, end }) => ({ from: start, to: end, keyword }));
+  };
+  // A caret on the WHERE keyword itself still gets the SQL menus.
+  const regionAt = (raw: string, offset: number) =>
+    regionsOf(raw).find(
+      (region) =>
+        offset <= region.to &&
+        (region.keyword === null ? offset >= region.from : offset > region.from),
+    ) ?? null;
+  const treeOf = (raw: string, region: Region) =>
+    reader().parse(raw.slice(0, region.to), region.from);
 
   const rangeOf = (target: Model, start: number, end: number) => {
     const from = target.getPositionAt(start);
@@ -131,11 +169,20 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   };
 
   // ── Colours ──
+  let quiet: boolean | null = null;
+  const quietHighlights = (on: boolean) => {
+    if (on === quiet) return;
+    quiet = on;
+    editor.updateOptions(on ? FILTER_HIGHLIGHTS : EDITOR_HIGHLIGHTS);
+  };
+
   const paint = () => {
     const target = model();
     if (!target) return;
     const raw = target.getValue();
-    if (statement() || !raw.trim()) {
+    const regions = regionsOf(raw);
+    quietHighlights(regions.length > 0);
+    if (!regions.length) {
       collection.set([]);
       return;
     }
@@ -147,10 +194,20 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
         target.getOffsetAt(selection.getStartPosition()),
         target.getOffsetAt(selection.getEndPosition()),
       ]);
-    collection.set(decorationsFor(raw, caret, target, selected));
+    collection.set(
+      regions.flatMap((region) =>
+        decorationsFor(treeOf(raw, region), raw, caret, target, selected),
+      ),
+    );
   };
 
-  const decorationsFor = (raw: string, caret: number, target: Model, selected: number[][]) => {
+  const decorationsFor = (
+    tree: Group,
+    raw: string,
+    caret: number,
+    target: Model,
+    selected: number[][],
+  ) => {
     const out: MonacoEditor.editor.IModelDeltaDecoration[] = [];
     const known = reader().known;
     // A part being typed is not marked unfinished; a space typed after it still counts as typing.
@@ -219,7 +276,7 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       group.joins.forEach((join) => !join.implicit && add(join.start, join.end, "o2-fa-join"));
       group.items.forEach(walk);
     };
-    walkGroup(reader().parse(raw), false);
+    walkGroup(tree, false);
     return out;
   };
 
@@ -243,33 +300,39 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     caret: number,
     entered: boolean,
     values: (f: string, t: string) => string[] | null,
+    region: Region,
   ) => ({
     reader: reader(),
-    raw,
+    raw: raw.slice(0, region.to),
     caret,
     entered,
     values,
     fullTextSearch: options.fullTextSearch(),
     say: options.say,
     focus: tickFocus?.version === model()?.getVersionId() ? tickFocus : null,
+    from: region.from,
+    statement: region.keyword !== null,
   });
 
   const openList = (entered: boolean) => {
     const target = model();
-    if (!target || statement()) return;
+    if (!target) return;
     enteredVersion = entered ? target.getVersionId() : -1;
+    openedVersion = target.getVersionId();
     editor.trigger("o2", "editor.action.triggerSuggest", {});
   };
 
   /** A click or an arrow key put the caret on a field, operator, value or AND/OR, so its list opens. */
-  const enterPart = () => {
+  const enterPart = (source: string) => {
     const target = model();
     const selection = editor.getSelection();
     if (!target || !selection?.isEmpty() || !editor.hasTextFocus()) return;
     const raw = target.getValue();
-    if (statement() || !raw.trim()) return;
     const caret = target.getOffsetAt(selection.getPosition());
-    const part = partAt(partsOf(reader().parse(raw), raw), caret);
+    const region = regionAt(raw, caret);
+    // Arrowing through a statement keeps the SQL keys; only a click opens a part's list there.
+    if (!region || (region.keyword !== null && source !== "mouse")) return;
+    const part = partAt(partsOf(treeOf(raw, region), raw), caret);
     if (!part || part.kind === "word") {
       lastPart = "";
       return;
@@ -304,16 +367,32 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   };
 
   // Declines without a tick, so the editor's own Esc and blur guards still see the request start.
-  const provide = (target: Model, position: MonacoEditor.Position, token: any) => {
-    if (target === model() && !statement()) return listAt(target, position, token);
-    options.setListState({ assisted: false, entered: false, ticks: false });
-    return null;
-  };
-
-  const listAt = async (target: Model, position: MonacoEditor.Position, token: any) => {
+  const provide = (
+    target: Model,
+    position: MonacoEditor.Position,
+    token: any,
+    context?: { triggerKind?: number },
+  ) => {
     const raw = target.getValue();
     const caret = target.getOffsetAt(position);
     const version = target.getVersionId();
+    const region = target === model() ? regionAt(raw, caret) : null;
+    const refining =
+      ownsList &&
+      context?.triggerKind ===
+        monaco.languages.CompletionTriggerKind.TriggerForIncompleteCompletions;
+    const asked = version === openedVersion || refining;
+    const plan =
+      region && (region.keyword === null || asked) && planList(raw, caret, version, region);
+    if (plan) return listAt(target, position, token, plan);
+    ownsList = false;
+    options.setListState({ assisted: false, entered: false, ticks: false });
+    enterTakesRow(false);
+    return null;
+  };
+
+  /** The first, synchronous read of the list; null leaves a statement's caret to the SQL menus. */
+  const planList = (raw: string, caret: number, version: number, region: Region) => {
     const entered = version === enteredVersion;
     const found = new Map<string, string[] | null>();
     const wanted = new Map<string, { field: string; typed: string }>();
@@ -322,20 +401,35 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       if (!found.has(key)) wanted.set(key, { field, typed });
       return found.get(key) ?? null;
     };
-    let rows = menuAt(menuInput(raw, caret, entered, values));
+    const rows = menuAt(menuInput(raw, caret, entered, values, region));
+    if (region.keyword !== null && !rows?.length && !wanted.size) return null;
+    return { raw, caret, version, entered, region, rows, found, wanted };
+  };
+
+  const listAt = async (
+    target: Model,
+    position: MonacoEditor.Position,
+    token: any,
+    plan: NonNullable<ReturnType<typeof planList>>,
+  ) => {
+    const { raw, caret, version, entered, region, found, wanted } = plan;
+    let { rows } = plan;
     if (wanted.size) {
       const { done, all } = await lookupValues(wanted, found);
       if (token?.isCancellationRequested || target.getVersionId() !== version)
         return { suggestions: [] };
       if (done) {
-        rows = menuAt(menuInput(raw, caret, entered, (f, t) => found.get(`${f}\u0000${t}`) ?? []));
+        const loaded = (f: string, t: string) => found.get(`${f}\u0000${t}`) ?? [];
+        rows = menuAt(menuInput(raw, caret, entered, loaded, region));
         // A failed lookup says nothing; an empty one names the window it searched, as the editor does.
         const empty = [...wanted].find(([key]) => found.get(key)?.length === 0)?.[1].field;
         if (!rows && empty) options.hint(options.emptyValues(empty));
       } else refillWhenLoaded(all, version, caret, entered);
     }
     const ticks = !!rows?.some((row) => row.kind.startsWith("tick"));
+    ownsList = true;
     options.setListState({ assisted: true, entered, ticks });
+    enterTakesRow(region.keyword !== null);
     const list = rows?.find((row) => row.then?.name === "tick" || row.then?.name === "done")?.then;
     openTicks =
       list?.name === "tick" || list?.name === "done"
@@ -420,6 +514,8 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   };
 
   const locate = (raw: string, offset: number): Located | null => {
+    const region = regionAt(raw, offset);
+    if (!region) return null;
     let found: Located | null = null;
     const visit = (group: Group) =>
       group.items.forEach((item, index) => {
@@ -427,9 +523,9 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
         if (item.k === "group") return visit(item);
         const node = item.k === "not" ? item.child : item;
         if (node.k === "group") return visit(node);
-        found = { node, outer: item, group, index };
+        found = { node, outer: item, group, index, region };
       });
-    visit(reader().parse(raw));
+    visit(treeOf(raw, region));
     return found;
   };
 
@@ -438,7 +534,7 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     const raw = text();
     const target = locate(raw, at);
     if (!target) return;
-    const { outer, group, index } = target;
+    const { outer, group, index, region } = target;
     let from = outer.start;
     let to = outer.end;
     if (index > 0) {
@@ -447,8 +543,19 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     } else if (group.items.length > 1) {
       to = group.joins[0].implicit ? group.items[1].start : group.joins[0].end;
     }
-    const next = (raw.slice(0, from) + raw.slice(to)).replace(/^\s+/, "").replace(/\s{2,}/g, " ");
-    setText(next, Math.min(from, next.length));
+    // A WHERE left with no condition goes too, or the statement would not run.
+    const emptied = !raw.slice(region.from, from).trim() && !raw.slice(to, region.to).trim();
+    if (region.keyword !== null && emptied) [from, to] = [region.keyword, region.to];
+    const before = raw.slice(0, from);
+    const after = raw.slice(to);
+    const left = before.replace(/\s+$/, "");
+    const right = after.replace(/^\s+/, "");
+    const seam = before.slice(left.length) + after.slice(0, after.length - right.length);
+    // The spaces around the cut become one, a line break stays one, and a bracket takes none.
+    let glue = /\n/.test(seam) ? "\n" : seam ? " " : "";
+    if (!left || /\($/.test(left) || /^\)/.test(right)) glue = "";
+    const next = left + glue + right;
+    setText(next, Math.min(left.length + glue.length, next.length));
     editor.focus();
   };
 
@@ -472,8 +579,9 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   ) => {
     const target = model();
     const raw = text();
-    const node = locate(raw, action.at)?.node;
-    if (!target || node?.k !== "cond") return;
+    const located = locate(raw, action.at);
+    const node = located?.node;
+    if (!target || !located || node?.k !== "cond") return;
     const items = values.map((value) => formatValue(node.field.name, value));
     let inner = items.map((item) => `${item}, `).join("");
     if (done) inner = items.join(", ");
@@ -486,9 +594,11 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     const written = single
       ? `${field} ${negated ? "!=" : "="} ${items[0]}`
       : `${action.lead}(${inner})`;
-    const rest = raw.slice(action.to);
+    // Only the rest of its own clause decides whether the list ends the filter.
+    const rest = raw.slice(action.to, located.region.to);
     const last = done && !leaving && /^[\s)]*$/.test(rest);
-    const next = raw.slice(0, from) + written + (last ? ` ${rest.replace(/^\s+/, "")}` : rest);
+    const tail = last ? ` ${rest.replace(/^[ \t]+/, "")}` : rest;
+    const next = raw.slice(0, from) + written + tail + raw.slice(located.region.to);
     if (next === raw) return;
     const position = editor.getPosition();
     const user = position ? target.getOffsetAt(position) : next.length;
@@ -496,7 +606,9 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     if (leaving) caret = user >= action.to ? user + next.length - raw.length : Math.min(user, from);
     setText(next, caret);
     tickFocus = focus ? { ...focus, version: target.getVersionId() } : null;
-    if (openNext && (!done || last)) setTimeout(() => openList(false), 0);
+    // In a statement the list a click opened ends here; the SQL menus come back as the user types.
+    const reopen = !done || (last && located.region.keyword === null);
+    if (openNext && reopen) setTimeout(() => openList(false), 0);
   };
 
   const tick = (action: Extract<Action, { name: "tick" }>) => {
@@ -554,11 +666,11 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     const target = model();
     const open = openTicks;
     openTicks = null;
-    if (!target || statement()) return;
+    if (!target) return;
     if (open && target.getVersionId() === open.version)
       writeTicks(open.done, open.done.ticked, "", { done: true, openNext: false });
     const raw = target.getValue();
-    const cuts = danglingEnds(reader().parse(raw), raw);
+    const cuts = regionsOf(raw).flatMap((region) => danglingEnds(treeOf(raw, region), raw));
     if (cuts.length)
       edit(() =>
         editor.executeEdits(
@@ -570,18 +682,25 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   };
 
   // ── Keys ──
+  // Monaco's smart Enter passes over a row that types nothing, as a tick does, so a filter list in SQL takes Enter.
+  let enterOn = false;
+  const enterTakesRow = (on: boolean) => {
+    if (on === enterOn || filterKeys()) return;
+    enterOn = on;
+    const sql = options.sqlKeyOptions().acceptSuggestionOnEnter as
+      "on" | "smart" | "off" | undefined;
+    editor.updateOptions({ acceptSuggestionOnEnter: on ? "on" : (sql ?? "on") });
+  };
+
   // Filter lists open with their first row highlighted and Enter always takes it; a statement keeps the SQL keys.
   const sync = () => {
-    const filter = !statement();
+    const filter = filterKeys();
     contextKey.set(filter);
+    enterOn = false;
     editor.updateOptions(
       filter
-        ? {
-            suggest: { selectionMode: "always" },
-            acceptSuggestionOnEnter: "on",
-            ...FILTER_HIGHLIGHTS,
-          }
-        : { ...options.sqlKeyOptions(), ...EDITOR_HIGHLIGHTS },
+        ? { suggest: { selectionMode: "always" }, acceptSuggestionOnEnter: "on" }
+        : options.sqlKeyOptions(),
     );
     paint();
   };
@@ -608,12 +727,12 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       if (!writing && openTicks) setTimeout(leaveTicks, 0);
       if (event.reason !== monaco.editor.CursorChangeReason.Explicit) return;
       if (event.source !== "mouse" && event.source !== "keyboard") return;
-      setTimeout(enterPart, 0);
+      setTimeout(() => enterPart(event.source), 0);
     }),
     // A second click on the same spot moves no caret, yet opens the list again.
     editor.onMouseUp((event) => {
       if (event.target.type === monaco.editor.MouseTargetType.CONTENT_TEXT)
-        setTimeout(enterPart, 0);
+        setTimeout(() => enterPart("mouse"), 0);
     }),
     editor.onDidFocusEditorText(paint),
     editor.onDidBlurEditorText(paint),
