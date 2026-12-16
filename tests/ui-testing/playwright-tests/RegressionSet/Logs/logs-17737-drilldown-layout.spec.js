@@ -104,10 +104,7 @@ test.describe("Drill down layout (#17737)", () => {
       // Brushed right to left: the hover tooltip opens right of the cursor and would swallow a rightward drag.
       await pm.logsPage.brushDrillDownStrip(0.6, 0.3);
       await pm.logsPage.widenDrillDownRailToMax();
-      const selectedChip = pm.logsPage.drillDownSelectedChipLocator();
-      const baselineChip = pm.logsPage.drillDownBaselineChipLocator();
-      await expect(selectedChip, "narrowing the pane keeps the brushed selection").toBeVisible();
-      await expect(baselineChip).toBeVisible();
+      await pm.logsPage.expectDrillDownChipsVisible();
       await expect
         .poll(() => pm.logsPage.getDrillDownToolbarWidth(), {
           message: `Setup: the toolbar is narrower than ${NARROW_TOOLBAR_PX}px`,
@@ -119,7 +116,7 @@ test.describe("Drill down layout (#17737)", () => {
           message: "no part of the Selected or Baseline chip is cut off",
         })
         .toEqual([]);
-      await expect(pm.logsPage.drillDownStripClearLocator()).toBeVisible();
+      await pm.logsPage.expectDrillDownStripClearVisible();
     },
   );
 });

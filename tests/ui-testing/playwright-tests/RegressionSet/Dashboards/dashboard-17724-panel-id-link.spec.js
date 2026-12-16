@@ -56,9 +56,7 @@ test.describe('Dashboard link with a panelId (#17724)', {
     await pm.dashboardPanelLink.expectUrlPanelId(null);
 
     await pm.dashboardPanelLink.selectTab(SECOND_TAB);
-    await expect(pm.dashboardPanelLink.panel('p_second')).toBeVisible({ timeout: 30000 });
-    await pm.dashboardPanelLink.expectUrlPanelId(null);
-    await expect(pm.dashboardPanelLink.viewPanel).toBeHidden();
+    await pm.dashboardPanelLink.expectOnDashboardWithoutViewPanel('p_second');
   });
 
   // The editor's own route carries panelId, so its return to the dashboard must leave it out.
@@ -69,20 +67,16 @@ test.describe('Dashboard link with a panelId (#17724)', {
     const dashboardId = await createTwoTabDashboard();
 
     await pm.dashboardPanelLink.openLink(ORG(), dashboardId, { tab: 'default' });
-    await expect(pm.dashboardPanelLink.panel('p_first')).toBeVisible({ timeout: 30000 });
+    await pm.dashboardPanelLink.expectPanelVisible('p_first');
 
     await pm.dashboardPanelLink.openEditorFromPanelMenu('p_first');
     await pm.dashboardPanelLink.expectUrlPanelId('p_first');
     await pm.dashboardPanelLink.discardEditor();
-    await expect(pm.dashboardPanelLink.panel('p_first')).toBeVisible({ timeout: 30000 });
-    await pm.dashboardPanelLink.expectUrlPanelId(null);
-    await expect(pm.dashboardPanelLink.viewPanel).toBeHidden();
+    await pm.dashboardPanelLink.expectOnDashboardWithoutViewPanel('p_first');
 
     await pm.dashboardPanelLink.openEditorFromPanelMenu('p_first');
     await pm.dashboardPanelLink.saveEditor();
-    await expect(pm.dashboardPanelLink.panel('p_first')).toBeVisible({ timeout: 30000 });
-    await pm.dashboardPanelLink.expectUrlPanelId(null);
-    await expect(pm.dashboardPanelLink.viewPanel).toBeHidden();
+    await pm.dashboardPanelLink.expectOnDashboardWithoutViewPanel('p_first');
   });
 
   test('opens the dashboard as usual, with a warning, when the linked panel is not on it', async ({ page }, testInfo) => {

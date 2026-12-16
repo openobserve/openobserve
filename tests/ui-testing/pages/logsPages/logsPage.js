@@ -457,6 +457,7 @@ export class LogsPage {
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
         this.drillDownStripClear = '[data-test="logs-drilldown-strip-clear"]';
+        this.drillDownStripCanvas = 'canvas';
         this.drillDownChipsRow = '[data-test="logs-drilldown-chips"]';
         this.drillDownRailSeparator = '[data-test="logs-drilldown"] .field-list-separator';
         this.drillDownPresetButton = '[data-test="logs-drilldown-preset"]';
@@ -7948,7 +7949,7 @@ export class LogsPage {
     async getDrillDownStripWidths() {
         const plot = this.page.locator(this.drillDownStripPlot);
         const plotBox = await plot.boundingBox();
-        const canvasBox = await plot.locator('canvas').first().boundingBox();
+        const canvasBox = await plot.locator(this.drillDownStripCanvas).first().boundingBox();
         return { plot: Math.round(plotBox?.width ?? 0), canvas: Math.round(canvasBox?.width ?? 0) };
     }
 
@@ -7962,19 +7963,19 @@ export class LogsPage {
         return Math.abs(plot - canvas) <= tolerance;
     }
 
-    /** @returns {import('@playwright/test').Locator} the Drill down Selected chip */
-    drillDownSelectedChipLocator() {
-        return this.page.locator(this.drillDownSelectedChip);
+    /**
+     * Assert the Drill down Selected and Baseline chips are both shown
+     */
+    async expectDrillDownChipsVisible() {
+        await expect(this.page.locator(this.drillDownSelectedChip), 'the brushed selection is kept').toBeVisible();
+        await expect(this.page.locator(this.drillDownBaselineChip)).toBeVisible();
     }
 
-    /** @returns {import('@playwright/test').Locator} the Drill down Baseline chip */
-    drillDownBaselineChipLocator() {
-        return this.page.locator(this.drillDownBaselineChip);
-    }
-
-    /** @returns {import('@playwright/test').Locator} the clear button inside the Drill down Selected chip */
-    drillDownStripClearLocator() {
-        return this.drillDownSelectedChipLocator().locator(this.drillDownStripClear);
+    /**
+     * Assert the clear (×) button inside the Drill down Selected chip is shown
+     */
+    async expectDrillDownStripClearVisible() {
+        await expect(this.page.locator(this.drillDownSelectedChip).locator(this.drillDownStripClear)).toBeVisible();
     }
 
     /**
