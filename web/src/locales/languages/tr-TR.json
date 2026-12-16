@@ -18235,7 +18235,6 @@
       "empty": "Seçilen zaman aralığında bu filtreyle eşleşen span yok",
       "loadFailed": "Gruplar yüklenemedi"
     },
-    "nlNeedsSql": "Bu soru SQL gerektiriyor; Günlükler'de açın",
     "scope": {
       "label": "Kapsam",
       "all": "Tüm span'ler",
