@@ -6590,7 +6590,7 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(mockSearchObj.data.queryResults.total).toBe(2);
       });
 
-      it("replaces with each later chunk of one partition, and counts its rows", async () => {
+      it("joins the hits chunks of one partition, and counts their rows", async () => {
         await mountSql();
         const { handlers } = await runSql(grouped);
         handlers.data({}, meta());
@@ -6598,8 +6598,11 @@ describe("Index.vue (Main Traces Page)", () => {
         handlers.data({}, hits([{ service_name: "db", n: 1 }]));
         handlers.complete({});
         await flushPromises();
-        expect(mockSearchObj.data.queryResults.hits).toEqual([{ service_name: "db", n: 1 }]);
-        expect(mockSearchObj.data.queryResults.total).toBe(1);
+        expect(mockSearchObj.data.queryResults.hits).toEqual([
+          { service_name: "api", n: 3 },
+          { service_name: "db", n: 1 },
+        ]);
+        expect(mockSearchObj.data.queryResults.total).toBe(2);
       });
     });
 

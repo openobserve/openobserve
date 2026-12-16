@@ -23,6 +23,7 @@ import { traceUsageSum } from "../llmAttribution";
 import { TRACE_ERRORED_SQL } from "../llmTraceOutcome";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import { streamQueryError } from "./useLLMStreamQuery";
+import { createStreamingHits } from "@/utils/traces/streamingHits";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { useStore } from "vuex";
 
@@ -136,7 +137,7 @@ export function useLLMInsights() {
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
-      let streamingAggs = false;
+      const hitsStep = createStreamingHits();
       activeTraceIds.push(traceId);
       settleCancelled.set(traceId, resolve);
 
@@ -161,10 +162,9 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
-            const content = response.content;
-            streamingAggs ||= !!(content?.streaming_aggs ?? content?.results?.streaming_aggs);
-            const hits: any[] = content?.results?.hits || [];
-            if (hits.length > 0) onData(hits, streamingAggs);
+            const step = hitsStep(response);
+            const hits: any[] = response.content?.results?.hits || [];
+            if (hits.length > 0) onData(hits, step === "replace");
           },
           error: (_payload: any, response: any) => {
             settleCancelled.delete(traceId);
@@ -270,7 +270,7 @@ export function useLLMInsights() {
       startTime,
       endTime,
       (hits, replace) => {
-        // Under streaming_aggs every batch is the whole series so far, so it replaces.
+        // Under streaming_aggs each partition is the whole series so far, so its first chunk replaces.
         if (replace) {
           for (const points of Object.values(series)) points.length = 0;
           totals.requestCount = 0;
