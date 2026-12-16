@@ -1116,7 +1116,7 @@
     "copied": "복사됨",
     "couldntCopy": "복사하지 못했습니다",
     "copiedExclaim": "복사됨!",
-    "clearAll": "전체 지우기",
+    "clearAll": "모두 지우기",
     "unknown": "알 수 없음",
     "totalFields": "전체 필드: {count}",
     "providerLogo": "{name} 로고",
@@ -20014,11 +20014,11 @@
       "matchAllEmpty": {
         "title": "스팬을 찾을 수 없습니다",
         "description": "선택한 기간에 이 쿼리와 일치하는 항목이 없습니다. 스트림에 값이 채워진 전체 텍스트 필드가 없어 match_all이 검색할 대상이 없을 수 있습니다.",
+        "descriptionNoMatch": "선택한 기간에 이 쿼리와 일치하는 항목이 없습니다. match_all은 전체 텍스트 필드만 검색하므로 텍스트가 다른 필드에 있을 수 있습니다.",
         "searchOneField": "대신 하나의 필드 검색",
         "searchOneFieldDesc": "{call} 실행"
       },
       "strayKeyword": "{word}가 스트림 이름과 WHERE 사이에 있으면 서버가 무시합니다. 제거하거나 조건을 WHERE로 옮기세요.",
-      "joinLongRange": "1시간을 초과하는 JOIN은 메모리가 부족할 수 있습니다. 쿼리가 실패하면 시간 범위를 좁히세요.",
       "partialResults": "결과가 행 제한에서 잘려 일부 행이 누락되었습니다. LIMIT를 추가하거나 쿼리를 좁히세요.",
       "allFieldsNote": "스트림 스키마 외부의 필드는 {column}에 저장됩니다. json_get_str({column}, 'field')를 사용하세요.",
       "maybeInAll": "이 필드는 {column}에 저장되어 있을 수 있습니다"
@@ -20065,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "외부 WHERE",
         "bothSidesWhere": "양쪽 모두에 걸친 WHERE",
+        "rightWhere": "조인된 테이블의 WHERE",
         "join": "조인"
       }
     },
@@ -20290,7 +20291,7 @@
       },
       "noAgentsTitle": "이 범위에 에이전트가 없습니다",
       "noAgentsDescription": "선택한 시간 범위에서 GenAI 에이전트가 감지되지 않았습니다. 더 넓은 범위를 시도하거나 스트림 보기로 전환하세요.",
-      "viewByStream": "스트림별로 보기",
+      "viewByStream": "스트림별 보기",
       "search": {
         "noResultsTitle": "검색과 일치하는 세션이 없습니다",
         "noResultsDescription": "다른 필터를 사용하거나 시간 범위를 넓혀 보세요.",
@@ -20344,10 +20345,10 @@
       "kpiSub": {
         "turns": "전체 세션 · {duration}",
         "turnsLoaded": "최신 {loaded}개 로드됨 · {duration}",
-        "errorsLead": "{errors} / {total} · 턴",
-        "errorsLeadLoaded": "{errors} / {total} · 로드된 턴",
-        "errorsLeadMany": "{errors} / {total} 턴",
-        "errorsLeadManyLoaded": "{errors} / {total} 로드된 턴",
+        "errorsLead": "{errors}/{total} · 턴",
+        "errorsLeadLoaded": "{errors}/{total} · 로드된 턴",
+        "errorsLeadMany": "{errors}/{total} 턴",
+        "errorsLeadManyLoaded": "{errors}/{total} 로드된 턴",
         "filterErrors": "오류 필터링",
         "resetFilters": "필터 초기화",
         "errorsNone": "오류 없음 · {total}개 턴 | 오류 없음 · {total}개 턴",
@@ -20358,16 +20359,16 @@
         "cacheImpact": "{impact} · {tokens} 토큰 읽음",
         "cacheHits": "· 호출 {calls}건 중 {hits}건 적중",
         "cacheEstimate": "순 영향에는 캐시 읽기 및 캐시 생성 비용이 포함됩니다.",
-        "cacheImpactTooltipTitle": "캐시 비용 세부 내역",
+        "cacheImpactTooltipTitle": "캐시 비용 내역",
         "actualCost": "실제 비용",
-        "estimatedWithoutCache": "캐시 미사용 시 예상 비용",
-        "grossCacheReadSavings": "총 캐시 읽기 절감액",
+        "estimatedWithoutCache": "캐시 미사용 시 추정 비용",
+        "grossCacheReadSavings": "캐시 읽기 총 절감액",
         "cacheCreationCost": "캐시 생성 비용",
         "netCacheImpact": "순 캐시 영향"
       },
       "ribbon": {
         "title": "세션 리본",
-        "subtitle": "턴당 비용, 소요 시간 및 토큰"
+        "subtitle": "턴별 비용, 기간 및 토큰"
       },
       "conversation": "대화",
       "turnLabel": "턴",
@@ -20540,7 +20541,7 @@
       "retry": "재시도",
       "noAgentsInRange": "이 범위에 에이전트가 없습니다",
       "noAgentsDescription": "선택한 시간 범위에서 GenAI 에이전트가 감지되지 않았습니다. 더 넓은 범위로 시도하거나, 스트림 탭으로 전환하거나, 설정에서 에이전트 매핑을 구성하세요.",
-      "viewByStream": "스트림별로 보기",
+      "viewByStream": "스트림별 보기",
       "totalCost": "총 비용",
       "totalTokens": "총 토큰",
       "totalTraces": "총 트레이스",
@@ -21520,10 +21521,10 @@
     "matchPatternField": "매칭 패턴 (정규식) *",
     "matchPatternTooltip": "이 가격 책정 규칙을 적용하기 위해 수집된 모델 이름과 일치하는 정규 표현식입니다.",
     "patternExamplesBtn": "패턴 예제 보기",
-    "patternExamplesTitle": "일치 패턴 예시",
+    "patternExamplesTitle": "매치 패턴 예시",
     "patternExamplesDesc": "인기 모델에 사용되는 일반적인 정규식 패턴",
     "patternExamplesModelCol": "모델",
-    "patternExamplesPatternCol": "일치 패턴",
+    "patternExamplesPatternCol": "매치 패턴",
     "copyPattern": "패턴 복사",
     "copied": "복사 완료!",
     "pricingTiers": "가격 티어",
@@ -22042,8 +22043,8 @@
       "addDimension": "점수를 매길 차원 추가",
       "addDimensionHint": "원하는 차원을 선택하세요 — 아래에 각각 입력하고, 함께 검토한 다음 한 번에 모두 저장하세요.",
       "searchDimensions": "차원 검색...",
-      "toScore": "이 어노테이션에서 점수 매길 항목",
-      "toScoreFilled": "이 어노테이션에서 점수 매길 항목 · {filled}/{total} 완료",
+      "toScore": "이 어노테이션에서 점수를 매길 항목",
+      "toScoreFilled": "이 어노테이션에서 점수를 매길 항목 · {filled}/{total} 입력됨",
       "emptyTitle": "아직 추가된 차원이 없습니다.",
       "emptyBody": "위에서 원하는 만큼 선택한 뒤, 저장하기 전에 여기서 검토하세요.",
       "version": "v{version}",
@@ -22137,7 +22138,7 @@
         "openNamedEvaluator": "{name}의 평가기 트레이스 열기"
       },
       "inQueue": {
-        "none": "큐에 없음",
+        "none": "큐에 추가되지 않음",
         "reviewed": "이미 검토됨",
         "multiple": "{count}개 어노테이션 큐에 있음"
       },
@@ -22195,7 +22196,7 @@
         "scoreConfigsHint": "어노테이션 큐는 하나 이상의 차원에서 항목에 점수를 매깁니다. 각 Score Config는 하나의 차원입니다 — 연결할 Score Config를 선택하고 각각을 버전에 고정하세요.",
         "addScoreConfig": "점수 설정 추가",
         "allScoreConfigsAdded": "모든 점수 구성이 추가되었습니다.",
-        "loadingScoreConfigs": "점수 설정 불러오는 중...",
+        "loadingScoreConfigs": "점수 설정 로드 중...",
         "noScoreConfigs": "아직 점수 구성이 없습니다 — 먼저 점수 구성에서 만드세요.",
         "targetDatasetLabel": "대상 데이터셋",
         "targetDatasetNone": "없음 (검토 전용)",
@@ -22222,7 +22223,7 @@
         "targetDataset": "대상 데이터셋",
         "searchPlaceholder": "항목 검색...",
         "allItems": "전체",
-        "inTrace": "트레이스 {traceId}",
+        "inTrace": "트레이스 {traceId}에서",
         "reviewAgain": "다시 검토",
         "emptyTitle": "검토할 항목 없음",
         "emptyBody": "Discovery 또는 트레이스 보기에서 이 어노테이션 큐에 트레이스, 스팬, 세션을 추가하세요.",
@@ -22305,7 +22306,7 @@
     },
     "experiments": {
       "newButton": "새 실험",
-      "createTitle": "실험 생성",
+      "createTitle": "실험 만들기",
       "immutableHint": "실험 정의는 변경할 수 없습니다. 변경 사항으로 다시 실행하려면 새 실험을 생성하세요.",
       "name": "이름",
       "dataset": "데이터셋",
@@ -22385,7 +22386,7 @@
         "modelHelp": "비워 두면 공급자의 기본 모델을 사용합니다.",
         "trialsHelp": "행당 1–10회 실행. 비용이 배가됩니다.",
         "cloneTitle": "실험 복제",
-        "cloneSubmit": "복제본 생성",
+        "cloneSubmit": "복제본 만들기",
         "cloneNameSuffix": "{name} (사본)",
         "cloneDatasetLocked": "원본 실행에서 상속됨 — 비교는 동일한 데이터셋에서만 정의됩니다.",
         "systemPromptLabel": "시스템 메시지",
@@ -22409,7 +22410,7 @@
         "costConfirmTitle": "비용이 많이 드는 실험을 실행하시겠습니까?",
         "costConfirmMessage": "이 실험은 약 {cost}의 비용이 예상되며, 경고 임계값인 {threshold}를 초과합니다. 그래도 생성하고 실행하시겠습니까?",
         "costConfirmMessageUnpriced": "이 실험은 예상 비용이 경고 임계값을 초과합니다. 그래도 생성하고 실행하시겠습니까?",
-        "costConfirmOk": "그래도 생성",
+        "costConfirmOk": "그래도 만들기",
         "taskProviderFailed": "아무것도 생성되지 않았습니다. 작업 제공자 {provider}이(가) 테스트 호출에 응답하지 않았습니다.",
         "judgeProviderFailed": "아무것도 생성되지 않았습니다. 심사자 제공자 {provider}이(가) 테스트 호출에 응답하지 않았습니다.",
         "skippedFully": "{count}개 행이 완전히 건너뛰어졌습니다. 선택한 모든 스코어러에는 예상 출력이 필요합니다. 건너뛴 행은 실행 비용이 들지 않습니다.",
@@ -22553,7 +22554,7 @@
         "clientScoreFooter": "{count}개 점수 · 키 {key} | {count}개 점수 · 키 {key}",
         "compare": "비교",
         "comparePicker": {
-          "title": "기준선과 비교",
+          "title": "베이스라인과 비교",
           "hint": "이 실행이 후보가 됩니다. 비교 대상이 될 베이스라인을 선택하세요. 같은 데이터셋의 실행만 비교할 수 있습니다.",
           "baselineLabel": "베이스라인",
           "baselinePlaceholder": "베이스라인 실행을 선택하세요",
@@ -22633,7 +22634,7 @@
           "bucketUncompared": "비교되지 않음",
           "tileCost": "비용",
           "tileLatency": "지연 시간",
-          "tileScoreDimensionsRegressed": "악화된 점수 차원",
+          "tileScoreDimensionsRegressed": "점수 차원 회귀",
           "tileWeakestScoreDimension": "가장 약한 점수 차원",
           "ofScoreDimensions": "{total}개 집계 점수 차원 중",
           "noScoreDimensionMoved": "변화한 점수 차원 없음",
@@ -22666,7 +22667,7 @@
           "input": "입력",
           "expectedOutput": "예상 출력",
           "fromDataset": "데이터셋에서",
-          "outputHeading": "출력 · 기준선 vs 후보",
+          "outputHeading": "출력 · 베이스라인 vs 후보",
           "scores": "점수",
           "dimension": "차원",
           "change": "변경",
@@ -22674,7 +22675,7 @@
           "noContent": "제공되지 않음",
           "noOutput": "출력 없음",
           "absentSide": "이 실행에 없음",
-          "enterFullscreen": "전체 화면으로",
+          "enterFullscreen": "전체 화면으로 전환",
           "exitFullscreen": "전체 화면 종료"
         }
       },
@@ -22791,7 +22792,7 @@
           "sourceTrace": "트레이스",
           "sourceSpan": "스팬",
           "sourceReview": "검토 제출",
-          "sourceImport": "가져온 출처",
+          "sourceImport": "가져온 위치",
           "inputSection": "입력",
           "expectedSection": "예상 출력",
           "editNewVersion": "편집 · 새 버전",
@@ -23051,9 +23052,9 @@
         "responsePathHelp": "서비스의 JSON 응답에서 생성된 출력을 읽을 위치입니다. 루트, 점으로 구분된 필드, 따옴표로 묶은 대괄호 단계, 숫자 인덱스를 지원합니다.",
         "timeoutLabel": "타임아웃(초)",
         "attemptsLabel": "최대 시도 횟수",
-        "concurrencyLabel": "최대 동시 실행 수",
+        "concurrencyLabel": "최대 동시성",
         "limitsHelp": "실험별로 재정의할 수 있습니다.",
-        "signingToggle": "모든 요청에 서명",
+        "signingToggle": "모든 요청 서명",
         "signingKeyLabel": "서명 키",
         "signingKeyOnce": "연결을 테스트하기 전에 이 키를 서비스에 복사하세요. 서비스는 다음을 받습니다:",
         "regenerateKey": "새 키 생성",
@@ -23140,7 +23141,7 @@
           "overview": "개요",
           "versions": "버전",
           "signing": "서명",
-          "usedBy": "사용한 항목"
+          "usedBy": "사용처"
         },
         "taskRefLabel": "참조",
         "taskRefHint": "실험은 이 정확한 문자열을 고정합니다.",
@@ -23162,7 +23163,7 @@
           "responsePath": "출력 경로",
           "timeout": "타임아웃",
           "attempts": "최대 시도 횟수",
-          "concurrency": "최대 동시 실행 수",
+          "concurrency": "최대 동시성",
           "signing": "서명",
           "verifiedAt": "확인됨",
           "createdAt": "생성됨",
@@ -23209,7 +23210,7 @@
         "usedByEmpty": "아직 이 작업을 참조하는 실험이 없습니다.",
         "usedByColumns": {
           "name": "실험",
-          "version": "고정 버전",
+          "version": "고정된 버전",
           "status": "상태",
           "created": "생성일"
         }
@@ -23254,7 +23255,7 @@
         "keyIdLabel": "키 ID",
         "noKeyId": "키 ID 없음",
         "createdAt": "생성됨",
-        "lastVerifiedAt": "마지막 확인 시각",
+        "lastVerifiedAt": "마지막 확인",
         "graceExpiresAt": "유예 종료",
         "neverVerified": "확인된 적 없음",
         "rotate": "후보 생성",
@@ -23314,7 +23315,7 @@
       "runVariant": "실행",
       "createExperiment": "실험 생성",
       "modelPlaceholder": "모델을 선택하거나 입력하세요.",
-      "providerUnknown": "알 수 없는 제공자",
+      "providerUnknown": "알 수 없는 공급자",
       "temperature": "온도",
       "roleSystem": "시스템",
       "roleUser": "사용자",
@@ -23346,7 +23347,7 @@
       "toolSetupRequired": "계속하려면 도구를 선택하고 해당 인수를 제공하세요.",
       "toolInvalidJson": "매개변수는 유효한 JSON이어야 합니다.",
       "schema": "스키마",
-      "schemaOn": "스키마 · 켬",
+      "schemaOn": "스키마 · 켜짐",
       "schemaTitle": "구조화된 출력",
       "schemaToggle": "출력을 JSON 스키마로 제한",
       "schemaHelp": "스키마가 설정되면 출력이 JSON 형식으로 렌더링됩니다.",
@@ -23363,11 +23364,11 @@
       "usageCost": "${cost}",
       "copyOutput": "출력 복사",
       "copied": "클립보드에 복사되었습니다.",
-      "addToMessages": "대화 계속하기",
+      "addToMessages": "대화 계속",
       "addToMessagesTooltip": "이 답변을 어시스턴트 메시지로 유지하고 그 아래에 빈 사용자 입력을 엽니다.",
       "addedToMessages": "출력이 어시스턴트 메시지로 추가되었습니다 — 다음 사용자 입력을 추가하고 다시 실행하세요.",
-      "sampleFromDataset": "데이터셋에서 샘플 가져오기",
-      "sampleTitle": "데이터셋에서 샘플 가져오기",
+      "sampleFromDataset": "데이터셋에서 샘플",
+      "sampleTitle": "데이터셋에서 샘플",
       "sampleDataset": "데이터셋",
       "sampleDatasetPlaceholder": "데이터셋 선택",
       "sampleSubmit": "샘플 가져오기",
@@ -23376,7 +23377,7 @@
       "sampleEmpty": "이 데이터셋에는 아직 항목이 없습니다.",
       "noProviderTitle": "플레이그라운드에는 LLM 공급자가 필요합니다.",
       "noProviderBody": "프롬프트를 실행하려면 공급자를 연결하세요. 약 1분이 걸립니다.",
-      "noProviderAction": "제공자 설정",
+      "noProviderAction": "공급자 설정",
       "providerLoadError": "공급자를 불러올 수 없습니다.",
       "datasetLoadError": "데이터셋을 불러올 수 없습니다.",
       "runFailed": "실행에 실패했습니다.",
@@ -23398,7 +23399,7 @@
       "samplePrev": "이전 항목",
       "sampleNext": "다음 항목",
       "sampleClear": "샘플 지우기",
-      "sampleAgain": "다시 샘플링",
+      "sampleAgain": "다시 샘플",
       "variantSettings": "모델 설정",
       "messageToolPlaceholder": "도구 선택",
       "variablesCount": "변수 · {count}",
@@ -23417,7 +23418,7 @@
       "shareCreate": "스냅샷 링크 생성",
       "shareCopied": "스냅샷 링크가 클립보드에 복사되었습니다",
       "shareFailed": "스냅샷 링크를 만들 수 없습니다",
-      "sharedTitle": "공유된 스냅샷을 보는 중",
+      "sharedTitle": "공유된 스냅샷 보는 중",
       "sharedBody": "여기서의 편집은 브라우저에만 저장되며 이 링크는 절대 변경되지 않습니다.",
       "sharedBodyBy": "{user}님이 공유함. 여기서의 편집은 브라우저에만 저장되며 이 링크는 절대 변경되지 않습니다.",
       "sharedContinue": "이 스냅샷에서 계속",
@@ -23431,7 +23432,7 @@
       "scorerReferenceBased": "참조 기반",
       "scorerNeedsReference": "건너뜁니다 — 이 벤치에 기대 출력이 없습니다",
       "scorerNeedsTrace": "실행 스팬을 읽지만 Playground 실행에서는 생성되지 않습니다",
-      "autoScore": "실행 후 자동 점수화",
+      "autoScore": "실행 후 자동 채점",
       "autoScoreSaved": "초안과 함께 저장됨",
       "scoreCaveat": "단일 케이스에 대한 진단 점수입니다 — 판정이 아닙니다. 스코어러는 평가 대상이 변경된 경우에만 다시 실행됩니다.",
       "scoreNow": "점수 매기기",
@@ -23441,7 +23442,7 @@
       "scoreFailed": "출력 점수를 매길 수 없습니다",
       "scorerLoadError": "스코어러를 불러올 수 없습니다",
       "scoreNoScorers": "출력을 평가할 스코어러를 선택하세요.",
-      "changeRole": "클릭하여 역할 변경",
+      "changeRole": "역할을 변경하려면 클릭",
       "dragMessage": "드래그하여 순서 변경",
       "systemRoleFixed": "시스템 메시지는 대화의 틀을 제공하므로 역할을 변경할 수 없습니다.",
       "readonlyRoleFixed": "트레이스에서 가져온 것이므로 역할을 변경할 수 없습니다.",
@@ -23847,7 +23848,7 @@
         "outputMessages": "출력 메시지",
         "creation": "점수 설정 생성",
         "errors": {
-          "title": "검증 오류"
+          "title": "유효성 검사 오류"
         }
       }
     },
@@ -23859,9 +23860,9 @@
         "providerUnknown": "알 수 없음",
         "modelLabel": "모델",
         "endpointLabel": "엔드포인트",
-        "producesSection": "점수 설정 생성",
+        "producesSection": "점수 구성 생성",
         "producesEmpty": "이 스코어러는 어떤 점수 구성에도 기록하지 않습니다.",
-        "promptSection": "심사 프롬프트",
+        "promptSection": "심사자 프롬프트",
         "requestTemplateSection": "요청 템플릿",
         "variablesSuffix": "변수 | 변수",
         "outputSchemaSection": "출력 스키마",
@@ -23874,7 +23875,7 @@
             "description": "설명",
             "variables": "변수",
             "params": "매개변수",
-            "producesScoreConfig": "점수 설정",
+            "producesScoreConfig": "점수 구성",
             "referenceBased": "참조 기반",
             "outputSchema": "출력 스키마"
           }
@@ -23937,7 +23938,7 @@
         "outputMessages": "출력 메시지",
         "creation": "스코어러 생성",
         "errors": {
-          "title": "검증 오류"
+          "title": "유효성 검사 오류"
         },
         "validation": {
           "shape": "스코어러 {index}: JSON 객체여야 합니다",
@@ -23975,8 +23976,8 @@
       "judgeSection": "심사자 구성",
       "endpointSection": "엔드포인트",
       "nameLabel": "이름",
-      "producesScoreConfigLabel": "점수 설정",
-      "producesScoreConfigNone": "점수 설정 선택",
+      "producesScoreConfigLabel": "점수 구성",
+      "producesScoreConfigNone": "점수 구성 선택",
       "descriptionLabel": "설명",
       "providerLabel": "공급자",
       "providerPlaceholder": "공급자 선택",
@@ -24024,7 +24025,7 @@
       "remoteAuthLabel": "인증 유형",
       "remoteAuth": {
         "placeholder": "인증 유형 선택",
-        "bearer": "베어러 토큰",
+        "bearer": "Bearer 토큰",
         "basic": "기본 인증",
         "apiKey": "API 키",
         "tokenLabel": "토큰",
@@ -24190,7 +24191,7 @@
       "samplingHelp": "필터링 후 실행되어 비용을 제어합니다.",
       "backTo": "평가 작업",
       "createTitle": "새 평가 작업",
-      "editTitle": "평가 작업 업데이트",
+      "editTitle": "평가 작업 수정",
       "stepper": {
         "sampling": "샘플링"
       },
@@ -24199,7 +24200,7 @@
       "filteringSection": "필터링",
       "scorersSection": "스코어러 및 매핑",
       "nameLabel": "이름",
-      "namePlaceholder": "프로덕션 충실성 모니터",
+      "namePlaceholder": "프로덕션 충실도 모니터",
       "streamLabel": "스트림",
       "streamPlaceholder": "스트림 선택",
       "targetScopeLabel": "각각 평가",
@@ -24252,7 +24253,7 @@
         }
       },
       "selector": {
-        "title": "스팬 선택 (선택 사항)",
+        "title": "대상 스팬 (선택 사항)",
         "hint": {
           "trace": "비워 두면 트레이스의 모든 스팬이 포함됩니다."
         }
@@ -24346,17 +24347,17 @@
       "preview": {
         "scopes": {
           "span": {
-            "title": "일치한 스팬",
+            "title": "일치된 스팬",
             "matchedSuffix": "일치한 스팬 · 최근 1시간",
             "matchedLoading": "일치하는 스팬 계산 중…"
           },
           "trace": {
-            "title": "일치한 트레이스",
+            "title": "일치된 트레이스",
             "matchedSuffix": "일치한 트레이스 · 최근 1시간",
             "matchedLoading": "일치하는 트레이스 계산 중…"
           },
           "session": {
-            "title": "일치한 세션",
+            "title": "일치된 세션",
             "matchedSuffix": "일치된 세션 · 최근 1시간",
             "matchedLoading": "일치하는 세션 계산 중…"
           }
@@ -34624,7 +34625,7 @@
     "create": "비용 알림 생성",
     "edit": "비용 알림 수정",
     "save": "비용 알림 저장",
-    "nameTaken": "이름이 {name}인 비용 알림이 이미 존재합니다",
+    "nameTaken": "{name} 이름의 비용 알림이 이미 있습니다",
     "budget": "알림",
     "spentLimit": "지출 / 한도",
     "state": "상태",
@@ -34636,13 +34637,13 @@
     },
     "readFailed": "지출을 읽지 못했습니다",
     "noAccess": "{stream}에 대한 접근 권한이 없습니다",
-    "legacyEdit": "이전 형식으로 생성되었습니다. 수정하려면 삭제한 후 다시 생성하세요.",
-    "empty": "아직 비용 알림이 없습니다. 각 알림은 80%에서 경고하고 100%에서 심각 상태로 전환됩니다.",
+    "legacyEdit": "이전 형식으로 생성되었습니다. 편집하려면 삭제한 후 다시 생성하세요.",
+    "empty": "아직 비용 알림이 없습니다. 각 알림은 80%에서 경고하고 100%에서 심각 상태가 됩니다.",
     "noStream": "이 조직에는 아직 LLM 트레이스 스트림이 없습니다. 비용 알림은 해당 스트림에서 지출을 읽습니다. 먼저 LLM 트레이스를 전송하세요.",
-    "unpriced": "이번 달에 가격이 없는 호출이 {n}개 있습니다. 비용 알림에 집계되지 않습니다. | 이번 달에 가격이 없는 호출이 {n}개 있습니다. 비용 알림에 집계되지 않습니다.",
+    "unpriced": "{n}개 호출은 이번 달에 가격이 없습니다. 어떤 비용 알림에도 집계되지 않습니다. | {n}개 호출은 이번 달에 가격이 없습니다. 어떤 비용 알림에도 집계되지 않습니다.",
     "name": "이름",
     "limits": "제한 대상",
-    "noValues": "최근 30일 동안 이 스트림에서 확인된 항목이 없습니다. 알림을 설정할 값을 입력하세요.",
+    "noValues": "지난 30일 동안 이 스트림에서 아무것도 관측되지 않았습니다. 알림을 설정할 값을 입력하세요.",
     "fieldMissing": "스트림 {stream}에 아직 {field} 필드가 없습니다. 비용 알림은 스트림에 존재하는 필드에만 범위를 지정할 수 있습니다.",
     "limit": "한도 (USD)",
     "period": "기간",
@@ -34665,11 +34666,11 @@
     "spentEach": "각 {limit} · {keys}개 중 {over}개 초과 · 최대 {largest}",
     "destination": "알림 받을 대상",
     "destinationHelp": "두 수준을 모두 받습니다. 80%에서 경고, 100%에서 심각입니다. 게이트웨이 웹훅은 심각 시 호출을 중지합니다.",
-    "folderDescription": "비용 알림(80%에서 경고, 100%에서 심각)",
+    "folderDescription": "비용 알림 (80% 경고, 100% 위험)",
     "created": "비용 알림 {name} 생성됨",
     "updated": "비용 알림 {name} 업데이트됨",
     "deleteTitle": "비용 알림 {name}을 삭제하시겠습니까?",
-    "deleteMessage": "이를 수신하는 게이트웨이는 더 이상 신호를 받지 못합니다. | 해당 {count}개 알림을 수신하는 게이트웨이는 더 이상 신호를 받지 못합니다.",
+    "deleteMessage": "이를 수신하는 게이트웨이가 더 이상 신호를 받지 않습니다. | {count}개 알림을 수신하는 게이트웨이가 더 이상 신호를 받지 않습니다.",
     "deleted": "비용 알림 {name} 삭제됨"
   },
   "releaseWatch": {
@@ -34704,18 +34705,18 @@
     "noTraceStream": "아직 트레이스 스트림이 없습니다. gen_ai 스팬을 트레이스 스트림으로 보낸 다음, 해당 스트림을 읽는 알림을 설치하세요.",
     "destination": "알림 받을 대상",
     "noDestination": "대상 없음 (나중에 추가)",
-    "reliabilityRules": "신뢰성 알림 · 트레이스, 에이전트, 도구별 한 행",
-    "templates": "AI 알림 · 에이전트, 모델 또는 구성별 한 행",
+    "reliabilityRules": "신뢰성 알림 · 트레이스, 에이전트 및 도구당 한 행",
+    "templates": "AI 알림 · 에이전트, 모델 또는 구성당 한 행",
     "runsNow": "즉시 실행",
     "install": "알림 {n}개 생성 | 알림 {n}개 생성",
-    "summary": "폴더 {folder}에 알림 {n}개를 생성합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 생성되지 않았습니다. | 폴더 {folder}에 알림 {n}개를 생성합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 생성되지 않았습니다.",
+    "summary": "{folder} 폴더에 알림 {n}개를 생성합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 생성되지 않았습니다. | {folder} 폴더에 알림 {n}개를 생성합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 생성되지 않았습니다.",
     "installed": "생성됨",
     "allInstalled": "모두 생성됨",
     "outdated": "오래됨",
     "update": "알림 {n}개 업데이트 | 알림 {n}개 업데이트",
     "installAndUpdate": "{n}개 생성, {m}개 업데이트",
     "updatedAll": "알림 {n}개를 업데이트했습니다 | 알림 {n}개를 업데이트했습니다",
-    "skipped": "이미 {n}개가 존재하여 건너뜁니다. | 이미 {n}개가 존재하여 건너뜁니다.",
+    "skipped": "{n}개가 이미 존재하여 건너뜁니다. | {n}개가 이미 존재하여 건너뜁니다.",
     "nothingToAdd": "실행 가능한 모든 알림이 이미 존재합니다. 나머지 {waiting}개는 데이터를 기다리고 있습니다.",
     "folderDescription": "AI 에이전트 알림",
     "installedAll": "{folder}에 알림 {n}개 생성됨 | {folder}에 알림 {n}개 생성됨",
@@ -34769,11 +34770,11 @@
       },
       "scoreDrop": {
         "title": "점수 하락",
-        "when": "심사자가 하루 실행의 25% 초과를 실패함(실행 10회 이상)"
+        "when": "LLM 심사자가 하루 실행의 25% 이상 실패 (10회 이상 실행)"
       },
       "evaluatorLag": {
         "title": "평가자 지연",
-        "when": "점수가 대상 이후 30분 넘게 늦게 도착함(p95)"
+        "when": "점수가 대상보다 30분 이상 늦게 도착 (p95)"
       }
     }
   },

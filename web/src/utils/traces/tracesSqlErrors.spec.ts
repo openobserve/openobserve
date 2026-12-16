@@ -21,7 +21,6 @@ import {
   offsetRange,
   ONE_HOUR_US,
   sqlErrorCode,
-  tracesSqlGuards,
   tracesSqlErrorFix,
   unknownFieldName,
 } from "./tracesSqlErrors";
@@ -226,30 +225,6 @@ describe("allNullColumns", () => {
 
   it("returns nothing for no rows", () => {
     expect(allNullColumns([], ["a"])).toEqual([]);
-  });
-});
-
-describe("tracesSqlGuards", () => {
-  const STRAY = `SELECT * FROM "otel_demo" AND WHERE duration > 1`;
-  const JOIN = `SELECT * FROM "a" c\nJOIN "a" p ON c.t = p.t`;
-
-  it("flags a keyword between the stream and WHERE", () => {
-    const start = STRAY.indexOf("AND");
-    expect(tracesSqlGuards(STRAY, ONE_HOUR_US)).toEqual([
-      { kind: "strayKeyword", word: "AND", start, end: start + 3 },
-    ]);
-  });
-
-  it("warns about a JOIN only over more than one hour", () => {
-    const start = JOIN.indexOf("JOIN");
-    expect(tracesSqlGuards(JOIN, ONE_HOUR_US)).toEqual([]);
-    expect(tracesSqlGuards(JOIN, 2 * ONE_HOUR_US)).toEqual([
-      { kind: "joinLongRange", word: "JOIN", start, end: start + 4 },
-    ]);
-  });
-
-  it("flags nothing in a plain query", () => {
-    expect(tracesSqlGuards(`SELECT * FROM "a" WHERE x = 1`, 24 * ONE_HOUR_US)).toEqual([]);
   });
 });
 

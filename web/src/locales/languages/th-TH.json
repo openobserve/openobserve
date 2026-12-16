@@ -410,7 +410,7 @@
       "actionDesc": "Write a golden input and its expected output"
     },
     "noDiscoveryItems": {
-      "title": "ไม่มีรายการผิดปกติที่นี่",
+      "title": "ไม่มีรายการที่ผิดปกติที่นี่",
       "description": "ไม่มีรายการที่ผิดปกติในช่วงเวลานี้ ขยายช่วงเวลา หรือสลับตัวกรองคิวแอนโนเทชันเพื่อดูรายการที่คุณคัดกรองแล้ว"
     },
     "noTraces": {
@@ -20012,11 +20012,11 @@
       "matchAllEmpty": {
         "title": "ไม่พบสแปน",
         "description": "ไม่มีข้อมูลใดตรงกับคิวรีนี้ในช่วงเวลาที่เลือก สตรีมอาจไม่มีฟิลด์ข้อความเต็มที่มีข้อมูล ดังนั้น match_all อาจไม่มีข้อมูลให้ค้นหา",
+        "descriptionNoMatch": "ไม่มีข้อมูลใดตรงกับคิวรีนี้ในช่วงเวลาที่เลือก match_all ค้นหาเฉพาะฟิลด์แบบข้อความเต็ม ดังนั้นข้อความอาจอยู่ในฟิลด์อื่น",
         "searchOneField": "ค้นหาในฟิลด์เดียวแทน",
         "searchOneFieldDesc": "เรียกใช้ {call}"
       },
       "strayKeyword": "เซิร์ฟเวอร์จะไม่สนใจ {word} ระหว่างชื่อสตรีมกับ WHERE ให้ลบออก หรือย้ายเงื่อนไขไปไว้ใน WHERE",
-      "joinLongRange": "การ JOIN เกิน 1 ชั่วโมงอาจทำให้หน่วยความจำไม่เพียงพอ ให้จำกัดช่วงเวลาให้แคบลงหากคิวรีล้มเหลว",
       "partialResults": "ผลลัพธ์ถูกตัดที่ขีดจำกัดจำนวนแถว จึงมีบางแถวหายไป ให้เพิ่ม LIMIT หรือจำกัดคิวรีให้แคบลง",
       "allFieldsNote": "ฟิลด์ที่อยู่นอกสคีมาของสตรีมจะถูกจัดเก็บใน {column} ใช้ json_get_str({column}, 'field').",
       "maybeInAll": "ฟิลด์นี้อาจถูกจัดเก็บใน {column}"
@@ -20063,6 +20063,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE ภายนอก",
         "bothSidesWhere": "WHERE ทั้งสองฝั่ง",
+        "rightWhere": "WHERE บนตารางที่เชื่อมโยง",
         "join": "join"
       }
     },
@@ -20315,19 +20316,19 @@
         "all": "ทั้งหมด"
       },
       "expandToView": "ขยายเพื่อดูการตอบสนอง",
-      "noTurnsMatch": "ไม่มีเทิร์นที่ตรงกับตัวกรองของคุณ",
+      "noTurnsMatch": "ไม่มีรอบที่ตรงกับตัวกรองของคุณ",
       "olderTurnsNotice": "กำลังแสดง {loaded} เทิร์นใหม่สุดจากทั้งหมด {total} เทิร์น ยอดรวม ข้อผิดพลาด และฮอตสปอตจะครอบคลุมเฉพาะเทิร์นที่โหลดแล้ว",
-      "loadOlderTurns": "โหลดเทิร์นเก่า",
+      "loadOlderTurns": "โหลดรอบก่อนหน้า",
       "loadOlderTurnsFailed": "ไม่สามารถโหลดเทิร์นเก่าได้",
       "viewCollapsed": "Collapsed",
       "viewPretty": "Pretty",
       "rail": {
-        "slowestTurns": "เทิร์นที่ช้าที่สุด",
-        "costHotspots": "จุดที่มีค่าใช้จ่ายสูง",
-        "toolHotspots": "จุดที่มีการใช้เครื่องมือสูง",
+        "slowestTurns": "รอบที่ช้าที่สุด",
+        "costHotspots": "จุดที่ค่าใช้จ่ายสูง",
+        "toolHotspots": "จุดที่ใช้เครื่องมือมาก",
         "call": "{n} call | {n} calls",
         "usedIn": "ใช้ใน",
-        "noTools": "ไม่มีการเรียกเครื่องมือในเซสชันนี้",
+        "noTools": "ไม่มีการเรียกใช้เครื่องมือในเซสชันนี้",
         "noCost": "ไม่มีค่าใช้จ่ายในเซสชันนี้",
         "toolsFailed": "ไม่รวม {n} เทิร์นที่โหลดสแปนไม่สำเร็จ | ไม่รวม {n} เทิร์นที่โหลดสแปนไม่สำเร็จ"
       },
@@ -20340,32 +20341,32 @@
         "cacheImpact": "ผลกระทบของแคช"
       },
       "kpiSub": {
-        "turns": "เซสชันสมบูรณ์ · {duration}",
-        "turnsLoaded": "โหลด {loaded} รายการล่าสุด · {duration}",
-        "errorsLead": "{errors} จาก {total} · เทิร์น",
-        "errorsLeadLoaded": "{errors} จาก {total} · เทิร์นที่โหลด",
-        "errorsLeadMany": "{errors} จาก {total} เทิร์น",
-        "errorsLeadManyLoaded": "{errors} จาก {total} เทิร์นที่โหลด",
+        "turns": "เซสชันทั้งหมด · {duration}",
+        "turnsLoaded": "โหลด {loaded} รอบล่าสุดแล้ว · {duration}",
+        "errorsLead": "{errors} จาก {total} · รอบ",
+        "errorsLeadLoaded": "{errors} จาก {total} · รอบที่โหลดแล้ว",
+        "errorsLeadMany": "{errors} จาก {total} รอบ",
+        "errorsLeadManyLoaded": "{errors} จาก {total} รอบที่โหลดแล้ว",
         "filterErrors": "กรองข้อผิดพลาด",
         "resetFilters": "รีเซ็ตตัวกรอง",
-        "errorsNone": "ไม่มีข้อผิดพลาด · {total} เทิร์น | ไม่มีข้อผิดพลาด · {total} เทิร์น",
-        "errorsNoneLoaded": "ไม่มีข้อผิดพลาด · {total} เทิร์นที่โหลด | ไม่มีข้อผิดพลาด · {total} เทิร์นที่โหลด",
-        "latencyLead": "เฉลี่ยต่อเทิร์น {avg} · ช้าที่สุด {slowest}",
+        "errorsNone": "ไม่มีข้อผิดพลาด · {total} รอบ | ไม่มีข้อผิดพลาด · {total} รอบ",
+        "errorsNoneLoaded": "ไม่มีข้อผิดพลาด · {total} รอบที่โหลดแล้ว | ไม่มีข้อผิดพลาด · {total} รอบที่โหลดแล้ว",
+        "latencyLead": "เฉลี่ยต่อรอบ {avg} · ช้าที่สุด {slowest}",
         "costLead": "สูงสุด {peak}",
-        "tokens": "แคชแล้ว {ratio}%",
-        "cacheImpact": "{impact} · อ่าน {tokens} tok",
+        "tokens": "แคชไว้ {ratio}%",
+        "cacheImpact": "{impact} · อ่าน {tokens} โทเค็น",
         "cacheHits": "· แคชตรง {hits} จาก {calls} ครั้ง",
         "cacheEstimate": "Net impact includes cache reads and cache creation costs.",
         "cacheImpactTooltipTitle": "การแจกแจงรายละเอียดค่าใช้จ่ายแคช",
         "actualCost": "ค่าใช้จ่ายจริง",
         "estimatedWithoutCache": "ประมาณการหากไม่มีแคช",
-        "grossCacheReadSavings": "การประหยัดจากการอ่านแคชรวม",
+        "grossCacheReadSavings": "ยอดประหยัดรวมจากการอ่านแคช",
         "cacheCreationCost": "ค่าใช้จ่ายในการสร้างแคช",
-        "netCacheImpact": "ผลกระทบแคชสุทธิ"
+        "netCacheImpact": "ผลกระทบสุทธิของแคช"
       },
       "ribbon": {
         "title": "แถบเซสชัน",
-        "subtitle": "ค่าใช้จ่าย ระยะเวลา และโทเค็นต่อเทิร์น"
+        "subtitle": "ค่าใช้จ่าย ระยะเวลา และโทเค็นต่อรอบ"
       },
       "conversation": "Conversation",
       "turnLabel": "Turn",
@@ -20541,7 +20542,7 @@
       "viewByStream": "ดูตามสตรีม",
       "totalCost": "ค่าใช้จ่ายรวม",
       "totalTokens": "โทเค็นรวม",
-      "totalTraces": "เทรซรวม",
+      "totalTraces": "เทรซทั้งหมด",
       "p95Latency": "ความหน่วง P95",
       "errorRate": "อัตราข้อผิดพลาด",
       "timeAxis": "เวลา"
@@ -21518,10 +21519,10 @@
     "matchPatternField": "Match pattern (regex) *",
     "matchPatternTooltip": "Regular expression matched against ingested model names to apply this pricing rule.",
     "patternExamplesBtn": "See pattern examples",
-    "patternExamplesTitle": "ตัวอย่างรูปแบบการตรงกัน",
+    "patternExamplesTitle": "ตัวอย่างแพตเทิร์นที่ตรงกัน",
     "patternExamplesDesc": "Common regex patterns used for popular models",
     "patternExamplesModelCol": "Model",
-    "patternExamplesPatternCol": "รูปแบบการตรงกัน",
+    "patternExamplesPatternCol": "แพตเทิร์นที่ตรงกัน",
     "copyPattern": "Copy pattern",
     "copied": "Copied!",
     "pricingTiers": "Pricing tiers",
@@ -21794,7 +21795,7 @@
       "users": "ผู้ใช้",
       "budgets": "การแจ้งเตือน",
       "discovery": "Discovery",
-      "queues": "คิวการแอนโนเทต",
+      "queues": "คิวการกำกับ",
       "datasets": "Datasets",
       "experiments": "Experiments",
       "quality": "Quality",
@@ -22037,17 +22038,17 @@
         "session": "Session"
       },
       "viaAnnotation": "Annotation",
-      "addDimension": "เพิ่มมิติเพื่อให้คะแนน",
+      "addDimension": "เพิ่มมิติสำหรับให้คะแนน",
       "addDimensionHint": "Pick any dimensions you want — fill each one in below, review them together, then save them all at once.",
       "searchDimensions": "ค้นหามิติ...",
-      "toScore": "ต้องให้คะแนนในการแอนโนเทตนี้",
-      "toScoreFilled": "ต้องให้คะแนนในการแอนโนเทตนี้ · เติมแล้ว {filled}/{total}",
+      "toScore": "รายการที่ต้องให้คะแนนในการกำกับนี้",
+      "toScoreFilled": "รายการที่ต้องให้คะแนนในการกำกับนี้ · กรอกแล้ว {filled}/{total}",
       "emptyTitle": "No dimensions added yet.",
       "emptyBody": "Pick as many as you like above and review them here before saving.",
       "version": "v{version}",
       "range": "{min} – {max}",
       "reasonPlaceholder": "Why this score? (optional)",
-      "save": "บันทึกการแอนโนเทต",
+      "save": "บันทึกคำกำกับ",
       "success": "Annotation saved with {count} score | Annotation saved with {count} scores",
       "loadError": "Failed to load score configs",
       "error": "Failed to save the annotation"
@@ -22057,7 +22058,7 @@
         "button": "เพิ่มลงในคิวแอนโนเทชัน",
         "title": "เพิ่มลงในคิวแอนโนเทชัน",
         "hint": "เพิ่ม {ref} เพื่อการตรวจทานโดยมนุษย์ รายการนั้นจะอยู่ที่เดิม — คิวแอนโนเทชันจะติดตามสถานะการตรวจทาน",
-        "queueLabel": "คิวการแอนโนเทต",
+        "queueLabel": "คิวการกำกับ",
         "queuePlaceholder": "เลือกคิวแอนโนเทชัน...",
         "noQueues": "ไม่มีคิวแอนโนเทชันที่รองรับ {scope} — สร้างคิวก่อนจากหน้าคิวแอนโนเทชัน",
         "confirm": "เพิ่มลงในคิวแอนโนเทชัน",
@@ -22065,7 +22066,7 @@
         "error": "ไม่สามารถเพิ่มรายการนี้ลงในคิวแอนโนเทชัน"
       },
       "dataset": {
-        "title": "เพิ่มไปยังชุดข้อมูล",
+        "title": "เพิ่มในชุดข้อมูล",
         "errors": {
           "dataset": "Select a dataset",
           "expectedOutput": "Write the expected output"
@@ -22076,7 +22077,7 @@
         "inputLabel": "Input",
         "expectedLabel": "เอาต์พุตที่คาดหวัง",
         "expectedPlaceholder": "Write the output this should have produced...",
-        "confirm": "เพิ่มไปยังชุดข้อมูล",
+        "confirm": "เพิ่มในชุดข้อมูล",
         "success": "Added to the dataset",
         "loadError": "Failed to load datasets",
         "error": "Failed to add this item to the dataset"
@@ -22135,7 +22136,7 @@
         "openNamedEvaluator": "เปิดเทรซของตัวประเมินสำหรับ {name}"
       },
       "inQueue": {
-        "none": "ไม่อยู่ในคิว",
+        "none": "ยังไม่อยู่ในคิว",
         "reviewed": "ตรวจสอบแล้ว",
         "multiple": "อยู่ใน {count} คิวแอนโนเทชัน"
       },
@@ -22213,7 +22214,7 @@
         "error": "ไม่สามารถสร้างคิวแอนโนเทชัน"
       },
       "detail": {
-        "fallbackTitle": "คิวการแอนโนเทต",
+        "fallbackTitle": "คิวการกำกับ",
         "loadError": "ไม่สามารถโหลดรายการในคิวแอนโนเทชัน",
         "startReviewing": "เริ่มตรวจสอบ",
         "scoreConfigs": "การกำหนดค่าคะแนน ({count})",
@@ -22256,7 +22257,7 @@
         "systemScoresHint": "Graded automatically by evaluators — for reference",
         "copyContent": "Copy {label}",
         "enterFullscreen": "Expand",
-        "exitFullscreen": "ออกจากโหมดเต็มหน้าจอ",
+        "exitFullscreen": "ออกจากเต็มหน้าจอ",
         "fullscreenError": "Fullscreen is unavailable in this browser",
         "showContext": "แสดงบริบทที่ดึงมา",
         "hideContext": "ซ่อนบริบทที่ดึงมา",
@@ -22267,7 +22268,7 @@
         "healthyLabel": "healthy ≥ {threshold}",
         "notScored": "Not scored",
         "dragToScore": "drag to score",
-        "priorScores": "ผู้ตรวจสอบอื่น",
+        "priorScores": "ผู้ตรวจสอบคนอื่น",
         "priorScoresHint": "How other reviewers scored it — open after forming your own view",
         "commentLabel": "Comment",
         "commentPlaceholder": "Notes for other reviewers...",
@@ -22277,16 +22278,16 @@
         "submitted": "Review submitted",
         "submitError": "Failed to submit review",
         "distill": {
-          "title": "กลั่นเป็นชุดข้อมูล",
+          "title": "สกัดเป็นชุดข้อมูล",
           "action": "Dataset",
           "hint": "Write the answer this item SHOULD have produced. It becomes the golden output; the input is taken from the reviewed trace.",
           "datasetLabel": "Dataset",
           "datasetPlaceholder": "เลือกชุดข้อมูล...",
           "noDatasets": "No datasets yet — create one from the Datasets page first.",
-          "expectedLabel": "ผลลัพธ์ที่คาดหวัง",
+          "expectedLabel": "เอาต์พุตที่คาดหวัง",
           "expectedPlaceholder": "Write the output this item should have produced...",
-          "useOutput": "ใช้ผลลัพธ์ของโมเดล",
-          "confirm": "เพิ่มลงในชุดข้อมูล",
+          "useOutput": "ใช้เอาต์พุตของโมเดล",
+          "confirm": "เพิ่มในชุดข้อมูล",
           "success": "Distilled into the dataset",
           "updated": "Golden updated — this item was already in that dataset",
           "openDataset": "เปิดชุดข้อมูล",
@@ -22444,7 +22445,7 @@
         "taskTypeLabel": "ประเภทงาน",
         "taskTypeInline": "พรอมต์แบบอินไลน์",
         "taskTypeInlineHelp": "Run a prompt you write here against a provider.",
-        "taskTypePromptRef": "พรอมต์แบบมีการจัดการ",
+        "taskTypePromptRef": "พรอมต์แบบจัดการ",
         "taskTypePromptRefHelp": "Pin an immutable managed Prompt version.",
         "taskTypeRemote": "งานระยะไกล",
         "taskTypeRemoteHelp": "Call your own HTTP service to produce outputs.",
@@ -22452,7 +22453,7 @@
         "remoteTaskPlaceholder": "Pick a published task",
         "remoteTaskHelp": "Pinned at this version. Publishing a new version later never changes this run.",
         "remoteTaskEmpty": "No remote task has a published version yet. Publish one and pass its test connection before an experiment can use it.",
-        "managedPromptLabel": "พรอมต์แบบมีการจัดการ",
+        "managedPromptLabel": "พรอมต์แบบจัดการ",
         "managedPromptPlaceholder": "เลือกพรอมต์",
         "promptResolveBy": "Resolve by",
         "promptResolve": "Resolve",
@@ -22467,7 +22468,7 @@
         "promptTemperatureOverrideActive": "Overrides Prompt parameters.",
         "promptTemperatureOverrideInherited": "Using Prompt parameters.",
         "taskTimeoutLabel": "Timeout (seconds)",
-        "taskConcurrencyLabel": "จำนวนพร้อมกันสูงสุด",
+        "taskConcurrencyLabel": "จำนวนงานพร้อมกันสูงสุด",
         "taskOverrideHelp": "Overrides the task's published value for this run."
       },
       "columns": {
@@ -22480,7 +22481,7 @@
         "actions": "การดำเนินการ"
       },
       "datasetFilterPlaceholder": "ชุดข้อมูลทั้งหมด",
-      "nameSearchPlaceholder": "ค้นหาตามชื่อ",
+      "nameSearchPlaceholder": "ค้นหาด้วยชื่อ",
       "toggleGroup": "สลับกลุ่มชุดข้อมูล",
       "addToDataset": "เพิ่ม",
       "detail": {
@@ -22521,13 +22522,13 @@
         },
         "saveAsPrompt": "บันทึกเป็นพรอมต์",
         "openPrompt": "เปิดพรอมต์",
-        "retryFailed": "ลองใหม่สล็อตที่ล้มเหลว",
+        "retryFailed": "ลองใหม่ช่องที่ล้มเหลว",
         "loadError": "Failed to load the experiment",
         "skippedCount": "{count} skipped",
         "datasetVersion": "{dataset} v{version}",
         "taskType": {
           "inline_prompt": "พรอมต์แบบอินไลน์",
-          "prompt_ref": "พรอมต์แบบมีการจัดการ",
+          "prompt_ref": "พรอมต์แบบจัดการ",
           "remote": "Remote",
           "sdk": "SDK"
         },
@@ -22551,7 +22552,7 @@
         "clientScoreFooter": "{count} คะแนน · คีย์ {key} | {count} คะแนน · คีย์ {key}",
         "compare": "เปรียบเทียบ",
         "comparePicker": {
-          "title": "เปรียบเทียบกับ baseline",
+          "title": "เปรียบเทียบกับค่าพื้นฐาน",
           "hint": "This run becomes the candidate. Pick the baseline it is measured against — only runs on the same dataset can be compared.",
           "baselineLabel": "Baseline",
           "baselinePlaceholder": "Select a baseline run",
@@ -22566,7 +22567,7 @@
         "searchPlaceholder": "Search input or output",
         "searchInputPlaceholder": "Search input",
         "statusFilter": "สถานะ",
-        "statusFilterAll": "ทุกสถานะ",
+        "statusFilterAll": "สถานะทั้งหมด",
         "sortByDispersion": "Sort by dispersion",
         "highDispersionBadge": "High",
         "trialNumber": "Trial {n}"
@@ -22578,12 +22579,12 @@
         "nextRow": "แถวถัดไป",
         "rowPosition": "Row {index} of {total}",
         "input": "Input",
-        "expectedOutput": "เอาต์พุตที่คาดหวัง",
+        "expectedOutput": "ผลลัพธ์ที่คาดหวัง",
         "output": "Output",
         "notProvided": "Not provided",
         "trials": "Trials",
         "trial": "Trial {index}",
-        "retryFailedSlot": "ลองใหม่สล็อตที่ล้มเหลว",
+        "retryFailedSlot": "ลองใหม่ช่องที่ล้มเหลว",
         "viewTrace": "ดูเทรซ",
         "scores": "Scores",
         "dimension": "Dimension",
@@ -22596,7 +22597,7 @@
         "noDataAvailable": "ไม่มีข้อมูลที่จะแสดง",
         "copyInput": "คัดลอกอินพุต",
         "copyOutput": "คัดลอกเอาต์พุต",
-        "copyExpected": "คัดลอกเอาต์พุตที่คาดหวัง",
+        "copyExpected": "คัดลอกผลลัพธ์ที่คาดหวัง",
         "copied": "{type} copied to clipboard",
         "copyFailed": "Failed to copy to clipboard",
         "execution": "Execution",
@@ -22662,9 +22663,9 @@
         "rowDrawer": {
           "fallbackTitle": "แถวการเปรียบเทียบ",
           "input": "Input",
-          "expectedOutput": "เอาต์พุตที่คาดหวัง",
+          "expectedOutput": "ผลลัพธ์ที่คาดหวัง",
           "fromDataset": "จากชุดข้อมูล",
-          "outputHeading": "เอาต์พุต · baseline เทียบ candidate",
+          "outputHeading": "เอาต์พุต · ค่าพื้นฐานเทียบกับแคนดิเดต",
           "scores": "Scores",
           "dimension": "Dimension",
           "change": "Change",
@@ -22750,7 +22751,7 @@
         "fallbackTitle": "Dataset",
         "meta": "{count} items · updated {updated}",
         "loadError": "Failed to load dataset",
-        "tryInPlayground": "ลองใน Playground",
+        "tryInPlayground": "ลองใช้ในพื้นที่ทดลอง",
         "tabs": {
           "items": "Items",
           "experiments": "Experiments"
@@ -22767,8 +22768,8 @@
           "sizeError": "CSV file must be 10 MiB or smaller"
         },
         "columns": {
-          "input": "อินพุต (ผ่านการทำให้บริสุทธิ์)",
-          "expectedOutput": "เอาต์พุตที่คาดหวัง",
+          "input": "อินพุต (ทำให้บริสุทธิ์แล้ว)",
+          "expectedOutput": "ผลลัพธ์ที่คาดหวัง",
           "source": "Source",
           "tags": "Tags",
           "version": "เวอร์ชันชุดข้อมูล",
@@ -22788,10 +22789,10 @@
           "sourceSection": "Source",
           "sourceTrace": "Trace",
           "sourceSpan": "Span",
-          "sourceReview": "การส่งเพื่อรีวิว",
+          "sourceReview": "การส่งเพื่อตรวจทาน",
           "sourceImport": "นำเข้าจาก",
           "inputSection": "Input",
-          "expectedSection": "เอาต์พุตที่คาดหวัง",
+          "expectedSection": "ผลลัพธ์ที่คาดหวัง",
           "editNewVersion": "แก้ไข · เวอร์ชันใหม่",
           "tagsSection": "Tags",
           "noTags": "ไม่มีแท็ก",
@@ -22809,7 +22810,7 @@
           "editTitle": "แก้ไขรายการ",
           "inputLabel": "Input",
           "inputPlaceholder": "The input given to the model...",
-          "expectedLabel": "เอาต์พุตที่คาดหวัง",
+          "expectedLabel": "ผลลัพธ์ที่คาดหวัง",
           "expectedPlaceholder": "The golden answer this input should produce...",
           "versionNote": "Changing the expected output creates a new version of this item.",
           "errors": {
@@ -23005,19 +23006,19 @@
       "referencedBy": "{count} experiment | {count} experiments",
       "edit": "แก้ไข",
       "delete": {
-        "title": "ลบงานรีโมต",
+        "title": "ลบงานระยะไกล",
         "message": "Delete the {name} remote task? Its published versions stay for history but stop being referenceable, so any experiment pinned to one will fail to start.",
         "success": "Remote task deleted",
         "error": "Could not delete the remote task"
       },
       "form": {
-        "createTitle": "สร้างงานรีโมตใหม่",
-        "editTitle": "แก้ไขงานรีโมต",
-        "backTo": "งานรีโมต",
+        "createTitle": "สร้างงานระยะไกลใหม่",
+        "editTitle": "แก้ไขงานระยะไกล",
+        "backTo": "งานระยะไกล",
         "identitySection": "Identity",
         "endpointSection": "Endpoint",
         "authSection": "Auth",
-        "contractSection": "ข้อกำหนดคำขอ",
+        "contractSection": "สัญญาคำขอ",
         "limitsSection": "Limits",
         "signingSection": "การลงนามคำขอ",
         "nameLabel": "ชื่อ",
@@ -23034,14 +23035,14 @@
         "tokenPlaceholder": "Pasted once, stored encrypted",
         "usernameLabel": "Username",
         "passwordLabel": "รหัสผ่าน",
-        "headerNameLabel": "ชื่อเฮดเดอร์",
+        "headerNameLabel": "ชื่อส่วนหัว",
         "headerNamePlaceholder": "x-api-key",
-        "headersLabel": "เฮดเดอร์ที่กำหนดเอง",
+        "headersLabel": "ส่วนหัวที่กำหนดเอง",
         "headerKeyPlaceholder": "x-team",
         "headerValuePlaceholder": "search",
-        "addHeader": "เพิ่มเฮดเดอร์",
-        "removeHeader": "ลบเฮดเดอร์",
-        "templateLabel": "เทมเพลตบอดี",
+        "addHeader": "เพิ่มส่วนหัว",
+        "removeHeader": "ลบส่วนหัว",
+        "templateLabel": "เทมเพลตเนื้อหา",
         "templateHelp": "Rendered as JSON for every row. Only the placeholders below are understood; anything else is rejected when you save.",
         "templateVariables": "Placeholders",
         "insertPlaceholder": "Insert {name}",
@@ -23049,7 +23050,7 @@
         "responsePathHelp": "Where to read the produced output from your service's JSON response. A root, dotted fields, quoted bracket steps, and numeric indexes.",
         "timeoutLabel": "Timeout (seconds)",
         "attemptsLabel": "จำนวนครั้งสูงสุด",
-        "concurrencyLabel": "จำนวนงานพร้อมกันสูงสุด",
+        "concurrencyLabel": "จำนวนพร้อมกันสูงสุด",
         "limitsHelp": "Overridable per experiment.",
         "signingToggle": "ลงนามทุกคำขอ",
         "signingKeyLabel": "คีย์ลงนาม",
@@ -23095,7 +23096,7 @@
         "keyLabel": "Key",
         "copy": "คัดลอกคีย์",
         "copied": "Copied",
-        "done": "บันทึกไว้แล้ว"
+        "done": "บันทึกเรียบร้อยแล้ว"
       },
       "testPanel": {
         "title": "ทดสอบการเชื่อมต่อ",
@@ -23119,7 +23120,7 @@
         "statusCode": "สถานะ",
         "latency": "Latency",
         "output": "เอาต์พุตที่แยกออกมา",
-        "rawRequest": "คำขอที่ส่งไป",
+        "rawRequest": "คำขอที่ส่ง",
         "idle": "คำขอที่ส่งไปและเอาต์พุตที่แยกออกมาจะปรากฏที่นี่เมื่อคุณรันการทดสอบ",
         "disabledHint": "Fill in the name and endpoint first.",
         "failure": {
@@ -23132,13 +23133,13 @@
         }
       },
       "detail": {
-        "backTo": "งานรีโมต",
+        "backTo": "งานระยะไกล",
         "loadError": "Could not load the remote task",
         "tabs": {
           "overview": "ภาพรวม",
           "versions": "Versions",
           "signing": "Signing",
-          "usedBy": "ถูกใช้โดย"
+          "usedBy": "ใช้งานโดย"
         },
         "taskRefLabel": "Reference",
         "taskRefHint": "Experiments pin this exact string.",
@@ -23146,10 +23147,10 @@
         "copyRef": "คัดลอกข้อมูลอ้างอิง",
         "copied": "Copied",
         "configTitle": "Configuration",
-        "headersTitle": "เฮดเดอร์ที่กำหนดเอง",
+        "headersTitle": "ส่วนหัวที่กำหนดเอง",
         "headersNone": "No custom headers.",
         "headerSecret": "Secret",
-        "templateTitle": "เทมเพลตบอดี",
+        "templateTitle": "เทมเพลตเนื้อหา",
         "templateDefault": "Using the default body.",
         "verificationError": "Last test connection failed",
         "fields": {
@@ -23160,7 +23161,7 @@
           "responsePath": "พาธเอาต์พุต",
           "timeout": "Timeout",
           "attempts": "จำนวนครั้งสูงสุด",
-          "concurrency": "จำนวนงานพร้อมกันสูงสุด",
+          "concurrency": "จำนวนพร้อมกันสูงสุด",
           "signing": "Signing",
           "verifiedAt": "Verified",
           "createdAt": "Created",
@@ -23187,7 +23188,7 @@
           "usedBySub": "experiments",
           "versions": "Versions",
           "versionsSub": "published",
-          "lastVerified": "ยืนยันล่าสุด",
+          "lastVerified": "ตรวจสอบล่าสุด",
           "lastVerifiedSub": "test connection",
           "never": "Never"
         },
@@ -23195,8 +23196,8 @@
           "identity": "Identity",
           "endpoint": "Endpoint และเมธอด",
           "authentication": "Authentication",
-          "headers": "เฮดเดอร์กำหนดเอง",
-          "body": "เนื้อหาคำขอ",
+          "headers": "เฮดเดอร์ที่กำหนดเอง",
+          "body": "บอดีของคำขอ",
           "contract": "การตอบสนองและขีดจำกัด",
           "reference": "Reference"
         },
@@ -23213,13 +23214,13 @@
         }
       },
       "testRun": {
-        "title": "การรันทดสอบ",
+        "title": "รอบทดสอบ",
         "hint": "Runs the latest published version against up to ten samples using its published contract. Nothing is recorded: no experiment, no execution records, no history.",
         "samplesLabel": "Samples",
         "addSample": "เพิ่มตัวอย่าง",
         "removeSample": "ลบตัวอย่าง",
         "samplePlaceholder": "Text, or a JSON value",
-        "run": "รันตัวอย่าง",
+        "run": "เรียกใช้ตัวอย่าง",
         "running": "Running…",
         "error": "The test run failed",
         "needsPublished": "Publish a version before running samples against it.",
@@ -23234,8 +23235,8 @@
         "resultsTitle": "Results"
       },
       "credentialsDialog": {
-        "open": "แทนที่ข้อมูลรับรอง",
-        "title": "แทนที่ข้อมูลรับรอง",
+        "open": "เปลี่ยนข้อมูลรับรอง",
+        "title": "เปลี่ยนข้อมูลรับรอง",
         "body": "The new value replaces the stored one in place. The task keeps its version, and the stored value is never shown.",
         "submit": "แทนที่",
         "success": "Credentials replaced",
@@ -23252,7 +23253,7 @@
         "keyIdLabel": "Key ID",
         "noKeyId": "No key ID",
         "createdAt": "Created",
-        "lastVerifiedAt": "ยืนยันล่าสุด",
+        "lastVerifiedAt": "ตรวจสอบล่าสุด",
         "graceExpiresAt": "สิ้นสุดระยะผ่อนผัน",
         "neverVerified": "Never verified",
         "rotate": "สร้างคีย์ที่เสนอ",
@@ -23264,7 +23265,7 @@
         "testPassed": "The candidate is accepted. You can activate it.",
         "testFailed": "Your service rejected the candidate, so it was not activated.",
         "testError": "Could not test the candidate",
-        "activate": "เปิดใช้งานคีย์ที่เสนอ",
+        "activate": "เปิดใช้คีย์ที่เสนอ",
         "activateSuccess": "Candidate activated. The previous key stays valid until the grace period ends.",
         "activateError": "Could not activate the candidate",
         "graceLabel": "ระยะผ่อนผัน",
@@ -23281,7 +23282,7 @@
     },
     "playground": {
       "title": "Playground",
-      "runAll": "รันทั้งหมด",
+      "runAll": "เรียกใช้ทั้งหมด",
       "runAllTooltip": "Run every variant",
       "recentDrafts": "ฉบับร่างล่าสุด",
       "recentDraftsSection": "This browser · last 10",
@@ -23293,7 +23294,7 @@
       "noVariables": "No {token} in the messages — add one to parameterize the input.",
       "unusedSampledValue": "Not yet referenced in a message: {tokens}. Type it into a message to use it.",
       "variablePlaceholder": "Value for {name}",
-      "addExpected": "+ เอาต์พุตที่คาดหวัง",
+      "addExpected": "+ ผลลัพธ์ที่คาดไว้",
       "expectedLabel": "Expected",
       "expectedPlaceholder": "The answer these prompts should reach",
       "expectedHint": "Scorers compare each answer against this",
@@ -23307,7 +23308,7 @@
       "variant": "Variant {label}",
       "variantLimit": "The bench holds at most {max} variants.",
       "duplicateVariant": "ทำสำเนาตัวแปร",
-      "resetVariant": "รีเซ็ตชุดทดสอบ",
+      "resetVariant": "รีเซ็ตแท่นทดสอบ",
       "removeVariant": "ลบตัวแปร",
       "runVariant": "Run",
       "createExperiment": "สร้างการทดลอง",
@@ -23345,7 +23346,7 @@
       "toolInvalidJson": "Parameters must be valid JSON.",
       "schema": "Schema",
       "schemaOn": "สคีมา · เปิด",
-      "schemaTitle": "เอาต์พุตแบบมีโครงสร้าง",
+      "schemaTitle": "ผลลัพธ์แบบมีโครงสร้าง",
       "schemaToggle": "Constrain output to a JSON schema",
       "schemaHelp": "Output renders with JSON formatting when a schema is set.",
       "schemaInvalidJson": "Schema must be valid JSON.",
@@ -23381,9 +23382,9 @@
       "windowCount": "{count} of {max} windows",
       "output": "Output",
       "reset": "รีเซ็ต",
-      "resetTitle": "รีเซ็ต Playground",
+      "resetTitle": "รีเซ็ตพื้นที่ทดลอง",
       "resetMessage": "Clear every variant, row, and output and start again? This cannot be undone.",
-      "resetVariantTitle": "รีเซ็ตชุดทดสอบ",
+      "resetVariantTitle": "รีเซ็ตแท่นทดสอบ",
       "resetVariantMessage": "Clear this bench's prompt and output? This can't be undone.",
       "scrollLeft": "เลื่อนไปทางซ้าย",
       "scrollRight": "เลื่อนไปทางขวา",
@@ -23396,8 +23397,8 @@
       "samplePrev": "รายการก่อนหน้า",
       "sampleNext": "รายการถัดไป",
       "sampleClear": "ล้างตัวอย่าง",
-      "sampleAgain": "สุ่มอีกครั้ง",
-      "variantSettings": "การตั้งค่าตัวแปร",
+      "sampleAgain": "สุ่มตัวอย่างอีกครั้ง",
+      "variantSettings": "การตั้งค่าโมเดล",
       "messageToolPlaceholder": "เลือกเครื่องมือ",
       "variablesCount": "Variables · {count}",
       "newValueTag": "New",
@@ -23418,7 +23419,7 @@
       "sharedTitle": "กำลังดูสแนปช็อตที่แชร์",
       "sharedBody": "Edits here stay in your browser and never change this link.",
       "sharedBodyBy": "Shared by {user}. Edits here stay in your browser and never change this link.",
-      "sharedContinue": "ดำเนินการต่อจากรายการนี้",
+      "sharedContinue": "ดำเนินการต่อจากนี้",
       "sharedContinued": "Working from a copy of the snapshot",
       "sharedLoadError": "Could not open that shared snapshot",
       "shareCopyFailed": "Could not copy the snapshot link",
@@ -23426,10 +23427,10 @@
       "scoreCount": "Score · {count}",
       "scorersLatest": "ตัวประเมินคะแนน · เวอร์ชันล่าสุด",
       "scorersEmpty": "No scorers in this organization yet. Create one under Evaluate → Scorers.",
-      "scorerReferenceBased": "แบบอ้างอิง",
+      "scorerReferenceBased": "แบบอิงข้อมูลอ้างอิง",
       "scorerNeedsReference": "Will be skipped — this bench has no expected output",
       "scorerNeedsTrace": "Reads execution spans, which a Playground run never produces",
-      "autoScore": "ประเมินคะแนนอัตโนมัติหลังการทำงาน",
+      "autoScore": "ให้คะแนนอัตโนมัติหลังการทำงาน",
       "autoScoreSaved": "Saved with the draft",
       "scoreCaveat": "Diagnostic scores on a single case — not a verdict. A scorer re-runs only when what it judges has changed.",
       "scoreNow": "Score",
@@ -23446,10 +23447,10 @@
       "sampleShowing": "Showing {from}–{to} of {total}",
       "sampleNoExpected": "No expected output",
       "sampleItem": "รายการที่จะโหลด",
-      "sampleFullView": "มุมมองเต็ม",
+      "sampleFullView": "มุมมองแบบเต็ม",
       "sampleBack": "กลับไปที่รายการ",
       "sampleInput": "Input",
-      "sampleExpected": "ผลลัพธ์ที่คาดไว้",
+      "sampleExpected": "ผลลัพธ์ที่คาดหวัง",
       "fromTrace": "From trace span {id}",
       "openInPlaygroundFailed": "Could not open this span in the Playground"
     },
@@ -23484,7 +23485,7 @@
     "importCategoriesRequired": "Categories (comma-separated) *",
     "importCategoriesPlaceholder": "good, ok, bad",
     "importTypeRequired": "Type *",
-    "importScoreConfigRequired": "การตั้งค่าคะแนน *",
+    "importScoreConfigRequired": "การกำหนดค่าคะแนน *",
     "importProviderRequired": "Provider *",
     "scoreConfigImport": {
       "mustBeJsonObject": "Score config {index}: must be a JSON object",
@@ -23503,7 +23504,7 @@
       "nameDuplicate": "Score config {index}: name \"{name}\" is used more than once in this import"
     },
     "scoreConfigLibrary": {
-      "searchPlaceholder": "ค้นหาการตั้งค่าคะแนน...",
+      "searchPlaceholder": "ค้นหาการกำหนดค่าคะแนน...",
       "scoreConfigsLabel": "{count} score config | {count} score configs",
       "selectedOfTotal": "{selected} of {total} selected"
     },
@@ -23561,7 +23562,7 @@
       "quality": "Quality",
       "jobs": "งานประเมินผล",
       "scorers": "Scorers",
-      "scoreConfigs": "การตั้งค่าคะแนน"
+      "scoreConfigs": "การกำหนดค่าคะแนน"
     },
     "quality": {
       "allAgents": "เอเจนต์ทั้งหมด",
@@ -23598,11 +23599,11 @@
       "table": {
         "searchPlaceholder": "Filter configs…",
         "openUnhealthy": "Open the unhealthy scores",
-        "configLink": "ดูการตั้งค่าคะแนน",
+        "configLink": "ดูการกำหนดค่าคะแนน",
         "averageRange": "average, {min} to {max}",
         "mostCommon": "most common · {count} of {total}",
         "columns": {
-          "scoreConfig": "การตั้งค่าคะแนน",
+          "scoreConfig": "การกำหนดค่าคะแนน",
           "health": "Health",
           "typicalScore": "Typical score",
           "unhealthy": "Unhealthy",
@@ -23681,7 +23682,7 @@
     "singular": {
       "jobs": "งานประเมินผล",
       "scorers": "Scorer",
-      "scoreConfigs": "การตั้งค่าคะแนน",
+      "scoreConfigs": "การกำหนดค่าคะแนน",
       "providers": "Provider"
     },
     "jobStatus": {
@@ -23703,7 +23704,7 @@
     "scorerTypeDialog": {
       "title": "สร้างตัวประเมินคะแนนใหม่",
       "intro": "Choose the scorer type. Both are first-class options — pick whichever fits how you want to author and run it.",
-      "llmJudgeTitle": "ตัวตัดสิน LLM",
+      "llmJudgeTitle": "ผู้ประเมิน LLM",
       "llmJudgeDescription": "Use a language model — via a Provider you've configured — to evaluate semantically.",
       "remoteTitle": "Remote",
       "remoteDescription": "Call your own HTTP endpoint — keep evaluation logic inside your environment."
@@ -23742,7 +23743,7 @@
       "ellipsis": "…",
       "booleanValues": "true / false",
       "detail": {
-        "eyebrow": "การตั้งค่าคะแนน",
+        "eyebrow": "การกำหนดค่าคะแนน",
         "statusActive": "Active",
         "statusInactive": "Inactive",
         "tabs": {
@@ -23770,7 +23771,7 @@
         "createdLabel": "Created",
         "updatedLabel": "Updated"
       },
-      "createTitle": "การตั้งค่าคะแนนใหม่",
+      "createTitle": "การกำหนดค่าคะแนนใหม่",
       "searchPlaceholder": "Search configs",
       "newButton": "New score config",
       "columns": {
@@ -23835,15 +23836,15 @@
         "maxNotGreaterThanMin": "Max must be greater than Min"
       },
       "import": {
-        "title": "นำเข้าการตั้งค่าคะแนน",
+        "title": "นำเข้าการกำหนดค่าคะแนน",
         "button": "Import",
         "customLabel": "Custom",
         "customSubtitle": "Import from JSON file or URL",
         "libraryLabel": "Library",
         "librarySubtitle": "Browse and import from curated catalog",
-        "libraryDrawerTitle": "คลังการตั้งค่าคะแนน",
-        "outputMessages": "ข้อความเอาต์พุต",
-        "creation": "การสร้างการตั้งค่าคะแนน",
+        "libraryDrawerTitle": "คลังการกำหนดค่าคะแนน",
+        "outputMessages": "ข้อความผลลัพธ์",
+        "creation": "การสร้างการกำหนดค่าคะแนน",
         "errors": {
           "title": "ข้อผิดพลาดในการตรวจสอบความถูกต้อง"
         }
@@ -23862,7 +23863,7 @@
         "promptSection": "พรอมต์ผู้ตัดสิน",
         "requestTemplateSection": "เทมเพลตคำขอ",
         "variablesSuffix": "ตัวแปร | ตัวแปร",
-        "outputSchemaSection": "สคีมาผลลัพธ์",
+        "outputSchemaSection": "สคีมาเอาต์พุต",
         "usedByEmpty": "No jobs or experiments reference this scorer yet.",
         "usedByExperiment": "Experiment",
         "versions": {
@@ -23874,7 +23875,7 @@
             "params": "Parameters",
             "producesScoreConfig": "การกำหนดค่าคะแนน",
             "referenceBased": "อิงตามข้อมูลอ้างอิง",
-            "outputSchema": "สคีมาผลลัพธ์"
+            "outputSchema": "สคีมาเอาต์พุต"
           }
         },
         "lastUpdated": "Last updated",
@@ -23984,7 +23985,7 @@
       "temperaturePlaceholder": "0",
       "temperatureHelp": "0 ถึง 2 เว้นว่างไว้เพื่อประเมินที่ 0",
       "promptLabel": "Judge prompt",
-      "includeReasoningLabel": "รวมการให้เหตุผล",
+      "includeReasoningLabel": "รวมเหตุผล",
       "includeReasoningHint": "The judge explains why it gave that score, saved with each result.",
       "decisionProviderNote": "Decision models return a score and reasoning only, so extra fields are not available.",
       "extraFieldsLabel": "ฟิลด์เมทาดาทาเพิ่มเติม",
@@ -24007,12 +24008,12 @@
         "typeBoolean": "boolean"
       },
       "authSection": "Authentication",
-      "headersSection": "ส่วนหัวแบบกำหนดเอง",
-      "requestBodySection": "บอดีของคำขอ",
+      "headersSection": "ส่วนหัวที่กำหนดเอง",
+      "requestBodySection": "เนื้อหาคำขอ",
       "remoteUrlLabel": "URL",
       "remoteEndpointPlaceholder": "https://eval.internal.corp/check",
       "remoteTimeoutLabel": "Timeout (ms)",
-      "remoteRetriesLabel": "จำนวนครั้งลองใหม่สูงสุด",
+      "remoteRetriesLabel": "จำนวนครั้งที่ลองใหม่สูงสุด",
       "remoteBackoffLabel": "Backoff",
       "remoteBackoff": {
         "exponential": "Exponential",
@@ -24099,7 +24100,7 @@
         "scorersSection": "Scorers",
         "scorersEmpty": "No scorers attached to this job yet.",
         "scorerUnknown": "(removed scorer)",
-        "scorerTypeLlmJudge": "LLM ผู้ประเมิน",
+        "scorerTypeLlmJudge": "ผู้ตัดสิน LLM",
         "scorerTypeRemote": "Remote",
         "producesPrefix": "Produces",
         "samplingSection": "Sampling",
@@ -24179,28 +24180,28 @@
         "executionError": "Execution error"
       },
       "empty": {
-        "title": "ยังไม่มีงานประเมินผล"
+        "title": "ยังไม่มีงานประมวลผลการประเมิน"
       },
       "descriptionPlaceholder": "What does this job monitor?",
       "samplingValueHelp": "Enter a rate between 0 and 1.",
       "samplingValuePreview": "Evaluates {percent}% of matched targets.",
       "samplingValueAllHelp": "Every matched target is evaluated.",
       "samplingHelp": "Runs after filtering, to control cost.",
-      "backTo": "งานประเมินผล",
-      "createTitle": "งานประเมินผลใหม่",
-      "editTitle": "อัปเดตงานประเมินผล",
+      "backTo": "งานประมวลผลการประเมิน",
+      "createTitle": "งานประมวลผลการประเมินใหม่",
+      "editTitle": "อัปเดตงานประมวลผลการประเมิน",
       "stepper": {
         "sampling": "Sampling"
       },
       "detailsSection": "รายละเอียด",
-      "targetSection": "เป้าหมายการประเมินผล",
+      "targetSection": "เป้าหมายการประเมิน",
       "filteringSection": "Filtering",
       "scorersSection": "Scorers and mapping",
       "nameLabel": "ชื่อ",
-      "namePlaceholder": "ตัวตรวจสอบความซื่อสัตย์ในโปรดักชัน",
+      "namePlaceholder": "ตัวตรวจสอบความซื่อตรงในโปรดักชัน",
       "streamLabel": "Stream",
       "streamPlaceholder": "เลือกสตรีม",
-      "targetScopeLabel": "ประเมินผลแต่ละรายการ",
+      "targetScopeLabel": "ประเมินแต่ละรายการ",
       "targetScopes": {
         "span": "Span",
         "trace": "Trace",
@@ -24250,7 +24251,7 @@
         }
       },
       "selector": {
-        "title": "สแปนใด (ไม่บังคับ)",
+        "title": "สแปนใดบ้าง (ไม่บังคับ)",
         "hint": {
           "trace": "Leave empty to include every span in the trace."
         }
@@ -27363,8 +27364,8 @@
         "true": "Normalized"
       },
       "scorerType": {
-        "llmjudge": "LLM ผู้ประเมิน",
-        "llm": "LLM ผู้ประเมิน",
+        "llmjudge": "ผู้ตัดสิน LLM",
+        "llm": "ผู้ตัดสิน LLM",
         "remote": "Remote",
         "code": "Code"
       },
@@ -28659,8 +28660,8 @@
     "sloDetail": "SLO Detail",
     "alertDetail": "Alert Detail",
     "editAlert": "Edit Alert",
-    "aiQueueDetail": "คิวคำอธิบาย",
-    "aiQueueReview": "การตรวจสอบคิวคำอธิบาย",
+    "aiQueueDetail": "คิวการใส่คำกำกับ",
+    "aiQueueReview": "การตรวจสอบคิวการใส่คำกำกับ",
     "aiDatasetDetail": "Dataset",
     "aiPromptCreate": "พรอมต์ใหม่",
     "aiPromptVersionCreate": "เวอร์ชันพรอมต์ใหม่",
@@ -28685,7 +28686,7 @@
     "regexPatterns": "Regex Patterns",
     "syntheticsLocations": "Synthetics Locations",
     "awsMarketplaceSetup": "AWS Marketplace Setup",
-    "aiMonitoring": "การตรวจสอบ AI",
+    "aiMonitoring": "การตรวจติดตาม AI",
     "slackLink": "Link Slack account",
     "slackLinkCallback": "Linking Slack account",
     "slackConnectCallback": "Signing in with Slack",
@@ -34618,11 +34619,11 @@
   },
   "aiBudgets": {
     "title": "การแจ้งเตือน",
-    "new": "การแจ้งเตือนต้นทุนใหม่",
-    "create": "สร้างการแจ้งเตือนต้นทุน",
-    "edit": "แก้ไขการแจ้งเตือนต้นทุน",
-    "save": "บันทึกการแจ้งเตือนต้นทุน",
-    "nameTaken": "มีการแจ้งเตือนต้นทุนชื่อ {name} อยู่แล้ว",
+    "new": "การแจ้งเตือนค่าใช้จ่ายใหม่",
+    "create": "สร้างการแจ้งเตือนค่าใช้จ่าย",
+    "edit": "แก้ไขการแจ้งเตือนค่าใช้จ่าย",
+    "save": "บันทึกการแจ้งเตือนค่าใช้จ่าย",
+    "nameTaken": "มีการแจ้งเตือนค่าใช้จ่ายชื่อ {name} อยู่แล้ว",
     "budget": "การแจ้งเตือน",
     "spentLimit": "ใช้ไป / ขีดจำกัด",
     "state": "สถานะ",
@@ -34634,14 +34635,14 @@
     },
     "readFailed": "ไม่สามารถอ่านค่าใช้จ่ายได้",
     "noAccess": "ไม่มีสิทธิ์เข้าถึง {stream}",
-    "legacyEdit": "สร้างในรูปแบบเก่า ต้องลบและสร้างใหม่อีกครั้งเพื่อแก้ไข",
-    "empty": "ยังไม่มีการแจ้งเตือนต้นทุน แต่ละรายการจะแจ้งเตือนที่ 80% และอยู่ในระดับวิกฤตที่ 100%",
-    "noStream": "ยังไม่มีสตรีมเทรซ LLM ในองค์กรนี้ การแจ้งเตือนต้นทุนจะอ่านค่าใช้จ่ายจากสตรีมดังกล่าว: โปรดส่งเทรซ LLM ก่อน",
-    "unpriced": "การเรียกใช้ {n} ครั้งไม่มีราคาในเดือนนี้ และไม่ถูกนับในการแจ้งเตือนค่าใช้จ่ายใด ๆ | การเรียกใช้ {n} ครั้งไม่มีราคาในเดือนนี้ และไม่ถูกนับในการแจ้งเตือนค่าใช้จ่ายใด ๆ",
+    "legacyEdit": "สร้างในรูปแบบเก่า ต้องลบและสร้างใหม่เพื่อแก้ไข",
+    "empty": "ยังไม่มีการแจ้งเตือนค่าใช้จ่าย แต่ละรายการจะเตือนที่ 80% และเป็นระดับวิกฤตที่ 100%",
+    "noStream": "ยังไม่มีสตรีมเทรซ LLM ในองค์กรนี้ การแจ้งเตือนค่าใช้จ่ายจะอ่านค่าใช้จ่ายจากสตรีมดังกล่าว: โปรดส่งเทรซ LLM ก่อน",
+    "unpriced": "{n} การเรียกไม่มีราคาในเดือนนี้ จะไม่ถูกนับในการแจ้งเตือนค่าใช้จ่ายใด ๆ | {n} การเรียกไม่มีราคาในเดือนนี้ จะไม่ถูกนับในการแจ้งเตือนค่าใช้จ่ายใด ๆ",
     "name": "ชื่อ",
     "limits": "สิ่งที่จำกัด",
-    "noValues": "ไม่พบข้อมูลใด ๆ ในสตรีมนี้ในช่วง 30 วันที่ผ่านมา พิมพ์ค่าเพื่อตั้งการแจ้งเตือนสำหรับค่านี้",
-    "fieldMissing": "สตรีม {stream} ยังไม่มีฟิลด์ {field} การแจ้งเตือนค่าใช้จ่ายกำหนดขอบเขตได้เฉพาะกับฟิลด์ที่มีอยู่ในสตรีมเท่านั้น",
+    "noValues": "ไม่พบข้อมูลใด ๆ ในสตรีมนี้ในช่วง 30 วันที่ผ่านมา พิมพ์ค่าเพื่อตั้งการแจ้งเตือน",
+    "fieldMissing": "สตรีม {stream} ยังไม่มีฟิลด์ {field} การแจ้งเตือนค่าใช้จ่ายสามารถกำหนดขอบเขตได้เฉพาะกับฟิลด์ที่มีอยู่ในสตรีมเท่านั้น",
     "limit": "วงเงิน (USD)",
     "period": "ระยะเวลา",
     "periods": {
@@ -34661,13 +34662,13 @@
     "valueScope": "{scope} = {value} · ต่อ {period} · {stream}",
     "spentOf": "{spent} / {limit} · {pct}%",
     "spentEach": "{limit} ต่อรายการ · เกิน {over} จาก {keys} · มากที่สุด {largest}",
-    "destination": "แจ้งเตือนฉันผ่าน",
+    "destination": "แจ้งเตือนฉันที่",
     "destinationHelp": "ได้รับทั้งสองระดับ: คำเตือนที่ 80% วิกฤตที่ 100% เว็บฮุกของเกตเวย์จะหยุดการเรียกเมื่อถึงระดับวิกฤต",
     "folderDescription": "การแจ้งเตือนค่าใช้จ่าย (คำเตือนที่ 80%, วิกฤตที่ 100%)",
     "created": "สร้างการแจ้งเตือนค่าใช้จ่าย {name} แล้ว",
     "updated": "อัปเดตการแจ้งเตือนค่าใช้จ่าย {name} แล้ว",
     "deleteTitle": "ลบการแจ้งเตือนค่าใช้จ่าย {name} หรือไม่",
-    "deleteMessage": "เกตเวย์ที่รอรับสัญญาณจากการแจ้งเตือนนี้จะไม่ได้รับสัญญาณอีกต่อไป | เกตเวย์ที่รอรับสัญญาณจากการแจ้งเตือน {count} รายการนี้จะไม่ได้รับสัญญาณอีกต่อไป",
+    "deleteMessage": "เกตเวย์ที่รับฟังการแจ้งเตือนนี้จะไม่ได้รับสัญญาณอีกต่อไป | เกตเวย์ที่รับฟังการแจ้งเตือน {count} รายการของตนจะไม่ได้รับสัญญาณอีกต่อไป",
     "deleted": "ลบการแจ้งเตือนค่าใช้จ่าย {name} แล้ว"
   },
   "releaseWatch": {
@@ -34700,9 +34701,9 @@
     "subtitle": "อ่านสแปน gen_ai ของสตรีมที่คุณเลือก",
     "stream": "สตรีมเทรซ",
     "noTraceStream": "ยังไม่มีสตรีมเทรซ ส่งสแปน gen_ai ไปยังสตรีมเทรซ แล้วติดตั้งการแจ้งเตือนที่อ่านสตรีมนั้น",
-    "destination": "แจ้งเตือนฉันผ่าน",
+    "destination": "แจ้งเตือนฉันที่",
     "noDestination": "ไม่มีปลายทาง (เพิ่มภายหลังได้)",
-    "reliabilityRules": "การแจ้งเตือนด้านความเสถียร (Reliability) · หนึ่งแถวต่อเทรซ เอเจนต์ และเครื่องมือ",
+    "reliabilityRules": "การแจ้งเตือนความเสถียร (Reliability) · หนึ่งแถวต่อเทรซ เอเจนต์ และเครื่องมือ",
     "templates": "การแจ้งเตือน AI · หนึ่งแถวต่อเอเจนต์ โมเดล หรือการกำหนดค่า",
     "runsNow": "ทำงานทันที",
     "install": "สร้างการแจ้งเตือน {n} รายการ | สร้างการแจ้งเตือน {n} รายการ",
@@ -34713,10 +34714,10 @@
     "update": "อัปเดตการแจ้งเตือน {n} รายการ | อัปเดตการแจ้งเตือน {n} รายการ",
     "installAndUpdate": "สร้าง {n} อัปเดต {m}",
     "updatedAll": "อัปเดตการแจ้งเตือน {n} รายการแล้ว | อัปเดตการแจ้งเตือน {n} รายการแล้ว",
-    "skipped": "การแจ้งเตือน {n} รายการมีอยู่แล้วและถูกข้าม | การแจ้งเตือน {n} รายการมีอยู่แล้วและถูกข้าม",
-    "nothingToAdd": "การแจ้งเตือนทุกรายการที่สามารถทำงานได้มีอยู่แล้ว ส่วนอีก {waiting} รายการรอข้อมูลอยู่",
+    "skipped": "{n} มีอยู่แล้วและถูกข้าม | {n} มีอยู่แล้วและถูกข้าม",
+    "nothingToAdd": "การแจ้งเตือนที่สามารถทำงานได้ทั้งหมดมีอยู่แล้ว ส่วนอีก {waiting} รายการกำลังรอข้อมูล",
     "folderDescription": "การแจ้งเตือนเอเจนต์ AI",
-    "installedAll": "สร้างการแจ้งเตือน {n} รายการใน {folder} | สร้างการแจ้งเตือน {n} รายการใน {folder}",
+    "installedAll": "สร้างการแจ้งเตือน {n} รายการใน {folder} แล้ว | สร้างการแจ้งเตือน {n} รายการใน {folder} แล้ว",
     "installedSome": "สร้างการแจ้งเตือน {n} รายการแล้ว ไม่ได้สร้าง: {failed} | สร้างการแจ้งเตือน {n} รายการแล้ว ไม่ได้สร้าง: {failed}",
     "installFailed": "ไม่สามารถสร้างการแจ้งเตือนได้: {reason}",
     "waits": {
@@ -34767,11 +34768,11 @@
       },
       "scoreDrop": {
         "title": "คะแนนลดลง",
-        "when": "LLM ผู้ประเมินให้ผลล้มเหลวมากกว่า 25% ของการทำงานในหนึ่งวัน (10+ การทำงาน)"
+        "when": "ผู้ตัดสิน LLM ล้มเหลวมากกว่า 25% ของการทำงานในหนึ่งวัน (10+ การทำงาน)"
       },
       "evaluatorLag": {
         "title": "ความล่าช้าของตัวประเมิน",
-        "when": "คะแนนมาถึงหลังจากเป้าหมายมากกว่า 30 นาที (p95)"
+        "when": "คะแนนมาถึงมากกว่า 30 นาทีหลังเป้าหมาย (p95)"
       }
     }
   },

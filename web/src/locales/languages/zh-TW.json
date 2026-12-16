@@ -410,7 +410,7 @@
       "actionDesc": "撰寫黃金輸入及其預期輸出"
     },
     "noDiscoveryItems": {
-      "title": "這裡沒有異常項目",
+      "title": "這裡沒有任何異常",
       "description": "此時間範圍內沒有異常項目。請擴大時間範圍，或切換標註佇列篩選條件，以查看您已初步分類的項目。"
     },
     "noTraces": {
@@ -20009,11 +20009,11 @@
       "matchAllEmpty": {
         "title": "找不到 Span",
         "description": "在所選時間範圍內沒有任何內容符合此查詢。此串流可能沒有已填入的全文欄位，因此 match_all 可能沒有可搜尋的內容。",
+        "descriptionNoMatch": "在所選時間範圍內沒有任何項目符合此查詢。match_all 僅搜尋全文欄位，因此文字可能位於其他欄位。",
         "searchOneField": "改為搜尋單一欄位",
         "searchOneFieldDesc": "執行 {call}"
       },
       "strayKeyword": "伺服器會忽略串流名稱與 WHERE 之間的 {word}。請將其移除，或把條件移到 WHERE 中。",
-      "joinLongRange": "超過 1 小時的 JOIN 可能導致記憶體不足。若查詢失敗，請縮小時間範圍。",
       "partialResults": "結果已在列數上限被截斷，因此缺少部分列。請加上 LIMIT 或縮小查詢範圍。",
       "allFieldsNote": "串流結構定義之外的欄位儲存在 {column} 中。請使用 json_get_str({column}, 'field')。",
       "maybeInAll": "此欄位可能儲存在 {column} 中"
@@ -20060,6 +20060,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "外層 WHERE",
         "bothSidesWhere": "跨兩側的 WHERE",
+        "rightWhere": "聯結資料表上的 WHERE",
         "join": "聯結"
       }
     },
@@ -20319,11 +20320,11 @@
       "viewCollapsed": "收合",
       "viewPretty": "美化",
       "rail": {
-        "slowestTurns": "最慢輪次",
+        "slowestTurns": "最慢的輪次",
         "costHotspots": "成本熱點",
         "toolHotspots": "工具熱點",
         "call": "{n} 次呼叫 | {n} 次呼叫",
-        "usedIn": "使用於",
+        "usedIn": "用於",
         "noTools": "此工作階段沒有工具呼叫",
         "noCost": "此工作階段沒有成本",
         "toolsFailed": "略過 {n} 個 Span 載入失敗的回合 | 略過 {n} 個 Span 載入失敗的回合"
@@ -20339,30 +20340,30 @@
       "kpiSub": {
         "turns": "完整工作階段 · {duration}",
         "turnsLoaded": "已載入最新 {loaded} 筆 · {duration}",
-        "errorsLead": "{errors} / {total} · 輪次",
-        "errorsLeadLoaded": "{errors} / {total} · 已載入輪次",
-        "errorsLeadMany": "{errors} / {total} 輪次",
-        "errorsLeadManyLoaded": "{errors} / {total} 已載入輪次",
+        "errorsLead": "{total} 個輪次中有 {errors} 個 · ",
+        "errorsLeadLoaded": "已載入的 {total} 個輪次中有 {errors} 個 · ",
+        "errorsLeadMany": "{total} 個輪次中有 {errors} 個",
+        "errorsLeadManyLoaded": "已載入的 {total} 個輪次中有 {errors} 個",
         "filterErrors": "篩選錯誤",
         "resetFilters": "重設篩選條件",
-        "errorsNone": "無錯誤 · {total} 輪次 | 無錯誤 · {total} 輪次",
-        "errorsNoneLoaded": "無錯誤 · 已載入 {total} 輪次 | 無錯誤 · 已載入 {total} 輪次",
+        "errorsNone": "無錯誤 · {total} 個輪次 | 無錯誤 · {total} 個輪次",
+        "errorsNoneLoaded": "無錯誤 · 已載入 {total} 個輪次 | 無錯誤 · 已載入 {total} 個輪次",
         "latencyLead": "平均輪次 {avg} · 最慢 {slowest}",
         "costLead": "峰值 {peak}",
         "tokens": "{ratio}% 已快取",
         "cacheImpact": "{impact} · 讀取 {tokens} tok",
         "cacheHits": "· {calls} 次呼叫中 {hits} 次命中",
         "cacheEstimate": "淨影響包含快取讀取和快取建立成本。",
-        "cacheImpactTooltipTitle": "快取成本明細",
+        "cacheImpactTooltipTitle": "快取成本細項",
         "actualCost": "實際成本",
-        "estimatedWithoutCache": "無快取估計值",
+        "estimatedWithoutCache": "未使用快取的預估",
         "grossCacheReadSavings": "快取讀取節省總額",
         "cacheCreationCost": "快取建立成本",
-        "netCacheImpact": "淨快取影響"
+        "netCacheImpact": "快取淨影響"
       },
       "ribbon": {
-        "title": "工作階段帶狀圖",
-        "subtitle": "每輪次的成本、時長與 Token"
+        "title": "工作階段緞帶",
+        "subtitle": "每輪次的成本、時長與 token 數"
       },
       "conversation": "對話",
       "turnLabel": "輪次",
@@ -20537,8 +20538,8 @@
       "noAgentsDescription": "在選取的時間視窗中未偵測到任何 GenAI 代理。請嘗試更寬的範圍、切換至串流標籤，或在設定中設定代理對應。",
       "viewByStream": "依串流檢視",
       "totalCost": "總成本",
-      "totalTokens": "總 Token 數",
-      "totalTraces": "總追蹤數",
+      "totalTokens": "總 token 數",
+      "totalTraces": "追蹤總數",
       "p95Latency": "P95 延遲",
       "errorRate": "錯誤率",
       "timeAxis": "時間"
@@ -21515,10 +21516,10 @@
     "matchPatternField": "比對模式 (正規表示式) *",
     "matchPatternTooltip": "用於與攝取的模型名稱進行比對的正規表示式，以套用此定價規則。",
     "patternExamplesBtn": "檢視模式範例",
-    "patternExamplesTitle": "匹配模式範例",
+    "patternExamplesTitle": "比對模式範例",
     "patternExamplesDesc": "常見模型使用的正規表示式模式",
     "patternExamplesModelCol": "模型",
-    "patternExamplesPatternCol": "匹配模式",
+    "patternExamplesPatternCol": "比對模式",
     "copyPattern": "複製模式",
     "copied": "已複製！",
     "pricingTiers": "定價層級",
@@ -21795,9 +21796,9 @@
       "datasets": "資料集",
       "experiments": "實驗",
       "quality": "品質",
-      "evalJobs": "評估任務",
+      "evalJobs": "評估作業",
       "scorers": "評分器",
-      "scoreConfigs": "評分配置",
+      "scoreConfigs": "評分設定",
       "remoteTasks": "遠端任務",
       "playground": "遊樂場",
       "prompts": "提示詞",
@@ -21815,9 +21816,9 @@
       "promptVersionReference": "{name}{'@'}v{version}",
       "versionNumber": "v{version}",
       "deleted": "已刪除",
-      "openInPlayground": "在測試台開啟",
+      "openInPlayground": "在 Playground 中開啟",
       "createExperiment": "建立實驗",
-      "testInPlayground": "在測試台測試",
+      "testInPlayground": "在 Playground 中測試",
       "newVersion": "新版本",
       "createNewVersion": "建立新版本",
       "createVersion": "建立 v{version}",
@@ -22006,7 +22007,7 @@
       "settingsLoadError": "無法載入提示設定。",
       "versionLoadError": "無法載入提示詞版本。",
       "enterprisePlaygroundOnly": "Playground 僅適用於企業版。",
-      "saveAsPrompt": "儲存為提示詞",
+      "saveAsPrompt": "另存為提示詞",
       "destination": "目標",
       "nameInvalid": "請輸入名稱，只能使用小寫字母、數字、連字號或底線。",
       "bodyRequired": "儲存前請輸入提示詞內容。",
@@ -22034,11 +22035,11 @@
         "session": "工作階段"
       },
       "viaAnnotation": "註解",
-      "addDimension": "新增要評分的維度",
+      "addDimension": "新增評分維度",
       "addDimensionHint": "選擇任何你想評分的維度——在下方逐項填寫，一起檢視，然後一次全部儲存。",
       "searchDimensions": "搜尋維度...",
-      "toScore": "此標註中要評分",
-      "toScoreFilled": "此標註中要評分 · 已填寫 {filled}/{total}",
+      "toScore": "此標註中待評分",
+      "toScoreFilled": "此標註中待評分 · 已填 {filled}/{total}",
       "emptyTitle": "尚未新增任何維度。",
       "emptyBody": "在上面挑選任意多個維度，儲存前在這裡檢視。",
       "version": "v{version}",
@@ -22068,7 +22069,7 @@
           "expectedOutput": "寫下預期輸出"
         },
         "datasetLabel": "資料集",
-        "datasetPlaceholder": "選擇資料集...",
+        "datasetPlaceholder": "選取資料集...",
         "noDatasets": "尚無資料集——請先到「資料集」頁面建立。",
         "inputLabel": "輸入",
         "expectedLabel": "預期輸出",
@@ -22124,7 +22125,7 @@
         "issueCount": "({count})",
         "failsAtLeast": "{name} {value} · 未通過，需至少 {threshold}",
         "failsAtMost": "{name} {value} · 未通過，需至多 {threshold}",
-        "namedIssue": "{name} {value} · 失敗，需要 {rule}",
+        "namedIssue": "{name} {value} · 未通過，需要 {rule}",
         "failingScores": "未通過的評分",
         "failingCount": "{count} 項未通過",
         "failingScoresLabel": "{count} 個未通過評分：{names} | {count} 個未通過評分：{names}",
@@ -22133,7 +22134,7 @@
       },
       "inQueue": {
         "none": "未加入佇列",
-        "reviewed": "已審查",
+        "reviewed": "已審閱",
         "multiple": "在 {count} 個標註佇列中"
       },
       "addToQueue": "加入標註佇列",
@@ -22170,7 +22171,7 @@
       "columns": {
         "name": "名稱",
         "description": "描述",
-        "scoreConfigs": "評分配置",
+        "scoreConfigs": "評分設定",
         "targetDataset": "目標資料集",
         "progress": "進度",
         "updated": "已更新",
@@ -22186,11 +22187,11 @@
         "namePlaceholder": "例如 hallucination_review",
         "descriptionLabel": "描述",
         "descriptionPlaceholder": "說明此標註佇列的用途，以及由誰審查...",
-        "scoreConfigsLabel": "評分配置",
+        "scoreConfigsLabel": "評分設定",
         "scoreConfigsHint": "標註佇列會依據一或多個維度為項目評分。每個評分配置代表單一維度 — 選擇要綁定的配置，並將每個配置固定至某個版本。",
-        "addScoreConfig": "新增評分配置",
+        "addScoreConfig": "新增評分設定",
         "allScoreConfigsAdded": "所有評分配置都已新增。",
-        "loadingScoreConfigs": "正在載入評分配置...",
+        "loadingScoreConfigs": "正在載入評分設定...",
         "noScoreConfigs": "尚無評分配置——請先在評分配置中建立一個。",
         "targetDatasetLabel": "目標資料集",
         "targetDatasetNone": "無（僅審核）",
@@ -22202,7 +22203,7 @@
         "conditionAnd": "且",
         "operatorIs": "是",
         "operatorIsNot": "不是",
-        "conditionScorePlaceholder": "評分配置",
+        "conditionScorePlaceholder": "評分設定",
         "conditionValuePlaceholder": "數值",
         "pin": "固定版本",
         "versionLatest": "v{version}（最新）",
@@ -22212,14 +22213,14 @@
       "detail": {
         "fallbackTitle": "標註佇列",
         "loadError": "無法載入標註佇列項目",
-        "startReviewing": "開始審查",
-        "scoreConfigs": "評分配置 ({count})",
+        "startReviewing": "開始審閱",
+        "scoreConfigs": "評分設定 ({count})",
         "targetDataset": "目標資料集",
         "searchPlaceholder": "搜尋項目...",
         "allItems": "全部",
-        "inTrace": "在追蹤 {traceId} 中",
-        "reviewAgain": "再次審閱",
-        "emptyTitle": "沒有可審閱的項目",
+        "inTrace": "追蹤 {traceId} 中",
+        "reviewAgain": "再次檢視",
+        "emptyTitle": "沒有待檢視的項目",
         "emptyBody": "從 Discovery 或追蹤檢視將追蹤、Span 或工作階段加入此標註佇列。",
         "removeItemTitle": "移除項目",
         "removeItemMessage": "要從此標註佇列移除 {name} 嗎？其審查分數會保留。",
@@ -22264,17 +22265,17 @@
         "healthyLabel": "健康 ≥ {threshold}",
         "notScored": "未評分",
         "dragToScore": "拖曳以評分",
-        "priorScores": "其他審閱者",
+        "priorScores": "其他審查者",
         "priorScoresHint": "其他審核者的評分 — 在您形成自己的看法後開啟",
         "commentLabel": "留言",
         "commentPlaceholder": "給其他審核者的備註...",
         "dimensionsScored": "{scored}/{total} 個維度已評分",
         "skip": "跳過",
-        "submit": "完成並前往下一項",
+        "submit": "完成並前往下一筆",
         "submitted": "審核已提交",
         "submitError": "提交審核失敗",
         "distill": {
-          "title": "提煉至資料集",
+          "title": "精煉至資料集",
           "action": "資料集",
           "hint": "撰寫此項目應產生的答案。它將成為黃金輸出；輸入取自已審核的追蹤。",
           "datasetLabel": "資料集",
@@ -22381,7 +22382,7 @@
         "trialsHelp": "每列 1–10 次執行。成本會倍增。",
         "cloneTitle": "複製實驗",
         "cloneSubmit": "建立複本",
-        "cloneNameSuffix": "{name}（複本）",
+        "cloneNameSuffix": "{name} (複本)",
         "cloneDatasetLocked": "繼承自來源執行 — 比較只能在相同資料集上定義。",
         "systemPromptLabel": "系統訊息",
         "systemPromptPlaceholder": "在每一行之前傳送的選用指示。",
@@ -22441,7 +22442,7 @@
         "taskTypeLabel": "任務類型",
         "taskTypeInline": "內嵌提示詞",
         "taskTypeInlineHelp": "對提供者執行您在此撰寫的提示。",
-        "taskTypePromptRef": "受管提示詞",
+        "taskTypePromptRef": "託管提示詞",
         "taskTypePromptRefHelp": "鎖定不可變的受管理提示詞版本。",
         "taskTypeRemote": "遠端任務",
         "taskTypeRemoteHelp": "呼叫您自己的 HTTP 服務以產生輸出。",
@@ -22449,7 +22450,7 @@
         "remoteTaskPlaceholder": "選擇已發佈的任務",
         "remoteTaskHelp": "固定在此版本。之後發佈新版本絕不會變更此次執行。",
         "remoteTaskEmpty": "目前沒有遠端任務具有已發佈的版本。請先發佈一個並通過其測試連線，實驗才能使用它。",
-        "managedPromptLabel": "受管提示詞",
+        "managedPromptLabel": "託管提示詞",
         "managedPromptPlaceholder": "選擇提示詞",
         "promptResolveBy": "解析依據",
         "promptResolve": "解析",
@@ -22524,7 +22525,7 @@
         "datasetVersion": "{dataset} v{version}",
         "taskType": {
           "inline_prompt": "內嵌提示詞",
-          "prompt_ref": "受管提示詞",
+          "prompt_ref": "託管提示詞",
           "remote": "遠端",
           "sdk": "SDK"
         },
@@ -22569,7 +22570,7 @@
         "trialNumber": "試驗 {n}"
       },
       "rowDetail": {
-        "fallbackTitle": "實驗列",
+        "fallbackTitle": "實驗資料列",
         "snapshot": "快照 v{version}",
         "previousRow": "上一列",
         "nextRow": "下一列",
@@ -22628,8 +22629,8 @@
           "bucketUncompared": "未比較",
           "tileCost": "成本",
           "tileLatency": "延遲",
-          "tileScoreDimensionsRegressed": "退化的評分維度",
-          "tileWeakestScoreDimension": "最弱的評分維度",
+          "tileScoreDimensionsRegressed": "分數維度退化",
+          "tileWeakestScoreDimension": "最弱的分數維度",
           "ofScoreDimensions": "在 {total} 個聚合分數維度中",
           "noScoreDimensionMoved": "沒有分數維度變動",
           "unknownScoreDimension": "未知分數維度",
@@ -22657,7 +22658,7 @@
           "dimensionNoneComparedHint": "沒有任何一行在兩側都被測量。只在一個實驗中執行的行沒有可比較的起點，因此不會計入任何方向。"
         },
         "rowDrawer": {
-          "fallbackTitle": "比較列",
+          "fallbackTitle": "比較資料列",
           "input": "輸入",
           "expectedOutput": "預期輸出",
           "fromDataset": "來自資料集",
@@ -22694,7 +22695,7 @@
       }
     },
     "datasets": {
-      "searchPlaceholder": "搜尋資料集...",
+      "searchPlaceholder": "搜尋資料集…",
       "newButton": "新增資料集",
       "importButton": "匯入資料集",
       "loadError": "載入資料集失敗",
@@ -22747,12 +22748,12 @@
         "fallbackTitle": "資料集",
         "meta": "{count} 個項目 · 已更新 {updated}",
         "loadError": "載入資料集失敗",
-        "tryInPlayground": "在 Playground 中試用",
+        "tryInPlayground": "在遊樂場中試用",
         "tabs": {
           "items": "項目",
           "experiments": "實驗"
         },
-        "searchPlaceholder": "搜尋項目...",
+        "searchPlaceholder": "搜尋項目…",
         "csvImport": {
           "button": "匯入項目",
           "title": "匯入資料集項目",
@@ -22785,7 +22786,7 @@
           "sourceSection": "來源",
           "sourceTrace": "追蹤",
           "sourceSpan": "Span",
-          "sourceReview": "審核提交",
+          "sourceReview": "審查提交",
           "sourceImport": "匯入自",
           "inputSection": "輸入",
           "expectedSection": "預期輸出",
@@ -22825,7 +22826,7 @@
       "stream": "串流",
       "noAgentIdentity": "找不到 Agent 身分",
       "noAgentIdentityDescription": "這些 LLM Span 沒有 Agent 名稱，因此依串流呈現。請對應可指出 Agent 名稱的屬性，即可依 Agent 檢視。",
-      "noAgentIdentityAction": "開啟代理對應",
+      "noAgentIdentityAction": "開啟代理程式對應",
       "allAgents": "所有代理程式",
       "allEnvs": "所有環境"
     },
@@ -22836,7 +22837,7 @@
     },
     "panels": {
       "costTrend": {
-        "title": "依模型劃分的成本",
+        "title": "各模型成本",
         "axis": "成本"
       },
       "tokenTrend": {
@@ -22845,7 +22846,7 @@
         "output": "輸出"
       },
       "latencyByModel": {
-        "title": "依模型的 P95 延遲",
+        "title": "依模型 P95 延遲",
         "axis": "P95 延遲"
       },
       "tracesOverTime": {
@@ -22967,7 +22968,7 @@
     },
     "remoteTasks": {
       "searchPlaceholder": "搜尋任務",
-      "newButton": "新任務",
+      "newButton": "新增任務",
       "loadError": "無法載入遠端任務",
       "columns": {
         "name": "名稱",
@@ -22977,7 +22978,7 @@
         "auth": "驗證",
         "signing": "簽章",
         "status": "狀態",
-        "referencedBy": "被引用於",
+        "referencedBy": "引用者",
         "updated": "已更新",
         "actions": "動作"
       },
@@ -23008,15 +23009,15 @@
         "error": "無法刪除遠端任務"
       },
       "form": {
-        "createTitle": "新遠端任務",
+        "createTitle": "新增遠端任務",
         "editTitle": "編輯遠端任務",
         "backTo": "遠端任務",
         "identitySection": "身分",
         "endpointSection": "端點",
         "authSection": "驗證",
-        "contractSection": "請求契約",
+        "contractSection": "請求合約",
         "limitsSection": "限制",
-        "signingSection": "請求簽署",
+        "signingSection": "請求簽章",
         "nameLabel": "名稱",
         "namePlaceholder": "例如：rag-pipeline-staging",
         "descriptionLabel": "描述",
@@ -23048,13 +23049,13 @@
         "attemptsLabel": "最大嘗試次數",
         "concurrencyLabel": "最大並行數",
         "limitsHelp": "每個實驗皆可覆寫。",
-        "signingToggle": "簽署每個請求",
-        "signingKeyLabel": "簽署金鑰",
+        "signingToggle": "為每個請求簽章",
+        "signingKeyLabel": "簽章金鑰",
         "signingKeyOnce": "在測試連線前，將此金鑰複製到您的服務。您的服務會收到：",
         "regenerateKey": "產生新金鑰",
         "submit": "發布",
-        "submitRetry": "重試並發布",
-        "submitEdit": "發布變更",
+        "submitRetry": "重試並發佈",
+        "submitEdit": "發佈變更",
         "saveDraft": "儲存為草稿",
         "saveDraftBlocked": "含有憑證的工作無法儲存為草稿，因為之後無法重新開啟草稿。請改為以測試連線方式發布。",
         "publishedSuccess": "已發布為版本 {version}",
@@ -23086,7 +23087,7 @@
         "signingKeyRegenerated": "這是新的簽署金鑰。草稿中的金鑰並未保留。"
       },
       "generatedSigning": {
-        "title": "複製您的簽署金鑰",
+        "title": "複製您的簽章金鑰",
         "body": "此金鑰僅顯示一次，之後不再顯示。您的服務需要它來驗證簽章標頭。",
         "keyIdLabel": "金鑰 ID",
         "keyLabel": "金鑰",
@@ -23135,12 +23136,12 @@
           "overview": "總覽",
           "versions": "版本",
           "signing": "簽署",
-          "usedBy": "使用對象"
+          "usedBy": "使用方"
         },
         "taskRefLabel": "參考",
         "taskRefHint": "實驗會鎖定此確切字串。",
         "taskRefNone": "尚無可鎖定的內容。請先發佈版本。",
-        "copyRef": "複製參照",
+        "copyRef": "複製引用",
         "copied": "已複製",
         "configTitle": "組態",
         "headersTitle": "自訂標頭",
@@ -23164,7 +23165,7 @@
           "name": "名稱",
           "description": "描述",
           "url": "URL",
-          "requestSigning": "請求簽署"
+          "requestSigning": "請求簽章"
         },
         "versionsColumns": {
           "version": "版本",
@@ -23180,7 +23181,7 @@
         "discardDraftError": "無法捨棄草稿",
         "endpointPrefix": "端點：",
         "stats": {
-          "usedBy": "使用對象",
+          "usedBy": "使用於",
           "usedBySub": "實驗",
           "versions": "版本",
           "versionsSub": "已發佈",
@@ -23213,10 +23214,10 @@
         "title": "測試執行",
         "hint": "使用已發布的合約，對最多十個樣本執行最新發布的版本。不會記錄任何內容：沒有實驗、沒有執行記錄、沒有歷史。",
         "samplesLabel": "樣本",
-        "addSample": "新增範例",
-        "removeSample": "移除範例",
+        "addSample": "新增樣本",
+        "removeSample": "移除樣本",
         "samplePlaceholder": "文字或 JSON 值",
-        "run": "執行範例",
+        "run": "執行樣本",
         "running": "執行中…",
         "error": "測試執行失敗",
         "needsPublished": "請先發布版本，再對其執行樣本。",
@@ -23239,7 +23240,7 @@
         "error": "無法取代認證"
       },
       "signingPanel": {
-        "title": "簽章金鑰",
+        "title": "簽署金鑰",
         "hint": "輪換是四個步驟的交接：產生候選金鑰、證明您的服務接受它、啟用它，然後讓舊金鑰過期。",
         "disabled": "此工作的請求簽章已停用。請發布啟用簽章的新版本來開啟。",
         "loadError": "無法載入簽章狀態",
@@ -23280,7 +23281,7 @@
       "title": "遊樂場",
       "runAll": "全部執行",
       "runAllTooltip": "執行每個變體",
-      "recentDrafts": "最近的草稿",
+      "recentDrafts": "最近草稿",
       "recentDraftsSection": "此瀏覽器 · 最近 10 個",
       "draftVersus": "對比",
       "draftDatasetSample": "{dataset} 樣本",
@@ -23378,7 +23379,7 @@
       "windowCount": "{count} / {max} 個視窗",
       "output": "輸出",
       "reset": "重設",
-      "resetTitle": "重設測試場",
+      "resetTitle": "重設測試區",
       "resetMessage": "清除所有變體、資料列和輸出並重新開始？此操作無法復原。",
       "resetVariantTitle": "重設測試台",
       "resetVariantMessage": "清除此測試台的提示和輸出？此操作無法復原。",
@@ -23390,9 +23391,9 @@
       "systemMessageFixed": "系統訊息永遠位於第一個，且無法移除。",
       "toolUnnamed": "未命名的工具",
       "samplePosition": "{dataset} · 第 {index} 項，共 {total} 項",
-      "samplePrev": "上一個項目",
-      "sampleNext": "下一個項目",
-      "sampleClear": "清除範例",
+      "samplePrev": "上一項目",
+      "sampleNext": "下一項目",
+      "sampleClear": "清除樣本",
       "sampleAgain": "重新取樣",
       "variantSettings": "模型設定",
       "messageToolPlaceholder": "選擇工具",
@@ -23408,14 +23409,14 @@
       "shareTitle": "分享快照",
       "shareBody": "建立不可變的快照連結 — 之後的編輯不會變更它。組織中擁有此連結的任何人都可以檢視。",
       "shareFork": "若要反覆修改共用的快照，請開啟它並使用「從此繼續」— 這會將其分叉為新的本機草稿。",
-      "shareDontAsk": "不再顯示",
+      "shareDontAsk": "不要再顯示",
       "shareCreate": "建立快照連結",
       "shareCopied": "快照連結已複製到剪貼簿",
       "shareFailed": "無法建立快照連結",
-      "sharedTitle": "正在檢視分享的快照",
+      "sharedTitle": "檢視分享的快照",
       "sharedBody": "此處的編輯僅保留在您的瀏覽器中，永遠不會變更此連結。",
       "sharedBodyBy": "由 {user} 分享。此處的編輯僅保留在您的瀏覽器中，永遠不會變更此連結。",
-      "sharedContinue": "從此繼續",
+      "sharedContinue": "從此處繼續",
       "sharedContinued": "正在使用快照的副本",
       "sharedLoadError": "無法開啟該共用的快照",
       "shareCopyFailed": "無法複製快照連結",
@@ -23423,7 +23424,7 @@
       "scoreCount": "分數 · {count}",
       "scorersLatest": "評分器 · 最新版本",
       "scorersEmpty": "此組織中尚無評分器。請在「評估 → 評分器」下建立一個。",
-      "scorerReferenceBased": "以參考為基礎",
+      "scorerReferenceBased": "基於參考",
       "scorerNeedsReference": "將被跳過 — 此基準沒有預期輸出",
       "scorerNeedsTrace": "會讀取執行 Span，而 Playground 執行永遠不會產生",
       "autoScore": "執行後自動評分",
@@ -23444,7 +23445,7 @@
       "sampleNoExpected": "沒有預期輸出",
       "sampleItem": "要載入的項目",
       "sampleFullView": "完整檢視",
-      "sampleBack": "返回列表",
+      "sampleBack": "返回清單",
       "sampleInput": "輸入",
       "sampleExpected": "預期輸出",
       "fromTrace": "來自追蹤 Span {id}",
@@ -23481,7 +23482,7 @@
     "importCategoriesRequired": "類別（逗號分隔） *",
     "importCategoriesPlaceholder": "良好, 尚可, 不良",
     "importTypeRequired": "類型 *",
-    "importScoreConfigRequired": "評分設定 *",
+    "importScoreConfigRequired": "評分配置 *",
     "importProviderRequired": "提供者 *",
     "scoreConfigImport": {
       "mustBeJsonObject": "評分設定 {index}：必須是 JSON 物件",
@@ -23500,7 +23501,7 @@
       "nameDuplicate": "評分設定 {index}：名稱 \"{name}\" 在本次匯入中使用超過一次"
     },
     "scoreConfigLibrary": {
-      "searchPlaceholder": "搜尋評分設定...",
+      "searchPlaceholder": "搜尋評分配置...",
       "scoreConfigsLabel": "{count} 個評分設定 | {count} 個評分設定",
       "selectedOfTotal": "已選取 {selected} / {total} 個"
     },
@@ -23558,7 +23559,7 @@
       "quality": "品質",
       "jobs": "評估作業",
       "scorers": "評分器",
-      "scoreConfigs": "評分設定"
+      "scoreConfigs": "評分配置"
     },
     "quality": {
       "allAgents": "所有代理",
@@ -23595,11 +23596,11 @@
       "table": {
         "searchPlaceholder": "篩選設定…",
         "openUnhealthy": "開啟不健康的分數",
-        "configLink": "檢視評分設定",
+        "configLink": "檢視評分配置",
         "averageRange": "平均，{min} 至 {max}",
         "mostCommon": "最常見 · {count}／{total}",
         "columns": {
-          "scoreConfig": "評分設定",
+          "scoreConfig": "評分配置",
           "health": "健康狀態",
           "typicalScore": "典型分數",
           "unhealthy": "不健康",
@@ -23678,7 +23679,7 @@
     "singular": {
       "jobs": "評估作業",
       "scorers": "評分器",
-      "scoreConfigs": "評分設定",
+      "scoreConfigs": "評分配置",
       "providers": "供應商"
     },
     "jobStatus": {
@@ -23698,7 +23699,7 @@
       "testConnection": "測試連線"
     },
     "scorerTypeDialog": {
-      "title": "建立新的評分器",
+      "title": "建立新評分器",
       "intro": "選擇評分器類型。兩者都是一流的選項 — 請選擇最適合您編寫和執行方式的一種。",
       "llmJudgeTitle": "LLM 評審",
       "llmJudgeDescription": "透過您已設定的供應商使用語言模型進行語意評估。",
@@ -23739,7 +23740,7 @@
       "ellipsis": "…",
       "booleanValues": "true / false",
       "detail": {
-        "eyebrow": "評分設定",
+        "eyebrow": "評分配置",
         "statusActive": "使用中",
         "statusInactive": "未使用",
         "tabs": {
@@ -23767,7 +23768,7 @@
         "createdLabel": "建立時間",
         "updatedLabel": "更新時間"
       },
-      "createTitle": "新增評分設定",
+      "createTitle": "新評分配置",
       "searchPlaceholder": "搜尋設定",
       "newButton": "新增評分設定",
       "columns": {
@@ -23832,15 +23833,15 @@
         "maxNotGreaterThanMin": "最大值必須大於最小值"
       },
       "import": {
-        "title": "匯入評分設定",
+        "title": "匯入評分配置",
         "button": "匯入",
         "customLabel": "自訂",
         "customSubtitle": "從 JSON 檔案或 URL 匯入",
         "libraryLabel": "程式庫",
         "librarySubtitle": "從精選目錄瀏覽並匯入",
-        "libraryDrawerTitle": "評分設定庫",
+        "libraryDrawerTitle": "評分配置庫",
         "outputMessages": "輸出訊息",
-        "creation": "評分設定建立",
+        "creation": "建立評分配置",
         "errors": {
           "title": "驗證錯誤"
         }
@@ -23854,12 +23855,12 @@
         "providerUnknown": "未知",
         "modelLabel": "模型",
         "endpointLabel": "端點",
-        "producesSection": "產出分數設定",
+        "producesSection": "產生分數設定",
         "producesEmpty": "此評分器未寫入任何評分設定。",
         "promptSection": "評審提示詞",
         "requestTemplateSection": "請求範本",
         "variablesSuffix": "個變數 | 個變數",
-        "outputSchemaSection": "輸出結構描述",
+        "outputSchemaSection": "輸出結構",
         "usedByEmpty": "尚無工作或實驗參照此評分器。",
         "usedByExperiment": "實驗",
         "versions": {
@@ -23871,7 +23872,7 @@
             "params": "參數",
             "producesScoreConfig": "分數設定",
             "referenceBased": "基於參考",
-            "outputSchema": "輸出結構描述"
+            "outputSchema": "輸出結構"
           }
         },
         "lastUpdated": "上次更新",
@@ -23884,13 +23885,13 @@
           "configuration": "設定",
           "versions": "版本",
           "runs": "執行記錄",
-          "usedBy": "使用於"
+          "usedBy": "使用對象"
         },
         "kpis": {
           "totalRuns": "總執行次數（24 小時）",
           "successRate": "成功率",
           "avgLatency": "平均延遲",
-          "usedBy": "使用次數"
+          "usedBy": "使用對象"
         },
         "runs": {
           "empty": "此時段內無評分器執行記錄。",
@@ -23993,8 +23994,8 @@
         "namePlaceholder": "field_name",
         "descriptionPlaceholder": "LLM 應在此欄位放入什麼內容？",
         "addButton": "+ 新增欄位",
-        "previewSchema": "檢視產生的結構描述",
-        "schemaTitle": "產生的 JSON 結構描述",
+        "previewSchema": "檢視產生的結構",
+        "schemaTitle": "產生的 JSON 結構",
         "schemaLoading": "正在推導結構描述…",
         "schemaCopy": "複製",
         "schemaCopied": "已複製",
@@ -24090,13 +24091,13 @@
         "streamTypeLabel": "串流類型",
         "targetScopeLabel": "評估每個",
         "idleWindowLabel": "閒置視窗",
-        "maxAgeLabel": "最大時效",
+        "maxAgeLabel": "最大時長",
         "filterLabel": "篩選條件",
         "filterEmpty": "無篩選條件 — 每個 span 都會被評估",
         "scorersSection": "評分器",
         "scorersEmpty": "尚無評分器附加至此作業。",
         "scorerUnknown": "（已移除的評分器）",
-        "scorerTypeLlmJudge": "LLM 評判",
+        "scorerTypeLlmJudge": "LLM 評分模型",
         "scorerTypeRemote": "遠端",
         "producesPrefix": "產生",
         "samplingSection": "取樣",
@@ -24247,7 +24248,7 @@
         }
       },
       "selector": {
-        "title": "要評估哪些 Span（選填）",
+        "title": "哪些 Span（選填）",
         "hint": {
           "trace": "留空以包含追蹤中的每個 Span。"
         }
@@ -24326,7 +24327,7 @@
         "defaultSchemaHelp": "這些八個欄位會從每個匹配的區間中讀取。任何缺失的欄位會以空值傳入。",
         "fields": "欄位",
         "fieldsHelp": "只讀取這些欄位——其他都不會傳送給評分器。",
-        "maximumSpans": "最多 Span 數",
+        "maximumSpans": "Span 上限",
         "budget": "限制從追蹤中選取多少個區間。",
         "validation": {
           "name": "輸入選擇器名稱。",
@@ -24431,7 +24432,7 @@
   },
   "genAiAgentMapping": {
     "tabLabel": "代理程式對應",
-    "title": "代理程式對應",
+    "title": "Agent 對應",
     "identity": {
       "title": "代理程式身分欄位",
       "help": "OpenObserve 如何為每個代理程式命名，並讀取其環境與版本。它會先讀取標準屬性。當 Span 沒有該屬性時，會使用該 Span 所攜帶的第一個備用欄位。",
@@ -27360,8 +27361,8 @@
         "true": "已正規化"
       },
       "scorerType": {
-        "llmjudge": "LLM 評判",
-        "llm": "LLM 評判",
+        "llmjudge": "LLM 評分模型",
+        "llm": "LLM 評分模型",
         "remote": "遠端",
         "code": "程式碼"
       },
@@ -34619,7 +34620,7 @@
     "create": "建立成本警示",
     "edit": "編輯成本警示",
     "save": "儲存成本警示",
-    "nameTaken": "已有名為 {name} 的成本警示",
+    "nameTaken": "名稱為 {name} 的成本警示已存在",
     "budget": "警示",
     "spentLimit": "已支出 / 上限",
     "state": "狀態",
@@ -34631,14 +34632,14 @@
     },
     "readFailed": "無法讀取支出",
     "noAccess": "無權存取 {stream}",
-    "legacyEdit": "此警示以舊格式建立。請刪除後重新建立以進行編輯。",
+    "legacyEdit": "此警示以舊格式建立。請刪除後重新建立再編輯。",
     "empty": "尚無成本警示。每個警示會在 80% 時發出警告，並在 100% 時進入嚴重狀態。",
-    "noStream": "此組織尚無 LLM 追蹤串流。成本警示會從中讀取支出：請先傳送 LLM 追蹤。",
-    "unpriced": "本月有 {n} 次呼叫未定價。它未計入任何成本警示。 | 本月有 {n} 次呼叫未定價。它未計入任何成本警示。",
+    "noStream": "此組織尚無 LLM 追蹤串流。成本警示會從串流讀取支出：請先傳送 LLM 追蹤。",
+    "unpriced": "{n} 次呼叫本月沒有價格。不計入任何成本警示。 | {n} 次呼叫本月沒有價格。不計入任何成本警示。",
     "name": "名稱",
     "limits": "限制項目",
-    "noValues": "過去 30 天內，此串流中未見任何資料。請輸入值以對其警示。",
-    "fieldMissing": "串流 {stream} 尚無欄位 {field}。成本警示只能限定在串流中存在的欄位。",
+    "noValues": "過去 30 天在此串流中未看到任何內容。輸入值以對其設定警示。",
+    "fieldMissing": "串流 {stream} 尚無欄位 {field}。成本警示僅能限定於串流中存在的欄位。",
     "limit": "上限（USD）",
     "period": "期間",
     "periods": {
@@ -34658,13 +34659,13 @@
     "valueScope": "{scope} = {value} · 每{period} · {stream}",
     "spentOf": "{spent} / {limit} · {pct}%",
     "spentEach": "每個 {limit} · {keys} 個中有 {over} 個超支 · 最大 {largest}",
-    "destination": "通知我於",
+    "destination": "通知目標",
     "destinationHelp": "會收到兩個等級：80% 時警告，100% 時嚴重。閘道 webhook 會在嚴重時停止呼叫。",
-    "folderDescription": "成本警示（80% 時警告，100% 時嚴重）",
+    "folderDescription": "成本警示（80% 警告，100% 嚴重）",
     "created": "已建立成本警示 {name}",
     "updated": "已更新成本警示 {name}",
-    "deleteTitle": "刪除成本警示 {name}？",
-    "deleteMessage": "監聽此警示的閘道將不再收到訊號。 | 監聽其 {count} 個警示的閘道將不再收到訊號。",
+    "deleteTitle": "要刪除成本警示 {name} 嗎？",
+    "deleteMessage": "監聽它的閘道將不再收到訊號。 | 監聽其 {count} 個警示的閘道將不再收到訊號。",
     "deleted": "已刪除成本警示 {name}"
   },
   "releaseWatch": {
@@ -34697,23 +34698,23 @@
     "subtitle": "讀取您所選串流的 gen_ai Span",
     "stream": "追蹤串流",
     "noTraceStream": "尚無追蹤串流。將 gen_ai Span 傳送至追蹤串流，然後安裝讀取該串流的警示。",
-    "destination": "通知我於",
+    "destination": "通知目標",
     "noDestination": "沒有目標（稍後新增）",
-    "reliabilityRules": "可靠性警示 · 每個追蹤、代理與工具各一列",
-    "templates": "AI 警示 · 每個代理、模型或設定各一列",
+    "reliabilityRules": "可靠性警示 · 每個追蹤、代理與工具一行",
+    "templates": "AI 警示 · 每個代理、模型或設定一行",
     "runsNow": "立即執行",
     "install": "建立 {n} 個警示 | 建立 {n} 個警示",
-    "summary": "在資料夾 {folder} 中建立 {n} 個警示。其他 {waiting} 個等待資料，尚未建立。 | 在資料夾 {folder} 中建立 {n} 個警示。其他 {waiting} 個等待資料，尚未建立。",
+    "summary": "會在資料夾 {folder} 中建立 {n} 個警示。其餘 {waiting} 個正在等待資料，尚未建立。 | 會在資料夾 {folder} 中建立 {n} 個警示。其餘 {waiting} 個正在等待資料，尚未建立。",
     "installed": "已建立",
     "allInstalled": "全部已建立",
     "outdated": "已過期",
     "update": "更新 {n} 個告警 | 更新 {n} 個告警",
     "installAndUpdate": "建立 {n} 個，更新 {m} 個",
     "updatedAll": "已更新 {n} 個告警 | 已更新 {n} 個告警",
-    "skipped": "{n} 個已存在並已略過。 | {n} 個已存在並已略過。",
-    "nothingToAdd": "所有可執行的警示皆已存在。其他 {waiting} 個正在等待其資料。",
+    "skipped": "{n} 個已存在並略過。 | {n} 個已存在並略過。",
+    "nothingToAdd": "所有可執行的警示皆已存在。其餘 {waiting} 個正在等待資料。",
     "folderDescription": "AI 代理警示",
-    "installedAll": "已在 {folder} 建立 {n} 個警示 | 已在 {folder} 建立 {n} 個警示",
+    "installedAll": "已在 {folder} 中建立 {n} 個警示 | 已在 {folder} 中建立 {n} 個警示",
     "installedSome": "已建立 {n} 個警示。未建立：{failed} | 已建立 {n} 個警示。未建立：{failed}",
     "installFailed": "無法建立警示：{reason}",
     "waits": {
@@ -34764,11 +34765,11 @@
       },
       "scoreDrop": {
         "title": "分數下降",
-        "when": "評審將一天內超過 25% 的執行判定為失敗（10 次以上執行）"
+        "when": "評審將當日超過 25% 的執行評為失敗（10 次以上執行）"
       },
       "evaluatorLag": {
         "title": "評估器延遲",
-        "when": "分數在其目標之後超過 30 分鐘才送達（p95）"
+        "when": "分數在目標出現後超過 30 分鐘才送達（p95）"
       }
     }
   },

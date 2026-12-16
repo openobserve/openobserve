@@ -404,13 +404,13 @@
       "description": "Non ci sono dati da mostrare al momento."
     },
     "noDatasetItems": {
-      "title": "Nessun elemento ancora",
+      "title": "Ancora nessun elemento",
       "description": "Un elemento golden abbina un input all'output atteso. Aggiungine uno per iniziare a costruire questo dataset.",
       "action": "Aggiungi elemento",
       "actionDesc": "Scrivi un input golden e il suo output atteso"
     },
     "noDiscoveryItems": {
-      "title": "Nessun elemento non sano qui",
+      "title": "Nessuna anomalia qui",
       "description": "Nessun elemento non integro in questa finestra. Amplia l'intervallo di tempo o cambia il filtro della coda di annotazione per vedere gli elementi che hai già valutato."
     },
     "noTraces": {
@@ -20014,11 +20014,11 @@
       "matchAllEmpty": {
         "title": "Nessuno span trovato",
         "description": "Nessun risultato per questa query nella finestra selezionata. Lo stream potrebbe non avere campi full-text popolati, quindi match_all potrebbe non avere nulla da cercare.",
+        "descriptionNoMatch": "Nessun risultato per questa query nella finestra selezionata. match_all cerca solo nei campi full-text, quindi il testo potrebbe trovarsi in un altro campo.",
         "searchOneField": "Cerca invece in un singolo campo",
         "searchOneFieldDesc": "Esegue {call}"
       },
       "strayKeyword": "Il server ignora {word} tra il nome dello stream e WHERE. Rimuovilo oppure sposta la condizione nella WHERE.",
-      "joinLongRange": "Un JOIN su più di 1 ora può esaurire la memoria. Restringi l'intervallo di tempo se la query fallisce.",
       "partialResults": "Il risultato è stato troncato al limite di righe, quindi alcune righe mancano. Aggiungi un LIMIT o restringi la query.",
       "allFieldsNote": "I campi al di fuori dello schema dello stream sono memorizzati in {column}. Usa json_get_str({column}, 'field').",
       "maybeInAll": "Questo campo potrebbe essere memorizzato in {column}"
@@ -20065,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE esterno",
         "bothSidesWhere": "WHERE su entrambi i lati",
+        "rightWhere": "WHERE sulla tabella unita",
         "join": "join"
       }
     },
@@ -20317,7 +20318,7 @@
         "all": "Tutti"
       },
       "expandToView": "Espandi per visualizzare la risposta",
-      "noTurnsMatch": "Nessun turno corrisponde ai tuoi filtri",
+      "noTurnsMatch": "Nessun turno corrisponde ai filtri",
       "olderTurnsNotice": "Visualizzazione dei {loaded} turni più recenti su {total}. Totali, errori e hotspot riguardano i turni caricati.",
       "loadOlderTurns": "Carica turni precedenti",
       "loadOlderTurnsFailed": "Impossibile caricare i turni precedenti",
@@ -20325,11 +20326,11 @@
       "viewPretty": "Formattato",
       "rail": {
         "slowestTurns": "Turni più lenti",
-        "costHotspots": "Hotspot di costo",
-        "toolHotspots": "Hotspot degli strumenti",
+        "costHotspots": "Punti critici di costo",
+        "toolHotspots": "Punti critici dei tool",
         "call": "{n} chiamata | {n} chiamate",
-        "usedIn": "Usato in",
-        "noTools": "Nessuna chiamata di strumento in questa sessione",
+        "usedIn": "Utilizzato in",
+        "noTools": "Nessuna chiamata a tool in questa sessione",
         "noCost": "Nessun costo in questa sessione",
         "toolsFailed": "Esclude {n} turno i cui span non sono stati caricati | Esclude {n} turni i cui span non sono stati caricati"
       },
@@ -20352,21 +20353,21 @@
         "resetFilters": "Reimposta filtri",
         "errorsNone": "Nessun errore · {total} turno | Nessun errore · {total} turni",
         "errorsNoneLoaded": "Nessun errore · {total} turno caricato | Nessun errore · {total} turni caricati",
-        "latencyLead": "Turno medio {avg} · il più lento {slowest}",
+        "latencyLead": "Media turno {avg} · più lento {slowest}",
         "costLead": "Picco {peak}",
         "tokens": "{ratio}% in cache",
         "cacheImpact": "{impact} · {tokens} tok letti",
         "cacheHits": "· {hits} chiamate su {calls} dalla cache",
         "cacheEstimate": "L'impatto netto include le letture e i costi di creazione della cache.",
-        "cacheImpactTooltipTitle": "Dettaglio dei costi della cache",
+        "cacheImpactTooltipTitle": "Dettaglio costi cache",
         "actualCost": "Costo effettivo",
         "estimatedWithoutCache": "Stima senza cache",
-        "grossCacheReadSavings": "Risparmi lordi per lettura cache",
+        "grossCacheReadSavings": "Risparmio lordo da letture cache",
         "cacheCreationCost": "Costo di creazione cache",
         "netCacheImpact": "Impatto netto della cache"
       },
       "ribbon": {
-        "title": "Striscia della sessione",
+        "title": "Nastro della sessione",
         "subtitle": "Costo, durata e token per turno"
       },
       "conversation": "Conversazione",
@@ -21511,8 +21512,8 @@
     "modelPricingCreation": "Creazione di modelli di prezzo",
     "fileUploadTab": "Caricamento di file/JSON",
     "urlImportTab": "Importazione URL",
-    "editTitle": "Modifica prezzi del modello",
-    "newTitle": "Nuovo prezzo del modello",
+    "editTitle": "Modifica prezzi modello",
+    "newTitle": "Nuovo prezzo modello",
     "modelDetails": "Dettagli del modello",
     "modelDetailsDesc": "Assegna un nome a questa regola e definisci a quali modelli corrisponde",
     "modelNameField": "Nome del modello *",
@@ -21603,7 +21604,7 @@
     "errUnknown": "Errore sconosciuto",
     "modelEnabledNotif": "Modello \"{name}\" abilitato",
     "modelDisabledNotif": "Modello \"{name}\" disabilitato",
-    "confirmDeleteTitle": "Elimina prezzi del modello",
+    "confirmDeleteTitle": "Elimina prezzi modello",
     "confirmDeleteMessage": "Sei sicuro di voler eliminare i prezzi del modello {name}?",
     "modelPricingDeleted": "Prezzi del modello eliminati",
     "builtInPricesSynced": "Prezzi integrati sincronizzati",
@@ -21791,8 +21792,8 @@
     "nav": {
       "llmInsights": "Insights",
       "sessions": "Sessioni",
-      "agentGraph": "Grafo agente",
-      "agentBehavior": "Comportamento agente",
+      "agentGraph": "Grafico degli agenti",
+      "agentBehavior": "Comportamento degli agenti",
       "users": "Utenti",
       "budgets": "Avvisi",
       "discovery": "Scoperta",
@@ -21802,7 +21803,7 @@
       "quality": "Qualità",
       "evalJobs": "Job di valutazione",
       "scorers": "Valutatori",
-      "scoreConfigs": "Configurazioni punteggio",
+      "scoreConfigs": "Configurazioni di punteggio",
       "remoteTasks": "Attività remote",
       "playground": "Playground",
       "prompts": "Prompt",
@@ -22039,7 +22040,7 @@
         "session": "Sessione"
       },
       "viaAnnotation": "Annotazione",
-      "addDimension": "Aggiungi una dimensione da valutare",
+      "addDimension": "Aggiungi una dimensione per il punteggio",
       "addDimensionHint": "Scegli le dimensioni che vuoi — compilale qui sotto, rivedile insieme e poi salvale tutte in una volta.",
       "searchDimensions": "Cerca dimensioni...",
       "toScore": "Da valutare in questa annotazione",
@@ -22076,7 +22077,7 @@
         "datasetPlaceholder": "Seleziona un dataset...",
         "noDatasets": "Nessun dataset ancora — creane uno dalla pagina Datasets.",
         "inputLabel": "Input",
-        "expectedLabel": "Output atteso",
+        "expectedLabel": "Output previsto",
         "expectedPlaceholder": "Scrivi l'output che avrebbe dovuto produrre...",
         "confirm": "Aggiungi al dataset",
         "success": "Aggiunto al dataset",
@@ -22175,7 +22176,7 @@
       "columns": {
         "name": "Nome",
         "description": "Descrizione",
-        "scoreConfigs": "Configurazioni punteggio",
+        "scoreConfigs": "Configurazioni di punteggio",
         "targetDataset": "Dataset di destinazione",
         "progress": "Avanzamento",
         "updated": "Aggiornato",
@@ -22191,11 +22192,11 @@
         "namePlaceholder": "es. hallucination_review",
         "descriptionLabel": "Descrizione",
         "descriptionPlaceholder": "A cosa serve questa coda di annotazione e chi la revisiona...",
-        "scoreConfigsLabel": "Configurazioni punteggio",
+        "scoreConfigsLabel": "Configurazioni di punteggio",
         "scoreConfigsHint": "Una coda di annotazione assegna un punteggio agli elementi su una o più dimensioni. Ogni Score Config è una singola dimensione: scegli le configurazioni da collegare e fissa ciascuna a una versione.",
-        "addScoreConfig": "Aggiungi configurazione punteggio",
+        "addScoreConfig": "Aggiungi configurazione di punteggio",
         "allScoreConfigsAdded": "Tutte le configurazioni punteggio sono state aggiunte.",
-        "loadingScoreConfigs": "Caricamento configurazioni punteggio...",
+        "loadingScoreConfigs": "Caricamento configurazioni di punteggio...",
         "noScoreConfigs": "Nessuna configurazione punteggio ancora — creane prima una in Configurazioni punteggio.",
         "targetDatasetLabel": "Dataset di destinazione",
         "targetDatasetNone": "Nessuno (sola revisione)",
@@ -22207,7 +22208,7 @@
         "conditionAnd": "E",
         "operatorIs": "è",
         "operatorIsNot": "non è",
-        "conditionScorePlaceholder": "Configurazione punteggio",
+        "conditionScorePlaceholder": "Configurazione di punteggio",
         "conditionValuePlaceholder": "Valore",
         "pin": "Fissa versione",
         "versionLatest": "v{version} (ultima)",
@@ -22217,14 +22218,14 @@
       "detail": {
         "fallbackTitle": "Coda di annotazione",
         "loadError": "Impossibile caricare gli elementi della coda di annotazione",
-        "startReviewing": "Inizia la revisione",
-        "scoreConfigs": "Configurazioni punteggio ({count})",
+        "startReviewing": "Inizia revisione",
+        "scoreConfigs": "Configurazioni di punteggio ({count})",
         "targetDataset": "Dataset di destinazione",
         "searchPlaceholder": "Cerca elementi...",
         "allItems": "Tutti",
         "inTrace": "Nella traccia {traceId}",
         "reviewAgain": "Rivedi di nuovo",
-        "emptyTitle": "Niente da rivedere",
+        "emptyTitle": "Nulla da rivedere",
         "emptyBody": "Aggiungi tracce, span o sessioni a questa coda di annotazione da Discovery o dalla vista di una traccia.",
         "removeItemTitle": "Rimuovi elemento",
         "removeItemMessage": "Rimuovere {name} da questa coda di annotazione? I suoi punteggi di revisione vengono conservati.",
@@ -22275,11 +22276,11 @@
         "commentPlaceholder": "Note per altri revisori...",
         "dimensionsScored": "{scored}/{total} dimensioni valutate",
         "skip": "Salta",
-        "submit": "Completa e successivo",
+        "submit": "Completa e vai al successivo",
         "submitted": "Revisione inviata",
         "submitError": "Invio della revisione non riuscito",
         "distill": {
-          "title": "Distilla in dataset",
+          "title": "Distilla nel dataset",
           "action": "Dataset",
           "hint": "Scrivi la risposta che questo elemento avrebbe dovuto produrre. Diventa l'output golden; l'input viene preso dalla traccia esaminata.",
           "datasetLabel": "Dataset",
@@ -22443,14 +22444,14 @@
         "trialsDeterministicWarning": "Alla temperatura 0 ogni prova restituisce la stessa risposta.",
         "pageTitle": "Nuovo esperimento",
         "nameLabel": "Nome",
-        "taskTypeLabel": "Tipo di task",
+        "taskTypeLabel": "Tipo di attività",
         "taskTypeInline": "Prompt inline",
         "taskTypeInlineHelp": "Esegui un prompt scritto qui con un provider.",
         "taskTypePromptRef": "Prompt gestito",
         "taskTypePromptRefHelp": "Fissa una versione immutabile di un prompt gestito.",
-        "taskTypeRemote": "Task remoto",
+        "taskTypeRemote": "Attività remota",
         "taskTypeRemoteHelp": "Chiama il tuo servizio HTTP per produrre output.",
-        "remoteTaskLabel": "Task remoto",
+        "remoteTaskLabel": "Attività remota",
         "remoteTaskPlaceholder": "Seleziona un'attività pubblicata",
         "remoteTaskHelp": "Fissata a questa versione. La pubblicazione di una nuova versione successiva non modifica mai questa esecuzione.",
         "remoteTaskEmpty": "Nessuna attività remota ha ancora una versione pubblicata. Pubblicane una e supera il test di connessione prima che un esperimento possa usarla.",
@@ -22487,10 +22488,10 @@
       "addToDataset": "Aggiungi",
       "detail": {
         "by": "da {user}",
-        "p50Latency": "Latenza P50 del task",
+        "p50Latency": "Latenza P50 dell'attività",
         "totalCost": "Costo totale",
-        "costBreakdown": "Task {task} · valutazione {scoring}",
-        "partialCostBreakdown": "Task {task} · valutazione {scoring} · parziale",
+        "costBreakdown": "Attività {task} · valutazione {scoring}",
+        "partialCostBreakdown": "Attività {task} · valutazione {scoring} · parziale",
         "highDispersion": "Casi ad alta dispersione",
         "highDispersionHint": "Righe in cui le prove differiscono",
         "scoredRows": "{scored}/{total} righe valutate",
@@ -22585,7 +22586,7 @@
         "notProvided": "Non fornito",
         "trials": "Prove",
         "trial": "Prova {index}",
-        "retryFailedSlot": "Riprova slot non riuscito",
+        "retryFailedSlot": "Riprova lo slot non riuscito",
         "viewTrace": "Visualizza traccia",
         "scores": "Punteggi",
         "dimension": "Dimensione",
@@ -22633,7 +22634,7 @@
           "bucketUncompared": "Non confrontato",
           "tileCost": "Costo",
           "tileLatency": "Latenza",
-          "tileScoreDimensionsRegressed": "Dimensioni del punteggio peggiorate",
+          "tileScoreDimensionsRegressed": "Dimensioni del punteggio regredite",
           "tileWeakestScoreDimension": "Dimensione del punteggio più debole",
           "ofScoreDimensions": "di {total} dimensioni aggregate del punteggio",
           "noScoreDimensionMoved": "Nessuna dimensione del punteggio è cambiata",
@@ -22662,7 +22663,7 @@
           "dimensionNoneComparedHint": "Nessuna riga è stata misurata su entrambi i lati. Una riga eseguita in un solo esperimento non ha un valore di partenza, quindi non viene conteggiata in nessuna direzione."
         },
         "rowDrawer": {
-          "fallbackTitle": "Riga del confronto",
+          "fallbackTitle": "Riga di confronto",
           "input": "Input",
           "expectedOutput": "Output atteso",
           "fromDataset": "Dal dataset",
@@ -22674,7 +22675,7 @@
           "noContent": "Non fornito",
           "noOutput": "Nessun output",
           "absentSide": "Non presente in questa esecuzione",
-          "enterFullscreen": "Passa a schermo intero",
+          "enterFullscreen": "Attiva schermo intero",
           "exitFullscreen": "Esci da schermo intero"
         }
       },
@@ -22773,7 +22774,7 @@
           "expectedOutput": "Output atteso",
           "source": "Sorgente",
           "tags": "Tag",
-          "version": "Versione dataset",
+          "version": "Versione del dataset",
           "actions": "Azioni"
         },
         "deleteItemTitle": "Elimina elemento",
@@ -22790,7 +22791,7 @@
           "sourceSection": "Origine",
           "sourceTrace": "Traccia",
           "sourceSpan": "Span",
-          "sourceReview": "Rivedi invio",
+          "sourceReview": "Invio per revisione",
           "sourceImport": "Importato da",
           "inputSection": "Input",
           "expectedSection": "Output atteso",
@@ -22802,7 +22803,7 @@
           "deleteButton": "Elimina elemento",
           "versionCurrent": "Corrente",
           "versionMeta": "{user} · {time}",
-          "versionsEmpty": "Nessuna cronologia versioni",
+          "versionsEmpty": "Nessuna cronologia delle versioni",
           "versionsError": "Impossibile caricare le versioni dell'elemento"
         },
         "addItem": {
@@ -23114,7 +23115,7 @@
         "inputPlaceholder": "Testo o un valore JSON",
         "metadataLabel": "Metadati",
         "metadataPlaceholder": "Un oggetto JSON",
-        "run": "Verifica connessione",
+        "run": "Testa connessione",
         "running": "Chiamata all'endpoint…",
         "passed": "Connessione verificata",
         "failed": "Connessione non riuscita",
@@ -23209,13 +23210,13 @@
         "usedByEmpty": "Nessun esperimento fa ancora riferimento a questa attività.",
         "usedByColumns": {
           "name": "Esperimento",
-          "version": "Versione bloccata",
+          "version": "Versione fissata",
           "status": "Stato",
           "created": "Creato"
         }
       },
       "testRun": {
-        "title": "Esecuzione di prova",
+        "title": "Esecuzione di test",
         "hint": "Esegue l'ultima versione pubblicata su un massimo di dieci campioni utilizzando il suo contratto pubblicato. Non viene registrato nulla: nessun esperimento, nessun record di esecuzione, nessuna cronologia.",
         "samplesLabel": "Campioni",
         "addSample": "Aggiungi campione",
@@ -23326,16 +23327,16 @@
       "tools": "Strumenti",
       "toolsCount": "Strumenti · {count}",
       "toolsIntro": "Definisci gli strumenti passati al modello. Il Playground non esegue mai uno strumento — quando il modello effettua una chiamata, la chiamata stessa è l'output e l'esecuzione termina lì.",
-      "toolName": "Nome strumento",
+      "toolName": "Nome del tool",
       "toolNamePlaceholder": "lookup_order",
       "toolDescription": "Descrizione",
       "toolDescriptionPlaceholder": "Cosa fa questo strumento",
       "toolParameters": "Parametri",
       "toolParametersHelp": "Schema JSON",
-      "addTool": "Aggiungi strumento",
+      "addTool": "Aggiungi tool",
       "removeTool": "Rimuovi strumento",
       "toolsEmpty": "Nessuno strumento definito.",
-      "toolCall": "Chiamata a strumento",
+      "toolCall": "Chiamata al tool",
       "toolCallNote": "L'esecuzione termina qui — il Playground non esegue strumenti.",
       "toolCallAddToMessages": "Aggiungi ai messaggi",
       "toolCallContinueTooltip": "Aggiunge questa chiamata alla conversazione e apre il campo del risultato.",
@@ -23391,15 +23392,15 @@
       "scrollRight": "Scorri a destra",
       "addMessage": "Messaggio",
       "addMessageAs": "Aggiungi un messaggio {role}",
-      "addMessageChoose": "Scegli un ruolo del messaggio",
+      "addMessageChoose": "Scegli un ruolo per il messaggio",
       "systemMessageFixed": "Il messaggio di sistema è sempre il primo e non può essere rimosso.",
       "toolUnnamed": "Strumento senza nome",
       "samplePosition": "{dataset} · elemento {index} di {total}",
       "samplePrev": "Elemento precedente",
       "sampleNext": "Elemento successivo",
       "sampleClear": "Cancella campione",
-      "sampleAgain": "Campiona di nuovo",
-      "variantSettings": "Impostazioni modello",
+      "sampleAgain": "Nuovo campione",
+      "variantSettings": "Impostazioni del modello",
       "messageToolPlaceholder": "Seleziona strumento",
       "variablesCount": "Variabili · {count}",
       "newValueTag": "Nuovo",
@@ -23431,7 +23432,7 @@
       "scorerReferenceBased": "Basato su riferimento",
       "scorerNeedsReference": "Verrà saltato — questo bench non ha output atteso",
       "scorerNeedsTrace": "Legge gli span di esecuzione, che un'esecuzione in Playground non produce mai",
-      "autoScore": "Punteggio automatico dopo l'esecuzione",
+      "autoScore": "Valutazione automatica dopo l'esecuzione",
       "autoScoreSaved": "Salvato con la bozza",
       "scoreCaveat": "Punteggi diagnostici su un singolo caso — non un verdetto. Un valutatore viene eseguito di nuovo solo quando ciò che giudica è cambiato.",
       "scoreNow": "Valuta",
@@ -23451,7 +23452,7 @@
       "sampleFullView": "Vista completa",
       "sampleBack": "Torna all'elenco",
       "sampleInput": "Input",
-      "sampleExpected": "Output previsto",
+      "sampleExpected": "Output atteso",
       "fromTrace": "Dallo span della traccia {id}",
       "openInPlaygroundFailed": "Impossibile aprire questo span nel Playground."
     },
@@ -23486,7 +23487,7 @@
     "importCategoriesRequired": "Categorie (separate da virgole) *",
     "importCategoriesPlaceholder": "buono, ok, cattivo",
     "importTypeRequired": "Tipo *",
-    "importScoreConfigRequired": "Configurazione di punteggio *",
+    "importScoreConfigRequired": "Configurazione punteggio *",
     "importProviderRequired": "Provider *",
     "scoreConfigImport": {
       "mustBeJsonObject": "Configurazione punteggio {index}: deve essere un oggetto JSON",
@@ -23505,7 +23506,7 @@
       "nameDuplicate": "Configurazione punteggio {index}: il nome \"{name}\" è usato più di una volta in questa importazione"
     },
     "scoreConfigLibrary": {
-      "searchPlaceholder": "Cerca configurazioni di punteggio...",
+      "searchPlaceholder": "Cerca configurazioni punteggio...",
       "scoreConfigsLabel": "{count} configurazione punteggio | {count} configurazioni punteggio",
       "selectedOfTotal": "{selected} di {total} selezionati"
     },
@@ -23563,7 +23564,7 @@
       "quality": "Qualità",
       "jobs": "Job di valutazione",
       "scorers": "Valutatori",
-      "scoreConfigs": "Configurazioni di punteggio"
+      "scoreConfigs": "Configurazioni punteggio"
     },
     "quality": {
       "allAgents": "Tutti gli agenti",
@@ -23600,11 +23601,11 @@
       "table": {
         "searchPlaceholder": "Filtra configurazioni…",
         "openUnhealthy": "Apri i punteggi non integri",
-        "configLink": "Visualizza configurazione di punteggio",
+        "configLink": "Visualizza configurazione punteggio",
         "averageRange": "media, da {min} a {max}",
         "mostCommon": "più comune · {count} su {total}",
         "columns": {
-          "scoreConfig": "Configurazione di punteggio",
+          "scoreConfig": "Configurazione punteggio",
           "health": "Integrità",
           "typicalScore": "Punteggio tipico",
           "unhealthy": "Non integri",
@@ -23641,7 +23642,7 @@
           "count": "Punteggi"
         },
         "legendAvg": "Media",
-        "legendThreshold": "In salute {direction} {value}",
+        "legendThreshold": "Integro {direction} {value}",
         "filterRange": "da {from} a {to}",
         "filterBelow": "Sotto {to}",
         "filterAtLeast": "{from} o più",
@@ -23683,7 +23684,7 @@
     "singular": {
       "jobs": "Job di valutazione",
       "scorers": "Valutatore",
-      "scoreConfigs": "Configurazione di punteggio",
+      "scoreConfigs": "Configurazione punteggio",
       "providers": "Provider"
     },
     "jobStatus": {
@@ -23700,7 +23701,7 @@
       "save": "Salva",
       "saveAsDraft": "Salva come bozza",
       "createAndActivate": "Salva e attiva",
-      "testConnection": "Testa connessione"
+      "testConnection": "Verifica connessione"
     },
     "scorerTypeDialog": {
       "title": "Crea un nuovo valutatore",
@@ -23744,7 +23745,7 @@
       "ellipsis": "…",
       "booleanValues": "true / false",
       "detail": {
-        "eyebrow": "Configurazione di punteggio",
+        "eyebrow": "Configurazione punteggio",
         "statusActive": "Attivo",
         "statusInactive": "Inattivo",
         "tabs": {
@@ -23772,7 +23773,7 @@
         "createdLabel": "Creato",
         "updatedLabel": "Aggiornato"
       },
-      "createTitle": "Nuova configurazione di punteggio",
+      "createTitle": "Nuova configurazione punteggio",
       "searchPlaceholder": "Cerca configurazioni",
       "newButton": "Nuova configurazione punteggio",
       "columns": {
@@ -23814,7 +23815,7 @@
       "categoriesLabel": "Categorie JSON",
       "addCategoryPlaceholder": "Aggiungi una categoria",
       "booleanInfo": "Le configurazioni booleane accettano i valori {trueLabel} / {falseLabel}. Non è necessaria alcuna configurazione aggiuntiva.",
-      "healthyThresholdTitle": "Soglia di salute",
+      "healthyThresholdTitle": "Soglia di integrità",
       "optional": "Facoltativo",
       "healthyThresholdIntro": "Definisci quando i punteggi su questa dimensione sono considerati sani. I punteggi al di fuori di questo intervallo attiveranno problemi di qualità negli elenchi di tracce, nelle sessioni e in altre viste.",
       "healthyWhenValueIs": "Integro quando il valore è:",
@@ -23837,15 +23838,15 @@
         "maxNotGreaterThanMin": "Il massimo deve essere maggiore del minimo."
       },
       "import": {
-        "title": "Importa configurazione di punteggio",
+        "title": "Importa configurazione punteggio",
         "button": "Importa",
         "customLabel": "Personalizzato",
         "customSubtitle": "Importa da file JSON o URL",
         "libraryLabel": "Libreria",
         "librarySubtitle": "Sfoglia e importa dal catalogo curato",
-        "libraryDrawerTitle": "Libreria configurazioni di punteggio",
+        "libraryDrawerTitle": "Libreria configurazioni punteggio",
         "outputMessages": "Messaggi di output",
-        "creation": "Creazione configurazione di punteggio",
+        "creation": "Creazione configurazione punteggio",
         "errors": {
           "title": "Errori di validazione"
         }
@@ -23935,7 +23936,7 @@
         "librarySubtitle": "Sfoglia e importa dal catalogo curato",
         "libraryDrawerTitle": "Libreria dei valutatori",
         "outputMessages": "Messaggi di output",
-        "creation": "Creazione valutatore",
+        "creation": "Creazione del valutatore",
         "errors": {
           "title": "Errori di validazione"
         },
@@ -23956,9 +23957,9 @@
       "badgeRemote": "Remoto",
       "badgeLlm": "Giudice LLM",
       "createTitleRemote": "Nuovo valutatore remoto",
-      "createTitleLlm": "Nuovo valutatore giudice LLM",
+      "createTitleLlm": "Nuovo valutatore con giudice LLM",
       "editTitleRemote": "Aggiorna valutatore remoto",
-      "editTitleLlm": "Aggiorna valutatore giudice LLM",
+      "editTitleLlm": "Aggiorna valutatore con giudice LLM",
       "descriptionPlaceholder": "Un breve riepilogo di ciò che questo valutatore misura.",
       "providerHelp": "Scegli il provider LLM che questo giudice chiama. Gestisci i provider in {settingsLink}.",
       "providerHelpLink": "Provider LLM",
@@ -23992,7 +23993,7 @@
       "extraFieldsLabel": "Campi di metadati aggiuntivi",
       "extraFieldsHint": "Chiedi al giudice di restituire valori extra con ogni punteggio — ad esempio una categoria o un livello di confidenza.",
       "extraFields": {
-        "colName": "Nome campo",
+        "colName": "Nome del campo",
         "colType": "Tipo",
         "colDescription": "Descrizione",
         "namePlaceholder": "field_name",
@@ -24030,7 +24031,7 @@
         "tokenLabel": "Token",
         "usernameLabel": "Nome utente",
         "passwordLabel": "Password",
-        "headerNameLabel": "Nome intestazione",
+        "headerNameLabel": "Nome dell'intestazione",
         "bearerTokenPlaceholder": "Incolla il token bearer",
         "basicUsernamePlaceholder": "user",
         "basicPasswordPlaceholder": "••••••••",
@@ -24101,7 +24102,7 @@
         "scorersSection": "Valutatori",
         "scorersEmpty": "Nessun valutatore ancora associato a questo job.",
         "scorerUnknown": "(valutatore rimosso)",
-        "scorerTypeLlmJudge": "LLM judge",
+        "scorerTypeLlmJudge": "Giudice LLM",
         "scorerTypeRemote": "Remoto",
         "producesPrefix": "Produce",
         "samplingSection": "Campionamento",
@@ -24199,10 +24200,10 @@
       "filteringSection": "Filtraggio",
       "scorersSection": "Valutatori e mappatura",
       "nameLabel": "Nome",
-      "namePlaceholder": "Monitor fedeltà in produzione",
+      "namePlaceholder": "Monitor di fedeltà in produzione",
       "streamLabel": "Stream",
       "streamPlaceholder": "Seleziona stream",
-      "targetScopeLabel": "Valuta ogni",
+      "targetScopeLabel": "Valuta ciascuno",
       "targetScopes": {
         "span": "Span",
         "trace": "Traccia",
@@ -24319,11 +24320,11 @@
         }
       },
       "spanSelector": {
-        "select": "Seleziona selettore di span",
+        "select": "Seleziona selettore span",
         "bindingHelp": "Le tracce possono avere centinaia di span. Scegli quelli che questo valutatore deve esaminare.",
         "createForScorer": "Crea per valutatore",
         "createForScorerTitle": "Crea un selettore di span per questo valutatore",
-        "editorTitle": "Selettore di span",
+        "editorTitle": "Selettore span",
         "name": "Nome del selettore",
         "schemaMode": "Campi da leggere",
         "defaultSchema": "Campi GenAI standard",
@@ -24331,7 +24332,7 @@
         "defaultSchemaHelp": "Questi otto campi vengono letti da ogni span corrispondente. Qualsiasi valore mancante viene restituito vuoto.",
         "fields": "Campi",
         "fieldsHelp": "Vengono letti solo questi campi — nient'altro viene inviato al valutatore.",
-        "maximumSpans": "Span massimi",
+        "maximumSpans": "Numero massimo di span",
         "budget": "Limita quanti span vengono selezionati dalla traccia.",
         "validation": {
           "name": "Inserisci un nome per il selettore.",
@@ -24436,7 +24437,7 @@
   },
   "genAiAgentMapping": {
     "tabLabel": "Mappatura agenti",
-    "title": "Mappatura agenti",
+    "title": "Mappatura degli agenti",
     "identity": {
       "title": "Campi identità agente",
       "help": "Come OpenObserve assegna un nome a ciascun agente e legge il suo ambiente e la versione. Legge prima l'attributo standard. Quando uno span non lo contiene, viene usato il primo campo di fallback presente nello span.",
@@ -27365,8 +27366,8 @@
         "true": "Normalizzato"
       },
       "scorerType": {
-        "llmjudge": "LLM judge",
-        "llm": "LLM judge",
+        "llmjudge": "Giudice LLM",
+        "llm": "Giudice LLM",
         "remote": "Remoto",
         "code": "Codice"
       },
@@ -28662,7 +28663,7 @@
     "alertDetail": "Dettaglio avviso",
     "editAlert": "Modifica avviso",
     "aiQueueDetail": "Coda di annotazione",
-    "aiQueueReview": "Revisione coda di annotazione",
+    "aiQueueReview": "Revisione della coda di annotazione",
     "aiDatasetDetail": "Dataset",
     "aiPromptCreate": "Nuovo prompt",
     "aiPromptVersionCreate": "Nuova versione del prompt",
@@ -34636,14 +34637,14 @@
     },
     "readFailed": "Impossibile leggere la spesa",
     "noAccess": "Nessun accesso a {stream}",
-    "legacyEdit": "Creato in un formato più vecchio. Eliminalo e ricrealo per modificarlo.",
-    "empty": "Ancora nessun avviso di costo. Ognuno avvisa all'80% e diventa critico al 100%.",
-    "noStream": "Non c'è ancora alcuno stream di tracce LLM in questa organizzazione. Un avviso di costo legge la spesa da uno di essi: invia prima le tracce LLM.",
-    "unpriced": "{n} chiamata non ha un prezzo questo mese. Non è conteggiata in alcun avviso di costo. | {n} chiamate non hanno un prezzo questo mese. Non sono conteggiate in alcun avviso di costo.",
+    "legacyEdit": "Creato in un formato precedente. Eliminalo e ricrealo per modificarlo.",
+    "empty": "Ancora nessun avviso di costo. Ognuno segnala all'80% e diventa critico al 100%.",
+    "noStream": "Non è ancora presente alcuno stream di tracce LLM in questa organizzazione. Un avviso di costo legge la spesa da uno stream: invia prima le tracce LLM.",
+    "unpriced": "{n} chiamata non ha un prezzo questo mese. Non viene conteggiata in nessun avviso di costo. | {n} chiamate non hanno un prezzo questo mese. Non vengono conteggiate in nessun avviso di costo.",
     "name": "Nome",
     "limits": "Cosa limita",
-    "noValues": "Nessun dato rilevato in questo stream negli ultimi 30 giorni. Inserisci un valore per impostare un avviso.",
-    "fieldMissing": "Lo stream {stream} non ha ancora il campo {field}. Gli avvisi di costo possono essere limitati solo ai campi che esistono nello stream.",
+    "noValues": "Nulla rilevato in questo stream negli ultimi 30 giorni. Digita un valore per impostare un avviso.",
+    "fieldMissing": "Lo stream {stream} non ha ancora il campo {field}. Gli avvisi di costo possono essere limitati solo a campi esistenti nello stream.",
     "limit": "Limite (USD)",
     "period": "Periodo",
     "periods": {
@@ -34663,14 +34664,14 @@
     "valueScope": "{scope} = {value} · per {period} · {stream}",
     "spentOf": "{spent} / {limit} · {pct}%",
     "spentEach": "{limit} ciascuno · {over} di {keys} superati · il maggiore {largest}",
-    "destination": "Notificami su",
+    "destination": "Avvisami su",
     "destinationHelp": "Riceve entrambi i livelli: warning all'80%, critico al 100%. Un webhook del gateway interrompe le chiamate in caso di critico.",
     "folderDescription": "Avvisi di costo (attenzione all'80%, critico al 100%)",
-    "created": "Avviso di costo {name} creato",
-    "updated": "Avviso di costo {name} aggiornato",
+    "created": "Creato l'avviso di costo {name}",
+    "updated": "Aggiornato l'avviso di costo {name}",
     "deleteTitle": "Eliminare l'avviso di costo {name}?",
-    "deleteMessage": "Un gateway in ascolto non riceverà più segnali. | Un gateway in ascolto dei suoi {count} avvisi non riceverà più segnali.",
-    "deleted": "Avviso di costo {name} eliminato"
+    "deleteMessage": "Un gateway in ascolto per questo avviso non riceverà più segnali. | Un gateway in ascolto per i suoi {count} avvisi non riceverà più segnali.",
+    "deleted": "Eliminato l'avviso di costo {name}"
   },
   "releaseWatch": {
     "title": "Monitoraggio release · {agent} {version}",
@@ -34699,10 +34700,10 @@
   "aiAlertPack": {
     "open": "Crea avvisi per agenti AI",
     "title": "Crea avvisi per agenti AI",
-    "subtitle": "Legge gli span gen_ai dello stream selezionato",
+    "subtitle": "Legge gli span gen_ai dello stream che selezioni",
     "stream": "Stream di tracce",
     "noTraceStream": "Non c'è ancora uno stream di tracce. Invia gli span gen_ai a uno stream di tracce, quindi installa gli avvisi che lo leggono.",
-    "destination": "Notificami su",
+    "destination": "Avvisami su",
     "noDestination": "Nessuna destinazione (aggiungine una in seguito)",
     "reliabilityRules": "Avvisi di affidabilità · una riga per traccia, agente e strumento",
     "templates": "Avvisi AI · una riga per agente, modello o configurazione",
@@ -34716,7 +34717,7 @@
     "installAndUpdate": "Crea {n}, aggiorna {m}",
     "updatedAll": "{n} avviso aggiornato | {n} avvisi aggiornati",
     "skipped": "{n} esiste già e viene saltato. | {n} esistono già e vengono saltati.",
-    "nothingToAdd": "Tutti gli avvisi che possono essere eseguiti esistono già. Gli altri {waiting} attendono i propri dati.",
+    "nothingToAdd": "Ogni avviso eseguibile esiste già. Gli altri {waiting} attendono i propri dati.",
     "folderDescription": "Avvisi per agenti AI",
     "installedAll": "Creato {n} avviso in {folder} | Creati {n} avvisi in {folder}",
     "installedSome": "Creato {n} avviso. Non creati: {failed} | Creati {n} avvisi. Non creati: {failed}",
@@ -34769,11 +34770,11 @@
       },
       "scoreDrop": {
         "title": "Calo del punteggio",
-        "when": "Un giudice LLM assegna esito negativo a più del 25% delle esecuzioni di un giorno (10+ esecuzioni)"
+        "when": "Un giudice fallisce più del 25% delle esecuzioni di una giornata (10+ esecuzioni)"
       },
       "evaluatorLag": {
         "title": "Ritardo del valutatore",
-        "when": "I punteggi arrivano oltre 30 minuti dopo i relativi target (p95)"
+        "when": "I punteggi arrivano più di 30 min dopo i rispettivi target (p95)"
       }
     }
   },
@@ -34830,7 +34831,7 @@
     "duration": "Durata",
     "empty": "Nessuna traccia corrisponde a questa selezione",
     "loadFailed": "Impossibile caricare le tracce corrispondenti",
-    "capped": "Più recenti {n} · {window}",
+    "capped": "Ultimi {n} · {window}",
     "filterToThis": "Filtra Insights su questo"
   },
   "requestTimeline": {

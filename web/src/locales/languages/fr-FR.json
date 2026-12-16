@@ -404,7 +404,7 @@
       "description": "Il n'y a aucune donnée à afficher pour le moment."
     },
     "noDatasetItems": {
-      "title": "Aucun élément pour l'instant",
+      "title": "Aucun élément pour le moment",
       "description": "Un élément golden associe une entrée à la sortie attendue. Ajoutez-en un pour commencer à construire ce jeu de données.",
       "action": "Ajouter un élément",
       "actionDesc": "Écrivez une entrée golden et sa sortie attendue"
@@ -20014,11 +20014,11 @@
       "matchAllEmpty": {
         "title": "Aucun span trouvé",
         "description": "Rien ne correspond à cette requête dans la fenêtre sélectionnée. Le flux n'a peut-être aucun champ de texte intégral rempli, donc match_all n'a peut-être rien à rechercher.",
+        "descriptionNoMatch": "Aucun résultat ne correspond à cette requête dans la fenêtre sélectionnée. match_all recherche uniquement les champs en texte intégral, le texte peut donc se trouver dans un autre champ.",
         "searchOneField": "Rechercher dans un seul champ",
         "searchOneFieldDesc": "Exécute {call}"
       },
       "strayKeyword": "Le serveur ignore {word} entre le nom du flux et WHERE. Supprimez-le ou déplacez la condition dans le WHERE.",
-      "joinLongRange": "Une JOIN sur plus d'une heure peut manquer de mémoire. Réduisez la plage temporelle si la requête échoue.",
       "partialResults": "Le résultat a été tronqué à la limite de lignes, donc certaines lignes manquent. Ajoutez un LIMIT ou réduisez la requête.",
       "allFieldsNote": "Les champs hors du schéma du flux sont stockés dans {column}. Utilisez json_get_str({column}, 'field').",
       "maybeInAll": "Ce champ est peut-être stocké dans {column}"
@@ -20065,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE externe",
         "bothSidesWhere": "WHERE des deux côtés",
+        "rightWhere": "WHERE sur la table jointe",
         "join": "jointure"
       }
     },
@@ -20288,7 +20289,7 @@
         "cost": "Coût",
         "status": "Statut"
       },
-      "noAgentsTitle": "Aucun agent dans cette plage",
+      "noAgentsTitle": "Aucun agent sur cette période",
       "noAgentsDescription": "Aucun agent GenAI détecté sur la plage temporelle sélectionnée. Essayez une plage plus large ou revenez à la vue par flux.",
       "viewByStream": "Afficher par flux",
       "search": {
@@ -20325,8 +20326,8 @@
       "viewPretty": "Formaté",
       "rail": {
         "slowestTurns": "Tours les plus lents",
-        "costHotspots": "Pics de coût",
-        "toolHotspots": "Pics d'outils",
+        "costHotspots": "Points chauds de coûts",
+        "toolHotspots": "Points chauds d'outils",
         "call": "{n} appel | {n} appels",
         "usedIn": "Utilisé dans",
         "noTools": "Aucun appel d'outil dans cette session",
@@ -20343,7 +20344,7 @@
       },
       "kpiSub": {
         "turns": "Session complète · {duration}",
-        "turnsLoaded": "Les {loaded} plus récents chargés · {duration}",
+        "turnsLoaded": "Derniers {loaded} chargés · {duration}",
         "errorsLead": "{errors} sur {total} · tours",
         "errorsLeadLoaded": "{errors} sur {total} · tours chargés",
         "errorsLeadMany": "{errors} sur {total} tours",
@@ -20354,14 +20355,14 @@
         "errorsNoneLoaded": "Aucune erreur · {total} tour chargé | Aucune erreur · {total} tours chargés",
         "latencyLead": "Tour moyen {avg} · plus lent {slowest}",
         "costLead": "Pic {peak}",
-        "tokens": "{ratio}% en cache",
-        "cacheImpact": "{impact} · {tokens} tok lus",
+        "tokens": "{ratio} % en cache",
+        "cacheImpact": "{impact} · {tokens} tokens lus",
         "cacheHits": "· {hits} appels sur {calls} en cache",
         "cacheEstimate": "L'impact net inclut les frais de lecture du cache et de création du cache.",
-        "cacheImpactTooltipTitle": "Répartition des coûts de cache",
+        "cacheImpactTooltipTitle": "Répartition du coût du cache",
         "actualCost": "Coût réel",
         "estimatedWithoutCache": "Estimation sans cache",
-        "grossCacheReadSavings": "Économies brutes liées aux lectures de cache",
+        "grossCacheReadSavings": "Économies brutes de lecture du cache",
         "cacheCreationCost": "Coût de création du cache",
         "netCacheImpact": "Impact net du cache"
       },
@@ -20538,7 +20539,7 @@
       "compareEntry": "Comparer les versions",
       "failedToLoad": "Échec du chargement des analyses",
       "retry": "Réessayer",
-      "noAgentsInRange": "Aucun agent dans cette plage",
+      "noAgentsInRange": "Aucun agent sur cette période",
       "noAgentsDescription": "Aucun agent GenAI n'a été détecté sur la plage temporelle sélectionnée. Essayez une plage plus large, passez à l'onglet Flux ou configurez le mappage des agents.",
       "viewByStream": "Afficher par flux",
       "totalCost": "Coût total",
@@ -22039,11 +22040,11 @@
         "session": "Session"
       },
       "viaAnnotation": "Annotation",
-      "addDimension": "Ajouter une dimension à évaluer",
+      "addDimension": "Ajouter une dimension à scorer",
       "addDimensionHint": "Choisissez les dimensions que vous voulez — remplissez chacune ci-dessous, examinez-les ensemble, puis enregistrez-les toutes en une fois.",
       "searchDimensions": "Rechercher des dimensions...",
-      "toScore": "À évaluer dans cette annotation",
-      "toScoreFilled": "À évaluer dans cette annotation · {filled}/{total} remplis",
+      "toScore": "À scorer dans cette annotation",
+      "toScoreFilled": "À scorer dans cette annotation · {filled}/{total} renseignées",
       "emptyTitle": "Aucune dimension ajoutée pour l'instant.",
       "emptyBody": "Choisissez-en autant que vous voulez ci-dessus et examinez-les ici avant d'enregistrer.",
       "version": "v{version}",
@@ -22090,7 +22091,7 @@
     },
     "discovery": {
       "loadError": "Échec du chargement des résultats de découverte",
-      "searchPlaceholder": "Rechercher un service, une entrée, une qualité...",
+      "searchPlaceholder": "Rechercher un service, une entrée, la qualité...",
       "searchFooter": "{matched} sur {loaded} correspondent sur cette page",
       "scope": {
         "span": "Spans",
@@ -22129,7 +22130,7 @@
         "issueCount": "({count})",
         "failsAtLeast": "{name} {value} · échoue, au moins {threshold} requis",
         "failsAtMost": "{name} {value} · échoue, au plus {threshold} requis",
-        "namedIssue": "{name} {value} · échoue, nécessite {rule}",
+        "namedIssue": "{name} {value} · en échec, nécessite {rule}",
         "failingScores": "Scores en échec",
         "failingCount": "{count} en échec",
         "failingScoresLabel": "{count} score en échec : {names} | {count} scores en échec : {names}",
@@ -22137,7 +22138,7 @@
         "openNamedEvaluator": "Ouvrir la trace de l'évaluateur pour {name}"
       },
       "inQueue": {
-        "none": "Non mis en file",
+        "none": "Non ajouté à une file",
         "reviewed": "Déjà examiné",
         "multiple": "Dans {count} files d'attente d'annotation"
       },
@@ -22217,14 +22218,14 @@
       "detail": {
         "fallbackTitle": "File d'annotation",
         "loadError": "Impossible de charger les éléments de la file d'attente d'annotation",
-        "startReviewing": "Commencer l'examen",
+        "startReviewing": "Commencer la révision",
         "scoreConfigs": "Configurations de score ({count})",
         "targetDataset": "Jeu de données cible",
         "searchPlaceholder": "Rechercher des éléments...",
         "allItems": "Tous",
         "inTrace": "Dans la trace {traceId}",
-        "reviewAgain": "Examiner à nouveau",
-        "emptyTitle": "Rien à examiner",
+        "reviewAgain": "Réviser à nouveau",
+        "emptyTitle": "Rien à réviser",
         "emptyBody": "Ajoutez des traces, des spans ou des sessions à cette file d'attente d'annotation depuis Découverte ou une vue de trace.",
         "removeItemTitle": "Retirer l'élément",
         "removeItemMessage": "Retirer {name} de cette file d'attente d'annotation ? Ses scores de revue sont conservés.",
@@ -22269,7 +22270,7 @@
         "healthyLabel": "sain ≥ {threshold}",
         "notScored": "Non noté",
         "dragToScore": "glisser pour noter",
-        "priorScores": "Autres relecteurs",
+        "priorScores": "Autres évaluateurs",
         "priorScoresHint": "Notes attribuées par les autres examinateurs — à consulter après vous être fait votre propre avis",
         "commentLabel": "Commentaire",
         "commentPlaceholder": "Notes pour les autres examinateurs…",
@@ -22436,7 +22437,7 @@
         "providerEndpointLabel": "Point de terminaison :",
         "providerDefaultModelLabel": "Modèle par défaut :",
         "providerHelp": "Choisissez le fournisseur LLM appelé par cette expérience. Gérez les fournisseurs dans {settingsLink}.",
-        "providerHelpLink": "Fournisseurs de LLM",
+        "providerHelpLink": "Fournisseurs LLM",
         "temperatureLabel": "Température",
         "temperatureHelp": "0–2. Des valeurs plus élevées font varier la sortie.",
         "temperatureDeterministic": "0 — le modèle répond toujours de la même manière.",
@@ -22444,7 +22445,7 @@
         "pageTitle": "Nouvelle expérience",
         "nameLabel": "Nom",
         "taskTypeLabel": "Type de tâche",
-        "taskTypeInline": "Prompt en ligne",
+        "taskTypeInline": "Prompt intégré",
         "taskTypeInlineHelp": "Exécutez un prompt que vous écrivez ici auprès d'un fournisseur.",
         "taskTypePromptRef": "Prompt géré",
         "taskTypePromptRefHelp": "Épinglez une version immuable d'un prompt géré.",
@@ -22469,7 +22470,7 @@
         "promptTemperatureOverrideActive": "Remplace les paramètres du prompt.",
         "promptTemperatureOverrideInherited": "Utilise les paramètres du prompt.",
         "taskTimeoutLabel": "Délai d'attente (secondes)",
-        "taskConcurrencyLabel": "Concurrence maximale",
+        "taskConcurrencyLabel": "Concurrence max",
         "taskOverrideHelp": "Remplace la valeur publiée de la tâche pour cette exécution."
       },
       "columns": {
@@ -22528,7 +22529,7 @@
         "skippedCount": "Ignorées : {count}",
         "datasetVersion": "{dataset} v{version}",
         "taskType": {
-          "inline_prompt": "Prompt en ligne",
+          "inline_prompt": "Prompt intégré",
           "prompt_ref": "Prompt géré",
           "remote": "Distant",
           "sdk": "SDK"
@@ -22574,7 +22575,7 @@
         "trialNumber": "Essai {n}"
       },
       "rowDetail": {
-        "fallbackTitle": "Ligne d'expérience",
+        "fallbackTitle": "Ligne de l'expérience",
         "snapshot": "Instantané v{version}",
         "previousRow": "Ligne précédente",
         "nextRow": "Ligne suivante",
@@ -22585,7 +22586,7 @@
         "notProvided": "Non fourni",
         "trials": "Essais",
         "trial": "Essai {index}",
-        "retryFailedSlot": "Réessayer l'emplacement en échec",
+        "retryFailedSlot": "Réessayer l'emplacement échoué",
         "viewTrace": "Voir la trace",
         "scores": "Scores",
         "dimension": "Dimension",
@@ -23042,7 +23043,7 @@
         "headerKeyPlaceholder": "x-team",
         "headerValuePlaceholder": "recherche",
         "addHeader": "Ajouter un en-tête",
-        "removeHeader": "Supprimer un en-tête",
+        "removeHeader": "Supprimer l'en-tête",
         "templateLabel": "Modèle du corps",
         "templateHelp": "Rendu en JSON pour chaque ligne. Seuls les espaces réservés ci-dessous sont reconnus ; tout autre élément est rejeté à l'enregistrement.",
         "templateVariables": "Espaces réservés",
@@ -23215,13 +23216,13 @@
         }
       },
       "testRun": {
-        "title": "Exécution de test",
+        "title": "Exécution du test",
         "hint": "Exécute la dernière version publiée sur dix échantillons au maximum, avec son contrat publié. Rien n'est enregistré : ni expérience, ni enregistrements d'exécution, ni historique.",
         "samplesLabel": "Échantillons",
-        "addSample": "Ajouter un exemple",
-        "removeSample": "Supprimer l'exemple",
+        "addSample": "Ajouter un échantillon",
+        "removeSample": "Supprimer l'échantillon",
         "samplePlaceholder": "Texte ou valeur JSON",
-        "run": "Exécuter les exemples",
+        "run": "Exécuter les échantillons",
         "running": "Exécution en cours…",
         "error": "L'exécution du test a échoué",
         "needsPublished": "Publiez une version avant d'exécuter des échantillons sur celle-ci.",
@@ -23273,8 +23274,8 @@
         "graceHelp": "Durée pendant laquelle la clé précédente continue de fonctionner. Jusqu'à 24 heures.",
         "graceHours": "{count} heure | {count} heures",
         "graceNone": "Aucune période de grâce",
-        "endGrace": "Terminer la période de grâce maintenant",
-        "endGraceTitle": "Terminer la période de grâce",
+        "endGrace": "Mettre fin à la période de grâce maintenant",
+        "endGraceTitle": "Mettre fin à la période de grâce",
         "endGraceMessage": "Retirer immédiatement la clé précédente ? Toute requête que votre service vérifie encore avec celle-ci commencera à échouer.",
         "endGraceSuccess": "Période de grâce terminée",
         "endGraceError": "Impossible de mettre fin à la période de grâce",
@@ -23367,7 +23368,7 @@
       "addToMessagesTooltip": "Conserve cette réponse comme tour de l'assistant et ouvre un tour utilisateur vide en dessous.",
       "addedToMessages": "Sortie ajoutée comme message de l'assistant — ajoutez le prochain tour utilisateur et réexécutez.",
       "sampleFromDataset": "Échantillonner depuis le jeu de données",
-      "sampleTitle": "Exemple issu du jeu de données",
+      "sampleTitle": "Échantillon depuis le jeu de données",
       "sampleDataset": "Jeu de données",
       "sampleDatasetPlaceholder": "Sélectionnez un jeu de données",
       "sampleSubmit": "Échantillonner",
@@ -23397,7 +23398,7 @@
       "samplePosition": "{dataset} · élément {index} sur {total}",
       "samplePrev": "Élément précédent",
       "sampleNext": "Élément suivant",
-      "sampleClear": "Effacer l'exemple",
+      "sampleClear": "Effacer l'échantillon",
       "sampleAgain": "Échantillonner à nouveau",
       "variantSettings": "Paramètres du modèle",
       "messageToolPlaceholder": "Sélectionner un outil",
@@ -23408,7 +23409,7 @@
       "addVariable": "Ajouter une variable",
       "variableNamePlaceholder": "nouvelle_variable",
       "variableValuePlaceholder": "Valeur",
-      "removeVariable": "Supprimer une variable",
+      "removeVariable": "Supprimer la variable",
       "share": "Partager",
       "shareTitle": "Partager un instantané",
       "shareBody": "Crée un lien d'instantané immuable — les modifications ultérieures ne le changeront pas. Toute personne de votre organisation disposant du lien peut le consulter.",
@@ -23417,7 +23418,7 @@
       "shareCreate": "Créer un lien d'instantané",
       "shareCopied": "Lien d'instantané copié dans le presse-papiers",
       "shareFailed": "Impossible de créer le lien d'instantané",
-      "sharedTitle": "Affichage d'un instantané partagé",
+      "sharedTitle": "Consultation d'un instantané partagé",
       "sharedBody": "Les modifications effectuées ici restent dans votre navigateur et ne modifient jamais ce lien.",
       "sharedBodyBy": "Partagé par {user}. Les modifications effectuées ici restent dans votre navigateur et ne modifient jamais ce lien.",
       "sharedContinue": "Continuer à partir de ceci",
@@ -23431,7 +23432,7 @@
       "scorerReferenceBased": "Basé sur une référence",
       "scorerNeedsReference": "Sera ignoré — ce banc de test n'a pas de sortie attendue",
       "scorerNeedsTrace": "Lit les spans d'exécution, qu'une exécution de Playground ne produit jamais",
-      "autoScore": "Évaluer automatiquement après l'exécution",
+      "autoScore": "Évaluation automatique après l'exécution",
       "autoScoreSaved": "Enregistré avec le brouillon",
       "scoreCaveat": "Les scores de diagnostic portent sur un seul cas — pas un verdict. Un évaluateur ne s'exécute à nouveau que lorsque ce qu'il évalue a changé.",
       "scoreNow": "Évaluer",
@@ -23441,8 +23442,8 @@
       "scoreFailed": "Impossible d'évaluer la sortie",
       "scorerLoadError": "Impossible de charger les évaluateurs",
       "scoreNoScorers": "Choisissez un évaluateur pour juger les sorties.",
-      "changeRole": "Cliquez pour changer de rôle",
-      "dragMessage": "Glisser pour réorganiser",
+      "changeRole": "Cliquer pour changer de rôle",
+      "dragMessage": "Faire glisser pour réorganiser",
       "systemRoleFixed": "Le message Système encadre la conversation, son rôle ne peut donc pas être modifié.",
       "readonlyRoleFixed": "Importé d'une trace, son rôle ne peut donc pas être modifié.",
       "sampleShowing": "Affichage de {from}–{to} sur {total}",
@@ -23814,7 +23815,7 @@
       "categoriesLabel": "Catégories",
       "addCategoryPlaceholder": "Ajouter une catégorie",
       "booleanInfo": "Les configurations booléennes acceptent les valeurs {trueLabel} / {falseLabel}. Aucune configuration supplémentaire n'est nécessaire.",
-      "healthyThresholdTitle": "Seuil de bonne santé",
+      "healthyThresholdTitle": "Seuil sain",
       "optional": "Facultatif",
       "healthyThresholdIntro": "Définissez quand les scores sur cette dimension sont considérés comme sains. Les scores en dehors de cette plage déclencheront des problèmes de qualité dans les listes de traces, les sessions et d'autres vues.",
       "healthyWhenValueIs": "Sain lorsque la valeur est :",
@@ -23956,9 +23957,9 @@
       "badgeRemote": "Distant",
       "badgeLlm": "Juge LLM",
       "createTitleRemote": "Nouvel évaluateur distant",
-      "createTitleLlm": "Nouvel évaluateur juge LLM",
+      "createTitleLlm": "Nouvel évaluateur de type juge LLM",
       "editTitleRemote": "Mettre à jour l'évaluateur distant",
-      "editTitleLlm": "Mettre à jour l'évaluateur juge LLM",
+      "editTitleLlm": "Mettre à jour l'évaluateur de type juge LLM",
       "descriptionPlaceholder": "Un bref résumé de ce que mesure cet évaluateur.",
       "providerHelp": "Choisissez le fournisseur LLM que ce juge appelle. Gérez les fournisseurs dans {settingsLink}.",
       "providerHelpLink": "Fournisseurs LLM",
@@ -24014,7 +24015,7 @@
       "remoteUrlLabel": "URL",
       "remoteEndpointPlaceholder": "https://eval.internal.corp/check",
       "remoteTimeoutLabel": "Délai d'attente (ms)",
-      "remoteRetriesLabel": "Tentatives max.",
+      "remoteRetriesLabel": "Tentatives maximales",
       "remoteBackoffLabel": "Temporisation",
       "remoteBackoff": {
         "exponential": "Exponentielle",
@@ -24023,9 +24024,9 @@
       },
       "remoteAuthLabel": "Type d'authentification",
       "remoteAuth": {
-        "placeholder": "Sélectionner le type d'authentification",
+        "placeholder": "Sélectionner un type d'authentification",
         "bearer": "Jeton Bearer",
-        "basic": "Authentification basique",
+        "basic": "Authentification de base",
         "apiKey": "Clé API",
         "tokenLabel": "Jeton",
         "usernameLabel": "Nom d'utilisateur",
@@ -24123,7 +24124,7 @@
         "kpis": {
           "totalRuns": "Exécutions totales",
           "successRate": "Taux de réussite",
-          "avgLatency": "Latence moy.",
+          "avgLatency": "Latence moyenne",
           "scorers": "Évaluateurs"
         },
         "runs": {
@@ -24181,16 +24182,16 @@
         "executionError": "Erreur d'exécution"
       },
       "empty": {
-        "title": "Aucun job d'évaluation pour l'instant"
+        "title": "Aucune tâche d'évaluation pour l'instant"
       },
       "descriptionPlaceholder": "Que surveille cette tâche ?",
       "samplingValueHelp": "Entrez un taux entre 0 et 1.",
       "samplingValuePreview": "Évalue {percent} % des cibles correspondantes.",
       "samplingValueAllHelp": "Chaque cible correspondante est évaluée.",
       "samplingHelp": "S'exécute après le filtrage, pour contrôler les coûts.",
-      "backTo": "Jobs d'évaluation",
-      "createTitle": "Nouveau job d'évaluation",
-      "editTitle": "Mettre à jour le job d'évaluation",
+      "backTo": "Tâches d'évaluation",
+      "createTitle": "Nouvelle tâche d'évaluation",
+      "editTitle": "Mettre à jour la tâche d'évaluation",
       "stepper": {
         "sampling": "Échantillonnage"
       },
@@ -24199,7 +24200,7 @@
       "filteringSection": "Filtrage",
       "scorersSection": "Évaluateurs et mappage",
       "nameLabel": "Nom",
-      "namePlaceholder": "Moniteur de fidélité en production",
+      "namePlaceholder": "Surveillance de fidélité en production",
       "streamLabel": "Flux",
       "streamPlaceholder": "Sélectionner un flux",
       "targetScopeLabel": "Évaluer chaque",
@@ -24331,7 +24332,7 @@
         "defaultSchemaHelp": "Ces huit champs sont lus à partir de chaque span correspondant. Tout élément manquant est transmis vide.",
         "fields": "Champs",
         "fieldsHelp": "Seuls ces champs sont lus — rien d'autre n'est envoyé à l'évaluateur.",
-        "maximumSpans": "Nombre maximal de spans",
+        "maximumSpans": "Spans maximum",
         "budget": "Limite le nombre de spans sélectionnés dans la trace.",
         "validation": {
           "name": "Saisissez un nom de sélecteur.",
@@ -28662,7 +28663,7 @@
     "alertDetail": "Détail de l'alerte",
     "editAlert": "Modifier l'alerte",
     "aiQueueDetail": "File d'annotation",
-    "aiQueueReview": "Revue de la file d'annotation",
+    "aiQueueReview": "Révision de la file d'annotation",
     "aiDatasetDetail": "Jeu de données",
     "aiPromptCreate": "Nouveau prompt",
     "aiPromptVersionCreate": "Nouvelle version de prompt",
@@ -34636,14 +34637,14 @@
     },
     "readFailed": "Impossible de lire les dépenses",
     "noAccess": "Aucun accès à {stream}",
-    "legacyEdit": "Créée dans un ancien format. Supprimez-la et recréez-la pour la modifier.",
+    "legacyEdit": "Créée dans un format plus ancien. Supprimez-la et recréez-la pour la modifier.",
     "empty": "Aucune alerte de coût pour l'instant. Chacune avertit à 80 % et passe en critique à 100 %.",
     "noStream": "Aucun flux de traces LLM dans cette organisation pour l'instant. Une alerte de coût lit les dépenses depuis un flux : envoyez d'abord des traces LLM.",
-    "unpriced": "{n} appel n'a pas de prix ce mois-ci. Il n'est pas compté dans une alerte de coût. | {n} appels n'ont pas de prix ce mois-ci. Ils ne sont pas comptés dans une alerte de coût.",
+    "unpriced": "{n} appel n'a pas de prix ce mois-ci. Il n'est compté dans aucune alerte de coût. | {n} appels n'ont pas de prix ce mois-ci. Ils ne sont comptés dans aucune alerte de coût.",
     "name": "Nom",
     "limits": "Ce qu'il limite",
     "noValues": "Rien n'a été observé dans ce flux au cours des 30 derniers jours. Saisissez une valeur pour déclencher une alerte.",
-    "fieldMissing": "Le flux {stream} ne possède pas encore de champ {field}. Les alertes de coût ne peuvent porter que sur des champs existants dans le flux.",
+    "fieldMissing": "Le flux {stream} ne possède pas encore le champ {field}. Les alertes de coût ne peuvent porter que sur des champs existant dans le flux.",
     "limit": "Limite (USD)",
     "period": "Période",
     "periods": {
@@ -34669,7 +34670,7 @@
     "created": "Alerte de coût {name} créée",
     "updated": "Alerte de coût {name} mise à jour",
     "deleteTitle": "Supprimer l'alerte de coût {name} ?",
-    "deleteMessage": "Une passerelle qui l'écoute ne recevra plus de signaux. | Une passerelle qui écoute ses {count} alertes ne recevra plus de signaux.",
+    "deleteMessage": "Une passerelle qui l'écoute ne reçoit plus de signaux. | Une passerelle qui écoute ses {count} alertes ne reçoit plus de signaux.",
     "deleted": "Alerte de coût {name} supprimée"
   },
   "releaseWatch": {
@@ -34697,9 +34698,9 @@
     "unmute": "Annuler la sourdine"
   },
   "aiAlertPack": {
-    "open": "Créer des alertes d'agent IA",
-    "title": "Créer des alertes d'agent IA",
-    "subtitle": "Lit les spans gen_ai du flux sélectionné",
+    "open": "Créer des alertes d'agents IA",
+    "title": "Créer des alertes d'agents IA",
+    "subtitle": "Lit les spans gen_ai du flux que vous choisissez",
     "stream": "Flux de traces",
     "noTraceStream": "Aucun flux de traces pour le moment. Envoyez des spans gen_ai vers un flux de traces, puis installez les alertes qui le lisent.",
     "destination": "M'avertir sur",
@@ -34709,7 +34710,7 @@
     "runsNow": "Prête à s'exécuter",
     "install": "Créer {n} alerte | Créer {n} alertes",
     "summary": "Crée {n} alerte dans le dossier {folder}. Les {waiting} autres attendent leurs données et ne sont pas encore créées. | Crée {n} alertes dans le dossier {folder}. Les {waiting} autres attendent leurs données et ne sont pas encore créées.",
-    "installed": "Créées",
+    "installed": "Créé",
     "allInstalled": "Toutes créées",
     "outdated": "Obsolète",
     "update": "Mettre à jour {n} alerte | Mettre à jour {n} alertes",
@@ -34717,9 +34718,9 @@
     "updatedAll": "{n} alerte mise à jour | {n} alertes mises à jour",
     "skipped": "{n} existe déjà et est ignorée. | {n} existent déjà et sont ignorées.",
     "nothingToAdd": "Toutes les alertes qui peuvent s'exécuter existent déjà. Les {waiting} autres attendent leurs données.",
-    "folderDescription": "Alertes d'agent IA",
-    "installedAll": "A créé {n} alerte dans {folder} | A créé {n} alertes dans {folder}",
-    "installedSome": "A créé {n} alerte. Non créées : {failed} | A créé {n} alertes. Non créées : {failed}",
+    "folderDescription": "Alertes d'agents IA",
+    "installedAll": "{n} alerte créée dans {folder} | {n} alertes créées dans {folder}",
+    "installedSome": "{n} alerte créée. Non créées : {failed} | {n} alertes créées. Non créées : {failed}",
     "installFailed": "Impossible de créer les alertes : {reason}",
     "waits": {
       "trustabl": "En attente des champs trustabl.*",
@@ -34769,7 +34770,7 @@
       },
       "scoreDrop": {
         "title": "Baisse du score",
-        "when": "Un juge échoue sur plus de 25 % des exécutions d'une journée (10 exécutions ou plus)"
+        "when": "Un juge LLM échoue sur plus de 25 % des exécutions d'une journée (10 exécutions ou plus)"
       },
       "evaluatorLag": {
         "title": "Retard de l'évaluateur",
@@ -34817,7 +34818,7 @@
   },
   "llmInsightsDrill": {
     "all": "Tous",
-    "searchPlaceholder": "Filtrer par champ de span, par ex. user_id = 'u_1'",
+    "searchPlaceholder": "Filtrer par champ de span, ex. user_id = 'u_1'",
     "searchRemoveClause": "Supprimer {clause}",
     "searchApply": "Appliquer",
     "searchClear": "Effacer le filtre",
