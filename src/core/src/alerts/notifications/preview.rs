@@ -29,7 +29,6 @@ use config::meta::alerts::{
     notification_kind::{NotificationEvent, NotificationKind},
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::{
     STATUS_FIRING, STATUS_RESOLVED,
@@ -42,7 +41,7 @@ use super::{
     },
 };
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct PreviewRequest {
     pub definition: ContentSpec,
     /// "slack" | "teams_adaptivecard" | "teams_messagecard" | "email" |
@@ -59,8 +58,7 @@ pub struct PreviewRequest {
     pub kind: NotificationKind,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
-#[schema(as = TemplatePreviewResponse)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PreviewResponse {
     /// The real wire payload (raw tab).
     pub payload: serde_json::Value,
@@ -79,7 +77,7 @@ pub struct PreviewResponse {
     pub variable_samples_by_kind: HashMap<String, HashMap<String, String>>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PreviewModel {
     pub title: String,
     /// Server-rendered markdown; the FE sanitizes with dompurify.
@@ -102,13 +100,13 @@ pub struct PreviewModel {
     pub row_lines: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PreviewKv {
     pub label: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PreviewLink {
     pub label: String,
     pub url: String,
