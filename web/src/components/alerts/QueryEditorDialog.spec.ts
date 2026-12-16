@@ -217,10 +217,11 @@ describe("QueryEditorDialog - streamed hits", () => {
     content: { ...content, results: {} },
   });
 
-  it("replaces the rows on each batch under streaming_aggs", async () => {
+  it("replaces the rows on each partition under streaming_aggs", async () => {
     streamFetch.mockImplementation((_req: unknown, cb: any) => {
       cb.data({}, metaEvent({ streaming_aggs: true }));
       cb.data({}, hitsEvent([{ g: "a", n: 1 }]));
+      cb.data({}, metaEvent({ streaming_aggs: true }));
       cb.data(
         {},
         hitsEvent([
