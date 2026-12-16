@@ -973,7 +973,8 @@ const serverWindowUs = (headUs: number, tailUs: number) => {
   return routeRangeUs();
 };
 
-// A replay that reached the server late leaves its events before the arrival bounds, so the window spans the event time too.
+// A replay that reached the server late leaves its events before the arrival bounds; the reach is capped so a wrong device clock cannot widen the scan.
+const EVENTS_REACH_US = DEFAULT_LOOKUP_US;
 const eventsWindowUs = (headUs: number, tailUs: number) => {
   const arrival = serverWindowUs(headUs, tailUs);
   const session = sessionState.data.selectedSession;
@@ -981,8 +982,8 @@ const eventsWindowUs = (headUs: number, tailUs: number) => {
   const endUs = Number(session?.end_time) * 1000;
   if (!(startUs > 0 && endUs > 0) || !(Number(session?.min_ts) > 0 && upperTs > 0)) return arrival;
   return {
-    start: Math.min(arrival.start, startUs - headUs),
-    end: Math.max(arrival.end, endUs + tailUs),
+    start: Math.max(arrival.start - EVENTS_REACH_US, Math.min(arrival.start, startUs - headUs)),
+    end: Math.min(arrival.end + EVENTS_REACH_US, Math.max(arrival.end, endUs + tailUs)),
   };
 };
 

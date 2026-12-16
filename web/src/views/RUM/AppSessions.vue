@@ -586,10 +586,10 @@ const dateTime = ref({
 });
 const rumSessionStreamName = "_rumdata";
 
-// SDK telemetry rows carry no session_id and must not group into a phantom session.
 // An org that never recorded a replay has no _sessionreplay stream; that is an empty answer, not an error.
 const SEARCH_STREAM_NOT_FOUND = 20002;
 
+// SDK telemetry rows carry no session_id and must not group into a phantom session.
 const SESSION_ROWS_FILTER = "session_id IS NOT NULL AND session_id <> ''";
 
 // Mirrors getSessions()'s WHERE clause minus the editor value, so the sidebar's checkbox state reflects the query, not what the user is still typing (health/type/device segments are excluded too — they filter client-side, see tableRows).
@@ -1282,9 +1282,9 @@ const getSessionTimeFromReplay = (req: any, sessionIds: string[], signal?: Abort
           sessionState.data.sessions[hit.session_id].start_time = hit.start_time;
           sessionState.data.sessions[hit.session_id].end_time = hit.end_time;
           const session = sessionState.data.sessions[hit.session_id];
-          session.browser = hit.browser ?? session.browser;
-          session.os = hit.os ?? session.os;
-          session.device_family = hit.device_family ?? session.device_family;
+          session.browser = hit.browser || session.browser;
+          session.os = hit.os || session.os;
+          session.device_family = hit.device_family || session.device_family;
           sessionState.data.sessions[hit.session_id].ip = hit.ip;
           sessionState.data.sessions[hit.session_id].source = hit.source;
           sessionState.data.sessions[hit.session_id].time_spent = hit.end_time - hit.start_time;
