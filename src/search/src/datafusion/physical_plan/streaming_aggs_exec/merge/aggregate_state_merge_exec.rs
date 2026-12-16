@@ -13,7 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{fmt::Debug, sync::Arc};
+use std::{
+    fmt::Debug,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use arrow::array::RecordBatch;
 use datafusion::{
@@ -26,10 +30,6 @@ use datafusion::{
         aggregates::AggregateExec,
         coalesce_partitions::CoalescePartitionsExec,
         execution_plan::{Boundedness, EmissionType},
-        metrics::{
-            BaselineMetrics, Count, ExecutionPlanMetricsSet, MetricBuilder, MetricsSet,
-            RecordOutput,
-        },
         repartition::RepartitionExec,
         stream::RecordBatchStreamAdapter,
     },
@@ -47,7 +47,6 @@ pub struct AggregateStateMergeExec {
     /// Cache holding plan properties like equivalences, output partitioning etc.
     cache: Arc<PlanProperties>,
     aggregate: Arc<AggregateExec>,
-    metrics: ExecutionPlanMetricsSet,
 }
 
 impl AggregateStateMergeExec {
@@ -71,7 +70,6 @@ impl AggregateStateMergeExec {
             input,
             cache,
             aggregate,
-            metrics: ExecutionPlanMetricsSet::new(),
         }
     }
 }
@@ -135,15 +133,10 @@ impl ExecutionPlan for AggregateStateMergeExec {
         context: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
         let input = self.input.execute(partition, context)?;
-        let metrics = MergeMetrics {
-            baseline: BaselineMetrics::new(&self.metrics, partition),
-            input_rows: MetricBuilder::new(&self.metrics).counter("input_rows", partition),
-        };
         let merged = stream::once(merge_partition(
             self.streaming_id.clone(),
             Arc::clone(&self.aggregate),
             input,
-            metrics,
         ))
         .map_ok(|batches| stream::iter(batches.into_iter().map(Ok)))
         .try_flatten();
@@ -156,16 +149,6 @@ impl ExecutionPlan for AggregateStateMergeExec {
     fn benefits_from_input_partitioning(&self) -> Vec<bool> {
         vec![false]
     }
-
-    fn metrics(&self) -> Option<MetricsSet> {
-        Some(self.metrics.clone_inner())
-    }
-}
-
-/// `elapsed_compute` times only the merge, not the wait for input batches.
-struct MergeMetrics {
-    baseline: BaselineMetrics,
-    input_rows: Count,
 }
 
 /// Puts `input`'s states into one row per group across `partitions` hash partitions.
@@ -203,44 +186,47 @@ async fn merge_partition(
     streaming_id: String,
     aggregate: Arc<AggregateExec>,
     mut input: SendableRecordBatchStream,
-    metrics: MergeMetrics,
 ) -> Result<Vec<RecordBatch>> {
-    let elapsed_compute = metrics.baseline.elapsed_compute().clone();
+    // Times only the merge, not the wait for input batches.
+    let mut merge_time = Duration::ZERO;
+    let mut input_rows = 0;
     let merged = if aggregate.group_expr().is_empty() {
         let mut merger = AggregateStream::new(&aggregate)?;
         while let Some(batch) = input.next().await.transpose()? {
-            metrics.input_rows.add(batch.num_rows());
-            let _timer = elapsed_compute.timer();
+            input_rows += batch.num_rows();
+            let start = Instant::now();
             merger.aggregate_batch(batch)?;
+            merge_time += start.elapsed();
         }
 
         // An empty input merges to nothing, not to one row of initial states.
-        if metrics.input_rows.value() == 0 {
+        if input_rows == 0 {
             return Ok(Vec::new());
         }
-        let _timer = elapsed_compute.timer();
-        merger.finalize_aggregation()?
+        let start = Instant::now();
+        let merged = merger.finalize_aggregation()?;
+        merge_time += start.elapsed();
+        merged
     } else {
         let mut merger = GroupedHashAggregateStream::new(&aggregate)?;
         while let Some(batch) = input.next().await.transpose()? {
-            metrics.input_rows.add(batch.num_rows());
+            input_rows += batch.num_rows();
             if batch.num_rows() > 0 {
-                let _timer = elapsed_compute.timer();
+                let start = Instant::now();
                 merger.group_aggregate_batch(batch)?;
+                merge_time += start.elapsed();
             }
         }
-        let _timer = elapsed_compute.timer();
-        merger.get_final_result()?
+        let start = Instant::now();
+        let merged = merger.get_final_result()?;
+        merge_time += start.elapsed();
+        merged
     };
 
-    for batch in &merged {
-        batch.record_output(&metrics.baseline);
-    }
     log::info!(
-        "[streaming_id {streaming_id}] AggregateStateMergeExec merged {} rows into {} groups in {} ms",
-        metrics.input_rows.value(),
-        metrics.baseline.output_rows().value(),
-        elapsed_compute.value() / 1_000_000,
+        "[streaming_id {streaming_id}] AggregateStateMergeExec merged {input_rows} rows into {} groups in {} ms",
+        merged.iter().map(|batch| batch.num_rows()).sum::<usize>(),
+        merge_time.as_millis(),
     );
     Ok(merged)
 }
@@ -306,27 +292,22 @@ mod tests {
     }
 
     /// Runs `states` spread over two input partitions through the merge the cache point uses.
-    async fn merge_with_plan(
+    async fn merge(
         ctx: &SessionContext,
         final_agg: &Arc<AggregateExec>,
         states: Vec<RecordBatch>,
-    ) -> Result<(Vec<RecordBatch>, Arc<dyn ExecutionPlan>)> {
+    ) -> Result<Vec<RecordBatch>> {
         let (left, right) = states.split_at(states.len() / 2);
         let input = MemorySourceConfig::try_new_exec(
             &[left.to_vec(), right.to_vec()],
             final_agg.input().schema(),
             None,
         )?;
-        let plan = merge_states("test", input, Arc::clone(final_agg), 3)?;
-        Ok((collect(Arc::clone(&plan), ctx.task_ctx()).await?, plan))
-    }
-
-    async fn merge(
-        ctx: &SessionContext,
-        final_agg: &Arc<AggregateExec>,
-        states: Vec<RecordBatch>,
-    ) -> Result<Vec<RecordBatch>> {
-        Ok(merge_with_plan(ctx, final_agg, states).await?.0)
+        collect(
+            merge_states("test", input, Arc::clone(final_agg), 3)?,
+            ctx.task_ctx(),
+        )
+        .await
     }
 
     async fn finalize(
@@ -477,23 +458,8 @@ mod tests {
                     .map(|row| batch.slice(row, 4.min(batch.num_rows() - row)))
             })
             .collect::<Vec<_>>();
-        let input_rows = num_rows(&states);
-        let (merged, plan) = merge_with_plan(&ctx, &final_agg, states).await?;
+        let merged = merge(&ctx, &final_agg, states).await?;
         assert_eq!(num_rows(&merged), expected.len());
-        let metrics = plan.metrics().unwrap();
-        assert_eq!(metrics.output_rows(), Some(expected.len()));
-        assert_eq!(
-            metrics.sum_by_name("input_rows").map(|v| v.as_usize()),
-            Some(input_rows)
-        );
-        assert!(metrics.elapsed_compute().unwrap() > 0);
-        let sum = |name: &str| {
-            metrics
-                .sum(|m| m.value().name() == name)
-                .map(|v| v.as_usize())
-        };
-        assert!(sum("output_bytes").unwrap() > 0);
-        assert_eq!(sum("output_batches"), Some(merged.len()));
         assert_eq!(finalize(&ctx, &final_agg, merged).await?, expected);
         Ok(())
     }
