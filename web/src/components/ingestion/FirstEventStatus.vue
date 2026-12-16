@@ -39,9 +39,10 @@ import { streamTypeFeature } from "@/utils/featureGate";
 import analytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { FIRST_EVENT_BUDGET, cadenceAt } from "@/composables/firstEvent/firstEventBudget";
-import { rangeRoute } from "@/composables/firstEvent/confirmQuery";
+import { aiInsightsRoute, rangeRoute } from "@/composables/firstEvent/confirmQuery";
 import { FIRST_EVENT_BARS } from "@/composables/firstEvent/firstEventCopied";
 import {
+  FIRST_EVENT_OPENS_AI,
   FIRST_EVENT_REPORTER,
   FIRST_EVENT_SUCCESS_BY_HOST,
 } from "@/composables/firstEvent/firstEventReporter";
@@ -125,6 +126,7 @@ const store = useStore();
 const router = useRouter();
 const hostAsksHeardFrom = inject(HEARD_FROM_ASKED_BY_HOST, false);
 const hostShowsSuccess = inject(FIRST_EVENT_SUCCESS_BY_HOST, false);
+const opensAi = inject(FIRST_EVENT_OPENS_AI, false);
 // Attached in setup, not on mount: a keyed swap then never leaves the host counting zero statuses.
 const reporter = inject(FIRST_EVENT_REPORTER, null);
 const detach = reporter?.attach();
@@ -339,8 +341,10 @@ const summaryKey = computed(() => {
   return sourceText.value ? "ingestion.firstEvent.summaryFrom" : "ingestion.firstEvent.summary";
 });
 
+const openInAi = computed(() => opensAi && result.value?.streamType === "traces");
 const openLabel = computed(() => {
   const type = result.value?.streamType;
+  if (openInAi.value) return t("ingestion.firstEvent.openInAiObservability");
   if (type === "metrics") return t("ingestion.firstEvent.openInMetrics");
   if (type === "traces") return t("ingestion.firstEvent.openInTraces");
   if (type === "profiles") return t("ingestion.firstEvent.openInProfiles");
@@ -521,12 +525,12 @@ watch(
 const openData = () => {
   const r = result.value;
   if (!r) return;
+  const range = { startUs: r.rangeStart, endUs: r.rangeEnd };
   router
     .push(
-      rangeRoute(props.org, r.streamType, r.streamName, {
-        startUs: r.rangeStart,
-        endUs: r.rangeEnd,
-      }),
+      openInAi.value
+        ? aiInsightsRoute(props.org, r.streamName, range)
+        : rangeRoute(props.org, r.streamType, r.streamName, range),
     )
     .catch(() => {});
 };

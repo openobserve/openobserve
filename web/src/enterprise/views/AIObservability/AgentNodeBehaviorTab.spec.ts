@@ -10,8 +10,15 @@ vi.mock("@/services/agent_signals", () => ({
   default: { getAgentSignals: (...args: any[]) => mockGetAgentSignals(...args) },
 }));
 
+vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
+  useLLMStreamQuery: () => ({ runCancellable: vi.fn(), cancelAll: vi.fn() }),
+}));
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),
+}));
+// The saved AI scope is stamped with the app store's org; vuex is mocked here, so the store is too.
+vi.mock("@/stores", () => ({
+  default: { state: { selectedOrganization: { identifier: "test-org" } } },
 }));
 
 vi.mock("vue-i18n", () => ({

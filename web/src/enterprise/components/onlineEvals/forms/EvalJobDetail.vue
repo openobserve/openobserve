@@ -10,69 +10,39 @@
     data-test="eval-job-detail"
     @update:open="handleOpenChange"
   >
-    <!-- Body: the KPI strip + tab bar stay pinned; only the tab content scrolls. -->
+    <template #header-right>
+      <DateTimePickerDashboard
+        ref="dateTimePickerRef"
+        v-model="selectedDate"
+        :auto-apply-dashboard="true"
+        calendar-presets
+        class="flex-none"
+        data-test="eval-job-detail-window"
+      />
+      <AiRefreshControls
+        data-test="eval-job-detail"
+        in-drawer
+        :is-loading="isLoadingKpis || isLoadingRuns"
+        :last-run-at="runsLastRunAt"
+        size="header"
+        @refresh="refreshAll"
+        @cancel="cancelRunsData"
+      />
+    </template>
     <div class="flex h-full min-h-0 flex-col">
-      <!-- ── Global window control ── -->
-      <!-- A single date picker drives the WHOLE detail view — the KPI strip
-           and both the Runs and Failures tables share this one window. Placed
-           above the cards (right-aligned) so it reads as a page-level control,
-           not a per-tab filter. Refresh re-queries everything. -->
-      <div class="flex items-center justify-end gap-2 px-5 pt-3">
-        <DateTimePickerDashboard
-          ref="dateTimePickerRef"
-          v-model="selectedDate"
-          :auto-apply-dashboard="true"
-          calendar-presets
-          class="flex-none"
-          data-test="eval-job-detail-window"
-        />
-        <OButton
-          variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
-          :loading="isLoadingKpis || isLoadingRuns"
-          :title="t('onlineEvals.job.detail.refresh')"
-          data-test="eval-job-detail-refresh"
-          @click="refreshAll"
-        />
-      </div>
+      <OStatStrip
+        :items="kpiStats"
+        :loading="isLoadingKpis"
+        :reset-key="jobIdRef"
+        label-top
+        class="px-page-edge shrink-0 py-3"
+        data-test="eval-job-detail-kpis"
+      />
 
-      <!-- ── KPI strip ── -->
-      <!-- KPI strip — identical card layout + text styles to the LLM
-           Sessions detail page (SessionDetails.vue) so the AI module stays
-           consistent. Pinned band (shrink-0) with a bottom divider; the cards
-           below carry their own chrome via Tailwind. -->
-      <section
-        class="border-b-dialog-header-border grid flex-shrink-0 grid-cols-4 gap-2.5 border-b px-5 py-4"
-      >
-        <!-- While the KPI query is in flight, show skeleton tiles in place of
-             the cards (matches the LLM Insights dashboard pattern). -->
-        <KpiCardsSkeleton v-if="isLoadingKpis" :count="4" />
-        <div
-          v-for="card in kpiCards"
-          v-else
-          :key="card.label"
-          class="rounded-default bg-surface-base border-border-default flex flex-col gap-1 border px-3.5 pt-2.5 pb-2.5 transition-shadow duration-200 hover:shadow-sm"
-        >
-          <div class="kpi-label text-2xs text-text-secondary mb-1 leading-normal font-semibold">
-            {{ card.label }}
-          </div>
-          <div class="flex items-baseline gap-[0.2rem]">
-            <span class="text-text-secondary text-2xl leading-none font-bold">
-              {{ card.value }}
-            </span>
-            <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
-              {{ card.unit }}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── Tab strip ── -->
       <OTabs
         :model-value="activeTab"
         bordered
-        class="flex-shrink-0 px-5"
+        class="px-page-edge flex-shrink-0"
         data-test="eval-job-detail-tabs"
         @update:model-value="activeTab = $event as TabId"
       >
@@ -85,20 +55,16 @@
         />
       </OTabs>
 
-      <!-- ── Body ── -->
-      <!-- Horizontal padding lives on the children (sections + toolbar), not
-           the body, so the Runs/Failures table sits full-bleed with
-           edge-to-edge column headers. Bottom padding is opt-in for the
-           Configuration (form) tab; the table tabs stay flush to the bottom. -->
+      <!-- Sections own the inset so the Runs/Failures tables stay full-bleed. -->
       <div
-        class="flex min-h-0 flex-1 flex-col gap-[1.125rem] overflow-auto pt-[1.125rem]"
-        :class="{ 'pb-[1.125rem]': activeTab === 'configuration' }"
+        class="flex min-h-0 flex-1 flex-col gap-4 overflow-auto pt-3"
+        :class="{ 'pb-4': activeTab === 'configuration' }"
       >
-        <!-- Shared Runs/Failures filter row — agent filter (both tabs),
-             right-aligned. The date picker + refresh live in the global
-             toolbar above the cards, so they're not duplicated here. Rendered
-             once with v-show (not v-if) so it never remounts on tab switch. -->
-        <div v-show="tableEnabled" class="flex flex-wrap items-center justify-end gap-2 px-5">
+        <!-- v-show keeps the agent filter mounted across tab switches. -->
+        <div
+          v-show="tableEnabled"
+          class="px-page-edge flex flex-wrap items-center justify-end gap-2"
+        >
           <div class="w-56 flex-shrink-0">
             <OSelect
               v-model="agentKey"
@@ -111,273 +77,143 @@
           </div>
         </div>
 
-        <!-- Configuration -->
         <template v-if="activeTab === 'configuration'">
-          <!-- Target -->
-          <section class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-[1.5] font-semibold"
-            >
+          <section class="px-page-edge flex flex-col gap-2">
+            <OText variant="card-title">
               {{ t("onlineEvals.job.detail.targetSection") }}
-            </h4>
-            <dl class="m-0 grid grid-cols-[8.125rem_1fr] gap-x-3.5 gap-y-1.5">
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.streamLabel") }}
-              </dt>
-              <dd class="text-compact text-text-body m-0 wrap-break-word">{{ row.stream }}</dd>
-
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.streamTypeLabel") }}
-              </dt>
-              <dd class="text-compact text-text-body m-0 wrap-break-word">{{ streamType }}</dd>
-
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.targetScopeLabel") }}
-              </dt>
-              <dd class="text-compact text-text-body m-0 wrap-break-word">
+            </OText>
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('onlineEvals.job.detail.streamLabel')">
+                {{ row.stream }}
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.job.detail.streamTypeLabel')">
+                {{ streamType }}
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.job.detail.targetScopeLabel')">
                 {{ targetScopeLabel }}
-              </dd>
-
+              </ODescriptionItem>
               <template v-if="completionWindow">
-                <dt class="text-text-secondary text-xs font-semibold">
-                  {{ t("onlineEvals.job.detail.idleWindowLabel") }}
-                </dt>
-                <dd class="text-compact text-text-body m-0 wrap-break-word">
+                <ODescriptionItem :label="t('onlineEvals.job.detail.idleWindowLabel')">
                   {{ completionWindow.idleWindowSecs
                   }}{{ t("onlineEvals.job.detail.secondsSuffix") }}
-                </dd>
-
-                <dt class="text-text-secondary text-xs font-semibold">
-                  {{ t("onlineEvals.job.detail.maxAgeLabel") }}
-                </dt>
-                <dd class="text-compact text-text-body m-0 wrap-break-word">
+                </ODescriptionItem>
+                <ODescriptionItem :label="t('onlineEvals.job.detail.maxAgeLabel')">
                   {{ completionWindow.maxAgeSecs }}{{ t("onlineEvals.job.detail.secondsSuffix") }}
-                </dd>
+                </ODescriptionItem>
               </template>
-            </dl>
-
-            <!-- Filter rendered as a code block with a header bar + copy action,
-                 matching the Alert History condition view. -->
-            <div
-              class="border-dialog-header-border rounded-default bg-card-bg-tint-neutral-faint overflow-hidden border"
+            </ODescriptionList>
+            <OCodeBlock
+              :code="filterText || t('onlineEvals.job.detail.filterEmpty')"
+              lang="text"
+              chrome="editor"
+              :filename="t('onlineEvals.job.detail.filterLabel')"
+              :highlight="false"
+              :copyable="Boolean(filterText)"
+              wrap
+              padded
+              :max-lines="10"
+              class="my-0!"
               data-test="eval-job-detail-filter"
-            >
-              <div
-                class="border-b-dialog-header-border bg-card-bg-tint-neutral flex items-center justify-between border-b px-2.5 py-1.5"
-              >
-                <span class="text-2xs text-text-secondary font-medium">{{
-                  t("onlineEvals.job.detail.filterLabel")
-                }}</span>
-                <OButton
-                  v-if="filterText"
-                  variant="ghost-muted"
-                  size="icon-xs-sq"
-                  data-test="eval-job-detail-filter-copy-btn"
-                  @click="
-                    copyToClipboard(filterText, t, {
-                      successMessage: t('common.copySuccess'),
-                    })
-                  "
-                >
-                  <OIcon name="content-copy" size="sm" />
-                  <OTooltip :content="t('common.copy')" />
-                </OButton>
-              </div>
-              <!-- Hard cap the filter condition height; longer conditions scroll. -->
-              <pre
-                class="text-compact text-text-body m-0 max-h-50 overflow-x-auto overflow-y-auto px-3.5 py-2.5 font-mono leading-[1.6] whitespace-pre-wrap"
-                >{{ filterText || t("onlineEvals.job.detail.filterEmpty") }}</pre>
-            </div>
+            />
           </section>
 
-          <!-- Scorers -->
-          <section class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-[1.5] font-semibold"
-            >
+          <section class="px-page-edge flex flex-col gap-2">
+            <OText variant="card-title" class="flex items-center gap-1.5">
               {{ t("onlineEvals.job.detail.scorersSection") }}
               <OTag type="fieldTag" value="soft">{{ resolvedScorers.length }}</OTag>
-            </h4>
+            </OText>
             <OEmptyState
               v-if="resolvedScorers.length === 0"
               size="inline"
               :title="t('onlineEvals.job.detail.scorersEmpty')"
               data-test="eval-job-detail-scorers-empty"
             />
-            <!-- Show ~3 scorer cards; the rest scroll. The small extra lets the
-                 4th card peek as a scroll affordance. padding-right keeps the
-                 scrollbar off the card edges. -->
-            <ul
-              v-else
-              class="m-0 flex max-h-100 list-none flex-col gap-2.5 overflow-y-auto p-0 pe-1 pt-2.5"
-            >
+            <ul v-else class="m-0 flex list-none flex-col gap-2 p-0">
               <li v-for="item in resolvedScorers" :key="item.id">
-                <!-- `group` drives the card's hover affordances on the CTA /
-                     chevron below. The chain is hover-AND-enabled, so the group
-                     variant carries :not(:disabled) with it — a disabled card
-                     must not light up on hover. -->
-                <button
-                  type="button"
-                  class="group bg-card-bg rounded-default border-text-secondary/16 enabled:hover:border-accent/45 enabled:hover:bg-card-bg-tint-subtle enabled:hover:shadow-accent/12 flex w-full cursor-pointer items-center gap-3.5 border px-4 py-3.5 text-left transition-[border-color,background,box-shadow,transform] duration-150 enabled:hover:-translate-y-px enabled:hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-55"
+                <OButton
+                  variant="ghost"
+                  class="group bg-card-bg! rounded-default! border-text-secondary/16! enabled:hover:border-accent/35! h-auto! w-full justify-start! gap-3! border! px-3! py-2!"
                   :data-test="`eval-job-detail-scorer-item-${item.name}`"
                   :disabled="!findScorerById(item.id)"
                   @click="onScorerClick(item.id)"
                 >
-                  <span
-                    class="rounded-default inline-flex size-8.5 shrink-0 items-center justify-center"
-                    :class="{
-                      'bg-badge-indigo-soft-bg text-badge-indigo-soft-text':
-                        item.scorerType === 'llm_judge',
-                      'bg-badge-orange-soft-bg text-badge-orange-soft-text':
-                        item.scorerType === 'remote',
-                      'bg-badge-purple-soft-bg text-badge-purple-soft-text':
-                        item.scorerType === 'code',
-                      'text-text-secondary bg-text-secondary/14': item.scorerType === 'unknown',
-                    }"
-                  >
-                    <OIcon
-                      :name="
-                        item.scorerType === 'remote'
-                          ? 'cloud'
-                          : item.scorerType === 'code'
-                            ? 'code'
-                            : 'smart-toy'
-                      "
-                      size="sm"
-                    />
-                  </span>
-                  <div class="flex min-w-0 flex-1 flex-col gap-1.25">
+                  <div class="flex min-w-0 flex-1 flex-col items-start gap-1">
                     <div class="flex flex-wrap items-center gap-2">
-                      <span class="text-text-heading text-sm font-bold">{{ item.name }}</span>
+                      <span class="text-text-heading font-semibold">{{ item.name }}</span>
                       <OTag
                         v-if="item.scorerTypeLabel"
                         type="scorerType"
                         :value="item.scorerType"
                       />
-                      <span class="text-2xs text-text-secondary"
-                        >{{ t("onlineEvals.job.detail.versionPrefix") }}{{ item.version }}</span
+                      <OTag type="fieldTag" value="soft"
+                        >{{ t("onlineEvals.job.detail.versionPrefix") }}{{ item.version }}</OTag
                       >
                     </div>
                     <div
                       v-if="item.scoreConfigName"
-                      class="text-text-secondary flex flex-wrap items-center gap-1.5 text-xs"
+                      class="text-text-secondary flex flex-wrap items-center gap-1.5 text-xs font-normal"
                     >
-                      <OIcon
-                        name="rule"
-                        size="xs"
-                        class="text-text-secondary shrink-0 opacity-70"
-                      />
-                      <span class="font-medium">
-                        {{ t("onlineEvals.job.detail.producesPrefix") }}
-                      </span>
-                      <span class="text-text-body font-bold">{{ item.scoreConfigName }}</span>
+                      <span>{{ t("onlineEvals.job.detail.producesPrefix") }}</span>
+                      <span class="text-text-body font-semibold">{{ item.scoreConfigName }}</span>
                       <template v-if="item.scoreConfigDataType">
-                        <span class="text-text-secondary opacity-50">·</span>
-                        <span class="text-text-secondary">
-                          {{ item.scoreConfigDataType }}
-                        </span>
+                        <span>·</span>
+                        <span>{{ item.scoreConfigDataType }}</span>
                       </template>
                       <template v-if="item.scoreConfigRangeText">
-                        <span class="text-text-secondary opacity-50">·</span>
-                        <span class="text-text-secondary">
-                          {{ item.scoreConfigRangeText }}
-                        </span>
+                        <span>·</span>
+                        <span>{{ item.scoreConfigRangeText }}</span>
                       </template>
                     </div>
                   </div>
-                  <span
-                    class="text-text-secondary text-2xs group-[:hover:not(:disabled)]:text-accent inline-flex shrink-0 items-center gap-1 font-semibold"
-                  >
-                    <span
-                      class="opacity-0 transition-opacity duration-150 group-[:hover:not(:disabled)]:opacity-100"
-                    >
-                      {{ t("onlineEvals.job.detail.viewScorerHint") }}
-                    </span>
-                    <OIcon
-                      name="chevron-right"
-                      size="sm"
-                      class="shrink-0 opacity-50 transition-[opacity,transform] duration-150 group-[:hover:not(:disabled)]:translate-x-0.5 group-[:hover:not(:disabled)]:opacity-100"
-                    />
-                  </span>
-                </button>
+                  <OIcon
+                    name="chevron-right"
+                    size="sm"
+                    class="text-text-secondary group-hover:text-accent shrink-0 opacity-50 group-hover:opacity-100"
+                  />
+                </OButton>
               </li>
             </ul>
           </section>
 
-          <!-- Sampling -->
-          <section class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-[1.5] font-semibold"
-            >
+          <section class="px-page-edge flex flex-col gap-2">
+            <OText variant="card-title">
               {{ t("onlineEvals.job.detail.samplingSection") }}
-            </h4>
-            <dl class="m-0 grid grid-cols-[8.125rem_1fr] gap-x-3.5 gap-y-1.5">
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.samplingModeLabel") }}
-              </dt>
-              <dd class="text-compact text-text-body m-0 wrap-break-word">
+            </OText>
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('onlineEvals.job.detail.samplingModeLabel')">
                 {{ samplingModeLabel }}
-              </dd>
-
-              <dt v-if="samplingValue != null" class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.samplingValueLabel") }}
-              </dt>
-              <dd
-                v-if="samplingValue != null"
-                class="text-compact text-text-body m-0 wrap-break-word"
-              >
-                {{ samplingValue }}
-              </dd>
-
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("evalSpend.budget.label") }}
-              </dt>
-              <dd
-                class="text-compact text-text-body m-0 wrap-break-word"
-                data-test="eval-job-detail-budget"
-              >
-                {{
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.job.detail.samplingValueLabel')">
+                <template v-if="samplingValue != null">{{ samplingValue }}</template>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('evalSpend.budget.label')">
+                <span data-test="eval-job-detail-budget">{{
                   row.budget
                     ? `${formatUsd(row.budget.dailyUsd)} · ${t(`evalSpend.budget.actions.${row.budget.onReach}.label`)}`
                     : "—"
-                }}
-              </dd>
-            </dl>
+                }}</span>
+              </ODescriptionItem>
+            </ODescriptionList>
           </section>
 
-          <!-- Metadata -->
-          <section class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-[1.5] font-semibold"
-            >
+          <section class="px-page-edge flex flex-col gap-2">
+            <OText variant="card-title">
               {{ t("onlineEvals.job.detail.metadataSection") }}
-            </h4>
-            <dl class="m-0 grid grid-cols-[8.125rem_1fr] gap-x-3.5 gap-y-1.5">
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.versionLabel") }}
-              </dt>
-              <dd class="text-compact text-text-body m-0 wrap-break-word">
+            </OText>
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('onlineEvals.job.detail.versionLabel')">
                 {{ t("onlineEvals.job.detail.versionPrefix") }}{{ row.version }}
-              </dd>
-              <dt v-if="pipelineId" class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.pipelineLabel") }}
-              </dt>
-              <dd v-if="pipelineId" class="text-compact text-text-body m-0 wrap-break-word">
-                {{ pipelineId }}
-              </dd>
-              <dt v-if="createdAt" class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.createdLabel") }}
-              </dt>
-              <dd v-if="createdAt" class="text-compact text-text-body m-0 wrap-break-word">
-                {{ formatTimestamp(createdAt) }}
-              </dd>
-              <dt v-if="updatedAt" class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.job.detail.updatedLabel") }}
-              </dt>
-              <dd v-if="updatedAt" class="text-compact text-text-body m-0 wrap-break-word">
-                {{ formatTimestamp(updatedAt) }}
-              </dd>
-            </dl>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.job.detail.pipelineLabel')">
+                <template v-if="pipelineId">{{ pipelineId }}</template>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.job.detail.createdLabel')">
+                <template v-if="createdAt">{{ formatTimestamp(createdAt) }}</template>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.job.detail.updatedLabel')">
+                <template v-if="updatedAt">{{ formatTimestamp(updatedAt) }}</template>
+              </ODescriptionItem>
+            </ODescriptionList>
           </section>
         </template>
 
@@ -517,11 +353,18 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
+import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -531,9 +374,8 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import DateTimePickerDashboard from "@/components/DateTimePickerDashboard.vue";
-import KpiCardsSkeleton from "./KpiCardsSkeleton.vue";
 import JobWorkloadTab from "./job/JobWorkloadTab.vue";
-import { copyToClipboard } from "@/utils/clipboard";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { genAiAgentsQuery } from "@/services/gen-ai-agent-mapping.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -883,6 +725,8 @@ const {
   isLoadingKpis,
   isLoading: isLoadingRuns,
   refresh: refreshRunsData,
+  cancel: cancelRunsData,
+  lastRunAt: runsLastRunAt,
 } = useEvalJobRuns(jobIdRef, dateWindow, tableEnabled, selectedAgent);
 
 function openEvaluationRun(run: JobRunRow) {
@@ -913,30 +757,29 @@ async function refreshAll() {
   await refreshRunsData();
 }
 
-// — KPI strip cards —
-// value/unit split mirrors the SessionDetails KPI cards (big value + small
-// trailing unit) so the AI module's detail pages read identically.
-const kpiCards = computed<{ label: I18nText; value: string; unit: string }[]>(() => {
+// — KPI strip —
+const kpiStats = computed<StatItem[]>(() => {
   const k = kpis.value;
   return [
     {
+      key: "totalRuns",
       label: t("onlineEvals.job.detail.kpis.totalRuns"),
       value: formatCount(k.totalRuns),
-      unit: "",
     },
     {
+      key: "successRate",
       label: t("onlineEvals.job.detail.kpis.successRate"),
-      value: k.successRate == null ? "—" : k.successRate.toFixed(1),
-      unit: k.successRate == null ? "" : "%",
+      value: k.successRate == null ? "—" : `${k.successRate.toFixed(1)}%`,
     },
     {
+      key: "avgLatency",
       label: t("onlineEvals.job.detail.kpis.avgLatency"),
-      ...splitLatency(k.avgLatencyMs),
+      value: formatLatency(k.avgLatencyMs),
     },
     {
+      key: "scorers",
       label: t("onlineEvals.job.detail.kpis.scorers"),
       value: String(resolvedScorers.value.length),
-      unit: "",
     },
   ];
 });
@@ -1009,12 +852,7 @@ const runColumns = computed<OTableColumnDef<JobRunRow>[]>(() => [
 
 // — Helpers —
 function formatTimestamp(microsOrMs: number): string {
-  const ms = microsOrMs > 1e14 ? Math.round(microsOrMs / 1000) : microsOrMs;
-  try {
-    return new Date(ms).toLocaleString();
-  } catch {
-    return String(microsOrMs);
-  }
+  return timestampToTimezoneDate(microsOrMs, store.state.timezone || "UTC", "yyyy-MM-dd HH:mm:ss");
 }
 
 function formatCount(n: number | null): string {
@@ -1028,13 +866,5 @@ function formatLatency(ms: number | null): string {
   if (ms == null) return "—";
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`;
   return `${Math.round(ms)}ms`;
-}
-
-/** Split latency into a bare value + trailing unit so the KPI card can render
- * the unit in the smaller, secondary type (matches SessionDetails). */
-function splitLatency(ms: number | null): { value: string; unit: string } {
-  if (ms == null) return { value: "—", unit: "" };
-  if (ms >= 1000) return { value: (ms / 1000).toFixed(1), unit: "s" };
-  return { value: String(Math.round(ms)), unit: "ms" };
 }
 </script>

@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OButton
     v-else
     variant="ghost"
-    size="sm"
+    size="icon-sm"
     :disabled="!!blockedReason"
     focusable-unavailable
     :icon-left="icon"
@@ -171,7 +171,7 @@ const blockedReason = computed(() => (locked.value ? lockedReason.value : props.
 const icon = computed(() => (locked.value ? "lock" : source_.value.icon));
 const lockedButton = computed(() => {
   if (props.variant === "toolbar") return { variant: "outline", size: "sm-toolbar" } as const;
-  if (props.variant === "icon") return { variant: "ghost", size: "sm" } as const;
+  if (props.variant === "icon") return { variant: "ghost", size: "icon-sm" } as const;
   return { variant: props.buttonVariant, size: "sm-action" } as const;
 });
 

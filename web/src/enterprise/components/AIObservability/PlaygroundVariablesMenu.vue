@@ -22,7 +22,7 @@
            else. -->
       <OButton
         variant="outline"
-        size="xs"
+        size="sm-toolbar"
         icon-left="data-array"
         class="ring-2"
         :class="flashing ? 'ring-accent' : 'ring-transparent'"
@@ -68,12 +68,15 @@
             size="xs"
             class="shrink-0"
             :class="used.includes(name) ? 'text-status-success-text' : 'text-text-muted'"
-            :title="
-              used.includes(name)
-                ? t('aiObservability.playground.variableUsed')
-                : t('aiObservability.playground.variableUnused')
-            "
-          />
+          >
+            <OTooltip
+              :content="
+                used.includes(name)
+                  ? t('aiObservability.playground.variableUsed')
+                  : t('aiObservability.playground.variableUnused')
+              "
+            />
+          </OIcon>
           <!-- Text, not a button: typing `{{` in a message offers the same
                variables as completions, at the caret, which is where the token
                is wanted. A second way to insert only split the habit. -->
@@ -89,10 +92,11 @@
             variant="ghost-muted"
             size="icon-xs-sq"
             icon-left="close"
-            :title="t('aiObservability.playground.removeVariable')"
             :data-test="`ai-playground-var-remove-${name}`"
             @click="emit('remove-var', name)"
-          />
+          >
+            <OTooltip :content="t('aiObservability.playground.removeVariable')" />
+          </OButton>
         </div>
         <OTextarea
           :model-value="vars[name] ?? ''"
@@ -155,6 +159,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";

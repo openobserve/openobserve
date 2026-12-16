@@ -47,6 +47,8 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import AIIntegrationDetail from "./AIIntegrationDetail.vue";
 import store from "@/test/unit/helpers/store";
 import { INSTRUMENT_SKILL_URL } from "./codingAgentPrompt";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
+import { computed } from "vue";
 
 const router = createRouter({
   history: createMemoryHistory(),
@@ -81,8 +83,9 @@ describe("AIIntegrationDetail", () => {
       },
     });
 
+  // The card tests below read the step-by-step guide; the default prompt tab has its own block.
   beforeEach(async () => {
-    await router.push({ path: "/", query: {} });
+    await router.push({ path: "/", query: { tab: "steps" } });
   });
 
   afterEach(() => {
@@ -175,21 +178,35 @@ describe("AIIntegrationDetail", () => {
 
   describe("setup tabs", () => {
     const agentTab = '[data-test="ai-integration-tab-coding-agent"]';
+    const stepsTab = '[data-test="ai-integration-tab-step-by-step"]';
     const agentPanel = '[data-test="ai-coding-agent-setup"]';
 
-    it("opens on the step-by-step card by default", () => {
+    beforeEach(async () => {
+      await router.push({ path: "/", query: {} });
+    });
+
+    it("opens on the coding-agent prompt by default", async () => {
       wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "langchain" });
+      await flushPromises();
+      expect(wrapper.find(agentPanel).exists()).toBe(true);
+      expect(wrapper.find('[data-test="ai-integration-card-stub"]').exists()).toBe(false);
+    });
+
+    it("switches to the step-by-step card when its tab is clicked", async () => {
+      wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "langchain" });
+      await wrapper.find(stepsTab).trigger("mousedown", { button: 0 });
+      await wrapper.find(stepsTab).trigger("click");
+      await flushPromises();
       expect(wrapper.find('[data-test="ai-integration-card-stub"]').exists()).toBe(true);
       expect(wrapper.find(agentPanel).exists()).toBe(false);
     });
 
-    it("switches to the coding-agent prompt when its tab is clicked", async () => {
+    it("preselects the step-by-step card from ?tab=steps", async () => {
+      await router.push({ path: "/", query: { tab: "steps" } });
       wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "langchain" });
-      await wrapper.find(agentTab).trigger("mousedown", { button: 0 });
-      await wrapper.find(agentTab).trigger("click");
       await flushPromises();
-      expect(wrapper.find(agentPanel).exists()).toBe(true);
-      expect(wrapper.find('[data-test="ai-integration-card-stub"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="ai-integration-card-stub"]').exists()).toBe(true);
+      expect(wrapper.find(agentPanel).exists()).toBe(false);
     });
 
     it("preselects the coding-agent tab from ?tab=agent and names the org and stream", async () => {
@@ -204,26 +221,27 @@ describe("AIIntegrationDetail", () => {
 
     it("follows a later ?tab change on the same integration", async () => {
       wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "langchain" });
-      expect(wrapper.find(agentPanel).exists()).toBe(false);
-      await router.push({ path: "/", query: { tab: "agent" } });
       await flushPromises();
       expect(wrapper.find(agentPanel).exists()).toBe(true);
+      await router.push({ path: "/", query: { tab: "steps" } });
+      await flushPromises();
+      expect(wrapper.find(agentPanel).exists()).toBe(false);
     });
 
     it("writes the chosen tab to ?tab and keeps the other query params", async () => {
       await router.push({ path: "/", query: { org_identifier: "acme" } });
       wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "langchain" });
-      await wrapper.find(agentTab).trigger("mousedown", { button: 0 });
-      await wrapper.find(agentTab).trigger("click");
-      await flushPromises();
-      expect(router.currentRoute.value.query).toEqual({ org_identifier: "acme", tab: "agent" });
-
-      const stepsTab = '[data-test="ai-integration-tab-step-by-step"]';
       await wrapper.find(stepsTab).trigger("mousedown", { button: 0 });
       await wrapper.find(stepsTab).trigger("click");
       await flushPromises();
       expect(router.currentRoute.value.query).toEqual({ org_identifier: "acme", tab: "steps" });
       expect(wrapper.find(agentPanel).exists()).toBe(false);
+
+      await wrapper.find(agentTab).trigger("mousedown", { button: 0 });
+      await wrapper.find(agentTab).trigger("click");
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({ org_identifier: "acme", tab: "agent" });
+      expect(wrapper.find(agentPanel).exists()).toBe(true);
     });
 
     it("leaves the next route's query alone when navigation drops ?tab=agent", async () => {
@@ -302,6 +320,55 @@ describe("AIIntegrationDetail", () => {
         "loading",
       );
       await router.push({ path: "/" });
+    });
+  });
+
+  describe("provider heading", () => {
+    const heading = () => wrapper.find('h1[data-test="ai-integration-detail-title"]');
+    const mountAgno = (tab: string, hostTitled = false) => {
+      mocks.richFor = "agno";
+      mocks.raw = "curl {token}";
+      return router.push({ path: "/", query: { tab } }).then(() => {
+        wrapper = mount(AIIntegrationDetail, {
+          props: { categorySlug: "frameworks", integrationSlug: "agno" },
+          global: {
+            plugins: [store, router],
+            provide: { [PAGE_HEADING_OWNED_KEY]: computed(() => hostTitled) },
+            stubs: { AIRichSetupCard: { name: "AIRichSetupCard", template: "<div />" } },
+          },
+        });
+        return flushPromises();
+      });
+    };
+
+    afterEach(() => {
+      mocks.richFor = "";
+      mocks.raw = "";
+      store.state.organizationData.organizationPasscodeForbidden = false;
+    });
+
+    it("names the provider on the coding-agent tab of a page without a title", async () => {
+      await mountAgno("agent");
+      expect(heading().text()).toBe("Rich");
+    });
+
+    it("leaves the name to the rich card's hero on the step-by-step tab", async () => {
+      await mountAgno("steps");
+      expect(heading().exists()).toBe(false);
+    });
+
+    it("names the provider while a forbidden passcode replaces the card with a banner", async () => {
+      store.state.organizationData.organizationPasscodeForbidden = true;
+      await mountAgno("steps");
+      expect(wrapper.find('[data-test="ai-integration-detail-passcode-forbidden"]').exists()).toBe(
+        true,
+      );
+      expect(heading().text()).toBe("Rich");
+    });
+
+    it("adds no heading under a page that already has a title", async () => {
+      await mountAgno("agent", true);
+      expect(heading().exists()).toBe(false);
     });
   });
 });

@@ -15,17 +15,17 @@ the Free Software Foundation, either version 3 of the License, or
       <OSpinner size="lg" />
     </div>
 
-    <div
+    <OEmptyState
       v-else-if="loadError"
-      class="text-text-secondary flex flex-1 flex-col items-center justify-center p-8"
+      size="hero"
+      illustration="broken-panel"
+      variant="error"
+      class="flex-1"
       data-test="score-config-library-error"
-    >
-      <OIcon name="error-outline" class="mb-2 !h-[3em] !w-[3em]" />
-      <div class="text-status-error-text">{{ loadError }}</div>
-      <OButton variant="primary" size="sm" class="mt-4" @click="loadCatalog">
-        {{ t("common.retry") }}
-      </OButton>
-    </div>
+      :title="raw(loadError)"
+      :actions="[{ id: 'retry', icon: 'refresh', titleKey: 'common.retry' }]"
+      @action="loadCatalog"
+    />
 
     <div v-else class="flex min-h-0 flex-1 flex-col">
       <OSearchInput
@@ -103,9 +103,8 @@ the Free Software Foundation, either version 3 of the License, or
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import OButton from "@/lib/core/Button/OButton.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";

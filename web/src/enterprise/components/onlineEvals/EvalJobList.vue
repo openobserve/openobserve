@@ -25,14 +25,6 @@
         @row-click="(row: any) => $emit('view', row)"
       >
         <template #toolbar>
-          <OSearchInput
-            :model-value="search"
-            class="min-w-0 flex-1 md:min-w-48"
-            :placeholder="t('onlineEvals.job.searchPlaceholder')"
-            data-test="eval-job-list-search-input"
-            clearable
-            @update:model-value="$emit('update:search', $event as string)"
-          />
           <OStatStrip
             v-if="loading || search || statusCounts.total > 0"
             :items="summaryStats"
@@ -46,17 +38,24 @@
             data-test="eval-job-list-summary"
             @update:selected-keys="statusFilters = $event as EvalJobStatus[]"
           />
+          <OSearchInput
+            :model-value="search"
+            class="min-w-0 flex-1 md:min-w-48"
+            :placeholder="t('onlineEvals.job.searchPlaceholder')"
+            data-test="eval-job-list-search-input"
+            clearable
+            @update:model-value="$emit('update:search', $event as string)"
+          />
         </template>
 
         <template #toolbar-trailing>
-          <ORefreshButton
-            layout="inline"
-            variant="outline"
+          <AiRefreshControls
+            data-test="eval-job-list"
+            :is-loading="refreshing || loading"
             :last-run-at="lastRunAt"
-            :loading="refreshing || loading"
             shortcut-id="evalJobsRefresh"
-            data-test="eval-job-list-refresh-btn"
-            @click="emit('refresh')"
+            @refresh="emit('refresh')"
+            @cancel="cancel"
           />
         </template>
 
@@ -84,11 +83,11 @@
                 <OButton
                   variant="outline"
                   size="sm"
-                  :title="t('evalSpend.list.keepPausedHint')"
                   :disabled="pendingStatusId !== null"
                   :data-test="`eval-job-budget-keep-paused-${row.name}`"
                   @click="$emit('pause', row)"
                 >
+                  <OTooltip :content="t('evalSpend.list.keepPausedHint')" />
                   {{ t("evalSpend.list.keepPaused") }}
                 </OButton>
                 <OButton
@@ -107,6 +106,14 @@
         <template #empty>
           <div class="flex items-center justify-center py-8">
             <OEmptyState
+              v-if="cancelled"
+              size="hero"
+              preset="page-cancelled"
+              data-test="eval-job-cancelled"
+              @action="emit('refresh')"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-eval-jobs"
               :filtered="hasFilters"
@@ -250,7 +257,13 @@
         </template>
 
         <template #cell-created="{ row }">
-          {{ formatDateShort(rowCreated(row)) }}
+          <OTimeCell
+            :value="rowCreated(row)"
+            unit="ms"
+            mode="relative"
+            :relative-cutoff-days="Infinity"
+            :timezone="store.state.timezone"
+          />
         </template>
 
         <template #cell-actions="{ row }">
@@ -260,7 +273,7 @@
               :data-test="`eval-job-list-${row.name}-activate-btn`"
               variant="ghost-success"
               size="icon-sm"
-              :title="
+              :aria-label="
                 isBudgetPaused(row)
                   ? t('evalSpend.list.resumeToday')
                   : t('onlineEvals.actions.activate')
@@ -270,37 +283,52 @@
               :disabled="pendingStatusId !== null && pendingStatusId !== row.id"
               class="max-md:hidden"
               @click.stop="$emit('activate', row)"
-            />
+            >
+              <OTooltip
+                side="bottom"
+                :content="
+                  isBudgetPaused(row)
+                    ? t('evalSpend.list.resumeToday')
+                    : t('onlineEvals.actions.activate')
+                "
+              />
+            </OButton>
             <OButton
               v-if="canPause(row.status)"
               :data-test="`eval-job-list-${row.name}-pause-btn`"
               variant="ghost-destructive"
               size="icon-sm"
-              :title="t('onlineEvals.actions.pause')"
+              :aria-label="t('onlineEvals.actions.pause')"
               icon-left="pause"
               :loading="pendingStatusId === row.id"
               :disabled="pendingStatusId !== null && pendingStatusId !== row.id"
               class="max-md:hidden"
               @click.stop="$emit('pause', row)"
-            />
+            >
+              <OTooltip side="bottom" :content="t('onlineEvals.actions.pause')" />
+            </OButton>
             <OButton
               :data-test="`eval-job-list-${row.name}-edit-btn`"
               variant="ghost"
               size="icon-sm"
-              :title="t('onlineEvals.actions.edit')"
+              :aria-label="t('onlineEvals.actions.edit')"
               icon-left="edit"
               class="max-md:hidden"
               @click.stop="$emit('edit', row)"
-            />
+            >
+              <OTooltip side="bottom" :content="t('onlineEvals.actions.edit')" />
+            </OButton>
             <OButton
               :data-test="`eval-job-list-${row.name}-delete-btn`"
               variant="ghost-destructive"
               size="icon-sm"
-              :title="t('onlineEvals.actions.delete')"
+              :aria-label="t('onlineEvals.actions.delete')"
               icon-left="delete"
               class="max-md:hidden"
               @click.stop="$emit('delete', row)"
-            />
+            >
+              <OTooltip side="bottom" :content="t('onlineEvals.actions.delete')" />
+            </OButton>
             <ODropdown side="bottom" align="end">
               <template #trigger>
                 <OButton
@@ -360,11 +388,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped, raw, type I18nKey, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
@@ -385,7 +413,7 @@ import type {
 } from "@/services/online-evals.service";
 import { statusOf, targetScopeOf, valueOf } from "./utils/evalEntity";
 import { errorKindLabel, relativeTime } from "./utils/evalFormat";
-import { formatDate } from "@/utils/date";
+import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import type { ForbiddenState } from "@/utils/featureGate";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EvalListShell from "./EvalListShell.vue";
@@ -412,6 +440,8 @@ const props = defineProps<{
   rows: EvalJob[];
   search: string;
   loading?: boolean;
+  /** A Cancel cut the first load short, so the empty list is not "none yet". */
+  cancelled?: boolean;
   forbidden?: ForbiddenState;
   /** A bulk action (e.g. delete-selected) is in flight — shows the table overlay. */
   actionLoading?: boolean;
@@ -434,6 +464,7 @@ const emit = defineEmits<{
   (e: "pause", row: EvalJob): void;
   (e: "delete-bulk", ids: string[]): void;
   (e: "refresh"): void;
+  (e: "cancel"): void;
 }>();
 
 function canActivate(status: EvalJobStatus): boolean {
@@ -475,7 +506,7 @@ const columns = computed(() =>
       header: raw("#"),
       accessorKey: "#",
       sortable: false,
-      size: 56,
+      size: 36,
       meta: { align: "left" },
     },
     {
@@ -484,7 +515,7 @@ const columns = computed(() =>
       accessorKey: "name",
       sortable: true,
       size: COL.name,
-      minSize: 160,
+      minSize: 100,
       // `flex` (not `autoWidth`): fills leftover width on load AND stays
       // resizable — matches Dashboards/AlertList; `autoWidth` has no resize grip.
       meta: { align: "left", flex: true },
@@ -495,7 +526,7 @@ const columns = computed(() =>
       accessorFn: (row: EvalJob) => statusOf(row),
       sortable: true,
       // Wide enough for "Paused · budget".
-      size: COL.dateAbsolute,
+      size: 120,
       meta: { align: "left" },
     },
     {
@@ -504,7 +535,7 @@ const columns = computed(() =>
       // Sorts worst-first when descending: waiting > degraded > healthy > idle.
       accessorFn: (row: EvalJob) => HEALTH_SEVERITY[healthOf(row)?.state ?? "none"],
       sortable: true,
-      size: 190,
+      size: 140,
       meta: { align: "left" },
     },
     {
@@ -515,7 +546,7 @@ const columns = computed(() =>
         return spend && typeof spend !== "string" ? spend.usd : -1;
       },
       sortable: true,
-      size: 150,
+      size: 112,
       meta: { align: "left" },
     },
     {
@@ -523,23 +554,25 @@ const columns = computed(() =>
       header: t("onlineEvals.job.columns.lastError"),
       accessorFn: (row: EvalJob) => healthOf(row)?.lastError?.at ?? 0,
       sortable: true,
-      size: 200,
-      meta: { align: "left" },
+      size: 140,
+      minSize: 100,
+      meta: { align: "left", flex: true },
     },
     {
       id: "stream",
       header: t("onlineEvals.job.columns.stream"),
       accessorKey: "stream",
       sortable: true,
-      size: COL.streamName,
-      meta: { align: "left" },
+      size: 150,
+      minSize: 92,
+      meta: { align: "left", flex: true },
     },
     {
       id: "targetScope",
       header: t("onlineEvals.job.columns.targetScope"),
       accessorFn: (row: EvalJob) => targetScopeOf(row),
       sortable: true,
-      size: 120,
+      size: 76,
       meta: { align: "left" },
     },
     {
@@ -547,7 +580,7 @@ const columns = computed(() =>
       header: t("onlineEvals.job.columns.scorers"),
       accessorFn: (row: EvalJob) => (row.scorers || []).length,
       sortable: true,
-      size: COL.count,
+      size: 80,
       meta: { align: "right" },
     },
     {
@@ -555,7 +588,7 @@ const columns = computed(() =>
       header: t("onlineEvals.job.columns.created"),
       accessorFn: (row: EvalJob) => rowCreated(row),
       sortable: true,
-      size: COL.createdAt,
+      size: 88,
       meta: { align: "left" },
     },
     {
@@ -563,7 +596,7 @@ const columns = computed(() =>
       header: t("onlineEvals.job.columns.actions"),
       sortable: false,
       isAction: true,
-      size: 120,
+      size: 104,
       // Three buttons are always visible: (activate XOR pause) + edit + delete.
       // actionCount drives the computed column width and the loading skeleton;
       // it must match the real button count or the actions crowd together.
@@ -778,15 +811,10 @@ function lastErrorMessage(row: EvalJob): I18nText {
   return raw(error?.message || error?.kind || "");
 }
 
-function formatDateShort(value: number) {
-  if (!value) return "—";
-  return formatDate(value, "YYYY-MM-DD HH:mm:ss");
-}
-
 // Unpriced calls or a failed/forbidden read make spend unknown, never $0.
 const store = useStore();
 const org = () => store.state.selectedOrganization?.identifier ?? "";
-const { executeQueryOnce } = useLLMStreamQuery();
+const { executeQueryOnce, cancelAll: cancelSpend } = useLLMStreamQuery({ cancelOnServer: true });
 const pricingRoute = computed(() => pricingGapsRoute("_evaluator", org()));
 // Null until read: a job shows "—" until its spend is read, never a placeholder $0.
 const spendById = ref<Record<string, JobSpend> | SpendError | null>(null);
@@ -795,12 +823,25 @@ const spentIds = computed(() =>
     .filter((row) => statusOf(row) === "active" || statusOf(row) === "paused")
     .map((row) => row.id),
 );
+let spendSeq = 0;
 async function loadSpend(ids: string[]) {
-  spendById.value = await loadSpendToday(ids, {
+  const mine = ++spendSeq;
+  const spend = await loadSpendToday(ids, {
     fields: () => evaluatorFields(org()),
     query: (sql, startUs, endUs) => executeQueryOnce(sql, startUs, endUs),
   });
+  if (mine === spendSeq) spendById.value = spend;
 }
+// The list read is the parent's; the spend reads are this table's.
+function cancel() {
+  spendSeq++;
+  cancelSpend();
+  emit("cancel");
+}
+onBeforeUnmount(() => {
+  spendSeq++;
+  cancelSpend();
+});
 // Every list read (including Refresh) hands over new rows, so spend refreshes with them.
 watch(
   () => props.rows,

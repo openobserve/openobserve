@@ -76,6 +76,16 @@ describe("DateTime Component", () => {
     });
   };
 
+  it("draws a page header's trigger when asked, and the toolbar trigger by default", async () => {
+    const trigger = () => wrapper.find('[data-cy="date-time-button"]').classes();
+    wrapper = createWrapper({ triggerSize: "sm" });
+    expect(trigger()).toContain("text-sm");
+    wrapper.unmount();
+
+    wrapper = createWrapper();
+    expect(trigger()).toContain("text-xs");
+  });
+
   it("opens its picker on mount only when asked to", async () => {
     wrapper = createWrapper();
     await flushPromises();

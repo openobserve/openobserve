@@ -255,11 +255,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="traces-search-bar-menu-pin-metrics-btn"
                   variant="ghost-neutral"
                   size="icon-sm"
-                  :title="
-                    isPinned('histogram') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
-                  "
                   @click.stop="togglePin('histogram')"
                 >
+                  <OTooltip
+                    :content="
+                      isPinned('histogram')
+                        ? t('search.unpinFromToolbar')
+                        : t('search.pinToToolbar')
+                    "
+                  />
                   <OIcon :name="isPinned('histogram') ? 'keep' : 'keep-outline'" size="sm" />
                 </OButton>
               </span>
@@ -292,11 +296,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="traces-search-bar-menu-pin-sql-mode-btn"
                   variant="ghost-neutral"
                   size="icon-sm"
-                  :title="
-                    isPinned('sqlMode') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
-                  "
                   @click.stop="togglePin('sqlMode')"
                 >
+                  <OTooltip
+                    :content="
+                      isPinned('sqlMode') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
+                    "
+                  />
                   <OIcon :name="isPinned('sqlMode') ? 'keep' : 'keep-outline'" size="sm" />
                 </OButton>
               </span>
@@ -325,11 +331,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="traces-search-bar-menu-pin-saved-views-btn"
                   variant="ghost-neutral"
                   size="icon-sm"
-                  :title="
-                    isPinned('savedViews') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
-                  "
                   @click.stop="togglePin('savedViews')"
                 >
+                  <OTooltip
+                    :content="
+                      isPinned('savedViews')
+                        ? t('search.unpinFromToolbar')
+                        : t('search.pinToToolbar')
+                    "
+                  />
                   <OIcon :name="isPinned('savedViews') ? 'keep' : 'keep-outline'" size="sm" />
                 </OButton>
               </template>
@@ -402,8 +412,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 aria-busy="true"
                 data-test="traces-search-bar-cancel-btn"
                 size="sm-toolbar"
-                :title="t('search.cancel')"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] shrink-0 rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] shrink-0 rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 @click="cancelQueryData"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -415,7 +424,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-run-pending="showRunQueryPending ? 'true' : undefined"
                 :aria-label="showRunQueryPending ? t('search.runQueryPendingLabel') : undefined"
                 size="sm-toolbar"
-                :title="t('search.runQuery')"
                 class="min-w-[5.875rem] shrink-0 [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 :class="[
                   store.state.zoConfig.auto_query_enabled
@@ -472,7 +480,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :disabled="isLoading || noStreamsInOrg"
                     :class="[
                       config.isEnterprise == 'true' && isLoading
-                        ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                        ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                         : showRunQueryPending
                           ? 'border-s-0'
                           : noStreamsInOrg

@@ -284,7 +284,7 @@ export class TracesPage {
     this.sidebarAttributesViewTable = '[data-test="trace-details-sidebar-attributes-view-table"]';
     this.sidebarAttributesTable = '[data-test="trace-details-sidebar-attributes-tenstack-table"]';
     this.sidebarAttributesJson = '[data-test="trace-details-sidebar-attributes-table"]';
-    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service-name"]';
+    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service"]';
     this.sidebarAttributeFieldCell = '[data-test="o2-table-cell-field"]';
     this.sidebarAttributeRow = '[data-test^="o2-table-row-"]';
     this.attributeValueDropdownBtn = '[data-test="attribute-value-cell-dropdown-btn"]';
@@ -3499,7 +3499,7 @@ export class TracesPage {
   }
 
   async expectSavedViewsPinTitle(title) {
-    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('title', title);
+    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('aria-label', title);
   }
 
   async expectPinnedSavedViewsInToolbar() {
@@ -3601,7 +3601,7 @@ export class TracesPage {
 
   async expectTraceDetailsSelectedSpan(spanId) {
     await expect(this.page.locator(this.traceDetailsHeader)).toBeVisible({ timeout: 30000 });
-    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toContainText(spanId, { timeout: 30000 });
+    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toHaveAttribute('aria-label', new RegExp(spanId), { timeout: 30000 });
   }
 
   // The typewriter types each example once and rests on the last, so recording must start before navigation.
