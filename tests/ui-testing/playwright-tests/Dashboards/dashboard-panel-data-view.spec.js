@@ -5,31 +5,16 @@ const { test, expect, navigateToBase } = require("../utils/enhanced-baseFixtures
 const testLogger = require("../utils/test-logger.js");
 import { ingestion } from "./utils/dashIngestion.js";
 import PageManager from "../../pages/page-manager.js";
-import { waitForDashboardPage, deleteDashboard, addSimplePanel } from "./utils/dashCreation.js";
-const { safeWaitForNetworkIdle } = require("../utils/wait-helpers.js");
+import {
+  setupTestDashboard,
+  cleanupTestDashboard,
+  addSimplePanel,
+  addLoadedPanel,
+} from "./utils/dashCreation.js";
 
 const PANEL = "Panel1";
 // The query builder aliases the line chart's histogram(_timestamp) x-axis as x_axis_1.
 const X_COLUMN = "x_axis_1";
-
-async function createDashboard(page, pm, suffix) {
-  const dashboardName = `Dashboard_DataView_${suffix}_${Date.now()}`;
-  await pm.dashboardList.menuItem("dashboards-item");
-  await waitForDashboardPage(page);
-  await pm.dashboardCreate.waitForDashboardUIStable();
-  await pm.dashboardCreate.createDashboard(dashboardName);
-  await pm.dashboardVariablesScoped.waitForAddPanelBtn();
-  return dashboardName;
-}
-
-// The shared createLoadedDashboardWithPanel only builds line panels; these tests also need a table.
-async function addLoadedPanel(page, pm, chartType = "line") {
-  await addSimplePanel(pm, PANEL, { chartType });
-  await pm.dashboardVariablesScoped.getAnyPanel(0).waitFor({ state: "visible", timeout: 15000 });
-  await pm.dashboardVariablesScoped.waitForDashboardReady();
-  await safeWaitForNetworkIdle(page, { timeout: 5000 });
-  await pm.dashboardVariablesScoped.waitForPanelIdle(PANEL);
-}
 
 test.describe("Dashboard panel Chart | Data switch testcases", () => {
   test.describe.configure({ mode: "parallel" });
@@ -51,8 +36,7 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
     if (!dashboardName) return;
     // A failed test can leave a dialog or menu open; cleanup.spec.js sweeps whatever this misses.
     try {
-      await pm.dashboardCreate.backToDashboardList();
-      await deleteDashboard(page, dashboardName);
+      await cleanupTestDashboard(page, pm, dashboardName);
     } catch (e) {
       testLogger.warn(`Cleanup of ${dashboardName} failed: ${e.message}`);
     }
@@ -62,8 +46,9 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
     "panel menu Show raw data lays the query rows over the chart and Show chart restores it without a new query",
     { tag: ["@dashboard-panel-data-view", "@all", "@dashboards", "@P0"] },
     async ({ page }) => {
-      dashboardName = await createDashboard(page, pm, "Menu");
-      await addLoadedPanel(page, pm);
+      dashboardName = `Dashboard_DataView_Menu_${Date.now()}`;
+      await setupTestDashboard(page, pm, dashboardName);
+      await addLoadedPanel(page, pm, PANEL);
       const container = dv.panelContainer(PANEL);
 
       const item = await dv.getMenuToggleItem(PANEL);
@@ -95,8 +80,9 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
     "Data view hides the legends and annotations buttons that act on the hidden chart",
     { tag: ["@dashboard-panel-data-view", "@all", "@dashboards", "@P1"] },
     async ({ page }) => {
-      dashboardName = await createDashboard(page, pm, "Controls");
-      await addLoadedPanel(page, pm);
+      dashboardName = `Dashboard_DataView_Controls_${Date.now()}`;
+      await setupTestDashboard(page, pm, dashboardName);
+      await addLoadedPanel(page, pm, PANEL);
       const container = dv.panelContainer(PANEL);
 
       await dv.hoverPanel(PANEL);
@@ -122,14 +108,15 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
     "Data view is per viewer: a reload shows the chart again",
     { tag: ["@dashboard-panel-data-view", "@all", "@dashboards", "@P1"] },
     async ({ page }) => {
-      dashboardName = await createDashboard(page, pm, "Reload");
-      await addLoadedPanel(page, pm);
+      dashboardName = `Dashboard_DataView_Reload_${Date.now()}`;
+      await setupTestDashboard(page, pm, dashboardName);
+      await addLoadedPanel(page, pm, PANEL);
       const container = dv.panelContainer(PANEL);
 
       await dv.clickMenuToggle(PANEL);
       await expect(dv.dataView("dashboard-panel", container)).toBeVisible();
 
-      await page.reload();
+      await dv.reloadPage();
       await pm.dashboardVariablesScoped.waitForDashboardReady();
       await pm.dashboardVariablesScoped.waitForPanelIdle(PANEL);
 
@@ -146,8 +133,9 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
     "table panels do not offer Show raw data",
     { tag: ["@dashboard-panel-data-view", "@all", "@dashboards", "@P1"] },
     async ({ page }) => {
-      dashboardName = await createDashboard(page, pm, "Table");
-      await addLoadedPanel(page, pm, "table");
+      dashboardName = `Dashboard_DataView_Table_${Date.now()}`;
+      await setupTestDashboard(page, pm, dashboardName);
+      await addLoadedPanel(page, pm, PANEL, { chartType: "table" });
 
       await dv.openPanelMenu(PANEL);
       await expect(dv.menuEditPanelItem, "the panel menu is open").toBeVisible();
@@ -163,22 +151,23 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
     { tag: ["@dashboard-panel-data-view", "@all", "@dashboards", "@P1"] },
     async ({ page }) => {
       const prefix = "dashboard-viewpanel";
-      dashboardName = await createDashboard(page, pm, "ViewPanel");
-      await addLoadedPanel(page, pm);
+      dashboardName = `Dashboard_DataView_ViewPanel_${Date.now()}`;
+      await setupTestDashboard(page, pm, dashboardName);
+      await addLoadedPanel(page, pm, PANEL);
 
       await dv.openViewPanel(PANEL);
       await expect(dv.viewToggle(prefix)).toBeVisible();
       await expect(dv.dataView(prefix, dv.viewPanel)).toHaveCount(0);
 
-      await dv.viewToggleData(prefix).click();
+      await dv.switchToDataView(prefix);
       await expect(dv.dataView(prefix, dv.viewPanel)).toBeVisible();
       await expect(dv.dataViewHeader(prefix, X_COLUMN, dv.viewPanel)).toBeVisible();
       await expect(dv.dataViewRows(prefix, dv.viewPanel).first()).toBeVisible();
 
-      await dv.viewToggleChart(prefix).click();
+      await dv.switchToChartView(prefix);
       await expect(dv.dataView(prefix, dv.viewPanel)).toHaveCount(0);
 
-      await dv.viewToggleData(prefix).click();
+      await dv.switchToDataView(prefix);
       await expect(dv.dataView(prefix, dv.viewPanel)).toBeVisible();
       await dv.closeViewPanel();
 
@@ -199,7 +188,8 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
     { tag: ["@dashboard-panel-data-view", "@all", "@dashboards", "@P1"] },
     async ({ page }) => {
       const prefix = "panel-editor";
-      dashboardName = await createDashboard(page, pm, "Editor");
+      dashboardName = `Dashboard_DataView_Editor_${Date.now()}`;
+      await setupTestDashboard(page, pm, dashboardName);
 
       await addSimplePanel(pm, PANEL, { save: false });
       await pm.dashboardPanelActions.applyAndWaitForSqlQuery();
@@ -207,7 +197,7 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
       await expect(dv.viewToggle(prefix)).toBeVisible();
       await expect(dv.editorLegendsBtn).toBeAttached();
 
-      const requests = await dv.countSearchRequestsDuring(() => dv.viewToggleData(prefix).click());
+      const requests = await dv.countSearchRequestsDuring(() => dv.switchToDataView(prefix));
       expect(requests, "switching to Data must reuse the applied result").toBe(0);
       await expect(dv.dataView(prefix)).toBeVisible();
       await expect(dv.dataViewHeader(prefix, X_COLUMN)).toBeVisible();

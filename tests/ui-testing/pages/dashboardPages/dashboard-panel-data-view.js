@@ -75,6 +75,18 @@ export default class DashboardPanelDataView {
     return this.page.locator(SEL.viewToggleData(prefix));
   }
 
+  async switchToDataView(prefix) {
+    await this.viewToggleData(prefix).click();
+  }
+
+  async switchToChartView(prefix) {
+    await this.viewToggleChart(prefix).click();
+  }
+
+  async reloadPage() {
+    await this.page.reload();
+  }
+
   async openPanelMenu(title) {
     const kebab = this.panelKebab(title);
     await kebab.waitFor({ state: "visible", timeout: 15000 });
