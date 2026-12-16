@@ -345,10 +345,6 @@ defineExpose({
   holdsSave: () => !props.alertId && !pending.value.saved && !!addBox.value?.problem(),
   /** What the alert's Save also writes, for the line beside it; null when nothing. */
   saveLine,
-  /** The section in a few words, for the section list. */
-  summary: computed<I18nText>(
-    () => saveLine.value ?? note.value ?? t("alerts.sections.autoresolve.none"),
-  ),
   /** A save left something here unwritten, so the form opens on this section. */
   needsLook: computed(() => !!notSaved.value || !!notAttached.value),
 });
