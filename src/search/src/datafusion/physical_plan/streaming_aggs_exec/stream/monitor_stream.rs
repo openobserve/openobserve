@@ -91,18 +91,18 @@ impl MonitorStream {
         // A failed remote node ends its stream cleanly; keep its window query-local so later
         // slices of this search still add it, but no other query reuses it.
         let mut window = self.window;
-        if window == WindowFile::Durable && self.has_remote_partial_err() {
+        if matches!(window, WindowFile::Durable { .. }) && self.has_remote_partial_err() {
             log::warn!(
-                "[streaming_id: {}] a remote node returned a partial error, caching the window as a temporary file",
+                "[streaming_id: {}] a remote node returned a partial error, not caching the window for other queries",
                 self.state.id
             );
-            window = WindowFile::QueryLocal;
+            window = window.without_remote_data();
         }
         if window == WindowFile::Skip {
             return;
         }
 
-        let durable = window == WindowFile::Durable;
+        let durable = matches!(window, WindowFile::Durable { .. });
         let file_name = generate_aggregation_cache_file_name(
             &self.state.id,
             self.start_time,
@@ -208,7 +208,7 @@ mod tests {
         ));
         let mut stream = MonitorStream::new(
             state("failed-partition", "failed-partition"),
-            WindowFile::Durable,
+            WindowFile::Durable { read_later: true },
             0,
             1,
             cache.clone(),
@@ -224,7 +224,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_remote_partial_err_keeps_window_query_local() {
-        async fn run(label: &str, partial_err: &str) -> (Arc<StreamingAggsState>, String, String) {
+        async fn run(
+            label: &str,
+            read_later: bool,
+            partial_err: &str,
+        ) -> (Arc<StreamingAggsState>, String, String) {
             let schema = Arc::new(Schema::empty());
             let cache = Arc::new(Mutex::new(CacheBuf::new(1)));
             let id = format!("monitor_{label}_{}", config::ider::generate());
@@ -241,7 +245,7 @@ mod tests {
             let errs = vec![Arc::new(Mutex::new(partial_err.to_string()))];
             let mut stream = MonitorStream::new(
                 Arc::clone(&state),
-                WindowFile::Durable,
+                WindowFile::Durable { read_later },
                 start,
                 end,
                 cache,
@@ -254,17 +258,22 @@ mod tests {
         }
         let exists = |p: &str| std::path::Path::new(p).exists();
 
-        let (state, durable, tmp) = run("remote_ok", "").await;
+        let (state, durable, tmp) = run("remote_ok", true, "").await;
         assert!(exists(&durable) && !exists(&tmp));
         drop(state);
         assert!(exists(&durable));
         let _ = std::fs::remove_file(&durable);
 
-        let (state, durable, tmp) = run("remote_err", "node down").await;
+        let (state, durable, tmp) = run("remote_err", true, "node down").await;
         assert!(!exists(&durable) && exists(&tmp));
         assert_eq!(state.files().len(), 1);
         drop(state);
         assert!(!exists(&tmp));
+
+        // The last slice's window has no later reader, so a partial one is not written at all.
+        let (state, durable, tmp) = run("remote_err_last", false, "node down").await;
+        assert!(!exists(&durable) && !exists(&tmp));
+        assert!(state.files().is_empty());
     }
 
     #[tokio::test]

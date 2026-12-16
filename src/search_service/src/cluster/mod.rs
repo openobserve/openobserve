@@ -218,62 +218,66 @@ pub(crate) async fn search(
 
     let work_group = registration.finish();
 
-    let mut res = res?;
-    res.set_work_group(work_group.clone());
-    let time = start.elapsed().as_secs_f64();
-    if usage.reports(in_req.search_type) {
-        let stream_name = match resolve_stream_names(&req_query.sql) {
-            Ok(v) => v.join(","),
-            Err(e) => {
-                log::error!("ParseSQLError(report_usage: parse sql error: {e:?})");
-                "".to_string()
+    match res {
+        Ok(mut res) => {
+            res.set_work_group(work_group.clone());
+            let time = start.elapsed().as_secs_f64();
+            if usage.reports(in_req.search_type) {
+                let stream_name = match resolve_stream_names(&req_query.sql) {
+                    Ok(v) => v.join(","),
+                    Err(e) => {
+                        log::error!("ParseSQLError(report_usage: parse sql error: {e:?})");
+                        "".to_string()
+                    }
+                };
+                let req_stats = RequestStats {
+                    records: res.hits.len() as i64,
+                    response_time: time * 1000.0,
+                    size: res.scan_size as f64,
+                    scan_files: if res.scan_files > 0 {
+                        Some(res.scan_files as i64)
+                    } else {
+                        None
+                    },
+                    request_body: Some(req_query.sql.clone()),
+                    function: if req_query.query_fn.is_empty() {
+                        None
+                    } else {
+                        Some(req_query.query_fn.clone())
+                    },
+                    user_email: user_id,
+                    min_ts: Some(req_query.start_time),
+                    max_ts: Some(req_query.end_time),
+                    cached_ratio: Some(res.cached_ratio),
+                    search_type: in_req.search_type,
+                    search_event_context: in_req.search_event_context.clone(),
+                    trace_id: Some(trace_id),
+                    took_wait_in_queue: Some(res.took_detail.wait_in_queue),
+                    work_group,
+                    result_cache_ratio: Some(res.result_cache_ratio),
+                    dashboard_info: match usage {
+                        UsageReport::Always(dashboard_info) => dashboard_info.cloned(),
+                        _ => None,
+                    },
+                    peak_memory_usage: res.peak_memory_usage,
+                    ..Default::default()
+                };
+                let num_fn = if req_query.query_fn.is_empty() { 0 } else { 1 };
+                report_request_usage_stats(
+                    req_stats,
+                    org_id,
+                    &stream_name,
+                    stream_type,
+                    UsageType::Search,
+                    num_fn,
+                    started_at,
+                )
+                .await;
             }
-        };
-        let req_stats = RequestStats {
-            records: res.hits.len() as i64,
-            response_time: time * 1000.0,
-            size: res.scan_size as f64,
-            scan_files: if res.scan_files > 0 {
-                Some(res.scan_files as i64)
-            } else {
-                None
-            },
-            request_body: Some(req_query.sql.clone()),
-            function: if req_query.query_fn.is_empty() {
-                None
-            } else {
-                Some(req_query.query_fn.clone())
-            },
-            user_email: user_id,
-            min_ts: Some(req_query.start_time),
-            max_ts: Some(req_query.end_time),
-            cached_ratio: Some(res.cached_ratio),
-            search_type: in_req.search_type,
-            search_event_context: in_req.search_event_context.clone(),
-            trace_id: Some(trace_id),
-            took_wait_in_queue: Some(res.took_detail.wait_in_queue),
-            work_group,
-            result_cache_ratio: Some(res.result_cache_ratio),
-            dashboard_info: match usage {
-                UsageReport::Always(dashboard_info) => dashboard_info.cloned(),
-                _ => None,
-            },
-            peak_memory_usage: res.peak_memory_usage,
-            ..Default::default()
-        };
-        let num_fn = if req_query.query_fn.is_empty() { 0 } else { 1 };
-        report_request_usage_stats(
-            req_stats,
-            org_id,
-            &stream_name,
-            stream_type,
-            UsageType::Search,
-            num_fn,
-            started_at,
-        )
-        .await;
+            Ok(res)
+        }
+        Err(e) => Err(e),
     }
-    Ok(res)
 }
 /// The id a leader search runs under: the caller's, else the span's, else a fresh one.
 pub fn leader_trace_id(trace_id: &str) -> String {

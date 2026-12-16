@@ -42,7 +42,7 @@ impl StreamingAggsPartitionStrategy {
         let uncached = self.uncached.into_iter().map(|p| {
             let whole = p.end_time - p.start_time == interval_micros;
             let window = if whole && p.end_time < settled_before {
-                WindowFile::Durable
+                WindowFile::Durable { read_later: true }
             } else {
                 WindowFile::QueryLocal
             };
@@ -55,8 +55,12 @@ impl StreamingAggsPartitionStrategy {
         }
 
         // No later slice reads the last slice's window.
-        if let Some((_, SliceSource::Run(window @ WindowFile::QueryLocal))) = slices.last_mut() {
-            *window = WindowFile::Skip;
+        match slices.last_mut() {
+            Some((_, SliceSource::Run(window @ WindowFile::QueryLocal))) => {
+                *window = WindowFile::Skip
+            }
+            Some((_, SliceSource::Run(WindowFile::Durable { read_later }))) => *read_later = false,
+            _ => {}
         }
         slices
     }
@@ -426,9 +430,28 @@ mod tests {
                     [hour * 3, hour * 4],
                     SliceSource::Run(WindowFile::QueryLocal)
                 ),
-                ([hour * 2, hour * 3], SliceSource::Run(WindowFile::Durable)),
-                ([hour, hour * 2], SliceSource::Run(WindowFile::Durable)),
+                (
+                    [hour * 2, hour * 3],
+                    SliceSource::Run(WindowFile::Durable { read_later: true })
+                ),
+                (
+                    [hour, hour * 2],
+                    SliceSource::Run(WindowFile::Durable { read_later: true })
+                ),
                 ([hour / 2, hour], SliceSource::Run(WindowFile::Skip)),
+            ]
+        );
+
+        let strategy = generate_optimal_partitions(
+            discovery(vec![], vec![TimeRange::new(hour, hour * 3)]),
+            Interval::OneHour,
+        );
+        let durable = |read_later| SliceSource::Run(WindowFile::Durable { read_later });
+        assert_eq!(
+            strategy.into_slices(OrderBy::Asc, Interval::OneHour, i64::MAX),
+            vec![
+                ([hour, hour * 2], durable(true)),
+                ([hour * 2, hour * 3], durable(false))
             ]
         );
     }
@@ -444,7 +467,10 @@ mod tests {
         assert_eq!(
             strategy.into_slices(OrderBy::Desc, Interval::OneHour, i64::MAX),
             vec![
-                ([hour, hour * 2], SliceSource::Run(WindowFile::Durable)),
+                (
+                    [hour, hour * 2],
+                    SliceSource::Run(WindowFile::Durable { read_later: true })
+                ),
                 ([0, hour], files(&[&format!("0_{hour}.arrow")])),
             ]
         );

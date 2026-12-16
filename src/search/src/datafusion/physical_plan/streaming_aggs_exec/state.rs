@@ -23,11 +23,25 @@ use super::files::remove_query_local_files;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowFile {
     /// A complete, settled window that later queries may read.
-    Durable,
+    Durable {
+        /// A later slice of this search reads it, so it is kept even when it cannot be durable.
+        read_later: bool,
+    },
     /// Read only by later slices of the same search.
     QueryLocal,
     /// No later slice reads it, so it is not written.
     Skip,
+}
+
+impl WindowFile {
+    /// The window kept when a remote node returned only part of its data.
+    pub fn without_remote_data(self) -> Self {
+        match self {
+            Self::Durable { read_later: true } => Self::QueryLocal,
+            Self::Durable { read_later: false } => Self::Skip,
+            other => other,
+        }
+    }
 }
 
 /// Where a streaming aggregation slice gets its window state.
