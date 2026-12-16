@@ -56,11 +56,9 @@ impl ResolvedSearch {
         Sql::prepare_query(&mut input.req.query)?;
 
         let query_fn = input.req.query.query_fn.as_deref();
-        let all_streams = stream_names.join(",");
         Ok(Self {
             vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
             chunk_finish: ChunkFinish {
-                all_streams,
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
@@ -71,8 +69,6 @@ impl ResolvedSearch {
 
 /// What every chunk gets before it is sent, known once the search is planned.
 pub(crate) struct ChunkFinish {
-    /// Comma-joined stream names, for the usage rows of cached chunks.
-    pub(crate) all_streams: String,
     pub(crate) is_histogram_eligible: Option<bool>,
     /// The max query range's warning and the window it cut the search to; every chunk reports it.
     pub(crate) clamp: Option<(String, (i64, i64))>,
@@ -140,7 +136,6 @@ mod tests {
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
         let finish = ChunkFinish {
-            all_streams: String::new(),
             is_histogram_eligible: Some(true),
             clamp: Some(("clamped".to_string(), (5, 9))),
         };
