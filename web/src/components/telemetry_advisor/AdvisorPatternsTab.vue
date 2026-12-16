@@ -73,6 +73,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :columns="columns"
           row-key="pattern_key"
           pagination="none"
+          expansion="single"
+          :expanded-ids="selectedKey ? [selectedKey] : []"
+          :get-row-expansion-enabled="() => false"
           :fill-height="false"
           :show-global-filter="false"
           :loading="patternsQuery.isPending.value"
@@ -128,6 +131,70 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OTooltip side="left" :content="t('telemetryAdvisor.values.viewRecords')" />
             </OButton>
           </template>
+          <template #expansion="{ row }">
+            <section
+              class="flex flex-col gap-2 px-4 py-3"
+              data-test="telemetry-advisor-patterns-detail"
+            >
+              <OText variant="mono" as="h3" class="break-all">{{ row.template }}</OText>
+              <template v-if="row.count">
+                <OBanner
+                  v-if="count.state.value === 'error'"
+                  variant="warning"
+                  dense
+                  data-test="telemetry-advisor-patterns-count-error"
+                >
+                  {{
+                    t("telemetryAdvisor.patterns.countFailed", { message: raw(count.error.value) })
+                  }}
+                </OBanner>
+                <OBanner v-if="count.partial.value" variant="warning" dense>
+                  {{ t("telemetryAdvisor.live.partial") }}
+                </OBanner>
+                <OSkeleton
+                  v-if="count.state.value === 'running'"
+                  class="rounded-default h-32 w-full"
+                />
+                <template v-else-if="count.state.value === 'done'">
+                  <OText as="p" data-test="telemetry-advisor-patterns-count">{{
+                    t(
+                      "telemetryAdvisor.patterns.matched",
+                      { count: formatCount(matched), share: formatShare(streamShare) },
+                      matched,
+                    )
+                  }}</OText>
+                  <AdvisorDailyChart
+                    :days="matchedDays"
+                    :value-line="dayLine"
+                    data-test="telemetry-advisor-patterns-chart"
+                  />
+                </template>
+                <div class="flex gap-2">
+                  <OButton
+                    variant="outline"
+                    size="sm"
+                    icon-left="search"
+                    data-test="telemetry-advisor-patterns-detail-logs"
+                    @click="openLogs(row)"
+                  >
+                    {{ t("telemetryAdvisor.patterns.viewInLogs") }}
+                  </OButton>
+                  <OButton
+                    v-if="row.target"
+                    variant="outline"
+                    size="sm"
+                    data-test="telemetry-advisor-patterns-detail-drop"
+                    @click="openDrop(row.target)"
+                  >
+                    {{ t("telemetryAdvisor.actions.drop") }}
+                  </OButton>
+                </div>
+              </template>
+              <OText v-else variant="meta" as="p" data-test="telemetry-advisor-patterns-no-exact">{{
+                t("telemetryAdvisor.patterns.noExactHelp")
+              }}</OText>
+            </section>
+          </template>
           <template #empty>
             <OEmptyState
               size="inline"
@@ -155,64 +222,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="telemetry-advisor-patterns-rest"
           >{{ t("telemetryAdvisor.patterns.rest", { share: formatShare(restShare) }) }}</OText
         >
-        <section
-          v-if="selected"
-          class="border-border-default flex flex-col gap-2 border-t pt-3"
-          data-test="telemetry-advisor-patterns-detail"
-        >
-          <OText variant="mono" as="h3" class="break-all">{{ selected.template }}</OText>
-          <template v-if="selected.count">
-            <OBanner
-              v-if="count.state.value === 'error'"
-              variant="warning"
-              dense
-              data-test="telemetry-advisor-patterns-count-error"
-            >
-              {{ t("telemetryAdvisor.patterns.countFailed", { message: raw(count.error.value) }) }}
-            </OBanner>
-            <OBanner v-if="count.partial.value" variant="warning" dense>
-              {{ t("telemetryAdvisor.live.partial") }}
-            </OBanner>
-            <OSkeleton v-if="count.state.value === 'running'" class="rounded-default h-32 w-full" />
-            <template v-else-if="count.state.value === 'done'">
-              <OText as="p" data-test="telemetry-advisor-patterns-count">{{
-                t(
-                  "telemetryAdvisor.patterns.matched",
-                  { count: formatCount(matched), share: formatShare(streamShare) },
-                  matched,
-                )
-              }}</OText>
-              <AdvisorDailyChart
-                :days="matchedDays"
-                :value-line="dayLine"
-                data-test="telemetry-advisor-patterns-chart"
-              />
-            </template>
-            <div class="flex gap-2">
-              <OButton
-                variant="outline"
-                size="sm"
-                icon-left="search"
-                data-test="telemetry-advisor-patterns-detail-logs"
-                @click="openLogs(selected)"
-              >
-                {{ t("telemetryAdvisor.patterns.viewInLogs") }}
-              </OButton>
-              <OButton
-                v-if="selected.target"
-                variant="outline"
-                size="sm"
-                data-test="telemetry-advisor-patterns-detail-drop"
-                @click="openDrop(selected.target)"
-              >
-                {{ t("telemetryAdvisor.actions.drop") }}
-              </OButton>
-            </div>
-          </template>
-          <OText v-else variant="meta" as="p" data-test="telemetry-advisor-patterns-no-exact">{{
-            t("telemetryAdvisor.patterns.noExactHelp")
-          }}</OText>
-        </section>
       </div>
     </template>
   </div>
@@ -305,6 +314,11 @@ const selected = computed(
   () => patterns.value.find((p) => p.pattern_key === selectedKey.value) ?? null,
 );
 const open = (row: PatternView) => {
+  if (selectedKey.value === row.pattern_key) {
+    selectedKey.value = "";
+    count.cancel();
+    return;
+  }
   selectedKey.value = row.pattern_key;
   if (!row.count) {
     count.cancel();
