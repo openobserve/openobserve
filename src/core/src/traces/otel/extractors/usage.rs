@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 
-use config::utils::json;
+use config::utils::{flatten::push_formatted_key, json};
 
 use super::{
     parse_json_value,
@@ -100,11 +100,18 @@ pub struct RawUsage {
 }
 
 impl RawUsage {
-    /// The first positive value per field, else a reported zero, trying `tables` in order.
+    /// The first positive value per field, else a reported zero, trying `tables` in order. A
+    /// key absent in its own spelling is tried flattened, as a client may send the stored column.
     pub fn read(attributes: &HashMap<String, json::Value>, tables: &[&[UsageKey]]) -> Self {
         let mut raw = Self::default();
+        let mut flat = String::new();
         for UsageKey(key, field) in tables.iter().flat_map(|t| t.iter()) {
-            if let Some(value) = attributes.get(*key).and_then(extract_i64) {
+            let value = attributes.get(*key).or_else(|| {
+                flat.clear();
+                push_formatted_key(&mut flat, key);
+                (flat != *key).then(|| attributes.get(&flat)).flatten()
+            });
+            if let Some(value) = value.and_then(extract_i64) {
                 raw.set(*field, value);
             }
         }

@@ -4526,6 +4526,46 @@ mod tests {
         }
 
         #[test]
+        fn flattened_semconv_usage_keys_are_read_and_dotted_ones_win() {
+            // A client may send the stored column names; the derived-column scrub then drops
+            // them, so they must be read first.
+            let flattened = |input_key: &'static str, input: i64| -> Pairs {
+                vec![
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.provider.name", json::json!("anthropic")),
+                    ("gen_ai.request.model", json::json!("claude-cache-haiku")),
+                    (input_key, json::json!(input)),
+                    ("gen_ai_usage_output_tokens", json::json!(100)),
+                    ("gen_ai_usage_total_tokens", json::json!(1100)),
+                    ("gen_ai_usage_cache_read_input_tokens", json::json!(700)),
+                    ("gen_ai_usage_cache_creation_input_tokens", json::json!(100)),
+                ]
+            };
+            let span = run(
+                &flattened("gen_ai_usage_input_tokens", 1000),
+                "livekit-agents",
+                "llm_request",
+                &cache_pricing(),
+            );
+            assert_cache_split(&span, 1000);
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(100)
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_TOTAL_TOKENS),
+                Some(1100)
+            );
+            assert_close(cost(&span), cache_cost(200.0));
+
+            let mut both = flattened("gen_ai_usage_input_tokens", 5);
+            both.push(("gen_ai.usage.input_tokens", json::json!(1000)));
+            let span = run(&both, "livekit-agents", "llm_request", &cache_pricing());
+            assert_cache_split(&span, 1000);
+            assert_close(cost(&span), cache_cost(200.0));
+        }
+
+        #[test]
         fn semconv_cache_write_key_is_read() {
             // semantic-conventions-genai changelog.d/440: cache_creation renamed cache_write;
             // LiveKit and Codex already send the new key.
