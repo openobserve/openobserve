@@ -17,6 +17,12 @@ import { UNSET } from "@/enterprise/composables/useAgentScope";
 
 const mockSearch = vi.fn();
 const mockDeleteRunning = vi.fn().mockResolvedValue({});
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
+});
+
 vi.mock("@/services/search", () => ({
   default: {
     search: (...args: unknown[]) => mockSearch(...args),

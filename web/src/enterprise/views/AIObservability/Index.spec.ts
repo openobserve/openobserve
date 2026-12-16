@@ -188,11 +188,12 @@ describe("AIObservabilityShell — OSS builds (isEnterprise and isCloud both fal
   it("drops every Enterprise-only item, the footer and the Tools menu instead of locking them", async () => {
     const wrapper = await mountShell();
     const keys = itemsOf(wrapper).map((i) => i.key);
-    for (const key of ALL_ITEM_KEYS.filter((k) => !OSS_ITEM_KEYS.includes(k))) {
+    for (const key of [...ALL_ITEM_KEYS, ...CONFIGURE_KEYS].filter(
+      (k) => !OSS_ITEM_KEYS.includes(k),
+    )) {
       expect(keys, key).not.toContain(key);
     }
     expect(itemsOf(wrapper).some((i) => i.locked)).toBe(false);
-    expect(configureItemsOf(wrapper)).toEqual([]);
     expect((wrapper.vm as any).$.setupState.footerItem).toBeUndefined();
   });
 

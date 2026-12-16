@@ -23698,7 +23698,8 @@
       "agentName": "Nome agente",
       "agentId": "ID agente",
       "env": "Ambiente",
-      "version": "Versione"
+      "version": "Versione",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Campi di fallback per il nome agente",
     "agentNameHelp": "Attributi in ingresso da usare come fallback per gen_ai.agent.name.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Campi di fallback, separati da virgola",
       "fallbacksFor": "Campi di fallback per {dim}",
       "coverage": "Tracce con un valore, nelle ultime 24 ore",
-      "note": "I fallback si applicano agli span ingeriti dopo il salvataggio. Gli span già memorizzati mantengono i propri attributi."
+      "note": "I fallback si applicano agli span ingeriti dopo il salvataggio. Gli span già memorizzati mantengono i propri attributi.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Mappa attributi",
     "title": "Costo per",

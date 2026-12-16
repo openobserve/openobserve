@@ -23698,7 +23698,8 @@
       "agentName": "Agentnaam",
       "agentId": "Agent-ID",
       "env": "Omgeving",
-      "version": "Versie"
+      "version": "Versie",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Terugvalvelden voor agentnaam",
     "agentNameHelp": "Binnenkomende attributen om te gebruiken als terugval voor gen_ai.agent.name.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Fallbackvelden, door komma's gescheiden",
       "fallbacksFor": "Fallbackvelden voor {dim}",
       "coverage": "Traces met een waarde, afgelopen 24 uur",
-      "note": "Fallbacks gelden voor spans die na het opslaan worden ingevoerd. Al opgeslagen spans behouden hun attributen."
+      "note": "Fallbacks gelden voor spans die na het opslaan worden ingevoerd. Al opgeslagen spans behouden hun attributen.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Attributen toewijzen",
     "title": "Kosten per",

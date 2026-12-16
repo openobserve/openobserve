@@ -23693,7 +23693,8 @@
       "agentName": "代理程式名稱",
       "agentId": "代理程式 ID",
       "env": "環境",
-      "version": "版本"
+      "version": "版本",
+      "info": "{help}{fallbacks}"
     },
     "agentNameFields": "代理程式名稱備用欄位",
     "agentNameHelp": "可作為 gen_ai.agent.name 備用值的傳入屬性。",
@@ -33823,7 +33824,8 @@
       "fallbacks": "備援欄位，以逗號分隔",
       "fallbacksFor": "{dim} 的備援欄位",
       "coverage": "過去 24 小時內帶有值的追蹤",
-      "note": "備援僅套用於您儲存後擷取的 Span。已儲存的 Span 會保留其屬性。"
+      "note": "備援僅套用於您儲存後擷取的 Span。已儲存的 Span 會保留其屬性。",
+      "info": "{help}{fallbacks}{note}"
     },
     "mapAttributes": "對應屬性",
     "title": "成本劃分依據",

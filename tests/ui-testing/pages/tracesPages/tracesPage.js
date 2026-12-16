@@ -3465,7 +3465,7 @@ export class TracesPage {
   }
 
   async expectSavedViewsPinTitle(title) {
-    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('title', title);
+    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('aria-label', title);
   }
 
   async expectPinnedSavedViewsInToolbar() {

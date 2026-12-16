@@ -106,9 +106,9 @@ withDefaults(
     variant?: ButtonVariant;
     /** Size of the labelled trigger; a table footer passes "sm" to match its other bulk actions. */
     size?: ButtonSize;
-    /** Compact trigger: an icon + caret button group; `label` becomes its tooltip. */
+    /** Compact trigger: one icon button, or an icon + caret group with `splitAction`; `label` is its tooltip and aria-label. */
     compact?: boolean;
-    /** Segment size of the compact trigger; a page header passes "icon-toolbar" to match its 34px buttons. */
+    /** Segment size of the compact trigger; a page header passes "icon-toolbar" to match its buttons. */
     compactSize?: "icon-xs" | "icon-toolbar";
     /** Which way the menu opens — "top" only where the trigger sits at the page foot. */
     side?: DropdownSide;

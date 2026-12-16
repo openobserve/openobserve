@@ -23698,7 +23698,8 @@
       "agentName": "Nombre del agente",
       "agentId": "ID del agente",
       "env": "Entorno",
-      "version": "Versión"
+      "version": "Versión",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Campos alternativos para el nombre del agente",
     "agentNameHelp": "Atributos entrantes que se usarán como alternativas de gen_ai.agent.name.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Campos alternativos, separados por comas",
       "fallbacksFor": "Campos alternativos para {dim}",
       "coverage": "Trazas con valor, últimas 24 horas",
-      "note": "Los campos alternativos se aplican a los spans ingeridos después de guardar. Los spans ya almacenados conservan sus atributos."
+      "note": "Los campos alternativos se aplican a los spans ingeridos después de guardar. Los spans ya almacenados conservan sus atributos.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Asignar atributos",
     "title": "Costo por",

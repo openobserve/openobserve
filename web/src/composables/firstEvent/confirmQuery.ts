@@ -140,6 +140,10 @@ export function aiInsightsRoute(
   stream: string,
   range?: TimeWindowUs,
 ): { name: string; query: Record<string, string> } {
-  const time = range ? { from: String(range.startUs), to: String(range.endUs) } : {};
-  return { name: "aiLLMInsights", query: { org_identifier: org, type: "stream", stream, ...time } };
+  const query: Record<string, string> = { org_identifier: org, type: "stream", stream };
+  if (range) {
+    query.from = String(range.startUs);
+    query.to = String(range.endUs);
+  }
+  return { name: "aiLLMInsights", query };
 }

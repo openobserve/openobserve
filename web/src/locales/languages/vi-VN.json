@@ -23698,7 +23698,8 @@
       "agentName": "Tên agent",
       "agentId": "ID agent",
       "env": "Môi trường",
-      "version": "Phiên bản"
+      "version": "Phiên bản",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Trường dự phòng cho tên agent",
     "agentNameHelp": "Các thuộc tính đến dùng làm dự phòng cho gen_ai.agent.name.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Các trường dự phòng, phân tách bằng dấu phẩy",
       "fallbacksFor": "Các trường dự phòng cho {dim}",
       "coverage": "Các trace có giá trị, 24 giờ qua",
-      "note": "Các trường dự phòng áp dụng cho các span được tiếp nhận sau khi bạn lưu. Các span đã lưu giữ nguyên thuộc tính của chúng."
+      "note": "Các trường dự phòng áp dụng cho các span được tiếp nhận sau khi bạn lưu. Các span đã lưu giữ nguyên thuộc tính của chúng.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Ánh xạ thuộc tính",
     "title": "Chi phí theo",

@@ -23698,7 +23698,8 @@
       "agentName": "Ajan adı",
       "agentId": "Ajan ID'si",
       "env": "Ortam",
-      "version": "Sürüm"
+      "version": "Sürüm",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Ajan adı yedek alanları",
     "agentNameHelp": "gen_ai.agent.name için yedek olarak kullanılacak gelen öznitelikler.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Yedek alanlar, virgülle ayrılmış",
       "fallbacksFor": "{dim} için yedek alanlar",
       "coverage": "Son 24 saatte değer içeren izler",
-      "note": "Yedekler, kaydettikten sonra alınan span'lar için geçerlidir. Zaten depolanan span'lar özniteliklerini korur."
+      "note": "Yedekler, kaydettikten sonra alınan span'lar için geçerlidir. Zaten depolanan span'lar özniteliklerini korur.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Öznitelikleri eşle",
     "title": "Maliyete göre",

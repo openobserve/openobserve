@@ -1000,6 +1000,13 @@ const currentCase = computed(() => ({
     description: score.sourceType.replaceAll("_", " ") || null,
     reasoning: score.reasoning,
     scoredAtMs: score.timestamp ? Math.floor(score.timestamp / 1000) : null,
+    failing: null,
+    threshold: "",
+    scope: "trace",
+    spanId: null,
+    outputSpanId: null,
+    evaluatorTraceId: null,
+    scoredAtUs: score.timestamp ?? null,
   })),
   priorAnnotations: currentReviews.value.map((review) => {
     const reviewer = review.reviewer || "Unknown reviewer";

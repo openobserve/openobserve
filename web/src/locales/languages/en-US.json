@@ -23696,7 +23696,8 @@
       "agentName": "Agent name",
       "agentId": "Agent ID",
       "env": "Environment",
-      "version": "Version"
+      "version": "Version",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Agent name fallback fields",
     "agentNameHelp": "Incoming attributes to use as fallbacks for gen_ai.agent.name.",
@@ -33826,7 +33827,8 @@
       "fallbacks": "Fallback fields, comma separated",
       "fallbacksFor": "Fallback fields for {dim}",
       "coverage": "Traces with a value, past 24 hours",
-      "note": "Fallbacks apply to spans ingested after you save. Spans already stored keep their attributes."
+      "note": "Fallbacks apply to spans ingested after you save. Spans already stored keep their attributes.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Map attributes",
     "title": "Cost by",

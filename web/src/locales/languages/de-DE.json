@@ -23698,7 +23698,8 @@
       "agentName": "Agent-Name",
       "agentId": "Agent-ID",
       "env": "Umgebung",
-      "version": "Version"
+      "version": "Version",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Fallback-Felder für Agent-Namen",
     "agentNameHelp": "Eingehende Attribute, die als Fallbacks für gen_ai.agent.name verwendet werden.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Fallback-Felder, durch Kommas getrennt",
       "fallbacksFor": "Fallback-Felder für {dim}",
       "coverage": "Traces mit einem Wert, letzte 24 Stunden",
-      "note": "Fallbacks gelten für Spans, die nach dem Speichern erfasst werden. Bereits gespeicherte Spans behalten ihre Attribute."
+      "note": "Fallbacks gelten für Spans, die nach dem Speichern erfasst werden. Bereits gespeicherte Spans behalten ihre Attribute.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Attribute zuordnen",
     "title": "Kosten nach",

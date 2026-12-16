@@ -23698,7 +23698,8 @@
       "agentName": "智能体名称",
       "agentId": "智能体 ID",
       "env": "环境",
-      "version": "版本"
+      "version": "版本",
+      "info": "{help}{fallbacks}"
     },
     "agentNameFields": "智能体名称回退字段",
     "agentNameHelp": "用作 gen_ai.agent.name 回退的传入属性。",
@@ -33828,7 +33829,8 @@
       "fallbacks": "回退字段，以逗号分隔",
       "fallbacksFor": "{dim} 的回退字段",
       "coverage": "过去 24 小时内具有值的追踪",
-      "note": "回退字段适用于保存后摄取的 Span。已存储的 Span 会保留其属性。"
+      "note": "回退字段适用于保存后摄取的 Span。已存储的 Span 会保留其属性。",
+      "info": "{help}{fallbacks}{note}"
     },
     "mapAttributes": "映射属性",
     "title": "成本按",

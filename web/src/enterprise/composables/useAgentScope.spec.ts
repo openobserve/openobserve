@@ -23,6 +23,12 @@ import { agentOptionKey, buildAgentTraceFilter } from "@/plugins/traces/llmAgent
 
 const listAgents = vi.fn();
 
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
+});
+
 vi.mock("@/services/gen-ai-agent-mapping.service", async (importOriginal) => {
   const actual: any = await importOriginal();
   return {

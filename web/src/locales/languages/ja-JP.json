@@ -23698,7 +23698,8 @@
       "agentName": "エージェント名",
       "agentId": "エージェント ID",
       "env": "環境",
-      "version": "バージョン"
+      "version": "バージョン",
+      "info": "{help}{fallbacks}"
     },
     "agentNameFields": "エージェント名のフォールバックフィールド",
     "agentNameHelp": "gen_ai.agent.name のフォールバックとして使用する受信属性。",
@@ -33828,7 +33829,8 @@
       "fallbacks": "フォールバックフィールド（カンマ区切り）",
       "fallbacksFor": "{dim} のフォールバックフィールド",
       "coverage": "値を持つトレース（過去 24 時間）",
-      "note": "フォールバックは保存後に取り込まれたスパンに適用されます。保存済みのスパンは属性を保持します。"
+      "note": "フォールバックは保存後に取り込まれたスパンに適用されます。保存済みのスパンは属性を保持します。",
+      "info": "{help}{fallbacks}{note}"
     },
     "mapAttributes": "属性をマッピング",
     "title": "コスト内訳",

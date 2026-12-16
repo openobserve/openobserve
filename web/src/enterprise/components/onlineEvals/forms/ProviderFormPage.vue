@@ -112,7 +112,14 @@
                 data-test="provider-form-api-key-input"
               >
                 <template #tooltip>
-                  <OTooltip :content="apiKeyTooltip" max-width="20rem" />
+                  <OTooltip max-width="20rem">
+                    <template #content>
+                      <p>{{ t("onlineEvals.provider.apiKeyHelp") }}</p>
+                      <p v-if="mode === 'edit'" class="mt-1">
+                        {{ t("onlineEvals.provider.authEditNote") }}
+                      </p>
+                    </template>
+                  </OTooltip>
                 </template>
               </OFormInput>
             </div>
@@ -257,13 +264,6 @@ const endpointPlaceholder = computed(
     DEFAULT_PROVIDER_BASE_URLS[formValues.value.providerType] ||
     SUGGESTED_PROVIDER_BASE_URLS[formValues.value.providerType] ||
     t("onlineEvals.provider.endpointPlaceholder"),
-);
-
-// The help text must say what a blank field does: a real default, or plainly no fallback at all.
-const apiKeyTooltip = computed(() =>
-  props.mode === "edit"
-    ? `${t("onlineEvals.provider.apiKeyHelp")} ${t("onlineEvals.provider.authEditNote")}`
-    : t("onlineEvals.provider.apiKeyHelp"),
 );
 
 const endpointHelpText = computed(() => {

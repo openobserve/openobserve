@@ -17,6 +17,12 @@ import { describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import type { TranslateFn } from "@/types/i18n";
 
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
+});
+
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "default" } } }),
 }));

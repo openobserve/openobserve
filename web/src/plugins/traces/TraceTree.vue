@@ -196,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                       <OTooltip
                         v-if="getSpanTechIcon((spans as any[])[virtualRow.index])"
-                        :content="getSpanTech((spans as any[])[virtualRow.index])"
+                        :content="raw(getSpanTech((spans as any[])[virtualRow.index]))"
                       >
                         <img
                           :src="getSpanTechIcon((spans as any[])[virtualRow.index])"
@@ -430,7 +430,7 @@ import useTheme from "@/composables/useTheme";
 import SpanBlock from "./SpanBlock.vue";
 import { summarizeSpanEvents } from "@/composables/traces/useSpanEvents";
 import SpanKindBadge from "./components/SpanKindBadge.vue";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { toast } from "@/lib/feedback/Toast/useToast";
 
 import { formatTokens, formatCost, isLLMTrace } from "@/utils/llmUtils";
@@ -1002,7 +1002,7 @@ export default defineComponent({
      * stream render narrower than one pixel. The badge shows the two tallies
      * as icon-and-number pairs, so this full sentence is what its tooltip says.
      */
-    const getEventCountLabel = (span: any): string => {
+    const getEventCountLabel = (span: any): I18nText => {
       const { total, errors } = getEventSummary(span);
       if (!errors)
         return total === 1
@@ -1061,6 +1061,7 @@ export default defineComponent({
       spanServiceIconUrlMap,
       spanTechIconUrlMap,
       getSpanTech,
+      raw,
       getSpanTechIcon,
       getKindIcon,
       getHttpStatus,

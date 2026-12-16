@@ -23698,7 +23698,8 @@
       "agentName": "에이전트 이름",
       "agentId": "에이전트 ID",
       "env": "환경",
-      "version": "버전"
+      "version": "버전",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "에이전트 이름 대체 필드",
     "agentNameHelp": "gen_ai.agent.name의 대체 값으로 사용할 수신 속성입니다.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "대체 필드, 쉼표로 구분",
       "fallbacksFor": "{dim}의 대체 필드",
       "coverage": "지난 24시간 동안 값이 있는 트레이스",
-      "note": "대체 필드는 저장한 후 수집되는 스팬에 적용됩니다. 이미 저장된 스팬은 속성을 유지합니다."
+      "note": "대체 필드는 저장한 후 수집되는 스팬에 적용됩니다. 이미 저장된 스팬은 속성을 유지합니다.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "속성 매핑",
     "title": "비용 기준",

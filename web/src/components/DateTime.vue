@@ -752,7 +752,7 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
-    /** Page headers pass "sm" so the picker matches their 34px, 14px action buttons. */
+    /** Trigger size; page headers pass "sm" to match their action buttons. */
     triggerSize: {
       type: String as PropType<"sm" | "sm-toolbar">,
       default: "sm-toolbar",

@@ -158,10 +158,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             tabindex="0"
             role="img"
             class="text-text-secondary inline-flex items-center"
-            :aria-label="mappingTooltip"
+            :aria-label="t('oneClickEval.mapping')"
+            aria-describedby="one-click-eval-mapping-desc"
           >
             <OIcon name="info-outline" size="sm" />
-            <OTooltip :content="mappingTooltip" max-width="20rem" />
+            <OTooltip max-width="20rem">
+              <template #content>
+                <p>{{ MAPPING.input }} · {{ t("oneClickEval.mappingInput") }}</p>
+                <p class="mt-1">{{ MAPPING.output }} · {{ t("oneClickEval.mappingOutput") }}</p>
+              </template>
+            </OTooltip>
+            <span id="one-click-eval-mapping-desc" class="sr-only">
+              <span>{{ MAPPING.input }} · {{ t("oneClickEval.mappingInput") }}</span>
+              <span>{{ MAPPING.output }} · {{ t("oneClickEval.mappingOutput") }}</span>
+            </span>
           </span>
         </span>
         <code class="text-2xs text-text-secondary">{{ MAPPING.input }}</code>
@@ -233,11 +243,6 @@ const MAPPING = {
   input: `input ← ${ONE_CLICK_MAPPING.input}`,
   output: `output ← ${ONE_CLICK_MAPPING.output}`,
 };
-
-const mappingTooltip = computed(
-  () =>
-    `${MAPPING.input} · ${t("oneClickEval.mappingInput")}. ${MAPPING.output} · ${t("oneClickEval.mappingOutput")}.`,
-);
 
 const { t } = useI18nTyped();
 const store = useStore();

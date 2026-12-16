@@ -23698,7 +23698,8 @@
       "agentName": "Nom de l'agent",
       "agentId": "ID de l'agent",
       "env": "Environnement",
-      "version": "Version"
+      "version": "Version",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Champs de repli pour le nom de l'agent",
     "agentNameHelp": "Attributs entrants à utiliser comme champs de repli pour gen_ai.agent.name.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Champs de repli, séparés par des virgules",
       "fallbacksFor": "Champs de repli pour {dim}",
       "coverage": "Traces avec une valeur, sur les 24 dernières heures",
-      "note": "Les champs de repli s'appliquent aux spans ingérés après votre enregistrement. Les spans déjà stockés conservent leurs attributs."
+      "note": "Les champs de repli s'appliquent aux spans ingérés après votre enregistrement. Les spans déjà stockés conservent leurs attributs.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Mapper les attributs",
     "title": "Coût par",

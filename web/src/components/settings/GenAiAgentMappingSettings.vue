@@ -355,16 +355,17 @@ import { useMutation } from "@tanstack/vue-query";
 
 const { t } = useI18nTyped();
 const identityInfo = computed(() =>
-  raw(`${t("genAiAgentMapping.identity.help")} ${t("genAiAgentMapping.fallbacksNote")}`),
+  t("genAiAgentMapping.identity.info", {
+    help: t("genAiAgentMapping.identity.help"),
+    fallbacks: t("genAiAgentMapping.fallbacksNote"),
+  }),
 );
 const attributionInfo = computed(() =>
-  raw(
-    [
-      t("llmAttribution.settings.help"),
-      t("genAiAgentMapping.fallbacksNote"),
-      t("llmAttribution.settings.note"),
-    ].join(" "),
-  ),
+  t("llmAttribution.settings.info", {
+    help: t("llmAttribution.settings.help"),
+    fallbacks: t("genAiAgentMapping.fallbacksNote"),
+    note: t("llmAttribution.settings.note"),
+  }),
 );
 const store = useStore();
 const route = useRoute();

@@ -15,6 +15,12 @@ const mockRouteQuery: Record<string, string> = {};
 const mockRouterReplace = vi.fn(() => Promise.resolve());
 const mockTimeRange = ref({ startTime: 1_700_000_000_000_000, endTime: 1_700_000_900_000_000 });
 
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
+});
+
 vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
   default: { listAgents: (...args: any[]) => mockListAgents(...args) },
 }));

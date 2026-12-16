@@ -174,12 +174,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :class="[fact.truncate ? 'min-w-0 truncate' : 'shrink-0', fact.class]"
             :data-test="`trace-details-sidebar-header-toolbar-${fact.key}`"
             >{{ fact.value }}
-            <OTooltip
-              v-if="fact.tooltip"
-              :content="fact.tooltip"
-              max-width="none"
-              content-class="whitespace-pre-line"
-            />
+            <OTooltip v-if="fact.tooltip" max-width="none" content-class="whitespace-pre-line">
+              <template #content>
+                <div>{{ fact.tooltip }}</div>
+                <div v-if="fact.tooltipDetail">{{ fact.tooltipDetail }}</div>
+              </template>
+            </OTooltip>
           </span>
         </template>
         <OButton
@@ -2177,7 +2177,8 @@ export default defineComponent({
     type HeaderFact = {
       key: string;
       value: string;
-      tooltip?: string;
+      tooltip?: I18nText;
+      tooltipDetail?: I18nText;
       class?: string;
       truncate?: boolean;
     };
@@ -2193,7 +2194,7 @@ export default defineComponent({
         facts.push({
           key: "model",
           value: String(model || span.gen_ai_provider_name),
-          tooltip: span.gen_ai_provider_name ? String(span.gen_ai_provider_name) : undefined,
+          tooltip: span.gen_ai_provider_name ? raw(String(span.gen_ai_provider_name)) : undefined,
           class: "text-text-body font-medium",
           truncate: true,
         });
@@ -2226,11 +2227,12 @@ export default defineComponent({
         key: "duration",
         value: getDuration.value,
         tooltip: percentile
-          ? `${t("traces.traceDetailsSidebar.operationPercentileBand", {
+          ? t("traces.traceDetailsSidebar.operationPercentileBand", {
               band: percentile.band,
               operation: span.operation_name,
-            })}\n${percentile.tooltip}`
+            })
           : undefined,
+        tooltipDetail: percentile?.tooltip,
         class: percentile ? percentileClass[percentile.variant] : undefined,
       });
       if (getTTFT.value) {

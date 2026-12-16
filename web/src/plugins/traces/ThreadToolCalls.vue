@@ -40,11 +40,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-for="tool in shownCalls"
         :key="tool.span_id"
-        class="thread-tool"
+        class="thread-tool relative before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:rounded-full before:content-['']"
         :class="{
           'thread-tool--open': expandedTools.has(tool.span_id),
-          'thread-tool--failed': failed(tool),
-          'thread-tool--ok': !failed(tool) && !tool.synthetic,
+          'thread-tool--failed before:bg-status-error-text': failed(tool),
+          'thread-tool--ok before:bg-status-success-text': !failed(tool) && !tool.synthetic,
         }"
         :data-test="`thread-tool-${tool.span_id}`"
       >
@@ -108,39 +108,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="thread-tool-body__section"
             :data-test="`thread-tool-error-type-${tool.span_id}`"
           >
-            <div class="thread-tool-body__label">
+            <div class="thread-tool-body__label text-text-secondary">
               {{ t("traces.threadToolCalls.errorType") }}
             </div>
-            <div class="thread-tool-body__pre">
-              <span v-if="toolErrorType(tool)" class="thread-tool-body__error">{{
-                toolErrorType(tool)
-              }}</span>
+            <div class="thread-tool-body__pre border-border-default text-text-heading">
+              <span
+                v-if="toolErrorType(tool)"
+                class="thread-tool-body__error text-status-error-text"
+                >{{ toolErrorType(tool) }}</span
+              >
               <span v-else class="text-text-secondary">—</span>
             </div>
           </div>
           <div class="thread-tool-body__section" data-test="thread-tool-arguments">
-            <div class="thread-tool-body__label">
+            <div class="thread-tool-body__label text-text-secondary">
               {{ t("traces.threadToolCalls.arguments") }}
             </div>
-            <div class="thread-tool-body__pre">
+            <div class="thread-tool-body__pre border-border-default text-text-heading">
               <template v-if="payloads.get(tool.span_id)?.args">
                 <div v-for="(line, i) in payloads.get(tool.span_id)!.args" :key="i">
-                  <span class="thread-tool-body__key">{{ line.key + ": " }}</span
-                  ><span class="thread-tool-body__value">{{ line.value }}</span>
+                  <span class="thread-tool-body__key text-text-link">{{ line.key + ": " }}</span
+                  ><span class="text-text-heading">{{ line.value }}</span>
                 </div>
               </template>
               <template v-else>{{ formatToolPayload(toolArgs(tool)) }}</template>
             </div>
           </div>
           <div class="thread-tool-body__section" data-test="thread-tool-result">
-            <div class="thread-tool-body__label">
+            <div class="thread-tool-body__label text-text-secondary">
               {{ t("traces.threadToolCalls.result") }}
             </div>
-            <div class="thread-tool-body__pre">
+            <div class="thread-tool-body__pre border-border-default text-text-heading">
               <template v-if="payloads.get(tool.span_id)?.result">
                 <div v-for="(line, i) in shownResultLines(tool.span_id)" :key="i">
-                  <span class="thread-tool-body__key">{{ line.key + ": " }}</span
-                  ><span class="thread-tool-body__value">{{ line.value }}</span>
+                  <span class="thread-tool-body__key text-text-link">{{ line.key + ": " }}</span
+                  ><span class="text-text-heading">{{ line.value }}</span>
                 </div>
                 <div v-if="resultCut(tool)">…</div>
               </template>
@@ -414,18 +416,6 @@ function formatToolPayload(value: unknown): string {
   }
 }
 
-.thread-tool--ok > .thread-tool-row,
-.thread-tool--ok > .thread-tool-body {
-  /* eslint-disable-next-line local/no-hardcoded-px -- a stroke width, like a ring, must not scale with text */
-  box-shadow: inset 2px 0 0 var(--color-status-success-text);
-}
-
-.thread-tool--failed > .thread-tool-row,
-.thread-tool--failed > .thread-tool-body {
-  /* eslint-disable-next-line local/no-hardcoded-px -- a stroke width, like a ring, must not scale with text */
-  box-shadow: inset 2px 0 0 var(--color-status-error-text);
-}
-
 .thread-tool-row__icon {
   width: 1.125rem;
   height: 1.125rem;
@@ -454,7 +444,6 @@ function formatToolPayload(value: unknown): string {
 }
 
 .thread-tool-body__label {
-  color: var(--color-text-secondary);
   font-size: var(--text-3xs);
   font-weight: 600;
   letter-spacing: 0.06rem;
@@ -465,10 +454,10 @@ function formatToolPayload(value: unknown): string {
   margin: 0;
   padding: 0.5rem 0.625rem;
   /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel panel border must not scale with text or it smears at fractional zoom */
-  border: 1px solid var(--color-border-default);
+  border-width: 1px;
+  border-style: solid;
   border-radius: 0.25rem;
   background: color-mix(in srgb, var(--color-text-body) 4%, transparent);
-  color: var(--color-text-heading);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 1.5;
@@ -478,17 +467,8 @@ function formatToolPayload(value: unknown): string {
   overflow: auto;
 }
 
-.thread-tool-body__key {
-  color: var(--color-text-link);
-  font-weight: 600;
-}
-
-.thread-tool-body__value {
-  color: var(--color-text-heading);
-}
-
+.thread-tool-body__key,
 .thread-tool-body__error {
-  color: var(--color-status-error-text);
   font-weight: 600;
 }
 </style>

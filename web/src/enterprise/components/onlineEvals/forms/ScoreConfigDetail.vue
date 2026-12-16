@@ -123,7 +123,7 @@
 
         <template v-else-if="activeTab === 'versions'">
           <ODescriptionList dense label-width="narrow">
-            <ODescriptionItem>
+            <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.versionLabel')">
               <template #label>
                 <span class="inline-flex items-center gap-1">
                   {{ t("onlineEvals.scoreConfig.detail.versionLabel") }}

@@ -23698,7 +23698,8 @@
       "agentName": "Nazwa agenta",
       "agentId": "ID agenta",
       "env": "Środowisko",
-      "version": "Wersja"
+      "version": "Wersja",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Pola zapasowe nazwy agenta",
     "agentNameHelp": "Atrybuty przychodzące używane jako pola zapasowe dla gen_ai.agent.name.",
@@ -33828,7 +33829,8 @@
       "fallbacks": "Pola zapasowe, oddzielone przecinkami",
       "fallbacksFor": "Pola zapasowe dla {dim}",
       "coverage": "Trace z wartością, ostatnie 24 godziny",
-      "note": "Pola zapasowe dotyczą spanów pozyskanych po zapisaniu. Już zapisane spany zachowują swoje atrybuty."
+      "note": "Pola zapasowe dotyczą spanów pozyskanych po zapisaniu. Już zapisane spany zachowują swoje atrybuty.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Mapuj atrybuty",
     "title": "Koszt według",

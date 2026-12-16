@@ -240,7 +240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               required
               :placeholder="scoreConfigPlaceholder"
               :disabled="!availableConfigs.length"
-              :error-message="scoreConfigsError || undefined"
+              :error-message="scoreConfigsError ? raw(scoreConfigsError) : undefined"
               class="w-full"
               data-test="ai-queues-create-add-config"
               @update:model-value="onAddConfig"
