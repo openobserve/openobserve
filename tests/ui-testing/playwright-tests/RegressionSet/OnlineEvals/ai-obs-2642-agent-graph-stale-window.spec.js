@@ -16,8 +16,6 @@ test.describe('Agent Graph keeps the latest window\'s agents (ENT#2642)', { tag:
     const stamp = `${Date.now()}`;
     const stale = genAiAgentRecord(`ovnc_stale_${stamp}`, `staleenv${stamp}`);
     const fresh = genAiAgentRecord(`ovnc_fresh_${stamp}`, `freshenv${stamp}`);
-    // a second env for the fresh agent, so its Env picker renders
-    const freshOtherEnv = genAiAgentRecord(fresh.name, `freshenvb${stamp}`);
     let release;
     const held = new Promise((r) => { release = r; });
     const windows = [];
@@ -30,7 +28,7 @@ test.describe('Agent Graph keeps the latest window\'s agents (ENT#2642)', { tag:
         await held;
         return route.fulfill({ json: { agents: [stale], total: 1 } });
       }
-      return route.fulfill({ json: { agents: [fresh, freshOtherEnv], total: 2 } });
+      return route.fulfill({ json: { agents: [fresh], total: 1 } });
     });
 
     const scope = new AiAgentScopePage(page);

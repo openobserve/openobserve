@@ -200,7 +200,7 @@ struct Listable<'a> {
 
 impl Listable<'_> {
     fn permits(&self, org: &str, id: &str) -> bool {
-        approve::is_permitted(org, id, self.permitted.as_deref())
+        crate::ai_chat::grants::is_toolset_permitted(org, id, self.permitted.as_deref())
     }
 }
 
@@ -260,7 +260,7 @@ pub async fn start_person_run(
 ) -> Result<String, AutoResolveError> {
     let source = Listable {
         source: &LiveConnections,
-        permitted: approve::permitted_connections(org, user_email, "LIST").await?,
+        permitted: crate::ai_chat::grants::permitted_toolsets(org, user_email, "LIST").await?,
     };
     let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
     let context = match &incident_id {

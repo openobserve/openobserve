@@ -25,6 +25,20 @@ import type {
 } from "@/ts/interfaces/oncall";
 import { MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_WEEK } from "@/ts/interfaces/oncall";
 import {
+  deviceStatus,
+  isKnownEventKind,
+  kindLabelKey,
+  pushFlag,
+  pushHint,
+  pushedDeviceLine,
+  ringThroughLine,
+  signOutLine,
+  staleLine,
+  DEFAULT_ACTIVITY_KINDS,
+  addPhoneStep,
+  matchNumberOf,
+  pairingPolls,
+  pairingRefusalOf,
   apiErrorMessage,
   apiErrorStatus,
   CHANNEL_WAKES,
@@ -1435,6 +1449,7 @@ describe("CHANNEL_WAKES", () => {
   it.each([
     ["email", false],
     ["slack", false],
+    ["push", true],
     ["sms", true],
     ["voice", true],
     ["webhook", false],
@@ -1453,6 +1468,9 @@ describe("phoneWithoutEmail", () => {
     [["email", "sms"], 1, false],
     [["email", "sms", "voice"], 1, false],
     [["webhook"], 1, false],
+    [["slack"], 1, true],
+    [["push"], 1, true],
+    [["email", "slack", "push"], 1, false],
     [[], 1, false],
     [["sms"], 0, false],
   ] as const)("%j with %i steps needs Email: %s", (channels, steps, expected) => {
@@ -2797,5 +2815,161 @@ describe("apiErrorMessage / apiErrorStatus", () => {
     expect(apiErrorStatus(new Error("offline"))).toBeUndefined();
     expect(apiErrorMessage(null)).toBeUndefined();
     expect(apiErrorStatus(undefined)).toBeUndefined();
+  });
+});
+
+describe("addPhoneStep", () => {
+  /// A2a-R3/R5: the dialog follows the server, and a refused approval outranks a stale poll.
+  it.each([
+    [null, null, false, "qr"],
+    ["waiting", null, false, "qr"],
+    ["waiting", null, true, "expired"],
+    ["pending_approval", null, false, "approve"],
+    ["pending_approval", "wrong_number", false, "wrongNumber"],
+    ["pending_approval", "burned", false, "burned"],
+    ["pending_approval", "expired", false, "expired"],
+    ["pending_approval", "already_approved", false, "added"],
+    ["approved", null, true, "added"],
+    ["burned", null, false, "burned"],
+    ["expired", null, false, "expired"],
+  ] as const)("%s with refusal %s, expired %s → %s", (status, refusal, expired, want) => {
+    expect(addPhoneStep(status, refusal, expired)).toBe(want);
+  });
+
+  it("polls only while the phone has not finished", () => {
+    expect([undefined, "waiting", "pending_approval"].every((s) => pairingPolls(s as never))).toBe(
+      true,
+    );
+    expect(["approved", "expired", "burned"].some((s) => pairingPolls(s as never))).toBe(false);
+  });
+
+  it("reads the refusal code, and nothing else, from a failed call", () => {
+    expect(pairingRefusalOf({ response: { data: { error: "wrong_number" } } })).toBe(
+      "wrong_number",
+    );
+    expect(pairingRefusalOf({ response: { data: { message: "boom" } } })).toBeNull();
+    expect(pairingRefusalOf(new Error("network"))).toBeNull();
+  });
+
+  it("accepts only a two-digit match number from 10 to 99", () => {
+    expect(matchNumberOf(" 42 ")).toBe(42);
+    for (const bad of ["", "7", "07", "100", "4a", "-1"]) expect(matchNumberOf(bad)).toBeNull();
+  });
+});
+
+describe("mobile app lines (A6)", () => {
+  const t = i18n.global.t as unknown as TranslateFn;
+  const NOW = 1_000 * MICROS_PER_DAY;
+  const view = (over = {}) => ({
+    enabled: true,
+    verified_at: 5 as number | null,
+    disabled_reason: null as string | null,
+    not_loud: false,
+    ...over,
+  });
+
+  /// A6-R8: the first true of disabled, unverified, not loud names the phone's status.
+  it.each([
+    [{ disabled_reason: "app_removed" }, "Not reachable: the app was removed", "error-soft"],
+    [
+      { disabled_reason: "app_removed", verified_at: null },
+      "Not reachable: the app was removed",
+      "error-soft",
+    ],
+    [{ disabled_reason: "replaced" }, "Not reachable: replaced by a newer phone", "error-soft"],
+    [{ disabled_reason: "a_newer_reason" }, "Not reachable", "error-soft"],
+    [{ verified_at: null }, "Not verified: send a test and tap It rang", "amber-soft"],
+    [{ not_loud: true }, "Reachable, not loud", "warning-soft"],
+    [{}, "Verified", "success-soft"],
+  ])("device status %o", (over, label, variant) => {
+    expect(deviceStatus(view(over), t)).toEqual({ label, variant });
+  });
+
+  it.each([
+    [1, "Rings for P1, P2"],
+    [2, "Rings for every page"],
+    [3, "Never rings out loud"],
+  ])("ring-through %i", (n, line) => {
+    expect(ringThroughLine(n, t)).toBe(line);
+  });
+
+  /// A6-R8: signed out, signing out within 14 days, or nothing to say.
+  it.each([
+    [null, "Signed out of the app: still rings; sign in again to act"],
+    [NOW + 3 * MICROS_PER_DAY, "Signs out in 3 days"],
+    [NOW + MICROS_PER_DAY / 2, "Signs out in 1 day"],
+    [NOW + 14 * MICROS_PER_DAY, "Signs out in 14 days"],
+    [NOW + 15 * MICROS_PER_DAY, null],
+  ])("sign-out line at %s", (at, line) => {
+    expect(signOutLine(at, NOW, t)).toBe(line);
+  });
+
+  /// A8-R1: a stale phone says how many whole days since it was last seen.
+  it.each([
+    [{ stale: true, last_seen_at: NOW - 34 * MICROS_PER_DAY - 1 }, "Not seen for 34 days"],
+    [{ stale: true, last_seen_at: NOW - 31 * MICROS_PER_DAY + 1 }, "Not seen for 30 days"],
+    [{ stale: false, last_seen_at: NOW - 40 * MICROS_PER_DAY }, null],
+    [{ stale: true, last_seen_at: null }, null],
+  ])("stale line %o", (device, line) => {
+    expect(staleLine(device, NOW, t)).toBe(line);
+  });
+
+  /// A6-R9, A8-R3: one flag per member: not loud, signed out, stale, then a near sign-out.
+  it.each([
+    [{ not_loud: 1, signed_out: 1 }, "Reachable, not loud"],
+    [{ signed_out: 1, stale: 1 }, "Signed out of the app"],
+    [{ stale: 1, signs_out_at: NOW + 2 * MICROS_PER_DAY }, "Not seen for 30+ days"],
+    [{ signs_out_at: NOW + 2 * MICROS_PER_DAY }, "Signs out in 2 days"],
+    [{ signs_out_at: NOW + 30 * MICROS_PER_DAY }, null],
+    [{}, null],
+  ])("member flag %o", (over, line) => {
+    const summary = {
+      devices: 1,
+      verified: 1,
+      not_loud: 0,
+      signed_out: 0,
+      stale: 0,
+      signs_out_at: null,
+      ...over,
+    };
+    expect(pushFlag(summary, NOW, t)).toBe(line);
+  });
+
+  it("has no member flag without a summary", () => {
+    expect(pushFlag(undefined, NOW, t)).toBeNull();
+  });
+
+  /// A6-R7: the hint counts members with the app only when the priority lacks Mobile app.
+  it("counts the members with the app set up", () => {
+    const member = (verified: number) =>
+      ({
+        push: { devices: verified, verified, not_loud: 0, signed_out: 0, signs_out_at: null },
+      }) as any;
+    const reach = { members: [member(1), member(0), member(2)] } as any;
+    expect(pushHint(reach, ["email"], t)).toBe("2 of 3 members have the OpenObserve app set up");
+    expect(pushHint(reach, ["email", "push"], t)).toBeNull();
+    expect(pushHint({ members: [member(0)] } as any, ["email"], t)).toBeNull();
+    expect(pushHint(null, ["email"], t)).toBeNull();
+  });
+
+  /// A6-R10: both new kinds are shown by default; an unknown kind is "Event", never a key.
+  it("labels kinds 14, 15 and an unknown kind", () => {
+    expect(DEFAULT_ACTIVITY_KINDS).toEqual(
+      expect.arrayContaining(["device_receipt", "push_stops_warning"]),
+    );
+    expect(t(kindLabelKey("device_receipt"))).toBe("Phone receipt");
+    expect(t(kindLabelKey("push_stops_warning"))).toBe("Mobile app licence");
+    expect(t(kindLabelKey("from_a_newer_release"))).toBe("Event");
+    expect(isKnownEventKind("flapped")).toBe(true);
+    expect(isKnownEventKind("from_a_newer_release")).toBe(false);
+  });
+
+  /// A6-R11: a device line names the phone and whether it was sent, never its id.
+  it.each([
+    ["accepted", "Pixel 8: sent"],
+    ["unavailable", "Pixel 8: not sent"],
+  ])("pushed device %s", (status, line) => {
+    const d = { registration_id: "reg_secret", device_name: "Pixel 8", status };
+    expect(pushedDeviceLine(d, t)).toBe(line);
   });
 });

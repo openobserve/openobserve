@@ -63,12 +63,21 @@
       </template>
 
       <template #cell-reach="{ row }">
-        <OnCallChannelChips
-          :email="row.user_email"
-          :channels="row.reach?.channels ?? []"
-          :would-land="row.reach?.would_a_page_land ?? true"
-          :own="row.user_email.toLowerCase() === selfEmail"
-        />
+        <span class="flex min-w-0 flex-col gap-0.5">
+          <OnCallChannelChips
+            :email="row.user_email"
+            :channels="row.reach?.channels ?? []"
+            :would-land="row.reach?.would_a_page_land ?? true"
+            :own="row.user_email.toLowerCase() === selfEmail"
+          />
+          <OTruncatedText
+            v-if="pushOn && pushFlag(row.reach?.push, nowMicros, t)"
+            class="text-text-secondary text-xs"
+            :data-test="`oncall-members-push-flag-${row.id}`"
+          >
+            {{ pushFlag(row.reach?.push, nowMicros, t) }}
+          </OTruncatedText>
+        </span>
       </template>
 
       <template #cell-pages="{ row, value }">
@@ -126,6 +135,18 @@
           </OButton>
           <span v-else class="size-8 shrink-0 max-md:hidden" aria-hidden="true" />
           <OButton
+            v-if="phonesOffered"
+            variant="ghost"
+            size="icon-sm"
+            icon-left="phone-iphone"
+            class="max-md:hidden"
+            :aria-label="t('oncall.memberPhones')"
+            :data-test="`oncall-members-phones-${row.id}`"
+            @click.stop="phonesOf = row"
+          >
+            <OTooltip side="bottom" :content="t('oncall.memberPhones')" />
+          </OButton>
+          <OButton
             v-if="canConfigure"
             variant="ghost-destructive"
             size="icon-sm"
@@ -137,7 +158,11 @@
           >
             <OTooltip side="bottom" :content="t('oncall.removeMember')" />
           </OButton>
-          <ODropdown v-if="canConfigure || mayMarkAway(row.user_email)" side="bottom" align="end">
+          <ODropdown
+            v-if="canConfigure || phonesOffered || mayMarkAway(row.user_email)"
+            side="bottom"
+            align="end"
+          >
             <template #trigger>
               <OButton
                 icon-left="more-vert"
@@ -166,6 +191,15 @@
               @select="openAway(row.user_email)"
             >
               <span>{{ t("oncall.awayMark") }}</span>
+            </ODropdownItem>
+            <ODropdownItem
+              v-if="phonesOffered"
+              icon-left="phone-iphone"
+              class="md:hidden"
+              :data-test="`oncall-members-phones-${row.id}-menu`"
+              @select="phonesOf = row"
+            >
+              <span>{{ t("oncall.memberPhones") }}</span>
             </ODropdownItem>
             <ODropdownItem
               v-if="canConfigure"
@@ -282,6 +316,14 @@
       </div>
     </ODialog>
 
+    <OnCallMemberDevicesDrawer
+      v-if="phonesOffered"
+      :open="!!phonesOf"
+      :user-email="phonesOf?.user_email ?? ''"
+      :name="phonesOf?.name ?? ''"
+      @update:open="(value: boolean) => !value && (phonesOf = null)"
+    />
+
     <OnCallAwayDialog
       v-model:open="awayOpen"
       :email="awayEmail"
@@ -348,6 +390,8 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODataBarCell from "@/lib/core/Table/cells/ODataBarCell.vue";
 import OnCallAwayDialog from "@/components/oncall/OnCallAwayDialog.vue";
 import OnCallChannelChips from "@/components/oncall/OnCallChannelChips.vue";
+import OnCallMemberDevicesDrawer from "@/components/oncall/OnCallMemberDevicesDrawer.vue";
+import { useOnCallClock } from "@/composables/useOnCallClock";
 import { queryClient } from "@/composables/query/queryClient";
 import { useOnCallPermissions } from "@/composables/useOnCallPermissions";
 import {
@@ -374,7 +418,8 @@ import type {
 import { MICROS_PER_DAY } from "@/ts/interfaces/oncall";
 import oncallService from "@/services/oncall";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
-import { formatInZone, listInLocale, rotationMembers } from "@/utils/oncall";
+import { formatInZone, listInLocale, pushFlag, rotationMembers } from "@/utils/oncall";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import { serverMessageOf, statusOf } from "@/utils/slackLink";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
@@ -430,6 +475,12 @@ const { noteConfigurationDenied } = useOnCallPermissions();
 
 const store = useStore();
 const orgId = computed(() => store.state.selectedOrganization.identifier);
+const nowMicros = useOnCallClock();
+/// Only an org admin may read another member's phones; the server's 403 is the real check.
+const orgAdmin = computed(() => isOrgAdmin(store.state));
+const pushOn = computed(() => store.state.zoConfig?.oncall_push_on === true);
+/// Phones are offered only to an org admin, and only while this deployment sends push.
+const phonesOffered = computed(() => pushOn.value && orgAdmin.value);
 
 // Getter form: the tab outlives a team switch, and a bound id would write to the one it opened on.
 const addMembersWrite = useMutation(() => addTeamMembersMutation(orgId.value, props.teamId));
@@ -960,6 +1011,7 @@ async function askToRemove(member: OnCallTeamMember) {
   }
   memberToRemove.value = member;
 }
+const phonesOf = ref<MemberRow | null>(null);
 
 // The title names who and from where, so the body can spend its words on what happens next.
 const removeTitle = computed<I18nText>(() => {

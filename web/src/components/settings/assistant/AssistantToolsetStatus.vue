@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >{{ row.lastError }}</OTruncatedText
       >
     </template>
-    <OTooltip v-if="clash" :content="t('assistant.toolsets.clashTip', { agent: row.agentName })">
+    <OTooltip v-if="clash" :content="t('assistant.toolsets.clashTip')">
       <OTag
         variant="warning-soft"
         :label="t('assistant.toolsets.clash')"

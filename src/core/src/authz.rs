@@ -1644,6 +1644,32 @@ pub async fn try_check_permissions(
     Ok(true)
 }
 
+/// Whether OpenFGA decides access; off, or bypassed by the cloud switch, every check passes.
+pub fn rbac_on() -> bool {
+    openfga_on() && !checks_bypassed()
+}
+
+#[cfg(feature = "enterprise")]
+pub fn openfga_on() -> bool {
+    o2_openfga::config::get_config().enabled
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub fn openfga_on() -> bool {
+    false
+}
+
+/// The cloud switch answers every OpenFGA check allowed, so no grant is proven.
+#[cfg(feature = "enterprise")]
+pub fn checks_bypassed() -> bool {
+    cfg!(feature = "cloud") && o2_openfga::config::get_config().cloud_ofga_check_disabled
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub fn checks_bypassed() -> bool {
+    false
+}
+
 pub async fn list_objects_for_user(
     org_id: &str,
     user_id: &str,

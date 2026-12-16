@@ -552,7 +552,12 @@ describe("useAgentScope — Env→Agent→Version cascade (Plan 2)", () => {
   it("derives Env→Agent→Version cascade with auto-select + unset", () => {
     const scope = makeCascade(CASCADE_AGENTS);
     // envs: production, staging, UNSET
-    expect(scope.envs.value.map((e: any) => e.value)).toEqual(["production", "staging", UNSET]);
+    expect(scope.envs.value.map((e) => e.value)).toEqual([
+      ALL_AGENTS_VALUE,
+      "production",
+      "staging",
+      UNSET,
+    ]);
     scope.selectedEnv.value = "production";
     // agentNames within production: a, b
     expect(scope.agentNames.value.map((a: any) => a.value)).toEqual(["a", "b"]);
@@ -565,6 +570,18 @@ describe("useAgentScope — Env→Agent→Version cascade (Plan 2)", () => {
       env: "production",
       version: "v2",
     });
+  });
+
+  it("opens on the first real env and scopes an agent across every env on All", () => {
+    const scope = makeCascade(CASCADE_AGENTS);
+    expect(scope.selectedEnv.value).toBe("production");
+    scope.selectedEnv.value = ALL_AGENTS_VALUE;
+    expect(scope.agentNames.value.map((a) => a.value)).toEqual([
+      ...new Set(CASCADE_AGENTS.map((a) => a.name)),
+    ]);
+    expect(scope.selectAgentByScope(ALL_AGENTS_VALUE, "a", "")).toBe(true);
+    expect(scope.selectedEnv.value).toBe(ALL_AGENTS_VALUE);
+    expect(scope.selectedAgent.value).toMatchObject({ name: "a", env: ALL_AGENTS_VALUE });
   });
 
   it("defaults to every version: the newest row stands in with no version, so the filter has no version clause", () => {
@@ -807,12 +824,12 @@ describe("useAgentScope — cascade with the All option (Quality)", () => {
     expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
   });
 
-  it("without the option keeps the first-value default for env and agent and no All env", () => {
+  it("without the option opens on the first real env and agent, with All offered first", () => {
     const scope = makeScope();
     expect(scope.selectedEnv.value).toBe("prod");
     expect(scope.selectedAgentName.value).toBe("a");
     expect(scope.selectedVersion.value).toBe(ALL_AGENTS_VALUE);
-    expect(scope.envs.value.map((o) => o.value)).toEqual(["prod", "dev", UNSET]);
+    expect(scope.envs.value.map((o) => o.value)).toEqual([ALL_AGENTS_VALUE, "prod", "dev", UNSET]);
   });
 });
 

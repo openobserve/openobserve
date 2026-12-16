@@ -5132,6 +5132,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "在組織內分享對話，並開啟他人分享的對話。未授權前僅限管理員。",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "為您自己的 LLM 應用程式提供追蹤、評估與提示詞。不是 {product}。",
         "mcp": "透過 MCP 將外部 AI 用戶端（{clients}）連線到此組織。"
@@ -5143,6 +5144,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "對話分享",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "工具集",
         "mcp": "MCP 存取"
       }
@@ -20504,6 +20506,7 @@
       "countUnavailable": "無法取得總數",
       "spansColumnTooltip": "追蹤中的 Span 總數",
       "fieldValueCountsCaption": "計數為目前時間範圍內具有此值的 Span 數",
+      "fieldValueCountsWholeStreamCaption": "計數會忽略您的篩選條件，涵蓋目前時間範圍內的整個串流",
       "errorColumn": "錯誤",
       "eventsColumn": "事件",
       "eventExceptions": "{count} 個例外 | {count} 個例外",
@@ -31579,6 +31582,7 @@
     "eventKind_severity_promoted": "嚴重度已提高",
     "eventKind_flapped": "狀態反覆變動 — 不重新呼叫",
     "channel_email": "電子郵件",
+    "channel_push": "行動應用程式",
     "channel_slack": "Slack",
     "channel_sms": "簡訊",
     "channel_voice": "語音通話",
@@ -32447,8 +32451,9 @@
     "policyFix": "修正",
     "policyProblemCount": "{count} 個問題 | {count} 個問題",
     "policyReachesNobody": "不會聯絡到任何人",
-    "policyPhoneWithoutEmail": "簡訊和電話也需要電子郵件：沒有電話的人將收不到任何通知。",
+    "policyPhoneWithoutEmail": "簡訊、電話、Slack 和行動應用程式也需要電子郵件：無法透過這些管道聯絡到的人將收不到任何通知。",
     "policyEmailLockedBySlack": "啟用 Slack 後電子郵件仍會保留：未連結 Slack 帳號的人仍會收到電子郵件。",
+    "policyEmailLockedByPush": "啟用行動應用程式後電子郵件仍會保留：手機上沒有安裝應用程式的人仍會收到電子郵件。",
     "policyNoProvider": "尚未連接電話供應商，因此會略過簡訊和語音，這些通知將以電子郵件送出。",
     "policyNoProviderLink": "在「管理 → 電話語音」中連接",
     "policyDeliveryTitle": "傳遞",
@@ -40510,7 +40515,7 @@
     "toolsets": {
       "add": "新增工具集",
       "clash": "名稱衝突",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "操作",
         "kind": "類型",
@@ -40541,6 +40546,7 @@
         "maskValue": "保留的密鑰會以 *** 形式傳送。請輸入真實值。",
         "mcpSection": "MCP 伺服器",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "新增工具組",
         "reenterDestination": "變更 URL 後，請重新輸入所有密鑰再儲存。",
         "reenterRefused": "伺服器已因這項變更捨棄所儲存的密鑰。請重新輸入所有密鑰，然後儲存。",

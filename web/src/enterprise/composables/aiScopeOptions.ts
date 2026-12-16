@@ -60,11 +60,9 @@ export interface ScopeSelection {
 
 export interface ScopeControls {
   envOptions: SelectOption[];
-  showEnv: boolean;
   /** "All agents" first, then one option per agent name, newest first; registered ids ride along as `agentIds`. */
   agentOptions: SelectOption[];
   versionOptions: SelectOption[];
-  showVersion: boolean;
 }
 
 function newestFirst(rows: GenAiAgentListItem[], key: (a: GenAiAgentListItem) => string): string[] {
@@ -123,9 +121,7 @@ export function scopeControls(
   const variants = envFilter ? pickedRows.filter((a) => envOf(a) === envFilter) : pickedRows;
   const versions = newestFirst(variants, versionOf);
   const versionOptions: SelectOption[] = [
-    ...(sel.independentLevels || versions.length > 1
-      ? [{ label: labels.allVersions, value: ALL_AGENTS_VALUE }]
-      : []),
+    { label: labels.allVersions, value: ALL_AGENTS_VALUE },
     ...versions
       .filter((v) => !sel.independentLevels || v !== UNSET)
       .map((v) => ({ label: v === UNSET ? labels.noVersion : raw(v), value: v })),
@@ -133,10 +129,8 @@ export function scopeControls(
 
   return {
     envOptions,
-    showEnv: envs.length > 1,
     agentOptions,
     versionOptions,
-    showVersion: versions.length > 1,
   };
 }
 
