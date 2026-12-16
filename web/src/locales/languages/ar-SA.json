@@ -1931,6 +1931,7 @@
     "scannedSoFar": "تم فحص {size}",
     "quickModeHiddenFields": "الوضع السريع مفعّل. يعرض هذا الصف {shown} من {total} حقلًا.",
     "turnOffQuickMode": "إيقاف الوضع السريع",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "تقدم البحث",
     "histogramTitleError": "خطأ أثناء إنشاء عنوان المدرج التكراري.",
     "selectLogStream": "اختر تدفق السجلات",
@@ -17751,10 +17752,11 @@
         "searchSuffixesAria": "البحث في فلاتر اللواحق",
         "searchTypesAria": "البحث في فلاتر الأنواع",
         "facetAria": "{label}، المقاييس: {count}",
-        "facetAriaUnchecked": "{label}، {count} بها بيانات، {unchecked} لم يتم تحديدها بعد",
+        "facetAriaCounting": "{label}، عدّ المقاييس التي تحتوي على بيانات",
+        "facetAriaCountFailed": "{label}، العدد غير متاح، حدّث لإعادة المحاولة",
         "noPrefixMatch": "لا توجد بادئات متطابقة.",
         "noSuffixMatch": "لا توجد لواحق متطابقة.",
-        "uncheckedTooltip": "{count} بها بيانات · {unchecked} لم يتم تحديدها بعد",
+        "countsFailedTooltip": "تعذّر تحميل الأعداد. حدّث أو غيّر النطاق الزمني لإعادة المحاولة.",
         "noTypeMatch": "لا توجد أنواع متطابقة."
       },
       "views": {
