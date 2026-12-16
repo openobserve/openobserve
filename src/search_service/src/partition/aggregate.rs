@@ -22,10 +22,7 @@ use ::search::datafusion::{
     },
     physical_plan::streaming_aggs_exec::{
         files::{create_aggregation_cache_file_path, get_aggregation_cache_key},
-        partition::{
-            discovery::{CacheDiscoveryResult, discover_cache_for_query},
-            partition_optimizer::generate_optimal_partitions,
-        },
+        partition::{discovery::discover_cache_files, partition_optimizer::plan_slices},
     },
 };
 use config::{
@@ -205,45 +202,36 @@ pub(crate) async fn prepare_streaming_aggregate(
         hashed_query,
     );
 
-    let cache_discovery_result = if input.cache != CacheMode::Use
+    let cache_files = if input.cache != CacheMode::Use
         || !crate::cache::is_time_range_cacheable(stream_type)
     {
-        CacheDiscoveryResult::empty(req.query.start_time, req.query.end_time)
+        Vec::new()
     } else {
-        match discover_cache_for_query(
-            &cache_file_path,
-            req.query.start_time,
-            req.query.end_time,
-            cache_interval,
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(e) => {
+        let (start, end) = (req.query.start_time, req.query.end_time);
+        discover_cache_files(&cache_file_path, start, end, cache_interval)
+            .await
+            .unwrap_or_else(|e| {
                 log::warn!(
                     "[trace_id {trace_id}] [streaming_id: {streaming_id}] Failed to discover cache: {e}, proceeding without cache optimization"
                 );
-                CacheDiscoveryResult::empty(req.query.start_time, req.query.end_time)
-            }
-        }
+                Vec::new()
+            })
     };
-
-    log::info!(
-        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Cache discovery: cached_ranges={}, uncached_ranges={}",
-        cache_discovery_result.cached_ranges.len(),
-        cache_discovery_result.uncached_ranges.len()
-    );
-
-    let partition_strategy = generate_optimal_partitions(cache_discovery_result, cache_interval);
-    log::info!(
-        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Partition strategy: cached_partitions={}, execution_partitions={}, cache_file_path: {cache_file_path}",
-        partition_strategy.cached.len(),
-        partition_strategy.uncached.len()
-    );
+    let cached_files = cache_files.len();
 
     // A window still taking late data must not be cached for other queries.
     let settled_before = now_micros() - second_micros(config::get_config().limit.cache_delay_secs);
-    let slices = partition_strategy.into_slices(ctx.sql_order_by, cache_interval, settled_before);
+    let slices = plan_slices(
+        cache_files,
+        [req.query.start_time, req.query.end_time],
+        cache_interval,
+        ctx.sql_order_by,
+        settled_before,
+    );
+    log::info!(
+        "[trace_id {trace_id}] [streaming_id: {streaming_id}] cache_file_path: {cache_file_path}, cached_files={cached_files}, slices={}",
+        slices.len()
+    );
     let state = StreamingAggsState::new(streaming_id, cache_file_path, digest);
     Ok(Some(StreamingAggsRun {
         state: Arc::new(state),
