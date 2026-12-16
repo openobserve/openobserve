@@ -53,6 +53,7 @@ const WHY = '[data-test="autoresolve-approval-why"]';
 const RECOMMENDED = '[data-test="autoresolve-approval-recommended"]';
 const CHANGES = '[data-test="autoresolve-approval-changes-line"]';
 const CORRECT = '[data-test="autoresolve-approval-correct"]';
+const KEEP = '[data-test="autoresolve-approval-keep"]';
 const PANEL = '[data-test="autoresolve-correction-panel"]';
 const NOTE = '[data-test="autoresolve-correction-note"] textarea';
 const kindChip = (kind: string) => `[data-test="autoresolve-correction-kind-${kind}"]`;
@@ -117,7 +118,10 @@ describe("AutoResolveApprovalRequest", () => {
     await w.find(APPROVE).trigger("click");
     await w.find(option("B")).trigger("click");
     await w.find(APPROVE).trigger("click");
-    expect(w.emitted("approve")).toEqual([["A"], ["B"]]);
+    expect(w.emitted("approve")).toEqual([
+      ["A", false],
+      ["B", false],
+    ]);
 
     // A fresh snapshot of the same plan keeps the pick.
     await w.setProps({ run: { ...run } });
@@ -130,7 +134,39 @@ describe("AutoResolveApprovalRequest", () => {
     expect(w.find(OPTIONS).findAll('[data-test="autoresolve-approval-option"]')).toHaveLength(1);
     expect(w.findAll('[data-test="autoresolve-step-card"]')).toHaveLength(1);
     await w.find(APPROVE).trigger("click");
-    expect(w.emitted("approve")).toEqual([["A"]]);
+    expect(w.emitted("approve")).toEqual([["A", false]]);
+  });
+
+  it("offers to keep blocking new entities, on by default, and sends the choice", async () => {
+    const w = mountRequest(
+      withOptions({ ...OPTION_A, title: "Block 203.0.113.7", keep_blocking: "ip" }),
+    );
+
+    expect(w.find(KEEP).text()).toContain("Also block new IPs the same way on any open case");
+    await w.find(APPROVE).trigger("click");
+    await w.find(KEEP).find('[role="checkbox"]').trigger("click");
+    await w.find(APPROVE).trigger("click");
+    expect(w.emitted("approve")).toEqual([
+      ["A", true],
+      ["A", false],
+    ]);
+  });
+
+  it("Decline asks why in place of the buttons and sends only a written reason", async () => {
+    const w = mountRequest({ ...withOptions(OPTION_A), incident_id: "case-1" });
+    const send = '[data-test="autoresolve-approval-decline-send"]';
+
+    await w.find('[data-test="autoresolve-approval-decline"]').trigger("click");
+    expect(w.find(APPROVE).exists()).toBe(false);
+    await w.find(send).trigger("click");
+    expect(w.find('[data-test="autoresolve-approval-decline-form"]').text()).toContain(
+      "Give a reason. It goes on the timeline.",
+    );
+    await w
+      .find('[data-test="autoresolve-approval-decline-reason"] textarea')
+      .setValue("  benign  ");
+    await w.find(send).trigger("click");
+    expect(w.emitted("decline")).toEqual([["benign"]]);
   });
 
   it("counts the changes approving runs and names the MCPs they go through", async () => {

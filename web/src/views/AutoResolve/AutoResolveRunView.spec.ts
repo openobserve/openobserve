@@ -490,7 +490,7 @@ describe("AutoResolveRunView", () => {
     await w.get('[data-test="autoresolve-run-cancel-waiting"]').trigger("click");
     await flushPromises();
 
-    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null);
+    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null, undefined);
     expect(w.get('[data-test="autoresolve-run-cancel-waiting-notice"]').text()).toContain(
       "Only an approver can cancel this run.",
     );
@@ -522,7 +522,7 @@ describe("AutoResolveRunView", () => {
     await cancel.trigger("click");
     await flushPromises();
 
-    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null);
+    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null, undefined);
     expect(w.find('[data-test="autoresolve-run-cancel-waiting"]').exists()).toBe(false);
     expect(w.get('[data-test="autoresolve-run-notice-declined"]').text()).toContain(reason);
     const fact = w.get('[data-test="autoresolve-run-declined-fact"]').text();

@@ -108,13 +108,15 @@ fn db_failed(context: &str, e: &anyhow::Error) -> Response {
 
 fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
     let status = match &e {
-        AutoResolveError::NotEnabled | AutoResolveError::IncidentNotFound => StatusCode::NOT_FOUND,
+        AutoResolveError::NotEnabled
+        | AutoResolveError::IncidentNotFound
+        | AutoResolveError::RunNotFound => StatusCode::NOT_FOUND,
         AutoResolveError::StepNotRunning
         | AutoResolveError::RunInProgress
         | AutoResolveError::IncidentHasRun(_) => StatusCode::CONFLICT,
-        AutoResolveError::NoConnections | AutoResolveError::ConnectionsGone => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        AutoResolveError::NoConnections
+        | AutoResolveError::ConnectionsGone
+        | AutoResolveError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
         AutoResolveError::Admission(_) | AutoResolveError::Turn(_) => {
             StatusCode::SERVICE_UNAVAILABLE
         }

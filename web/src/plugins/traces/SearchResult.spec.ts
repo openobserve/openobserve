@@ -1608,6 +1608,69 @@ describe("SearchResult in a kept-alive page", () => {
       );
       push.mockRestore();
     });
+
+    describe("trace links read the stream the SQL reads", () => {
+      const CTE_SQL = `WITH t AS (SELECT trace_id, service_name FROM "many_groups") SELECT trace_id, service_name FROM t LIMIT 5`;
+      const routeStream = (stream: string) =>
+        vi
+          .spyOn(router, "currentRoute", "get")
+          .mockReturnValue({ value: { query: { stream } } } as any);
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+        mockTraceTimeRanges.mockReset();
+      });
+
+      it("opens a clicked row from the CTE's stream, not the stream box", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        await showResults(CTE_SQL, [{ trace_id: "t", service_name: "a" }]);
+        await wrapper.vm.expandRowDetail({ trace_id: "t", span_id: "s" });
+        expect(push.mock.calls[0][0]).toMatchObject({
+          name: "traceDetails",
+          query: { stream: "many_groups", trace_id: "t" },
+        });
+      });
+
+      it("opens a new tab from the stream a FROM subquery reads", async () => {
+        routeStream("shop_traces");
+        const sql = `SELECT trace_id FROM (SELECT * FROM "many_groups" WHERE a = 1)`;
+        await showResults(sql, [{ trace_id: "t" }]);
+        const href = wrapper.vm.traceDetailsHref({ trace_id: "t", span_id: "s" });
+        expect(new URL(href, "http://o2.test").searchParams.get("stream")).toBe("many_groups");
+      });
+
+      it("opens a trace-id row from the stream the SQL reads", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        const found = { start_time: 1_700_000_000_000_000, end_time: 1_700_000_005_000_000 };
+        mockTraceTimeRanges.mockResolvedValue({
+          data: {
+            results: [{ trace_id: "t-1", status: "found", stream: "many_groups", range: found }],
+            partial_coverage: false,
+          },
+        });
+        const sql = `SELECT trace_id, min(_timestamp) AS first_seen FROM "many_groups" GROUP BY trace_id`;
+        await showResults(sql, [{ trace_id: "t-1", first_seen: found.start_time }]);
+        await sqlTable().vm.$emit("open-trace", { trace_id: "t-1", first_seen: found.start_time });
+        await flushPromises();
+        expect(push.mock.calls[0][0]).toMatchObject({
+          query: {
+            stream: "many_groups",
+            from: found.start_time - 60_000_000,
+            to: found.end_time + 60_000_000,
+          },
+        });
+      });
+
+      it("keeps the stream box stream for rows no SQL made", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        await showResults(null as any, [{ trace_id: "t" }]);
+        await wrapper.vm.expandRowDetail({ trace_id: "t", span_id: "s" });
+        expect(push.mock.calls[0][0]).toMatchObject({ query: { stream: "shop_traces" } });
+      });
+    });
   });
 });
 

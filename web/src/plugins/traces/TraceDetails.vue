@@ -1316,6 +1316,7 @@ import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { spanWindowUs, waterfallAxisSpans } from "@/utils/rum/traceWindow";
 import useResizer from "@/composables/useResizer";
 import useSmartBack from "@/composables/useSmartBack";
+import { useListBackNavigation } from "@/composables/useListBackNavigation";
 import { copyToClipboard } from "@/utils/clipboard";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -3148,6 +3149,16 @@ export default defineComponent({
       });
     };
 
+    // The trace URL does not carry the SQL or filters; only the search's own history entry does.
+    const backToSearch = useListBackNavigation({
+      isListPath: (path) => path.endsWith("/traces"),
+      fallback: () => {
+        const query = cloneDeep(router.currentRoute.value.query);
+        delete query.trace_id;
+        return { name: "traces", query };
+      },
+    });
+
     const showTraceDetailsError = () => {
       if (props.mode === "embedded") {
         // The host page stays put; the notice is enough.
@@ -3161,15 +3172,7 @@ export default defineComponent({
           traceId: router.currentRoute.value.query.trace_id,
         }),
       );
-      const query = cloneDeep(router.currentRoute.value.query);
-      delete query.trace_id;
-      router.push({
-        name: "traces",
-        query: {
-          ...query,
-        },
-      });
-      return;
+      backToSearch();
     };
 
     function generateNewColor() {
