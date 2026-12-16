@@ -799,8 +799,10 @@ export default defineComponent({
     watch(selectedOrganization, async (target) => {
       apiCategories.value = [];
       if (!target) return;
-      const modules =
-        store.state.modulesToDisplay[target.value] ?? (await getModulesToDisplay(target.value));
+      const cached = Object.hasOwn(store.state.modulesToDisplay, target.value)
+        ? store.state.modulesToDisplay[target.value]
+        : undefined;
+      const modules = cached ?? (await getModulesToDisplay(target.value));
       if (target === selectedOrganization.value) apiCategories.value = modules ?? [];
     });
 
@@ -873,11 +875,11 @@ export default defineComponent({
 
     const switchTab = async (tab: string) => {
       activeTab.value = tab;
+      resetTarget();
       if (tab === "role-limits" && selectedOrganization.value?.value === GLOBAL_RULES) {
         await handleOrgSelect(organizations.value[0]?.value);
         return;
       }
-      resetTarget();
       await loadLimits();
     };
     const saveChangesAndTabSwitch = async () => {

@@ -120,10 +120,13 @@ const useRateLimiter = () => {
       });
       transformedData.sort((a: any, b: any) => a.module_name.localeCompare(b.module_name));
       // Store with interval-specific key
+      const existingOrgRoles = Object.hasOwn(store.state.allRoleLimitsByOrgIdByRole, orgId)
+        ? store.state.allRoleLimitsByOrgIdByRole[orgId]
+        : undefined;
       store.dispatch("setRoleLimitsByOrgIdByRole", {
         ...store.state.allRoleLimitsByOrgIdByRole,
         [orgId]: {
-          ...store.state.allRoleLimitsByOrgIdByRole[orgId],
+          ...existingOrgRoles,
           [`${rolename}_${interval}`]: transformedData,
         },
       });

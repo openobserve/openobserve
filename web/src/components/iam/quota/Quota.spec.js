@@ -80,7 +80,7 @@ vi.mock("@/services/organizations", async (importOriginal) => {
 vi.mock("@/services/iam", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
-    getRoles: vi.fn(async () => ({ data: ["admin", "member"] })),
+    getRoles: vi.fn(async () => ({ data: ["reader", "member"] })),
   });
 });
 
@@ -91,7 +91,6 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 }));
 vi.mock("@/services/rate_limit", () => ({
   default: {
-    getRoles: vi.fn(async () => ({ data: ["reader", "member"] })),
     update_batch: vi.fn(async () => ({ status: 200, data: { message: "Saved" } })),
     download_template: vi.fn(async () => ({ status: 200, data: { some: "json" } })),
     upload_template: vi.fn(async () => ({ status: 200, data: { message: "Uploaded" } })),
@@ -199,7 +198,7 @@ describe("Quota targets", () => {
     expect(wrapper.vm.selectedOrganization.label).toContain("Org A");
     await wrapper.vm.updateActiveTab("role-limits");
     await flushPromises();
-    expect(rateSvc.getRoles).toHaveBeenLastCalledWith("OrgX");
+    expect(iamSvc.getRoles).toHaveBeenLastCalledWith("_meta", { targetOrg: "OrgX" });
     await wrapper.vm.triggerExpand(wrapper.vm.rolesLimitRows[0]);
     expect(useRateLimiter().getRoleLimitsByOrganization).toHaveBeenLastCalledWith(
       "OrgX",
@@ -226,7 +225,7 @@ describe("Quota targets", () => {
     await flushPromises();
     expect(wrapper.vm.organizationToDisplay.some((o) => o.value === "global_rules")).toBe(false);
     expect(router.currentRoute.value.query.quota_org).toBe("org_a");
-    expect(rateSvc.getRoles).toHaveBeenLastCalledWith("org_a");
+    expect(iamSvc.getRoles).toHaveBeenLastCalledWith("_meta", { targetOrg: "org_a" });
     wrapper.unmount();
   });
 
@@ -272,7 +271,7 @@ describe("Quota targets", () => {
     wrapper.vm.updateActiveTab("role-limits");
     await flushPromises();
     expect(wrapper.vm.organizationToDisplay.map(({ value }) => value)).toEqual(["OrgX"]);
-    expect(rateSvc.getRoles).toHaveBeenLastCalledWith("OrgX");
+    expect(iamSvc.getRoles).toHaveBeenLastCalledWith("_meta", { targetOrg: "OrgX" });
     const { queryClient } = await import("@/composables/query/queryClient");
     const { adminOrgsQuery } = await import("@/services/organizations.queries");
     expect(queryClient.getQueryData(adminOrgsQuery("_meta").queryKey)).toEqual(directory);
@@ -402,7 +401,7 @@ describe("Quota targets", () => {
     const pending = Promise.withResolvers();
     useRateLimiter().getRoleLimitsByOrganization.mockReturnValueOnce(pending.promise);
     const expanding = wrapper.vm.triggerExpand(wrapper.vm.rolesLimitRows[0]);
-    rateSvc.getRoles.mockRejectedValueOnce({ response: { status: 403 } });
+    iamSvc.getRoles.mockRejectedValueOnce({ response: { status: 403 } });
     mockToast.mockClear();
     await wrapper.vm.handleOrgSelect("OrgX");
     await flushPromises();
@@ -412,6 +411,24 @@ describe("Quota targets", () => {
     expect(wrapper.vm.expandedRow).toBeFalsy();
     expect(wrapper.vm.roleLevelModuleRows).toEqual([]);
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    wrapper.unmount();
+  });
+
+  it("loads API categories for an organization ID matching an Object.prototype key", async () => {
+    orgSvc.get_admin_org.mockResolvedValueOnce({
+      data: { data: [{ identifier: "constructor", name: "Constructor Org" }] },
+    });
+    store.state.modulesToDisplay = {};
+    useRateLimiter().getModulesToDisplay.mockClear();
+    const wrapper = await mountQuota({ quota_org: "constructor" });
+    await flushPromises();
+    await wrapper.vm.updateActiveTab("role-limits");
+    await flushPromises();
+    expect(useRateLimiter().getModulesToDisplay).toHaveBeenCalledWith("constructor");
+    expect(wrapper.vm.apiCategories).toEqual([
+      { label: "module_1", value: "module_1" },
+      { label: "module_2", value: "module_2" },
+    ]);
     wrapper.unmount();
   });
 });
@@ -689,12 +706,10 @@ describe("Quota role limits tab under a locked rbac license", () => {
     expect(tab).toBeDefined();
     expect(tab.tooltipLabel).toContain("Locked");
 
-    rateSvc.getRoles.mockClear();
     iamSvc.getRoles.mockClear();
     await wrapper.vm.updateActiveTab("role-limits");
     await flushPromises();
     expect(iamSvc.getRoles).not.toHaveBeenCalled();
-    expect(rateSvc.getRoles).not.toHaveBeenCalled();
     expect(wrapper.find('[data-test="quota-role-limits-license-denied"]').exists()).toBe(true);
     wrapper.unmount();
     store.state.zoConfig = saved;

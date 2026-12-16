@@ -30,11 +30,6 @@ describe("rate_limit service", () => {
     (http as any).mockReturnValue(mockHttpInstance);
   });
 
-  it("discovers roles via the meta quota endpoint for the exact organization", async () => {
-    await rate_limit.getRoles("OrgX");
-    expect(mockHttpInstance.get).toHaveBeenCalledWith("/api/_meta/ratelimit/roles?org_id=OrgX");
-  });
-
   it("preserves a role name as a single query parameter on reads and saves", async () => {
     mockHttpInstance.put.mockResolvedValue({ status: 200 });
     await rate_limit.getRoleLimits("OrgX", "A+B");

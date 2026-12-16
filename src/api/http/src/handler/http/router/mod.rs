@@ -2874,12 +2874,6 @@ fn service_route_table() -> Router {
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
             .route("/{org_id}/ratelimit/module_list", get(ratelimit::list_module_ratelimit))
-            .route(
-                "/{org_id}/ratelimit/roles",
-                get(ratelimit::list_quota_roles).route_layer(middleware::from_fn(|req, next| {
-                    require_features(&[Feature::Rbac], req, next)
-                })),
-            )
             .route("/{org_id}/ratelimit/role_list", get(ratelimit::list_role_ratelimit))
             .route("/{org_id}/ratelimit/update", put(ratelimit::update_ratelimit))
 

@@ -2,8 +2,6 @@ import http from "./http";
 import analytics from "./product_analytics";
 
 const rate_limit = {
-  getRoles: (org: string) =>
-    http().get<string[]>(`/api/_meta/ratelimit/roles?org_id=${encodeURIComponent(org)}`),
   getApiLimits: (org_identifier: string, interval?: string) => {
     let url = `/api/_meta/ratelimit/module_list`;
     if (org_identifier) {

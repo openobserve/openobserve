@@ -230,12 +230,24 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
         .await
         .unwrap();
     let operator = seed_user(config::META_ORG_ID, UserRole::User);
-    let denied = seed_user(config::META_ORG_ID, UserRole::Viewer);
+    let denied = seed_named_user("denied", config::META_ORG_ID, UserRole::User);
     let outsider = seed_user("TargetX", UserRole::User);
     let operator_id = format!("user:{operator}");
+    let outsider_id = format!("user:{outsider}");
     let mock = mock_openfga(move |path, body| {
         if path.ends_with("/check") {
-            return Reply::allowed(body.contains(&operator_id));
+            let parsed: Value = serde_json::from_str(body).unwrap_or_default();
+            let tuple = &parsed["tuple_key"];
+            let allowed = (tuple["user"] == operator_id
+                && tuple["relation"] == "LIST"
+                && matches!(
+                    tuple["object"].as_str(),
+                    Some("org:_all__meta" | "role:_all__meta")
+                ))
+                || (tuple["user"] == outsider_id
+                    && tuple["relation"] == "LIST"
+                    && tuple["object"] == "role:_all_TargetX");
+            return Reply::allowed(allowed);
         }
         if path.ends_with("/read") && body.contains("org:TargetX") {
             let key =
@@ -255,16 +267,17 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
     OFGA.set(mock.conf.clone()).unwrap();
     OFGA_STORE_ID.insert("store_id".to_string(), "quota-test".to_string());
     let app = create_app_router(|_| Router::new());
-    let get = |user: &str, path: &str| {
+    let get_in = |org: &str, user: &str, path: &str| {
         let credentials = BASE64_STANDARD.encode(format!("{user}:{PASSWORD}"));
-        let request = Request::get(format!("/api/_meta/{path}"))
+        let request = Request::get(format!("/api/{org}/{path}"))
             .header(header::AUTHORIZATION, format!("Basic {credentials}"))
             .body(Body::empty())
             .unwrap();
         app.clone().oneshot(request)
     };
+    let get = |user: &str, path: &str| get_in(config::META_ORG_ID, user, path);
     let orgs = "organizations?simple=true";
-    let roles = "ratelimit/roles?org_id=TargetX";
+    let roles = "roles?target_org=TargetX";
     for path in [orgs, roles] {
         let response = get(&outsider, path).await.unwrap();
         assert!(
@@ -275,9 +288,17 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
             "{path}: {}",
             response.status()
         );
+        assert_eq!(
+            get(&denied, path).await.unwrap().status(),
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
     }
     assert_eq!(
-        get(&denied, roles).await.unwrap().status(),
+        get_in("TargetX", &outsider, "roles?target_org=_meta")
+            .await
+            .unwrap()
+            .status(),
         StatusCode::FORBIDDEN
     );
     assert!(mock.bodies("/read").is_empty());
@@ -298,20 +319,15 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
     assert!(rows.contains(&json!({"identifier":"TargetX","name":"TargetX"})));
     assert!(!rows.iter().any(|row| row["identifier"] == "Gone"));
     assert_eq!(read(roles).await, json!(["ops"]));
-    assert!(mock.bodies("/check").iter().any(|check| {
-        check["tuple_key"]["relation"] == "LIST"
-            && check["tuple_key"]["object"]
-                .as_str()
-                .is_some_and(|object| object.starts_with("ratelimit:"))
-    }));
     for (target, status) in [
         ("", StatusCode::BAD_REQUEST),
         ("global_rules", StatusCode::BAD_REQUEST),
+        (".*", StatusCode::BAD_REQUEST),
         ("Gone", StatusCode::NOT_FOUND),
         ("Missing", StatusCode::NOT_FOUND),
         ("Offline", StatusCode::INTERNAL_SERVER_ERROR),
     ] {
-        let path = format!("ratelimit/roles?org_id={target}");
+        let path = format!("roles?target_org={target}");
         assert_eq!(
             get(&operator, &path).await.unwrap().status(),
             status,
@@ -372,10 +388,14 @@ async fn seed_service_streams(org: &str, role: UserRole) -> String {
 }
 
 fn seed_user(org: &str, role: UserRole) -> String {
+    seed_named_user(&role.to_string(), org, role)
+}
+
+fn seed_named_user(name: &str, org: &str, role: UserRole) -> String {
     // The root fixture bypasses the endpoint Check while the fake still enforces stream access.
     let is_root = role == UserRole::Root;
     let membership_org = if is_root { config::DEFAULT_ORG } else { org };
-    let user = format!("{role}@{org}.test").to_lowercase();
+    let user = format!("{name}@{org}.test").to_lowercase();
     USERS.insert(
         user.clone(),
         UserRecord {
