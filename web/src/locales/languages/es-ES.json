@@ -5132,6 +5132,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "Comparte chats dentro de la organización y abre chats que otros hayan compartido. Solo para administradores hasta que se conceda el permiso.",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "Trazas, evaluación y prompts para tus propias aplicaciones LLM. No {product}.",
         "mcp": "Conecta clientes de IA externos ({clients}) a esta organización mediante MCP."
@@ -5143,6 +5144,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Uso compartido de chats",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "Conjuntos de herramientas",
         "mcp": "Acceso a MCP"
       }
@@ -40514,8 +40516,8 @@
     },
     "toolsets": {
       "add": "Nuevo conjunto de herramientas",
-      "clash": "Conflicto de nombres",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clash": "Colisión de nombres",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "Acciones",
         "kind": "Tipo",
@@ -40546,6 +40548,7 @@
         "maskValue": "Un secreto guardado se envía como ***. Introduce el valor real.",
         "mcpSection": "Servidor MCP",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "Nuevo conjunto de herramientas",
         "reenterDestination": "Vuelve a introducir todos los secretos antes de guardar una URL modificada.",
         "reenterRefused": "El servidor ha descartado los secretos guardados para este cambio. Vuelve a introducir todos los secretos y después guarda.",

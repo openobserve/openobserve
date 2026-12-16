@@ -83,6 +83,9 @@ if (import.meta.env.DEV && !form) {
         <template v-if="$slots.tooltip" #tooltip>
           <slot name="tooltip" />
         </template>
+        <template v-if="$slots['label-end']" #label-end>
+          <slot name="label-end" />
+        </template>
         <template v-if="$slots.append" #append>
           <slot name="append" />
         </template>

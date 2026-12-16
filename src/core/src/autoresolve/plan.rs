@@ -351,7 +351,7 @@ async fn resolve_connections(
         let id = source
             .get(org, key)
             .await?
-            .filter(|c| normalize_tool_name(&c.name) == *key)
+            .filter(|c| c.key == *key)
             .filter(|c| allowed.contains(&c.id))
             .map(|c| c.id)
             .ok_or_else(|| PlanError::UnknownConnection(short(key)))?;
@@ -1084,6 +1084,7 @@ mod tests {
             Ok(Some(AutoResolveConnection {
                 id: id.into(),
                 name: key.into(),
+                key: key.into(),
                 url: format!("https://{key}.example"),
                 read_headers: HashMap::new(),
                 write_headers: HashMap::new(),
