@@ -1055,6 +1055,18 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(noStreams()).toBe("false");
     });
 
+    it("separates the toast text from the reason when the stream list fails to load", async () => {
+      mockToast.mockClear();
+      mockGetStreams.mockRejectedValue(new Error("stream list unavailable"));
+      wrapper = mountIndex();
+      await flushPromises();
+
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "Error while pulling index for selected organization: stream list unavailable",
+      });
+    });
+
     it("enables the search bar again as soon as a trace stream appears", async () => {
       mockGetStreams.mockResolvedValue({ list: [] });
       wrapper = mountIndex();
