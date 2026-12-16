@@ -584,6 +584,11 @@ pub async fn list_toolset_memory_revisions(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
+    match may_get_toolset(&org_id, &user_email.user_id, &id).await {
+        Ok(true) => {}
+        Ok(false) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
+    }
     match may_read(&org_id, &user_email.user_id, TOOLSET_READERS).await {
         Ok(true) => {}
         Ok(false) => return toolset_read_refused(),
@@ -601,6 +606,11 @@ pub async fn get_toolset_memory_revision(
 ) -> Response {
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
+    }
+    match may_get_toolset(&org_id, &user_email.user_id, &id).await {
+        Ok(true) => {}
+        Ok(false) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
     }
     match may_read(&org_id, &user_email.user_id, TOOLSET_READERS).await {
         Ok(true) => {}
