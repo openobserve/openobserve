@@ -16,7 +16,7 @@
 pub mod deferred;
 mod migrations;
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, time::Duration};
 
 use config::{
     DEFAULT_ORG,
@@ -38,11 +38,18 @@ use o2_openfga::{
     },
     meta::mapping::{
         LOGS_INSIGHTS_KEY, LOGS_PATTERN_KEY, NON_OWNING_ORG, OFGA_MODELS, OFGAModel,
-        RESULT_LOGS_CACHE_KEY,
+        RESULT_LOGS_CACHE_KEY, SELF_PARENT_FOLDER_TYPES,
     },
 };
 
 use crate::common::infra::config::{ORG_USERS, ORGANIZATIONS, USERS};
+
+/// Waits before each retry of the folder types a default folder sweep left failed.
+const DEFAULT_FOLDER_SWEEP_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+];
 
 /// Which back-fills the jump from one model version to another still owes.
 #[derive(Default)]
@@ -720,27 +727,111 @@ fn sweep_environment_grants(latest: &str, store_id: &str) {
     });
 }
 
-/// Best effort on every start: moves each org's default folders off the shared `{type}:default`
-/// names, including links an older node wrote during the rollout. Other nodes skip a running pass.
+/// On every start: moves each org's default folders off the shared `{type}:default` names and
+/// drops default links an older node left beside a new folder. Other nodes skip a running pass.
 fn sweep_default_folders() {
     tokio::spawn(async {
-        let locker = match dist_lock::try_lock("/ofga/default_folders/").await {
-            Ok(dist_lock::TryLock::Acquired(locker)) => locker,
-            Ok(dist_lock::TryLock::Held) => return,
-            Err(e) => {
-                log::warn!("[OFGA:Local] default folder sweep skipped, lock failed: {e}");
-                return;
-            }
-        };
-        match o2_openfga::authorizer::authz::move_default_folders().await {
-            Ok(0) => {}
-            Ok(moved) => log::info!("[OFGA:Local] moved {moved} tuples to org default folders"),
-            Err(e) => log::warn!("[OFGA:Local] default folder sweep failed: {e}"),
-        }
-        if let Err(e) = dist_lock::unlock(&locker).await {
-            log::warn!("[OFGA:Local] default folder sweep unlock failed: {e}");
+        let gave_up = retry_default_folder_sweep(
+            &DEFAULT_FOLDER_SWEEP_RETRY_DELAYS,
+            sweep_default_folders_once,
+        )
+        .await;
+        if !gave_up.is_empty() {
+            log::error!(
+                "[OFGA:Local] default folder sweep gave up on {gave_up:?}; the next start retries"
+            );
         }
     });
+}
+
+/// Runs `attempt` on the pending folder types until none is left, another node holds the lock,
+/// or `delays` run out; returns the types still pending.
+async fn retry_default_folder_sweep<F, Fut>(
+    delays: &[Duration],
+    mut attempt: F,
+) -> Vec<&'static str>
+where
+    F: FnMut(Vec<&'static str>, usize) -> Fut,
+    Fut: Future<Output = Option<Vec<&'static str>>>,
+{
+    let mut pending = SELF_PARENT_FOLDER_TYPES.to_vec();
+    let waits = std::iter::once(Duration::ZERO).chain(delays.iter().copied());
+    for (number, wait) in (1..).zip(waits) {
+        tokio::time::sleep(wait).await;
+        match attempt(pending, number).await {
+            None => return vec![],
+            Some(failed) if failed.is_empty() => return failed,
+            Some(failed) => pending = failed,
+        }
+    }
+    pending
+}
+
+/// One pass over `folder_types` under the sweep lock; the types that failed, or `None` when
+/// another node holds the lock.
+async fn sweep_default_folders_once(
+    folder_types: Vec<&'static str>,
+    attempt: usize,
+) -> Option<Vec<&'static str>> {
+    let locker = match dist_lock::try_lock("/ofga/default_folders/").await {
+        Ok(dist_lock::TryLock::Acquired(locker)) => locker,
+        Ok(dist_lock::TryLock::Held) => return None,
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: lock failed: {e}"
+            );
+            return Some(folder_types);
+        }
+    };
+    let failed = default_folder_pass(folder_types, attempt).await;
+    if let Err(e) = dist_lock::unlock(&locker).await {
+        log::warn!("[OFGA:Local] default folder sweep unlock failed: {e}");
+    }
+    Some(failed)
+}
+
+async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) -> Vec<&'static str> {
+    let orgs = match crate::organization::list_all_orgs(None).await {
+        Ok(orgs) => orgs
+            .into_iter()
+            .map(|org| org.identifier)
+            .collect::<Vec<_>>(),
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: listing orgs failed: {e}"
+            );
+            return folder_types;
+        }
+    };
+    let passes = match o2_openfga::authorizer::authz::sweep_default_folders(&folder_types, &orgs)
+        .await
+    {
+        Ok(passes) => passes,
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt} failed: {e}"
+            );
+            return folder_types;
+        }
+    };
+    let mut failed = Vec::new();
+    for (folder_type, pass) in passes {
+        match pass {
+            Ok(0) => {}
+            Ok(changed) => {
+                log::info!(
+                    "[OFGA:Local] default folder sweep changed {changed} {folder_type} tuples"
+                )
+            }
+            Err(e) => {
+                log::error!(
+                    "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt} failed: {e}"
+                );
+                failed.push(folder_type);
+            }
+        }
+    }
+    failed
 }
 
 /// Runs against the existing store before the new model is written; re-runnable.
@@ -999,6 +1090,50 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs the retry loop with no waits over scripted attempt outcomes; returns the attempts
+    /// made, as (number, pending types), and the types it gave up on.
+    async fn retried(
+        outcomes: Vec<Option<Vec<&'static str>>>,
+    ) -> (Vec<(usize, Vec<&'static str>)>, Vec<&'static str>) {
+        let mut outcomes = outcomes.into_iter();
+        let mut attempts = Vec::new();
+        let gave_up = retry_default_folder_sweep(&[Duration::ZERO; 3], |pending, number| {
+            attempts.push((number, pending));
+            let outcome = outcomes.next().expect("an attempt past the cap");
+            async move { outcome }
+        })
+        .await;
+        (attempts, gave_up)
+    }
+
+    #[tokio::test]
+    async fn a_default_folder_sweep_retries_only_the_failed_types_up_to_its_cap() {
+        let (attempts, gave_up) = retried(vec![
+            Some(vec!["afolder", "dfolder"]),
+            Some(vec!["dfolder"]),
+            Some(vec![]),
+        ])
+        .await;
+        assert_eq!(
+            attempts,
+            [
+                (1, SELF_PARENT_FOLDER_TYPES.to_vec()),
+                (2, vec!["afolder", "dfolder"]),
+                (3, vec!["dfolder"]),
+            ]
+        );
+        assert!(gave_up.is_empty());
+
+        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]); 4]).await;
+        assert_eq!(attempts.len(), 4);
+        assert_eq!(gave_up, ["afolder"]);
+
+        // A node that finds the lock held leaves the retries to the node that holds it.
+        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]), None]).await;
+        assert_eq!(attempts.len(), 2);
+        assert!(gave_up.is_empty());
+    }
 
     #[test]
     fn test_environment_grants_move_once_when_the_model_reaches_0_0_76() {
