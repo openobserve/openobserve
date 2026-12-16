@@ -17746,10 +17746,11 @@
         "searchSuffixesAria": "搜尋後置篩選器",
         "searchTypesAria": "搜尋類型篩選器",
         "facetAria": "{label}，{count} 個指標",
-        "facetAriaUnchecked": "{label}，{count} 個有資料，{unchecked} 個尚未勾選",
+        "facetAriaCounting": "{label}，正在計算有資料的指標",
+        "facetAriaCountFailed": "{label}，無法取得計數，請重新整理以重試",
         "noPrefixMatch": "沒有相符的前置詞。",
         "noSuffixMatch": "沒有相符的後置詞。",
-        "uncheckedTooltip": "{count} 個有資料 · {unchecked} 個尚未勾選",
+        "countsFailedTooltip": "無法載入計數。請重新整理或變更時間範圍以重試。",
         "noTypeMatch": "沒有相符的類型。"
       },
       "views": {

@@ -17749,10 +17749,11 @@
         "searchSuffixesAria": "Search suffix filters",
         "searchTypesAria": "Search type filters",
         "facetAria": "{label}, {count} metrics",
-        "facetAriaUnchecked": "{label}, {count} ที่มีข้อมูล, {unchecked} ที่ยังไม่ได้เลือก",
+        "facetAriaCounting": "{label}, กำลังนับเมทริกซ์ที่มีข้อมูล",
+        "facetAriaCountFailed": "{label}, ไม่สามารถดูจำนวนได้, รีเฟรชเพื่อลองอีกครั้ง",
         "noPrefixMatch": "No prefixes match.",
         "noSuffixMatch": "No suffixes match.",
-        "uncheckedTooltip": "{count} ที่มีข้อมูล · {unchecked} ที่ยังไม่ได้เลือก",
+        "countsFailedTooltip": "ไม่สามารถโหลดจำนวนได้ โปรดรีเฟรชหรือเปลี่ยนช่วงเวลาเพื่อลองอีกครั้ง",
         "noTypeMatch": "No types match."
       },
       "views": {

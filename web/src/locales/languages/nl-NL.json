@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Zoek achtervoegselfilters",
         "searchTypesAria": "Typefilters doorzoeken",
         "facetAria": "{label}, {count} metrieken",
-        "facetAriaUnchecked": "{label}, {count} met gegevens, {unchecked} nog niet aangevinkt",
+        "facetAriaCounting": "{label}, metrieken met gegevens worden geteld",
+        "facetAriaCountFailed": "{label}, aantal niet beschikbaar, vernieuw om opnieuw te proberen",
         "noPrefixMatch": "Geen overeenkomende voorvoegsels.",
         "noSuffixMatch": "Geen overeenkomende achtervoegsels.",
-        "uncheckedTooltip": "{count} met gegevens · {unchecked} nog niet aangevinkt",
+        "countsFailedTooltip": "Aantallen konden niet worden geladen. Vernieuw of wijzig het tijdsbereik om opnieuw te proberen.",
         "noTypeMatch": "Geen overeenkomende typen."
       },
       "views": {

@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Szukaj filtrów sufiksu",
         "searchTypesAria": "Filtry typów wyszukiwania",
         "facetAria": "{label}, metryki: {count}",
-        "facetAriaUnchecked": "{label}, {count} z danymi, {unchecked} jeszcze nieoznaczonych",
+        "facetAriaCounting": "{label}, zliczanie metryk z danymi",
+        "facetAriaCountFailed": "{label}, liczba niedostępna, odśwież, aby ponowić",
         "noPrefixMatch": "Brak pasujących prefiksów.",
         "noSuffixMatch": "Brak pasujących sufiksów.",
-        "uncheckedTooltip": "{count} z danymi · {unchecked} jeszcze nieoznaczonych",
+        "countsFailedTooltip": "Nie udało się wczytać liczb. Odśwież lub zmień zakres czasu, aby ponowić.",
         "noTypeMatch": "Brak pasujących typów."
       },
       "views": {

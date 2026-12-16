@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Tìm kiếm bộ lọc hậu tố",
         "searchTypesAria": "Tìm kiếm trong bộ lọc loại",
         "facetAria": "{label}, {count} chỉ số",
-        "facetAriaUnchecked": "{label}, {count} có dữ liệu, {unchecked} chưa được chọn",
+        "facetAriaCounting": "{label}, đang đếm số chỉ số có dữ liệu",
+        "facetAriaCountFailed": "{label}, không thể lấy số lượng, làm mới để thử lại",
         "noPrefixMatch": "Không có tiền tố nào khớp.",
         "noSuffixMatch": "Không có hậu tố nào khớp.",
-        "uncheckedTooltip": "{count} có dữ liệu · {unchecked} chưa được chọn",
+        "countsFailedTooltip": "Không thể tải số lượng. Làm mới hoặc thay đổi khoảng thời gian để thử lại.",
         "noTypeMatch": "Không có loại nào phù hợp."
       },
       "views": {

@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Cerca filtri suffisso",
         "searchTypesAria": "Filtri per tipo di ricerca",
         "facetAria": "{label}, {count} metriche",
-        "facetAriaUnchecked": "{label}, {count} con dati, {unchecked} non ancora spuntati",
+        "facetAriaCounting": "{label}, conteggio delle metriche con dati",
+        "facetAriaCountFailed": "{label}, conteggio non disponibile, aggiorna per riprovare",
         "noPrefixMatch": "Nessun prefisso corrisponde.",
         "noSuffixMatch": "Nessun suffisso corrisponde.",
-        "uncheckedTooltip": "{count} con dati · {unchecked} non ancora spuntati",
+        "countsFailedTooltip": "Impossibile caricare i conteggi. Aggiorna o modifica l'intervallo di tempo per riprovare.",
         "noTypeMatch": "Nessun tipo corrisponde."
       },
       "views": {

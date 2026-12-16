@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Sonek filtrelerini ara",
         "searchTypesAria": "Tür filtrelerinde ara",
         "facetAria": "{label}, {count} metrik",
-        "facetAriaUnchecked": "{label}, {count} verili, {unchecked} henüz işaretlenmedi",
+        "facetAriaCounting": "{label}, verisi olan metrikler sayılıyor",
+        "facetAriaCountFailed": "{label}, sayı kullanılamıyor, yeniden denemek için yenileyin",
         "noPrefixMatch": "Eşleşen önek yok.",
         "noSuffixMatch": "Eşleşen sonek yok.",
-        "uncheckedTooltip": "{count} verili · {unchecked} henüz işaretlenmedi",
+        "countsFailedTooltip": "Sayılar yüklenemedi. Yeniden denemek için yenileyin veya zaman aralığını değiştirin.",
         "noTypeMatch": "Eşleşen tür yok."
       },
       "views": {

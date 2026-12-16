@@ -27,7 +27,7 @@ test.describe('Metrics Explorer prefix counts testcases', () => {
     testLogger.testEnd(testInfo.title, testInfo.status);
   });
 
-  test('an unqueried prefix reads N+, then settles to 0 once ticked', {
+  test('a prefix past the first page reads its whole count, and a stale prefix settles to 0 once ticked', {
     tag: ['@bug-17163', '@P3', '@regression', '@metrics', '@metricsRegression'],
   }, async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
@@ -40,9 +40,11 @@ test.describe('Metrics Explorer prefix counts testcases', () => {
     await explorer.expectExplorerVisible();
     await explorer.expectWithDataOn();
 
-    const before = await explorer.getPrefixCountText(run.STALE_PREFIX);
-    testLogger.info('Stale prefix chip before ticking', { prefix: run.STALE_PREFIX, before });
-    expect(before, 'an unqueried prefix must read as a floor, not a definite count').toBe('0+');
+    // Two of the live prefix's metrics sit past page one, yet its count is whole: it comes from one lookup of the metrics with data, never a floor.
+    await explorer.expectPrefixCount(run.LIVE_PREFIX, String(run.live.length));
+
+    // Fresh streams have no stats yet, so the lookup still lists the stale ones; the chip is a settled number, never a floor or a placeholder.
+    await expect(explorer.prefixCount(run.STALE_PREFIX)).toHaveText(/^\d+$/, { timeout: 60000 });
 
     await explorer.tickPrefix(run.STALE_PREFIX);
 
