@@ -130,4 +130,26 @@ test.describe("ConfigPanel — Trellis Settings", () => {
     await pm.dashboardPanelActions.savePanel();
     await cleanupTestDashboard(page, pm, dashboardName);
   });
+
+  test("trellis Y-axis scale: Independent → apply → save → still Independent after reopen (PR #17393)", { tag: ["@P3"] }, async ({ page }) => {
+    const pm = new PageManager(page);
+    const dashboardName = generateDashboardName();
+
+    await setupBarPanelWithBreakdownAndConfig(page, pm, dashboardName);
+    await pm.dashboardPanelConfigs.selectTrellisLayout("Auto");
+    const yAxisMode = pm.dashboardPanelConfigs.trellisYAxisMode;
+    await expect(yAxisMode).toHaveAttribute("data-test-selected-value", "__auto__");
+
+    await pm.dashboardPanelConfigs.selectTrellisYAxisMode("Independent", "independent");
+    await expect(yAxisMode).toHaveAttribute("data-test-selected-value", "independent");
+    await pm.dashboardPanelActions.applyDashboardBtn();
+    await pm.dashboardPanelActions.waitForChartToRender();
+    await pm.dashboardPanelActions.savePanel();
+
+    // The server keeps the mode only if the dashboard model carries trellis.y_axis_mode.
+    await reopenPanelConfig(page, pm);
+    await expect(pm.dashboardPanelConfigs.trellisYAxisMode).toHaveAttribute("data-test-selected-value", "independent");
+    await pm.dashboardPanelActions.savePanel();
+    await cleanupTestDashboard(page, pm, dashboardName);
+  });
 });

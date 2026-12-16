@@ -504,7 +504,6 @@ use infra::{
 };
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::{RESULTS_STREAM, STEP_RESULTS_STREAM};
 
@@ -1184,20 +1183,20 @@ fn attempt_still_live(row: &job_entity::Model, bound: &BoundAttempt, now_us: i64
 /// How long presigned download URLs stay valid (seconds).
 const PRESIGN_DOWNLOAD_EXPIRES_SECS: u64 = 180;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct PresignArtifactsRequest {
     /// Full object-store keys as stored in the stream records
     /// (`screenshot_key`, `trace_key`).
     pub keys: Vec<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct PresignedArtifact {
     pub key: String,
     pub url: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct PresignArtifactsResponse {
     /// "presigned" — urls point directly at object storage (S3/MinIO/Azure).
     /// "proxy" — local disk mode; urls are relative API paths that stream bytes.

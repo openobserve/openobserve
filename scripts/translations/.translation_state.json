@@ -24141,6 +24141,8 @@
     "flattenLevel": "2a10fffa401d015b",
     "globalFlattenLevel": "07967929eb2d64b2",
     "header": "bfd297afbf9e7430",
+    "indexAllValues": "57ccf2f128c0065b",
+    "indexAllValuesTooltip": "d914664704c7a568",
     "indexSize": "46c15729345abec3",
     "indexSizeIcon": "7d933f3139df1850",
     "indexType": "1117022afe4e0cff",
@@ -25135,8 +25137,10 @@
       },
       "facets": {
         "clearFilters": "7179ea0035fca783",
+        "countsFailedTooltip": "76bcf6431bc63950",
         "facetAria": "5ab6e1b320e5d596",
-        "facetAriaUnchecked": "80d7d42151a6232f",
+        "facetAriaCountFailed": "8f73aec756fe6197",
+        "facetAriaCounting": "e4cba450499ae80b",
         "noPrefixMatch": "7a44d517e7d74621",
         "noSuffixMatch": "4ad790c24d5aef64",
         "noTypeMatch": "1e20de172df2dab2",
@@ -25146,8 +25150,7 @@
         "searchSuffixesAria": "d76c1241ae131936",
         "searchTypes": "8b89333be09379c2",
         "searchTypesAria": "d77a3065bc8e5f08",
-        "selectedCount": "529aacfdfd2b17bf",
-        "uncheckedTooltip": "5f6adced4f6b81d8"
+        "selectedCount": "529aacfdfd2b17bf"
       },
       "filterByPrefix": "936797619f25c760",
       "filterBySuffix": "433c2b241082fb2a",
@@ -32753,6 +32756,7 @@
     },
     "queryRangeHours": "1eb8a48ad2a585d1",
     "queryRangeRestrictionMsg": "ea63dde7a2a85e18",
+    "quickModeColumnBlank": "3c793bd95f3397b0",
     "quickModeHiddenFields": "8be086af5b4a1a1a",
     "quickModeLabel": "6cd472b871517ce9",
     "quickPickMoreStreams": "4e1a29d3b10349d0",
@@ -42521,7 +42525,7 @@
       "user": "b512d97e7cbf97c2",
       "viewSpan": "f047bcf761007c0d"
     },
-    "timeRangeUpdated": "4487f0d170284587",
+    "timeRangeUpdated": "841bfcacaa7569ab",
     "timestamp": "115a2cc92c1097ac",
     "trace": "7e14c3d7dd12bbd0",
     "traceDAG": {

@@ -740,6 +740,7 @@ async function createPagingAlert(page, {
   periodMinutes = 10,
   folder = 'default',
   enabled = true,
+  runbookUrl = undefined,
 } = {}) {
   const payload = {
     name,
@@ -779,6 +780,7 @@ async function createPagingAlert(page, {
     enabled,
   };
   if (teamId) payload.oncall_team = teamId;
+  if (runbookUrl) payload.runbook_url = runbookUrl;
   // An alert with no priority opens its page at the server's default, not P1, so a
   // severity-specific assertion has to name one or it silently tests another rung.
   if (priority !== undefined) payload.priority = priority;
