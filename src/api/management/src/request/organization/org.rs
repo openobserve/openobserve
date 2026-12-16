@@ -137,8 +137,7 @@ pub async fn organizations(
         .map(String::as_str)
         .unwrap_or("100")
         .parse::<i64>()
-        .ok()
-        .filter(|&n| n > 0);
+        .ok();
     let is_root_user = is_root_user(user_id);
     let all_orgs = if is_root_user {
         let Ok(records) = organization::list_all_orgs_with_created_at(limit).await else {

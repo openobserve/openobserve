@@ -14,17 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { useStore } from "vuex";
-import { getCurrentScope, ref } from "vue";
+import { ref } from "vue";
 import rateLimiterService from "@/services/rate_limit";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 const useRateLimiter = () => {
   const store = useStore();
-  // The shared Vuex cache outlives this route and may already contain a newer view's limits.
-  const scope = getCurrentScope();
   let isApiLimitsLoading = ref<boolean>(false);
   let isRoleLimitsLoading = ref<boolean>(false);
   const apiLimitsForbidden = ref<ForbiddenState>(false);
-  const roleLimitsForbidden = ref<ForbiddenState>(false);
 
   let apiRequest = 0;
   let roleRequest = 0;
@@ -35,7 +32,6 @@ const useRateLimiter = () => {
       isApiLimitsLoading.value = true;
       apiLimitsForbidden.value = false;
       const response = await rateLimiterService.getApiLimits(orgId, interval);
-      if (scope?.active === false || request !== apiRequest) return;
       let transformedData: any = [];
 
       //predefined operation that we get from the api
@@ -63,16 +59,6 @@ const useRateLimiter = () => {
         transformedData.push(moduleThresholds);
       });
       transformedData.sort((a: any, b: any) => a.module_name.localeCompare(b.module_name));
-      // Store with interval-specific key
-      store.dispatch("setApiLimitsByOrgId", {
-        ...store.state.allApiLimitsByOrgId,
-        [`${orgId}_${interval}`]: transformedData,
-      });
-      //this is done because once we update the api limits , we need to reset the role limits so that when we can fetch the latest roles limits from the api (updated one)
-      store.dispatch("setRoleLimitsByOrgIdByRole", {
-        ...store.state.allRoleLimitsByOrgIdByRole,
-        [orgId]: [],
-      });
       return transformedData;
     } catch (error: unknown) {
       console.log(error);
@@ -89,9 +75,7 @@ const useRateLimiter = () => {
     const request = ++roleRequest;
     try {
       isRoleLimitsLoading.value = true;
-      roleLimitsForbidden.value = false;
       const response = await rateLimiterService.getRoleLimits(orgId, rolename, interval);
-      if (scope?.active === false || request !== roleRequest) return;
       let transformedData: any = [];
 
       //predefined operation that we get from the api
@@ -119,21 +103,9 @@ const useRateLimiter = () => {
         transformedData.push(moduleThresholds);
       });
       transformedData.sort((a: any, b: any) => a.module_name.localeCompare(b.module_name));
-      // Store with interval-specific key
-      const existingOrgRoles = Object.hasOwn(store.state.allRoleLimitsByOrgIdByRole, orgId)
-        ? store.state.allRoleLimitsByOrgIdByRole[orgId]
-        : undefined;
-      store.dispatch("setRoleLimitsByOrgIdByRole", {
-        ...store.state.allRoleLimitsByOrgIdByRole,
-        [orgId]: {
-          ...existingOrgRoles,
-          [`${rolename}_${interval}`]: transformedData,
-        },
-      });
       return transformedData;
     } catch (error: unknown) {
       console.log(error);
-      if (request === roleRequest) roleLimitsForbidden.value = forbiddenState(error);
     } finally {
       if (request === roleRequest) isRoleLimitsLoading.value = false;
     }
@@ -142,7 +114,6 @@ const useRateLimiter = () => {
   const getModulesToDisplay = async (orgId: string) => {
     try {
       const response = await rateLimiterService.getModules(orgId);
-      if (scope?.active === false) return;
       const modulesToDisplay = response.data
         .map((role: any) => ({
           label: role,
@@ -167,7 +138,6 @@ const useRateLimiter = () => {
     isRoleLimitsLoading,
     isApiLimitsLoading,
     apiLimitsForbidden,
-    roleLimitsForbidden,
   };
 };
 export default useRateLimiter;

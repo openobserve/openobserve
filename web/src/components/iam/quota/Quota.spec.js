@@ -132,8 +132,6 @@ const iamSvc = await import("@/services/iam");
 const mountQuota = async (routeQuery = {}) => {
   // ensure required store shape
   store.state.modulesToDisplay = store.state.modulesToDisplay || {};
-  store.state.allApiLimitsByOrgId = store.state.allApiLimitsByOrgId || {};
-  store.state.allRoleLimitsByOrgIdByRole = store.state.allRoleLimitsByOrgIdByRole || {};
   store.state.organizations = [{ name: "Org A", identifier: "org_a" }];
   store.state.theme = store.state.theme || "light";
 
@@ -316,8 +314,6 @@ describe("Quota targets", () => {
       const first = await openTarget();
       read.mockResolvedValueOnce(old);
       await first.vm.updateTimeUnit("minute");
-      if (scope === "role") store.state.allRoleLimitsByOrgIdByRole.OrgX = { reader_minute: old };
-      else store.state.allApiLimitsByOrgId.OrgX_minute = old;
       const pending = Promise.withResolvers();
       rateSvc.update_batch.mockReturnValueOnce(pending.promise);
       first.vm.changedValues = { module_1: { list: 41 } };
@@ -335,10 +331,21 @@ describe("Quota targets", () => {
       );
       expect(JSON.parse(current.vm.jsonStrToDisplay).module_1.list).toBe(41);
       current.unmount();
-      store.state.allApiLimitsByOrgId = {};
-      store.state.allRoleLimitsByOrgIdByRole = {};
     },
   );
+
+  it("shows the uploaded API limits after a template upload", async () => {
+    const wrapper = await mountQuota({ quota_org: "OrgX" });
+    await flushPromises();
+    const read = useRateLimiter().getApiLimitsByOrganization;
+    read.mockResolvedValueOnce([{ module_name: "module_1", list: 99, get: 2 }]);
+    wrapper.vm.uploadedRules = [];
+    await wrapper.vm.uploadTemplate();
+    await flushPromises();
+    expect(rateSvc.upload_template).toHaveBeenCalledWith("OrgX", []);
+    expect(wrapper.vm.apiLimitsRows[0].list).toBe(99);
+    wrapper.unmount();
+  });
 
   it("does not fall back to memberships or a URL target on directory denial", async () => {
     orgSvc.get_admin_org.mockRejectedValueOnce({ response: { status: 403 } });

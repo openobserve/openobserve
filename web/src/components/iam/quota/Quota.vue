@@ -975,7 +975,6 @@ export default defineComponent({
           activeTimeUnit.value,
         );
         if (revision !== targetRevision) return false;
-        if (org === GLOBAL_RULES) resetStore();
         uploadError.value = "";
         uploadedRules.value = [];
         isBulkUpdate.value = false;
@@ -1052,7 +1051,7 @@ export default defineComponent({
         uploadingRules.value = false;
         isBulkUpdate.value = false;
         uploadedRules.value = null;
-        await getApiLimitsByOrganization(selectedOrganization.value.value);
+        await loadLimits();
         dismiss();
       } catch (error) {
         uploadingRules.value = false;
@@ -1281,11 +1280,6 @@ export default defineComponent({
         filteredRoleLevelModuleRows.value = roleLevelModuleRows.value;
       }
     };
-    const resetStore = () => {
-      store.dispatch("setApiLimitsByOrgId", {});
-      store.dispatch("setRoleLimitsByOrgIdByRole", {});
-    };
-
     const updateTimeUnit = async (newTimeUnit: string) => {
       if (isSaving.value || newTimeUnit === activeTimeUnit.value) return;
       if (hasChanges()) {
