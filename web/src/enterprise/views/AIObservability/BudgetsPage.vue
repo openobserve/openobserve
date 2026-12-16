@@ -349,8 +349,6 @@ const { getStream } = useStreams(t);
 const { executeQuery } = useLLMStreamQuery();
 // The spend reads, apart from the dialog's value lookups, so Cancel stops only the page load.
 const spendQuery = useLLMStreamQuery({ cancelOnServer: true });
-// Every read here aggregates over a month; its partitions stream the running answer, so each batch replaces the last.
-const AGGREGATE = { replaceStreamingAggs: true };
 const { confirm } = useConfirmDialog();
 // Budgets carry their own day or month window; the page window only scopes the agent list.
 const { timeRange } = useAiDateController();
@@ -434,8 +432,6 @@ async function loadValueOptions() {
       `SELECT ${col} AS v, COUNT(*) AS n FROM "${draft.stream}" WHERE ${col} IS NOT NULL AND ${col} != '' GROUP BY ${col} ORDER BY n DESC LIMIT 200`,
       now - PERIOD_MINUTES.month * 60_000_000,
       now,
-      "traces",
-      AGGREGATE,
     ).catch(() => [])) as any[];
     if (mine === valueSeq) valueOptions.value = hits.map((h) => String(h.v));
   } finally {
@@ -590,8 +586,6 @@ async function reload() {
             isEach(b.scope) ? budgetSummarySql(b) : budgetSql(b),
             now - PERIOD_MINUTES[b.period] * 60_000_000,
             now,
-            "traces",
-            AGGREGATE,
           )
           .then((hits) => hits as BudgetRow[], spendError);
         return { ...b, ...budgetReading(b, result) };
@@ -641,8 +635,6 @@ async function loadUnpriced(now: number, mine: number) {
       `SELECT COUNT(*) AS n FROM "${stream.value}" WHERE gen_ai_usage_cost_status = 'unpriced'`,
       start,
       now,
-      "traces",
-      AGGREGATE,
     )
     .catch(() => [])) as any[];
   if (mine !== reloadSeq) return;

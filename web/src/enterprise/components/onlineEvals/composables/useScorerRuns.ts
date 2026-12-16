@@ -216,10 +216,7 @@ export function useScorerRuns(
     const mine = ++kpiSeq;
     isLoadingKpis.value = true;
     try {
-      // An aggregate's partitions stream its running answer, so each batch replaces the last.
-      const kpiHits = await executeQuery(kpiSql.value, startUs, endUs, "traces", {
-        replaceStreamingAggs: true,
-      }).catch((err) => {
+      const kpiHits = await executeQuery(kpiSql.value, startUs, endUs, "traces").catch((err) => {
         console.warn("[ScorerRuns:kpis] failed", err);
         return [] as KpiRow[];
       });

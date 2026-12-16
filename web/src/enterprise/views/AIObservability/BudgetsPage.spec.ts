@@ -76,18 +76,6 @@ vi.mock("vuex", () => ({
 
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-describe("BudgetsPage streamed reads", () => {
-  it("takes each aggregate read's last streamed batch", async () => {
-    shallowMount(BudgetsPage);
-    await flushPromises();
-    const calls = executeQuery.mock.calls as unknown[][];
-    const spend = calls.find(([sql]) => String(sql).includes("gen_ai_agent_name"));
-    const unpriced = calls.find(([sql]) => String(sql).includes("'unpriced'"));
-    expect(spend?.[4]).toEqual({ replaceStreamingAggs: true });
-    expect(unpriced?.[4]).toEqual({ replaceStreamingAggs: true });
-  });
-});
-
 describe("BudgetsPage header and toolbar", () => {
   it("keeps refresh in the header, as on the Users tab, and puts New above the table", async () => {
     const w = shallowMount(BudgetsPage, {
