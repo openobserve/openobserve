@@ -18,36 +18,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <AiPageShell
     data-test="ai-users"
     :title="t('llmAttribution.users.title')"
-    :subtitle="t('llmAttribution.users.subtitle')"
     icon="group"
     :date-state="dateState"
     :last-run-at="lastRunAt"
     :is-loading="loading"
+    :view-key="[stream, agentName, env, tenant, search]"
     @date-change="onDateChange"
     @refresh="refresh"
+    @cancel="cancel"
   >
-    <div class="px-page-edge flex min-h-0 flex-1 flex-col gap-2 py-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <OSelect
-          v-model="stream"
-          :options="availableStreams.map((s) => ({ value: s, label: raw(s) }))"
-          :label="t('llmAttribution.users.stream')"
-          label-position="inside"
-          size="sm"
-          width="sm"
-          data-test="ai-users-stream"
-        />
-        <OSelect
-          v-model="agentName"
-          :options="agentNames.map((a) => ({ value: a, label: raw(a) }))"
-          :label="t('llmAttribution.users.agent')"
-          :placeholder="t('llmInsightsDrill.all')"
-          label-position="inside"
-          clearable
-          size="sm"
-          width="sm"
-          data-test="ai-users-agent"
-        />
+    <AiScopeBar
+      data-test="ai-users"
+      :mode-toggle="false"
+      :filter-mode="agentName ? 'agent' : 'stream'"
+      :active-stream="stream"
+      :stream-select-options="availableStreams.map((s) => ({ value: s, label: raw(s) }))"
+      :streams-loaded="ready"
+      :agents-loaded="ready"
+      :selected-env="env"
+      :selected-agent-name="agentName ?? ''"
+      selected-version=""
+      :selected-agent-stream="stream"
+      :show-version="false"
+      :bordered="false"
+      @update:active-stream="(v: string) => (stream = v)"
+      @update:selected-agent-stream="(v: string) => (stream = v)"
+      @update:filter-mode="(m: string) => m === 'stream' && (agentName = null)"
+    >
+      <template #trailing>
         <OSelect
           v-if="hasTenant"
           v-model="tenant"
@@ -60,21 +58,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           width="sm"
           data-test="ai-users-tenant"
         />
-        <OSearchInput
-          v-model="search"
-          :placeholder="t('llmAttribution.users.search')"
-          class="w-64"
-          data-test="ai-users-search"
-        />
-      </div>
-
+        <!-- Search and the picker wrap as one, so the picker never strands on a line of its own. -->
+        <div class="flex min-w-60 flex-1 items-center gap-2">
+          <OSearchInput
+            v-model="search"
+            class="min-w-0 flex-1"
+            :placeholder="t('llmAttribution.users.search')"
+            data-test="ai-users-search"
+          />
+          <OTableColumnToggle
+            :columns="columns"
+            :column-visibility="columnVisibility"
+            @update:column-visibility="setColumnVisibility"
+          />
+        </div>
+      </template>
+    </AiScopeBar>
+    <div class="flex min-h-0 flex-1 flex-col gap-2 pb-2">
       <div
         v-if="noStream"
         class="flex min-h-0 flex-1 items-center justify-center"
         data-test="ai-users-no-stream"
       >
         <OEmptyState
-          size="block"
+          size="hero"
           illustration="constellation"
           :title="t('llmAttribution.users.noStream')"
           :description="t('llmAttribution.users.noStreamHint')"
@@ -86,26 +93,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="ai-users-no-llm-spans"
       >
         <OEmptyState
-          size="block"
+          size="hero"
           illustration="constellation"
           :title="t('llmAttribution.users.noLlmSpans', { stream: emptyStream })"
           :description="t('llmAttribution.users.noLlmSpansHint')"
         />
       </div>
-      <template v-else>
+      <AiCancelGate v-else class="min-h-0 flex-1" data-test="ai-users-cancelled">
         <OTable
           :data="rows"
           :columns="columns"
           row-key="user_id"
           :loading="loading"
           :show-global-filter="false"
+          :default-columns="false"
+          :column-visibility="columnVisibility"
+          table-id="ai-users"
           pagination="client"
+          sort-by="cost"
+          sort-order="desc"
+          :total-count-exact="rows.length < USERS_LIMIT"
           class="min-h-0 flex-1"
           :empty-message="
             failed ? t('llmAttribution.users.loadFailed') : t('llmAttribution.users.empty')
           "
           data-test="ai-users-table"
         >
+          <template #cell-user_id="{ row }">
+            <span class="block text-xs">
+              <OUserCell :value="row.user_id" :name="shortUserId(String(row.user_id ?? ''))" />
+            </span>
+          </template>
+          <template #cell-tenant="{ row }">
+            <OTruncatedText v-if="row.tenant">{{ row.tenant }}</OTruncatedText>
+            <span v-else class="text-text-muted">—</span>
+          </template>
           <template #cell-cost="{ row }">
             <LLMCostCell
               :cost="Number(row.cost) || 0"
@@ -114,55 +136,64 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               scope="row"
               :stream="stream"
               :time-window="{ start: timeRange.startTime, end: timeRange.endTime }"
+              :status-tracked="hasCostStatus"
               :format="(c: number) => `$${formatCost(c)}`"
             />
           </template>
-          <template #cell-tokens="{ row }">{{ formatTokens(Number(row.tokens)) }}</template>
+          <template #cell-tokens="{ row }">
+            <span v-if="Number(row.tokens) > 0">{{ formatTokens(Number(row.tokens)) }}</span>
+            <span v-else class="text-text-muted">—</span>
+          </template>
           <template #cell-failure_rate="{ row }">
             {{ Number(row.failure_rate).toFixed(1) }}%
           </template>
           <template #cell-last_seen="{ row }">
-            {{ timestampToTimezoneDate(Number(row.last_seen), timezone, "yyyy-MM-dd HH:mm") }}
+            <OTimeCell
+              :value="Number(row.last_seen)"
+              mode="absolute"
+              :format="LLM_EVENT_TIME_FORMAT"
+              :timezone="timezone"
+            />
           </template>
-          <template #cell-actions="{ row }">
+          <template #cell-sessions="{ row }">
             <OButton
-              variant="outline"
+              variant="ghost-primary"
               size="xs"
-              :title="tenant ? t('llmAttribution.users.sessionsNoTenant') : undefined"
               :data-test="`ai-users-sessions-${row.user_id}`"
               @click="openSessions(row.user_id)"
             >
-              {{ t("llmAttribution.users.sessions") }}
+              <OTooltip v-if="tenant" :content="t('llmAttribution.users.sessionsNoTenant')" />
+              {{ row.sessions }}
             </OButton>
           </template>
         </OTable>
-        <span
-          v-if="!failed && !loading"
-          class="text-2xs text-text-secondary"
-          data-test="ai-users-count"
-        >
-          {{
-            rows.length >= USERS_LIMIT
-              ? t("llmAttribution.users.capped", { n: USERS_LIMIT })
-              : t("llmAttribution.users.count", { n: rows.length }, rows.length)
-          }}
-        </span>
-      </template>
+      </AiCancelGate>
     </div>
   </AiPageShell>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
+import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
+import {
+  AGENT_SCOPE_CONTEXT,
+  rememberScope,
+  storedScope,
+} from "@/enterprise/composables/useAgentScope";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 import OTable from "@/lib/core/Table/OTable.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import OTableColumnToggle from "@/lib/core/Table/sub-components/OTableColumnToggle.vue";
+import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import { useLlmPageScope } from "@/enterprise/composables/useLlmPageScope";
@@ -175,9 +206,11 @@ import {
   usersSql,
 } from "@/plugins/traces/llmAttribution";
 import LLMCostCell from "@/plugins/traces/LLMCostCell.vue";
-import { formatCost, formatTokens } from "@/utils/llmUtils";
+import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import { formatCost, formatTokens, LLM_EVENT_TIME_FORMAT, shortUserId } from "@/utils/llmUtils";
+import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { sqlEquals } from "@/utils/query/sqlFilterBuilder";
-import { timestampToTimezoneDate } from "@/utils/timezone";
 
 defineOptions({ name: "AIUsersPage" });
 
@@ -186,7 +219,7 @@ const store = useStore();
 const router = useRouter();
 const route = useRoute();
 const { getStream } = useStreams(t);
-const { executeQuery } = useLLMStreamQuery();
+const { executeQuery, executeQueryOnce, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 const {
   dateState,
   timeRange,
@@ -197,13 +230,41 @@ const {
 const {
   stream,
   agentName,
+  env,
   availableStreams,
   agentNames,
+  agents,
   scope,
   load: loadScope,
 } = useLlmPageScope(t);
-// A stream from the URL is kept when the org still has it (the loader checks).
-stream.value = typeof route.query.stream === "string" ? route.query.stream : "";
+// URL first, then the scope picked on another AI page; the loader drops a stream the org no longer has.
+const remembered = storedScope();
+stream.value =
+  typeof route.query.stream === "string" ? route.query.stream : (remembered?.stream ?? "");
+// The env was picked on that stream; the loader drops one the stream's agents never report.
+const startEnv =
+  typeof route.query.env === "string"
+    ? route.query.env
+    : remembered?.stream === stream.value
+      ? remembered.env
+      : "";
+if (startEnv) env.value = startEnv;
+
+// The shared scope row reads agents through the context useAgentScope gives the other pages.
+provide(AGENT_SCOPE_CONTEXT, {
+  agents,
+  selectedAgent: computed(
+    () =>
+      agents.value.find((a) => a.name === agentName.value && a.source_stream === stream.value) ??
+      null,
+  ),
+  selectAgentByScope: (_env: string, name: string) => {
+    agentName.value = name;
+    return true;
+  },
+  scopeEnv: env,
+  envIndependent: true,
+});
 
 const queryString = (v: unknown) => (typeof v === "string" ? v : "");
 const timezone = computed(() => store.state.timezone || "UTC");
@@ -218,6 +279,22 @@ const search = ref(queryString(route.query.q));
 // Set when the scope has loaded; the filter watchers reload only after that.
 const ready = ref(false);
 let seq = 0;
+const hasCostStatus = ref(false);
+// A range or scope change leaves the previous full-range search nothing to answer, so it is aborted.
+let inflight: AbortController | null = null;
+let loadGen = 0;
+// Keeps the rows on screen; a cancelled probe stream never settles, so it is dropped too.
+function cancel() {
+  seq++;
+  loadGen++;
+  inflight?.abort();
+  inflight = null;
+  probe = null;
+  cancelAll();
+  loading.value = false;
+  ready.value = true;
+}
+onBeforeUnmount(cancel);
 
 // The org has no LLM trace stream at all: nothing to instrument with user.id yet.
 const noStream = computed(() => ready.value && !availableStreams.value.length);
@@ -233,67 +310,75 @@ const tenantOptions = computed(() =>
   })),
 );
 
+const { columnVisibility, setColumnVisibility } = useExternalColumnToggle("ai-users");
+
 const columns: OTableColumnDef[] = [
   {
     id: "user_id",
     header: t("llmAttribution.dims.user"),
     accessorKey: "user_id",
-    size: 160,
-    minSize: 160,
+    // Starts at its floor and takes the spare width, so a narrow page keeps Last seen whole.
+    size: 112,
+    minSize: 112,
     meta: { align: "left", flex: true },
     sortable: true,
   },
   {
     id: "tenant",
+    hideable: true,
     header: t("llmAttribution.dims.tenant"),
     accessorKey: "tenant",
-    size: COL.name,
+    size: 88,
     meta: { align: "left" },
     sortable: true,
   },
   {
+    // The count opens the user's sessions, so the row needs no separate action column.
     id: "sessions",
+    hideable: true,
     header: t("llmAttribution.users.sessionsCol"),
     accessorKey: "sessions",
-    size: COL.count,
+    size: 88,
     meta: { align: "right" },
     sortable: true,
   },
   {
     id: "tokens",
+    hideable: true,
     header: t("llmAttribution.tokens"),
     accessorKey: "tokens",
-    size: COL.count,
+    size: 80,
     meta: { align: "right" },
     sortable: true,
   },
   {
     id: "cost",
+    hideable: true,
     header: t("llmAttribution.cost"),
     accessorKey: "cost",
-    size: COL.price,
+    size: 80,
     meta: { align: "right" },
     sortable: true,
   },
   {
     id: "failure_rate",
+    hideable: true,
     header: t("traces.lLMInsightsDashboard.errorRate"),
     accessorKey: "failure_rate",
     // Fits the "Error Rate" header next to its sort icon.
-    size: 120,
+    size: 92,
     meta: { align: "right" },
     sortable: true,
   },
   {
     id: "last_seen",
+    hideable: true,
     header: t("llmAttribution.users.lastSeen"),
     accessorKey: "last_seen",
-    size: COL.dateAbsolute,
+    size: COL.eventTime,
     meta: { align: "left" },
     sortable: true,
   },
-  // Pinned, so the row's Sessions button stays in reach when a narrow window scrolls the table.
-  { id: "actions", header: raw(""), isAction: true, size: 110, meta: { align: "right" } },
 ];
 
 // One probe per stream and window: a filter change reuses it, a refresh or a new range asks again.
@@ -316,11 +401,14 @@ function hasLlmSpans(name: string, startTime: number, endTime: number): Promise<
 async function reload() {
   const { startTime, endTime } = timeRange.value;
   const name = stream.value;
+  inflight?.abort();
   if (!name) {
     rows.value = [];
     return;
   }
   const mine = ++seq;
+  const controller = new AbortController();
+  inflight = controller;
   loading.value = true;
   failed.value = false;
   emptyStream.value = "";
@@ -342,17 +430,21 @@ async function reload() {
       return;
     }
     hasTenant.value = names.has(ATTRIBUTION_COLUMNS.tenant);
+    hasCostStatus.value = names.has("gen_ai_usage_cost_status");
     const narrowed = !!tenant.value || !!search.value.trim();
-    const hits = (await executeQuery(
+    // One full-range search: streamed time slices each return their own per-user rows, listing every user once per slice.
+    const hits = (await executeQueryOnce(
       usersSql(stream.value, {
         scope: scope.value,
         tenantColumn: hasTenant.value ? ATTRIBUTION_COLUMNS.tenant : null,
         tenant: tenant.value ?? undefined,
         search: search.value.trim() || undefined,
-        hasCostStatus: names.has("gen_ai_usage_cost_status"),
+        hasCostStatus: hasCostStatus.value,
       }),
       startTime,
       endTime,
+      "traces",
+      controller.signal,
     )) as any[];
     if (mine !== seq) return;
     rows.value = hits;
@@ -374,11 +466,14 @@ async function reload() {
 
 /** Filter watchers stay quiet while the scope settles, so one load runs one users query. */
 async function loadAll() {
+  const gen = ++loadGen;
   ready.value = false;
   probe = null;
   const { startTime, endTime } = timeRange.value;
   await loadScope(startTime, endTime);
-  const urlAgent = queryString(route.query.agent);
+  if (gen !== loadGen) return;
+  const urlAgent =
+    queryString(route.query.agent) || (route.query.stream ? "" : (remembered?.agent ?? ""));
   if (urlAgent && agentNames.value.includes(urlAgent)) agentName.value = urlAgent;
   await nextTick();
   ready.value = true;
@@ -403,18 +498,25 @@ function syncUrl() {
   };
   set("stream", stream.value);
   set("agent", agentName.value);
+  set("env", pickedEnv());
   set("tenant", tenant.value);
   set("q", search.value.trim());
   if (JSON.stringify(query) !== JSON.stringify(route.query)) router.replace({ query });
 }
 
+const pickedEnv = () => (env.value === ALL_AGENTS_VALUE ? "" : env.value);
+
+// Sessions reads a Stream-mode env from the shared scope and an agent's env from the URL.
 function openSessions(user: string) {
+  const picked = pickedEnv();
+  if (!agentName.value)
+    rememberScope({ stream: stream.value, agent: "", env: picked, version: "" });
   router.push({
     name: "aiSessions",
     query: {
       org_identifier: store.state.selectedOrganization?.identifier,
       ...(agentName.value
-        ? { type: "agent", agent: agentName.value }
+        ? { type: "agent", agent: agentName.value, ...(picked ? { env: picked } : {}) }
         : { type: "stream", stream: stream.value }),
       filter: sqlEquals(ATTRIBUTION_COLUMNS.user, user),
     },
@@ -443,7 +545,7 @@ watch(stream, () => {
   tenant.value = null;
   knownTenants.value = [];
 });
-watch([stream, agentName, tenant], () => {
+watch([stream, agentName, env, tenant], () => {
   if (!ready.value) return;
   syncUrl();
   reload();

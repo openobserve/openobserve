@@ -14,7 +14,6 @@
   <OPageLayout
     data-test="ai-playground-page"
     :title="t('aiObservability.nav.playground')"
-    :subtitle="t('aiObservability.subtitle.playground')"
     icon="play-circle"
     title-data-test="ai-playground-title"
     bleed
@@ -60,9 +59,10 @@
       >
         {{ t("aiObservability.playground.reset") }}
       </OButton>
+      <!-- Below lg the count would push Run all onto its own row; the header keeps one row of actions instead. -->
       <span
         v-if="!isMobile"
-        class="text-text-secondary text-xs"
+        class="text-text-secondary text-xs max-lg:hidden"
         data-test="ai-playground-window-count"
       >
         {{
@@ -112,7 +112,6 @@
         v-if="runningAll"
         variant="cancel-query"
         size="sm-action"
-        :title="t('common.cancel')"
         data-test="ai-playground-run-all-cancel-btn"
         @click="stopAll()"
       >
@@ -123,10 +122,10 @@
         variant="primary"
         size="sm-action"
         :disabled="runDisabled"
-        :title="t('aiObservability.playground.runAllTooltip')"
         data-test="ai-playground-run-all-btn"
         @click="onRunAll()"
       >
+        <OTooltip :content="t('aiObservability.playground.runAllTooltip')" />
         {{ t("aiObservability.playground.runAll") }}
       </OButton>
     </template>
@@ -309,6 +308,7 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -368,6 +368,8 @@ import {
   starterDraft,
   variantLabel,
   variantSettingsFromPrompt,
+  markPromptSource,
+  unchangedPromptSource,
   withSampledVars,
   type PlaygroundCell,
   type PlaygroundDraft,
@@ -646,6 +648,7 @@ function applyHandoff() {
     const variant = emptyVariant();
     variant.messages = promptMessages(handoff.payload);
     Object.assign(variant, variantSettingsFromPrompt(handoff.config));
+    markPromptSource(variant, handoff.entityId, handoff.version);
     Object.assign(draft, starterDraft());
     draft.variants = [variant];
     draft.provenance = { type: "prompt", label: raw(handoff.provenance.label) };
@@ -1234,16 +1237,26 @@ function openSaveAsPrompt(variantId: string) {
 function createExperiment(variantId: string) {
   const variant = draft.variants.find((candidate) => candidate.id === variantId);
   if (!variant) return;
+  // An unedited managed prompt runs by reference, which keeps its tools and response schema.
+  const source = unchangedPromptSource(variant);
   const target = aiExperimentCreateRoute(orgId.value, {
     datasetId: draft.sample?.datasetId,
-    query: {
-      provider: variant.providerId,
-      model: variant.model,
-      temperature: variant.temperature,
-      systemPrompt: variant.messages.find((message) => message.role === "system")?.content ?? "",
-      userPrompt:
-        [...variant.messages].reverse().find((message) => message.role === "user")?.content ?? "",
-    },
+    query: source
+      ? {
+          provider: variant.providerId,
+          prompt: source.id,
+          prompt_version: String(source.version),
+        }
+      : {
+          provider: variant.providerId,
+          model: variant.model,
+          temperature: variant.temperature,
+          systemPrompt:
+            variant.messages.find((message) => message.role === "system")?.content ?? "",
+          userPrompt:
+            [...variant.messages].reverse().find((message) => message.role === "user")?.content ??
+            "",
+        },
   });
   router.push(target);
 }

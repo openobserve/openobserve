@@ -81,6 +81,7 @@ vi.mock("./composables/useLLMInsights", () => ({
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStreams: mockGetStreams,
+    getStream: async () => ({ schema: [] }),
   }),
 }));
 
@@ -136,7 +137,8 @@ vi.mock("vue-i18n", () => ({
 
 vi.mock("vue-router", () => ({
   useRouter: () => ({ push: mockRouterPush, replace: vi.fn(() => Promise.resolve()) }),
-  useRoute: () => ({ name: "aiLLMInsights", query: {} }),
+  // Compare is Agent-mode-only and the page opens on All agents unless the URL asks for an agent.
+  useRoute: () => ({ name: "aiLLMInsights", query: { type: "agent" } }),
 }));
 
 vi.mock("vuex", async (importOriginal) => {
@@ -229,9 +231,7 @@ beforeEach(() => {
   mockAvailableStreams.value = [];
   mockStreamsLoaded.value = false;
   localStorage.clear();
-  // Agent mode is the module default; seed two versions of one agent so
-  // canCompare resolves true in most tests.
-  localStorage.setItem("llmInsights_filterMode", "agent");
+  // Two versions of one agent, so canCompare resolves true in most tests.
   mockGetStreams.mockResolvedValue({
     list: [{ name: "default", settings: { is_llm_stream: true } }],
   });
@@ -544,7 +544,7 @@ describe("LLMInsightsDashboard — agent variant restore", () => {
     expect(localStorage.getItem("llmInsights_versionFilter")).toBe("1.4.0");
   });
 
-  it("falls back to the first variant by name when the persisted version is gone", async () => {
+  it("falls back to All versions when the persisted version is gone", async () => {
     localStorage.setItem("llmInsights_agentFilter", "checkout-agent");
     localStorage.setItem("llmInsights_envFilter", "prod");
     localStorage.setItem("llmInsights_versionFilter", "9.9.9");
@@ -552,12 +552,12 @@ describe("LLMInsightsDashboard — agent variant restore", () => {
     await flushPromises();
     await (wrapper.vm as any).loadInsights();
     await flushPromises();
-    expect((wrapper.vm as any).selectedVersion).toBe("1.5.0");
+    expect((wrapper.vm as unknown as { selectedVersion: string }).selectedVersion).toBe("__all__");
   });
 });
 
-describe("LLMInsightsDashboard — filter mode toggle", () => {
-  it("reloads KPIs when the scope bar toggles Agent → Stream", async () => {
+describe("LLMInsightsDashboard — filter mode change", () => {
+  it("reloads KPIs when the scope bar goes back to All agents (Agent → Stream)", async () => {
     mockAvailableStreams.value = ["default"];
     mockStreamsLoaded.value = true;
     const wrapper = mountDashboard();
@@ -576,6 +576,7 @@ describe("LLMInsightsDashboard — filter mode toggle", () => {
       expect.any(Number),
       null,
       "",
+      false,
     );
   });
 });
@@ -586,7 +587,7 @@ describe("LLMInsightsDashboard — per-variant KPI cache", () => {
     await flushPromises();
     await (wrapper.vm as any).loadInsights();
     await flushPromises();
-    expect((wrapper.vm as any).selectedVersion).toBe("1.5.0");
+    expect((wrapper.vm as unknown as { selectedVersion: string }).selectedVersion).toBe("__all__");
     mockFetchAll.mockClear();
     (wrapper.vm as any).selectedVersion = "1.4.0";
     await flushPromises();
@@ -596,6 +597,7 @@ describe("LLMInsightsDashboard — per-variant KPI cache", () => {
       expect.any(Number),
       expect.objectContaining({ version: "1.4.0" }),
       "",
+      false,
     );
   });
 });

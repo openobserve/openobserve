@@ -5,6 +5,7 @@ import { createI18n } from "vue-i18n";
 import { describe, expect, it } from "vitest";
 import en from "@/locales/languages/en-US.json";
 import SpanSelectorBinding from "./SpanSelectorBinding.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
 function mountBinding() {
   const i18n = createI18n({ legacy: false, locale: "en", messages: { en } });
@@ -36,8 +37,12 @@ async function openEditor(wrapper: any) {
   await wrapper.get('[data-test="span-selector-create-scorer-1"]').trigger("click");
 }
 
+// The hint sits in the label's info tooltip, so read the tooltip content.
 function maxSpansHelp(wrapper: any) {
-  return wrapper.get('[data-test="span-selector-maximum-spans"]').text();
+  return wrapper
+    .findAllComponents(OTooltip)
+    .map((tip: { props: (key: string) => unknown }) => String(tip.props("content") ?? ""))
+    .join(" ");
 }
 
 describe("SpanSelectorBinding", () => {

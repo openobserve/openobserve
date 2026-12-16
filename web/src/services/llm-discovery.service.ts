@@ -123,6 +123,7 @@ export interface DiscoverySearchParams {
   from?: number;
   size?: number;
   queueStatus?: DiscoveryQueueStatus;
+  signal?: AbortSignal;
 }
 
 /** Unhealthy counts for all three scopes, returned on every response. */
@@ -221,6 +222,7 @@ const llmDiscoveryService = {
         from: params.from ?? 0,
         size: Math.min(params.size ?? 20, DISCOVERY_MAX_PAGE_SIZE),
       },
+      signal: params.signal,
     });
     const data = res.data ?? {};
     const list = Array.isArray(data.list) ? data.list : [];

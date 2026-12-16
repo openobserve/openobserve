@@ -373,7 +373,7 @@ describe("llmDatasetsService.list", () => {
 
     const [dataset] = await llmDatasetsService.list("acme");
 
-    expect(mockGet).toHaveBeenCalledWith("/api/acme/datasets");
+    expect(mockGet).toHaveBeenCalledWith("/api/acme/datasets", { signal: undefined });
     expect(dataset.itemCount).toBe(29);
     expect(dataset.sources).toEqual({ trace: 4, annotation: 5, manual: 20 });
     expect(dataset.globalVersion).toBe(46);

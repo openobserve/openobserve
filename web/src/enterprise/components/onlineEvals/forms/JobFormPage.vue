@@ -21,22 +21,17 @@
       </template>
       <div class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col">
         <div
-          class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 overflow-auto p-2 max-[68.75rem]:flex-[1_1_auto] [&_textarea]:max-h-50 [&_textarea]:overflow-y-auto"
+          class="p-page-edge flex min-h-0 min-w-0 flex-[6.5] flex-col gap-3 overflow-auto max-[68.75rem]:flex-[1_1_auto] [&_textarea]:max-h-50 [&_textarea]:overflow-y-auto"
         >
           <!-- Details — job identity only. Kept separate from Evaluation Target
              so each heading actually describes its fields: naming the job and
              choosing what it reads are different decisions. -->
-          <section
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+          <OFormSection
+            class="shrink-0"
+            :title="t('onlineEvals.job.detailsSection')"
             data-test="job-form-details-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.job.detailsSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <OFormInput
                   name="name"
@@ -60,30 +55,31 @@
                 />
               </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Evaluation Target -->
-          <section
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+          <OFormSection
+            class="shrink-0"
+            :title="t('onlineEvals.job.targetSection')"
             data-test="job-form-target-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.job.targetSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <OFormSelect
                   name="targetScope"
                   :label="t('onlineEvals.job.targetScopeLabel')"
                   :options="targetScopeOptions"
-                  :help-text="t(`onlineEvals.job.targetScopeHelp.${formValues.targetScope}`)"
                   size="md"
                   required
                   data-test="job-form-target-scope-select"
-                />
+                >
+                  <template #tooltip>
+                    <OTooltip
+                      :content="t(`onlineEvals.job.targetScopeHelp.${formValues.targetScope}`)"
+                      max-width="20rem"
+                    />
+                  </template>
+                </OFormSelect>
               </div>
 
               <div>
@@ -99,22 +95,17 @@
                 />
               </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Filtering — before Sampling: the pipeline filters first, then
              samples the matching subset (§OnlineEval-D15), so the form reads
              in the same order the job actually executes. -->
-          <section
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+          <OFormSection
+            class="shrink-0"
+            :title="t('onlineEvals.job.filteringSection')"
             data-test="job-form-filtering-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.job.filteringSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <JobFilterBuilder
                 name-prefix="filterGroup"
                 :target-scope="formValues.targetScope"
@@ -123,30 +114,28 @@
                 data-test="job-form-filter-builder"
               />
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Sampling -->
-          <section
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+          <OFormSection
+            class="shrink-0"
+            :title="t('onlineEvals.job.stepper.sampling')"
             data-test="job-form-sampling-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.job.stepper.sampling")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1">
                 <div>
                   <OFormSelect
                     name="samplingMode"
                     :label="t('onlineEvals.job.samplingModeLabel')"
                     :options="samplingModeOptions"
-                    :help-text="t('onlineEvals.job.samplingHelp')"
                     size="md"
                     data-test="job-form-sampling-mode-select"
-                  />
+                  >
+                    <template #tooltip>
+                      <OTooltip :content="t('onlineEvals.job.samplingHelp')" max-width="20rem" />
+                    </template>
+                  </OFormSelect>
                 </div>
 
                 <div>
@@ -166,20 +155,15 @@
                 </div>
               </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Scorers + Mapping -->
-          <section
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+          <OFormSection
+            class="shrink-0"
+            :title="t('onlineEvals.job.scorersSection')"
             data-test="job-form-scorers-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.job.scorersSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <JobScorerPicker
                 :model-value="formValues.scorerIds"
                 :target-scope="formValues.targetScope"
@@ -199,7 +183,7 @@
                 @update:span-selector-bindings="spanSelectorBindings = $event"
               />
             </div>
-          </section>
+          </OFormSection>
 
           <JobCostSection
             ref="costSection"
@@ -213,21 +197,14 @@
           />
 
           <!-- Trace/session completion -->
-          <section
+          <OFormSection
             v-if="formValues.targetScope !== 'span'"
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+            class="shrink-0"
+            :title="t('onlineEvals.job.completionSection')"
+            :info="t(`onlineEvals.job.completionHelp.${formValues.targetScope}`)"
             data-test="job-form-completion-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.job.completionSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
-              <div class="text-input-help-text text-xs leading-none">
-                {{ t(`onlineEvals.job.completionHelp.${formValues.targetScope}`) }}
-              </div>
+            <div class="flex flex-col gap-3">
               <div class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1">
                 <div>
                   <OFormInput
@@ -264,7 +241,7 @@
                 @update:group="endSignalGroup = $event"
               />
             </div>
-          </section>
+          </OFormSection>
         </div>
 
         <JobPreviewPanel
@@ -282,7 +259,7 @@
       </div>
 
       <footer
-        class="bg-surface-base border-border-default sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t px-5.5 py-3"
+        class="bg-surface-base border-border-default px-page-edge sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t py-3"
       >
         <OButton
           data-test="job-form-cancel-btn"
@@ -340,8 +317,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";

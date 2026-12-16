@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- A failed search degrades to the empty state, and only the first few scores render; the rest fold behind "+N more". -->
+<!-- A failed search says so with Retry, and only the first few scores render; the rest fold behind "+N more". -->
 <template>
   <template v-if="loading && chips.length === 0">
     <OSkeleton
@@ -22,7 +22,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="n"
       type="rect"
       animation="wave"
-      class="rounded-default me-[0.325rem] h-5.5 w-16 shrink-0"
+      class="rounded-default me-[0.325rem] w-16 shrink-0"
+      :class="dense ? 'h-4.75' : 'h-5.5'"
       :data-test="`trace-score-chips-skeleton-${n}`"
     />
   </template>
@@ -37,13 +38,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OTag
       type="metricChip"
-      class="text-2xs bg-surface-base border-border-default border-s-badge-success-ol-border hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
+      class="text-2xs bg-surface-base border-border-default hover:bg-surface-panel me-[0.325rem] shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
+      :class="[
+        chip.failing ? 'border-s-badge-amber-ol-border' : 'border-s-badge-success-ol-border',
+        dense ? 'h-4.75' : 'h-5.5',
+      ]"
       :data-test="`trace-score-chip-${chip.key}`"
+      :data-failing="chip.failing ? '' : undefined"
     >
       <template #icon><OIcon name="task-alt" size="xs" /></template>
-      <span class="text-3xs text-text-secondary me-0.75 max-w-20 truncate font-medium">{{
-        chip.label
-      }}</span>
+      <span
+        class="text-3xs text-text-secondary me-0.75 font-medium"
+        :class="run ? 'whitespace-nowrap' : 'max-w-20 truncate'"
+        >{{ chip.label }}</span
+      >
       <span class="text-3xs text-text-body font-semibold">{{ chip.value }}</span>
     </OTag>
 
@@ -57,7 +65,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTag
         type="metricChip"
         clickable
-        class="text-2xs bg-surface-base border-border-default hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 cursor-pointer border border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
+        class="text-2xs bg-surface-base border-border-default hover:bg-surface-panel me-[0.325rem] shrink-0 cursor-pointer border border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
+        :class="dense ? 'h-4.75' : 'h-5.5'"
         data-test="trace-score-chips-overflow"
       >
         <span class="text-3xs text-text-body font-semibold">{{
@@ -90,7 +99,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
   </ODropdown>
 
-  <slot v-if="!loading && chips.length === 0" name="empty" />
+  <ScoreLoadFailed
+    v-if="!loading && failed"
+    data-test-prefix="trace-score-chips"
+    @retry="refresh"
+  />
+  <slot v-else-if="!loading && chips.length === 0" name="empty" />
 </template>
 
 <script setup lang="ts">
@@ -102,6 +116,7 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { useI18nTyped } from "@/types/i18n";
 import TraceScoreDetail from "./TraceScoreDetail.vue";
+import ScoreLoadFailed from "./ScoreLoadFailed.vue";
 import { useTraceScoreChips } from "./composables/useTraceScoreChips";
 import type { TraceScoreScope } from "./utils/traceScoreSql";
 
@@ -110,6 +125,9 @@ const MAX_VISIBLE_CHIPS = 2;
 
 const { t } = useI18nTyped();
 
+/** Failing judges sort first, so three keep the verdict in view without overflowing a drawer header. */
+const MAX_VISIBLE_RUN_CHIPS = 3;
+
 const props = defineProps<{
   /** Picks the `_llm_scores` column matched: `span_id` for "span", `trace_id` for "trace". */
   scope: TraceScoreScope;
@@ -117,12 +135,28 @@ const props = defineProps<{
   targetId: string;
   /** Lower bound of the search window; the upper bound is "now", since scores land well after the trace. */
   startTimeUs: number;
+  /** The trace header: only whole-run scores, failing first, with full judge names. */
+  run?: boolean;
+  /** Matches the 1.1875rem count chips of a fixed-height subtitle band. */
+  dense?: boolean;
+  /** Overrides how many chips show before "+N more", for a header with less room. */
+  maxVisible?: number;
 }>();
 
-const { chips, loading, load } = useTraceScoreChips();
+const { chips: loaded, loading, failed, load } = useTraceScoreChips();
 
-const visibleChips = computed(() => chips.value.slice(0, MAX_VISIBLE_CHIPS));
-const overflowCount = computed(() => Math.max(0, chips.value.length - MAX_VISIBLE_CHIPS));
+const chips = computed(() =>
+  props.run
+    ? loaded.value
+        .filter((chip) => chip.scope === "trace")
+        .sort((a, b) => Number(!!b.failing) - Number(!!a.failing))
+    : loaded.value,
+);
+const maxVisible = computed(
+  () => props.maxVisible ?? (props.run ? MAX_VISIBLE_RUN_CHIPS : MAX_VISIBLE_CHIPS),
+);
+const visibleChips = computed(() => chips.value.slice(0, maxVisible.value));
+const overflowCount = computed(() => Math.max(0, chips.value.length - maxVisible.value));
 
 watch(
   () => [props.scope, props.targetId, props.startTimeUs] as const,

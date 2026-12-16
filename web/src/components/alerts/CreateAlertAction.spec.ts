@@ -238,6 +238,14 @@ describe("CreateAlertAction", () => {
     },
   );
 
+  it("sizes the icon variant like the other table row icons, locked or not", () => {
+    wrapper = mount(CreateAlertAction, {
+      props: { source: "logs", build: vi.fn(prefill), variant: "icon" },
+      global: { plugins: [i18n], stubs: { ...stubs, OButton: false } },
+    });
+    expect(wrapper.findComponent(OButton).props("size")).toBe("icon-sm");
+  });
+
   it.each(["button", "toolbar", "icon"])(
     "keeps the unavailable %s focusable, described and inactive",
     async (variant) => {
@@ -355,6 +363,7 @@ describe("CreateAlertAction", () => {
         const button = tooltip.find("span.inline-flex").findComponent({ name: "OButton" });
         expect(button.find("button").attributes("disabled")).toBeDefined();
         expect(button.props("iconLeft")).toBe("lock");
+        if (variant === "icon") expect(button.attributes("size")).toBe("icon-sm");
       },
     );
 

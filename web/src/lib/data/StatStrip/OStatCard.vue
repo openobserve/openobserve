@@ -36,6 +36,8 @@ const props = withDefaults(
   defineProps<{
     /** Puts the label under the value, so a narrow tile keeps its full label. */
     stacked?: boolean;
+    /** Label above a large value with no proportion bar, for a detail view's summary tiles. */
+    labelTop?: boolean;
     label?: I18nText;
     value?: string | number;
     /**
@@ -63,6 +65,8 @@ const props = withDefaults(
     quiet?: boolean;
     /** What clicking the chip does, when the strip knows better than "show only". */
     hint?: I18nText;
+    /** What the chip counts; shares the chip's one tooltip with the click hint. */
+    description?: I18nText;
     /** Set by OStatStrip: `chip` for a filter toggle, `kpi` for a flat inline stat. */
     variant?: StatCardVariant;
     /** Placeholder for the value until it first arrives; a 0 shown meanwhile reads as a real count. */
@@ -231,7 +235,8 @@ const trendClass = computed(() =>
         : variant === 'kpi'
           ? 'h-5 shrink-0 items-center gap-1.5 whitespace-nowrap'
           : [
-              'rounded-default bg-surface-base flex-col justify-center gap-1 overflow-hidden border px-2.5 py-1 max-lg:px-1.5',
+              'rounded-default bg-surface-base flex-col justify-center overflow-hidden border',
+              labelTop ? 'gap-2 px-3.5 py-3' : 'gap-1 px-2.5 py-1 max-lg:px-1.5',
               selected ? 'border-accent' : 'border-border-default',
               clickable && !selected ? 'hover:border-accent' : '',
             ],
@@ -290,7 +295,13 @@ const trendClass = computed(() =>
         <slot v-else name="value">{{ displayValue }}</slot>
         <OTooltip v-if="exactTitle" :content="exactTitle" />
       </span>
-      <OTooltip v-if="chipTooltip" :content="chipTooltip" />
+      <OTooltip v-if="description" data-test="o-stat-card-chip-tooltip">
+        <template #content>
+          <div>{{ description }}</div>
+          <div v-if="chipTooltip" class="mt-1 opacity-75">{{ chipTooltip }}</div>
+        </template>
+      </OTooltip>
+      <OTooltip v-else-if="chipTooltip" :content="chipTooltip" />
     </template>
     <template v-else-if="variant === 'kpi'">
       <span
@@ -343,6 +354,24 @@ const trendClass = computed(() =>
       <OTruncatedText v-else-if="sub" class="text-text-label text-2xs leading-5">{{
         sub
       }}</OTruncatedText>
+    </template>
+    <template v-else-if="labelTop">
+      <OTruncatedText v-if="label" class="text-text-secondary text-xs font-medium">{{
+        label
+      }}</OTruncatedText>
+      <span
+        class="text-2xl leading-none font-semibold whitespace-nowrap tabular-nums max-lg:text-lg"
+        :class="isMuted ? 'text-text-muted' : tc.value"
+      >
+        <OSkeleton
+          v-if="loading"
+          type="text"
+          class="block h-6 w-12 max-lg:h-4.5 max-lg:w-6"
+          data-test="o-stat-card-value-skeleton"
+        />
+        <slot v-else name="value">{{ displayValue }}</slot>
+        <OTooltip v-if="exactTitle" :content="exactTitle" />
+      </span>
     </template>
     <template v-else>
       <div class="flex min-w-0 items-center justify-between gap-2">

@@ -35,11 +35,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #trigger>
         <span class="flex min-w-0 items-center gap-1" data-test="traces-group-by-chip-value">
           <template v-if="modelValue">
-            <span
-              class="max-w-56 truncate"
-              :title="modelValue"
-              data-test="traces-group-by-chip-field"
-            >
+            <span class="max-w-56 truncate" data-test="traces-group-by-chip-field">
+              <OTooltip overflow-only />
               {{ t("traces.groups.grouped", { field: raw(modelValue) }) }}
             </span>
             <span
@@ -76,6 +73,7 @@ import { GROUPS_LIMIT } from "@/utils/traces/tracesGroups";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
 const props = withDefaults(
   defineProps<{

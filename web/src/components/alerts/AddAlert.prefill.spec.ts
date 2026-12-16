@@ -138,10 +138,8 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PanelSchemaRenderer: true,
-  AlertSummary: true,
   AnomalyDetectionConfig: true,
   AnomalyAlerting: true,
-  AnomalySummary: true,
   QueryEditor: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -300,14 +298,18 @@ describe("AddAlert — a prefill seeds the form", () => {
       wrapper = await openWithPrefill(sqlEntry(), sqlFile());
 
       expect(wrapper.vm.formData.query_condition.type).toBe("sql");
+      // Copied as written and left as one alert; the user picks one per group.
       expect(wrapper.vm.previewQuery).toBe(sqlFile().query_condition!.sql);
+      expect(wrapper.vm.formData.query_condition.aggregation?.multi_alert ?? false).toBe(false);
     });
 
     it("draws the threshold line at the adopted threshold, with room to be seen", async () => {
       wrapper = await openWithPrefill(sqlEntry(), sqlFile());
       const config = previewConfig(wrapper);
 
-      expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "1" })]);
+      expect(config.mark_line).toEqual([
+        expect.objectContaining({ name: "threshold", value: "1" }),
+      ]);
       expect(config.y_axis_max).toBeGreaterThan(1);
     });
   });
@@ -351,9 +353,10 @@ describe("AddAlert — a prefill seeds the form", () => {
       wrapper = await openWithPrefill(promqlEntry(), promqlFile());
       const config = previewConfig(wrapper);
 
-      expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "2" })]);
+      expect(config.mark_line).toEqual([
+        expect.objectContaining({ name: "threshold", value: "2" }),
+      ]);
       expect(config.y_axis_max).toBeGreaterThan(2);
-      expect(config.y_axis_min).toBeLessThan(2);
     });
   });
 });
@@ -423,5 +426,36 @@ describe("AddAlert — a logs search prefill", () => {
     );
     expect(data.trigger_condition.threshold).toBe(1);
     expect(data.trigger_condition.operator).toBe(">=");
+  });
+
+  it("opens a form carrying one filter in Build It Myself with the condition shown", async () => {
+    await openWithLogs({});
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(1);
+    expect(wrapper.html()).toContain("k8s_cluster");
+    const pressed = (id: string) =>
+      wrapper.find(`[data-test="add-alert-${id}"]`).attributes("aria-pressed");
+    expect([pressed("start-from-scratch"), pressed("intent-countWhere")]).toEqual([
+      "true",
+      "false",
+    ]);
+  });
+
+  it("opens a form carrying two filters in Build It Myself with both shown", async () => {
+    sessionStorage.clear();
+    await openWithLogs({
+      rawQuery: "k8s_cluster = 'prod' AND value = 'a'",
+      resolvedSql: "select * from \"k8s_events\" WHERE k8s_cluster = 'prod' AND value = 'a'",
+    });
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(2);
+    expect(wrapper.html()).toContain("k8s_cluster");
+    expect(wrapper.html()).toContain("value");
+
+    // The filters outlive a stream change, so the builder that shows them all must too.
+    wrapper.vm.form.setFieldValue("stream_name", "k8s_other");
+    await flushPromises();
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(2);
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
   });
 });

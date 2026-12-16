@@ -32,6 +32,7 @@ import {
   type ErrorDiff,
 } from "@/services/gen-ai-agent-mapping.service";
 import { useLLMInsights } from "./useLLMInsights";
+import { cancelQueriesOnServer } from "./useLLMStreamQuery";
 import {
   resolveCompareWindows,
   type AlignMode,
@@ -388,6 +389,10 @@ export function useVersionCompare() {
       // The transport drops its callbacks on cancel, so settle here; run() sees it is stale.
       settle();
     });
+    cancelQueriesOnServer(
+      store.state.selectedOrganization?.identifier,
+      settles.map(([traceId]) => traceId),
+    );
     armA.cancelAll();
     armB.cancelAll();
   }
