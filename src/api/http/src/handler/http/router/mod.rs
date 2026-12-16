@@ -2138,6 +2138,7 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/live_stream", get(autoresolve::runs::get_run_live_stream))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/approve", post(autoresolve::runs::approve_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/decline", post(autoresolve::runs::decline_run))
+        .route("/v2/{org_id}/autoresolve/runs/{run_id}/unblock", post(autoresolve::runs::unblock_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/replan", post(autoresolve::runs::replan_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/verdict", post(autoresolve::runs::post_verdict))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/add_connection", post(autoresolve::runs::add_connection))
@@ -2147,6 +2148,7 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result", post(autoresolve::internal::post_step_result))
         .route("/v2/{org_id}/autoresolve/saved", get(autoresolve::saved::list_saved).post(autoresolve::saved::create_saved))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}", get(autoresolve::saved::get_saved).put(autoresolve::saved::update_saved).delete(autoresolve::saved::delete_saved))
+        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop", post(autoresolve::saved::stop_standing))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers", post(autoresolve::saved::add_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers/{trigger_id}", put(autoresolve::saved::set_saved_trigger_enabled).delete(autoresolve::saved::remove_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/run", post(autoresolve::saved::run_saved))
@@ -8610,6 +8612,7 @@ mod tests {
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/approve",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/decline",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/run",
+            "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
         ]);
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }

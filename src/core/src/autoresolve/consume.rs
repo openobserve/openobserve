@@ -673,8 +673,8 @@ mod tests {
     use super::*;
     use crate::autoresolve::{
         ConnectionSource,
-        approve::{ApproverFacts, Holders, approve_with},
-        test_support::{ORG, RecordingTurns, memory_db, new_run},
+        approve::approve_with,
+        test_support::{Admins, ORG, RecordingTurns, memory_db, new_run},
     };
 
     const RUN: &str = "run1";
@@ -693,44 +693,6 @@ mod tests {
             key: &str,
         ) -> anyhow::Result<Option<AutoResolveConnection>> {
             Ok(self.0.clone().filter(|c| c.id == key || c.name == key))
-        }
-    }
-
-    /// Everyone is an org admin.
-    struct Admins;
-
-    #[async_trait::async_trait]
-    impl ApproverFacts for Admins {
-        async fn is_root(&self, _email: &str) -> bool {
-            false
-        }
-
-        async fn is_org_admin(&self, _org: &str, _email: &str) -> bool {
-            true
-        }
-
-        fn openfga_on(&self) -> bool {
-            true
-        }
-
-        fn checks_bypassed(&self) -> bool {
-            false
-        }
-
-        async fn holds(&self, _org: &str, _email: &str, _conn: &str) -> anyhow::Result<bool> {
-            Ok(false)
-        }
-
-        async fn has_module_access(&self, _org: &str, _email: &str) -> anyhow::Result<bool> {
-            Ok(true)
-        }
-
-        async fn may_edit_module(&self, _org: &str, _email: &str) -> anyhow::Result<bool> {
-            Ok(true)
-        }
-
-        async fn holders(&self, _org: &str, _ids: &[String]) -> anyhow::Result<Holders> {
-            Ok(Holders::default())
         }
     }
 
@@ -1310,9 +1272,16 @@ mod tests {
         let done: Vec<(String, Option<String>)> = h.states(2).await;
         assert_eq!(done[0], state("done", None));
         let fingerprint = h.run().await.plan_fingerprint.unwrap();
-        approve_with(&h.seams(), ORG, RUN, "ada@example.com", "A", &fingerprint)
-            .await
-            .unwrap();
+        approve_with(
+            &h.seams(),
+            ORG,
+            RUN,
+            "ada@example.com",
+            ("A", &fingerprint),
+            false,
+        )
+        .await
+        .unwrap();
         let steps = h.steps().await;
         let id_of = |seq: i32| {
             let s = steps
