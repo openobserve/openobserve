@@ -540,8 +540,14 @@ export default defineComponent({
       type: Function as PropType<() => boolean>,
       default: null,
     },
+    /** Set above 0, `fit-height` reports the height that shows this many rows of the content (wrapped lines count). */
+    growRows: {
+      type: Number,
+      default: 0,
+    },
   },
   emits: [
+    "fit-height",
     "update-query",
     "user-edit",
     "run-query",
@@ -675,9 +681,11 @@ export default defineComponent({
     );
     const syncFilterAssist = () => {
       if (!editorObj || !monaco) return;
-      const wanted =
-        props.filterAssist && props.filterMode && props.language === "sql" && !props.readOnly;
-      if (wanted === !!filterAssist) return;
+      const wanted = props.filterAssist && props.language === "sql" && !props.readOnly;
+      if (wanted === !!filterAssist) {
+        filterAssist?.sync();
+        return;
+      }
       filterAssistList.on = wanted;
       if (filterAssist) {
         filterAssist.dispose();
@@ -692,6 +700,7 @@ export default defineComponent({
         resolveValues: () => (props.fieldValueResolver as FieldValueResolver | null) ?? null,
         fullTextSearch: () => props.fullTextSearch,
         isStatement: startsStatement,
+        filterMode: () => props.filterMode,
         say: (key, params, plural) =>
           plural === undefined
             ? (t as any)(key, params ?? {})
@@ -1208,6 +1217,20 @@ export default defineComponent({
         }
         commitModelChange(e);
       });
+
+      // Both heights come from the page at one moment, so a container still resizing gives no stale gap.
+      const reportFit = () => {
+        const box = (editorRef.value as HTMLElement | null)?.getBoundingClientRect().height;
+        if (!editorObj || !box) return;
+        const lineHeight = editorObj.getOption(monaco.editor.EditorOption.lineHeight);
+        const padding = editorObj.getOption(monaco.editor.EditorOption.padding);
+        const most = props.growRows * lineHeight + padding.top + padding.bottom;
+        emit("fit-height", Math.min(editorObj.getContentHeight(), most), box);
+      };
+      if (props.growRows > 0) {
+        editorObj.onDidContentSizeChange(reportFit);
+        editorObj.onDidLayoutChange(reportFit);
+      }
 
       // Fires on the text area's own blur. onDidBlurEditorWidget waits a timer tick, so a fast click on Run reads the previous query.
       editorObj.onDidBlurEditorText(() => {
@@ -2104,7 +2127,7 @@ export default defineComponent({
             isCaretInComment(model, position, textUntilPosition) ||
             (language === "sql" && literalStateAtEnd(textUntilPosition) === "comment");
           if (inComment) return { suggestions: [] };
-          const assisted = config.filterAssist()?.provide(model, position, token);
+          const assisted = config.filterAssist()?.provide(model, position, token, context);
           if (assisted) return assisted;
           const offTrigger =
             language === "sql" &&
