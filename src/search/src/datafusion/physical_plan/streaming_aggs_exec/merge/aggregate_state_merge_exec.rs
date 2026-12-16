@@ -25,8 +25,8 @@ use datafusion::{
     execution::{SendableRecordBatchStream, TaskContext},
     physical_expr::{PhysicalExpr, expressions::Column},
     physical_plan::{
-        DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
-        PlanProperties,
+        DisplayAs, DisplayFormatType, Distribution, ExecutionPlan, ExecutionPlanProperties,
+        Partitioning, PlanProperties,
         aggregates::AggregateExec,
         coalesce_partitions::CoalescePartitionsExec,
         execution_plan::{Boundedness, EmissionType},
@@ -47,6 +47,9 @@ pub struct AggregateStateMergeExec {
     /// Cache holding plan properties like equivalences, output partitioning etc.
     cache: Arc<PlanProperties>,
     aggregate: Arc<AggregateExec>,
+    /// One row per group holds only if the input is hash-partitioned by these keys (one
+    /// partition when empty); declaring it lets the sanity check catch a removed repartition.
+    keys: Vec<Arc<dyn PhysicalExpr>>,
 }
 
 impl AggregateStateMergeExec {
@@ -55,6 +58,7 @@ impl AggregateStateMergeExec {
         streaming_id: String,
         input: Arc<dyn ExecutionPlan>,
         aggregate: Arc<AggregateExec>,
+        keys: Vec<Arc<dyn PhysicalExpr>>,
     ) -> Self {
         // Merging keeps every group in its input partition, so the partitioning still holds.
         let mut eq_properties = input.equivalence_properties().clone();
@@ -70,6 +74,7 @@ impl AggregateStateMergeExec {
             input,
             cache,
             aggregate,
+            keys,
         }
     }
 }
@@ -124,7 +129,16 @@ impl ExecutionPlan for AggregateStateMergeExec {
             self.streaming_id.clone(),
             Arc::clone(input),
             Arc::clone(&self.aggregate),
+            self.keys.clone(),
         )))
+    }
+
+    fn required_input_distribution(&self) -> Vec<Distribution> {
+        if self.keys.is_empty() {
+            vec![Distribution::SinglePartition]
+        } else {
+            vec![Distribution::KeyPartitioned(self.keys.clone())]
+        }
     }
 
     fn execute(
@@ -172,13 +186,14 @@ pub fn merge_states(
     } else {
         Arc::new(RepartitionExec::try_new(
             input,
-            Partitioning::Hash(keys, partitions),
+            Partitioning::Hash(keys.clone(), partitions),
         )?)
     };
     Ok(Arc::new(AggregateStateMergeExec::new(
         streaming_id.to_string(),
         input,
         aggregate,
+        keys,
     )))
 }
 
@@ -242,7 +257,9 @@ mod tests {
     };
     use datafusion::{
         common::{ScalarValue, tree_node::TreeNode},
+        config::ConfigOptions,
         datasource::{MemTable, memory::MemorySourceConfig},
+        physical_optimizer::sanity_checker::check_plan_tree_sanity,
         physical_plan::{
             ChildrenPropertiesMode, ReplaceChildrenOptions, aggregates::AggregateMode, collect,
         },
@@ -461,6 +478,48 @@ mod tests {
         let merged = merge(&ctx, &final_agg, states).await?;
         assert_eq!(num_rows(&merged), expected.len());
         assert_eq!(finalize(&ctx, &final_agg, merged).await?, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_sanity_check_requires_the_merge_partitioning() -> Result<()> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("g", DataType::Utf8, true),
+            Field::new("v", DataType::Int64, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringArray::from(vec!["a", "b", "a", "c"])),
+                Arc::new(Int64Array::from(vec![1, 2, 3, 4])),
+            ],
+        )?;
+        let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(2));
+        let parts = vec![vec![batch.slice(0, 2)], vec![batch.slice(2, 2)]];
+        ctx.register_table("t", Arc::new(MemTable::try_new(schema, parts)?))?;
+        let options = ConfigOptions::default().optimizer;
+
+        for sql in ["SELECT g, SUM(v) FROM t GROUP BY g", "SELECT SUM(v) FROM t"] {
+            let plan = ctx.sql(sql).await?.create_physical_plan().await?;
+            let final_agg = find_aggregate(&plan, false);
+            let input = MemorySourceConfig::try_new_exec(
+                &[vec![], vec![]],
+                final_agg.input().schema(),
+                None,
+            )?;
+            let merge = merge_states("sanity", input.clone(), final_agg, 3)?;
+            check_plan_tree_sanity(&merge, &options)?;
+
+            let round_robin: Arc<dyn ExecutionPlan> = Arc::new(RepartitionExec::try_new(
+                input,
+                Partitioning::RoundRobinBatch(3),
+            )?);
+            let broken = merge.replace_children(
+                vec![round_robin],
+                ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
+            )?;
+            assert!(check_plan_tree_sanity(&broken, &options).is_err(), "{sql}");
+        }
         Ok(())
     }
 }
