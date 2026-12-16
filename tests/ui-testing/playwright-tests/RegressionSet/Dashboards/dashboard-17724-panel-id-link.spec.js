@@ -42,6 +42,43 @@ test.describe('Dashboard link with a panelId (#17724)', {
     await pm.dashboardPanelLink.expectTabSelected(SECOND_TAB);
   });
 
+  test('Escape closes the linked View Panel, and a later tab switch does not put panelId back', async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    await navigateToBase(page);
+    const pm = new PageManager(page);
+    const dashboardId = await createTwoTabDashboard();
+
+    await pm.dashboardPanelLink.openLink(ORG(), dashboardId, { tab: 'default', panelId: 'p_first' });
+    await pm.dashboardPanelLink.expectViewPanelOn('p_first');
+    await pm.dashboardPanelLink.expectUrlPanelId('p_first');
+
+    await pm.dashboardPanelLink.closeViewPanelWithEscape();
+    await pm.dashboardPanelLink.expectUrlPanelId(null);
+
+    await pm.dashboardPanelLink.selectTab(SECOND_TAB);
+    await pm.dashboardPanelLink.expectOnDashboardWithoutViewPanel('p_second');
+  });
+
+  // The editor's own route carries panelId, so its return to the dashboard must leave it out.
+  test('Discard and Save in the panel editor return to the dashboard without opening View Panel', async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    await navigateToBase(page);
+    const pm = new PageManager(page);
+    const dashboardId = await createTwoTabDashboard();
+
+    await pm.dashboardPanelLink.openLink(ORG(), dashboardId, { tab: 'default' });
+    await pm.dashboardPanelLink.expectPanelVisible('p_first');
+
+    await pm.dashboardPanelLink.openEditorFromPanelMenu('p_first');
+    await pm.dashboardPanelLink.expectUrlPanelId('p_first');
+    await pm.dashboardPanelLink.discardEditor();
+    await pm.dashboardPanelLink.expectOnDashboardWithoutViewPanel('p_first');
+
+    await pm.dashboardPanelLink.openEditorFromPanelMenu('p_first');
+    await pm.dashboardPanelLink.saveEditor();
+    await pm.dashboardPanelLink.expectOnDashboardWithoutViewPanel('p_first');
+  });
+
   test('opens the dashboard as usual, with a warning, when the linked panel is not on it', async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
