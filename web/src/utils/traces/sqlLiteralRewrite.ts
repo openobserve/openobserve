@@ -28,10 +28,26 @@ const scanLiterals = (sql: string): LiteralSpan[] | null => {
   let i = 0;
   while (i < sql.length) {
     const ch = sql[i];
-    if (ch === '"' || ch === "`") {
-      const close = sql.indexOf(ch, i + 1);
+    if (ch === "-" && sql[i + 1] === "-") {
+      const eol = sql.indexOf("\n", i + 2);
+      if (eol === -1) break;
+      i = eol + 1;
+    } else if (ch === "/" && sql[i + 1] === "*") {
+      const close = sql.indexOf("*/", i + 2);
       if (close === -1) return null;
-      i = close + 1;
+      i = close + 2;
+    } else if (ch === '"' || ch === "`") {
+      let j = i + 1;
+      for (;;) {
+        if (j >= sql.length) return null;
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) j += 2;
+          else break;
+        } else {
+          j += 1;
+        }
+      }
+      i = j + 1;
     } else if (ch === "'") {
       let j = i + 1;
       for (;;) {
