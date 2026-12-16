@@ -280,9 +280,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OToggleGroupItem>
             </OToggleGroup>
           </div>
-          <OSnapScroll
+          <AlertSectionScroll
             v-show="formTab === 'condition'"
-            ref="snapScrollRef"
+            ref="sectionScrollRef"
             v-model:active="activeSection"
             class="min-h-0 min-w-0 flex-1 max-lg:flex-none lg:[container-type:size] lg:scroll-pb-12 lg:overflow-y-auto lg:overscroll-contain"
             data-tab-pane="condition"
@@ -913,7 +913,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </AlertOptionalGroup>
               </div>
             </AlertFormSection>
-          </OSnapScroll>
+          </AlertSectionScroll>
           <!-- Optional settings the sections do not show teleport into these slots; one control, one home. -->
           <div
             v-show="formTab === 'advanced'"
@@ -1418,7 +1418,7 @@ import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
 import CompositeAlertForm from "./composite/CompositeAlertForm.vue";
 import { childOptionsFrom } from "./composite/expression";
 import alertsService from "@/services/alerts";
-import OSnapScroll from "@/lib/core/SnapScroll/OSnapScroll.vue";
+import AlertSectionScroll from "./AlertSectionScroll.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import AlertStreamContents from "./AlertStreamContents.vue";
 import AlertStreamOption from "./AlertStreamOption.vue";
@@ -1510,7 +1510,6 @@ import {
 } from "@/composables/alerts/useAlertFormSections";
 import { shownFieldError } from "@/composables/alerts/shownFieldError";
 import useBreakpoint from "@/composables/useBreakpoint";
-import type { OSnapScrollExpose } from "@/lib/core/SnapScroll/OSnapScroll.types";
 import AlertEditStatus from "./AlertEditStatus.vue";
 import AlertEditActions from "./AlertEditActions.vue";
 import AlertUnsavedChanges from "./AlertUnsavedChanges.vue";
@@ -1609,7 +1608,7 @@ export default defineComponent({
     AiEntryButton: defineAsyncComponent(
       () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
-    OSnapScroll,
+    AlertSectionScroll,
     OSettingRow,
     AlertStreamContents,
     AlertStreamOption,
@@ -1643,7 +1642,7 @@ export default defineComponent({
       }
       emit(event as Parameters<typeof emit>[0], ...args);
     }) as AlertFormEmit;
-    const snapScrollRef = ref<OSnapScrollExpose | null>(null);
+    const sectionScrollRef = ref<InstanceType<typeof AlertSectionScroll> | null>(null);
     // Alert Rules holds the three sections; Advanced holds the optional settings they do not show.
     const formTab = ref<"condition" | "advanced">("condition");
     const formTabs = computed(() => [
@@ -1667,14 +1666,14 @@ export default defineComponent({
       const known = ALERT_SECTIONS.some((s) => s.id === requested) ? requested : "condition";
       const id =
         known === "condition" && alertForm.formData.value.is_real_time === "true" ? "watch" : known;
-      snapScrollRef.value?.scrollToSection(id);
+      sectionScrollRef.value?.scrollToSection(id);
     };
     const alertForm = useAlertForm(props, formEmit, {
       showSection: goToSection,
       showTab: (tab) => (formTab.value = tab === "advanced" ? "advanced" : "condition"),
       revealControl: (el) => {
         openOptionalAround(el);
-        snapScrollRef.value?.revealElement(el);
+        sectionScrollRef.value?.revealElement(el);
       },
       heldSaveSection: () => {
         if (compositeNeedsChildren.value) {
@@ -2480,7 +2479,7 @@ export default defineComponent({
       reveal: (el) => {
         if (formTab.value === "advanced") return el.scrollIntoView({ block: "center" });
         openOptionalAround(el);
-        snapScrollRef.value?.revealElement(el);
+        sectionScrollRef.value?.revealElement(el);
       },
     });
 
@@ -2528,7 +2527,7 @@ export default defineComponent({
 
     provide(ALERT_FORM_CONTEXT_KEY, {
       goToSection,
-      reveal: (el: HTMLElement) => snapScrollRef.value?.revealElement(el),
+      reveal: (el: HTMLElement) => sectionScrollRef.value?.revealElement(el),
       openSetting: settingFind.select,
       conditionNote: ref(null),
       thresholdGuide: shallowRef(null),
@@ -3120,7 +3119,7 @@ export default defineComponent({
       } else if (onPromql) queryConfig?.updateTab?.("custom");
       void nextTick(() => {
         const row = document.querySelector<HTMLElement>('[data-test="add-alert-watch-row-watch"]');
-        if (row) snapScrollRef.value?.revealElement(row);
+        if (row) sectionScrollRef.value?.revealElement(row);
       });
     };
 
@@ -3265,7 +3264,7 @@ export default defineComponent({
       issueSections,
       goToSaveReason,
       lgUp,
-      snapScrollRef,
+      sectionScrollRef,
       activeSection,
       isEditing,
       sectionLockedText,

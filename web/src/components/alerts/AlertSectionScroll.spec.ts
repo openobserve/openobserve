@@ -3,15 +3,14 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { h } from "vue";
-import OSnapScroll from "./OSnapScroll.vue";
-import type { OSnapScrollExpose } from "./OSnapScroll.types";
+import AlertSectionScroll from "./AlertSectionScroll.vue";
 
 const tops: Record<string, number> = { one: 0, two: 400, three: 800 };
 
 const rect = (top: number) =>
   ({ top, bottom: top + 300, left: 0, right: 0, height: 300 }) as DOMRect;
 
-describe("OSnapScroll", () => {
+describe("AlertSectionScroll", () => {
   let wrapper: VueWrapper | null = null;
   afterEach(() => {
     wrapper?.unmount();
@@ -19,14 +18,14 @@ describe("OSnapScroll", () => {
   });
 
   const mountScroll = (scrollTop = 0) => {
-    wrapper = mount(OSnapScroll, {
+    wrapper = mount(AlertSectionScroll, {
       attachTo: document.body,
       slots: {
         default: () =>
           Object.keys(tops).map((id) => h("section", { "data-snap-section": id, id }, id)),
       },
     });
-    const root = wrapper.find('[data-test="o-snap-scroll"]').element as HTMLElement;
+    const root = wrapper.find('[data-test="alert-section-scroll"]').element as HTMLElement;
     for (const [id, top] of Object.entries(tops)) {
       root.querySelector<HTMLElement>(`#${id}`)!.getBoundingClientRect = () =>
         rect(top - scrollTop);
@@ -34,7 +33,12 @@ describe("OSnapScroll", () => {
     const three = root.querySelector<HTMLElement>("#three")!;
     const scrollIntoView = vi.fn();
     three.scrollIntoView = scrollIntoView;
-    return { root, three, scrollIntoView, vm: wrapper.vm as unknown as OSnapScrollExpose };
+    return {
+      root,
+      three,
+      scrollIntoView,
+      vm: wrapper.vm as unknown as InstanceType<typeof AlertSectionScroll>,
+    };
   };
 
   it("scrolls a section's start to the top on request", () => {

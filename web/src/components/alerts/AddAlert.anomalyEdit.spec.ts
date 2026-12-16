@@ -312,7 +312,7 @@ describe("AddAlert — anomaly save gates", () => {
     wrapper.vm.anomalyStep2Ref = { validate: async () => true };
     wrapper.vm.anomalyConfig.alert_window_fire_pct = 150;
     const scrollToSection = vi.fn();
-    wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+    wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
     await wrapper.vm.saveAnomalyDetection();
 

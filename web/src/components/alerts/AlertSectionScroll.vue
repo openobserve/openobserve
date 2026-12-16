@@ -1,19 +1,15 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 
+<!-- Tracks which form section is in view and scrolls to one: children mark it with `data-snap-section`, its heading with `data-snap-heading`. -->
+
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
-import type {
-  OSnapScrollEmits,
-  OSnapScrollExpose,
-  OSnapScrollProps,
-  OSnapScrollSlots,
-} from "./OSnapScroll.types";
 
-const props = defineProps<OSnapScrollProps>();
-
-const emit = defineEmits<OSnapScrollEmits>();
-
-defineSlots<OSnapScrollSlots>();
+const props = defineProps<{
+  /** Id of the section in view (v-model:active). */
+  active?: string;
+}>();
+const emit = defineEmits<{ "update:active": [id: string] }>();
 
 const root = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
@@ -38,6 +34,7 @@ const scrollToSection = (id: string): void => {
   section.querySelector<HTMLElement>("[data-snap-heading]")?.focus({ preventScroll: true });
 };
 
+/** Brings a descendant into view, centred, without animating. */
 const revealElement = (el: HTMLElement): void => {
   if (!root.value?.contains(el)) return;
   el.scrollIntoView({ behavior: REVEAL_BEHAVIOR, block: "center" });
@@ -80,11 +77,11 @@ onBeforeUnmount(() => {
   if (frame) cancelAnimationFrame(frame);
 });
 
-defineExpose<OSnapScrollExpose>({ scrollToSection, revealElement });
+defineExpose({ scrollToSection, revealElement });
 </script>
 
 <template>
-  <div ref="root" data-test="o-snap-scroll" class="min-h-0">
+  <div ref="root" data-test="alert-section-scroll" class="min-h-0">
     <div ref="content">
       <slot />
     </div>

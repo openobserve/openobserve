@@ -483,7 +483,7 @@ describe("AddAlert (OForm owner)", () => {
       form.setFieldValue("query_condition.type", "sql");
       form.setFieldValue("query_condition.sql", "SELECT * FROM logs");
       const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
       await form.handleSubmit();
       await flushPromises();
@@ -527,7 +527,7 @@ describe("AddAlert (OForm owner)", () => {
         await flushPromises();
         seedSql(wrapper.vm.form, "SELECT FROM WHERE oops");
         const scrollToSection = vi.fn();
-        wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+        wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
         await wrapper.vm.form.handleSubmit();
         await vi.waitFor(() => expect(scrollToSection).toHaveBeenCalledWith("watch"), {
@@ -599,7 +599,7 @@ describe("AddAlert (OForm owner)", () => {
         await flushPromises();
         seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
         const scrollToSection = vi.fn();
-        wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+        wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
         await saveSettled();
 
@@ -853,7 +853,7 @@ describe("AddAlert (OForm owner)", () => {
       form.setFieldValue("query_condition.type", "promql");
       form.setFieldValue("query_condition.promql", "");
       const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
       await form.handleSubmit();
       await flushPromises();
@@ -2581,7 +2581,7 @@ describe("AddAlert (OForm owner)", () => {
     it("moves focus to the picked section's heading", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection("notify");
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection("notify");
       await flushPromises();
       expect(focusedTestId()).toBe("add-alert-section-notify-title");
     });
@@ -3097,7 +3097,7 @@ describe("AddAlert (OForm owner)", () => {
         { attachTo: document.body },
       );
       const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
       await flushPromises();
       expect(scrollToSection).not.toHaveBeenCalled();
       const watch = () => wrapper.find('[data-test="add-alert-section-watch"]');
@@ -3539,7 +3539,7 @@ describe("AddAlert (OForm owner)", () => {
       const submit = vi.fn((e: Event) => e.preventDefault());
       wrapper.get("form").element.addEventListener("submit", submit);
       const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
       await renameInHeader("checkout errors");
       expect(submit).not.toHaveBeenCalled();
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
@@ -3591,7 +3591,7 @@ describe("AddAlert (OForm owner)", () => {
       wrapper = mountAlert();
       await flushPromises();
       const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
       const form = wrapper.vm.form;
       form.setFieldValue("is_real_time", "composite");
       form.setFieldValue("name", "combined");
@@ -3749,7 +3749,7 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
       const input = seedFieldError("notify");
       const revealElement = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.revealElement = revealElement;
+      wrapper.vm.$refs.sectionScrollRef.revealElement = revealElement;
 
       wrapper.vm.focusOnFirstError();
       await flushPromises();
@@ -3793,7 +3793,7 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.formTab = "advanced";
       await flushPromises();
       const input = seedFieldError("notify");
-      wrapper.vm.$refs.snapScrollRef.revealElement = vi.fn();
+      wrapper.vm.$refs.sectionScrollRef.revealElement = vi.fn();
 
       wrapper.vm.focusOnFirstError();
       await flushPromises();

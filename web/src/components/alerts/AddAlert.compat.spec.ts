@@ -285,7 +285,7 @@ describe("AddAlert — saves main's form allowed", () => {
       'SELECT count(*) AS total FROM "_rundata"',
     );
     const scrollToSection = vi.fn();
-    wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+    wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
     await save();
 
@@ -343,7 +343,7 @@ describe("AddAlert — saves main's form allowed", () => {
     wrapper.vm.form.setFieldValue("query_condition.type", "sql");
     wrapper.vm.form.setFieldValue("query_condition.sql", "SELECT * FROM logs");
     const scrollToSection = vi.fn();
-    wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+    wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
     await save();
 
@@ -363,7 +363,7 @@ describe("AddAlert — saves main's form allowed", () => {
       conditions: [{ filterType: "condition", column: "ghost", operator: "=", value: "x" }],
     });
     const scrollToSection = vi.fn();
-    wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
+    wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
     await save();
 
