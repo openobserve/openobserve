@@ -37,6 +37,8 @@ pub const PARTIAL_ERROR_RESPONSE_MESSAGE: &str =
     "Please be aware that the response is based on partial data";
 /// The scan-level redaction function; the scanning node recognises its own projection by it.
 pub const SDR_REDACT_UDF_NAME: &str = "sdr_redact";
+/// The column a `track_total_hits` search returns its one count row in.
+pub const TOTAL_HITS_COL_NAME: &str = "zo_sql_num";
 /// Consumers (UI notices, alerts) match this text to tell a capped result from a failed one.
 pub const CAPPED_RESULTS_MSG: &str = "Warn: results are capped to meet default limit";
 
@@ -233,7 +235,8 @@ pub struct Query {
     /// For `SELECT *` on streams wider than `quick_mode_num_fields`, reads only some columns.
     #[serde(default)]
     pub quick_mode: bool,
-    /// Turns the query into a `count(*)` of matching rows; also skips the cache and streaming.
+    /// Turns the query into a `count(*)` of matching rows, returned as the `zo_sql_num` of one
+    /// hit.
     #[serde(default)]
     pub track_total_hits: bool,
     /// Base64-encoded VRL program applied to the result hits.
@@ -608,6 +611,14 @@ impl Response {
             data: None,
             advisory: None,
         }
+    }
+
+    /// The count a `track_total_hits` search returns in its one row; 0 when it returned none.
+    pub fn total_hits(&self) -> usize {
+        self.hits
+            .first()
+            .and_then(|row| row.get(TOTAL_HITS_COL_NAME))
+            .map_or(0, |count| json::get_int_value(count) as usize)
     }
 
     pub fn pagination(&mut self, from: i64, size: i64) {
@@ -3641,5 +3652,16 @@ mod tests {
             serde_json::to_value(AgentSearchMode::WholeWindow).unwrap(),
             "default"
         );
+    }
+
+    #[test]
+    fn total_hits_reads_the_count_row() {
+        let res = Response {
+            hits: vec![json::json!({"zo_sql_num": 42})],
+            total: 1,
+            ..Default::default()
+        };
+        assert_eq!(res.total_hits(), 42);
+        assert_eq!(Response::default().total_hits(), 0);
     }
 }

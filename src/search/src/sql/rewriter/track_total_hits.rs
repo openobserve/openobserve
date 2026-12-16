@@ -15,15 +15,13 @@
 
 use std::ops::ControlFlow;
 
+use config::meta::search::TOTAL_HITS_COL_NAME;
 use sqlparser::ast::{
     Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList, FunctionArguments,
     GroupByExpr, Ident, ObjectName, ObjectNamePart, Query, Select, SelectFlavor, SelectItem,
     SetExpr, TableFactor, TableWithJoins, Values, VisitorMut,
     helpers::attached_token::AttachedToken,
 };
-
-/// The column a total-hits search's count query returns its count in.
-pub const COUNT_COL_NAME: &str = "zo_sql_num";
 
 pub struct TrackTotalHitsVisitor {}
 
@@ -75,7 +73,7 @@ fn count_star_item() -> SelectItem {
             within_group: vec![],
             uses_odbc_syntax: false,
         }),
-        alias: Ident::new(COUNT_COL_NAME),
+        alias: Ident::new(TOTAL_HITS_COL_NAME),
     }
 }
 

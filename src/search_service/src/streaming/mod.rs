@@ -500,7 +500,6 @@ mod tests {
                 all_streams: "logs".to_string(),
                 is_histogram_eligible: None,
                 clamp: None,
-                count_total: false,
             },
             vrl,
             row_cap,

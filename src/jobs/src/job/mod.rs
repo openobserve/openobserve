@@ -1242,14 +1242,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
                         return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
-                            total: count_response.total,
+                            total: count_response.total_hits(),
                             is_partial: count_response.is_partial,
                             function_error: count_response.function_error,
                             ..Default::default()
                         });
                     }
 
-                    let total = count_response.total;
+                    let total = count_response.total_hits();
                     if total == 0 {
                         return Ok(Default::default());
                     }
