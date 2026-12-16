@@ -744,8 +744,8 @@ fn sweep_default_folders() {
     });
 }
 
-/// Runs `attempt` on the pending folder types until none is left, another node holds the lock,
-/// or `delays` run out; returns the types still pending.
+/// Runs `attempt` on the pending folder types until none is left or `delays` run out; returns
+/// the types still pending. A lock held before this node's first pass ends the loop.
 async fn retry_default_folder_sweep<F, Fut>(
     delays: &[Duration],
     mut attempt: F,
@@ -755,13 +755,19 @@ where
     Fut: Future<Output = Option<Vec<&'static str>>>,
 {
     let mut pending = SELF_PARENT_FOLDER_TYPES.to_vec();
+    let mut ran = false;
     let waits = std::iter::once(Duration::ZERO).chain(delays.iter().copied());
     for (number, wait) in (1..).zip(waits) {
         tokio::time::sleep(wait).await;
-        match attempt(pending, number).await {
-            None => return vec![],
+        match attempt(pending.clone(), number).await {
+            None if !ran => return vec![],
+            // The holder may be retrying only its own failed types, so ours are still owed.
+            None => {}
             Some(failed) if failed.is_empty() => return failed,
-            Some(failed) => pending = failed,
+            Some(failed) => {
+                ran = true;
+                pending = failed;
+            }
         }
     }
     pending
@@ -1129,9 +1135,20 @@ mod tests {
         assert_eq!(attempts.len(), 4);
         assert_eq!(gave_up, ["afolder"]);
 
-        // A node that finds the lock held leaves the retries to the node that holds it.
-        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]), None]).await;
-        assert_eq!(attempts.len(), 2);
+        // Before its first pass, a node that finds the lock held leaves the sweep to the holder.
+        let (attempts, gave_up) = retried(vec![None]).await;
+        assert_eq!(attempts.len(), 1);
+        assert!(gave_up.is_empty());
+
+        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]), None, Some(vec![])]).await;
+        assert_eq!(
+            attempts,
+            [
+                (1, SELF_PARENT_FOLDER_TYPES.to_vec()),
+                (2, vec!["afolder"]),
+                (3, vec!["afolder"]),
+            ]
+        );
         assert!(gave_up.is_empty());
     }
 
