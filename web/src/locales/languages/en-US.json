@@ -41800,7 +41800,8 @@
       "values": "Value distribution",
       "index": "Index advice",
       "sensitive": "Sensitive",
-      "services": "Services"
+      "services": "Services",
+      "patterns": "Patterns"
     },
     "kind": {
       "unused_stream": "Unused stream",
@@ -41898,7 +41899,11 @@
       "rows24h": "Rows, 24 h",
       "service": "Service",
       "spans24h": "Spans, 24 h",
-      "errors": "Errors"
+      "errors": "Errors",
+      "template": "Template",
+      "sampleShare": "Sample share",
+      "estRows7d": "Est. rows, 7 d",
+      "estRows7dHelp": "Sample share times the stream's rows over the last 7 days"
     },
     "streams": {
       "all": "All",
@@ -41944,7 +41949,8 @@
       "running": "Analysing this stream",
       "noSample": "The last analysis wrote no sample: none of the files it picked from the last 7 days could be read. The stream may have too little recent data; try again later.",
       "runningHelp": "The sample can wait for a free sampling slot. This page updates when it lands.",
-      "failed": "Could not start the analysis: {message}"
+      "failed": "Could not start the analysis: {message}",
+      "patternsReason": "Log patterns are mined from a sample of rows, which this stream does not have yet."
     },
     "values": {
       "about": "About these fields",
@@ -42092,6 +42098,10 @@
       },
       "condition": "Condition",
       "runAgain": "Preview again",
+      "operator": "Operator",
+      "fromPattern": "Pattern",
+      "queryColumn": "Search",
+      "runsColumn": "Runs",
       "applied": "I've applied it",
       "existing": "This rule is already tracked: {by} registered it at {time}.",
       "openApplied": "Open Applied",
@@ -42144,19 +42154,17 @@
       "keysHelp": "The snippet and the Fleet change use the names on the right. A stored name can differ from the one your sender uses; correct it if it does.",
       "storedName": "Stored name",
       "senderName": "Name at the sender",
-      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps the records matching this condition, then click I've applied it. Ingest is still metered.",
+      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps a record when any of these terms is true, then click I've applied it. Ingest is still metered.",
       "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
-      "writeCondition": "Drop rows by a condition",
-      "writeConditionHelp": "Write a condition of your own; the preview counts the rows it matches.",
       "tracked": "The rule is tracked under Applied",
       "trackFailed": "Could not register the rule: {message}",
       "saveDraft": "Save as a Fleet draft",
       "createPipeline": "Create the pipeline",
       "extendPipeline": "Add to the pipeline",
       "otherSenders": "For a sender Fleet does not manage, add the same block by hand.",
-      "pipelineCreate": "The Advisor creates the realtime pipeline {name}: this stream, the condition below, back into the stream. It takes the stream's only pipeline slot.",
-      "pipelineExtend": "The Advisor adds the condition below to its pipeline {name}.",
-      "pipelineAutoNote": "The pipeline keeps the records that match this condition; ingest is still metered.",
+      "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
+      "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
+      "pipelineAutoNote": "The Advisor writes this condition itself: it keeps a record when any of these terms is true. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
       "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
     },
@@ -42304,6 +42312,24 @@
       "pipeline": "pipeline",
       "anomaly_detection": "anomaly detection",
       "saved_views": "saved views"
+    },
+    "patterns": {
+      "about": "About these patterns",
+      "aboutLine": "Patterns are mined from the sampled rows of one full-text-search field. Only patterns whose condition matches all of their sampled rows and few others are listed.",
+      "estimateLine": "The 7-day estimate is the pattern's share of the sample times the stream's rows over the last 7 days. Opening a pattern counts the rows matching its condition.",
+      "period": "Patterns of {field}: {rows} sampled rows, {time}",
+      "periodNoField": "No full-text-search field in the sample",
+      "failed": "Patterns could not be mined from the latest sample: {message}",
+      "partlyMined": "Patterns come from {mined} of {sampled} sampled rows: the node's sample memory was full.",
+      "loadFailed": "Could not load the patterns",
+      "notInLatest": "Not in the latest sample; last seen {date}",
+      "none": "No pattern found in the sample",
+      "noTextField": "This stream has no full-text-search field, so no patterns are mined",
+      "rest": "Rows in no listed pattern: {share} of the sample",
+      "countFailed": "Could not count the rows: {message}",
+      "matched": "{count} row matches this condition in the last 7 days ({share} of the stream) | {count} rows match this condition in the last 7 days ({share} of the stream)",
+      "dayValue": "{count} row | {count} rows",
+      "estimate": "≈ {count}"
     }
   },
   "secrets": {

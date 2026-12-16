@@ -54,6 +54,10 @@ static SAMPLE_MEMORY: LazyLock<(Arc<Semaphore>, usize)> = LazyLock::new(|| {
     (Arc::new(Semaphore::new(quota)), quota)
 });
 
+/// Half of the sample memory at most holds texts kept for mining, so a window always finds room.
+static TEXT_MEMORY: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(SAMPLE_MEMORY.1 / 2)));
+
 /// Fixed content shared by every org; compiling it takes seconds, so it happens once.
 static BUILTIN_SCANNER: LazyLock<Arc<BuiltinScanner>> = LazyLock::new(|| {
     let specs = sensitive_patterns()
@@ -296,6 +300,20 @@ impl AdvisorPort for CoreAdvisorPort {
             })
             .collect())
     }
+
+    fn try_hold(&self, bytes: u64) -> Option<Vec<OwnedSemaphorePermit>> {
+        let permits = u32::try_from(bytes).ok()?;
+        if permits == 0 {
+            return Some(Vec::new());
+        }
+        let share = TEXT_MEMORY.clone().try_acquire_many_owned(permits).ok()?;
+        let memory = SAMPLE_MEMORY
+            .0
+            .clone()
+            .try_acquire_many_owned(permits)
+            .ok()?;
+        Some(vec![share, memory])
+    }
 }
 
 /// Bytes of sampled rows this node holds now, for the memory budget's gauge.
@@ -311,7 +329,7 @@ async fn reserve_sample_memory(bytes: u64) -> Result<OwnedSemaphorePermit, anyho
     Ok(semaphore.clone().acquire_many_owned(permits).await?)
 }
 
-/// A window larger than the whole quota is refused: holding every permit would not bound it.
+/// A window over half the quota is refused: texts kept for mining may hold the other half.
 fn sample_permits(bytes: u64, quota: usize) -> Result<u32, anyhow::Error> {
     if quota == 0 {
         anyhow::bail!(
@@ -319,8 +337,10 @@ fn sample_permits(bytes: u64, quota: usize) -> Result<u32, anyhow::Error> {
         );
     }
     let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
-    if bytes > quota {
-        anyhow::bail!("a window of {bytes} bytes exceeds this node's sample memory of {quota}");
+    if bytes > quota / 2 {
+        anyhow::bail!(
+            "a window of {bytes} bytes exceeds half of this node's sample memory of {quota}"
+        );
     }
     Ok(u32::try_from(bytes.max(1)).unwrap_or(u32::MAX))
 }
@@ -391,10 +411,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_window_larger_than_the_sample_memory_is_refused_not_overrun() {
+    fn a_window_larger_than_half_the_sample_memory_is_refused_not_overrun() {
         assert_eq!(sample_permits(0, 100).unwrap(), 1);
-        assert_eq!(sample_permits(100, 100).unwrap(), 100);
-        assert!(sample_permits(101, 100).is_err());
+        assert_eq!(sample_permits(50, 100).unwrap(), 50);
+        assert!(sample_permits(51, 100).is_err());
         assert!(sample_permits(1, 0).is_err());
     }
 }

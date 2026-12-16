@@ -23,8 +23,8 @@ use sha2::{Digest, Sha256};
 
 use super::{
     alerts::{
-        Condition, ConditionGroup, ConditionItem, ConditionItemCondition, ConditionList,
-        LogicalOperator, Operator, condition_ops::validate_condition_value,
+        ConditionGroup, ConditionItem, ConditionItemCondition, LogicalOperator, Operator,
+        condition_ops::validate_condition_value,
     },
     stream::StreamType,
     telemetry_advisor::{ANALYSED_STREAM_TYPES, is_product_owned_stream},
@@ -263,6 +263,28 @@ pub fn validate_target(org: &str, target: &RuleTarget) -> Result<ValidTarget, St
     })
 }
 
+/// The rows rule of a log pattern: its regex on the mined field, so it is an ordinary rows rule.
+pub fn pattern_target(stream: &str, field: &str, regex: &str) -> RuleTarget {
+    RuleTarget {
+        kind: RuleKind::Rows,
+        stream_type: StreamType::Logs,
+        stream_name: stream.to_string(),
+        condition: Some(ConditionGroup {
+            filter_type: "group".to_string(),
+            logical_operator: LogicalOperator::And,
+            conditions: vec![ConditionItem::Condition(ConditionItemCondition {
+                column: field.to_string(),
+                operator: Operator::ReMatch,
+                value: Value::String(regex.to_string()),
+                ignore_case: None,
+                case_insensitive: None,
+                logical_operator: LogicalOperator::And,
+            })],
+        }),
+        field: None,
+    }
+}
+
 /// The condition a pipeline keeps: every record the rule does not match, missing fields included;
 /// none for a range test, whose opposite a V2 condition cannot write.
 pub fn kept_condition(valid: &ValidTarget) -> Option<ConditionGroup> {
@@ -273,9 +295,8 @@ pub fn kept_condition(valid: &ValidTarget) -> Option<ConditionGroup> {
     }
     let mut kept = Vec::new();
     for term in terms {
-        let Some((negated, true_on_missing)) = complement(term.operator) else {
-            continue;
-        };
+        // Leaving a term out would widen the drop to rows the rule keeps.
+        let (negated, true_on_missing) = complement(term.operator)?;
         // The evaluator answers false for a missing field, so `!=` alone would drop it.
         if !true_on_missing {
             kept.push(item(
@@ -307,36 +328,28 @@ pub fn processor_id(kind: RuleKind, rule_id: &str) -> String {
     }
 }
 
-/// The Advisor pipeline keeps a record when no rule matches it: `NOT` of each rule, ANDed. The
-/// evaluator itself negates, so a value of another type is kept exactly as the rule skips it.
+/// The Advisor pipeline keeps a record when no rule matches it: each rule's kept group, ANDed.
+/// A V2 condition, so the pipeline editor shows and edits every rule.
 pub fn advisor_pipeline_condition(
-    existing: Option<&ConditionList>,
+    existing: Option<&ConditionGroup>,
     valid: &ValidTarget,
-) -> Option<ConditionList> {
-    let terms: Vec<ConditionList> = valid
-        .terms()
-        .into_iter()
-        .map(|t| {
-            ConditionList::EndCondition(Condition {
-                column: t.column.clone(),
-                operator: t.operator,
-                value: t.value.clone(),
-                ignore_case: false,
-                case_insensitive: t.case_insensitive,
-            })
-        })
-        .collect();
-    if terms.is_empty() {
-        return None;
-    }
-    let mut rules = match existing {
-        Some(ConditionList::AndNode { and }) => and.clone(),
-        _ => Vec::new(),
+) -> Option<ConditionGroup> {
+    let kept = kept_condition(valid)?;
+    let rule = ConditionItem::Group {
+        logical_operator: LogicalOperator::And,
+        conditions: kept.conditions,
     };
-    rules.push(ConditionList::NotNode {
-        not: Box::new(ConditionList::AndNode { and: terms }),
-    });
-    Some(ConditionList::AndNode { and: rules })
+    let mut rules = existing.map(|g| g.conditions.clone()).unwrap_or_default();
+    // Stop tracking leaves the group in the pipeline, so applying the rule again must not repeat
+    // it.
+    if !rules.contains(&rule) {
+        rules.push(rule);
+    }
+    Some(ConditionGroup {
+        filter_type: "group".to_string(),
+        logical_operator: LogicalOperator::And,
+        conditions: rules,
+    })
 }
 
 /// A string value the pipeline evaluator would trim, which a V1 condition cannot hold as written.
@@ -346,38 +359,6 @@ pub fn quoted_literal(valid: &ValidTarget) -> Option<&str> {
         .into_iter()
         .filter_map(|t| t.value.as_str())
         .find(|v| v.starts_with('"') || v.ends_with('"'))
-}
-
-/// The Advisor pipeline's condition as one line, `NOT (a) AND NOT (b)`.
-pub fn describe_list(list: &ConditionList) -> String {
-    match list {
-        ConditionList::AndNode { and } => and
-            .iter()
-            .map(describe_list)
-            .collect::<Vec<_>>()
-            .join(" AND "),
-        ConditionList::OrNode { or } => format!(
-            "({})",
-            or.iter()
-                .map(describe_list)
-                .collect::<Vec<_>>()
-                .join(" OR ")
-        ),
-        ConditionList::NotNode { not } => format!("NOT ({})", describe_list(not)),
-        ConditionList::EndCondition(c) => describe_term(&ConditionItemCondition {
-            column: c.column.clone(),
-            operator: c.operator,
-            value: c.value.clone(),
-            ignore_case: None,
-            case_insensitive: c.case_insensitive,
-            logical_operator: LogicalOperator::And,
-        }),
-        ConditionList::LegacyConditions(cs) => cs
-            .iter()
-            .map(|c| describe_list(&ConditionList::EndCondition(c.clone())))
-            .collect::<Vec<_>>()
-            .join(" AND "),
-    }
 }
 
 /// A condition as one line, `level = 'debug' AND ...`, joined by each item's operator.

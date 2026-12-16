@@ -3488,6 +3488,10 @@ fn telemetry_advisor_routes() -> Router {
             get(telemetry_advisor::list_advisor_value_fields),
         )
         .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/patterns",
+            get(telemetry_advisor::list_advisor_log_patterns),
+        )
+        .route(
             "/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse",
             post(telemetry_advisor::analyse_advisor_stream),
         )
