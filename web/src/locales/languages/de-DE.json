@@ -20511,6 +20511,7 @@
       "countUnavailable": "Gesamtanzahl nicht verfügbar",
       "spansColumnTooltip": "Spans im Trace gesamt",
       "fieldValueCountsCaption": "Anzahl sind Spans mit diesem Wert im aktuellen Zeitraum",
+      "fieldValueCountsWholeStreamCaption": "Die Zählungen ignorieren Ihre Filter und umfassen den gesamten Stream im aktuellen Zeitraum",
       "errorColumn": "Fehler",
       "eventsColumn": "Ereignisse",
       "eventExceptions": "{count} Ausnahme | {count} Ausnahmen",

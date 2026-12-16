@@ -20511,6 +20511,7 @@
       "countUnavailable": "Contagem total indisponível",
       "spansColumnTooltip": "Total de spans no trace",
       "fieldValueCountsCaption": "As contagens correspondem a spans com este valor, no intervalo atual",
+      "fieldValueCountsWholeStreamCaption": "As contagens ignoram os seus filtros e abrangem todo o stream no intervalo atual",
       "errorColumn": "Erro",
       "eventsColumn": "Eventos",
       "eventExceptions": "{count} exceção | {count} exceções",

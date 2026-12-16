@@ -20511,6 +20511,7 @@
       "countUnavailable": "总数不可用",
       "spansColumnTooltip": "追踪中的 Span 总数",
       "fieldValueCountsCaption": "计数表示当前范围内具有该值的 Span 数量",
+      "fieldValueCountsWholeStreamCaption": "计数会忽略您的过滤器，涵盖当前时间范围内的整个数据流",
       "errorColumn": "错误",
       "eventsColumn": "事件",
       "eventExceptions": "{count} 个异常 | {count} 个异常",

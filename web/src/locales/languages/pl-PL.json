@@ -20511,6 +20511,7 @@
       "countUnavailable": "Łączna liczba jest niedostępna",
       "spansColumnTooltip": "Łączna liczba spanów w trace",
       "fieldValueCountsCaption": "Zliczenia dotyczą spanów z tą wartością w bieżącym zakresie",
+      "fieldValueCountsWholeStreamCaption": "Liczniki pomijają filtry i obejmują cały strumień w bieżącym zakresie",
       "errorColumn": "Błąd",
       "eventsColumn": "Zdarzenia",
       "eventExceptions": "{count} wyjątek | {count} wyjątków",

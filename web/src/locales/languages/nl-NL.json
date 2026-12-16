@@ -20511,6 +20511,7 @@
       "countUnavailable": "Totaal aantal niet beschikbaar",
       "spansColumnTooltip": "Totaal aantal spans in trace",
       "fieldValueCountsCaption": "Aantallen zijn spans met deze waarde, in het huidige bereik",
+      "fieldValueCountsWholeStreamCaption": "De tellingen negeren je filters en gelden voor de hele stream binnen het huidige bereik",
       "errorColumn": "Fout",
       "eventsColumn": "Gebeurtenissen",
       "eventExceptions": "{count} uitzondering | {count} uitzonderingen",

@@ -20511,6 +20511,7 @@
       "countUnavailable": "Conteggio totale non disponibile",
       "spansColumnTooltip": "Span totali nella traccia",
       "fieldValueCountsCaption": "I conteggi indicano gli span con questo valore, nell'intervallo corrente",
+      "fieldValueCountsWholeStreamCaption": "I conteggi ignorano i filtri e coprono l'intero stream nell'intervallo corrente",
       "errorColumn": "Errore",
       "eventsColumn": "Eventi",
       "eventExceptions": "{count} eccezione | {count} eccezioni",
