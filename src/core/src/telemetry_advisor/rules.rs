@@ -307,15 +307,15 @@ pub struct PatternsView {
     pub patterns: Vec<PatternView>,
 }
 
-/// A stored pattern; its search, filter and rule exist only for an exact condition.
+/// A stored pattern with an exact condition, with its count search and rule.
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct PatternView {
     #[serde(flatten)]
     pub pattern: LogPattern,
-    pub count: Option<CountQuery>,
+    pub count: CountQuery,
     /// The same filter for the Logs page.
-    pub logs_filter: Option<String>,
-    pub target: Option<RuleTarget>,
+    pub logs_filter: String,
+    pub target: RuleTarget,
 }
 
 /// Matched and total rows per day over the preview span.

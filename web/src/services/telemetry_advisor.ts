@@ -235,9 +235,9 @@ export interface PatternView {
   exact: boolean;
   first_seen: number;
   last_seen: number;
-  count: CountQuery | null;
-  logs_filter: string | null;
-  target: RuleTarget | null;
+  count: CountQuery;
+  logs_filter: string;
+  target: RuleTarget;
 }
 
 export interface PatternsView {

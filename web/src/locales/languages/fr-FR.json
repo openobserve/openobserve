@@ -41828,8 +41828,7 @@
       "template": "Modèle",
       "sampleShare": "Part de l'échantillon",
       "estRows7d": "Lignes est., 7 j",
-      "estRows7dHelp": "Part de l'échantillon multipliée par les lignes du flux sur les 7 derniers jours",
-      "condition": "Condition"
+      "estRows7dHelp": "Part de l'échantillon multipliée par les lignes du flux sur les 7 derniers jours"
     },
     "streams": {
       "all": "Tous",
@@ -42239,23 +42238,20 @@
     },
     "patterns": {
       "about": "À propos de ces motifs",
-      "aboutLine": "Les motifs sont extraits des lignes échantillonnées d'un champ de recherche plein texte. Chaque motif reçoit une condition construite à partir de son modèle ; elle est exacte lorsqu'elle a trouvé toutes les lignes échantillonnées du motif et peu d'autres.",
-      "estimateLine": "L'estimation sur 7 jours est la part du motif dans l'échantillon multipliée par les lignes du flux sur les 7 derniers jours. Ouvrir un motif exact compte les lignes qui correspondent à sa condition.",
+      "aboutLine": "Les motifs sont extraits des lignes échantillonnées d'un champ de recherche plein texte. Seuls les motifs dont la condition correspond à toutes leurs lignes échantillonnées et à peu d'autres sont listés.",
+      "estimateLine": "L'estimation sur 7 jours est la part du motif dans l'échantillon multipliée par les lignes du flux sur les 7 derniers jours. Ouvrir un motif compte les lignes qui correspondent à sa condition.",
       "period": "Motifs de {field} : {rows} lignes échantillonnées, {time}",
       "periodNoField": "Aucun champ de recherche plein texte dans l'échantillon",
       "failed": "Les motifs n'ont pas pu être extraits du dernier échantillon : {message}",
       "partlyMined": "Les motifs proviennent de {mined} sur {sampled} lignes échantillonnées : la mémoire d'échantillonnage du nœud était pleine.",
       "loadFailed": "Impossible de charger les motifs",
       "notInLatest": "Absent du dernier échantillon ; vu pour la dernière fois {date}",
-      "exact": "Exacte",
-      "noExact": "Aucune condition exacte",
       "none": "Aucun motif trouvé dans l'échantillon",
       "noTextField": "Ce flux n'a aucun champ de recherche plein texte, donc aucun motif n'est extrait",
       "rest": "Lignes hors des motifs listés : {share} de l'échantillon",
       "countFailed": "Impossible de compter les lignes : {message}",
       "matched": "{count} ligne correspond à cette condition sur les 7 derniers jours ({share} du flux) | {count} lignes correspondent à cette condition sur les 7 derniers jours ({share} du flux)",
       "viewInLogs": "Voir dans Logs",
-      "noExactHelp": "Ce modèle ne donne aucune condition exacte : il a manqué certaines lignes échantillonnées du motif, en a trouvé trop d'autres ou n'a aucun mot à rechercher. Seule sa part dans l'échantillon est affichée, sans comptage ni suppression.",
       "dayValue": "{count} ligne | {count} lignes",
       "estimate": "≈ {count}"
     }

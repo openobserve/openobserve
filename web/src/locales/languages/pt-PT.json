@@ -41828,8 +41828,7 @@
       "template": "Modelo",
       "sampleShare": "Quota na amostra",
       "estRows7d": "Linhas est., 7 d",
-      "estRows7dHelp": "Quota na amostra vezes as linhas do stream nos últimos 7 dias",
-      "condition": "Condição"
+      "estRows7dHelp": "Quota na amostra vezes as linhas do stream nos últimos 7 dias"
     },
     "streams": {
       "all": "Todos",
@@ -42239,23 +42238,20 @@
     },
     "patterns": {
       "about": "Sobre estes padrões",
-      "aboutLine": "Os padrões são extraídos das linhas amostradas de um campo de pesquisa de texto completo. Cada padrão recebe uma condição construída a partir do seu modelo; é exata quando corresponde a todas as linhas amostradas do padrão e a poucas outras.",
-      "estimateLine": "A estimativa de 7 dias é a quota do padrão na amostra vezes as linhas do stream nos últimos 7 dias. Abrir um padrão exato conta as linhas que correspondem à sua condição.",
+      "aboutLine": "Os padrões são extraídos das linhas amostradas de um campo de pesquisa de texto completo. Só são listados os padrões cuja condição corresponde a todas as suas linhas amostradas e a poucas outras.",
+      "estimateLine": "A estimativa de 7 dias é a quota do padrão na amostra multiplicada pelas linhas do stream nos últimos 7 dias. Abrir um padrão conta as linhas que correspondem à sua condição.",
       "period": "Padrões de {field}: {rows} linhas amostradas, {time}",
       "periodNoField": "Nenhum campo de pesquisa de texto completo na amostra",
       "failed": "Não foi possível extrair padrões da última amostra: {message}",
       "partlyMined": "Os padrões vêm de {mined} de {sampled} linhas amostradas: a memória de amostras do nó estava cheia.",
       "loadFailed": "Não foi possível carregar os padrões",
       "notInLatest": "Não está na última amostra; visto pela última vez {date}",
-      "exact": "Exata",
-      "noExact": "Sem condição exata",
       "none": "Nenhum padrão encontrado na amostra",
       "noTextField": "Este stream não tem campo de pesquisa de texto completo, por isso não são extraídos padrões",
       "rest": "Linhas em nenhum padrão listado: {share} da amostra",
       "countFailed": "Não foi possível contar as linhas: {message}",
       "matched": "{count} linha corresponde a esta condição nos últimos 7 dias ({share} do stream) | {count} linhas correspondem a esta condição nos últimos 7 dias ({share} do stream)",
       "viewInLogs": "Ver em Logs",
-      "noExactHelp": "Este modelo não dá uma condição exata: falhou algumas linhas amostradas do padrão, correspondeu a demasiadas outras ou não tem nenhuma palavra para pesquisar. Só é mostrada a sua quota na amostra, sem contagem nem descarte.",
       "dayValue": "{count} linha | {count} linhas",
       "estimate": "≈ {count}"
     }

@@ -41828,8 +41828,7 @@
       "template": "Şablon",
       "sampleShare": "Örneklem payı",
       "estRows7d": "Tahmini satır, 7 g",
-      "estRows7dHelp": "Örneklem payı ile akışın son 7 gündeki satırlarının çarpımı",
-      "condition": "Koşul"
+      "estRows7dHelp": "Örneklem payı ile akışın son 7 gündeki satırlarının çarpımı"
     },
     "streams": {
       "all": "Tümü",
@@ -42239,23 +42238,20 @@
     },
     "patterns": {
       "about": "Bu kalıplar hakkında",
-      "aboutLine": "Kalıplar, bir tam metin arama alanının örneklenen satırlarından çıkarılır. Her kalıp, şablonundan oluşturulan bir koşul alır; koşul, kalıbın tüm örneklenen satırlarıyla ve az sayıda başka satırla eşleştiğinde tamdır.",
-      "estimateLine": "7 günlük tahmin, kalıbın örneklemdeki payı ile akışın son 7 gündeki satırlarının çarpımıdır. Tam bir kalıp açıldığında koşuluna uyan satırlar sayılır.",
+      "aboutLine": "Kalıplar, bir tam metin arama alanının örneklenen satırlarından çıkarılır. Yalnızca koşulu kendi örnek satırlarının tümüyle ve yalnızca birkaç başka satırla eşleşen kalıplar listelenir.",
+      "estimateLine": "7 günlük tahmin, kalıbın örnekteki payı ile akışın son 7 gündeki satır sayısının çarpımıdır. Bir kalıbı açmak, koşuluyla eşleşen satırları sayar.",
       "period": "{field} kalıpları: {rows} örneklenen satır, {time}",
       "periodNoField": "Örneklemde tam metin arama alanı yok",
       "failed": "Son örneklemden kalıp çıkarılamadı: {message}",
       "partlyMined": "Kalıplar {sampled} örneklenen satırın {mined} tanesinden geliyor: düğümün örneklem belleği doluydu.",
       "loadFailed": "Kalıplar yüklenemedi",
       "notInLatest": "Son örneklemde yok; en son {date} görüldü",
-      "exact": "Tam",
-      "noExact": "Tam koşul yok",
       "none": "Örneklemde kalıp bulunamadı",
       "noTextField": "Bu akışın tam metin arama alanı yok, bu yüzden kalıp çıkarılmıyor",
       "rest": "Listelenen hiçbir kalıba girmeyen satırlar: örneklemin {share} kadarı",
       "countFailed": "Satırlar sayılamadı: {message}",
       "matched": "Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı) | Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı)",
       "viewInLogs": "Logs'ta görüntüle",
-      "noExactHelp": "Bu şablon tam bir koşul vermiyor: kalıbın bazı örneklenen satırlarını kaçırdı, çok fazla başka satırla eşleşti veya aranacak bir kelimesi yok. Yalnızca örneklemdeki payı gösterilir; sayım ve bırakma yoktur.",
       "dayValue": "{count} satır | {count} satır",
       "estimate": "≈ {count}"
     }

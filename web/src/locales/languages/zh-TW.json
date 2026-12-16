@@ -41823,8 +41823,7 @@
       "template": "範本",
       "sampleShare": "樣本占比",
       "estRows7d": "估計列數（7 天）",
-      "estRows7dHelp": "樣本占比乘以資料流最近 7 天的列數",
-      "condition": "條件"
+      "estRows7dHelp": "樣本占比乘以資料流最近 7 天的列數"
     },
     "streams": {
       "all": "全部",
@@ -42234,23 +42233,20 @@
     },
     "patterns": {
       "about": "關於這些模式",
-      "aboutLine": "模式從一個全文檢索欄位的取樣列中挖掘。每個模式都有一個由範本產生的條件；當它符合該模式的全部取樣列且很少符合其他列時，即為精確條件。",
-      "estimateLine": "7 天估計值是該模式在樣本中的占比乘以資料流最近 7 天的列數。開啟一個精確模式會計算符合其條件的列數。",
+      "aboutLine": "模式從一個全文檢索欄位的取樣列中挖掘。只列出條件符合自身全部取樣列、且很少符合其他列的模式。",
+      "estimateLine": "7 天估計值是該模式在樣本中的占比乘以資料流最近 7 天的列數。開啟一個模式會計算符合其條件的列數。",
       "period": "{field} 的模式：{rows} 個取樣列，{time}",
       "periodNoField": "樣本中沒有全文檢索欄位",
       "failed": "無法從最新樣本中挖掘模式：{message}",
       "partlyMined": "模式來自 {sampled} 個取樣列中的 {mined} 個：節點的取樣記憶體已滿。",
       "loadFailed": "無法載入模式",
       "notInLatest": "不在最新樣本中；最後出現於 {date}",
-      "exact": "精確",
-      "noExact": "無精確條件",
       "none": "樣本中未發現模式",
       "noTextField": "此資料流沒有全文檢索欄位，因此不挖掘模式",
       "rest": "不屬於所列模式的列：占樣本的 {share}",
       "countFailed": "無法計算列數：{message}",
       "matched": "最近 7 天有 {count} 列符合此條件（占資料流的 {share}） | 最近 7 天有 {count} 列符合此條件（占資料流的 {share}）",
       "viewInLogs": "在日誌中檢視",
-      "noExactHelp": "此範本無法產生精確條件：它漏掉了該模式的部分取樣列、符合了過多其他列，或沒有可搜尋的詞。僅顯示其樣本占比，沒有計數，也不能捨棄。",
       "dayValue": "{count} 列 | {count} 列",
       "estimate": "≈ {count}"
     }

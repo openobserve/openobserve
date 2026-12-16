@@ -41828,8 +41828,7 @@
       "template": "Modello",
       "sampleShare": "Quota nel campione",
       "estRows7d": "Righe stim., 7 g",
-      "estRows7dHelp": "Quota nel campione per le righe dello stream negli ultimi 7 giorni",
-      "condition": "Condizione"
+      "estRows7dHelp": "Quota nel campione per le righe dello stream negli ultimi 7 giorni"
     },
     "streams": {
       "all": "Tutti",
@@ -42239,23 +42238,20 @@
     },
     "patterns": {
       "about": "Informazioni su questi pattern",
-      "aboutLine": "I pattern vengono estratti dalle righe campionate di un campo di ricerca full-text. Ogni pattern riceve una condizione costruita dal suo modello; è esatta quando ha trovato tutte le righe campionate del pattern e poche altre.",
-      "estimateLine": "La stima a 7 giorni è la quota del pattern nel campione per le righe dello stream negli ultimi 7 giorni. Aprendo un pattern esatto si contano le righe che soddisfano la sua condizione.",
+      "aboutLine": "I pattern vengono estratti dalle righe campionate di un campo di ricerca full-text. Sono elencati solo i pattern la cui condizione corrisponde a tutte le loro righe campionate e a poche altre.",
+      "estimateLine": "La stima a 7 giorni è la quota del pattern nel campione moltiplicata per le righe dello stream negli ultimi 7 giorni. Aprendo un pattern si contano le righe che soddisfano la sua condizione.",
       "period": "Pattern di {field}: {rows} righe campionate, {time}",
       "periodNoField": "Nessun campo di ricerca full-text nel campione",
       "failed": "Impossibile estrarre i pattern dall'ultimo campione: {message}",
       "partlyMined": "I pattern provengono da {mined} di {sampled} righe campionate: la memoria dei campioni del nodo era piena.",
       "loadFailed": "Impossibile caricare i pattern",
       "notInLatest": "Non presente nell'ultimo campione; visto l'ultima volta {date}",
-      "exact": "Esatta",
-      "noExact": "Nessuna condizione esatta",
       "none": "Nessun pattern trovato nel campione",
       "noTextField": "Questo stream non ha un campo di ricerca full-text, quindi non vengono estratti pattern",
       "rest": "Righe in nessun pattern elencato: {share} del campione",
       "countFailed": "Impossibile contare le righe: {message}",
       "matched": "{count} riga soddisfa questa condizione negli ultimi 7 giorni ({share} dello stream) | {count} righe soddisfano questa condizione negli ultimi 7 giorni ({share} dello stream)",
       "viewInLogs": "Visualizza in Logs",
-      "noExactHelp": "Questo modello non dà una condizione esatta: ha mancato alcune righe campionate del pattern, ne ha trovate troppe altre o non ha parole da cercare. Viene mostrata solo la sua quota nel campione, senza conteggio né eliminazione.",
       "dayValue": "{count} riga | {count} righe",
       "estimate": "≈ {count}"
     }

@@ -297,7 +297,7 @@ pub async fn value_fields_of(
     })
 }
 
-/// The latest sample's patterns, this sample's first, each with the search for its exact count.
+/// The latest sample's patterns that have an exact condition, this sample's first.
 pub async fn stream_patterns(
     org: &str,
     user: &str,
@@ -337,7 +337,7 @@ pub async fn stream_patterns(
     let now = now_micros();
     let mut views = Vec::with_capacity(patterns.len());
     for pattern in patterns {
-        views.push(pattern_view(org, stream, pattern, &schema, &full_text, now).await?);
+        views.extend(pattern_view(org, stream, pattern, &schema, &full_text, now).await?);
     }
     Ok(PatternsView {
         sampled: true,
@@ -703,18 +703,13 @@ async fn pattern_view(
     schema: &arrow_schema::Schema,
     full_text: &[String],
     now: i64,
-) -> Result<PatternView, ReadError> {
+) -> Result<Option<PatternView>, ReadError> {
     let target = pattern_target(stream, &pattern.field, &pattern.condition_regex);
     let valid = (pattern.exact && schema.field_with_name(&pattern.field).is_ok())
         .then(|| validate_target(org, &target).ok())
         .flatten();
     let Some(valid) = valid else {
-        return Ok(PatternView {
-            pattern,
-            count: None,
-            logs_filter: None,
-            target: None,
-        });
+        return Ok(None);
     };
     let condition = condition_sql(&valid, schema).await?.unwrap_or_default();
     // match_all reads only full-text fields, so words of another field would drop its rows.
@@ -724,12 +719,12 @@ async fn pattern_view(
         Vec::new()
     };
     let filter = pattern_filter(&words, &condition);
-    Ok(PatternView {
-        count: Some(pattern_count_query(stream, &filter, now)),
-        logs_filter: Some(filter),
-        target: Some(valid.target),
+    Ok(Some(PatternView {
+        count: pattern_count_query(stream, &filter, now),
+        logs_filter: filter,
+        target: valid.target,
         pattern,
-    })
+    }))
 }
 
 /// A metric's series hash, sample value and exemplars are not labels.

@@ -41828,8 +41828,7 @@
       "template": "Plantilla",
       "sampleShare": "Proporción en la muestra",
       "estRows7d": "Filas est., 7 d",
-      "estRows7dHelp": "Proporción en la muestra por las filas del stream en los últimos 7 días",
-      "condition": "Condición"
+      "estRows7dHelp": "Proporción en la muestra por las filas del stream en los últimos 7 días"
     },
     "streams": {
       "all": "Todos",
@@ -42239,23 +42238,20 @@
     },
     "patterns": {
       "about": "Acerca de estos patrones",
-      "aboutLine": "Los patrones se extraen de las filas muestreadas de un campo de búsqueda de texto completo. Cada patrón recibe una condición construida a partir de su plantilla; es exacta cuando coincidió con todas las filas muestreadas del patrón y con pocas otras.",
-      "estimateLine": "La estimación de 7 días es la proporción del patrón en la muestra por las filas del stream en los últimos 7 días. Al abrir un patrón exacto se cuentan las filas que cumplen su condición.",
+      "aboutLine": "Los patrones se extraen de las filas muestreadas de un campo de búsqueda de texto completo. Solo se muestran los patrones cuya condición coincide con todas sus filas muestreadas y con pocas más.",
+      "estimateLine": "La estimación de 7 días es la proporción del patrón en la muestra multiplicada por las filas del stream en los últimos 7 días. Al abrir un patrón se cuentan las filas que cumplen su condición.",
       "period": "Patrones de {field}: {rows} filas muestreadas, {time}",
       "periodNoField": "No hay campo de búsqueda de texto completo en la muestra",
       "failed": "No se pudieron extraer patrones de la última muestra: {message}",
       "partlyMined": "Los patrones provienen de {mined} de {sampled} filas muestreadas: la memoria de muestras del nodo estaba llena.",
       "loadFailed": "No se pudieron cargar los patrones",
       "notInLatest": "No está en la última muestra; visto por última vez {date}",
-      "exact": "Exacta",
-      "noExact": "Sin condición exacta",
       "none": "No se encontró ningún patrón en la muestra",
       "noTextField": "Este stream no tiene campo de búsqueda de texto completo, así que no se extraen patrones",
       "rest": "Filas en ningún patrón listado: {share} de la muestra",
       "countFailed": "No se pudieron contar las filas: {message}",
       "matched": "{count} fila cumple esta condición en los últimos 7 días ({share} del stream) | {count} filas cumplen esta condición en los últimos 7 días ({share} del stream)",
       "viewInLogs": "Ver en Logs",
-      "noExactHelp": "Esta plantilla no da una condición exacta: omitió algunas filas muestreadas del patrón, coincidió con demasiadas otras o no tiene ninguna palabra que buscar. Solo se muestra su proporción en la muestra, sin recuento ni descarte.",
       "dayValue": "{count} fila | {count} filas",
       "estimate": "≈ {count}"
     }
