@@ -96,22 +96,36 @@ fn invalid_value_response(key: &str, value: &Value) -> Option<Response> {
 }
 
 /// Own settings are the caller's; another user's need root, Admin, or an OpenFGA users write.
-async fn may_access_user_settings(org_id: &str, caller: &str, subject: &str) -> bool {
+async fn may_access_user_settings(
+    org_id: &str,
+    caller: &str,
+    subject: &str,
+) -> Result<(), Response> {
     if caller.eq_ignore_ascii_case(subject) || db::user::is_root_user(caller) {
-        return true;
+        return Ok(());
     }
     if matches!(
         openobserve_core::users::get_user(Some(org_id), caller).await,
         Some(user) if matches!(user.role, UserRole::Root | UserRole::Admin)
     ) {
-        return true;
+        return Ok(());
     }
     // With OpenFGA off `check_permissions` allows everyone, so only the role check above applies.
-    openfga_enabled()
-        && openobserve_core::auth::check_permissions(
-            org_id, org_id, caller, "users", "PUT", None, true, false, false,
-        )
-        .await
+    if !openfga_enabled() {
+        return Err(foreign_user_response());
+    }
+    match openobserve_core::auth::try_check_permissions(
+        org_id, org_id, caller, "users", "PUT", None, true, false, false,
+    )
+    .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(foreign_user_response()),
+        Err(err) => Err(openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            err,
+        )),
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -165,9 +179,9 @@ pub async fn get_setting(
 ) -> Response {
     let user_id = query.user_id.as_deref();
     if let Some(subject) = user_id
-        && !may_access_user_settings(&org_id, &user_email.user_id, subject).await
+        && let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, subject).await
     {
-        return foreign_user_response();
+        return res;
     }
     if is_ai_factory_key(&key) {
         return ai_factory_key_response();
@@ -221,9 +235,9 @@ pub async fn list_settings(
 ) -> Response {
     let user_id = query.user_id.as_deref();
     if let Some(subject) = user_id
-        && !may_access_user_settings(&org_id, &user_email.user_id, subject).await
+        && let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, subject).await
     {
-        return foreign_user_response();
+        return res;
     }
     let category = query.category.as_deref();
 
@@ -335,8 +349,8 @@ pub async fn set_user_setting(
     if let Some(response) = invalid_value_response(&payload.setting_key, &payload.setting_value) {
         return response;
     }
-    if !may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
-        return foreign_user_response();
+    if let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
+        return res;
     }
     let mut setting = SystemSetting::new_user(
         &org_id,
@@ -436,8 +450,8 @@ pub async fn delete_user_setting(
     if is_hidden_key(&key) {
         return hidden_key_response();
     }
-    if !may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
-        return foreign_user_response();
+    if let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
+        return res;
     }
     match system_settings::delete(&SettingScope::User, Some(&org_id), Some(&user_id), &key).await {
         Ok(true) => (StatusCode::OK, Json(serde_json::json!({"deleted": true}))).into_response(),

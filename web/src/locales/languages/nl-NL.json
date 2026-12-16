@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Gescand: {size}",
     "quickModeHiddenFields": "Snelle modus staat aan. Deze rij toont {shown} van {total} velden.",
     "turnOffQuickMode": "Snelle modus uitzetten",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Zoekvoortgang",
     "histogramTitleError": "Fout bij het genereren van de histogramtitel.",
     "selectLogStream": "Logstream selecteren",
@@ -17751,10 +17752,11 @@
         "searchSuffixesAria": "Zoek achtervoegselfilters",
         "searchTypesAria": "Typefilters doorzoeken",
         "facetAria": "{label}, {count} metrieken",
-        "facetAriaUnchecked": "{label}, {count} met gegevens, {unchecked} nog niet aangevinkt",
+        "facetAriaCounting": "{label}, metrieken met gegevens worden geteld",
+        "facetAriaCountFailed": "{label}, aantal niet beschikbaar, vernieuw om opnieuw te proberen",
         "noPrefixMatch": "Geen overeenkomende voorvoegsels.",
         "noSuffixMatch": "Geen overeenkomende achtervoegsels.",
-        "uncheckedTooltip": "{count} met gegevens · {unchecked} nog niet aangevinkt",
+        "countsFailedTooltip": "Aantallen konden niet worden geladen. Vernieuw of wijzig het tijdsbereik om opnieuw te proberen.",
         "noTypeMatch": "Geen overeenkomende typen."
       },
       "views": {

@@ -418,12 +418,16 @@ test.describe("Search Patterns Feature", { tag: ['@enterprise', '@searchPatterns
 
         // Use a short time range that's likely to have no patterns
         await pm.logsPage.selectStream(PATTERNS_STREAM);
+        await pm.logsPage.waitForPickedStreamSettled(PATTERNS_STREAM);
 
         // Switch off quick mode (required for patterns)
         await pm.logsPage.clickQuickModeToggle();
 
         await pm.logsPage.setTimeToPast30Seconds();
-        await pm.logsPage.clickRefreshButton();
+        await pm.logsPage.verifyTimeSetTo30Seconds();
+        await pm.logsPage.waitForPickedStreamSettled(PATTERNS_STREAM);
+        // Patterns toggled before the 30s search lands run on the old scope and show as stale.
+        await pm.logsPage.runQueryAndWaitForSearchEnd(PATTERNS_STREAM);
 
         await pm.logsPage.clickPatternsToggle();
 

@@ -73,7 +73,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
     let raw_streams = match &input.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => {
-            crate::raw_streams::resolve(org_id, input.stream_type, &req.query.sql, user_id).await
+            crate::raw_streams::resolve(org_id, input.stream_type, &req.query.sql, user_id).await?
         }
     };
     let streams = ctx.scanned_streams();

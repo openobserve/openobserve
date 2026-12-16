@@ -859,7 +859,7 @@ import { featureState, streamTypeFeature } from "@/utils/featureGate";
 import { inheritedRetentionDays } from "@/utils/dataRetention";
 import { isUserDataStream } from "@/utils/internalStreams";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
-import { verifyOrganizationStatus, deepCopy, addSpacesToOperators } from "@/utils/zincutils";
+import { verifyOrganizationStatus, deepCopy } from "@/utils/zincutils";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 import useLogs from "@/composables/useLogs";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
@@ -872,7 +872,11 @@ import {
   getStreamFromQuery,
   extractWhereClause,
 } from "@/utils/query/sqlUtils";
-import { buildColumnIdentifierAst, quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import {
+  buildColumnIdentifierAst,
+  quoteSqlIdentifierIfNeeded,
+  requoteFilterFieldNames,
+} from "@/utils/query/sqlIdentifiers";
 import {
   armSelectList,
   fieldNamesOfStream,
@@ -2287,20 +2291,10 @@ export default defineComponent({
           if (!hasSelect) {
             if (currentQuery != "") {
               if (currentQuery.trim() != "") {
-                const parsedFilterQuery = addSpacesToOperators(currentQuery)
-                  .split(" ")
-                  .map((token: string) => token.replaceAll('"', ""));
-                const streamFieldNames = new Set(
+                const streamFieldNames = new Set<string>(
                   searchObj.data.stream.selectedStreamFields.map((item: any) => item.name),
                 );
-
-                for (const [index, token] of parsedFilterQuery.entries()) {
-                  if (streamFieldNames.has(token)) {
-                    parsedFilterQuery[index] = quoteSqlIdentifierIfNeeded(token);
-                  }
-                }
-
-                whereClause = "WHERE " + parsedFilterQuery.join(" ");
+                whereClause = "WHERE " + requoteFilterFieldNames(currentQuery, streamFieldNames);
               }
             }
 
@@ -5040,6 +5034,7 @@ export default defineComponent({
     };
 
     useLogsUrlSync({
+      goToPage: (page) => searchResultRef.value?.changePage?.(page) ?? false,
       panelData: (surface) =>
         surface === "visualize"
           ? dashboardPanelData

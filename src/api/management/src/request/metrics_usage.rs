@@ -19,7 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{auth::UserEmail, metrics::usage};
+use openobserve_core::{auth::UserEmail, authz::unavailable, metrics::usage};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -53,6 +53,12 @@ pub async fn get_metric_usage(
     match usage::metric_usage(&org_id, &user_email.user_id, &metric_name).await {
         Ok(found) => MetaHttpResponse::json(found),
         Err(e) => {
+            if let Some(outage) = unavailable::list_unavailable(&e) {
+                return unavailable::unavailable_response(
+                    unavailable::SITE_PERMISSION_CHECK,
+                    outage,
+                );
+            }
             tracing::error!("[metric usage] scan failed for {org_id}/{metric_name}: {e}");
             MetaHttpResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
@@ -92,6 +98,12 @@ pub async fn get_org_metric_usage(
     match usage::org_metric_usage(&org_id, &user_email.user_id).await {
         Ok(found) => MetaHttpResponse::json(found),
         Err(e) => {
+            if let Some(outage) = unavailable::list_unavailable(&e) {
+                return unavailable::unavailable_response(
+                    unavailable::SITE_PERMISSION_CHECK,
+                    outage,
+                );
+            }
             tracing::error!("[metric usage] org scan failed for {org_id}: {e}");
             MetaHttpResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR.as_u16(),

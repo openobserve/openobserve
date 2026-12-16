@@ -412,6 +412,19 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should keep a double quote inside a single-quoted literal when converting to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["stream1"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "message" }];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["message"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = `message LIKE '%"%'`;
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toContain(`WHERE message LIKE '%"%'`);
+  });
+
   it("Should select only each stream's own interesting fields when converting several streams to SQL mode", async () => {
     wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
     wrapper.vm.searchObj.data.stream.selectedStreamFields = [

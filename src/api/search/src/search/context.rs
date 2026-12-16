@@ -23,6 +23,8 @@ use config::meta::{
 };
 use hashbrown::HashMap;
 use openobserve_core::auth::UserEmail;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::require_permission;
 use search::{
     sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field},
     utils::is_permissable_function_error,
@@ -212,7 +214,8 @@ impl SearchCtx {
         #[cfg(feature = "enterprise")]
         {
             let code = refusal.response.status().into();
-            self.report_audit(code, Some(refusal.reason)).await;
+            let reason = refusal_audit_reason(&refusal.response, refusal.reason);
+            self.report_audit(code, Some(reason)).await;
         }
         refusal.response
     }
@@ -329,6 +332,16 @@ async fn convert_ui_histogram(
     })
 }
 
+/// Only stream routes set `audit`, and the generic auditor skips them: an outage's only row.
+#[cfg(any(feature = "enterprise", test))]
+fn refusal_audit_reason(response: &Response, reason: String) -> String {
+    if super::is_authz_outage(response) {
+        "authz_unavailable".to_string()
+    } else {
+        reason
+    }
+}
+
 /// Refuses `sql` on a protected stream; OSS has no stream permissions to check beyond that.
 #[cfg(not(feature = "enterprise"))]
 pub(crate) async fn authorize(
@@ -374,7 +387,8 @@ pub(crate) async fn authorize(
         &ctx.trace_id,
     )
     .await
-        && !super::security_scope_admits(
+    {
+        match super::security_scope_admits(
             sql,
             org_id,
             user_id,
@@ -383,8 +397,11 @@ pub(crate) async fn authorize(
             &ctx.url_query,
         )
         .await
-    {
-        return Err(Refusal::refused(res, "Unauthorized Access"));
+        {
+            Ok(true) => {}
+            Ok(false) => return Err(Refusal::refused(res, "Unauthorized Access")),
+            Err(outage) => return Err(Refusal::refused(outage, "Unauthorized Access")),
+        }
     }
 
     if let Some(res) = super::check_query_fn_permissions(org_id, user_id, query_fns).await {
@@ -392,10 +409,13 @@ pub(crate) async fn authorize(
     }
 
     if let Some(stream_names) = clear_cache
-        && !super::can_clear_cache(org_id, user_id, stream_type, stream_names).await
+        && let Err(res) = require_permission(
+            super::can_clear_cache(org_id, user_id, stream_type, stream_names).await,
+            "Unauthorized Access",
+        )
     {
         return Err(Refusal::refused(
-            MetaHttpResponse::forbidden("Unauthorized Access"),
+            res,
             "Unauthorized to clear cache - requires stream edit permission",
         ));
     }
@@ -444,5 +464,21 @@ mod tests {
 
         assert!(ctx.check(req, record).await.is_ok());
         assert_eq!(*SEEN.lock().unwrap(), Some(Some(SearchEventType::Insights)));
+    }
+
+    #[test]
+    fn a_refused_stream_search_audits_an_outage_as_authz_unavailable() {
+        use openobserve_core::authz::unavailable::{UnavailableReason, authz_unavailable_response};
+
+        use crate::common::meta::http::HttpResponse;
+
+        let reason = || "Unauthorized Access".to_string();
+        let outage = authz_unavailable_response(UnavailableReason::Timeout.into());
+        assert_eq!(
+            super::refusal_audit_reason(&outage, reason()),
+            "authz_unavailable"
+        );
+        let denied = HttpResponse::forbidden("Unauthorized Access");
+        assert_eq!(super::refusal_audit_reason(&denied, reason()), reason());
     }
 }

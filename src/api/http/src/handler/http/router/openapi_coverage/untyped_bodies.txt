@@ -8,7 +8,6 @@ ent GET /api/v2/{org_id}/alert_calibration/digests/alerts | the rows are SQL sea
 ent GET /api/v2/{org_id}/alert_calibration/digests/records | the rows are SQL search hits over the digest stream, each a serde_json::Value
 ent GET /api/v2/{org_id}/alert_calibration/digests/rules | the rows are SQL search hits over the digest stream, each a serde_json::Value
 all GET /api/v2/{org_id}/alerts/incidents/external-alerts/{external_alert_id}/payload | the handler answers serde_json::json!({id, detected_source, source_url, first_seen_at, last_seen_at, last_payload}) built in place, last_payload being the raw webhook body
-all GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | the handler answers serde_json::json!({events, partial_reconstruction}) built in place
 all PATCH /api/v2/{org_id}/alerts/{alert_id}/trigger | an HttpResponse for a scheduled alert, or the anomaly detection run as a serde_json::Value
 all POST /api/v2/{org_id}/incidents/events | the handler answers serde_json::json!({accepted, rejected, errors}) built in place
 all POST /api/v2/{org_id}/incidents/events/{token} | the handler answers serde_json::json!({accepted, rejected, errors}) built in place
@@ -83,9 +82,7 @@ all POST /api/{org_id}/status_pages/{id}/rotate_slug | the handler answers serde
 all DELETE /api/{org_id}/streams/{stream_name}/data_by_time_range | the handler answers serde_json::json!({id}) built in place
 all POST /api/{org_id}/streams/{stream_name}/patterns/extract | the enterprise extractor's result arrives as a serde_json::Value
 all GET /api/{org_id}/synthetics/agent-tokens | the handler answers serde_json::json!({tokens}) built in place
-all PATCH /api/{org_id}/synthetics/agent-tokens/{name} | the handler answers serde_json::json!({message}) built in place
 all POST /api/{org_id}/synthetics/jobs/lease | o2-enterprise synthetics job_api::LeaseResponse; OSS publishes this op too
-all DELETE /api/{org_id}/synthetics/locations/{id} | the handler answers serde_json::json!({deleted}) built in place
 all GET /api/{org_id}/synthetics/{id}/referenced-by | the handler answers serde_json::json!({references, hidden_reference_count}) built in place
 ent DELETE /api/{org_id}/telephony | the handler answers serde_json::json!({deleted}) built in place
 ent GET /api/{org_id}/traces/agent_signals | the handler answers serde_json::json!({signals}) built in place
