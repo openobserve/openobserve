@@ -48,12 +48,6 @@ pub enum Error {
     ObjectStoreError(#[from] object_store::Error),
     #[error("WatchError# watcher is exists {0}")]
     WatcherExists(String),
-    #[error("Schema committed but notification failed for {key}: {source}")]
-    SchemaNotificationFailed {
-        key: String,
-        #[source]
-        source: anyhow::Error,
-    },
     #[error("StringUTF8Error# {0}")]
     StringUTF8Error(#[from] std::string::FromUtf8Error),
     #[error("SqlxError# {0}")]

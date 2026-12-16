@@ -50,7 +50,6 @@ static CLUSTER_COORDINATOR: OnceCell<Box<dyn Db>> = OnceCell::const_new();
 static SUPER_CLUSTER: OnceCell<Box<dyn Db>> = OnceCell::const_new();
 
 pub const SQLITE_STORE: &str = "sqlite";
-const SCHEMA_NOTIFICATION_RESENDS: u32 = 2;
 
 static ORM_CLIENT_RO: OnceCell<DatabaseConnection> = OnceCell::const_new();
 pub(crate) static ORM_CLIENT_RW: OnceCell<DatabaseConnection> = OnceCell::const_new();
@@ -432,22 +431,6 @@ pub async fn update_on<C: ConnectionTrait>(
     key: &str,
     decide: impl FnOnce(Option<&[u8]>) -> Bytes,
 ) -> std::result::Result<(), DbErr> {
-    let current = lock_latest(conn, key).await?;
-    let value = decide(current.as_ref().map(|row| row.value.as_bytes()));
-    write_version(
-        conn,
-        key,
-        current.map(|row| row.id),
-        0,
-        String::from_utf8(value.to_vec()).unwrap_or_default(),
-    )
-    .await
-}
-
-pub(crate) async fn lock_latest<C: ConnectionTrait>(
-    conn: &C,
-    key: &str,
-) -> std::result::Result<Option<MetaRecord>, DbErr> {
     let backend = conn.get_database_backend();
     let (module, key1, key2) = parse_key(key);
     // SQLite has one write connection, which this transaction already holds
@@ -461,80 +444,34 @@ pub(crate) async fn lock_latest<C: ConnectionTrait>(
         ""
     };
     let select = format!(
-        "SELECT id, module, key1, key2, start_dt, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC, id DESC LIMIT 1{lock};"
+        "SELECT id, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC, id DESC{lock};"
     );
     let names = [&module, &key1, &key2].map(|name| Value::from(name.as_str()));
     let row = conn
         .query_one(Statement::from_sql_and_values(backend, select, names))
         .await?;
-    row.map(|row| sea_orm::FromQueryResult::from_query_result(&row, ""))
-        .transpose()
-}
-
-pub(crate) async fn version_neighbors(
-    conn: &sea_orm::DatabaseTransaction,
-    key: &str,
-    start_dt: i64,
-) -> std::result::Result<(Option<MetaRecord>, i64), DbErr> {
-    let backend = conn.get_database_backend();
-    let (module, key1, key2) = parse_key(key);
-    let params = [
-        Value::from(module),
-        Value::from(key1),
-        Value::from(key2),
-        Value::from(start_dt),
-    ];
-    let filter = "FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3";
-    let next = format!("SELECT MIN(start_dt) AS next_dt {filter} AND start_dt >= $4");
-    let next = conn
-        .query_one(Statement::from_sql_and_values(
-            backend,
-            next,
-            params.clone(),
-        ))
-        .await?
-        .ok_or_else(|| DbErr::RecordNotFound(key.into()))?
-        .try_get("", "next_dt")?;
-    let lock = if backend == DbBackend::Postgres {
-        " FOR UPDATE"
-    } else {
-        ""
+    let current = match row {
+        Some(row) => Some((
+            row.try_get::<i64>("", "id")?,
+            row.try_get::<String>("", "value")?,
+        )),
+        None => None,
     };
-    let prev = format!(
-        "SELECT id, module, key1, key2, start_dt, value {filter} AND start_dt < $4 ORDER BY start_dt DESC LIMIT 1{lock}"
-    );
-    let prev = conn
-        .query_one(Statement::from_sql_and_values(backend, prev, params))
-        .await?
-        .map(|row| sea_orm::FromQueryResult::from_query_result(&row, ""))
-        .transpose()?;
-    Ok((prev, next))
-}
-
-pub(crate) async fn write_version<C: ConnectionTrait>(
-    conn: &C,
-    key: &str,
-    id: Option<i64>,
-    start_dt: i64,
-    value: String,
-) -> std::result::Result<(), DbErr> {
-    let backend = conn.get_database_backend();
-    let (module, key1, key2) = parse_key(key);
-    let value = Value::from(value);
-    let write = match id {
-        Some(id) => Statement::from_sql_and_values(
+    let value = decide(current.as_ref().map(|(_, value)| value.as_bytes()));
+    let value = Value::from(String::from_utf8(value.to_vec()).unwrap_or_default());
+    let write = match current {
+        Some((id, _)) => Statement::from_sql_and_values(
             backend,
             "UPDATE meta SET value = $1 WHERE id = $2;",
             [value, Value::from(id)],
         ),
         None => Statement::from_sql_and_values(
             backend,
-            "INSERT INTO meta (module, key1, key2, start_dt, value) VALUES ($1, $2, $3, $4, $5);",
+            "INSERT INTO meta (module, key1, key2, start_dt, value) VALUES ($1, $2, $3, 0, $4);",
             [
                 Value::from(module),
                 Value::from(key1),
                 Value::from(key2),
-                Value::from(start_dt),
                 value,
             ],
         ),
@@ -569,7 +506,7 @@ pub struct EventData {
     pub start_dt: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow, sea_orm::FromQueryResult)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MetaRecord {
     pub id: i64,
     pub module: String,
@@ -601,37 +538,6 @@ impl<'a> IndexStatement<'a> {
             fields,
         }
     }
-}
-
-pub(crate) async fn notify_version(key: &str, start_dt: Option<i64>) -> Result<()> {
-    if get_config().common.meta_store != SQLITE_STORE {
-        return send_until_delivered(
-            vec![key.to_string()],
-            SCHEMA_NOTIFICATION_RESENDS,
-            |key| async move {
-                put_into_db_coordinator(&key, Bytes::new(), NEED_WATCH, start_dt)
-                    .await
-                    .map_err(Into::into)
-            },
-        )
-        .await
-        .map_err(|source| Error::SchemaNotificationFailed {
-            key: key.to_string(),
-            source,
-        });
-    }
-    if let Err(e) = sqlite::CHANNEL
-        .watch_tx
-        .send(Event::Put(EventData {
-            key: key.to_string(),
-            value: Some(Bytes::new()),
-            start_dt,
-        }))
-        .await
-    {
-        log::error!("[SQLITE] send event error: {e}");
-    }
-    Ok(())
 }
 
 #[cfg(test)]
