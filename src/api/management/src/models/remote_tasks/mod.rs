@@ -124,6 +124,10 @@ pub enum CreateRemoteTaskAuthBody {
         header_name: String,
         secret: RemoteTaskSecretMaterialBody,
     },
+    /// The whole header value, such as `Bearer {{secrets.NAME}}`; refs resolve at send.
+    Authorization {
+        value: String,
+    },
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -205,6 +209,9 @@ impl CreateRemoteTaskRequestBody {
                     secret_ref: String::new(),
                     header_name,
                 }
+            }
+            CreateRemoteTaskAuthBody::Authorization { value } => {
+                RemoteTaskAuth::Authorization { value }
             }
         };
 
@@ -338,6 +345,9 @@ pub struct RemoteTaskAuthResponse {
     pub uses_secret: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub header_name: Option<String>,
+    /// The `authorization` value: its `{{secrets.NAME}}` refs, never a resolved value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 impl From<&RemoteTaskAuth> for RemoteTaskAuthResponse {
@@ -347,12 +357,17 @@ impl From<&RemoteTaskAuth> for RemoteTaskAuthResponse {
             RemoteTaskAuth::Bearer { .. } => "bearer",
             RemoteTaskAuth::Basic { .. } => "basic",
             RemoteTaskAuth::ApiKeyHeader { .. } => "api_key_header",
+            RemoteTaskAuth::Authorization { .. } => "authorization",
         };
         Self {
             auth_type: auth_type.to_string(),
             uses_secret: auth.secret_ref().is_some(),
             header_name: match auth {
                 RemoteTaskAuth::ApiKeyHeader { header_name, .. } => Some(header_name.clone()),
+                _ => None,
+            },
+            value: match auth {
+                RemoteTaskAuth::Authorization { value } => Some(value.clone()),
                 _ => None,
             },
         }
@@ -1028,6 +1043,30 @@ mod tests {
             RemoteTaskSecretTarget::Signing
         ));
         assert!(registration.initial_secrets[2].material.is_none());
+    }
+
+    #[test]
+    fn an_authorization_header_with_a_secret_ref_round_trips_without_secret_material() {
+        let body: CreateRemoteTaskRequestBody = serde_json::from_value(serde_json::json!({
+            "name": "summarizer",
+            "endpoint": "https://tasks.example.com/run",
+            "auth": { "type": "authorization", "value": "Bearer {{secrets.TASK_TOKEN}}" }
+        }))
+        .unwrap();
+        let registration = body.into_registration().unwrap();
+        let auth = RemoteTaskAuth::Authorization {
+            value: "Bearer {{secrets.TASK_TOKEN}}".to_string(),
+        };
+        assert_eq!(registration.spec.auth, auth);
+        assert!(registration.initial_secrets.is_empty());
+
+        let shown = RemoteTaskAuthResponse::from(&auth);
+        assert_eq!(shown.auth_type, "authorization");
+        assert!(!shown.uses_secret);
+        assert_eq!(
+            shown.value.as_deref(),
+            Some("Bearer {{secrets.TASK_TOKEN}}")
+        );
     }
 
     #[test]
