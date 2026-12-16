@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import { loadPackCatalog } from "@/composables/starterPacks/usePackCatalog";
 import starterPacksService from "@/services/starter_packs";
@@ -47,6 +47,13 @@ vi.mock("@/components/starterPacks/StarterPackHeaderChip.vue", () => {
   throw new Error("chunk load failed");
 });
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast,
+}));
+
+import { useStarterPackPopup } from "@/composables/starterPacks/useStarterPackPopup";
 import Header from "./Header.vue";
 
 const ORG = { identifier: "test-org", label: "Test Organization" };
@@ -81,6 +88,8 @@ const render = (errorHandler = vi.fn()) =>
     },
   });
 
+enableAutoUnmount(afterEach);
+
 describe("Header starter-pack chip loading", () => {
   let load: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
@@ -90,6 +99,7 @@ describe("Header starter-pack chip loading", () => {
   afterEach(() => {
     appStore.commit("setUserInfo", {});
     load.mockRestore();
+    toast.mockClear();
   });
 
   it("does not load the chip before the pack catalog is ready", async () => {
@@ -150,5 +160,50 @@ describe("Header starter-pack chip loading", () => {
     await vi.waitFor(() => expect(errorHandler).toHaveBeenCalled());
     expect(String(errorHandler.mock.calls[0][2])).toContain("async component loader");
     expect(header.find('[data-test="header-openobserve-logo"]').exists()).toBe(true);
+  });
+
+  it("says so when a Home button opens the popup that the failed chip would draw", async () => {
+    const errorHandler = vi.fn();
+    const header = render(errorHandler);
+    await loadPackCatalog("test-org");
+    await vi.waitFor(() => expect(errorHandler).toHaveBeenCalled());
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(toast).not.toHaveBeenCalled();
+
+    const popup = useStarterPackPopup("test-org");
+    popup.openPack("kubernetes");
+    await flushPromises();
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    expect(popup.open.value).toBe(false);
+
+    header.unmount();
+    toast.mockClear();
+    popup.openPack("kubernetes");
+    await flushPromises();
+    expect(toast).not.toHaveBeenCalled();
+    popup.close();
+  });
+
+  it("fetches the chip on a timer in a browser without idle callbacks, and survives a failed download", async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (error: unknown) => rejections.push(error);
+    process.on("unhandledRejection", onRejection);
+    vi.stubGlobal("requestIdleCallback", undefined);
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    const loadsBefore = chipLoads.count;
+    try {
+      render();
+      const timers = timer.mock.calls.filter(([, delay]) => delay === 1500);
+      expect(timers.length).toBeGreaterThan(0);
+      timers.forEach(([run]) => (run as () => void)());
+      await vi.waitFor(() => expect(chipLoads.count).toBeGreaterThan(loadsBefore));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+      timer.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

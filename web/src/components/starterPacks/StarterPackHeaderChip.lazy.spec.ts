@@ -47,12 +47,19 @@ vi.mock("@/composables/starterPacks/useStarterPackMatcher", async () => {
   };
 });
 // The drawer's chunk fails to load, as it does offline or after a deploy renamed it.
-const drawerLoads = vi.hoisted(() => ({ count: 0 }));
-vi.mock("./StarterPackDrawer.vue", () => {
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast,
+}));
+const drawerLoads = vi.hoisted(() => ({ count: 0, gate: Promise.resolve() }));
+vi.mock("./StarterPackDrawer.vue", async () => {
   drawerLoads.count++;
+  await drawerLoads.gate;
   throw new Error("chunk load failed");
 });
 
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import StarterPackHeaderChip from "./StarterPackHeaderChip.vue";
 
 loadCatalogFixture();
@@ -120,11 +127,20 @@ describe("StarterPackHeaderChip when the drawer chunk fails to load", () => {
     popup.close();
     await flushPromises();
 
+    const tries = drawerLoads.count;
+    let arrive = () => {};
+    drawerLoads.gate = new Promise((resolve) => (arrive = resolve));
     popup.openPack("kubernetes");
+    // A slow download shows a spinner, not an empty box.
+    await vi.waitFor(() => expect(wrapper.findComponent(OSpinner).exists()).toBe(true));
+    arrive();
     // The list pane also logs render errors from this spec's thin mocks, so look for the loader's.
     await vi.waitFor(() =>
       expect(errorHandler.mock.calls.map((call) => call[2])).toContain("async component loader"),
     );
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    // The failed prefetch was dropped, so the pack asked for the drawer again.
+    expect(drawerLoads.count).toBeGreaterThan(tries);
     expect(popup.open.value).toBe(false);
     expect(wrapper.find('[data-test="starter-pack-popup"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="header-starter-packs-btn"]').exists()).toBe(true);
@@ -132,6 +148,18 @@ describe("StarterPackHeaderChip when the drawer chunk fails to load", () => {
     popup.openList();
     await flushPromises();
     expect(wrapper.find('[data-test="starter-pack-list"]').exists()).toBe(true);
+    popup.close();
+
+    // The user goes back to the list before the download fails: the list stays.
+    drawerLoads.gate = new Promise((resolve) => (arrive = resolve));
+    popup.openPack("kubernetes", [], { fromList: true });
+    await flushPromises();
+    popup.back();
+    arrive();
+    await vi.dynamicImportSettled();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(popup.open.value).toBe(true);
+    expect(toast).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 });

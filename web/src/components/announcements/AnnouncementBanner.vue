@@ -15,20 +15,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <template v-if="barFailed">
-    <OBanner
-      v-for="banner in banners"
-      :key="banner.id"
-      bar
-      variant="info"
-      icon="info"
-      :content="banner.message"
-      :data-test="`announcement-banner-plain-${banner.id}`"
-    />
-  </template>
-  <AnnouncementBar
+  <component
+    :is="barFailed ? PlainBar : AnnouncementBar"
     v-for="banner in banners"
-    v-else
     :key="banner.id"
     :variant="banner.variant"
     :text-size="banner.text_size"
@@ -106,11 +95,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
     </template>
-  </AnnouncementBar>
+  </component>
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onErrorCaptured, onMounted, ref } from "vue";
+import {
+  defineAsyncComponent,
+  h,
+  onErrorCaptured,
+  onMounted,
+  ref,
+  renderSlot,
+  type FunctionalComponent,
+} from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 
@@ -122,15 +119,41 @@ import DowntimeCountdown from "@/components/alerts/downtimes/DowntimeCountdown.v
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { useI18nTyped } from "@/types/i18n";
+import {
+  DEFAULT_TEXT_SIZE,
+  bannerColorsFor,
+  bannerIcon,
+  bannerVariant,
+} from "@/utils/announcementAppearance";
 
 // Async, so the layout chunk does not carry the markdown reader when no banner is active.
 const AnnouncementBar = defineAsyncComponent(() => import("./AnnouncementBar.vue"));
 
-// A failed chunk must not hide an operator's notice, so its text shows without the markdown.
+// A failed chunk must not hide an operator's notice, so it shows with its buttons and only the markdown is left out.
 const barFailed = ref(false);
 onErrorCaptured((_err, instance) => {
   if (instance?.$.type === AnnouncementBar) barFailed.value = true;
 });
+const PlainBar: FunctionalComponent<{
+  message: string;
+  variant?: string;
+  icon?: string;
+  textSize?: Banner["text_size"];
+  colors?: Banner["colors"];
+  mode: "light" | "dark";
+}> = (bar, { slots }) =>
+  h(
+    OBanner,
+    {
+      bar: true,
+      variant: bannerVariant(bar.variant),
+      icon: bannerIcon(bar.variant, bar.icon),
+      textSize: bar.textSize ?? DEFAULT_TEXT_SIZE,
+      colors: bannerColorsFor(bar.colors, bar.mode),
+    },
+    { ...slots, default: () => renderSlot(slots, "default", {}, () => [bar.message] as never) },
+  );
+PlainBar.props = ["message", "variant", "icon", "textSize", "colors", "mode"];
 
 const IN_APP_PREFIX = "/web/";
 

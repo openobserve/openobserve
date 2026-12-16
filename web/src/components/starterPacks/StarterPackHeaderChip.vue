@@ -55,8 +55,10 @@ const StarterPackDrawer = defineAsyncComponent({
   onError: (_error, _retry, fail) => {
     fail();
     setTimeout(() => {
+      // The user may have left the pack by now; the list needs no drawer.
+      if (!popup.open.value || popup.screen.value !== "pack") return;
       popup.close();
-      toast({ variant: "error", message: t("common.errorOccurred") });
+      toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
     });
   },
 });

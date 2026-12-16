@@ -43,7 +43,8 @@ export function useAlertRcaFollow(org: MaybeRefOrGetter<string>) {
     import("@/components/ai-assistant/shell/rcaFollow").then(
       // An org switch during the download drops the follow, so the new org never shows the old one's run.
       (m) => toValue(org) === target.org && m.useRcaFollow().follow(target, invoker),
-      () => toast({ variant: "error", message: raw(i18n.global.t("common.errorOccurred")) }),
+      () =>
+        toast({ variant: "error", message: raw(i18n.global.t("emptyState.loadError.reloadPage")) }),
     );
   };
 

@@ -520,10 +520,13 @@ import {
   defineComponent,
   PropType,
   computed,
+  effectScope,
   nextTick,
   onMounted,
   ref,
+  watch,
 } from "vue";
+import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
@@ -559,10 +562,41 @@ import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
 import { useFeatureNames } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 // Async: the chip shows only once the pack catalog arrives, so the header chunk does not carry its setup code.
 const loadStarterPackChip = () => import("@/components/starterPacks/StarterPackHeaderChip.vue");
-const StarterPackHeaderChip = defineAsyncComponent(loadStarterPackChip);
+// The chip draws the starter-pack popup, so when its code fails to load, a button that opens the popup says so.
+const StarterPackChipFailed = defineComponent({
+  setup() {
+    const { t } = useI18nTyped();
+    const org = useStore().state.selectedOrganization.identifier;
+    // Stops with this component.
+    const scope = effectScope();
+    void import("@/composables/starterPacks/useStarterPackPopup")
+      .then(({ useStarterPackPopup }) => {
+        if (!scope.active) return;
+        scope.run(() => {
+          const popup = useStarterPackPopup(org);
+          watch(
+            popup.open,
+            (open) => {
+              if (!open) return;
+              popup.close();
+              toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+            },
+            { immediate: true },
+          );
+        });
+      })
+      .catch(() => {});
+    return () => null;
+  },
+});
+const StarterPackHeaderChip = defineAsyncComponent({
+  loader: loadStarterPackChip,
+  errorComponent: StarterPackChipFailed,
+});
 
 export default defineComponent({
   name: "HeaderComponent",

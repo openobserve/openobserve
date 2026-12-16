@@ -21,11 +21,12 @@ import { raw } from "@/types/i18n";
 import type { Banner } from "@/composables/useAnnouncementBanners";
 
 const banners = ref<Banner[]>([]);
+const dismiss = vi.hoisted(() => vi.fn());
 
 vi.mock("@/composables/useAnnouncementBanners", () => ({
   useAnnouncementBanners: () => ({
     banners,
-    dismiss: vi.fn(),
+    dismiss,
     start: vi.fn(),
     serverNowMs: () => 0,
   }),
@@ -35,6 +36,8 @@ vi.mock("./AnnouncementBar.vue", () => {
   throw new Error("chunk load failed");
 });
 
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import { bannerVariant } from "@/utils/announcementAppearance";
 import AnnouncementBanner from "./AnnouncementBanner.vue";
 
 describe("AnnouncementBanner when the bar chunk fails to load", () => {
@@ -43,10 +46,27 @@ describe("AnnouncementBanner when the bar chunk fails to load", () => {
       {
         id: "notice-1",
         message: raw("Maintenance tonight."),
-        variant: "info",
+        variant: "critical",
         dismissible: true,
-        ctas: [],
+        ctas: [{ text: raw("Status page"), url: "https://status.example.com" }],
       },
+      {
+        id: "notice-2",
+        message: raw("Second."),
+        variant: "info",
+        dismissible: false,
+        ctas: [],
+        text_size: "large",
+      },
+      {
+        id: "downtime:dt-1:1",
+        message: raw("Kafka upgrade is active."),
+        variant: "warning",
+        ends_at: 20 * 60_000 * 1000,
+        counts: [{ module: "alerts", count: 3 }],
+        dismissible: false,
+        ctas: [],
+      } as Banner,
     ];
     const router = createRouter({
       history: createMemoryHistory(),
@@ -62,9 +82,22 @@ describe("AnnouncementBanner when the bar chunk fails to load", () => {
     await vi.waitFor(() => expect(errorHandler).toHaveBeenCalled());
     expect(errorHandler.mock.calls[0][2]).toBe("async component loader");
     expect(wrapper.get('[data-test="page-body"]').text()).toBe("Page");
-    expect(wrapper.get('[data-test="announcement-banner-plain-notice-1"]').text()).toContain(
-      "Maintenance tonight.",
+    const [critical, info, downtime] = wrapper.findAllComponents(OBanner);
+    expect(critical.text()).toContain("Maintenance tonight.");
+    expect(critical.props("variant")).toBe(bannerVariant("critical"));
+    expect(critical.props("variant")).not.toBe(info.props("variant"));
+    expect(critical.get("a").attributes("href")).toBe("https://status.example.com");
+    expect(info.text()).toBe("Second.");
+    expect(info.props("textSize")).toBe("large");
+    expect(downtime.text()).toContain("Kafka upgrade is active.");
+    expect(
+      downtime.find('[data-test="announcement-banner-countdown-downtime:dt-1:1"]').exists(),
+    ).toBe(true);
+    expect(downtime.find('[data-test="announcement-banner-counts-downtime:dt-1:1"]').exists()).toBe(
+      true,
     );
+    await critical.get('[data-test="announcement-banner-dismiss-notice-1"]').trigger("click");
+    expect(dismiss).toHaveBeenCalledWith("notice-1");
     wrapper.unmount();
   });
 });
