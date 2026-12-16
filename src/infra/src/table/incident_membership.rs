@@ -291,6 +291,8 @@ pub async fn past_causes(
     exclude: &str,
     limit: u64,
 ) -> Result<Vec<Option<String>>, errors::Error> {
+    use sea_orm::QueryTrait;
+
     let db = get_orm_client_ro().await;
     let holding = |alert: &str| {
         alert_incident_alerts::Entity::find()
@@ -299,7 +301,6 @@ pub async fn past_causes(
             .filter(alert_incident_alerts::Column::AlertId.eq(alert.to_string()))
             .into_query()
     };
-    use sea_orm::QueryTrait;
     let ids: Vec<String> = alert_incidents::Entity::find()
         .select_only()
         .column(alert_incidents::Column::Id)

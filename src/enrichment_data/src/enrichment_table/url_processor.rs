@@ -1365,6 +1365,11 @@ async fn process_enrichment_table_url(
     append_data: bool,
     job: &EnrichmentTableUrlJob,
 ) -> Result<(i64, u64)> {
+    use std::collections::HashMap;
+
+    use config::meta::stream::StreamType;
+    use schema::stream_schema_exists;
+
     // Literal-IP hosts bypass the client's resolver, so every branch below relies on this check.
     if let Err(e) = common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(url).await
     {
@@ -1651,10 +1656,6 @@ async fn process_enrichment_table_url(
     );
 
     // Get schema from stream_schema_map
-    use std::collections::HashMap;
-
-    use config::meta::stream::StreamType;
-    use schema::stream_schema_exists;
 
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
     stream_schema_exists(

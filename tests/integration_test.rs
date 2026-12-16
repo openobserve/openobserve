@@ -3636,6 +3636,12 @@ mod tests {
 
     /// Only tombstones older than the cutoff are listed, and removal frees the id.
     async fn assert_tombstone_sweep(org: &str) {
+        use infra::table::entity::{
+            ai_chat_sessions,
+            organizations::{Column, Entity},
+        };
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+
         let now = Utc::now().timestamp_micros();
         let month_ago = now - Duration::days(30).num_microseconds().unwrap();
         let fresh = infra::table::organizations::list_expired_tombstone_rows(month_ago)
@@ -3650,11 +3656,6 @@ mod tests {
         // Only the chat the retention sweep still re-purges outlives step 300, until this sweep.
         assert_eq!(count_org_rows("ai_chat_sessions", org).await, 1);
 
-        use infra::table::entity::{
-            ai_chat_sessions,
-            organizations::{Column, Entity},
-        };
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
         // The chat first, so a concurrent sweep never sees the aged tombstone with a fresh purge.
         ai_chat_sessions::Entity::update_many()
             .col_expr(
@@ -3764,14 +3765,15 @@ mod tests {
 
     /// A status eviction must also drop a node's cached row, or a swept id stays refused there.
     async fn assert_eviction_drops_cached_row(org: &str) {
+        use infra::table::entity::organizations::{Column, Entity};
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
         assert_eq!(
             infra::table::organizations::get(org).await.unwrap().status,
             "deleted",
             "precondition: the tombstone row is cached"
         );
         // Delete the row behind the cache's back, as another node's sweep does.
-        use infra::table::entity::organizations::{Column, Entity};
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
         Entity::delete_many()
             .filter(Column::Identifier.eq(org))
             .exec(infra::db::get_orm_client_rw().await)

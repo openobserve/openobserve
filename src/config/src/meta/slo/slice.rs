@@ -173,11 +173,12 @@ pub fn fill_gaps(
     template: &SliceRow,
     sli_type: SliType,
 ) -> Vec<SliceRow> {
+    use std::collections::HashSet;
+
     if gap_fill_policy(sli_type) == GapFill::Nothing {
         return observed;
     }
 
-    use std::collections::HashSet;
     let present: HashSet<(String, i64)> = observed
         .iter()
         .map(|r| (r.group_key.clone(), r.slice_start))

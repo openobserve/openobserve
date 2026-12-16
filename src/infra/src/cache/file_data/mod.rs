@@ -227,10 +227,11 @@ async fn validate_file(bytes: &[u8], ftype: FileType) -> Result<(), anyhow::Erro
             }
         }
         FileType::Vortex => {
+            const VORTEX_MAGIC: &[u8; 4] = b"VTXF";
+
             if bytes.len() < 12 {
                 return Err(anyhow::anyhow!("invalid vortex file"));
             }
-            const VORTEX_MAGIC: &[u8; 4] = b"VTXF";
             if &bytes[..4] != VORTEX_MAGIC || &bytes[bytes.len() - 4..] != VORTEX_MAGIC {
                 return Err(anyhow::anyhow!("vortex magic bytes mismatch"));
             }

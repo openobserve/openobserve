@@ -44,13 +44,14 @@ pub fn is_supported_protocol_version(version: &str) -> bool {
 /// transport for `Mcp-Name` / `Mcp-Param-*`. Plain values pass through
 /// unchanged; a malformed sentinel yields `None`.
 pub fn decode_mcp_header_value(value: &str) -> Option<String> {
+    use base64::Engine as _;
+
     let Some(inner) = value
         .strip_prefix("=?base64?")
         .and_then(|v| v.strip_suffix("?="))
     else {
         return Some(value.to_string());
     };
-    use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(inner)
         .ok()?;

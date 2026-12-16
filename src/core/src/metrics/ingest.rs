@@ -981,6 +981,8 @@ mod tests {
 
     #[test]
     fn test_chunk_by_writer_groups_and_caps_streams_keeping_their_stats() {
+        type Chunks = &'static [(usize, &'static [&'static str])];
+
         let stream = |name: &str, rows: usize| {
             let entries = vec![ingester::Entry {
                 stream: Arc::from(name),
@@ -994,7 +996,6 @@ mod tests {
                 entries,
             }
         };
-        type Chunks = &'static [(usize, &'static [&'static str])];
         let input = [(0, "a"), (1, "b"), (0, "c"), (0, "d"), (1, "e")];
         let cases: [(usize, Chunks); 4] = [
             (

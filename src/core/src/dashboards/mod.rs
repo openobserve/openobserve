@@ -2109,13 +2109,14 @@ mod tests {
 
     #[test]
     fn annotation_leaf_without_case_insensitive_round_trips_unchanged() {
+        use std::hash::{Hash, Hasher};
+
         let json =
             r#"{"column":"level","operator":"Contains","value":"err","logicalOperator":"AND"}"#;
         let leaf: v8::AnnotationConditionLeaf = serde_json::from_str(json).unwrap();
         assert_eq!(leaf.case_insensitive, None);
         assert_eq!(serde_json::to_string(&leaf).unwrap(), json);
 
-        use std::hash::{Hash, Hasher};
         let mut actual = std::hash::DefaultHasher::new();
         leaf.hash(&mut actual);
         let mut derived = std::hash::DefaultHasher::new();

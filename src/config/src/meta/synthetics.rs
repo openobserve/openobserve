@@ -1942,10 +1942,14 @@ impl Synthetic {
                 )
             }
             SyntheticType::Http => {
-                let cfg: HttpConfig = serde_json::from_value(self.config.clone())
-                    .map_err(|e| format!("config: not a valid http config: {e}"))?;
                 const METHODS: &[&str] =
                     &["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
+                const ASSERTION_FIELDS: &[&str] = &["status_code", "body", "response_time_ms"];
+                const ASSERTION_OPERATORS: &[&str] =
+                    &["eq", "ne", "lt", "gt", "contains", "not_contains"];
+
+                let cfg: HttpConfig = serde_json::from_value(self.config.clone())
+                    .map_err(|e| format!("config: not a valid http config: {e}"))?;
                 if !METHODS.contains(&cfg.method.to_uppercase().as_str()) {
                     return Err(format!(
                         "config.method: unknown HTTP method '{}'",
@@ -1955,9 +1959,6 @@ impl Synthetic {
                 // Reject unknown assertion fields/operators at create time —
                 // the probe evaluates unknown assertions as failures, so a
                 // typo would only surface as every run failing.
-                const ASSERTION_FIELDS: &[&str] = &["status_code", "body", "response_time_ms"];
-                const ASSERTION_OPERATORS: &[&str] =
-                    &["eq", "ne", "lt", "gt", "contains", "not_contains"];
                 for (i, a) in cfg.assertions.iter().enumerate() {
                     if !ASSERTION_FIELDS.contains(&a.field.as_str()) {
                         return Err(format!(

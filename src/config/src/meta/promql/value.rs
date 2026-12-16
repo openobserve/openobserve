@@ -1382,6 +1382,8 @@ mod tests {
 
     #[test]
     fn test_keep() {
+        use std::iter::zip;
+
         let labels: Labels = generate_test_labels();
 
         let labels_to_include = vec!["a".into(), "b".into()];
@@ -1391,7 +1393,6 @@ mod tests {
         ];
         let output = labels.keep(&labels_to_include);
 
-        use std::iter::zip;
         for (expect, got) in zip(expected, output.clone()) {
             assert_eq!(expect.name, got.name, "{:?}", output);
         }
@@ -1399,6 +1400,8 @@ mod tests {
 
     #[test]
     fn test_delete() {
+        use std::iter::zip;
+
         let labels: Labels = generate_test_labels();
 
         let labels_to_exclude = vec!["a".into(), "b".into()];
@@ -1408,7 +1411,6 @@ mod tests {
         ];
         let output = labels.delete(&labels_to_exclude);
 
-        use std::iter::zip;
         for (expect, got) in zip(expected, output.clone()) {
             assert_eq!(expect.name, got.name, "{:?}", output);
         }
@@ -1416,6 +1418,8 @@ mod tests {
 
     #[test]
     fn test_keep_delete_empty() {
+        use std::iter::zip;
+
         let labels: Labels = generate_test_labels();
 
         let labels_to_exclude = vec![];
@@ -1423,7 +1427,6 @@ mod tests {
         let output_deleted = labels.delete(&labels_to_exclude);
         let output_kept = labels.delete(&labels_to_exclude);
 
-        use std::iter::zip;
         for (expect, got) in zip(expected.clone(), output_deleted.clone()) {
             assert_eq!(expect.name, got.name, "{:?}", output_deleted);
         }

@@ -1000,6 +1000,8 @@ mod tests {
 
     #[test]
     fn a_confirmed_timeline_entry_needs_every_id_verified_and_its_time_covered() {
+        use TimelineView::{Confirmed, Unverified};
+
         use crate::meta::oncall::rca_run::{TimeWindow, fixtures::RUN_END_US};
 
         const MIN: i64 = 60_000_000;
@@ -1039,7 +1041,6 @@ mod tests {
             };
             timeline_view(&[entry], &evidence, &unverified, &log)[0].status
         };
-        use TimelineView::{Confirmed, Unverified};
         assert_eq!(status(15 * MIN, &["e1"]), Confirmed);
         assert_eq!(status(21 * MIN, &["e1"]), Confirmed, "within a minute");
         assert_eq!(status(22 * MIN, &["e1"]), Unverified);

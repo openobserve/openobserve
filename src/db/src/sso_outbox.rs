@@ -706,6 +706,8 @@ mod tests {
     // until a sweep resends the key as it stands; another region then applies it.
     #[tokio::test]
     async fn a_write_whose_send_failed_is_resent_by_the_sweep() {
+        use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
+
         let _ = infra::db::create_table().await;
         let db = get_db().await;
         let queue = Queue::default();
@@ -891,7 +893,6 @@ mod tests {
 
         // A domain-owner writer paused between its stamp and its row holds the domain's
         // lock, so the sweep sends the new row at its stamp; one that died sends the stored row.
-        use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
         let (org, domain) = ("o1", format!("outbox{run}.io"));
         let owner_key = format!("{OWNERSHIP_PREFIX}{org}/{domain}");
         // The id column is a 27-character KSUID, which Postgres enforces and SQLite does not.

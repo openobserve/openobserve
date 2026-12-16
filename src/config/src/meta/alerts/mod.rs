@@ -2010,8 +2010,8 @@ mod test {
     fn test_get_next_trigger_time_with_dst_winter_and_summer() {
         // Test DST-aware scheduling using specific start_from timestamps
         // This verifies that alerts scheduled during winter vs summer use correct offsets
-
         use chrono::TimeZone;
+        use chrono_tz::America::Los_Angeles;
 
         // Winter date: January 15, 2025, 10:00 AM UTC (PST period)
         let winter_date = Utc.with_ymd_and_hms(2025, 1, 15, 10, 0, 0).unwrap();
@@ -2049,7 +2049,6 @@ mod test {
         assert!(summer_result.is_ok(), "Summer scheduling should succeed");
 
         // Verify both schedule at 9:00 AM local time
-        use chrono_tz::America::Los_Angeles;
 
         let winter_timestamp = winter_result.unwrap();
         let winter_dt = DateTime::from_timestamp_micros(winter_timestamp).unwrap();
@@ -2084,8 +2083,8 @@ mod test {
         // In 2025, for America/Los_Angeles:
         // - DST starts: March 9, 2025 at 2:00 AM (becomes 3:00 AM)
         // - DST ends: November 2, 2025 at 2:00 AM (becomes 1:00 AM)
-
         use chrono::TimeZone;
+        use chrono_tz::America::Los_Angeles;
 
         let condition = TriggerCondition {
             frequency: 300,
@@ -2122,7 +2121,6 @@ mod test {
         );
 
         // Both should schedule at 2:00 PM local time
-        use chrono_tz::America::Los_Angeles;
 
         let before_dt = DateTime::from_timestamp_micros(result_before.unwrap())
             .unwrap()
@@ -2156,6 +2154,8 @@ mod test {
 
     #[test]
     fn test_get_next_trigger_time_with_dst_aware_timezone() {
+        use chrono_tz::America::Los_Angeles;
+
         // Test our get_next_trigger_time_non_aligned function with DST-aware timezone
         // This tests the complete flow: timezone string parsing -> offset calculation -> cron
         // scheduling
@@ -2180,7 +2180,6 @@ mod test {
         let dt = DateTime::from_timestamp_micros(timestamp).unwrap();
 
         // The alert should be scheduled for 9 AM in Los Angeles time
-        use chrono_tz::America::Los_Angeles;
         let dt_la = dt.with_timezone(&Los_Angeles);
         assert_eq!(dt_la.hour(), 9, "Alert should fire at 9 AM LA time");
         assert_eq!(dt_la.minute(), 0);

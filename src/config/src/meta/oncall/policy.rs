@@ -1563,6 +1563,8 @@ mod tests {
     /// D8: half-open lets one caller probe; `record` ends the probe and a lost one expires.
     #[test]
     fn test_admit_lets_one_probe_through_a_half_open_breaker() {
+        use Admission::{Probe, Refuse, Send};
+
         let open = |at: i64| {
             let mut b = ChannelBreaker::new();
             for i in 0..BREAKER_FAILURES as i64 {
@@ -1582,7 +1584,6 @@ mod tests {
             b.record(half_open, delivered);
             b
         };
-        use Admission::{Probe, Refuse, Send};
         let cases: [(&str, ChannelBreaker, i64, Admission); 9] = [
             ("closed", ChannelBreaker::new(), 0, Send),
             ("open, inside the cool-down", open(0), half_open - 1, Refuse),

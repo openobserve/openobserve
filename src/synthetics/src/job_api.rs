@@ -3400,11 +3400,12 @@ mod tests {
     #[test]
     fn a_confirm_run_alerts_on_its_merged_vote() {
         use config::meta::synthetics::RunClass as C;
+
+        use crate::alerting::RunClass as A;
         let classify = |class, flaky| {
             let (status, reason, source) = super::merged_alert_input(class, flaky);
             crate::alerting::classify(Some(status), 1, source, reason)
         };
-        use crate::alerting::RunClass as A;
         assert_eq!(classify(C::Up, true), A::Flaky);
         assert_eq!(classify(C::Up, false), A::Healthy);
         // A not measured location beside a confirmed pass must not page the owner.

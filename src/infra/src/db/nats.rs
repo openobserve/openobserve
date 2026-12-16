@@ -1392,6 +1392,10 @@ mod tests {
             crate::table::service_versions::sqlite_and_postgres_for_tests("alias_fence_takeover")
                 .await
         {
+            use crate::table::service_name_aliases::{
+                list, put_learned_batch, upsert, upsert_learned,
+            };
+
             crate::table::service_versions::create_tables_for_tests(&conn)
                 .await
                 .unwrap();
@@ -1401,9 +1405,6 @@ mod tests {
                 evidence: Some("later telemetry".into()),
                 fencing_token: generation as i64,
                 ..stale.clone()
-            };
-            use crate::table::service_name_aliases::{
-                list, put_learned_batch, upsert, upsert_learned,
             };
             put_learned_batch(
                 &conn,

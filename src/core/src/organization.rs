@@ -749,6 +749,10 @@ pub async fn create_org(
             // Determine which user to add to the org
             // If service_account is specified, add it instead of the caller
             if let Some(ref service_account_email) = org.service_account {
+                use config::{meta::user::UserRole, utils::rand::generate_random_string};
+
+                use crate::users::create_service_account_if_not_exists;
+
                 // Validate email format
                 if !service_account_email.contains('@') {
                     return Err(anyhow::anyhow!("Invalid service account email format"));
@@ -762,12 +766,10 @@ pub async fn create_org(
                 );
 
                 // Create user record if it doesn't exist as ServiceAccount
-                use crate::users::create_service_account_if_not_exists;
                 create_service_account_if_not_exists(service_account_email).await?;
 
                 // Add service account to the org with ServiceAccount role
                 // Set allow_static_token = false to force use of assume_service_account API
-                use config::{meta::user::UserRole, utils::rand::generate_random_string};
                 let token = generate_random_string(32); // Generate random token (won't be exposed)
                 let rum_token = format!("rum{}", generate_random_string(16));
 

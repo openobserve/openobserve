@@ -1416,6 +1416,17 @@ async fn handle_composite_alert_trigger(
     trace_id: &str,
     mut trigger: db::scheduler::Trigger,
 ) -> Result<(), anyhow::Error> {
+    use config::meta::{
+        alerts::{
+            composite::StaleChildPolicy,
+            state::{ROLLUP_GROUP_KEY, apply_outcome},
+        },
+        self_reporting::usage::RunOutcome,
+    };
+    use sea_orm::{
+        ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+    };
+
     // Until a production database-backed evaluator can obtain the metadata
     // transaction used for state fencing, a missing/stale definition is
     // completed safely through the epoch-fenced scheduler seam. This path is
@@ -1447,13 +1458,6 @@ async fn handle_composite_alert_trigger(
     let mut scheduled_data: config::meta::triggers::ScheduledTriggerData =
         config::utils::json::from_str(&trigger.data).unwrap_or_default();
 
-    use config::meta::{
-        alerts::{
-            composite::StaleChildPolicy,
-            state::{ROLLUP_GROUP_KEY, apply_outcome},
-        },
-        self_reporting::usage::RunOutcome,
-    };
     let now = now_micros();
     let child_ids = definition
         .children
@@ -1577,9 +1581,6 @@ async fn handle_composite_alert_trigger(
     );
     trigger.end_time = Some(now);
 
-    use sea_orm::{
-        ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
-    };
     let transaction = db.begin().await?;
     let lease_deadline = now + config::get_config().limit.alert_schedule_timeout * 1_000_000;
     if !infra::scheduler::renew_claim_in_transaction(

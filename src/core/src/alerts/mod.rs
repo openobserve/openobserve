@@ -4067,6 +4067,8 @@ mod tests {
     async fn test_like_escapes_are_honoured_by_datafusion() {
         use std::sync::Arc;
 
+        use config::utils::json::json;
+
         let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Utf8, true)]));
         let batch = RecordBatch::try_new(
             schema.clone(),
@@ -4098,7 +4100,6 @@ mod tests {
                     .sum::<usize>()
             }
         };
-        use config::utils::json::json;
         assert_eq!(
             count(make_cond("c", Operator::StartsWith, json!("50%"))).await,
             1
@@ -4133,6 +4134,8 @@ mod tests {
     async fn test_regex_sql_agrees_with_in_memory_evaluation() {
         use std::sync::Arc;
 
+        use config::utils::json::{Map, json};
+
         let texts = [Some("an error here"), Some("berrorb"), Some("a\tb"), None];
         let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Utf8, true)]));
         let batch = RecordBatch::try_new(
@@ -4143,7 +4146,6 @@ mod tests {
         let ctx = SessionContext::new();
         let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
         ctx.register_table("t", Arc::new(table)).unwrap();
-        use config::utils::json::{Map, json};
         for (pattern, ic) in [
             (r"\berror\b", false),
             (r"\b{start}ERROR", true),

@@ -406,13 +406,14 @@ mod tests {
 
     #[test]
     fn each_kind_shows_only_its_own_fields_under_ten() {
+        use NotificationKind::*;
+
         let labels = |kind: NotificationKind| -> Vec<String> {
             let ctx = example_context(kind, false);
             let content = resolve_content(&compiled_default_content(), &ctx, "slack");
             assert!(content.unknown_variables.is_empty(), "{kind:?}");
             content.fields.into_iter().map(|(label, _)| label).collect()
         };
-        use NotificationKind::*;
         let want: [(NotificationKind, &[&str]); 6] = [
             (
                 Alert,

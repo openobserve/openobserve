@@ -307,6 +307,8 @@ mod tests {
 
     #[test]
     fn the_added_email_says_how_and_whom_to_contact() {
+        use db::sso_binding::BindingState::{Bound, Provisional};
+
         for (how, user_agent, want, browser) in [
             (
                 AddedHow::Code,
@@ -342,7 +344,6 @@ mod tests {
             assert!(body.contains("If this wasn't you, contact your administrator."));
         }
 
-        use db::sso_binding::BindingState::{Bound, Provisional};
         #[rustfmt::skip]
         let codes = [
             ("a code binds a new identity", None, true),

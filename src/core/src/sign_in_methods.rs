@@ -1943,6 +1943,8 @@ mod tests {
 
     #[test]
     fn writes_recheck_the_domain_and_never_reach_what_an_org_admin_may_not_touch() {
+        use RefusedReason::*;
+
         #[rustfmt::skip]
         let writes = [
             ("verified at write time", acme(), "a@acme.io", true, true),
@@ -2025,7 +2027,6 @@ mod tests {
             assert_eq!(lifts_lock(&held, "id-a@acme.io", &scope), want, "{name}");
         }
 
-        use RefusedReason::*;
         #[rustfmt::skip]
         let allows = [
             ("other method, no email link", OtherMethod, Fix::Allow, true),
@@ -2059,6 +2060,8 @@ mod tests {
 
     #[test]
     fn the_list_shows_methods_members_and_counts_per_domain() {
+        use MethodState::*;
+
         let world = World::new(&[
             ("ana@acme.io", true, &[("okta", true), ("google", true)]),
             ("ben@acme.io", true, &[("google", true)]),
@@ -2078,7 +2081,6 @@ mod tests {
                 (p.email.as_str(), p.member, p.locked, methods)
             })
             .collect();
-        use MethodState::*;
         assert_eq!(
             shown,
             vec![
@@ -2384,6 +2386,7 @@ mod tests {
     // D3: whom an admin's update tells comes from the pair read under the email lock.
     #[tokio::test]
     async fn an_admin_update_tells_the_account_it_newly_binds() {
+        use BindingState::{Bound, Retired};
         use config::meta::user::UserType;
         let _ = infra::db::create_table().await;
         let _ = infra::table::create_user_tables().await;
@@ -2411,7 +2414,6 @@ mod tests {
         }
         let account_id = infra::table::users::get_id_by_email(&a).await.unwrap();
         let upper_b = b.to_uppercase();
-        use BindingState::{Bound, Retired};
         #[rustfmt::skip]
         let rows = [
             ("an admin moves a bound identity", Bound, false, Some(upper_b.as_str()), false, Some(&b)),

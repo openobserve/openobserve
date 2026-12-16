@@ -73,6 +73,8 @@ fn hhmm(ts: u64) -> String {
 /// render endpoint relies on this for cacheability (`Cache-Control` + the
 /// per-node LRU key both assume identical input ⇒ identical output).
 pub fn render_png(p: &ChartPayload) -> Result<Vec<u8>, anyhow::Error> {
+    use image::ImageEncoder;
+
     ensure_font();
     let ((x_min, x_max), (y_min, y_max)) =
         axis_ranges(p).ok_or_else(|| anyhow::anyhow!("nothing to draw"))?;
@@ -156,7 +158,6 @@ pub fn render_png(p: &ChartPayload) -> Result<Vec<u8>, anyhow::Error> {
         root.present()?;
     }
 
-    use image::ImageEncoder;
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png).write_image(
         &rgb,

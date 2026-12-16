@@ -210,6 +210,8 @@ mod tests {
 
     #[test]
     fn starters_need_a_field_of_their_slot_type_and_point_into_the_prefill() {
+        use StarterShape::*;
+
         let field = |n: &str, t: DataType| (n.to_string(), t);
         let mixed = [
             field("_timestamp", DataType::Int64),
@@ -226,7 +228,6 @@ mod tests {
                 .map(|s| s.shape)
                 .collect()
         };
-        use StarterShape::*;
         assert_eq!(
             shapes(&mixed),
             vec![RareValue, MoreThanUsual, Percentile, PerGroup]

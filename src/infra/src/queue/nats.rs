@@ -353,10 +353,11 @@ mod tests {
 
     #[tokio::test]
     async fn live_consume_is_established_before_new_policy_publish() {
+        use crate::queue::Queue;
+
         if std::env::var("O2_TEST_NATS").as_deref() != Ok("true") {
             return;
         }
-        use crate::queue::Queue;
         let queue = NatsQueue::new(&format!(
             "consume_ready_{}_",
             config::utils::time::now_micros()

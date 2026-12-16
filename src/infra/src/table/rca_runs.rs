@@ -3018,14 +3018,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_resume_start_loses_to_any_start_since_its_decision() {
-        let db = db().await;
-        let source = run_in_state(&db, "inc-1", RunState::Failed).await;
         fn resume_of(latest: &str) -> StartGuards<'_> {
             StartGuards {
                 latest_run_id: Some(latest),
                 ..guards(T0 + 10 * SEC)
             }
         }
+
+        let db = db().await;
+        let source = run_in_state(&db, "inc-1", RunState::Failed).await;
         let other = start(&db, "inc-1", T0 + 5 * SEC).await;
         finish(&db, &other, RunState::Failed, T0 + 6 * SEC).await;
         let refused = start_run_with(
