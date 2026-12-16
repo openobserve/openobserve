@@ -438,7 +438,7 @@
   --color-card-glass-solid: rgba(255, 255, 255);
   --color-dashboard-placeholder-bg: #b3bdf1;
   --color-error-tag-bg: #f9d3d3;
-  --color-error-tag-text: #e74c3c;
+  --color-error-tag-text: var(--color-error-700);
   --color-field-type-boolean-bg: #e74c3c;
   --color-field-type-boolean-text: #fff;
   --color-field-type-float-bg: oklch(94.6% 0.033 307.174);

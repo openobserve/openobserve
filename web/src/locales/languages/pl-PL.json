@@ -2116,7 +2116,31 @@
     "freeTextNoTextFields": "Ten strumień nie ma pól tekstowych do przeszukania.",
     "freeTextNoTextFieldsNamed": "Nie przeszukano: {streams} (brak pól tekstowych).",
     "freeTextBuildNotice": "Ten filtr zawiera wyszukiwanie tekstowe; edytuj go w SQL.",
-    "filterNotChartableNotice": "Tego filtra nie można przedstawić na wykresie w kreatorze. Filtr wyszukiwania pozostał bez zmian; przełącz na {custom}, aby go przedstawić na wykresie."
+    "filterNotChartableNotice": "Tego filtra nie można przedstawić na wykresie w kreatorze. Filtr wyszukiwania pozostał bez zmian; przełącz na {custom}, aby go przedstawić na wykresie.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Baza danych",
+      "net": "Sieć",
+      "trace": "Śledzenie",
+      "messaging": "Komunikacja",
+      "k8s": "Kubernetes",
+      "container": "Kontener",
+      "cloud": "Chmura",
+      "process": "Proces",
+      "runtime": "Środowisko uruchomieniowe",
+      "host": "Host",
+      "system": "System",
+      "app": "Aplikacja",
+      "service": "Usługa",
+      "server": "Serwer",
+      "client": "Klient",
+      "error": "Błąd",
+      "code": "Kod",
+      "node": "Węzeł",
+      "body": "Treść",
+      "common": "Wspólne",
+      "observability": "Obserwowalność"
+    }
   },
   "menu": {
     "alertCalibration": "Kalibracja alertów",
@@ -20100,7 +20124,9 @@
       "unreadable": "Wykresy nie potrafią odczytać, które spany wybiera Twoje zapytanie.",
       "shape": "Wykresy nie potrafią ustalić, które spany wybiera to zapytanie.",
       "noData": "Brak danych",
-      "showAllSpans": "Pokaż wszystkie spany w {stream}"
+      "showAllSpans": "Pokaż wszystkie spany w {stream}",
+      "rate": "Częstotliwość",
+      "errors": "Błędy"
     },
     "latencyHeatmap": {
       "title": "Czas trwania",
@@ -20913,7 +20939,14 @@
         "time": "Zakres czasu"
       }
     },
-    "drillDownShowSpans": "Pokaż spany"
+    "drillDownShowSpans": "Pokaż spany",
+    "syntaxGuide": {
+      "service": "Aby znaleźć spany jednej usługi, użyj",
+      "duration": "Aby znaleźć spany trwające 200 ms lub dłużej, użyj",
+      "durationSql": "Czas trwania jest zapisywany w mikrosekundach. Aby znaleźć spany trwające 1 s lub dłużej, użyj",
+      "errors": "Aby znaleźć nieudane spany, użyj",
+      "countByService": "Aby policzyć spany na usługę, użyj"
+    }
   },
   "aiToolset": {
     "header": "Zestawy narzędzi @:{'brand.autobot'}",

@@ -2116,7 +2116,31 @@
     "freeTextNoTextFields": "This stream has no text fields to search.",
     "freeTextNoTextFieldsNamed": "Not searched: {streams} (no text fields).",
     "freeTextBuildNotice": "This filter has text search; edit it in SQL.",
-    "filterNotChartableNotice": "This filter can't be charted in the builder. Your Search filter is unchanged; switch to {custom} to chart it."
+    "filterNotChartableNotice": "This filter can't be charted in the builder. Your Search filter is unchanged; switch to {custom} to chart it.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Database",
+      "net": "Network",
+      "trace": "Tracing",
+      "messaging": "Messaging",
+      "k8s": "Kubernetes",
+      "container": "Container",
+      "cloud": "Cloud",
+      "process": "Process",
+      "runtime": "Runtime",
+      "host": "Host",
+      "system": "System",
+      "app": "Application",
+      "service": "Service",
+      "server": "Server",
+      "client": "Client",
+      "error": "Error",
+      "code": "Code",
+      "node": "Node",
+      "body": "Body",
+      "common": "Common",
+      "observability": "Observability"
+    }
   },
   "menu": {
     "alertCalibration": "Alert Calibration",
@@ -20098,7 +20122,9 @@
       "unreadable": "Charts can't read which spans your query picks.",
       "shape": "Charts can't tell which spans this query picks.",
       "noData": "No data",
-      "showAllSpans": "Show all spans in {stream}"
+      "showAllSpans": "Show all spans in {stream}",
+      "rate": "Rate",
+      "errors": "Errors"
     },
     "latencyHeatmap": {
       "title": "Duration",
@@ -20911,7 +20937,14 @@
         "time": "Time range"
       }
     },
-    "drillDownShowSpans": "Show spans"
+    "drillDownShowSpans": "Show spans",
+    "syntaxGuide": {
+      "service": "To find the spans of one service use",
+      "duration": "To find spans that took 200 ms or longer use",
+      "durationSql": "Duration is stored in microseconds. To find spans that took 1 s or longer use",
+      "errors": "To find failed spans use",
+      "countByService": "To count spans per service use"
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'} Toolsets",

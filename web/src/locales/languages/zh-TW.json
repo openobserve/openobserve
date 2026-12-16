@@ -2116,7 +2116,31 @@
     "freeTextNoTextFields": "此串流沒有可供搜尋的文字欄位。",
     "freeTextNoTextFieldsNamed": "未搜尋：{streams}（沒有文字欄位）。",
     "freeTextBuildNotice": "此篩選條件包含文字搜尋；請在 SQL 中編輯。",
-    "filterNotChartableNotice": "此篩選條件無法在建構器中繪製圖表。您的搜尋篩選條件未變更；請切換至 {custom} 以繪製圖表。"
+    "filterNotChartableNotice": "此篩選條件無法在建構器中繪製圖表。您的搜尋篩選條件未變更；請切換至 {custom} 以繪製圖表。",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "資料庫",
+      "net": "網路",
+      "trace": "追蹤",
+      "messaging": "訊息",
+      "k8s": "Kubernetes",
+      "container": "容器",
+      "cloud": "雲端",
+      "process": "處理程序",
+      "runtime": "執行階段",
+      "host": "主機",
+      "system": "系統",
+      "app": "應用程式",
+      "service": "服務",
+      "server": "伺服器",
+      "client": "用戶端",
+      "error": "錯誤",
+      "code": "程式碼",
+      "node": "節點",
+      "body": "本文",
+      "common": "通用",
+      "observability": "可觀測性"
+    }
   },
   "menu": {
     "alertCalibration": "警示校準",
@@ -20095,7 +20119,9 @@
       "unreadable": "圖表無法判斷您的查詢選取了哪些 Span。",
       "shape": "圖表無法判斷此查詢選取了哪些 Span。",
       "noData": "無資料",
-      "showAllSpans": "顯示 {stream} 中的所有 Span"
+      "showAllSpans": "顯示 {stream} 中的所有 Span",
+      "rate": "速率",
+      "errors": "錯誤"
     },
     "latencyHeatmap": {
       "title": "持續時間",
@@ -20908,7 +20934,14 @@
         "time": "時間範圍"
       }
     },
-    "drillDownShowSpans": "顯示 Span"
+    "drillDownShowSpans": "顯示 Span",
+    "syntaxGuide": {
+      "service": "若要尋找某個服務的 Span，請使用",
+      "duration": "若要尋找耗時 200 毫秒以上的 Span，請使用",
+      "durationSql": "持續時間以微秒儲存。若要尋找耗時 1 秒以上的 Span，請使用",
+      "errors": "若要尋找失敗的 Span，請使用",
+      "countByService": "若要依服務計算 Span 數量，請使用"
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'} 工具集",
