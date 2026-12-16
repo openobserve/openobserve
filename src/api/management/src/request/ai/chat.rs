@@ -941,18 +941,19 @@ async fn turn_agent_and_context(
     session_id: Option<&str>,
     context: serde_json::Value,
     (mode, agent): (Option<ChatMode>, Option<TurnAgent>),
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     if let Some(agent) = agent {
         return named_agent_and_context(org_id, user_id, context, agent).await;
     }
     match mode {
         Some(ChatMode::GenerateQuery) => {
             let (_, context) = agent_for_mode(mode, context, None);
-            (GENERATE_QUERY_AGENT_TYPE, context)
+            Ok((GENERATE_QUERY_AGENT_TYPE, context))
         }
         Some(ChatMode::Chat) => {
-            let rca = incident_rca_context(org_id, user_id, &context).await;
-            agent_for_mode(mode, context, rca)
+            let rca = incident_rca_context(org_id, user_id, &context).await?;
+            Ok(agent_for_mode(mode, context, rca))
         }
         _ => session_agent_and_context(org_id, user_id, session_id, context).await,
     }
@@ -965,17 +966,18 @@ async fn named_agent_and_context(
     user_id: &str,
     context: serde_json::Value,
     agent: TurnAgent,
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     let rca = match agent {
-        TurnAgent::Sre => incident_rca_context(org_id, user_id, &context).await,
+        TurnAgent::Sre => incident_rca_context(org_id, user_id, &context).await?,
         _ => None,
     };
     let (default_agent, context) = select_chat_agent(context, rca);
-    match agent {
+    Ok(match agent {
         TurnAgent::Sre => (SRE_CHAT_AGENT_TYPE, context),
         TurnAgent::GenerateQuery => (GENERATE_QUERY_AGENT_TYPE, context),
         TurnAgent::O2Ai | TurnAgent::Unsupported => (default_agent, context),
-    }
+    })
 }
 
 /// The agent a turn runs, given the incident context the caller cleared the RCA bar for.
@@ -1000,9 +1002,10 @@ async fn chat_agent_and_context(
     org_id: &str,
     user_id: &str,
     context: serde_json::Value,
-) -> (&'static str, serde_json::Value) {
-    let rca = incident_rca_context(org_id, user_id, &context).await;
-    select_chat_agent(context, rca)
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
+    let rca = incident_rca_context(org_id, user_id, &context).await?;
+    Ok(select_chat_agent(context, rca))
 }
 
 /// The incident's RCA context, only when the caller clears the RCA endpoint's own bar.
@@ -1011,12 +1014,14 @@ async fn incident_rca_context(
     org_id: &str,
     user_id: &str,
     context: &serde_json::Value,
-) -> Option<RcaContext> {
-    let incident_id = context.get("incident_id").and_then(|v| v.as_str())?;
-    if !can_run_incident_rca(org_id, user_id, incident_id).await {
-        return None;
+) -> Result<Option<RcaContext>, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    let Some(incident_id) = context.get("incident_id").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    if !try_can_run_incident_rca(org_id, user_id, incident_id).await? {
+        return Ok(None);
     }
-    Some(
+    Ok(Some(
         o2_enterprise::enterprise::alerts::rca_service::build_incident_context(
             org_id,
             incident_id,
@@ -1024,7 +1029,7 @@ async fn incident_rca_context(
             None,
         )
         .await,
-    )
+    ))
 }
 
 /// An existing chat keeps its stored agent, so an Ask chat reopened over an incident never becomes
@@ -1035,9 +1040,10 @@ async fn session_agent_and_context(
     user_id: &str,
     session_id: Option<&str>,
     context: serde_json::Value,
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     if keeps_default_agent(stored_agent(org_id, session_id).await.as_deref()) {
-        return select_chat_agent(context, None);
+        return Ok(select_chat_agent(context, None));
     }
     chat_agent_and_context(org_id, user_id, context).await
 }
@@ -1061,28 +1067,32 @@ fn keeps_default_agent(stored_agent_type: Option<&str>) -> bool {
 }
 
 /// Matches the RCA endpoint: RCA enabled, incident in this org, its route read and the handler's
-/// own grant.
+/// own grant. An OpenFGA outage on any of its checks is `Err`.
 #[cfg(feature = "enterprise")]
-pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_id: &str) -> bool {
+pub(crate) async fn try_can_run_incident_rca(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     let incidents = &get_o2_config().incidents;
     if !incidents.enabled || !incidents.rca_enabled {
-        return false;
+        return Ok(false);
     }
     match infra::table::alert_incidents::get(org_id, incident_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return false,
+        Ok(None) => return Ok(false),
         Err(e) => {
             log::error!("[org_id:{org_id}] failed to load incident for AI chat: {e}");
-            return false;
+            return Ok(false);
         }
     }
     let Some(route) = incident_rca_route(org_id, incident_id) else {
-        return false;
+        return Ok(false);
     };
     let Some((object_type, object_id)) = route.o2_type.split_once(':') else {
-        return false;
+        return Ok(false);
     };
-    let route_allowed = openobserve_core::auth::check_permissions(
+    let route_allowed = openobserve_core::auth::try_check_permissions(
         object_id,
         &route.org_id,
         user_id,
@@ -1093,18 +1103,22 @@ pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_i
         route.use_self_context,
         route.use_self_parent,
     )
-    .await;
-    // The route only checks a read; the RCA handler's own rule decides who may start a run.
-    route_allowed
-        && crate::request::security::guard_case_or_incidents(
-            org_id,
-            user_id,
-            incident_id,
-            "PUT",
-            "POST",
-        )
-        .await
-        .is_ok()
+    .await?;
+    if !route_allowed {
+        return Ok(false);
+    }
+    // The RCA handler's own rule (`guard_case_or_incidents` PUT/POST); an outage stays `Err`.
+    use crate::request::security::{
+        incident_touches_siem, try_incidents_allowed, try_security_allowed,
+    };
+    if !incident_touches_siem(org_id, incident_id).await {
+        return try_incidents_allowed(org_id, user_id, "POST").await;
+    }
+    let allowed = try_security_allowed(org_id, user_id, "PUT").await?;
+    if allowed {
+        o2_enterprise::enterprise::security::audit::mark();
+    }
+    Ok(allowed)
 }
 
 #[cfg(feature = "enterprise")]
@@ -3616,14 +3630,23 @@ async fn chat_turn(
         let context = agent_context(&prompt_body.context, org_id_str, delegated);
 
         // An existing chat keeps its stored agent; resolve before context moves into QueryRequest.
-        let (agent_type, context) = turn_agent_and_context(
+        let (agent_type, context) = match turn_agent_and_context(
             org_id_str,
             user_id,
             session_header,
             context,
             (prompt_body.mode, prompt_body.agent),
         )
-        .await;
+        .await
+        {
+            Ok(picked) => picked,
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
 
         // Convert images to agent format
         let images = prompt_body.images.map(|imgs| {
@@ -4039,7 +4062,7 @@ async fn stream_turn(
         let context = agent_context(&prompt_body.context, &org_id_str, delegated);
 
         // An existing chat keeps its stored agent; resolve before context moves into QueryRequest.
-        let (agent_type, context) = turn_agent_and_context(
+        let (agent_type, context) = match turn_agent_and_context(
             &org_id_str,
             &user_id,
             forward_headers
@@ -4048,7 +4071,22 @@ async fn stream_turn(
             context,
             (prompt_body.mode, prompt_body.agent),
         )
-        .await;
+        .await
+        {
+            Ok(picked) => picked,
+            Err(err) => {
+                audit
+                    .report(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Some("Permission service unavailable"),
+                    )
+                    .await;
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
 
         // Convert images to agent format
         let images = prompt_body.images.map(|imgs| {
@@ -6705,7 +6743,9 @@ mod tests {
             "incident_title": "Checkout errors",
         });
         let pick = async |session: Option<&str>, context: serde_json::Value| {
-            session_agent_and_context(&org, STICKY_ROOT, session, context).await
+            session_agent_and_context(&org, STICKY_ROOT, session, context)
+                .await
+                .unwrap()
         };
 
         for session in [ask_chat.clone(), ask_chat.to_uppercase()] {
@@ -6753,7 +6793,8 @@ mod tests {
                 context.clone(),
                 (Some(ChatMode::Chat), None),
             )
-            .await;
+            .await
+            .unwrap();
             assert_eq!(agent, SRE_CHAT_AGENT_TYPE, "{session:?}: {picked}");
             assert_eq!(picked["incident_id"], incident.as_str(), "{session:?}");
             assert_eq!(picked["incident_title"], "Checkout errors", "{session:?}");
@@ -6766,7 +6807,8 @@ mod tests {
             plain.clone(),
             (Some(ChatMode::Chat), None),
         )
-        .await;
+        .await
+        .unwrap();
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         assert_eq!(picked, plain);
     }
@@ -7166,7 +7208,9 @@ mod tests {
         let context =
             serde_json::json!({"incident_id": "inc-1", "severity": "P1", "locale": "de-DE"});
         let query = (Some(ChatMode::GenerateQuery), None);
-        let (agent, context) = turn_agent_and_context("org", "user", None, context, query).await;
+        let (agent, context) = turn_agent_and_context("org", "user", None, context, query)
+            .await
+            .unwrap();
         assert_eq!(
             agent, GENERATE_QUERY_AGENT_TYPE,
             "stored under its own label"
@@ -7188,12 +7232,12 @@ mod tests {
             let picked = (Some(agent.mode()), Some(agent));
             turn_agent_and_context("org", "user", None, context.clone(), picked)
         };
-        let (agent, picked) = turn(TurnAgent::O2Ai).await;
+        let (agent, picked) = turn(TurnAgent::O2Ai).await.unwrap();
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         assert!(picked.get("severity").is_none());
-        assert_eq!(turn(TurnAgent::Sre).await.0, SRE_CHAT_AGENT_TYPE);
+        assert_eq!(turn(TurnAgent::Sre).await.unwrap().0, SRE_CHAT_AGENT_TYPE);
         assert_eq!(
-            turn(TurnAgent::GenerateQuery).await.0,
+            turn(TurnAgent::GenerateQuery).await.unwrap().0,
             GENERATE_QUERY_AGENT_TYPE
         );
     }

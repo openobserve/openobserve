@@ -61,4 +61,19 @@ describe("ReleaseWatchCard", () => {
 
     expect(mockCancelAll).toHaveBeenCalledTimes(1);
   });
+
+  // Partitions stream each version's running totals; reading the first batch compared partial windows.
+  it("takes each version window's last streamed batch", async () => {
+    mockExecuteQuery.mockClear();
+    mount(ReleaseWatchCard, {
+      props: {
+        variants: [variant("1", 1_700_000_000_000_000), variant("2", 1_700_100_000_000_000)],
+        stream: "s1",
+      },
+    });
+    await flushPromises();
+    const calls = mockExecuteQuery.mock.calls as unknown[][];
+    expect(calls).toHaveLength(2);
+    for (const call of calls) expect(call[4]).toEqual({ replaceStreamingAggs: true });
+  });
 });

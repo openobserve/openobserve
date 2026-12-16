@@ -263,6 +263,16 @@ describe("QualityConfigDetail", () => {
     expect(averages.find('[data-test="quality-detail-trend"]').text()).toContain("Trend");
   });
 
+  it("dates each score in the short AI event-time format", async () => {
+    const at = Date.UTC(2026, 11, 11, 7, 28, 42) * 1000;
+    scores.mockResolvedValue({ ...PAGE, list: [{ ...score("s-time"), timestamp: at }] });
+    const wrapper = mountDetail();
+    await flushPromises();
+    const cell = wrapper.find('[data-test="score-s-time"]').text();
+    expect(cell).toMatch(/Dec 1[01], \d\d:28/);
+    expect(cell).not.toContain("2026-12-");
+  });
+
   it("puts the average of a numeric config in the chart title", async () => {
     scores.mockResolvedValue({
       ...PAGE,

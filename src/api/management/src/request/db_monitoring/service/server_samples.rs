@@ -247,7 +247,7 @@ pub(crate) async fn read_server_samples_body(
     // who may see nothing gets the 403.
     let mut streams: Vec<&str> = Vec::with_capacity(candidates.len());
     for s in candidates {
-        if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Server)).await {
+        if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Server)).await? {
             streams.push(s);
         }
     }
@@ -295,7 +295,7 @@ pub(crate) async fn read_server_samples_body(
                         log::error!(
                             "[DbMonitoring] server samples read failed for {org_id}/{stream}: {e}"
                         );
-                        return Err(MetaHttpResponse::internal_error(e));
+                        return Err(search_error_response(e));
                     }
                 }
             }

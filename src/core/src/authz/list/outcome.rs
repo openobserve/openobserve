@@ -64,6 +64,13 @@ pub enum Calls {
     HeldOnly,
 }
 
+/// Whether a legacy fan-out sends new Checks after one errs; `Stop` only where any error is a 503.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterError {
+    Continue,
+    Stop,
+}
+
 /// An all-of unit's outcome, `None` when a held-only unit lacks an answer, and the parts read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Folded {
@@ -164,16 +171,37 @@ impl ErrorDenials {
         readable: &Option<StreamSet>,
         requested: impl IntoIterator<Item = (StreamType, &'a str)>,
     ) -> Option<UnavailableReason> {
+        self.first?;
         let readable = readable.as_ref()?;
-        let mut hidden = requested
-            .into_iter()
-            .filter(|(kind, name)| !readable.contains(&(*kind, name.to_string())));
+        let mut requested = requested.into_iter().peekable();
+        // With nothing requested, only the failed prelude could tell an empty answer from all.
+        if requested.peek().is_none() {
+            return self.unattributed;
+        }
+        let mut hidden =
+            requested.filter(|(kind, name)| !readable.contains(&(*kind, name.to_string())));
         hidden.find_map(|(kind, name)| {
             self.objects
                 .get(&(kind, name.to_string()))
                 .copied()
                 .or(self.unattributed)
         })
+    }
+
+    /// [`Self::hidden_error`] for an answer drawn only from `requested` objects, so their count
+    /// tells whether one is hidden; the caller keeps the names it moved into the check.
+    pub fn hidden_error_among(
+        &self,
+        readable: &Option<StreamSet>,
+        requested: usize,
+    ) -> Option<UnavailableReason> {
+        let readable = readable.as_ref()?;
+        let object = self
+            .objects
+            .iter()
+            .find(|(object, _)| !readable.contains(*object))
+            .map(|(_, reason)| *reason);
+        object.or(self.unattributed.filter(|_| readable.len() < requested))
     }
 }
 
@@ -363,5 +391,21 @@ mod tests {
             prelude.hidden_error(&admitted, requested),
             Some(UnavailableReason::Server(500))
         );
+    }
+
+    #[test]
+    fn a_prelude_error_fails_an_empty_answer_to_an_empty_request() {
+        let nothing: [(StreamType, &str); 0] = [];
+        let empty = Some(StreamSet::new());
+        let mut prelude = ErrorDenials::default();
+        prelude.unattributed(UnavailableReason::Timeout);
+        assert_eq!(
+            prelude.hidden_error(&empty, nothing),
+            Some(UnavailableReason::Timeout)
+        );
+        assert_eq!(prelude.hidden_error(&None, nothing), None);
+        let mut object = ErrorDenials::default();
+        object.object(StreamType::Logs, "a", UnavailableReason::Timeout);
+        assert_eq!(object.hidden_error(&empty, nothing), None);
     }
 }

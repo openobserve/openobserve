@@ -519,11 +519,11 @@ test.describe("Dashboard Table Chart - Core Features", () => {
       await streamPromise;
       await pm.chartTypeSelector.waitForTableDataLoad();
 
-      // Screenshot shows "1-7 of 7" at bottom right of table
-      const table = pm.dashboardPanelActions.dashboardTable;
-      const tableText = await table.textContent();
-      const hasRowCountInfo = /\d+-\d+\s+of\s+\d+/.test(tableText);
-      expect(hasRowCountInfo).toBe(true);
+      // Without pagination the footer spans every row: "1-N of N".
+      const rowCount = await pm.dashboardPanelConfigs.expectRowCountRange();
+      expect(rowCount.start).toBe(1);
+      expect(rowCount.total).toBeGreaterThan(0);
+      expect(rowCount.end).toBe(rowCount.total);
 
       testLogger.info("Row count info displayed at bottom of table");
 

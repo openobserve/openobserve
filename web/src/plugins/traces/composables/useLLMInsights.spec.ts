@@ -212,7 +212,7 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
     await flushPromises();
 
     const scope =
-      "gen_ai_agent_name = 'support-agent' " +
+      "(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
       "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND service_name = 'checkout'";
     const { calls } = mockFetchQueryDataWithHttpStream.mock;
     expect(calls[1][0].queryReq.query.sql).toBe(`${countsSelect}FROM "default" WHERE ${scope}`);
@@ -291,7 +291,7 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
     await flushPromises();
 
     const scope =
-      "gen_ai_agent_name = 'support-agent' " +
+      "(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
       "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND service_name = 'checkout'";
     const sql: string = mockFetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.query.sql;
     expect(sql).toContain(`${traceUsageSum("gen_ai_usage_total_tokens")} as total_tokens`);
@@ -475,6 +475,8 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
       errorCount: 2,
       totalTokens: 48_000,
       totalCost: 1.2,
+      approximateSpans: 0,
+      costStatusTracked: false,
       p95DurationMicros: 9_000,
     });
     expect(hasLoadedOnce.value).toBe(true);
@@ -974,7 +976,7 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
       .find((s) => s.includes("p95_duration") && !s.includes("GROUP BY"))!;
     expect(sql).toBe(
       'SELECT COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration FROM "default" ' +
-        "WHERE gen_ai_operation_name IS NOT NULL AND gen_ai_agent_name = 'support-agent' " +
+        "WHERE gen_ai_operation_name IS NOT NULL AND (gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
         "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') " +
         'AND trace_id IN (SELECT trace_id FROM "default" WHERE (x = 1))',
     );
@@ -1175,7 +1177,7 @@ describe("useLLMInsights — SQL surface", () => {
     );
     expect(sqls).toHaveLength(4);
     for (const sql of sqls) {
-      expect(sql).toContain(`gen_ai_agent_id = 'agent-123'`);
+      expect(sql).toContain(`gen_ai_agent_name = 'support-agent'`);
       expect(sql).not.toContain("trace_id IN (SELECT trace_id");
     }
   });

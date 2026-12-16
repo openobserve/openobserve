@@ -5,6 +5,8 @@
 // `-detail` line naming the clicked slice and series). Each row opens the
 // panel's `dashboard-cell-explorer-drawer` in logs, traces or metrics mode.
 
+import DashboardactionPage from "./dashboard-panel-actions";
+
 const { expect } = require("@playwright/test");
 const MonacoEditorHelper = require("../../playwright-tests/utils/MonacoEditorHelper.js");
 
@@ -23,6 +25,7 @@ const PROBE_X = [0.5, 0.56, 0.44, 0.62, 0.38, 0.68, 0.32, 0.74, 0.26];
 const SEL = {
   panelContainer: '[data-test="dashboard-panel-container"]',
   chartRenderer: '[data-test="chart-renderer"]',
+  viewPanelChart: '[data-test="view-panel-screen"] [data-test="chart-renderer"]',
   echartsInstance: "[_echarts_instance_]",
   noData: '[data-test="no-data"]',
   // Monaco is third-party and exposes no data-test; MonacoEditorHelper uses the same class.
@@ -34,7 +37,9 @@ export default class DashboardPointExplorerPage {
   constructor(page) {
     this.page = page;
     this.monaco = new MonacoEditorHelper(page);
+    this.panelActions = new DashboardactionPage(page);
     this.panelContainers = page.locator(SEL.panelContainer);
+    this.viewPanelScreen = page.locator('[data-test="view-panel-screen"]');
 
     // Right-click menu (AlertContextMenu, teleported to body)
     this.menu = page.locator('[data-test="alert-context-menu"]');
@@ -93,9 +98,22 @@ export default class DashboardPointExplorerPage {
     return this.panelContainers.and(this.page.locator(`[data-test-panel-title="${title}"]`));
   }
 
+  /** Open the panel in View Panel through its hover fullscreen button; resolves to View Panel's screen. */
+  async openViewPanel(title) {
+    const panel = this.panel(title);
+    await panel.hover();
+    await panel.locator('[data-test="dashboard-panel-fullscreen-btn"]').click();
+    await expect(this.viewPanelScreen).toBeVisible({ timeout: 30000 });
+    return this.viewPanelScreen;
+  }
+
   /** Wait until the panel's chart has painted with data, so a right-click reaches ECharts. */
   async waitForPanelChart(title) {
-    const panel = this.panel(title);
+    return this.waitForChartIn(this.panel(title));
+  }
+
+  /** waitForPanelChart for any chart host, such as View Panel's screen. */
+  async waitForChartIn(panel) {
     await panel.scrollIntoViewIfNeeded();
     const chart = panel.locator(SEL.chartRenderer);
     await chart.waitFor({ state: "visible", timeout: 30000 });
@@ -127,6 +145,73 @@ export default class DashboardPointExplorerPage {
       await this.closeMenu();
     }
     throw new Error(`No "${expectedItem}" row after right-clicking panel "${title}" at ${PROBE_X.length} points`);
+  }
+
+  async rightClickViewPanelBar(expectedItem = "view-logs") {
+    await this.waitForChartIn(this.viewPanelScreen);
+    await this.rightClickBarIn(SEL.viewPanelChart, "View Panel", expectedItem);
+  }
+
+  /** Page position of the largest drawn bar in the scope's chart, once ECharts has a shape under it. */
+  async barCentreIn(scopeSelector) {
+    return this.panelActions._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      const found = findCharts(scopeSel);
+      if (found.length !== 1) return { error: `${found.length} charts in scope` };
+      const { chart } = found[0];
+      const model = chart.getModel();
+      let best = null;
+      model.eachSeries((series) => {
+        if (series.subType !== "bar") return;
+        const data = series.getData();
+        for (let i = 0; i < data.count(); i++) {
+          const rect = data.getItemLayout(i);
+          const sized = rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite);
+          if (!sized || Math.abs(rect.height) < 4 || rect.width < 1) continue;
+          const area = rect.width * Math.abs(rect.height);
+          if (!best || area > best.area) {
+            best = { area, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+          }
+        }
+      });
+      if (!best) return { error: "no drawn bar" };
+      // Bars grow in on an animation; a hit-test proves a shape is painted under the point yet.
+      if (!chart.getZr().findHover(best.x, best.y)?.target) return { error: "bar not painted yet" };
+      const rect = chart.getDom().getBoundingClientRect();
+      return { x: rect.left + best.x, y: rect.top + best.y };
+    });
+  }
+
+  /** Right-click the centre of one drawn bar in the scope's chart, read from the live ECharts layout. */
+  async rightClickBarIn(scopeSelector, label, expectedItem = "view-logs") {
+    let point = null;
+    await expect
+      .poll(
+        async () => {
+          point = await this.barCentreIn(scopeSelector);
+          return point.error ?? "ready";
+        },
+        { timeout: 30000, message: `no clickable bar in ${label}` },
+      )
+      .toBe("ready");
+    await this.page.mouse.move(point.x, point.y);
+    await this.page.mouse.click(point.x, point.y, { button: "right" });
+    const row = this.menuItem(expectedItem);
+    await expect(row, `no "${expectedItem}" row after right-clicking a bar in ${label}`).toBeVisible({ timeout: 15000 });
+  }
+
+  /** Hover the centre of a panel's chart and return the ECharts tooltip text, header line first. */
+  async chartTooltipText(title) {
+    const chart = await this.waitForPanelChart(title);
+    const box = await chart.boundingBox();
+    expect(box, `chart of panel "${title}" has no box`).not.toBeNull();
+    // ECharts renders its tooltip outside Vue, so its own className is the only hook (contextBuilder.ts).
+    const tooltip = this.page.locator(".o2-echarts-tooltip").filter({ visible: true });
+    await expect(async () => {
+      await this.page.mouse.move(box.x + box.width / 2 - 3, box.y + box.height * 0.6);
+      await this.page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.6);
+      await expect(tooltip.first()).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 20000 });
+    return (await tooltip.first().innerText()).trim();
   }
 
   async closeMenu() {

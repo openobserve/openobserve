@@ -74,6 +74,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { experimentKeys } from "@/services/llm-experiments.querykeys";
 
 beforeEach(() => {
+  get.mockClear();
   getRow.mockReset();
   getRow.mockResolvedValue(undefined);
   retrySlot.mockReset();
@@ -112,11 +113,91 @@ describe("ExperimentDetailPage", () => {
     const wrapper = mount(ExperimentDetailPage);
     await flushPromises();
     const cost = wrapper.get('[data-test="ai-experiment-detail-cost"]').text();
-    expect(cost).toContain("$0.1182");
-    expect(cost).toContain("Task $0.0406 · Scoring $0.0775");
+    expect(cost).toContain("$0.12");
+    expect(cost).toContain("Task $0.04 · scoring $0.08");
     expect(wrapper.get('[data-test="ai-experiment-detail-p50"]').text()).toContain(
-      "P50 Task Latency",
+      "P50 task latency",
     );
+  });
+
+  it("re-reads a running experiment on the live poll until it finishes", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    expect(get).toHaveBeenCalledTimes(1);
+
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(get).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(get).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it("cancels an in-flight read and keeps the run on screen", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ name: "run one" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+
+    get.mockReturnValue(new Promise(() => {}));
+    const button = () => wrapper.get('[data-test="ai-experiment-detail-refresh-btn"]');
+    await button().trigger("click");
+    const signal = get.mock.calls.at(-1)?.[3] as AbortSignal;
+    expect(button().text()).toContain("Cancel");
+
+    await button().trigger("click");
+    expect(signal.aborted).toBe(true);
+    expect(button().text()).not.toContain("Cancel");
+    expect(button().attributes("aria-label")).toContain("Refresh");
+    expect(wrapper.text()).toContain("run one");
+    wrapper.unmount();
+  });
+
+  it("polls a running experiment quietly, without turning Refresh into Cancel", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+
+    get.mockReturnValue(new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(get).toHaveBeenCalledTimes(2);
+    const button = wrapper.get('[data-test="ai-experiment-detail-refresh-btn"]');
+    expect(button.text()).not.toContain("Cancel");
+    expect(button.attributes("aria-label")).toContain("Refresh");
+    wrapper.unmount();
+  });
+
+  it("starts no poll once the page is left", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const calls = get.mock.calls.length;
+
+    wrapper.unmount();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(get.mock.calls.length).toBe(calls);
+  });
+
+  it("keeps polling a running experiment after its Refresh is cancelled", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+
+    get.mockReturnValue(new Promise(() => {}));
+    const button = () => wrapper.get('[data-test="ai-experiment-detail-refresh-btn"]');
+    await button().trigger("click");
+    await button().trigger("click");
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const calls = get.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(get.mock.calls.length).toBeGreaterThan(calls);
+    wrapper.unmount();
   });
 
   it("renders the experiment without runtime errors", async () => {
@@ -394,7 +475,7 @@ describe("ExperimentDetailPage", () => {
     await flushPromises();
 
     const meta = wrapper.get('[data-test="ai-experiment-detail-meta"]').text();
-    expect(meta).toContain("Inline Prompt");
+    expect(meta).toContain("Inline prompt");
     expect(meta).toContain("gpt-4o");
     expect(meta).toContain("1 scorer");
     expect(meta).not.toContain("inline_prompt");
@@ -530,7 +611,7 @@ describe("ExperimentDetailPage", () => {
     );
     expect(chipText.every((label) => label.length > 0)).toBe(true);
     expect(new Set(chipText).size).toBe(taskStatuses.length);
-    expect(chipText).toContain("Task Failed");
+    expect(chipText).toContain("Task failed");
 
     // No row rail: the chip is the only status device on the row.
     expect(wrapper.findAll("tbody tr").every((row) => !row.attributes("data-rail"))).toBe(true);
@@ -558,11 +639,13 @@ describe("ExperimentDetailPage", () => {
       "acme",
       "exp-1",
       expect.objectContaining({ resultPage: 1, resultPageSize: 1 }),
+      expect.any(AbortSignal),
     );
     expect(listRows).toHaveBeenCalledWith(
       "acme",
       "exp-1",
       expect.objectContaining({ page: 1, pageSize: 100, sort: "dataset" }),
+      expect.any(AbortSignal),
     );
     expect(wrapper.find('[data-test="ai-experiment-detail-sort-dispersion"]').exists()).toBe(false);
     expect(seen[0].pagination).toBe("client");
@@ -614,6 +697,7 @@ describe("ExperimentDetailPage", () => {
       "acme",
       "exp-1",
       expect.objectContaining({ page: 2, pageSize: 100 }),
+      expect.any(AbortSignal),
     );
     expect(wrapper.get('[data-test="ai-experiment-detail-table"]').attributes("data-rows")).toBe(
       "101",
@@ -860,7 +944,7 @@ describe("ExperimentDetailPage", () => {
           rowIndex: 1,
           rowId: "r1",
           logicalId: "c1",
-          input: "beta question",
+          input: { question: "beta question", head_sha: "beta123" },
           expectedOutput: null,
           trialCount: 2,
           status: "task_failed",
@@ -898,6 +982,10 @@ describe("ExperimentDetailPage", () => {
     (wrapper.vm as any).rowSearch = "alpha";
     await flushPromises();
     expect(rows.map((r) => r.input)).toEqual(["alpha question"]);
+
+    (wrapper.vm as unknown as { rowSearch: string }).rowSearch = "beta123";
+    await flushPromises();
+    expect(rows.map((r) => r.rowId)).toEqual(["r1"]);
 
     (wrapper.vm as any).rowSearch = "";
     (wrapper.vm as any).statusFilter = "task_failed";
@@ -1007,6 +1095,7 @@ describe("ExperimentDetailPage", () => {
       "acme",
       "exp-1",
       expect.objectContaining({ sort: "dispersion_desc", highDispersionOnly: false }),
+      expect.any(AbortSignal),
     );
     expect(sortButton.attributes("aria-pressed")).toBe("true");
 
@@ -1017,6 +1106,7 @@ describe("ExperimentDetailPage", () => {
       "acme",
       "exp-1",
       expect.objectContaining({ sort: "dispersion_desc", highDispersionOnly: true }),
+      expect.any(AbortSignal),
     );
     expect(sortButton.attributes("aria-pressed")).toBe("true");
     expect(dispersionCard.attributes("aria-pressed")).toBe("true");
@@ -1089,7 +1179,7 @@ describe("ExperimentDetailPage", () => {
     await flushPromises();
     const calls = get.mock.calls.length;
 
-    await wrapper.get('[data-test="ai-experiment-detail-refresh"]').trigger("click");
+    await wrapper.get('[data-test="ai-experiment-detail-refresh-btn"]').trigger("click");
     await flushPromises();
 
     expect(get.mock.calls.length).toBe(calls + 1);

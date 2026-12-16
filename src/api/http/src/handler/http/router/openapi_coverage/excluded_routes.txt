@@ -16,6 +16,17 @@ POST /api/slack/interactions | third-party callback from Slack
 POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets a cookie
 POST /api/v2/{org_id}/ai/memory/agent_edits | internal write-back of o2-ai, needs the turn credential and the internal secret; rate-limit skip list
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
+GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | timeline and comments of the incident detail page, not a public API
+POST /api/v2/{org_id}/alerts/incidents/{incident_id}/events/comment | timeline and comments of the incident detail page, not a public API
+DELETE /api/v2/{org_id}/alerts/incidents/{incident_id}/rca | incident RCA run control and live view of the incident page, not a public API
+POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca | incident RCA run control and live view of the incident page, not a public API
+GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/live_stream | incident RCA run control and live view of the incident page, not a public API
+GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id} | incident RCA run control and live view of the incident page, not a public API
+POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/resume | incident RCA run control and live view of the incident page, not a public API
+POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steer | incident RCA run control and live view of the incident page, not a public API
+GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steering | incident RCA run control and live view of the incident page, not a public API
+GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/summary | incident RCA run control and live view of the incident page, not a public API
+GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/thread | incident RCA run control and live view of the incident page, not a public API
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/consume | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/outcome | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/plan | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
@@ -40,6 +51,8 @@ HEAD /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used b
 POST /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_license | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_xpack | wire-compatibility handshake used by log shipper agents
+PUT /api/{org_id}/alerts/deduplication/semantic-groups | backend of the alert deduplication settings page, not a public API
+POST /api/{org_id}/alerts/deduplication/semantic-groups/preview-diff | backend of the alert deduplication settings page, not a public API
 POST /api/{org_id}/alerts/destinations/slack/oauth/exchange | browser-only Slack OAuth flow of the destination editor
 POST /api/{org_id}/alerts/destinations/slack/oauth/start | browser-only Slack OAuth flow of the destination editor
 GET /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
@@ -185,6 +198,9 @@ GET /api/{org_id}/ratelimit/api_modules | backend of the quota page; rate-limit 
 GET /api/{org_id}/ratelimit/module_list | backend of the quota page; rate-limit skip list
 GET /api/{org_id}/ratelimit/role_list | backend of the quota page; rate-limit skip list
 PUT /api/{org_id}/ratelimit/update | backend of the quota page; rate-limit skip list
+DELETE /api/{org_id}/sample_data | records the loaded sample data window for the first-run and sample data UI, not a public API
+GET /api/{org_id}/sample_data | records the loaded sample data window for the first-run and sample data UI, not a public API
+PUT /api/{org_id}/sample_data | records the loaded sample data window for the first-run and sample data UI, not a public API
 GET /api/{org_id}/security/access | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/allowlists | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
@@ -290,10 +306,18 @@ POST /api/{org_id}/sso_bindings/remap | instance-admin tool for SSO identity bin
 POST /api/{org_id}/sso_bindings/republish | instance-admin tool for SSO identity bindings, not a public API
 POST /api/{org_id}/sso_bindings/seed | instance-admin tool for SSO identity bindings, not a public API
 PUT /api/{org_id}/sso_bindings/{id} | instance-admin tool for SSO identity bindings, not a public API
+POST /api/{org_id}/synthetics/agent-tokens | backend of the synthetics private locations and agent tokens pages, not a public API
+POST /api/{org_id}/synthetics/agent-tokens/rotate | backend of the synthetics private locations and agent tokens pages, not a public API
+PATCH /api/{org_id}/synthetics/agent-tokens/{name} | backend of the synthetics private locations and agent tokens pages, not a public API
 POST /api/{org_id}/synthetics/agent/heartbeat | synthetics agent protocol
 POST /api/{org_id}/synthetics/agent/register | synthetics agent protocol
 POST /api/{org_id}/synthetics/jobs/artifact-urls | synthetics runner protocol
 POST /api/{org_id}/synthetics/jobs/upload | synthetics runner protocol
+DELETE /api/{org_id}/synthetics/locations/{id} | backend of the synthetics private locations and agent tokens pages, not a public API
+GET /api/{org_id}/synthetics/locations/{id} | backend of the synthetics private locations and agent tokens pages, not a public API
+PUT /api/{org_id}/synthetics/locations/{id} | backend of the synthetics private locations and agent tokens pages, not a public API
+GET /api/{org_id}/synthetics/{id}/artifact | run artifact download of the synthetics run detail page, not a public API
+POST /api/{org_id}/synthetics/{id}/artifacts/presign | run artifact download of the synthetics run detail page, not a public API
 POST /api/{org_id}/traces | second mount of the published POST /api/{org_id}/v1/traces
 GET /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1/opamp | OpAMP agent protocol

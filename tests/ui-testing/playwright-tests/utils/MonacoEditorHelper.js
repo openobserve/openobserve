@@ -160,6 +160,14 @@ class MonacoEditorHelper {
         return await viewLines.textContent();
     }
 
+    /** The editor model's text with real newlines and spaces; view-lines text drops newlines and renders spaces as U+00A0. */
+    async getValue(container) {
+        return container.first().evaluate((node) => {
+            const editor = window.monaco?.editor?.getEditors?.().find((e) => node.contains(e.getDomNode()));
+            return editor ? editor.getValue() : null;
+        });
+    }
+
     /**
      * Trigger autocomplete suggestions (Ctrl+Space)
      */

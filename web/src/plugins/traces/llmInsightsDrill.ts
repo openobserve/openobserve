@@ -21,6 +21,7 @@ import { ATTRIBUTION_COLUMNS, traceUsageSum } from "./llmAttribution";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { timestampToTimezoneDate } from "@/utils/timezone";
+import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 
 /** A clicked chart point: the series value and, on a time axis, the bucket start (µs). */
 export interface LLMPanelDrill {
@@ -62,6 +63,9 @@ export interface TraceListSelection {
   errored?: boolean;
   /** Selects the cost trend's unattributed series, which no model value can. */
   agentOnly?: boolean;
+  /** Only traces whose first span in the window falls in [startedFrom, startedTo) (µs). */
+  startedFrom?: number;
+  startedTo?: number;
 }
 
 export const TRACE_LIST_LIMIT = 50;
@@ -69,7 +73,7 @@ export const TRACE_LIST_LIMIT = 50;
 export function traceRowTimeFormat(sel: TraceListSelection | null, timezone: string): string {
   if (!sel) return "HH:mm:ss";
   const day = (us: number) => timestampToTimezoneDate(us, timezone, "yyyy-MM-dd");
-  return day(sel.startTime) === day(sel.endTime) ? "HH:mm:ss" : "MMM d HH:mm:ss";
+  return day(sel.startTime) === day(sel.endTime) ? "HH:mm:ss" : LLM_EVENT_TIME_FORMAT;
 }
 
 /** An errored series needs one span that is both: a failed LLM call is not a failed tool. */
@@ -87,6 +91,9 @@ export function traceListSql(stream: string, sel: TraceListSelection, scope: str
     having.push(`${TRACE_ERRORED_SQL} = ${sel.errored ? 1 : 0}`);
   }
   if (sel.agentOnly) having.push(`${agentFallbackUsage("gen_ai_usage_cost")} > 0`);
+  if (sel.startedFrom !== undefined && sel.startedTo !== undefined) {
+    having.push(`MIN(_timestamp) >= ${sel.startedFrom} AND MIN(_timestamp) < ${sel.startedTo}`);
+  }
   return [
     "SELECT trace_id, MIN(_timestamp) AS ts, MAX(end_time) - MIN(start_time) AS duration_ns,",
     "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC)",

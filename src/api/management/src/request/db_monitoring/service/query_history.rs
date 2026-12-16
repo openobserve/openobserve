@@ -214,16 +214,19 @@ pub(crate) async fn read_query_history_response(
     // The no-param branches stay with `involved_streams`, which FILTERS rather
     // than rejects (a fan-out over whatever streams hold data is not an explicit
     // ask); this early return is only for the explicit one.
-    if let Some(stream) = q.stream.as_deref().filter(|s| !s.is_empty())
-        && !can_read_stream(
+    if let Some(stream) = q.stream.as_deref().filter(|s| !s.is_empty()) {
+        match can_read_stream(
             org_id,
             user_id,
             stream,
             required_stream_for(DbmVantage::Client),
         )
         .await
-    {
-        return unauthorized_response();
+        {
+            Ok(true) => {}
+            Ok(false) => return unauthorized_response(),
+            Err(outage) => return outage,
+        }
     }
     // Carried into every search this handler runs — see `run_stats_search`.
     // The search-layer spelling of the caller: the `run_*_search` helpers

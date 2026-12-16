@@ -24,14 +24,17 @@
         variant="outline"
         size="icon-xs"
         :icon-left="fullscreen ? 'fullscreen-exit' : 'fullscreen'"
-        :title="
-          fullscreen
-            ? t('aiObservability.experiments.comparePage.rowDrawer.exitFullscreen')
-            : t('aiObservability.experiments.comparePage.rowDrawer.enterFullscreen')
-        "
         :data-test="`${dataTest}-fullscreen`"
         @click="handleToggle"
-      />
+      >
+        <OTooltip
+          :content="
+            fullscreen
+              ? t('aiObservability.experiments.comparePage.rowDrawer.exitFullscreen')
+              : t('aiObservability.experiments.comparePage.rowDrawer.enterFullscreen')
+          "
+        />
+      </OButton>
     </div>
     <div
       class="border-border-default bg-code-bg rounded-default text-text-body overflow-auto border px-3 py-2 text-xs wrap-break-word whitespace-pre-wrap"
@@ -66,6 +69,7 @@
 import { ref } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import LLMContentRenderer from "@/plugins/traces/LLMContentRenderer.vue";
 import { hasContent, isPlainText, pretty } from "./experimentRowContent";

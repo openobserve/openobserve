@@ -74,7 +74,7 @@ pub async fn annotate_target(
     .await
     {
         Ok(list) => list,
-        Err(err) => return MetaHttpResponse::forbidden(err.to_string()),
+        Err(err) => return openobserve_core::authz::unavailable::list_error_response(&err),
     };
     if prepared.records.iter().any(|record| {
         record.score_config_id.as_deref().is_none_or(|config_id| {

@@ -42,6 +42,8 @@ vi.mock("vue-i18n", () => ({
 }));
 
 import { useOnlineEvalsData } from "./useOnlineEvalsData";
+import { queryClient } from "@/composables/query/queryClient";
+import { onlineEvalKeys } from "@/services/online-evals.service.querykeys";
 
 beforeEach(() => {
   mockProvidersList.mockReset();
@@ -53,6 +55,25 @@ beforeEach(() => {
 });
 
 describe("useOnlineEvalsData — loadAll", () => {
+  it("does not report a list read that Cancel stopped as a failure", async () => {
+    mockProvidersList.mockResolvedValue([]);
+    mockScoreConfigsList.mockResolvedValue([]);
+    mockScorersList.mockResolvedValue([]);
+    mockJobsList.mockImplementation(() => new Promise(() => {}));
+
+    const data = useOnlineEvalsData();
+    const load = data.loadAll("org-cancelled");
+    await vi.waitFor(() => expect(mockJobsList).toHaveBeenCalled());
+    const signal: AbortSignal = mockJobsList.mock.lastCall![2];
+    await queryClient.cancelQueries({ queryKey: onlineEvalKeys.all("org-cancelled") });
+    await load;
+
+    expect(signal.aborted).toBe(true);
+    expect(mockShowError).not.toHaveBeenCalled();
+    expect(data.jobsForbidden.value).toBe(false);
+    expect(data.isLoading.value).toBe(false);
+  });
+
   it("returns early when orgId is empty", async () => {
     const { loadAll, isLoading } = useOnlineEvalsData();
     await loadAll("");

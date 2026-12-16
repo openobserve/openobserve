@@ -10,7 +10,6 @@ oss unpublished GET /api/{org_id}/db_monitoring/table_health
 all response PATCH /api/v2/{org_id}/downtimes/move
 all response DELETE /api/v2/{org_id}/downtimes/{downtime_id}
 all response PATCH /api/v2/{org_id}/synthetics/move
-all response PUT /api/{org_id}/alerts/deduplication/semantic-groups
 all response DELETE /api/{org_id}/dashboards/{dashboard_id}/annotations
 all response DELETE /api/{org_id}/dashboards/{dashboard_id}/annotations/panels/{timed_annotation_id}
 all response PUT /api/{org_id}/dashboards/{dashboard_id}/annotations/{timed_annotation_id}
@@ -33,17 +32,8 @@ all summary DELETE /api/{org_id}/settings/gen_ai/agent_registry
 all response DELETE /api/{org_id}/synthetics/{id}
 all response PUT /api/{org_id}/synthetics/{id}/enable
 all response POST /api/{org_id}/synthetics/{id}/run
-oss response DELETE /api/v2/{org_id}/alerts/incidents/{incident_id}/rca
-oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/live_stream
 oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs
-oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}
-oss response POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/resume
-oss response POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steer
-oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steering
-oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/summary
-oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/thread
 oss response GET /api/{org_id}/alerts/deduplication/semantic-groups
-oss response POST /api/{org_id}/alerts/deduplication/semantic-groups/preview-diff
 oss route GET /api/{org_id}/fleet/audit
 oss route GET /api/{org_id}/fleet/collectors
 oss route DELETE /api/{org_id}/fleet/collectors/{id}

@@ -26,11 +26,6 @@ use std::{
     time::Duration,
 };
 
-use axum::{
-    Json,
-    http::{HeaderName, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
-};
 use config::{
     meta::stream::{ALL_STREAM_TYPES, StreamType},
     metrics::authz as metrics,
@@ -40,9 +35,14 @@ use tokio::time::Instant;
 use tracing::Instrument;
 
 pub use self::outcome::{
-    Calls, ErrorDenials, Folded, Outcome, Scope, all_of, error_denials_of, without_error_denials,
+    AfterError, Calls, ErrorDenials, Folded, Outcome, Scope, all_of, error_denials_of,
+    without_error_denials,
 };
 pub(crate) use self::outcome::{object_outcome, record_error_denial};
+pub use super::unavailable::{
+    AuthzUnavailable, AuthzUnavailableBody, Site, UnavailableReason, authz_unavailable_response,
+    unavailable,
+};
 use super::{
     SharedAnswers, StreamAccessChecker, check_each, org_wide_shortcut_covers, shared_cell,
 };
@@ -74,9 +74,6 @@ static SHADOW_BUSY: AtomicBool = AtomicBool::new(false);
 // The node-wide shadow slot and metrics are shared, so shadow tests run one at a time.
 #[cfg(test)]
 pub(crate) static SHADOW_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// Static site name; it becomes a metric label, so it must come from a fixed set.
-pub type Site = &'static str;
 
 /// `(type, name)` pairs of one org's streams.
 pub type StreamSet = HashSet<(StreamType, String)>;
@@ -333,79 +330,6 @@ impl Readable {
             Self::Only(streams) => Some(streams),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnavailableReason {
-    NotInitialized,
-    Timeout,
-    Transport,
-    Server(u16),
-    MissingAnswer,
-}
-
-impl UnavailableReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::NotInitialized => "not_initialized",
-            Self::Timeout => "timeout",
-            Self::Transport => "transport",
-            Self::Server(_) => "server",
-            Self::MissingAnswer => "missing_answer",
-        }
-    }
-}
-
-#[cfg(feature = "enterprise")]
-impl From<o2_openfga::authorizer::decision::Unavailable> for UnavailableReason {
-    fn from(err: o2_openfga::authorizer::decision::Unavailable) -> Self {
-        use o2_openfga::authorizer::decision::Unavailable;
-
-        match err {
-            Unavailable::NotInitialized => Self::NotInitialized,
-            Unavailable::Timeout => Self::Timeout,
-            Unavailable::Transport => Self::Transport,
-            Unavailable::Server(status) => Self::Server(status),
-            Unavailable::MissingAnswer => Self::MissingAnswer,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AuthzUnavailable {
-    pub reason: UnavailableReason,
-}
-
-impl From<UnavailableReason> for AuthzUnavailable {
-    fn from(reason: UnavailableReason) -> Self {
-        Self { reason }
-    }
-}
-
-#[cfg(feature = "enterprise")]
-impl From<o2_openfga::authorizer::decision::Unavailable> for AuthzUnavailable {
-    fn from(err: o2_openfga::authorizer::decision::Unavailable) -> Self {
-        Self { reason: err.into() }
-    }
-}
-
-impl std::fmt::Display for AuthzUnavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "permission service unavailable: {:?}", self.reason)
-    }
-}
-
-impl std::error::Error for AuthzUnavailable {}
-
-/// OpenAPI shape of [`authz_unavailable_response`]'s body.
-#[derive(utoipa::ToSchema)]
-pub struct AuthzUnavailableBody {
-    #[schema(example = 503)]
-    pub code: u16,
-    #[schema(example = "authz_unavailable")]
-    pub error_code: String,
-    #[schema(example = "Permission service unavailable, try again")]
-    pub message: String,
 }
 
 /// First failure of an infallible callback chain; only the AutoObserve streams site uses it.
@@ -987,7 +911,7 @@ pub async fn readable_streams(
     let streams = scope.narrow(streams);
     let settings = checker.list_settings(user_id);
     if settings.mode == ListMode::Off {
-        return Ok(legacy_readable_streams(checker, user_id, org_id, streams).await);
+        return legacy_readable_or_outage(checker, site, user_id, org_id, streams).await;
     }
     let (readable, _) = answer_with_settings(
         settings,
@@ -1231,39 +1155,6 @@ pub async fn shadow_verdict<
     legacy.verdict
 }
 
-/// Logs and counts an unavailable answer that the site turns into a 503.
-pub fn unavailable(site: Site, err: AuthzUnavailable) -> AuthzUnavailable {
-    log::warn!(
-        "[authz] {site}: permission service unavailable ({:?})",
-        err.reason
-    );
-    metrics::AUTHZ_UNAVAILABLE_TOTAL
-        .with_label_values(&[site, err.reason.as_str()])
-        .inc();
-    err
-}
-
-pub fn authz_unavailable_response(err: AuthzUnavailable) -> Response {
-    log::debug!("[authz] answering 503: {err}");
-    let body = serde_json::json!({
-        "code": 503,
-        "error_code": "authz_unavailable",
-        "message": "Permission service unavailable, try again",
-    });
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        [
-            (header::RETRY_AFTER, HeaderValue::from_static("3")),
-            (
-                HeaderName::from_static("x-o2-authz"),
-                HeaderValue::from_static("unavailable"),
-            ),
-        ],
-        Json(body),
-    )
-        .into_response()
-}
-
 /// True for an id OpenFGA accepts as composed: 1-200 bytes of `[A-Za-z0-9_.=-]`.
 pub fn probe_covers(ofga_id: &str) -> bool {
     (1..=MAX_COVERED_ID_LEN).contains(&ofga_id.len())
@@ -1278,6 +1169,17 @@ pub async fn legacy_readable_streams(
     user_id: &str,
     org_id: &str,
     streams: HashSet<(StreamType, String)>,
+) -> Option<StreamSet> {
+    legacy_readable_streams_with(checker, user_id, org_id, streams, AfterError::Continue).await
+}
+
+/// [`legacy_readable_streams`]; `after_error` says whether its Checks stop at the first error.
+pub(crate) async fn legacy_readable_streams_with(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    org_id: &str,
+    streams: HashSet<(StreamType, String)>,
+    after_error: AfterError,
 ) -> Option<StreamSet> {
     if !checker.enforces_rbac().await
         || checker.is_root(user_id).await
@@ -1314,8 +1216,32 @@ pub async fn legacy_readable_streams(
             }
         }
     }
-    readable.extend(check_each(checker, user_id, org_id, to_check).await);
+    readable.extend(check_each(checker, user_id, org_id, to_check, after_error).await);
     Some(readable)
+}
+
+/// [`legacy_readable_streams`], or `Err` when an outage hid one of `streams` from it.
+pub async fn legacy_readable_or_outage(
+    checker: &dyn StreamAccessChecker,
+    site: Site,
+    user_id: &str,
+    org_id: &str,
+    streams: HashSet<(StreamType, String)>,
+) -> Result<Option<StreamSet>, AuthzUnavailable> {
+    let requested = streams.len();
+    // Every Check error hides its object, so the answer is a 503 once one errs.
+    let (readable, denials) = error_denials_of(legacy_readable_streams_with(
+        checker,
+        user_id,
+        org_id,
+        streams,
+        AfterError::Stop,
+    ))
+    .await;
+    match denials.hidden_error_among(&readable, requested) {
+        Some(reason) => Err(unavailable(site, reason.into())),
+        None => Ok(readable),
+    }
 }
 
 /// A legacy per-object Check whose failure is charged to that object, for a set answer.
@@ -1365,7 +1291,9 @@ async fn answer_with_settings<
             .map(|(readable, answers)| (scope.narrow_answer(readable), answers))
     };
     match settings.mode {
-        ListMode::Off => Ok((legacy().await, ModeAnswers::Legacy)),
+        ListMode::Off => served_legacy(site, legacy(), || requested(ListMode::Off))
+            .await
+            .map(|readable| (readable, ModeAnswers::Legacy)),
         ListMode::On => {
             let cutoff = settings.small_request_objects;
             let requested: Option<Vec<(StreamType, &str)>> = if cutoff == 0 {
@@ -1393,10 +1321,9 @@ async fn answer_with_settings<
                 }
             };
             if let Some(requested) = requested {
-                let (readable, denials) = error_denials_of(legacy()).await;
-                if let Some(reason) = denials.hidden_error(&readable, requested) {
-                    return Err(unavailable(site, reason.into()));
-                }
+                let readable =
+                    served_legacy(site, legacy(), || std::future::ready(requested.into_iter()))
+                        .await?;
                 return Ok((readable, ModeAnswers::SmallOn));
             }
             match new(ListMode::On).await {
@@ -1405,29 +1332,35 @@ async fn answer_with_settings<
             }
         }
         ListMode::Shadow => {
-            if !sampled(settings.shadow_sample) {
-                return Ok((legacy().await, ModeAnswers::Legacy));
-            }
-            let Some(_slot) = ShadowSlot::claim() else {
-                shadow_skipped(site, "busy");
-                return Ok((legacy().await, ModeAnswers::Legacy));
+            let slot = sampled(settings.shadow_sample).then(|| {
+                let slot = ShadowSlot::claim();
+                if slot.is_none() {
+                    shadow_skipped(site, "busy");
+                }
+                slot
+            });
+            let Some(Some(_slot)) = slot else {
+                return served_legacy(site, legacy(), || requested(ListMode::Shadow))
+                    .await
+                    .map(|readable| (readable, ModeAnswers::Legacy));
             };
             let deadline = shadow_deadline();
-            let ((legacy_answer, legacy_errors), new_answer) = futures::join!(
-                counted(legacy()),
+            let (((legacy_answer, denials), legacy_errors), new_answer) = futures::join!(
+                counted(error_denials_of(legacy())),
                 tokio::time::timeout_at(deadline, counted(new(ListMode::Shadow))),
             );
+            let reads: Vec<_> = requested(ListMode::Shadow).await.collect();
+            if let Some(reason) = denials.hidden_error(&legacy_answer, reads.iter().copied()) {
+                shadow_skipped(site, "legacy_error");
+                return Err(unavailable(site, reason.into()));
+            }
             let Ok((new_answer, _)) = new_answer else {
                 shadow_skipped(site, "new_timeout");
                 return Ok((legacy_answer, ModeAnswers::Legacy));
             };
-            let requested = requested(ListMode::Shadow)
-                .await
-                .map(|(kind, name)| (kind, name.to_string()))
-                .collect();
             compare_shadow(
                 site,
-                &requested,
+                reads,
                 comparison,
                 &legacy_answer,
                 legacy_errors,
@@ -1442,6 +1375,27 @@ async fn answer_with_settings<
             };
             Ok((legacy_answer, answers))
         }
+    }
+}
+
+/// The legacy answer, or `Err` when an outage hid a requested stream from it.
+/// `requested` runs after `legacy`, since some sites list their streams inside `legacy`.
+async fn served_legacy<'a, I, RF>(
+    site: Site,
+    legacy: impl Future<Output = Option<StreamSet>>,
+    requested: impl FnOnce() -> RF,
+) -> Result<Option<StreamSet>, AuthzUnavailable>
+where
+    I: Iterator<Item = (StreamType, &'a str)>,
+    RF: Future<Output = I>,
+{
+    let (readable, denials) = error_denials_of(legacy).await;
+    if denials.first().is_none() {
+        return Ok(readable);
+    }
+    match denials.hidden_error(&readable, requested().await) {
+        Some(reason) => Err(unavailable(site, reason.into())),
+        None => Ok(readable),
     }
 }
 
@@ -1540,7 +1494,7 @@ async fn counted<F: Future>(fut: F) -> (F::Output, u32) {
 
 fn compare_shadow(
     site: Site,
-    requested: &StreamSet,
+    reads: Vec<(StreamType, &str)>,
     comparison: ShadowComparison<'_>,
     legacy: &Option<StreamSet>,
     legacy_errors: u32,
@@ -1554,6 +1508,11 @@ fn compare_shadow(
         shadow_skipped(site, "new_error");
         return;
     };
+    let requested: StreamSet = reads
+        .into_iter()
+        .map(|(kind, name)| (kind, name.to_string()))
+        .collect();
+    let requested = &requested;
     let strategies = match comparison {
         ShadowComparison::Objects(objects) => answers.decided_strategies(objects),
         ShadowComparison::Requested | ShadowComparison::PreserveUnscoped(_) => {
@@ -2138,7 +2097,7 @@ pub(crate) mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.reason, UnavailableReason::Timeout);
-        readable_streams(
+        let off_error = readable_streams(
             &fake,
             "small_stream_error",
             off_user,
@@ -2147,10 +2106,78 @@ pub(crate) mod tests {
             &Scope::every(),
         )
         .await
-        .unwrap();
+        .unwrap_err();
+        assert_eq!(off_error.reason, UnavailableReason::Timeout);
         let calls = fake.calls(user);
         assert_eq!((calls.types_access, calls.lists), (0, 0));
         assert_eq!(calls, fake.calls(off_user));
+    }
+
+    #[tokio::test]
+    async fn off_and_shadow_answer_a_requested_streams_timeout_as_unavailable() {
+        let _serial = SHADOW_TESTS.lock().await;
+        for (mode, sample) in [
+            (ListMode::Off, 0.0),
+            (ListMode::Shadow, 0.0),
+            (ListMode::Shadow, 1.0),
+        ] {
+            let fake = FakeStreamChecker::default();
+            let user = "legacy-mode-timeout@example.com";
+            fake.set_list_mode(user, mode);
+            fake.set_shadow_sample(user, sample);
+            grant(&fake, user, StreamType::Logs, "allowed");
+            grant(&fake, user, StreamType::Logs, "failed");
+            fake.fail_stream_read_once(user, "failed");
+            let streams = typed(StreamType::Logs, &["allowed".into(), "failed".into()]);
+
+            let error = readable_streams(
+                &fake,
+                "legacy_mode_timeout",
+                user,
+                ORG,
+                streams,
+                &Scope::every(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                error.reason,
+                UnavailableReason::Timeout,
+                "{mode:?} {sample}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn off_and_shadow_still_filter_an_explicit_deny() {
+        let _serial = SHADOW_TESTS.lock().await;
+        for (mode, sample) in [
+            (ListMode::Off, 0.0),
+            (ListMode::Shadow, 0.0),
+            (ListMode::Shadow, 1.0),
+        ] {
+            let fake = FakeStreamChecker::default();
+            let user = "legacy-mode-deny@example.com";
+            fake.set_list_mode(user, mode);
+            fake.set_shadow_sample(user, sample);
+            grant(&fake, user, StreamType::Logs, "allowed");
+            let streams = typed(StreamType::Logs, &["allowed".into(), "denied".into()]);
+
+            let readable = readable_streams(
+                &fake,
+                "legacy_mode_deny",
+                user,
+                ORG,
+                streams,
+                &Scope::every(),
+            )
+            .await;
+            assert_eq!(
+                readable,
+                Ok(Some(typed(StreamType::Logs, &["allowed".into()]))),
+                "{mode:?} {sample}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2178,7 +2205,7 @@ pub(crate) mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.reason, UnavailableReason::Timeout);
-        readable_streams(
+        let off_error = readable_streams(
             &fake,
             "small_stream_timeout",
             off_user,
@@ -2187,7 +2214,8 @@ pub(crate) mod tests {
             &Scope::every(),
         )
         .await
-        .unwrap();
+        .unwrap_err();
+        assert_eq!(off_error.reason, UnavailableReason::Timeout);
         let calls = fake.calls(user);
         assert_eq!(calls.types_access, 0);
         assert_eq!(calls, fake.calls(off_user));
@@ -2865,7 +2893,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn off_mode_returns_the_legacy_answers_including_the_probe_fallback_and_dropped_rows() {
+    async fn off_mode_answers_a_failed_check_after_the_probe_fallback_as_unavailable() {
         let fake = FakeStreamChecker::default();
         let user = "u11-off@example.com";
         fake.grant_read_all(user, ORG, StreamType::Logs);
@@ -2873,7 +2901,7 @@ pub(crate) mod tests {
         fake.fail_org_wide_once(user);
         fake.fail_stream_read_once(user, "b");
         let streams = typed(StreamType::Logs, &["a".to_string(), "b".to_string()]);
-        let kept = readable_streams(
+        let error = readable_streams(
             &fake,
             SITE_SERVICE_STREAMS,
             user,
@@ -2882,11 +2910,11 @@ pub(crate) mod tests {
             &Scope::every(),
         )
         .await
-        .unwrap();
+        .unwrap_err();
         assert_eq!(
-            kept,
-            Some(typed(StreamType::Logs, &["a".to_string()])),
-            "the failed probe falls back to stream Checks; the failed Check drops b"
+            error.reason,
+            UnavailableReason::Timeout,
+            "the failed probe falls back to stream Checks; the failed Check on b is an outage"
         );
         let calls = fake.calls(user);
         assert_eq!((calls.streams, calls.org_wide.len()), (2, 1));
@@ -3218,10 +3246,14 @@ pub(crate) mod tests {
         };
         let streams = typed(StreamType::Logs, &["a".to_string()]);
         fake.fail_stream_read_once(user, "a");
-        let kept = readable_streams(&fake, site, user, ORG, streams.clone(), &Scope::every())
+        let error = readable_streams(&fake, site, user, ORG, streams.clone(), &Scope::every())
             .await
-            .unwrap();
-        assert_eq!(kept, Some(HashSet::new()), "legacy drops the failed row");
+            .unwrap_err();
+        assert_eq!(
+            error.reason,
+            UnavailableReason::Timeout,
+            "the failed row is not dropped"
+        );
         #[cfg(feature = "enterprise")]
         assert_eq!(skipped("legacy_error"), 1);
         let held = ShadowSlot::claim().expect("slot free");
@@ -3575,28 +3607,6 @@ pub(crate) mod tests {
         assert_eq!(skipped.get(), skipped_before + 1);
         assert_eq!(compared.get(), compared_before);
         assert_eq!((outer.calls(), outer.errors()), (2, 1));
-    }
-
-    #[tokio::test]
-    async fn the_unavailable_response_carries_the_status_headers_and_body() {
-        let response = authz_unavailable_response(AuthzUnavailable {
-            reason: UnavailableReason::Timeout,
-        });
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
-        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            body,
-            serde_json::json!({
-                "code": 503,
-                "error_code": "authz_unavailable",
-                "message": "Permission service unavailable, try again",
-            })
-        );
     }
 
     #[test]

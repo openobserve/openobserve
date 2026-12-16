@@ -53,7 +53,6 @@ use utoipa::ToSchema;
 
 #[cfg(feature = "enterprise")]
 use super::{
-    access,
     api::{error, page, unavailable},
     display_feed,
 };
@@ -139,9 +138,7 @@ pub async fn list(
     user: &str,
     params: &BTreeMap<String, String>,
 ) -> Result<Value, Response> {
-    if !access::endpoint(org, user, "GET").await {
-        return Err(error(StatusCode::FORBIDDEN, "Unauthorized Access"));
-    }
+    super::api::require_endpoint(org, user, "GET").await?;
     list_with(get_orm_client_rw().await, org, params).await
 }
 
@@ -232,9 +229,7 @@ pub async fn update_with<C: ConnectionTrait + TransactionTrait>(
 /// DELETE `/service_identity/aliases/{alias_key}`: a tombstone plus `AliasDelete`.
 #[cfg(feature = "enterprise")]
 pub async fn delete(org: &str, user: &str, key: &str) -> Result<(), Response> {
-    if !access::endpoint(org, user, "PUT").await {
-        return Err(error(StatusCode::FORBIDDEN, "Unauthorized Access"));
-    }
+    super::api::require_endpoint(org, user, "PUT").await?;
     delete_with(
         get_orm_client_rw().await,
         org,
@@ -299,9 +294,7 @@ pub async fn bulk_with<C: ConnectionTrait + TransactionTrait>(
 /// POST `/service_identity/aliases/_undo`; an unknown or expired batch restores nothing.
 #[cfg(feature = "enterprise")]
 pub async fn undo(org: &str, user: &str, request: AliasUndo) -> Result<Value, Response> {
-    if !access::endpoint(org, user, "PUT").await {
-        return Err(error(StatusCode::FORBIDDEN, "Unauthorized Access"));
-    }
+    super::api::require_endpoint(org, user, "PUT").await?;
     let restored = undo_with(
         get_orm_client_rw().await,
         org,
@@ -692,9 +685,7 @@ async fn bulk_locked<C: ConnectionTrait + TransactionTrait>(
 
 #[cfg(feature = "enterprise")]
 async fn writer_inputs(org: &str, user: &str) -> Result<(), Response> {
-    if !access::endpoint(org, user, "PUT").await {
-        return Err(error(StatusCode::FORBIDDEN, "Unauthorized Access"));
-    }
+    super::api::require_endpoint(org, user, "PUT").await?;
     Ok(())
 }
 
