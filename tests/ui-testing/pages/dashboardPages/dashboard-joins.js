@@ -297,6 +297,16 @@ export class JoinHelper {
     });
   }
 
+  /** Assert the open join dialog shows `streamType` in its Stream type select and `streamName` as the joined stream. */
+  async expectJoinSelection(streamType, streamName, expect) {
+    await expect(
+      this.page.locator('[data-test="dashboard-config-panel-join-stream-type-trigger"]')
+    ).toHaveAttribute("data-test-selected-value", streamType, { timeout: 15000 });
+    await expect(
+      this.page.locator('[data-test="dashboard-config-panel-join-to-trigger"]')
+    ).toHaveAttribute("data-test-selected-value", streamName, { timeout: 15000 });
+  }
+
   /**
    * Verify that the condition remove button is disabled (when only one condition exists)
    * @param {number} conditionIndex - Index of the condition

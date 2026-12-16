@@ -21,6 +21,7 @@ const {
 const seed = require("../../utils/dashboard-panel-seed.js");
 
 const SERVICES = ["svc_a", "svc_b"];
+const SAVED_PANEL = "saved_cross_type_join";
 
 test.describe(
   "Dashboard join on a stream of another type (PR #17770)",
@@ -83,8 +84,50 @@ test.describe(
       const runs = trackPanelRuns(page);
 
       await page.goto(seed.dashboardUrl(dashboardId));
+      await buildCrossTypeJoinPanel(pm, joins, "cross type join");
+      await pm.dashboardPanelActions.applyDashboardBtn();
+
+      await expectTypedJoinRuns(page, pm, runs, 0);
+    });
+
+    test("the join's stream type is kept when the panel is saved and reopened", async ({
+      page,
+    }, testInfo) => {
+      testLogger.testStart(testInfo.title, testInfo.file);
+      test.setTimeout(300000);
+      await navigateToBase(page);
+      const pm = new PageManager(page);
+      const joins = new JoinHelper(page);
+      const runs = trackPanelRuns(page);
+
+      await page.goto(seed.dashboardUrl(dashboardId));
+      await buildCrossTypeJoinPanel(pm, joins, SAVED_PANEL);
+      await pm.dashboardPanelActions.applyDashboardBtn();
+      await pm.dashboardPanelActions.savePanel();
+
+      const saved = (await seed.getDashboard(dashboardId)).tabs[0].panels.find(
+        (p) => p.title === SAVED_PANEL,
+      );
+      expect(saved?.queries?.[0]?.joins?.[0], "the saved join records its stream type").toMatchObject({
+        stream: metric,
+        streamType: "metrics",
+      });
+
+      const runsBeforeReopen = runs.from(logsStream).length;
+      await pm.dashboardPanelEdit.editPanel(SAVED_PANEL);
+      await joins.verifyJoinChipVisible(metric, 0, expect);
+      await joins.openJoinItemPopup(0);
+      await joins.expectJoinSelection("metrics", metric, expect);
+      await joins.closeJoinPopup();
+
+      await pm.dashboardPanelActions.applyDashboardBtn();
+      await expectTypedJoinRuns(page, pm, runs, runsBeforeReopen);
+    });
+
+    /** Add a logs table panel on `logsStream` that LEFT JOINs the metrics stream on `service`. */
+    async function buildCrossTypeJoinPanel(pm, joins, panelName) {
       await pm.dashboardCreate.addPanel();
-      await pm.dashboardPanelActions.addPanelName("cross type join");
+      await pm.dashboardPanelActions.addPanelName(panelName);
       await pm.chartTypeSelector.selectChartType("table");
       await pm.chartTypeSelector.selectStreamType("logs");
       await pm.chartTypeSelector.selectStream(logsStream);
@@ -101,15 +144,18 @@ test.describe(
       await pm.chartTypeSelector.searchAndAddField("path", "x");
       await pm.chartTypeSelector.removeField("y_axis_1", "y");
       await pm.chartTypeSelector.searchAndAddField("status", "y");
-      await pm.dashboardPanelActions.applyDashboardBtn();
+    }
 
+    /** The panel's runs after the first `skip` join `metrics."<metric>"`, return rows and show no error. */
+    async function expectTypedJoinRuns(page, pm, runs, skip) {
+      const joinRuns = () => runs.from(logsStream).slice(skip);
       await expect
-        .poll(() => runs.from(logsStream).join("\n"), {
+        .poll(() => joinRuns().join("\n"), {
           message: "the panel ran its join query",
           timeout: 30000,
         })
         .toContain("JOIN");
-      const sql = runs.from(logsStream).at(-1);
+      const sql = joinRuns().at(-1);
       testLogger.info("Join SQL", { sql });
       expect(sql).toMatch(new RegExp(`LEFT JOIN metrics\\."${metric}"`));
 
@@ -120,6 +166,6 @@ test.describe(
         })
         .toBeGreaterThan(0);
       await expect(pm.dashboardNotices.errorIcon).toHaveCount(0);
-    });
+    }
   },
 );
