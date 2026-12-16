@@ -531,6 +531,26 @@ export default defineComponent({
 
     const chartRendererRef = ref<any>(null);
     const graphContainerRef = ref<HTMLElement | null>(null);
+    // clientWidth is not reactive, so the layout tracks the container through an observer; whole pixels stop sub-pixel rebuilds.
+    const containerWidth = ref(0);
+    let containerObserver: ResizeObserver | null = null;
+    const measureContainer = (el: HTMLElement) => {
+      const width = Math.round(el.clientWidth);
+      if (width !== containerWidth.value) containerWidth.value = width;
+    };
+    watch(
+      graphContainerRef,
+      (el) => {
+        containerObserver?.disconnect();
+        containerObserver = null;
+        if (!el) return;
+        measureContainer(el);
+        if (typeof ResizeObserver === "undefined") return;
+        containerObserver = new ResizeObserver(() => measureContainer(el));
+        containerObserver.observe(el);
+      },
+      { immediate: true, flush: "post" },
+    );
 
     const searchFilter = ref("");
 
@@ -817,7 +837,7 @@ export default defineComponent({
     // A focus view opens its side panel, so the graph is laid out in the width beside it and drawn
     // there at full size; a redraw keeps it there with no pan or zoom.
     const networkCanvas = () => {
-      const chartWidth = graphContainerRef.value?.clientWidth || 1200;
+      const chartWidth = containerWidth.value || 1200;
       return {
         width: props.focusNode ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
         height: graphContainerRef.value?.clientHeight || 700,
@@ -870,7 +890,7 @@ export default defineComponent({
               graphContainerRef.value?.clientHeight || 700,
               // Agent highlighting (tint/size/ping) only on the Agent Graph page.
               props.agentHighlight,
-              graphContainerRef.value?.clientWidth || 1200,
+              canvas.chartWidth,
             )
           : convertServiceGraphToNetwork(
               filteredGraphData.value,
@@ -1671,6 +1691,8 @@ export default defineComponent({
     };
     onBeforeUnmount(() => {
       unmounted = true;
+      containerObserver?.disconnect();
+      containerObserver = null;
       cancel();
       edgeHover.dispose();
       // Clear any pending tooltip setup

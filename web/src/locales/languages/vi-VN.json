@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} đã sao chép vào bảng tạm",
       "failedToCopyClipboard": "Không thể sao chép vào bảng tạm",
       "failedToCopyContent": "Không thể sao chép nội dung",
-      "contentCopied": "Đã sao chép nội dung thành công!"
+      "contentCopied": "Đã sao chép nội dung thành công!",
+      "notScoredYet": "Chưa được chấm điểm"
     },
     "traceDetails": {
       "sessionId": "ID phiên",
@@ -33971,6 +33972,10 @@
     "summary": "Thêm {n} cảnh báo vào thư mục {folder}. {waiting} cảnh báo còn lại đang chờ dữ liệu và chưa được cài đặt. | Thêm {n} cảnh báo vào thư mục {folder}. {waiting} cảnh báo còn lại đang chờ dữ liệu và chưa được cài đặt.",
     "installed": "Đã cài đặt",
     "allInstalled": "Đã cài đặt tất cả",
+    "outdated": "Đã cũ",
+    "update": "Cập nhật {n} cảnh báo",
+    "installAndUpdate": "Tạo {n}, cập nhật {m}",
+    "updatedAll": "Đã cập nhật {n} cảnh báo",
     "skipped": "{n} đã được cài đặt và bị bỏ qua. | {n} đã được cài đặt và bị bỏ qua.",
     "nothingToAdd": "Mọi cảnh báo có thể chạy đều đã được cài đặt. {waiting} cảnh báo còn lại đang chờ dữ liệu.",
     "folderDescription": "Cảnh báo từ gói ai-agents",

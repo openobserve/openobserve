@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} 已复制到剪贴板",
       "failedToCopyClipboard": "复制到剪贴板失败",
       "failedToCopyContent": "复制内容失败",
-      "contentCopied": "内容复制成功！"
+      "contentCopied": "内容复制成功！",
+      "notScoredYet": "尚未评分"
     },
     "traceDetails": {
       "sessionId": "会话ID",
@@ -33971,6 +33972,10 @@
     "summary": "将 {n} 条告警添加到文件夹 {folder}。其余 {waiting} 条在等待其数据，暂未安装。 | 将 {n} 条告警添加到文件夹 {folder}。其余 {waiting} 条在等待其数据，暂未安装。",
     "installed": "已安装",
     "allInstalled": "全部已安装",
+    "outdated": "已过期",
+    "update": "更新 {n} 个告警",
+    "installAndUpdate": "创建 {n} 个，更新 {m} 个",
+    "updatedAll": "已更新 {n} 个告警",
     "skipped": "{n} 条已安装，已跳过。 | {n} 条已安装，已跳过。",
     "nothingToAdd": "所有可运行的告警均已安装。其余 {waiting} 条在等待其数据。",
     "folderDescription": "来自 ai-agents 告警包的告警",

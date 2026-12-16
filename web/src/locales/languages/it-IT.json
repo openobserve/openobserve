@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} copiato negli appunti",
       "failedToCopyClipboard": "Impossibile copiare negli appunti",
       "failedToCopyContent": "Impossibile copiare il contenuto",
-      "contentCopied": "Contenuto copiato con successo!"
+      "contentCopied": "Contenuto copiato con successo!",
+      "notScoredYet": "Non ancora valutato"
     },
     "traceDetails": {
       "sessionId": "ID sessione",
@@ -33971,6 +33972,10 @@
     "summary": "Aggiunge {n} avviso alla cartella {folder}. Gli altri {waiting} attendono i relativi dati e non sono ancora installati. | Aggiunge {n} avvisi alla cartella {folder}. Gli altri {waiting} attendono i relativi dati e non sono ancora installati.",
     "installed": "Installato",
     "allInstalled": "Tutti installati",
+    "outdated": "Non aggiornato",
+    "update": "Aggiorna {n} avviso | Aggiorna {n} avvisi",
+    "installAndUpdate": "Crea {n}, aggiorna {m}",
+    "updatedAll": "{n} avviso aggiornato | {n} avvisi aggiornati",
     "skipped": "{n} è già installato e viene saltato. | {n} sono già installati e vengono saltati.",
     "nothingToAdd": "Tutti gli avvisi eseguibili sono già installati. Gli altri {waiting} attendono i propri dati.",
     "folderDescription": "Avvisi dal pacchetto ai-agents",

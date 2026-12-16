@@ -99,16 +99,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
   </ODropdown>
 
-  <span
+  <ScoreLoadFailed
     v-if="!loading && failed"
-    class="text-3xs text-status-error-text inline-flex shrink-0 items-center gap-1"
-    data-test="trace-score-chips-failed"
-  >
-    {{ t("onlineEvals.traceScoreChip.loadFailed") }}
-    <OButton variant="ghost" size="xs" data-test="trace-score-chips-retry" @click.stop="refresh">
-      {{ t("common.retry") }}
-    </OButton>
-  </span>
+    data-test-prefix="trace-score-chips"
+    @retry="refresh"
+  />
   <slot v-else-if="!loading && chips.length === 0" name="empty" />
 </template>
 
@@ -119,9 +114,9 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped } from "@/types/i18n";
 import TraceScoreDetail from "./TraceScoreDetail.vue";
+import ScoreLoadFailed from "./ScoreLoadFailed.vue";
 import { useTraceScoreChips } from "./composables/useTraceScoreChips";
 import type { TraceScoreScope } from "./utils/traceScoreSql";
 

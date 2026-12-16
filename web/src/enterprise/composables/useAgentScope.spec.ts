@@ -13,7 +13,7 @@
 // `?? activeStream.value`). An equivalence test proves that normalization is
 // invisible in practice for Behavior (first agent → non-empty source_stream).
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ref } from "vue";
 import type { Ref } from "vue";
 import type { LocationQuery } from "vue-router";
@@ -49,7 +49,9 @@ import {
   rememberModeChoice,
   SCOPE_MODE_CHOICE_LS_KEY,
   SHARED_SCOPE_LS_KEY,
+  storedScope,
 } from "./useAgentScope";
+import store from "@/stores";
 
 const t = (k: string) => k;
 
@@ -980,6 +982,7 @@ describe("readUrlScope — scope saved by another AI page", () => {
       version: "",
       agentStream: "",
       streamEnv: "",
+      savedAgent: false,
     });
   });
 
@@ -995,6 +998,7 @@ describe("readUrlScope — scope saved by another AI page", () => {
       version: "",
       agentStream: "",
       streamEnv: "prod",
+      savedAgent: false,
     });
     expect(explicitScopeMode(url)).toBe("stream");
   });
@@ -1021,14 +1025,29 @@ describe("readUrlScope — scope saved by another AI page", () => {
   it("opens on the saved agent, its stream as the agent's stream", () => {
     rememberScope({ stream: "side", agent: "support", env: "prod", version: "v1" });
     expect(readUrlScope({})).toEqual({
-      type: "agent",
+      type: null,
       stream: "",
       agent: "support",
       env: "prod",
       version: "v1",
       agentStream: "side",
       streamEnv: "",
+      savedAgent: true,
     });
+  });
+
+  it("treats a saved agent as a hint, so an org without agents still resolves to Stream mode", () => {
+    rememberScope({ stream: "side", agent: "support", env: "prod", version: "v1" });
+    const url = readUrlScope({});
+    expect(explicitScopeMode(url)).toBeNull();
+    expect(resolveScopeMode(explicitScopeMode(url), 0)).toBe("stream");
+    expect(resolveScopeMode(explicitScopeMode(url), 2)).toBe("agent");
+  });
+
+  it("keeps the remembered toggle choice over a saved agent", () => {
+    rememberScope({ stream: "side", agent: "support", env: "prod", version: "v1" });
+    rememberModeChoice("agent");
+    expect(explicitScopeMode(readUrlScope({}))).toBe("agent");
   });
 
   it("lets any scope in the URL win over the saved one", () => {
@@ -1041,6 +1060,45 @@ describe("readUrlScope — scope saved by another AI page", () => {
     expect(readUrlScope({}).type).toBeNull();
     localStorage.setItem(SHARED_SCOPE_LS_KEY, "{not json");
     expect(readUrlScope({})).toMatchObject({ type: null, stream: "", agent: "" });
+  });
+});
+
+describe("storedScope — scoped to the org it was saved in", () => {
+  const org = store.state.selectedOrganization;
+  beforeEach(() => {
+    localStorage.clear();
+    store.state.selectedOrganization = { ...org, identifier: "acme" };
+  });
+  afterEach(() => {
+    store.state.selectedOrganization = org;
+  });
+
+  it("stamps the org and reads the scope back in the same org", () => {
+    rememberScope({ stream: "s1", agent: "support", env: "prod", version: "v1" });
+    expect(JSON.parse(localStorage.getItem(SHARED_SCOPE_LS_KEY) ?? "null")).toEqual({
+      org: "acme",
+      stream: "s1",
+      agent: "support",
+      env: "prod",
+      version: "v1",
+    });
+    expect(storedScope()).toEqual({ stream: "s1", agent: "support", env: "prod", version: "v1" });
+  });
+
+  it("ignores a scope saved in another org, so its agent never pins this org's pages", () => {
+    rememberScope({ stream: "s1", agent: "support", env: "prod", version: "v1" });
+    store.state.selectedOrganization = { ...org, identifier: "other" };
+    expect(storedScope()).toBeNull();
+    expect(readUrlScope({})).toMatchObject({ stream: "", agent: "", savedAgent: false });
+    expect(resolveScopeMode(explicitScopeMode(readUrlScope({})), 0)).toBe("stream");
+  });
+
+  it("ignores a scope saved without an org", () => {
+    localStorage.setItem(
+      SHARED_SCOPE_LS_KEY,
+      JSON.stringify({ stream: "s1", agent: "support", env: "", version: "" }),
+    );
+    expect(storedScope()).toBeNull();
   });
 });
 

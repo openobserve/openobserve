@@ -22,11 +22,13 @@ import type { TraceScoreChip } from "./composables/useTraceScoreChips";
 
 const mockLoad = vi.fn();
 const chipsRef = ref<TraceScoreChip[]>([]);
+const loadingRef = ref(false);
+const failedRef = ref(false);
 vi.mock("./composables/useTraceScoreChips", () => ({
   useTraceScoreChips: () => ({
     chips: chipsRef,
-    loading: ref(false),
-    failed: ref(false),
+    loading: loadingRef,
+    failed: failedRef,
     load: mockLoad,
   }),
 }));
@@ -61,15 +63,17 @@ const stubs = {
   TraceScoreDetail: { template: "<span />" },
 };
 
-const mountFor = (spanId: string) =>
+const mountFor = (spanId: string, showNotScored = false) =>
   mount(StepJudgeScores, {
-    props: { traceId: "trace-1", spanId, startTimeUs: 1 },
+    props: { traceId: "trace-1", spanId, startTimeUs: 1, showNotScored },
     global: { stubs },
   });
 
 describe("StepJudgeScores", () => {
   beforeEach(() => {
     mockLoad.mockReset();
+    loadingRef.value = false;
+    failedRef.value = false;
     chipsRef.value = [
       chip({ key: "help", label: "helpfulness", outputSpanId: "answer", failing: false }),
       chip({
@@ -108,5 +112,31 @@ describe("StepJudgeScores", () => {
     expect(wrapper.findAll('[data-test="step-judge-score-passing-help"]')).toHaveLength(2);
     expect(warn.mock.calls.flat().join(" ")).not.toContain("Duplicate keys");
     warn.mockRestore();
+  });
+
+  it("says a failed lookup failed, with a Retry that reloads the trace", async () => {
+    chipsRef.value = [];
+    failedRef.value = true;
+    const wrapper = mountFor("answer");
+    expect(wrapper.get('[data-test="step-judge-scores-failed"]').text()).toContain(
+      "Couldn't load scores",
+    );
+    expect(wrapper.find('[data-test="step-judge-scores-empty"]').exists()).toBe(false);
+    mockLoad.mockClear();
+    await wrapper.get('[data-test="step-judge-scores-retry"]').trigger("click");
+    expect(mockLoad).toHaveBeenCalledWith("trace", "trace-1", 1);
+  });
+
+  it("says not scored yet on an ungraded step only where the user can annotate it", () => {
+    expect(
+      mountFor("other-step", true).find('[data-test="step-judge-scores-empty"]').exists(),
+    ).toBe(true);
+    expect(mountFor("other-step").find('[data-test="step-judge-scores"]').exists()).toBe(false);
+  });
+
+  it("shows nothing while the scores are still loading", () => {
+    chipsRef.value = [];
+    loadingRef.value = true;
+    expect(mountFor("answer", true).find('[data-test="step-judge-scores"]').exists()).toBe(false);
   });
 });

@@ -401,6 +401,94 @@ describe("SessionDetails — refresh and cancel", () => {
     wrapper.unmount();
     expect(mockCancelAll).toHaveBeenCalled();
   });
+
+  it("re-fetches loaded turns' spans on Refresh and replaces their rows", async () => {
+    const wrapper = await mountComponent();
+    await expandTurn(wrapper);
+    expect(wrapper.find(turnBodySelector()).text()).toContain("Hi there");
+
+    mockFetchSessionSpans.mockResolvedValue([
+      makeSpan({
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "Updated reply" }]),
+      }),
+      makeSpan({ span_id: "tool-1", gen_ai_operation_name: "execute_tool" }),
+    ]);
+    await refreshBtn(wrapper).trigger("click");
+    await flushPromises();
+
+    expect(mockFetchSessionSpans).toHaveBeenCalledTimes(2);
+    const body = wrapper.find(turnBodySelector()).text();
+    expect(body).toContain("Updated reply");
+    expect(body).toContain("1 traces.sessionDetail.stats.llmCalls");
+    expect(body).toContain("1 traces.sessionDetail.stats.toolCalls");
+  });
+
+  it("never lets a span response from before a refresh land", async () => {
+    mockFetchSessionSpans.mockRejectedValueOnce(new Error("500"));
+    const wrapper = await mountComponent();
+
+    let resolveSession!: (v: unknown) => void;
+    mockFetchSession.mockReturnValueOnce(new Promise((r) => (resolveSession = r)));
+    await refreshBtn(wrapper).trigger("click");
+
+    let resolveStale!: (v: unknown) => void;
+    mockFetchSessionSpans.mockReturnValueOnce(new Promise((r) => (resolveStale = r)));
+    await wrapper.find("[data-test='session-tool-hotspots-failed'] button").trigger("click");
+
+    mockFetchSessionSpans.mockResolvedValueOnce([
+      makeSpan({
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "Fresh reply" }]),
+      }),
+    ]);
+    resolveSession({ detail: makeDetail(), traces: [makeTrace()] });
+    await flushPromises();
+    resolveStale([
+      makeSpan({
+        span_id: "stale",
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "Stale reply" }]),
+      }),
+    ]);
+    await flushPromises();
+
+    await expandTurn(wrapper);
+    const body = wrapper.find(turnBodySelector()).text();
+    expect(body).toContain("Fresh reply");
+    expect(body).not.toContain("Stale reply");
+    expect(refreshBtn(wrapper).text()).not.toContain("common.cancel");
+  });
+
+  it("keeps a failed turn's spans and replaces the rest when a refresh partly fails", async () => {
+    const a = makeTrace({ traceId: "t-a", startTimeMicros: 1700000001000000000 });
+    const b = makeTrace({ traceId: "t-b", startTimeMicros: 1700000002000000000 });
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ turns: 2 }),
+      traces: [a, b],
+      hasOlder: false,
+    });
+    mockFetchSessionSpans.mockResolvedValueOnce([
+      makeSpan({
+        trace_id: "t-a",
+        span_id: "a-1",
+        gen_ai_operation_name: "execute_tool",
+        gen_ai_tool_name: "grep",
+      }),
+      makeSpan({ trace_id: "t-b", span_id: "b-1" }),
+    ]);
+    const wrapper = await mountComponent();
+
+    mockFetchSessionSpans.mockRejectedValueOnce(
+      new PartialSpansError([makeSpan({ trace_id: "t-b", span_id: "b-2" })], ["t-a"]),
+    );
+    await refreshBtn(wrapper).trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-test='session-rail']").text()).toContain("grep");
+
+    mockFetchSessionSpans.mockResolvedValue([]);
+    await expandTurn(wrapper, "t-b");
+    expect(wrapper.find(turnBodySelector("t-b")).text()).toContain(
+      "1 traces.sessionDetail.stats.llmCalls",
+    );
+  });
 });
 
 describe("SessionDetails — error state", () => {

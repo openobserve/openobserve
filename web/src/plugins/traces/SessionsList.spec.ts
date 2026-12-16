@@ -662,7 +662,7 @@ describe("SessionsList — agent filter", () => {
       0,
       20,
       // supportAgent has no env: the env-less variant.
-      `gen_ai_agent_name = 'support-agent' AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')`,
+      `(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')`,
     );
   });
 
@@ -686,7 +686,7 @@ describe("SessionsList — agent filter", () => {
       2000,
       0,
       20,
-      `gen_ai_agent_name = 'support-agent' AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND (span_status = 'ERROR' OR duration > 5)`,
+      `(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND (span_status = 'ERROR' OR duration > 5)`,
     );
   });
 
@@ -1249,5 +1249,52 @@ describe("SessionsList — AI Observability columns", () => {
     expect(
       wrapper.get("[data-session-id='s-zero'] [data-test='sessions-list-token-cell']").text(),
     ).toBe("—");
+  });
+});
+
+describe("SessionsList — cancel and the back-navigation cache", () => {
+  async function mountCached() {
+    mockHasLoadedOnce.value = true;
+    mockLoadedOrg.value = "test-org";
+    mockSessions.value = [makeSession({ sessionId: "sess-old" })];
+    mockRouteQuery = { type: "stream" };
+    window.history.replaceState({ forward: "/ai/session-details" }, "");
+    const wrapper = await mountComponent();
+    window.history.replaceState(null, "");
+    return wrapper;
+  }
+
+  it("re-fetches on return after a load was cancelled mid-flight", async () => {
+    const wrapper = await mountCached();
+    mockLoading.value = true;
+    wrapper.vm.cancel();
+    expect(mockCancelAll).toHaveBeenCalled();
+
+    await wrapper.vm.refresh(3000, 4000, false);
+    await flushPromises();
+    expect(mockFetchPage).toHaveBeenCalledWith("test-stream", 3000, 4000, 0, 20, "");
+  });
+
+  it("re-fetches on remount after leaving the page during a load", async () => {
+    const wrapper = await mountCached();
+    mockLoading.value = true;
+    mountedWrappers.splice(mountedWrappers.indexOf(wrapper), 1);
+    wrapper.unmount();
+    mockLoading.value = false;
+
+    const remounted = await mountComponent();
+    await remounted.vm.refresh(1000, 2000, false);
+    await flushPromises();
+    expect(mockFetchPage).toHaveBeenCalled();
+  });
+
+  it("keeps serving the loaded rows when Cancel finds no load in flight", async () => {
+    const wrapper = await mountCached();
+    wrapper.vm.cancel();
+
+    await wrapper.vm.refresh(1000, 2000, false);
+    await flushPromises();
+    expect(mockFetchPage).not.toHaveBeenCalled();
+    expect(wrapper.find("[data-session-id='sess-old']").exists()).toBe(true);
   });
 });

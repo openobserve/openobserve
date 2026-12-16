@@ -661,7 +661,7 @@ import {
   lastTrafficByStream,
 } from "@/enterprise/composables/useLlmTraceStreams";
 import { replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
-import { buildAgentTraceFilter } from "./llmAgentFilter";
+import { agentHealthScope, buildAgentTraceFilter } from "./llmAgentFilter";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
 import {
   dottedFieldHint,
@@ -750,8 +750,7 @@ function loadDataHealth(refresh = false, start = props.startTime, end = props.en
     stream_name: effectiveStream.value,
     start_time: start,
     end_time: end,
-    agent: agent?.name,
-    agent_id: agent?.id,
+    ...agentHealthScope(agent),
     env: agent?.env,
     version: agent?.version,
     refresh,
@@ -1655,13 +1654,15 @@ const kpiCards = computed<KpiCard[]>(() => {
   const windowOnly = hasActiveFilters.value || !!envFilterClause.value;
   const filteredPriced = kpi.value.totalCost > 0 || kpi.value.totalTokens === 0;
   const unpricedTokens = windowOnly && filteredPriced ? 0 : (u?.tokens ?? 0);
+  // Until the health check answers (or when it fails) unpriced tokens are unknown: $0 is not free and a cost is only a floor.
+  const healthPending = !dataHealth.value && !(windowOnly && filteredPriced);
   const kind = costKind(kpi.value.totalCost, kpi.value.totalTokens, unpricedTokens);
   const reading = costReading({
     cost: kpi.value.totalCost,
     tokens: kpi.value.totalTokens,
     unpricedTokens,
     approximateSpans: kpi.value.approximateSpans,
-    statusTracked: !!kpi.value.costStatusTracked,
+    statusTracked: !!kpi.value.costStatusTracked && !healthPending,
   });
   const costCard: KpiCard = {
     id: "cost",
@@ -1670,7 +1671,11 @@ const kpiCards = computed<KpiCard[]>(() => {
     ...(reading === "none" || reading === "unpriced"
       ? { value: "—" }
       : splitCost(kpi.value.totalCost)),
-    ...(reading === "partial" ? { prefix: "≥" } : reading === "approximate" ? { prefix: "≈" } : {}),
+    ...(reading === "partial" || (healthPending && reading === "exact")
+      ? { prefix: "≥" }
+      : reading === "approximate"
+        ? { prefix: "≈" }
+        : {}),
     // No usage in scope: a price would not change the number.
     ...(reading === "none"
       ? {}
@@ -1698,7 +1703,7 @@ const kpiCards = computed<KpiCard[]>(() => {
             noteTestId: "llm-insights-cost-unpriced",
             onNote: openUnpricedTab,
           }
-        : reading !== "unpriced"
+        : reading !== "unpriced" || healthPending
           ? {}
           : {
               note: t("llmDataTrust.tile.addPricing"),

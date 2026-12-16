@@ -1122,6 +1122,30 @@ describe("ExperimentBrowser", () => {
     ).toBeDefined();
   });
 
+  it("keeps the execution reason beside the task failures of a failed run", async () => {
+    const failed = makeExperiment({
+      id: "failed",
+      name: "failed",
+      createdAt: 1,
+      status: "execution_failed",
+      executionStatus: "execution_failed",
+      executionStatusReason: "dataset not found",
+      taskOutcomes: { total: 4, succeeded: 1, failed: 3, pending: 0, skipped: 0 },
+    });
+    const wrapper = mount(ExperimentBrowser, {
+      props: { orgId: "acme", experiments: [failed], datasets: [] },
+      global: { stubs, plugins: [store] },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-test="ai-experiment-status-reason-failed"]').text()).toContain(
+      "dataset not found",
+    );
+    expect(wrapper.get('[data-test="ai-experiment-task-failures-failed"]').text()).toContain(
+      "experimentsAtScale.tasksFailed 3 4",
+    );
+  });
+
   // The row numbers follow the data, so the data must be in section order.
   it("hands the table its rows in the order the sections show them", async () => {
     route.query = { group: "pr" };

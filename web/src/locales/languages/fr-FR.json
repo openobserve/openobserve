@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} copié dans le presse-papiers",
       "failedToCopyClipboard": "Impossible de copier dans le presse-papiers",
       "failedToCopyContent": "Échec de la copie du contenu",
-      "contentCopied": "Contenu copié avec succès !"
+      "contentCopied": "Contenu copié avec succès !",
+      "notScoredYet": "Pas encore évalué"
     },
     "traceDetails": {
       "sessionId": "ID de session",
@@ -33971,6 +33972,10 @@
     "summary": "Ajoute {n} alerte au dossier {folder}. Les {waiting} autres attendent leurs données et ne sont pas encore installées. | Ajoute {n} alertes au dossier {folder}. Les {waiting} autres attendent leurs données et ne sont pas encore installées.",
     "installed": "Installée",
     "allInstalled": "Toutes installées",
+    "outdated": "Obsolète",
+    "update": "Mettre à jour {n} alerte | Mettre à jour {n} alertes",
+    "installAndUpdate": "Créer {n}, mettre à jour {m}",
+    "updatedAll": "{n} alerte mise à jour | {n} alertes mises à jour",
     "skipped": "{n} est déjà installée et est ignorée. | {n} sont déjà installées et sont ignorées.",
     "nothingToAdd": "Toutes les alertes qui peuvent s'exécuter sont déjà installées. Les {waiting} autres attendent leurs données.",
     "folderDescription": "Alertes du pack ai-agents",

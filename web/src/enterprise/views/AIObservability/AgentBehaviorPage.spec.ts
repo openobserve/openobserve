@@ -37,6 +37,10 @@ vi.mock("vue-router", () => ({
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),
 }));
+// The saved AI scope is stamped with the app store's org; vuex is mocked here, so the store is too.
+vi.mock("@/stores", () => ({
+  default: { state: { selectedOrganization: { identifier: "test-org" } } },
+}));
 
 vi.mock("vue-i18n", () => ({
   useI18n: () => ({ t: (key: string) => key }),

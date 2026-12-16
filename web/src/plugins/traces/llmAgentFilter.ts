@@ -32,7 +32,7 @@ export function agentOptionKey(agent: GenAiAgentListItem): string {
  * Returns the bare predicate (no leading `AND`/`WHERE`) so call sites can splice
  * it where appropriate, or an empty string when no agent is selected.
  *
- *   gen_ai_agent_name = '<name>'
+ *   (gen_ai_agent_name = '<name>' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = '<name>'))
  */
 export function buildAgentTraceFilter(
   agent: GenAiAgentListItem | null | undefined,
@@ -40,7 +40,11 @@ export function buildAgentTraceFilter(
 ): string {
   if (!agent || !streamName || !agent.name) return "";
   // The picker shows names, and one id can carry several (a renamed agent): scoping by id would mix them under one name.
-  const clauses = [`gen_ai_agent_name = ${sqlLiteral(agent.name)}`];
+  const name = sqlLiteral(agent.name);
+  // An id-only agent is listed under its id as the name, and ingest writes no name onto its spans.
+  const clauses = [
+    `(gen_ai_agent_name = ${name} OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = ${name}))`,
+  ];
   // env/version filter on the CANONICAL columns the registry writes back onto
   // every discovered span (gen_ai_agent_env / gen_ai_agent_version) — stable
   // regardless of which source attribute the value came from, mirroring how the
@@ -55,6 +59,21 @@ export function buildAgentTraceFilter(
       : "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')",
   );
   return clauses.join(" AND ");
+}
+
+/**
+ * The data-health endpoint's agent scope, closest to buildAgentTraceFilter's
+ * name-with-id-fallback: the endpoint matches a single column (the id when one
+ * is sent), so only an id-only agent, listed under its id, is matched by id.
+ */
+export function agentHealthScope(agent: GenAiAgentListItem | null | undefined): {
+  agent?: string;
+  agent_id?: string;
+} {
+  if (!agent?.name) return {};
+  return agent.id && agent.id === agent.name
+    ? { agent: agent.name, agent_id: agent.id }
+    : { agent: agent.name };
 }
 
 /** Spans of one env across every agent; `unset` matches agents that report none. */

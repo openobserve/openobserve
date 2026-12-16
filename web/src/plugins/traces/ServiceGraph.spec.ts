@@ -1317,6 +1317,93 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
+  describe("Container resize", () => {
+    let resize: ResizeObserverCallback = () => {};
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+
+    // Restored by hand: unstubAllGlobals would also drop the setup file's global stubs.
+    const original = globalThis.ResizeObserver;
+
+    beforeEach(() => {
+      observe.mockClear();
+      disconnect.mockClear();
+      globalThis.ResizeObserver = class {
+        constructor(cb: ResizeObserverCallback) {
+          resize = cb;
+        }
+        observe = observe;
+        unobserve = vi.fn();
+        disconnect = disconnect;
+      };
+      // Two roots over two levels, so the tree's left inset is computed from the canvas width.
+      vi.mocked(searchService.search).mockResolvedValue({
+        data: {
+          hits: [
+            { client: null, server: "service-a", total_requests: 1000, errors: 0 },
+            { client: null, server: "service-c", total_requests: 1000, errors: 0 },
+            { client: "service-a", server: "service-b", total_requests: 1000, errors: 0 },
+            { client: "service-c", server: "service-b", total_requests: 1000, errors: 0 },
+          ],
+        },
+      } as any);
+      const edge = mockApiResponse.data.edges[0];
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: {
+          ...mockApiResponse.data,
+          nodes: [
+            ...mockApiResponse.data.nodes,
+            { ...mockApiResponse.data.nodes[0], id: "service-c", label: "service-c" },
+          ],
+          edges: [edge, { ...edge, from: "service-c" }],
+        },
+      });
+    });
+
+    afterEach(() => {
+      globalThis.ResizeObserver = original;
+    });
+
+    const resizeTo = async (width: number) => {
+      const el: HTMLElement = wrapper.vm.graphContainerRef;
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: width });
+      resize([], {} as ResizeObserver);
+      await flushPromises();
+    };
+    const treeSeries = () => wrapper.vm.chartData.options.series[0];
+
+    it("rebuilds the tree layout for the new container width", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(observe).toHaveBeenCalledWith(wrapper.vm.graphContainerRef);
+
+      await resizeTo(800);
+      const narrowLeft = treeSeries().left;
+      expect(typeof narrowLeft).toBe("number");
+
+      await resizeTo(1600);
+      expect(treeSeries().left).not.toBe(narrowLeft);
+    });
+
+    it("ignores sub-pixel resizes, so dragging does not rebuild on every fraction", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      await resizeTo(800);
+      const before = wrapper.vm.chartData;
+
+      await resizeTo(800.3);
+      expect(wrapper.vm.chartData).toBe(before);
+    });
+
+    it("stops observing on unmount", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.unmount();
+      expect(disconnect).toHaveBeenCalled();
+      wrapper = undefined as unknown as VueWrapper<any>;
+    });
+  });
+
   describe("Node and Edge Click Handling", () => {
     it("should open side panel when node is clicked", async () => {
       wrapper = createWrapper();

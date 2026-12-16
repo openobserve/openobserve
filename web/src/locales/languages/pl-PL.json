@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} skopiowane do schowka",
       "failedToCopyClipboard": "Nie udało się skopiować do schowka",
       "failedToCopyContent": "Nie udało się skopiować zawartości",
-      "contentCopied": "Zawartość skopiowana pomyślnie!"
+      "contentCopied": "Zawartość skopiowana pomyślnie!",
+      "notScoredYet": "Nie oceniono jeszcze"
     },
     "traceDetails": {
       "sessionId": "ID sesji",
@@ -33971,6 +33972,10 @@
     "summary": "Dodaje {n} alert do folderu {folder}. Pozostałe ({waiting}) czekają na swoje dane i nie zostały jeszcze zainstalowane. | Dodaje {n} alerty do folderu {folder}. Pozostałe ({waiting}) czekają na swoje dane i nie zostały jeszcze zainstalowane.",
     "installed": "Zainstalowano",
     "allInstalled": "Wszystkie zainstalowane",
+    "outdated": "Nieaktualny",
+    "update": "Zaktualizuj {n} alert | Zaktualizuj {n} alerty",
+    "installAndUpdate": "Utwórz {n}, zaktualizuj {m}",
+    "updatedAll": "Zaktualizowano {n} alert | Zaktualizowano {n} alerty",
     "skipped": "{n} jest już zainstalowany i został pominięty. | {n} są już zainstalowane i zostały pominięte.",
     "nothingToAdd": "Wszystkie alerty, które mogą działać, są już zainstalowane. Pozostałe ({waiting}) czekają na swoje dane.",
     "folderDescription": "Alerty z pakietu ai-agents",

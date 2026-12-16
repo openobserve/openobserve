@@ -360,25 +360,26 @@
                   {{ experimentStatusLabel(row.status, t) }}
                 </OTag>
                 <OTruncatedText
-                  v-if="taskFailures(row)"
-                  class="text-status-error-text text-xs"
-                  :data-test="`ai-experiment-task-failures-${row.id}`"
-                >
-                  {{
-                    t(
-                      "experimentsAtScale.tasksFailed",
-                      { count: taskFailures(row), total: row.taskOutcomes?.total ?? 0 },
-                      taskFailures(row),
-                    )
-                  }}
-                </OTruncatedText>
-                <OTruncatedText
-                  v-else-if="visibleStatusReason(row)"
+                  v-if="visibleStatusReason(row)"
                   class="text-text-secondary text-xs"
+                  :data-test="`ai-experiment-status-reason-${row.id}`"
                 >
                   {{ raw(visibleStatusReason(row)) }}
                 </OTruncatedText>
               </div>
+              <span
+                v-if="taskFailures(row)"
+                class="text-status-error-text text-xs"
+                :data-test="`ai-experiment-task-failures-${row.id}`"
+              >
+                {{
+                  t(
+                    "experimentsAtScale.tasksFailed",
+                    { count: taskFailures(row), total: row.taskOutcomes?.total ?? 0 },
+                    taskFailures(row),
+                  )
+                }}
+              </span>
               <span
                 v-if="newerIncompleteRuns.get(row.id)"
                 class="text-text-secondary text-xs"

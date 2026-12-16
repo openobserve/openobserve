@@ -18,6 +18,10 @@ import { latestScoresFromSql } from "./latestScoreSql";
 
 export type TraceScoreScope = "span" | "trace";
 
+/** Rows are already one per evaluation, so the cap only guards the payload; a trace's every step must fit under it. */
+export const TRACE_SCORES_LIMIT = 10000;
+const SPAN_SCORES_LIMIT = 100;
+
 /** The same `_llm_scores` records Quality aggregates, narrowed to one span or to every span and run score of a trace. */
 export function buildTargetScoresSql(scope: TraceScoreScope, targetId: string): string {
   const column = scope === "span" ? "span_id" : "trace_id";
@@ -27,6 +31,6 @@ export function buildTargetScoresSql(scope: TraceScoreScope, targetId: string): 
     "SELECT *",
     `FROM ${latestScoresFromSql(where)}`,
     "ORDER BY _timestamp DESC",
-    "LIMIT 100",
+    `LIMIT ${scope === "trace" ? TRACE_SCORES_LIMIT : SPAN_SCORES_LIMIT}`,
   ].join("\n");
 }

@@ -212,7 +212,7 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
     await flushPromises();
 
     const scope =
-      "gen_ai_agent_name = 'support-agent' " +
+      "(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
       "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND service_name = 'checkout'";
     const { calls } = mockFetchQueryDataWithHttpStream.mock;
     expect(calls[1][0].queryReq.query.sql).toBe(`${countsSelect}FROM "default" WHERE ${scope}`);
@@ -291,7 +291,7 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
     await flushPromises();
 
     const scope =
-      "gen_ai_agent_name = 'support-agent' " +
+      "(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
       "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND service_name = 'checkout'";
     const sql: string = mockFetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.query.sql;
     expect(sql).toContain(`${traceUsageSum("gen_ai_usage_total_tokens")} as total_tokens`);
@@ -976,7 +976,7 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
       .find((s) => s.includes("p95_duration") && !s.includes("GROUP BY"))!;
     expect(sql).toBe(
       'SELECT COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration FROM "default" ' +
-        "WHERE gen_ai_operation_name IS NOT NULL AND gen_ai_agent_name = 'support-agent' " +
+        "WHERE gen_ai_operation_name IS NOT NULL AND (gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
         "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') " +
         'AND trace_id IN (SELECT trace_id FROM "default" WHERE (x = 1))',
     );

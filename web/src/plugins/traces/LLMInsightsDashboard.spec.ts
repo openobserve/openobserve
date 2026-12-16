@@ -202,7 +202,7 @@ import { b64DecodeUnicode } from "@/utils/zincutils";
 import { kpiCache } from "./llmInsightsCache";
 import { ALL_AGENTS_VALUE } from "./llmAgentFilter";
 import { queryClient } from "@/composables/query/queryClient";
-import { SHARED_SCOPE_LS_KEY, rememberScope } from "@/enterprise/composables/useAgentScope";
+import { rememberScope, storedScope } from "@/enterprise/composables/useAgentScope";
 
 // The stream each panel mount was given, in mount order — a remount (which
 // cancels the panel's in-flight query) shows up as a second entry.
@@ -1216,7 +1216,7 @@ describe("LLMInsightsDashboard — scope resolution", () => {
     await flushPromises();
 
     expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
-    expect(JSON.parse(localStorage.getItem(SHARED_SCOPE_LS_KEY) ?? "null")).toEqual({
+    expect(storedScope()).toEqual({
       stream: "default",
       agent: "omp",
       env: "production",
@@ -1535,7 +1535,12 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
 });
 
 describe("LLMInsightsDashboard — Total Cost tile", () => {
-  async function mountCostTile(cost: number, tokens: number, unpricedTokens: number) {
+  async function mountCostTile(
+    cost: number,
+    tokens: number,
+    unpricedTokens: number,
+    healthLoaded = true,
+  ) {
     // A window with requests, so the tiles render rather than the empty state.
     mockKpi.value = {
       ...mockKpi.value,
@@ -1558,7 +1563,9 @@ describe("LLMInsightsDashboard — Total Cost tile", () => {
               },
             ],
           }
-        : null;
+        : healthLoaded
+          ? { checked_at: 1, checks: [] }
+          : null;
     mockHasLoadedOnce.value = true;
     const wrapper = mountDashboard();
     await (wrapper.vm as any).refresh(undefined, undefined, false);
@@ -1651,6 +1658,33 @@ describe("LLMInsightsDashboard — Total Cost tile", () => {
     ).toBe("—");
     expect(wrapper.find("[data-test='llm-insights-cost-unpriced']").exists()).toBe(false);
     expect(wrapper.find("[data-test='llm-insights-cost-add-pricing']").exists()).toBe(false);
+  });
+
+  // A pending or failed health check cannot rule out unpriced tokens.
+  it("reads '—' with no pricing note, not $0.00, while the health check has no answer", async () => {
+    mockKpi.value = { ...mockKpi.value, costStatusTracked: true };
+    const wrapper = await mountCostTile(0, 1000, 0, false);
+    expect(
+      wrapper
+        .find("[data-test='llm-insights-kpi-cost'] [data-test='llm-insights-kpi-value']")
+        .text(),
+    ).toBe("—");
+    expect(wrapper.find("[data-test='llm-insights-cost-add-pricing']").exists()).toBe(false);
+  });
+
+  it("reads $0.00 as free once the health check finds nothing unpriced", async () => {
+    mockKpi.value = { ...mockKpi.value, costStatusTracked: true };
+    const text = await costTileText(0, 1000, 0);
+    expect(text).toContain("0.00");
+  });
+
+  it("reads a recorded cost as a lower bound while the health check has no answer", async () => {
+    const wrapper = await mountCostTile(1.5, 1000, 0, false);
+    const text = wrapper
+      .find("[data-test='llm-insights-kpi-cost'] [data-test='llm-insights-kpi-value']")
+      .text();
+    expect(text).toContain("≥");
+    expect(text).toContain("1.50");
   });
 
   it("shows sub-cent spend with LLM precision, not $0.00", async () => {

@@ -49,6 +49,11 @@ vi.mock("@/services/gen-ai-agent-mapping.queries", () => ({
 }));
 
 import modelPricingService from "@/services/model_pricing";
+import {
+  rememberScope,
+  storedScope,
+  SHARED_SCOPE_LS_KEY,
+} from "@/enterprise/composables/useAgentScope";
 
 const unpricedResponse = {
   models: [
@@ -157,14 +162,24 @@ describe("ModelPricingGaps", () => {
   });
 
   it("opens the stream picked on the other AI pages when the link names none", async () => {
-    localStorage.setItem(
-      "aiObservability_scope",
-      JSON.stringify({ stream: "llm", agent: "", env: "", version: "" }),
-    );
+    rememberScope({ stream: "llm", agent: "", env: "", version: "" });
     w = mountPage();
     await flushPromises();
     expect(vi.mocked(modelPricingService.listUnpriced).mock.calls.at(-1)![1].stream_name).toBe(
       "llm",
+    );
+  });
+
+  it("ignores a stream picked in another org", async () => {
+    localStorage.setItem(
+      SHARED_SCOPE_LS_KEY,
+      JSON.stringify({ org: "another-org", stream: "llm", agent: "", env: "", version: "" }),
+    );
+    w = mountPage();
+    await vi.waitFor(() =>
+      expect(vi.mocked(modelPricingService.listUnpriced).mock.calls.at(-1)?.[1].stream_name).toBe(
+        "default",
+      ),
     );
   });
 
@@ -180,15 +195,12 @@ describe("ModelPricingGaps", () => {
   });
 
   it("keeps the agent, env and version picked on the other AI pages", async () => {
-    localStorage.setItem(
-      "aiObservability_scope",
-      JSON.stringify({ stream: "default", agent: "omp", env: "prod", version: "2" }),
-    );
+    rememberScope({ stream: "default", agent: "omp", env: "prod", version: "2" });
     w = mountPage({ stream: "default" });
     await flushPromises();
     w.findComponent({ name: "UnpricedModelsTable" }).vm.$emit("update:stream", "llm");
     await flushPromises();
-    expect(JSON.parse(localStorage.getItem("aiObservability_scope") ?? "{}")).toEqual({
+    expect(storedScope()).toEqual({
       stream: "llm",
       agent: "omp",
       env: "prod",

@@ -271,6 +271,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :trace-id="String(span.trace_id)"
       :span-id="String(span.span_id ?? '')"
       :start-time-us="traceScoresStartUs"
+      :show-not-scored="showAnnotateButtons"
     />
 
     <div class="px-page-edge span_details_tabs flex min-w-0 items-center gap-2">

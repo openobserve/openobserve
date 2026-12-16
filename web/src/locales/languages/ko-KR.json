@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type}이(가) 클립보드에 복사됨",
       "failedToCopyClipboard": "클립보드 복사 실패",
       "failedToCopyContent": "내용 복사 실패",
-      "contentCopied": "내용이 성공적으로 복사됨!"
+      "contentCopied": "내용이 성공적으로 복사됨!",
+      "notScoredYet": "아직 채점되지 않음"
     },
     "traceDetails": {
       "sessionId": "세션 ID",
@@ -33971,6 +33972,10 @@
     "summary": "폴더 {folder}에 알림 {n}개를 추가합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 설치되지 않았습니다. | 폴더 {folder}에 알림 {n}개를 추가합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 설치되지 않았습니다.",
     "installed": "설치됨",
     "allInstalled": "모두 설치됨",
+    "outdated": "오래됨",
+    "update": "알림 {n}개 업데이트",
+    "installAndUpdate": "{n}개 생성, {m}개 업데이트",
+    "updatedAll": "알림 {n}개를 업데이트했습니다",
     "skipped": "{n}개는 이미 설치되어 있어 건너뜁니다. | {n}개는 이미 설치되어 있어 건너뜁니다.",
     "nothingToAdd": "실행할 수 있는 모든 알림이 이미 설치되어 있습니다. 나머지 {waiting}개는 데이터를 기다리고 있습니다.",
     "folderDescription": "ai-agents 팩의 알림",

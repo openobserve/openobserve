@@ -44,6 +44,7 @@ import {
   buildEnvTraceFilter,
 } from "@/plugins/traces/llmAgentFilter";
 import { agentsApiAvailable } from "./useLlmTraceStreams";
+import store from "@/stores";
 
 import { UNSET } from "./aiScopeOptions";
 
@@ -71,6 +72,8 @@ export interface UrlScope {
   agentStream: string;
   /** Stream mode's env filter carried over from the last stream-mode env pick ("" for every env). */
   streamEnv: string;
+  /** The agent fields come from the saved scope, not the URL: a hint to restore, not a mode choice. */
+  savedAgent: boolean;
 }
 
 /** The scope last picked on any Monitor page, so moving between pages keeps the question. */
@@ -83,9 +86,18 @@ export interface StoredScope {
   version: string;
 }
 
+function currentOrgId(): string {
+  const id: unknown = store.state.selectedOrganization?.identifier;
+  return typeof id === "string" ? id : "";
+}
+
 export function rememberScope(scope: StoredScope): void {
   try {
-    localStorage.setItem(SHARED_SCOPE_LS_KEY, JSON.stringify(scope));
+    const { stream, agent, env, version } = scope;
+    localStorage.setItem(
+      SHARED_SCOPE_LS_KEY,
+      JSON.stringify({ org: currentOrgId(), stream, agent, env, version }),
+    );
   } catch {
     // Unavailable storage only loses the cross-page carry-over.
   }
@@ -96,6 +108,8 @@ export function storedScope(): StoredScope | null {
     const parsed: unknown = JSON.parse(localStorage.getItem(SHARED_SCOPE_LS_KEY) ?? "null");
     if (!parsed || typeof parsed !== "object") return null;
     const rec = parsed as Record<string, unknown>;
+    // Streams and agents belong to one org, so a scope saved in another (or before orgs were stamped) is dropped.
+    if (rec.org !== currentOrgId()) return null;
     const str = (v: unknown) => (typeof v === "string" ? v : "");
     return {
       stream: str(rec.stream),
@@ -116,13 +130,14 @@ export function readUrlScope(query: LocationQuery): UrlScope {
   if (stored && stored.stream) {
     if (stored.agent) {
       return {
-        type: "agent",
+        type: null,
         stream: "",
         agent: stored.agent,
         env: stored.env,
         version: stored.version,
         agentStream: stored.stream,
         streamEnv: "",
+        savedAgent: true,
       };
     }
     // An env saved without an agent was picked in Stream mode; a bare stream is no mode choice, so the toggle choice or the agents list decides.
@@ -134,6 +149,7 @@ export function readUrlScope(query: LocationQuery): UrlScope {
       version: "",
       agentStream: "",
       streamEnv: stored.env,
+      savedAgent: false,
     };
   }
   const type = str(query.type);
@@ -153,6 +169,7 @@ export function readUrlScope(query: LocationQuery): UrlScope {
     version,
     agentStream: agentScoped ? str(query.stream) : "",
     streamEnv: savedEnv,
+    savedAgent: false,
   };
 }
 
@@ -171,7 +188,7 @@ export function rememberModeChoice(mode: ScopeMode): void {
  */
 export function explicitScopeMode(url: UrlScope): ScopeMode | null {
   if (url.type) return url.type;
-  if (url.agent || url.env || url.version) return "agent";
+  if (!url.savedAgent && (url.agent || url.env || url.version)) return "agent";
   const remembered = localStorage.getItem(SCOPE_MODE_CHOICE_LS_KEY);
   return remembered === "stream" || remembered === "agent" ? remembered : null;
 }

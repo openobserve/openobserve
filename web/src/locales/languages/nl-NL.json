@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} gekopieerd naar klembord",
       "failedToCopyClipboard": "Kopiëren naar klembord mislukt",
       "failedToCopyContent": "Inhoud kopiëren mislukt",
-      "contentCopied": "Inhoud succesvol gekopieerd!"
+      "contentCopied": "Inhoud succesvol gekopieerd!",
+      "notScoredYet": "Nog niet gescoord"
     },
     "traceDetails": {
       "sessionId": "Sessie-ID",
@@ -33971,6 +33972,10 @@
     "summary": "Voegt {n} alarm toe aan de map {folder}. De andere {waiting} wachten op hun gegevens en zijn nog niet geïnstalleerd. | Voegt {n} alarmen toe aan de map {folder}. De andere {waiting} wachten op hun gegevens en zijn nog niet geïnstalleerd.",
     "installed": "Geïnstalleerd",
     "allInstalled": "Alles geïnstalleerd",
+    "outdated": "Verouderd",
+    "update": "{n} alert bijwerken | {n} alerts bijwerken",
+    "installAndUpdate": "{n} maken, {m} bijwerken",
+    "updatedAll": "{n} alert bijgewerkt | {n} alerts bijgewerkt",
     "skipped": "{n} is al geïnstalleerd en wordt overgeslagen. | {n} zijn al geïnstalleerd en worden overgeslagen.",
     "nothingToAdd": "Elk alarm dat kan draaien is al geïnstalleerd. De andere {waiting} wachten op hun gegevens.",
     "folderDescription": "Alarmen uit het ai-agents-pakket",

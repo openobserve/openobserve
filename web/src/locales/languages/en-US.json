@@ -19985,7 +19985,8 @@
       "copiedToClipboard": "{type} copied to clipboard",
       "failedToCopyClipboard": "Failed to copy to clipboard",
       "failedToCopyContent": "Failed to copy content",
-      "contentCopied": "Content Copied Successfully!"
+      "contentCopied": "Content Copied Successfully!",
+      "notScoredYet": "Not scored yet"
     },
     "traceDetails": {
       "sessionId": "Session ID",
@@ -33969,6 +33970,10 @@
     "summary": "Creates {n} alert in the folder {folder}. The other {waiting} wait for their data and are not created yet. | Creates {n} alerts in the folder {folder}. The other {waiting} wait for their data and are not created yet.",
     "installed": "Created",
     "allInstalled": "All created",
+    "outdated": "Out of date",
+    "update": "Update {n} alert | Update {n} alerts",
+    "installAndUpdate": "Create {n}, update {m}",
+    "updatedAll": "Updated {n} alert | Updated {n} alerts",
     "skipped": "{n} already exists and is skipped. | {n} already exist and are skipped.",
     "nothingToAdd": "Every alert that can run already exists. The other {waiting} wait for their data.",
     "folderDescription": "AI agent alerts",

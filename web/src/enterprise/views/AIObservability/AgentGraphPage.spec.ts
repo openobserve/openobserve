@@ -63,6 +63,10 @@ vi.mock("vuex", () => ({
     state: { selectedOrganization: { identifier: "test-org" } },
   })),
 }));
+// The saved AI scope is stamped with the app store's org; vuex is mocked here, so the store is too.
+vi.mock("@/stores", () => ({
+  default: { state: { selectedOrganization: { identifier: "test-org" } } },
+}));
 
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStreams: (...args: any[]) => mockGetStreams(...args) }),

@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} نسخ إلى الحافظة",
       "failedToCopyClipboard": "فشل في النسخ إلى الحافظة",
       "failedToCopyContent": "فشل في نسخ المحتوى",
-      "contentCopied": "تم نسخ المحتوى بنجاح!"
+      "contentCopied": "تم نسخ المحتوى بنجاح!",
+      "notScoredYet": "لم يتم التقييم بعد"
     },
     "traceDetails": {
       "sessionId": "معرف الجلسة",
@@ -33971,6 +33972,10 @@
     "summary": "يضيف {n} تنبيه إلى المجلد {folder}. بينما تنتظر {waiting} أخرى بياناتها ولم تُثبَّت بعد. | يضيف {n} تنبيهات إلى المجلد {folder}. بينما تنتظر {waiting} أخرى بياناتها ولم تُثبَّت بعد.",
     "installed": "مثبَّت",
     "allInstalled": "الكل مثبَّت",
+    "outdated": "قديم",
+    "update": "تحديث {n} تنبيه | تحديث {n} تنبيهات",
+    "installAndUpdate": "إنشاء {n}، تحديث {m}",
+    "updatedAll": "تم تحديث {n} تنبيه | تم تحديث {n} تنبيهات",
     "skipped": "{n} مثبَّت بالفعل وتم تخطيه. | {n} مثبَّتة بالفعل وتم تخطيها.",
     "nothingToAdd": "كل تنبيه قابل للتشغيل مثبَّت بالفعل. أما {waiting} الأخرى فبانتظار بياناتها.",
     "folderDescription": "تنبيهات من حزمة ai-agents",

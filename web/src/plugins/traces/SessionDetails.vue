@@ -1950,6 +1950,14 @@ const sessionSpansLoading = computed(() => spanLoads.value > 0);
 const spansRequested = new Set<string>();
 const spansFailed = ref<Set<string>>(new Set());
 
+// Swaps in the fetched turns' spans so a refreshed turn neither keeps stale rows nor duplicates them.
+function mergeTurnSpans(replaced: Set<string>, rows: Record<string, unknown>[]) {
+  sessionSpans.value = [
+    ...sessionSpans.value.filter((span) => !replaced.has(String(span.trace_id))),
+    ...rows,
+  ].sort((a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0));
+}
+
 // Fetches the spans of the loaded turns that have none yet and merges them in.
 async function loadSessionSpans() {
   const pending = traces.value.filter((tr) => !spansRequested.has(tr.traceId));
@@ -1977,17 +1985,16 @@ async function loadSessionSpans() {
       cacheColumns,
     );
     if (gen !== spanGen) return;
-    sessionSpans.value = [...sessionSpans.value, ...rows].sort(
-      (a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0),
-    );
+    mergeTurnSpans(new Set(pending.map((tr) => tr.traceId)), rows);
   } catch (e: any) {
     if (gen !== spanGen) return;
     console.error("Session spans fetch error:", e?.raw ?? e);
     const partial = e instanceof PartialSpansError ? e : null;
     if (partial) {
-      sessionSpans.value = [...sessionSpans.value, ...partial.rows].sort(
-        (a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0),
-      );
+      const failedIds = new Set(partial.failedTraceIds);
+      // A failed turn keeps its earlier spans rather than blanking.
+      const fetched = pending.map((tr) => tr.traceId).filter((id) => !failedIds.has(id));
+      mergeTurnSpans(new Set(fetched), partial.rows);
     }
     const failed = partial?.failedTraceIds ?? pending.map((tr) => tr.traceId);
     // Retry, the next expand or a view switch tries these turns again.
@@ -2236,6 +2243,11 @@ async function load() {
     traces.value = result.traces;
     hasOlderTurns.value = result.hasOlder;
     lastRunAt.value = Date.now();
+    // A refresh re-fetches every turn's spans, so a running turn's reply and tool calls catch up.
+    spanGen++;
+    spanLoads.value = 0;
+    spansRequested.clear();
+    spansFailed.value = new Set();
     // Fetch the session spans in the background — powers the rail's Tool
     // Hotspots and makes the Pretty view instant. Not awaited (the page is
     // usable from `traces` alone).

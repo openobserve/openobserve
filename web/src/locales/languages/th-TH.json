@@ -19985,7 +19985,8 @@
       "copiedToClipboard": "{type} copied to clipboard",
       "failedToCopyClipboard": "Failed to copy to clipboard",
       "failedToCopyContent": "Failed to copy content",
-      "contentCopied": "Content Copied Successfully!"
+      "contentCopied": "Content Copied Successfully!",
+      "notScoredYet": "Not scored yet"
     },
     "traceDetails": {
       "sessionId": "Session ID",
@@ -33969,6 +33970,10 @@
     "summary": "เพิ่มการแจ้งเตือน {n} รายการไปยังโฟลเดอร์ {folder} ส่วนอีก {waiting} รายการรอข้อมูลอยู่และยังไม่ได้ติดตั้ง | เพิ่มการแจ้งเตือน {n} รายการไปยังโฟลเดอร์ {folder} ส่วนอีก {waiting} รายการรอข้อมูลอยู่และยังไม่ได้ติดตั้ง",
     "installed": "ติดตั้งแล้ว",
     "allInstalled": "ติดตั้งครบทั้งหมด",
+    "outdated": "ล้าสมัย",
+    "update": "อัปเดตการแจ้งเตือน {n} รายการ",
+    "installAndUpdate": "สร้าง {n} อัปเดต {m}",
+    "updatedAll": "อัปเดตการแจ้งเตือน {n} รายการแล้ว",
     "skipped": "{n} ติดตั้งไว้แล้วและถูกข้ามไป | {n} ติดตั้งไว้แล้วและถูกข้ามไป",
     "nothingToAdd": "การแจ้งเตือนทั้งหมดที่ทำงานได้ถูกติดตั้งไว้แล้ว ส่วนอีก {waiting} รายการรอข้อมูลอยู่",
     "folderDescription": "การแจ้งเตือนจากชุด ai-agents",

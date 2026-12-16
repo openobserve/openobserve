@@ -15,6 +15,8 @@
 
 const listByFolderId = vi.fn();
 const createAlert = vi.fn(async () => ({}));
+const getAlert = vi.fn();
+const updateAlert = vi.fn(async () => ({}));
 const streamLists: Record<
   string,
   Array<{ name: string; settings: object; stats?: { doc_time_max: number } }>
@@ -24,6 +26,8 @@ vi.mock("@/services/alerts", () => ({
   default: {
     listByFolderId: (...args: unknown[]) => listByFolderId(...args),
     create_by_alert_id: (...args: unknown[]) => createAlert(...(args as [])),
+    get_by_alert_id: (...args: unknown[]) => getAlert(...args),
+    update_by_alert_id: (...args: unknown[]) => updateAlert(...(args as [])),
   },
 }));
 
@@ -85,6 +89,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import AiAlertPackDialog from "./AiAlertPackDialog.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { scoreDropSql } from "@/utils/alerts/aiAgentsPack";
+import { scoreDropRules } from "@/enterprise/components/onlineEvals/utils/scoreDropRules";
+import type { ScoreConfig } from "@/services/online-evals.service";
 
 const ODialogStub = {
   props: ["open", "primaryButtonLabel", "primaryButtonDisabled"],
@@ -267,6 +274,98 @@ describe("AiAlertPackDialog — score drop", () => {
     expect(body?.query_condition.sql).toContain(
       "WHEN score_config_id = 'c1' THEN CASE WHEN value_numeric IS NULL THEN NULL WHEN value_numeric > 0.2 THEN 1",
     );
+  });
+});
+
+describe("AiAlertPackDialog — score drop installed before the configs changed", () => {
+  const numericConfig = (id: string, value: number) => ({
+    entity_id: id,
+    data_type: "numeric",
+    healthy_threshold: { value, direction: "gte" },
+  });
+
+  async function mountWithInstalledScoreDrop(installedSql: string) {
+    listByFolderId.mockResolvedValue({
+      data: {
+        list: [
+          {
+            alert_id: "a1",
+            folder_id: "f1",
+            name: "ai_score_drop",
+            stream_name: "_llm_scores",
+            condition: { sql: installedSql },
+          },
+        ],
+      },
+    });
+    getAlert.mockResolvedValue({
+      data: {
+        name: "ai_score_drop",
+        destinations: ["slack"],
+        query_condition: { type: "sql", sql: installedSql },
+      },
+    });
+    streamLists.logs = [{ name: "_llm_scores", settings: {} }];
+    return mountDialog();
+  }
+
+  it("offers to update a stale query and rewrites only its SQL", async () => {
+    scoreConfigs = [numericConfig("c1", 0.7), numericConfig("c2", 0.5)];
+    const wrapper = await mountWithInstalledScoreDrop("SELECT old");
+
+    const row = wrapper.find('[data-test="ai-alert-pack-rule-score_drop"]');
+    expect(row.find('[data-test="ai-alert-pack-rule-outdated"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="primary"]').text()).toContain("aiAlertPack.installAndUpdate");
+    await wrapper.find('[data-test="primary"]').trigger("click");
+    await flushPromises();
+
+    expect(getAlert).toHaveBeenCalledWith("o", "a1", "f1");
+    const [, body, folder] = updateAlert.mock.calls[0] as unknown as [
+      string,
+      { id: string; destinations: string[]; query_condition: { type: string; sql: string } },
+      string,
+    ];
+    expect(folder).toBe("f1");
+    expect(body.id).toBe("a1");
+    expect(body.destinations).toEqual(["slack"]);
+    expect(body.query_condition.type).toBe("sql");
+    expect(body.query_condition.sql).toContain("'c2'");
+    expect(createdNames()).not.toContain("ai_score_drop");
+    expect(row.find('[data-test="ai-alert-pack-rule-installed"]').exists()).toBe(true);
+  });
+
+  it("leaves a score drop alert alone while its query is current", async () => {
+    scoreConfigs = [numericConfig("c1", 0.7)];
+    const current = scoreDropSql(scoreDropRules(scoreConfigs as ScoreConfig[]));
+    const wrapper = await mountWithInstalledScoreDrop(current);
+
+    const row = wrapper.find('[data-test="ai-alert-pack-rule-score_drop"]');
+    expect(row.find('[data-test="ai-alert-pack-rule-installed"]').exists()).toBe(true);
+    await wrapper.find('[data-test="primary"]').trigger("click");
+    await flushPromises();
+    expect(updateAlert).not.toHaveBeenCalled();
+  });
+
+  it("never rewrites a static rule its owner edited", async () => {
+    listByFolderId.mockResolvedValue({
+      data: {
+        list: [
+          {
+            alert_id: "a2",
+            folder_id: "f1",
+            name: "ai_hourly_cost",
+            stream_name: "default",
+            condition: { sql: "SELECT tuned" },
+          },
+        ],
+      },
+    });
+    const wrapper = await mountDialog();
+    const row = wrapper.find('[data-test="ai-alert-pack-rule-cost"]');
+    expect(row.find('[data-test="ai-alert-pack-rule-installed"]').exists()).toBe(true);
+    await wrapper.find('[data-test="primary"]').trigger("click");
+    await flushPromises();
+    expect(updateAlert).not.toHaveBeenCalled();
   });
 });
 

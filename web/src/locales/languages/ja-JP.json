@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type}をクリップボードにコピーしました",
       "failedToCopyClipboard": "クリップボードへのコピーに失敗しました",
       "failedToCopyContent": "コンテンツのコピーに失敗しました",
-      "contentCopied": "コンテンツのコピーに成功しました！"
+      "contentCopied": "コンテンツのコピーに成功しました！",
+      "notScoredYet": "未スコア"
     },
     "traceDetails": {
       "sessionId": "セッションID",
@@ -33971,6 +33972,10 @@
     "summary": "フォルダ {folder} にアラートを {n} 件追加します。残りの {waiting} 件はデータを待機しており、まだインストールされません。 | フォルダ {folder} にアラートを {n} 件追加します。残りの {waiting} 件はデータを待機しており、まだインストールされません。",
     "installed": "インストール済み",
     "allInstalled": "すべてインストール済み",
+    "outdated": "古い設定",
+    "update": "{n} 件のアラートを更新",
+    "installAndUpdate": "{n} 件作成、{m} 件更新",
+    "updatedAll": "{n} 件のアラートを更新しました",
     "skipped": "{n} はすでにインストール済みのためスキップされます。 | {n} はすでにインストール済みのためスキップされます。",
     "nothingToAdd": "実行可能なアラートはすべてインストール済みです。残りの {waiting} 件はデータを待機しています。",
     "folderDescription": "ai-agents パックのアラート",

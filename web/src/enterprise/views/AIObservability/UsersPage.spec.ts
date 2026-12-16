@@ -49,6 +49,10 @@ vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "o" }, timezone: "UTC" } }),
 }));
+// The saved AI scope is stamped with the app store's org; vuex is mocked here, so the store is too.
+vi.mock("@/stores", () => ({
+  default: { state: { selectedOrganization: { identifier: "o" } } },
+}));
 
 vi.mock("vue-router", () => ({
   useRoute: () => ({ query: routeQuery }),

@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} panoya kopyalandı",
       "failedToCopyClipboard": "Panoya kopyalanamadı",
       "failedToCopyContent": "İçerik kopyalanamadı",
-      "contentCopied": "İçerik Başarıyla Kopyalandı!"
+      "contentCopied": "İçerik Başarıyla Kopyalandı!",
+      "notScoredYet": "Henüz puanlanmadı"
     },
     "traceDetails": {
       "sessionId": "Oturum ID",
@@ -33971,6 +33972,10 @@
     "summary": "{folder} klasörüne {n} uyarı ekler. Diğer {waiting} tanesi verisini bekliyor ve henüz yüklenmedi. | {folder} klasörüne {n} uyarı ekler. Diğer {waiting} tanesi verisini bekliyor ve henüz yüklenmedi.",
     "installed": "Yüklendi",
     "allInstalled": "Tümü yüklendi",
+    "outdated": "Güncel değil",
+    "update": "{n} uyarıyı güncelle",
+    "installAndUpdate": "{n} oluştur, {m} güncelle",
+    "updatedAll": "{n} uyarı güncellendi",
     "skipped": "{n} zaten yüklü ve atlanıyor. | {n} zaten yüklü ve atlanıyor.",
     "nothingToAdd": "Çalışabilecek tüm uyarılar zaten yüklü. Diğer {waiting} tanesi verisini bekliyor.",
     "folderDescription": "ai-agents paketinden uyarılar",

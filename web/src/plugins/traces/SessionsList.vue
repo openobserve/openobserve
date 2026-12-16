@@ -1164,6 +1164,8 @@ async function refresh(startTime?: number, endTime?: number, force = true, windo
 
 function cancel() {
   loadGen++;
+  // The dropped load's rows belong to the previous query, so the cache guard must not serve them on return.
+  if (loading.value) hasLoadedOnce.value = false;
   cancelAll();
 }
 

@@ -19987,7 +19987,8 @@
       "copiedToClipboard": "{type} in die Zwischenablage kopiert",
       "failedToCopyClipboard": "Fehler beim Kopieren in die Zwischenablage",
       "failedToCopyContent": "Fehler beim Kopieren des Inhalts",
-      "contentCopied": "Inhalt erfolgreich kopiert!"
+      "contentCopied": "Inhalt erfolgreich kopiert!",
+      "notScoredYet": "Noch nicht bewertet"
     },
     "traceDetails": {
       "sessionId": "Sitzungs-ID",
@@ -33971,6 +33972,10 @@
     "summary": "Fügt {n} Alarm zum Ordner {folder} hinzu. Die übrigen {waiting} warten auf ihre Daten und werden noch nicht installiert. | Fügt {n} Alarme zum Ordner {folder} hinzu. Die übrigen {waiting} warten auf ihre Daten und werden noch nicht installiert.",
     "installed": "Installiert",
     "allInstalled": "Alle installiert",
+    "outdated": "Veraltet",
+    "update": "{n} Alarm aktualisieren | {n} Alarme aktualisieren",
+    "installAndUpdate": "{n} erstellen, {m} aktualisieren",
+    "updatedAll": "{n} Alarm aktualisiert | {n} Alarme aktualisiert",
     "skipped": "{n} ist bereits installiert und wird übersprungen. | {n} sind bereits installiert und werden übersprungen.",
     "nothingToAdd": "Jeder Alarm, der laufen kann, ist bereits installiert. Die übrigen {waiting} warten auf ihre Daten.",
     "folderDescription": "Alarme aus dem Paket ai-agents",

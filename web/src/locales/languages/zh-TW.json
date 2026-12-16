@@ -19982,7 +19982,8 @@
       "copiedToClipboard": "{type} 已複製到剪貼簿",
       "failedToCopyClipboard": "複製到剪貼簿失敗",
       "failedToCopyContent": "複製內容失敗",
-      "contentCopied": "內容複製成功！"
+      "contentCopied": "內容複製成功！",
+      "notScoredYet": "尚未評分"
     },
     "traceDetails": {
       "sessionId": "工作階段 ID",
@@ -33966,6 +33967,10 @@
     "summary": "將 {n} 個警示新增至資料夾 {folder}。其餘 {waiting} 個正在等待資料，尚未安裝。 | 將 {n} 個警示新增至資料夾 {folder}。其餘 {waiting} 個正在等待資料，尚未安裝。",
     "installed": "已安裝",
     "allInstalled": "全部已安裝",
+    "outdated": "已過期",
+    "update": "更新 {n} 個告警",
+    "installAndUpdate": "建立 {n} 個，更新 {m} 個",
+    "updatedAll": "已更新 {n} 個告警",
     "skipped": "{n} 個已安裝，因此略過。 | {n} 個已安裝，因此略過。",
     "nothingToAdd": "所有可執行的警示皆已安裝。其餘 {waiting} 個正在等待資料。",
     "folderDescription": "來自 ai-agents 警示包的警示",
