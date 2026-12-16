@@ -1931,6 +1931,7 @@
     "scannedSoFar": "{size} をスキャン済み",
     "quickModeHiddenFields": "クイックモードがオンです。この行には {total} 個中 {shown} 個のフィールドが表示されています。",
     "turnOffQuickMode": "クイックモードをオフにする",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "検索の進捗",
     "histogramTitleError": "ヒストグラムタイトルの生成中にエラーが発生しました。",
     "selectLogStream": "ログストリームを選択",
@@ -5494,6 +5495,8 @@
     "removeSchemaField": "定義済みスキーマフィールドを削除",
     "udsFieldAlreadyInSchema": "1 つまたは複数の選択されたフィールドは、すでに定義済みスキーマの一部です",
     "storeOriginalData": "オリジナルデータを保存",
+    "indexAllValues": "すべての値をインデックス化",
+    "indexAllValuesTooltip": "すべてのフィールドの値を全文インデックス化します",
     "flattenLevel": "フラット化レベル",
     "approxPartition": "ストリーム統計でパーティション分割",
     "dynamicPartition": "動的パーティション",
@@ -17749,10 +17752,11 @@
         "searchSuffixesAria": "サフィックスフィルターを検索",
         "searchTypesAria": "タイプフィルターを検索",
         "facetAria": "{label}、{count} メトリクス",
-        "facetAriaUnchecked": "{label}、データあり {count} 件、未チェック {unchecked} 件",
+        "facetAriaCounting": "{label}、データありのメトリクスをカウント中",
+        "facetAriaCountFailed": "{label}、カウントを取得できません。更新して再試行してください",
         "noPrefixMatch": "一致するプレフィックスがありません。",
         "noSuffixMatch": "一致するサフィックスがありません。",
-        "uncheckedTooltip": "データあり {count} 件 · 未チェック {unchecked} 件",
+        "countsFailedTooltip": "カウントを読み込めませんでした。更新するか、時間範囲を変更して再試行してください。",
         "noTypeMatch": "該当するタイプはありません。"
       },
       "views": {
@@ -19439,7 +19443,7 @@
     },
     "collapseFields": "フィールドを折りたたむ",
     "openFields": "フィールドを開く",
-    "timeRangeUpdated": "選択した時間範囲にこのトレースが含まれていませんでした。時間範囲はトレースのタイムスタンプに合わせて更新されました。",
+    "timeRangeUpdated": "トレースに合わせて時間範囲を調整しました。",
     "fetchingTraces": "トレースを読み込んでいます...",
     "noStream": {
       "title": "ストリームを選んで探索を始めましょう",
@@ -26473,7 +26477,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "タイムゾーンを検索...",
-      "noTimezonesFound": "タイムゾーンが見つかりません"
+      "noTimezonesFound": "タイムゾーンが見つかりません",
+      "previousYear": "前の年",
+      "nextYear": "次の年"
     },
     "pagination": {
       "pagination": "ページネーション",

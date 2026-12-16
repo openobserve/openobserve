@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Gescannt: {size}",
     "quickModeHiddenFields": "Schnellmodus ist aktiv. Diese Zeile zeigt {shown} von {total} Feldern.",
     "turnOffQuickMode": "Schnellmodus ausschalten",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Suchfortschritt",
     "histogramTitleError": "Fehler beim Generieren des Histogrammtitels.",
     "selectLogStream": "Logs-Stream auswählen",
@@ -5494,6 +5495,8 @@
     "removeSchemaField": "Definierte Schemafelder entfernen",
     "udsFieldAlreadyInSchema": "Ein oder mehrere ausgewählte Felder sind bereits Teil des definierten Schemas",
     "storeOriginalData": "Originaldaten speichern",
+    "indexAllValues": "Alle Werte indexieren",
+    "indexAllValuesTooltip": "Indexiert die Werte aller Felder für die Volltextsuche",
     "flattenLevel": "Ebene abflachen",
     "approxPartition": "Stream-Statistiken für die Partitionierung verwenden",
     "dynamicPartition": "Dynamische Partition",
@@ -17749,10 +17752,11 @@
         "searchSuffixesAria": "Suffix-Filter suchen",
         "searchTypesAria": "Typfilter durchsuchen",
         "facetAria": "{label}, {count} Metriken",
-        "facetAriaUnchecked": "{label}, {count} mit Daten, {unchecked} noch nicht angehakt",
+        "facetAriaCounting": "{label}, zählt Metriken mit Daten",
+        "facetAriaCountFailed": "{label}, Anzahl nicht verfügbar, zum Wiederholen aktualisieren",
         "noPrefixMatch": "Keine Präfixe gefunden.",
         "noSuffixMatch": "Keine Suffixe gefunden.",
-        "uncheckedTooltip": "{count} mit Daten · {unchecked} noch nicht angehakt",
+        "countsFailedTooltip": "Anzahlen konnten nicht geladen werden. Zum Wiederholen aktualisieren oder Zeitraum ändern.",
         "noTypeMatch": "Keine passenden Typen."
       },
       "views": {
@@ -19439,7 +19443,7 @@
     },
     "collapseFields": "Felder ausblenden",
     "openFields": "Felder öffnen",
-    "timeRangeUpdated": "Der ausgewählte Zeitbereich enthielt diesen Trace nicht. Der Zeitbereich wurde aktualisiert, um dem Zeitstempel des Traces zu entsprechen.",
+    "timeRangeUpdated": "Zeitbereich angepasst, um dem Trace zu entsprechen.",
     "fetchingTraces": "Lade Traces...",
     "noStream": {
       "title": "Wählen Sie einen Stream aus, um mit der Erkundung zu beginnen",
@@ -26473,7 +26477,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Zeitzone suchen...",
-      "noTimezonesFound": "Keine Zeitzonen gefunden"
+      "noTimezonesFound": "Keine Zeitzonen gefunden",
+      "previousYear": "Vorheriges Jahr",
+      "nextYear": "Nächstes Jahr"
     },
     "pagination": {
       "pagination": "Seitennummerierung",

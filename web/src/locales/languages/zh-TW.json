@@ -1931,6 +1931,7 @@
     "scannedSoFar": "已掃描 {size}",
     "quickModeHiddenFields": "快速模式已開啟。此列顯示 {total} 個欄位中的 {shown} 個。",
     "turnOffQuickMode": "關閉快速模式",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "搜尋進度",
     "histogramTitleError": "產生直方圖標題時發生錯誤。",
     "selectLogStream": "選擇日誌串流",
@@ -5494,6 +5495,8 @@
     "removeSchemaField": "移除已定義結構描述",
     "udsFieldAlreadyInSchema": "一個或多個選取的欄位已存在於已定義的結構描述中",
     "storeOriginalData": "儲存原始資料",
+    "indexAllValues": "索引所有值",
+    "indexAllValuesTooltip": "為所有欄位的值建立全文索引",
     "flattenLevel": "展平層級",
     "approxPartition": "使用串流統計進行分割",
     "dynamicPartition": "動態分割",
@@ -17744,10 +17747,11 @@
         "searchSuffixesAria": "搜尋後置篩選器",
         "searchTypesAria": "搜尋類型篩選器",
         "facetAria": "{label}，{count} 個指標",
-        "facetAriaUnchecked": "{label}，{count} 個有資料，{unchecked} 個尚未勾選",
+        "facetAriaCounting": "{label}，正在計算有資料的指標",
+        "facetAriaCountFailed": "{label}，無法取得計數，請重新整理以重試",
         "noPrefixMatch": "沒有相符的前置詞。",
         "noSuffixMatch": "沒有相符的後置詞。",
-        "uncheckedTooltip": "{count} 個有資料 · {unchecked} 個尚未勾選",
+        "countsFailedTooltip": "無法載入計數。請重新整理或變更時間範圍以重試。",
         "noTypeMatch": "沒有相符的類型。"
       },
       "views": {
@@ -19434,7 +19438,7 @@
     },
     "collapseFields": "收合欄位",
     "openFields": "展開欄位",
-    "timeRangeUpdated": "選取的時間範圍未包含此追蹤。時間範圍已更新以符合追蹤的時間戳記。",
+    "timeRangeUpdated": "時間範圍已調整以符合此追蹤。",
     "fetchingTraces": "載入追蹤中...",
     "noStream": {
       "title": "選擇一個串流以開始探索",
@@ -26468,7 +26472,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "搜尋時區...",
-      "noTimezonesFound": "找不到任何時區"
+      "noTimezonesFound": "找不到任何時區",
+      "previousYear": "上一年",
+      "nextYear": "下一年"
     },
     "pagination": {
       "pagination": "分頁",

@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Przeskanowano {size}",
     "quickModeHiddenFields": "Tryb szybki jest włączony. Ten wiersz pokazuje {shown} z {total} pól.",
     "turnOffQuickMode": "Wyłącz tryb szybki",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Postęp wyszukiwania",
     "histogramTitleError": "Błąd podczas generowania tytułu histogramu.",
     "selectLogStream": "Wybierz strumień logów",
@@ -5494,6 +5495,8 @@
     "removeSchemaField": "Usuń zdefiniowany schemat",
     "udsFieldAlreadyInSchema": "Jeden lub więcej wybranych pól jest już częścią zdefiniowanego schematu",
     "storeOriginalData": "Przechowuj oryginalne dane",
+    "indexAllValues": "Indeksuj wszystkie wartości",
+    "indexAllValuesTooltip": "Indeksuje pełnotekstowo wartości wszystkich pól",
     "flattenLevel": "Poziom spłaszczenia",
     "approxPartition": "Użyj statystyk strumienia do partycjonowania",
     "dynamicPartition": "Partycjonowanie dynamiczne",
@@ -17749,10 +17752,11 @@
         "searchSuffixesAria": "Szukaj filtrów sufiksu",
         "searchTypesAria": "Filtry typów wyszukiwania",
         "facetAria": "{label}, metryki: {count}",
-        "facetAriaUnchecked": "{label}, {count} z danymi, {unchecked} jeszcze nieoznaczonych",
+        "facetAriaCounting": "{label}, zliczanie metryk z danymi",
+        "facetAriaCountFailed": "{label}, liczba niedostępna, odśwież, aby ponowić",
         "noPrefixMatch": "Brak pasujących prefiksów.",
         "noSuffixMatch": "Brak pasujących sufiksów.",
-        "uncheckedTooltip": "{count} z danymi · {unchecked} jeszcze nieoznaczonych",
+        "countsFailedTooltip": "Nie udało się wczytać liczb. Odśwież lub zmień zakres czasu, aby ponowić.",
         "noTypeMatch": "Brak pasujących typów."
       },
       "views": {
@@ -19439,7 +19443,7 @@
     },
     "collapseFields": "Zwiń pola",
     "openFields": "Rozwiń pola",
-    "timeRangeUpdated": "Wybrany zakres czasu nie obejmował tego trace. Zakres czasu został zaktualizowany, aby pasował do znacznika czasu trace.",
+    "timeRangeUpdated": "Zakres czasu dostosowano do dopasowania trace.",
     "fetchingTraces": "Ładowanie trace...",
     "noStream": {
       "title": "Wybierz strumień, aby rozpocząć eksplorację",
@@ -26473,7 +26477,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Szukaj strefy czasowej...",
-      "noTimezonesFound": "Nie znaleziono stref czasowych"
+      "noTimezonesFound": "Nie znaleziono stref czasowych",
+      "previousYear": "Poprzedni rok",
+      "nextYear": "Następny rok"
     },
     "pagination": {
       "pagination": "Paginacja",

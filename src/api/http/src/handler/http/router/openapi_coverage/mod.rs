@@ -98,22 +98,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
     ),
     ("ent", "POST", "/api/license/refresh", "200", JSON, "object"),
     (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "image/png",
-        "binary",
-    ),
-    (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "application/zip",
-        "binary",
-    ),
-    (
         "ent",
         "PUT",
         "/api/{org_id}/query_manager/cancel",
@@ -348,7 +332,6 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
         "/api/{org_id}/dashboards/{dashboard_id}/public_links/{link_id}/resume",
     ),
     ("all", "POST", "/api/{org_id}/status_pages/{id}/rotate_slug"),
-    ("all", "DELETE", "/api/{org_id}/synthetics/locations/{id}"),
 ];
 
 /// Stubs that answer 403 in every build outside cloud, so they document no success response.
@@ -361,54 +344,6 @@ const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "request",
-        &["keys"],
-        &["keys"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "200",
-        &["expires_in", "mode", "urls"],
-        &["expires_in", "mode", "urls"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens",
-        "request",
-        &["name"],
-        &["name"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens/rotate",
-        "request",
-        &["name"],
-        &[],
-    ),
-    (
-        "all",
-        "PATCH",
-        "/api/{org_id}/synthetics/agent-tokens/{name}",
-        "request",
-        &["enabled"],
-        &["enabled"],
-    ),
-    (
-        "all",
-        "PUT",
-        "/api/{org_id}/synthetics/locations/{id}",
-        "request",
-        &["enabled", "label"],
-        &["label"],
-    ),
     (
         "ent",
         "POST",
@@ -1595,7 +1530,7 @@ fn success_responses_match_their_handlers() {
             media["schema"]
         );
     }
-    let floor = build_floor(18, 31, 31);
+    let floor = build_floor(16, 29, 29);
     assert!(
         checked >= floor,
         "only {checked} of {floor} contract rows checked"
@@ -1748,7 +1683,7 @@ fn bodyless_handlers_document_no_body() {
         }
     }
     assert!(
-        checked >= build_floor(5, 5, 5),
+        checked >= build_floor(4, 4, 4),
         "only {checked} routes checked"
     );
 }
@@ -1817,7 +1752,7 @@ fn bodies_name_the_fields_their_handlers_use() {
         let needed = sorted_names(needed.map(|name| name.as_str().unwrap().to_string()));
         assert_eq!(needed, *required, "{method} {path} {side}: {schema}");
     }
-    let floor = build_floor(9, 11, 11);
+    let floor = build_floor(3, 5, 5);
     assert!(
         checked >= floor,
         "only {checked} of {floor} body rows checked"

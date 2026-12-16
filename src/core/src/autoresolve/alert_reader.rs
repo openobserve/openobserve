@@ -18,11 +18,14 @@
 
 use std::collections::BTreeSet;
 
-use infra::errors::Error;
-
 /// Answers for one caller which alerts that caller may read; the API layer holds the rule.
 #[async_trait::async_trait]
 pub trait AlertReader: Send + Sync {
-    /// Those of `alert_ids` the caller may read, judged in one batch and never alert by alert.
-    async fn readable(&self, org: &str, alert_ids: Vec<String>) -> Result<BTreeSet<String>, Error>;
+    /// Those of `alert_ids` the caller may read, judged in one batch; an authorization outage
+    /// stays downcastable to `AuthzUnavailable`, so the route answers 503, not 500.
+    async fn readable(
+        &self,
+        org: &str,
+        alert_ids: Vec<String>,
+    ) -> Result<BTreeSet<String>, anyhow::Error>;
 }

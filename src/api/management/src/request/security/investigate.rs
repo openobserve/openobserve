@@ -42,7 +42,10 @@ use o2_enterprise::enterprise::security::investigate::{
     validate_plans,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{authz_unavailable_response, search_unavailable},
+};
 use search_service as SearchService;
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
@@ -323,7 +326,7 @@ pub async fn search_events(
     }
     match hunt(&org_id, &user_id, &req).await {
         Ok(response) => MetaHttpResponse::json(response),
-        Err(e) => MetaHttpResponse::bad_request(e),
+        Err(e) => hunt_error_response(&e),
     }
 }
 
@@ -336,11 +339,10 @@ async fn guard(
     end_time: i64,
     plans: &[StreamPlan],
 ) -> Result<(), Response> {
-    if !super::security_allowed(org_id, user_id, "GET").await {
-        return Err(MetaHttpResponse::forbidden(
-            "Security investigation needs the Security permission",
-        ));
-    }
+    openobserve_core::authz::unavailable::require_permission(
+        super::try_security_allowed(org_id, user_id, "GET").await,
+        "Security investigation needs the Security permission",
+    )?;
     if let Err(e) = SearchService::gate::check_org_search_allowed(org_id) {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
@@ -379,20 +381,25 @@ async fn run_sql(
     (start_time, end_time): (i64, i64),
     from: i64,
     size: i64,
-) -> Result<Answer, String> {
+) -> Result<Answer, infra::errors::Error> {
     let req = SearchRequest::new(sql, start_time, end_time)
         .with_from(from)
         .with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    search_service::search(input)
-        .await
-        .map(|res| Answer {
-            partial: res.is_partial || !res.function_error.is_empty(),
-            hits: res.hits,
-        })
-        .map_err(|e| e.to_string())
+    search_service::search(input).await.map(|res| Answer {
+        partial: res.is_partial || !res.function_error.is_empty(),
+        hits: res.hits,
+    })
+}
+
+/// 503 for a permission-service outage, which is retryable; 400 for any other search error.
+fn hunt_error_response(err: &infra::errors::Error) -> Response {
+    match search_unavailable(err) {
+        Some(outage) => authz_unavailable_response(outage),
+        None => MetaHttpResponse::bad_request(err),
+    }
 }
 
 /// Runs `(tag, sql, window)` jobs a few at a time, keeping each answer with its tag.
@@ -400,7 +407,7 @@ async fn run_all<T>(
     org_id: &str,
     user_id: &str,
     jobs: Vec<(T, String, (i64, i64))>,
-) -> Vec<(T, Result<Answer, String>)> {
+) -> Vec<(T, Result<Answer, infra::errors::Error>)> {
     stream::iter(jobs)
         .map(|(tag, sql, window)| async move {
             (tag, run_sql(org_id, user_id, sql, window, 0, -1).await)
@@ -695,7 +702,7 @@ async fn hunt(
     org_id: &str,
     user_id: &str,
     req: &EventSearchRequest,
-) -> Result<EventSearchResponse, String> {
+) -> Result<EventSearchResponse, infra::errors::Error> {
     let Some(sql) = hunt_sql(&req.plans, &req.query, &req.sort) else {
         return Ok(EventSearchResponse::default());
     };
@@ -736,6 +743,7 @@ async fn hunt(
                         response.per_source.push(SourceCount { stream, n });
                     }
                 }
+                Err(e) if search_unavailable(&e).is_some() => return Err(e),
                 Err(_) => response.uncounted.push(stream),
             }
         }
@@ -778,6 +786,21 @@ mod tests {
         assert!(validate_detail(&req("1 hour", vec!["dave".into()])).is_ok());
         assert!(validate_detail(&req("1 hour", vec![])).is_err());
         assert!(validate_detail(&req("1;drop", vec!["dave".into()])).is_err());
+    }
+
+    #[test]
+    fn test_hunt_answers_503_on_a_permission_outage_and_400_otherwise() {
+        use infra::errors::{Error, ErrorCodes};
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("server:502".into()));
+        assert_eq!(
+            hunt_error_response(&outage).status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let other = Error::Message("bad sql".into());
+        assert_eq!(
+            hunt_error_response(&other).status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]

@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Scanned {size}",
     "quickModeHiddenFields": "Quick mode is on. This row shows {shown} of {total} fields.",
     "turnOffQuickMode": "Turn off quick mode",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Search progress",
     "histogramTitleError": "Error while generating histogram title.",
     "selectLogStream": "Select logs stream",
@@ -5494,6 +5495,8 @@
     "removeSchemaField": "Remove Defined Schema",
     "udsFieldAlreadyInSchema": "One or more selected fields are already part of the defined schema",
     "storeOriginalData": "Store Original Data",
+    "indexAllValues": "Index all values",
+    "indexAllValuesTooltip": "Full-text index the values of every field",
     "flattenLevel": "Flatten Level",
     "approxPartition": "Use Stream Stats for Partitioning",
     "dynamicPartition": "Dynamic partition",
@@ -17747,10 +17750,11 @@
         "searchSuffixesAria": "Search suffix filters",
         "searchTypesAria": "Search type filters",
         "facetAria": "{label}, {count} metrics",
-        "facetAriaUnchecked": "{label}, {count} with data, {unchecked} not checked yet",
+        "facetAriaCounting": "{label}, counting metrics with data",
+        "facetAriaCountFailed": "{label}, count unavailable, refresh to retry",
         "noPrefixMatch": "No prefixes match.",
         "noSuffixMatch": "No suffixes match.",
-        "uncheckedTooltip": "{count} with data · {unchecked} not checked yet",
+        "countsFailedTooltip": "Counts could not be loaded. Refresh or change the time range to retry.",
         "noTypeMatch": "No types match."
       },
       "views": {
@@ -19437,7 +19441,7 @@
     },
     "collapseFields": "Collapse Fields",
     "openFields": "Open Fields",
-    "timeRangeUpdated": "The selected time range did not include this trace. The time range has been updated to match the trace's timestamp.",
+    "timeRangeUpdated": "Time range adjusted to match the trace.",
     "fetchingTraces": "Loading Traces...",
     "noStream": {
       "title": "Pick a stream to start exploring",
@@ -26471,7 +26475,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Search timezone...",
-      "noTimezonesFound": "No timezones found"
+      "noTimezonesFound": "No timezones found",
+      "previousYear": "Previous year",
+      "nextYear": "Next year"
     },
     "pagination": {
       "pagination": "Pagination",

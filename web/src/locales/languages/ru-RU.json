@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Просканировано {size}",
     "quickModeHiddenFields": "Быстрый режим включён. В этой строке показано {shown} из {total} полей.",
     "turnOffQuickMode": "Выключить быстрый режим",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Прогресс поиска",
     "histogramTitleError": "Ошибка при формировании заголовка гистограммы.",
     "selectLogStream": "Выбрать поток логов",
@@ -5494,6 +5495,8 @@
     "removeSchemaField": "Удалить определенную схему",
     "udsFieldAlreadyInSchema": "Одно или несколько выбранных полей уже являются частью определенной схемы",
     "storeOriginalData": "Сохранить исходные данные",
+    "indexAllValues": "Индексировать все значения",
+    "indexAllValuesTooltip": "Полнотекстовая индексация значений всех полей",
     "flattenLevel": "Уровень уплощения",
     "approxPartition": "Использовать статистику потока для партиционирования",
     "dynamicPartition": "Динамическое партиционирование",
@@ -17749,10 +17752,11 @@
         "searchSuffixesAria": "Поиск фильтров суффиксов",
         "searchTypesAria": "Поиск по фильтрам типов",
         "facetAria": "{label}, метрик: {count}",
-        "facetAriaUnchecked": "{label}, {count} с данными, {unchecked} ещё не отмечено",
+        "facetAriaCounting": "{label}, подсчёт метрик с данными",
+        "facetAriaCountFailed": "{label}, количество недоступно, обновите для повторной попытки",
         "noPrefixMatch": "Нет совпадающих префиксов.",
         "noSuffixMatch": "Нет совпадающих суффиксов.",
-        "uncheckedTooltip": "{count} с данными · {unchecked} ещё не отмечено",
+        "countsFailedTooltip": "Не удалось загрузить счётчики. Обновите или измените временной диапазон, чтобы повторить.",
         "noTypeMatch": "Нет совпадающих типов."
       },
       "views": {
@@ -19439,7 +19443,7 @@
     },
     "collapseFields": "Свернуть поля",
     "openFields": "Открыть поля",
-    "timeRangeUpdated": "Выбранный временной диапазон не включал этот трейс. Временной диапазон был обновлён, чтобы соответствовать временной метке трейса.",
+    "timeRangeUpdated": "Диапазон времени скорректирован под трейс.",
     "fetchingTraces": "Загрузка трейсов...",
     "noStream": {
       "title": "Выберите поток для начала исследования",
@@ -26473,7 +26477,9 @@
     },
     "dateTimeRange": {
       "searchTimezonePlaceholder": "Поиск часового пояса...",
-      "noTimezonesFound": "Часовые пояса не найдены"
+      "noTimezonesFound": "Часовые пояса не найдены",
+      "previousYear": "Предыдущий год",
+      "nextYear": "Следующий год"
     },
     "pagination": {
       "pagination": "Пагинация",

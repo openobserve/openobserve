@@ -39,7 +39,7 @@ pub async fn resources(
     let pairs = lookup_pairs(req)?;
     let records = values::registry_records(org, &pairs).await?;
     if values::is_priority(org, &req.refine_by).await? {
-        let readable = values::searchable_records(org, user_id, &records).await;
+        let readable = values::searchable_records(org, user_id, &records).await?;
         let found = values::registry_values(&readable, &req.refine_by, &pairs);
         return Ok(labelled(org, respond(&req.refine_by, found, "registry")).await);
     }
@@ -53,7 +53,7 @@ pub async fn resources(
     };
     let streams = values::stream_columns(org, &groups, &plan).await;
     let queries = values::stream_queries(&records, &groups, &streams, &plan);
-    let (found, timed_out) = values::search_values(org, user_id, queries, &plan).await;
+    let (found, timed_out) = values::search_values(org, user_id, queries, &plan).await?;
     if timed_out {
         log::warn!(
             "[DOWNTIMES] resources: search for {} in {org} passed its deadline; answering with what returned",
@@ -227,9 +227,10 @@ mod tests {
             record("node-2", 2, "secret_logs"),
         ];
         let readable = values::readable_records(&records, |_, stream: String| async move {
-            stream != "secret_logs"
+            Ok(stream != "secret_logs")
         })
-        .await;
+        .await
+        .unwrap();
         let resp = respond(
             "host",
             values::registry_values(&readable, "host", &[]),

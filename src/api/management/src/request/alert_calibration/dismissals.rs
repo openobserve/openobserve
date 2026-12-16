@@ -31,7 +31,6 @@ use axum::{
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::{meta::alerts::alert::ListAlertsParams, utils::time::now_micros};
-use infra::errors::Error as InfraError;
 use o2_enterprise::enterprise::{
     alert_calibration_service::{
         AlertCalibrationServiceError as Error,
@@ -45,20 +44,41 @@ use o2_enterprise::enterprise::{
 use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
 use openobserve_core::{
     alerts::{alert, alert_calibration::dismissals::DismissalKv},
+    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
     background_access::rbac_enforced,
 };
 
 use super::{deployment_disabled, visibility::PROBE_CAP};
 use crate::{
     request::{
+        alert_calibration::digests::visibility_error_response,
         alert_grants::{
-            AlertAuthority, AlertVisibility, LiveAuthority, Probe, alert_visibility,
-            live_visibility, org_wide_allows,
+            AlertAuthority, AlertVisibility, LiveAuthority, Probe, VisibilityError,
+            alert_visibility, live_visibility, try_org_wide_allows,
         },
         autoobserve::decisions::decision_source,
     },
     service::auth::UserEmail,
 };
+
+/// A target refused by the dismissal rules, or unchecked because OpenFGA is unavailable.
+#[derive(Debug)]
+enum TargetError {
+    Refused(Error),
+    Unavailable(AuthzUnavailable),
+}
+
+impl From<Error> for TargetError {
+    fn from(e: Error) -> Self {
+        Self::Refused(e)
+    }
+}
+
+impl From<AuthzUnavailable> for TargetError {
+    fn from(e: AuthzUnavailable) -> Self {
+        Self::Unavailable(e)
+    }
+}
 
 #[utoipa::path(
     get,
@@ -107,11 +127,16 @@ pub async fn list_dismissals(
     let probe = probe_of(&rows);
     let visibility = match live_visibility(&org_id, &user.user_id, || ready(Ok(probe))).await {
         Ok(visibility) => visibility,
-        Err(e) => return refused(&e.into(), LOAD_FAILED),
+        Err(VisibilityError::Infra(e)) => return refused(&e.into(), LOAD_FAILED),
+        Err(e) => return visibility_error_response(&org_id, e),
+    };
+    let may_dismiss = match may_dismiss(&org_id, &user.user_id).await {
+        Ok(may_dismiss) => may_dismiss,
+        Err(e) => return unavailable_response(SITE_PERMISSION_CHECK, e),
     };
     let reader = Reader {
         user_id: &user.user_id,
-        may_dismiss: may_dismiss(&org_id, &user.user_id).await,
+        may_dismiss,
     };
     let page = dismissals::select_page(rows, &filter, now_micros(), reader, |id| {
         admits(&visibility, id)
@@ -181,7 +206,7 @@ pub async fn dismiss_finding(
         user_id: &user.user_id,
     };
     if let Err(e) = dismiss_target(&auth, rbac_enforced().await, &validated.alert_id).await {
-        return refused(&e, SAVE_FAILED);
+        return target_refused(&e, SAVE_FAILED);
     }
     let now = now_micros();
     let caller = Caller {
@@ -240,7 +265,7 @@ pub async fn reopen_dismissal(
     };
     let loaded = dismissals::load(&org_id, &id).await;
     if let Err(e) = reopen_target(&auth, rbac_enforced().await, loaded).await {
-        return refused(&e, SAVE_FAILED);
+        return target_refused(&e, SAVE_FAILED);
     }
     let now = now_micros();
     let caller = Caller {
@@ -266,7 +291,7 @@ pub(crate) async fn visible_alerts(
     org_id: &str,
     user_id: &str,
     alert_ids: Vec<String>,
-) -> Result<BTreeSet<String>, InfraError> {
+) -> Result<BTreeSet<String>, VisibilityError> {
     let probe = Probe {
         full: alert_ids.len() > PROBE_CAP,
         ids: alert_ids.clone(),
@@ -282,8 +307,9 @@ pub(crate) async fn visible_alerts(
 }
 
 /// A listed row's alert is readable, so calibration POST is what dismissing still needs.
-pub(crate) async fn may_dismiss(org_id: &str, user_id: &str) -> bool {
-    !rbac_enforced().await || org_wide_allows(org_id, user_id, "alert_calibration", "POST").await
+pub(crate) async fn may_dismiss(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    Ok(!rbac_enforced().await
+        || try_org_wide_allows(org_id, user_id, "alert_calibration", "POST").await?)
 }
 
 /// Hidden, missing and foreign alerts share one 404, so the answer discloses nothing (D:L329).
@@ -291,11 +317,11 @@ async fn dismiss_target<A: AlertAuthority>(
     auth: &A,
     rbac: bool,
     alert_id: &str,
-) -> Result<(), Error> {
-    if authorize_target(auth, rbac, alert_id).await {
+) -> Result<(), TargetError> {
+    if authorize_target(auth, rbac, alert_id).await? {
         Ok(())
     } else {
-        Err(Error::NotFound(ALERT_NOT_FOUND))
+        Err(Error::NotFound(ALERT_NOT_FOUND).into())
     }
 }
 
@@ -304,17 +330,21 @@ async fn reopen_target<A: AlertAuthority>(
     auth: &A,
     rbac: bool,
     loaded: Result<Dismissal, Error>,
-) -> Result<Dismissal, Error> {
+) -> Result<Dismissal, TargetError> {
     let row = loaded?;
-    if authorize_target(auth, rbac, &row.scope_key).await {
+    if authorize_target(auth, rbac, &row.scope_key).await? {
         Ok(row)
     } else {
-        Err(Error::NotFound(DISMISSAL_NOT_FOUND))
+        Err(Error::NotFound(DISMISSAL_NOT_FOUND).into())
     }
 }
 
 /// The alert exists in this org and the caller may read it; alert PUT is not needed (D:L263).
-async fn authorize_target<A: AlertAuthority>(auth: &A, rbac: bool, alert_id: &str) -> bool {
+async fn authorize_target<A: AlertAuthority>(
+    auth: &A,
+    rbac: bool,
+    alert_id: &str,
+) -> Result<bool, AuthzUnavailable> {
     let visibility = if rbac {
         let probe = || {
             ready(Ok(Probe {
@@ -324,15 +354,17 @@ async fn authorize_target<A: AlertAuthority>(auth: &A, rbac: bool, alert_id: &st
         };
         match alert_visibility(auth, probe).await {
             Ok(visibility) => visibility,
-            Err(_) => return false,
+            Err(VisibilityError::Unavailable(e)) => return Err(e),
+            Err(VisibilityError::Infra(_)) => return Ok(false),
         }
     } else {
         AlertVisibility::Org
     };
-    auth.folders_of(vec![alert_id.to_string()])
+    Ok(auth
+        .folders_of(vec![alert_id.to_string()])
         .await
         .contains_key(alert_id)
-        && admits(&visibility, alert_id)
+        && admits(&visibility, alert_id))
 }
 
 fn admits(visibility: &AlertVisibility, alert_id: &str) -> bool {
@@ -375,6 +407,13 @@ async fn respond(org_id: &str, row: &Dismissal, now: i64) -> Response {
 }
 
 /// A storage failure is logged whole and answered with `storage`, which names nothing internal.
+fn target_refused(error: &TargetError, storage: &'static str) -> Response {
+    match error {
+        TargetError::Refused(e) => refused(e, storage),
+        TargetError::Unavailable(e) => unavailable_response(SITE_PERMISSION_CHECK, *e),
+    }
+}
+
 fn refused(error: &Error, storage: &'static str) -> Response {
     let status = error.http_status();
     if status >= 500 {
@@ -454,7 +493,7 @@ mod tests {
         let mut bodies = BTreeSet::new();
         for (auth, alert) in &cases {
             let refusal = dismiss_target(auth, true, alert).await.unwrap_err();
-            bodies.insert(body(refused(&refusal, SAVE_FAILED)).await);
+            bodies.insert(body(target_refused(&refusal, SAVE_FAILED)).await);
         }
         assert_eq!(
             bodies.into_iter().collect::<Vec<_>>(),
@@ -495,14 +534,26 @@ mod tests {
             .await
             .unwrap_err();
         let (hidden, missing) = (
-            body(refused(&hidden, SAVE_FAILED)).await,
-            body(refused(&missing, SAVE_FAILED)).await,
+            body(target_refused(&hidden, SAVE_FAILED)).await,
+            body(target_refused(&missing, SAVE_FAILED)).await,
         );
         assert_eq!(hidden, missing);
         assert_eq!(hidden.0, StatusCode::NOT_FOUND);
         assert!(hidden.1.contains("Dismissal not found."), "{}", hidden.1);
         let visible = reopen_target(&auth, true, Ok(row_on("a2"))).await.unwrap();
         assert_eq!(visible.scope_key, "a2");
+    }
+
+    #[tokio::test]
+    async fn a_grant_outage_is_a_503_never_the_hidden_404() {
+        let auth = CountingAuthority {
+            grants_unavailable: true,
+            ..reader(false, &["alert:a1"])
+        };
+        let outage = dismiss_target(&auth, true, "a1").await.unwrap_err();
+        let response = target_refused(&outage, SAVE_FAILED);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
     }
 
     #[tokio::test]
