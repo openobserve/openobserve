@@ -84,6 +84,8 @@ pub struct AdvisorConfigView {
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = AdvisorConfigView),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
@@ -147,6 +149,8 @@ pub async fn get_advisor_config(
         (status = 200, description = "Success", content_type = "application/json", body = infra::table::entity::advisor_configs::Model),
         (status = 400, description = "A frequency or window that is not offered, or an unknown field", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
@@ -195,6 +199,8 @@ pub async fn update_advisor_config(
         (status = 200, description = "Success", content_type = "application/json", body = RunResponse),
         (status = 400, description = "The Advisor is off for this organization", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
@@ -234,6 +240,8 @@ pub async fn run_advisor(Path(org_id): Path<String>) -> Response {
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = SummaryView),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -272,6 +280,8 @@ pub async fn get_advisor_summary(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = Page<FindingView>),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -311,6 +321,8 @@ pub async fn list_advisor_findings(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = Page<StreamView>),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -355,6 +367,8 @@ pub async fn list_advisor_streams(
         (status = 200, description = "Success", content_type = "application/json", body = UsageView),
         (status = 400, description = "A stream type the Advisor does not analyse", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -404,6 +418,8 @@ pub async fn get_advisor_stream_usage(
         (status = 200, description = "Success", content_type = "application/json", body = FieldsView),
         (status = 400, description = "A stream type the Advisor does not analyse", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -454,6 +470,8 @@ pub async fn list_advisor_stream_fields(
         (status = 200, description = "Success", content_type = "application/json", body = ValueFieldsView),
         (status = 400, description = "A stream type the Advisor does not analyse", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -550,6 +568,8 @@ pub async fn list_advisor_log_patterns(
         (status = 202, description = "Started", content_type = "application/json", body = AnalyseView),
         (status = 400, description = "A stream type that is not sampled, the Advisor is off for this organization, or the stream has no file in the 7 days before today", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 409, description = "Sampled less than an hour ago, or being sampled now", content_type = "application/json", body = Object),
     ),
@@ -596,6 +616,8 @@ pub async fn analyse_advisor_stream(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = Vec<AdvisorIgnore>),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -636,6 +658,8 @@ pub async fn list_advisor_ignores(
         (status = 200, description = "Success", content_type = "application/json", body = AdvisorIgnore),
         (status = 400, description = "Not a judgment the Advisor makes", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 409, description = "The judgment is already ignored", content_type = "application/json", body = Object),
     ),
@@ -679,6 +703,8 @@ pub async fn ignore_advisor_finding(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
         (status = 404, description = "Disabled, no such ignore, or a stream the caller cannot read", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -723,6 +749,8 @@ pub async fn restore_advisor_finding(
         (status = 400, description = "A rule the Advisor cannot make", content_type = "application/json", body = Object),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -762,6 +790,8 @@ pub async fn preview_advisor_rule(
         (status = 200, description = "Success", content_type = "application/json", body = Vec<RuleView>),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -803,6 +833,8 @@ pub async fn list_advisor_rules(
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 409, description = "The same rule is already tracked", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -845,6 +877,8 @@ pub async fn track_advisor_rule(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 404, description = "Disabled, no such rule, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -889,6 +923,8 @@ pub async fn stop_tracking_advisor_rule(
         (status = 200, description = "Success", content_type = "application/json", body = EffectView),
         (status = 404, description = "Disabled, no such rule, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -927,6 +963,8 @@ pub async fn get_advisor_rule_effect(
         (status = 200, description = "Success", content_type = "application/json", body = FleetTargetsView),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -973,6 +1011,8 @@ pub async fn list_advisor_fleet_targets(
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 409, description = "Another user has an open draft of the configuration", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -1019,6 +1059,8 @@ pub async fn diff_advisor_fleet_edit(
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 409, description = "Already tracked, or the configuration or pipeline changed", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),

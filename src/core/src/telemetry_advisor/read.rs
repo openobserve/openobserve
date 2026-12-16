@@ -461,6 +461,16 @@ impl From<anyhow::Error> for ReadError {
                 outage,
             ));
         }
+        #[cfg(feature = "enterprise")]
+        if let Some(outage) = error
+            .downcast_ref::<infra::errors::Error>()
+            .and_then(crate::authz::unavailable::search_unavailable)
+        {
+            return Self::Authz(crate::authz::unavailable::unavailable(
+                crate::authz::unavailable::SITE_STREAM_CHECK,
+                outage,
+            ));
+        }
         Self::Other(error)
     }
 }
@@ -873,6 +883,10 @@ mod tests {
             "timeout".into(),
         ));
         assert!(matches!(ReadError::from(search), ReadError::Authz(got) if got == outage));
+        let wrapped = anyhow::Error::new(infra::errors::Error::ErrorCode(
+            infra::errors::ErrorCodes::AuthzUnavailable("timeout".into()),
+        ));
+        assert!(matches!(ReadError::from(wrapped), ReadError::Authz(got) if got == outage));
         let failed = infra::errors::Error::Message("scan failed".into());
         assert!(matches!(ReadError::from(failed), ReadError::Other(_)));
     }
