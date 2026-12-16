@@ -150,8 +150,19 @@ async function deleteSavedView(request, viewId, { org = orgId() } = {}) {
     .catch(() => {});
 }
 
+/** Run `fn` with a fresh APIRequestContext from the `playwright` fixture, disposing it afterwards. */
+async function withApiRequest(playwright, fn) {
+  const request = await playwright.request.newContext();
+  try {
+    return await fn(request);
+  } finally {
+    await request.dispose();
+  }
+}
+
 module.exports = {
   orgId,
+  withApiRequest,
   stringAttr,
   intAttr,
   ingestOtlpTraces,

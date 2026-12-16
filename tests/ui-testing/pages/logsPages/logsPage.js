@@ -456,6 +456,7 @@ export class LogsPage {
         this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
+        this.drillDownStripClear = '[data-test="logs-drilldown-strip-clear"]';
         this.drillDownChipsRow = '[data-test="logs-drilldown-chips"]';
         this.drillDownRailSeparator = '[data-test="logs-drilldown"] .field-list-separator';
         this.drillDownPresetButton = '[data-test="logs-drilldown-preset"]';
@@ -7949,6 +7950,31 @@ export class LogsPage {
         const plotBox = await plot.boundingBox();
         const canvasBox = await plot.locator('canvas').first().boundingBox();
         return { plot: Math.round(plotBox?.width ?? 0), canvas: Math.round(canvasBox?.width ?? 0) };
+    }
+
+    /**
+     * Whether the Drill down histogram canvas is as wide as its strip, within `tolerance` px
+     * @param {number} [tolerance=2]
+     * @returns {Promise<boolean>}
+     */
+    async isDrillDownCanvasFittingStrip(tolerance = 2) {
+        const { plot, canvas } = await this.getDrillDownStripWidths();
+        return Math.abs(plot - canvas) <= tolerance;
+    }
+
+    /** @returns {import('@playwright/test').Locator} the Drill down Selected chip */
+    drillDownSelectedChipLocator() {
+        return this.page.locator(this.drillDownSelectedChip);
+    }
+
+    /** @returns {import('@playwright/test').Locator} the Drill down Baseline chip */
+    drillDownBaselineChipLocator() {
+        return this.page.locator(this.drillDownBaselineChip);
+    }
+
+    /** @returns {import('@playwright/test').Locator} the clear button inside the Drill down Selected chip */
+    drillDownStripClearLocator() {
+        return this.drillDownSelectedChipLocator().locator(this.drillDownStripClear);
     }
 
     /**

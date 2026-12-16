@@ -16,6 +16,7 @@ const {
   deleteTraceStream,
   drillDownLogRows,
 } = require("../../../pages/tracesPages/tracesFixtures.js");
+const { withApiRequest } = require("../../utils/traces-api.js");
 
 // The chips leave the toolbar line below this width (45rem), the case the issue saw with the AI panel open.
 const NARROW_TOOLBAR_PX = 720;
@@ -27,15 +28,15 @@ test.describe("Drill down layout (#17737)", () => {
   let pm;
 
   test.beforeAll(async ({ playwright }) => {
-    const request = await playwright.request.newContext();
-    await ingestLogsAndWait(request, stream, drillDownLogRows(40));
-    await request.dispose();
+    await withApiRequest(playwright, (request) =>
+      ingestLogsAndWait(request, stream, drillDownLogRows(40)),
+    );
   });
 
   test.afterAll(async ({ playwright }) => {
-    const request = await playwright.request.newContext();
-    await deleteTraceStream(request, stream, "logs");
-    await request.dispose();
+    await withApiRequest(playwright, (request) =>
+      deleteTraceStream(request, stream, "logs"),
+    );
   });
 
   test.beforeEach(async ({ page }, testInfo) => {
@@ -56,10 +57,7 @@ test.describe("Drill down layout (#17737)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
-      const canvasFitsPlot = async () => {
-        const { plot, canvas } = await pm.logsPage.getDrillDownStripWidths();
-        return Math.abs(plot - canvas) <= 2;
-      };
+      const canvasFitsPlot = () => pm.logsPage.isDrillDownCanvasFittingStrip();
       await expect
         .poll(canvasFitsPlot, { message: "the histogram fills its strip", timeout: 15000 })
         .toBe(true);
@@ -106,8 +104,8 @@ test.describe("Drill down layout (#17737)", () => {
       // Brushed right to left: the hover tooltip opens right of the cursor and would swallow a rightward drag.
       await pm.logsPage.brushDrillDownStrip(0.6, 0.3);
       await pm.logsPage.widenDrillDownRailToMax();
-      const selectedChip = page.locator(pm.logsPage.drillDownSelectedChip);
-      const baselineChip = page.locator(pm.logsPage.drillDownBaselineChip);
+      const selectedChip = pm.logsPage.drillDownSelectedChipLocator();
+      const baselineChip = pm.logsPage.drillDownBaselineChipLocator();
       await expect(selectedChip, "narrowing the pane keeps the brushed selection").toBeVisible();
       await expect(baselineChip).toBeVisible();
       await expect
@@ -121,7 +119,7 @@ test.describe("Drill down layout (#17737)", () => {
           message: "no part of the Selected or Baseline chip is cut off",
         })
         .toEqual([]);
-      await expect(selectedChip.locator('[data-test="logs-drilldown-strip-clear"]')).toBeVisible();
+      await expect(pm.logsPage.drillDownStripClearLocator()).toBeVisible();
     },
   );
 });
