@@ -1755,10 +1755,8 @@ async fn save_enrichment_batch(
         utils::{
             json,
             schema::{format_stream_name, infer_json_schema_from_map},
-            time::BASE_TIME,
         },
     };
-    use schema::{check_for_schema, stream_schema_exists};
 
     let stream_name = format_stream_name(table_name.to_string());
 
@@ -1782,40 +1780,15 @@ async fn save_enrichment_batch(
         return Err(anyhow!(violation));
     }
 
-    // For first batch only, handle schema validation and deletion if not appending
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
-
-    if is_first_batch {
-        let stream_schema = stream_schema_exists(
-            org_id,
-            &stream_name,
-            StreamType::EnrichmentTables,
-            &mut stream_schema_map,
-        )
-        .await;
-
-        if stream_schema.has_fields && !append_data {
-            let start_time = BASE_TIME.timestamp_micros();
-            let now = chrono::Utc::now().timestamp_micros();
-            super::delete_enrichment_table(
-                org_id,
-                &stream_name,
-                StreamType::EnrichmentTables,
-                (start_time, now),
-            )
-            .await;
-            stream_schema_map.remove(&stream_name);
-        }
-    } else {
-        // For subsequent batches, load existing schema
-        stream_schema_exists(
-            org_id,
-            &stream_name,
-            StreamType::EnrichmentTables,
-            &mut stream_schema_map,
-        )
-        .await;
-    }
+    // Only the first batch may replace the table; later batches add to what it wrote.
+    let upload = super::upload::begin_upload(
+        org_id,
+        &stream_name,
+        append_data || !is_first_batch,
+        &mut stream_schema_map,
+    )
+    .await;
 
     super::apply_redaction(org_id, &stream_name, &mut payload).await;
 
@@ -1865,14 +1838,13 @@ async fn save_enrichment_batch(
     }
 
     // Check for schema evolution
-    check_for_schema(
+    super::upload::check_upload_schema(
+        upload,
         org_id,
         &stream_name,
-        StreamType::EnrichmentTables,
         &mut stream_schema_map,
         record_vals,
         timestamp,
-        false,
     )
     .await
     .map_err(|e| anyhow!("Error checking schema: {}", e))?;

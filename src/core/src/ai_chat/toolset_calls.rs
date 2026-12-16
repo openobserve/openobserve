@@ -15,7 +15,7 @@
 
 //! One audit entry and one health update per finished toolset call, as its part is stored.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use config::{
     meta::oncall::confidence::{ToolsetNames, call_ref, strip_call_ref},
@@ -25,7 +25,7 @@ use infra::table::org_ai_toolsets::{self, HealthOutcome};
 use o2_enterprise::enterprise::{
     ai::{
         chat::{OnCommit, TurnIdentity, batcher::DurableEvent},
-        toolsets::push::normalize_tool_name,
+        toolsets::push::load_agent_names,
     },
     common::{
         auditor::{AuditMessage, Protocol, ResponseMeta},
@@ -217,14 +217,14 @@ fn is_policy_refusal(error: &str, toolset: &str, tool: &str) -> bool {
 async fn record(owner: &TurnOwner, calls: Vec<ToolsetCall>) {
     let now = config::utils::time::now_micros();
     // Health is kept per toolset id; a toolset deleted meanwhile has none to update.
-    let ids = match org_ai_toolsets::list_names(&owner.org_id).await {
+    let ids = match load_agent_names(&owner.org_id).await {
         Ok(names) => names,
         Err(e) => {
             log::warn!(
                 "[AI] org={}: listing toolsets for health failed: {e}",
                 owner.org_id
             );
-            Vec::new()
+            Default::default()
         }
     };
     for call in calls {
@@ -240,10 +240,7 @@ async fn record(owner: &TurnOwner, calls: Vec<ToolsetCall>) {
             Some(_) => HealthOutcome::Failing(CALL_FAILED),
         };
         let at = call.at.unwrap_or(now);
-        let matching = ids
-            .iter()
-            .filter(|(_, name, _)| normalize_tool_name(name) == call.toolset);
-        for (id, ..) in matching {
+        for id in toolset_ids(&ids, &call.toolset) {
             if let Err(e) = org_ai_toolsets::record_health(&owner.org_id, id, outcome, at).await {
                 log::warn!(
                     "[AI] org={} toolset={}: recording health failed: {e}",
@@ -253,6 +250,17 @@ async fn record(owner: &TurnOwner, calls: Vec<ToolsetCall>) {
             }
         }
     }
+}
+
+/// The ids of the toolsets the agent calls `toolset`, from the org's agent `names` by id.
+fn toolset_ids<'a>(
+    names: &'a HashMap<String, String>,
+    toolset: &'a str,
+) -> impl Iterator<Item = &'a String> {
+    names
+        .iter()
+        .filter(move |(_, name)| *name == toolset)
+        .map(|(id, _)| id)
 }
 
 fn audit_message(owner: &TurnOwner, call: &ToolsetCall, now: i64) -> AuditMessage {
@@ -283,6 +291,7 @@ fn audit_message(owner: &TurnOwner, call: &ToolsetCall, now: i64) -> AuditMessag
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
         v2: Default::default(),
@@ -514,6 +523,58 @@ mod tests {
         assert_eq!(
             (Failure::Refused.status(), Failure::Aborted.status()),
             (403, 499)
+        );
+    }
+
+    #[test]
+    fn a_numbered_toolset_s_call_is_recorded_against_its_own_id() {
+        use infra::table::org_ai_toolsets::OrgToolset;
+        use o2_enterprise::enterprise::ai::toolsets::push::agent_names;
+        let row = |id: &str, name: &str| OrgToolset {
+            id: id.to_string(),
+            org: "org".to_string(),
+            name: name.to_string(),
+            kind: "mcp".to_string(),
+            description: None,
+            data: Some(r#"{"url":"https://x.example/mcp"}"#.to_string()),
+            created_by: "u".to_string(),
+            created_at: 1,
+            updated_at: 1,
+            region_only: false,
+            origin_region: None,
+            enabled: true,
+            status_state: None,
+            status_since: None,
+            last_error: None,
+            last_used_at: None,
+        };
+        // Same created_at, so the id orders them: "b" is the second.
+        let rows = vec![row("a", "Metrics Prod"), row("b", "metrics-prod")];
+        let classes = crate::ai_chat::rca_ledger::tool_classes(&rows);
+        let mut s = Session::new();
+        s.message("msg_a1", "assistant", json!({"created": T}));
+        let output = json!({"output": "x"});
+        let tool = "metrics-prod-type-1_query";
+        s.tool(
+            "msg_a1",
+            "prt_0",
+            tool,
+            "completed",
+            json!({}),
+            output,
+            100,
+            350,
+        );
+        let calls = toolset_calls(&s.events, classes.names());
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].toolset, "metrics-prod-type-1");
+        let names = agent_names(&rows);
+        let ids: Vec<&String> = toolset_ids(&names, &calls[0].toolset).collect();
+        assert_eq!(ids, [&"b".to_string()]);
+        let entry = audit_message(&owner("alice@example.com"), &calls[0], 1);
+        assert_eq!(
+            entry.response_meta.http_path,
+            "/api/org/ai/toolsets/metrics-prod-type-1/call"
         );
     }
 

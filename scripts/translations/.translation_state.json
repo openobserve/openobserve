@@ -10821,8 +10821,8 @@
     },
     "toolsets": {
       "add": "c0734a1357c60064",
-      "clash": "964ab7f8b9e8e0a5",
-      "clashTip": "9e8a426d7b6541ee",
+      "clash": "bd2c7528587d011d",
+      "clashTip": "59812f42316735eb",
       "columns": {
         "actions": "ff8059dc6752afdd",
         "kind": "f5387f9bb6ed7031",
@@ -10856,6 +10856,7 @@
         "reenterDestination": "db451c5df909cade",
         "reenterRefused": "cf526bd0bd78c75b",
         "reenterSecret": "02cca5ba5ac9cdfd",
+        "renameWarning": "b3647c2a1d8321d2",
         "retypeNotice": "022fd77d64978d04",
         "saveFailed": "23dc43b76f6a5d5a",
         "skillTemplate": "0e19fdb58ce8534c",
@@ -21974,6 +21975,7 @@
       "descriptions": {
         "ai": "e151aac69d34104f",
         "ai_chat_share": "77edb3f5ae519c0e",
+        "ai_memory": "22e660ea708c3753",
         "ai_toolsets": "02961a7073c1268f",
         "llmObservability": "7d8d8c76f5b55208",
         "mcp": "f7ce82ee6ba8c2b3"
@@ -21985,6 +21987,7 @@
       "labels": {
         "ai": "5d514a6add88da16",
         "ai_chat_share": "92cb834651f492c3",
+        "ai_memory": "2f1374e504d413f8",
         "ai_toolsets": "d2d6b120067327d2",
         "mcp": "14bb8a51a7e9d14f"
       }
@@ -27062,6 +27065,7 @@
     "channelWakes_no": "1ea442a134b2a184",
     "channelWakes_yes": "85a39ab345d672ff",
     "channel_email": "969ccbd3cf6300ec",
+    "channel_push": "429bbfa117e2f108",
     "channel_slack": "b27fb38ba323745c",
     "channel_sms": "40b601a10ca536c1",
     "channel_unknown": "345236e5d38a8bfd",
@@ -27677,6 +27681,7 @@
     "policyDestinationsPlaceholder": "5c4232f900abc77a",
     "policyDoneEditing": "058f24ef2d7c4513",
     "policyEditingRung": "fab4539d26e078ca",
+    "policyEmailLockedByPush": "2a22bfcdcc5e2c26",
     "policyEmailLockedBySlack": "3ea0a84ed14e29f3",
     "policyFix": "21f1595b614ffc31",
     "policyHint": "8d8e8833d7ee31ae",
@@ -27692,7 +27697,7 @@
     "policyP4Pages": "a2bafc0f51c57c6a",
     "policyP4PagesHint": "b1ba1837c5c76d4c",
     "policyPeopleCount": "3c3f6934ffcea900",
-    "policyPhoneWithoutEmail": "bffe66d70d970e89",
+    "policyPhoneWithoutEmail": "f23ec03c1e03cccb",
     "policyPriorityNobody": "760137c721470566",
     "policyPriorityPages": "9046da16aea909ba",
     "policyPrioritySilent": "6ac67ce767309e2f",

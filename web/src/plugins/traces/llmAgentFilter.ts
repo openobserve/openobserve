@@ -52,12 +52,13 @@ export function buildAgentTraceFilter(
   if (agent.version) {
     clauses.push(`gen_ai_agent_version = ${sqlLiteral(agent.version)}`);
   }
-  // An env-less registry row is its own variant, separate from the same version's env'd rows.
-  clauses.push(
-    agent.env
-      ? `gen_ai_agent_env = ${sqlLiteral(agent.env)}`
-      : "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')",
-  );
+  // An env-less registry row is its own variant, separate from the same version's env'd rows; "All" envs adds no env clause.
+  if (agent.env !== ALL_AGENTS_VALUE)
+    clauses.push(
+      agent.env
+        ? `gen_ai_agent_env = ${sqlLiteral(agent.env)}`
+        : "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')",
+    );
   return clauses.join(" AND ");
 }
 

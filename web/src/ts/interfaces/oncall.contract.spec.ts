@@ -52,6 +52,7 @@ import type {
   RotationMode,
   ResponderRole,
   ResponseEventKind,
+  PairingStatus,
   ResponseState,
   RoutingDecisionKind,
   SubjectType,
@@ -163,11 +164,14 @@ const RESPONSE_EVENT_KINDS = [
   "ai_verdict",
   "severity_promoted",
   "flapped",
+  "device_receipt",
+  "push_stops_warning",
 ] as const satisfies readonly ResponseEventKind[];
 const _c1: Complete<ResponseEventKind, typeof RESPONSE_EVENT_KINDS> = true;
 
 const CHANNELS = [
   "email",
+  "push",
   "slack",
   "sms",
   "voice",
@@ -301,7 +305,17 @@ const RCA_MIRRORS = {
   SteerStatusReason: "RcaSteerStatusReason",
   ReportFormat: "RcaReportFormat",
 };
-void [_c1, _c2, _c3, _c4, _c5, _c6, _c8, _c9, _c10, _c11, _c12, _c13, _causes];
+type PairingWebStatus = PairingStatus["status"];
+const WEB_STATUSES = [
+  "waiting",
+  "pending_approval",
+  "approved",
+  "expired",
+  "burned",
+] as const satisfies readonly PairingWebStatus[];
+const _c14: Complete<PairingWebStatus, typeof WEB_STATUSES> = true;
+
+void [_c14, _c1, _c2, _c3, _c4, _c5, _c6, _c8, _c9, _c10, _c11, _c12, _c13, _causes];
 
 /** Rust enum name → the TS mirror it must equal. */
 const MIRRORED: Record<string, readonly string[]> = {
@@ -318,6 +332,7 @@ const MIRRORED: Record<string, readonly string[]> = {
   ResolutionCause: RESOLUTION_CAUSES,
   SignalClass: SIGNAL_CLASSES,
   UnverifiedReason: UNVERIFIED_REASONS,
+  WebStatus: WEB_STATUSES,
   ...Object.fromEntries(
     Object.entries(RCA_MIRRORS).map(([rust, name]) => [rust, incidentUnion(name)]),
   ),
@@ -347,6 +362,7 @@ const SKIPPED: Record<string, string> = {
   EndedBy: "internal finalization input; the endpoint exposes OutcomeReason",
   SuspectChangeState: "agent claim stored for metrics; UI reads code-derived ShownChangeState",
   TimelineStatus: "agent input; UI reads the evidence-checked TimelineView",
+  ReceiptEvent: "sent by the phone app on its receipts call; the web never receives it",
 };
 
 // ── The re-check ────────────────────────────────────────────────────────────

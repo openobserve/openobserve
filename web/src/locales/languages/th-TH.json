@@ -5132,6 +5132,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "แชร์แชทภายในองค์กรและเปิดแชทที่ผู้อื่นแชร์ จำกัดเฉพาะผู้ดูแลระบบจนกว่าจะได้รับสิทธิ์",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "การติดตาม การประเมิน และพรอมต์สำหรับแอปพลิเคชัน LLM ของคุณเอง ไม่ใช่ {product}",
         "mcp": "เชื่อมต่อไคลเอนต์ AI ภายนอก ({clients}) เข้ากับองค์กรนี้ผ่าน MCP"
@@ -5143,6 +5144,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "การแชร์แชท",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "ชุดเครื่องมือ",
         "mcp": "การเข้าถึง MCP"
       }
@@ -31582,6 +31584,7 @@
     "eventKind_severity_promoted": "Severity raised",
     "eventKind_flapped": "Flapped — not re-paged",
     "channel_email": "อีเมล",
+    "channel_push": "แอปมือถือ",
     "channel_slack": "Slack",
     "channel_sms": "SMS",
     "channel_voice": "Voice call",
@@ -32450,8 +32453,9 @@
     "policyFix": "Fix",
     "policyProblemCount": "{count} problem | {count} problems",
     "policyReachesNobody": "reaches nobody",
-    "policyPhoneWithoutEmail": "Texts and calls need Email too: people without a phone would get nothing.",
+    "policyPhoneWithoutEmail": "ข้อความ การโทร Slack และแอปมือถือต้องใช้อีเมลด้วย: ผู้ที่ช่องทางเหล่านี้เข้าถึงไม่ได้จะไม่ได้รับอะไรเลย",
     "policyEmailLockedBySlack": "อีเมลยังคงเปิดอยู่คู่กับ Slack: ผู้ที่ไม่มีบัญชี Slack ที่เชื่อมโยงไว้ยังคงได้รับอีเมล",
+    "policyEmailLockedByPush": "อีเมลยังคงเปิดอยู่คู่กับแอปมือถือ: ผู้ที่ไม่มีแอปบนโทรศัพท์ยังคงได้รับอีเมล",
     "policyNoProvider": "No phone provider is connected, so SMS and Voice are skipped and these pages go by email.",
     "policyNoProviderLink": "Connect one in Settings → Telephony",
     "policyDeliveryTitle": "Delivery",
@@ -40513,7 +40517,7 @@
     "toolsets": {
       "add": "ชุดเครื่องมือใหม่",
       "clash": "ชื่อซ้ำกัน",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "การดำเนินการ",
         "kind": "ประเภท",
@@ -40544,6 +40548,7 @@
         "maskValue": "*** คือรูปแบบการส่งความลับที่เก็บไว้ ป้อนค่าจริง",
         "mcpSection": "เซิร์ฟเวอร์ MCP",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "ชุดเครื่องมือใหม่",
         "reenterDestination": "ป้อนความลับทั้งหมดอีกครั้งก่อนบันทึก URL ที่เปลี่ยนแปลง",
         "reenterRefused": "เซิร์ฟเวอร์ได้ทิ้งข้อมูลลับที่จัดเก็บไว้สำหรับการเปลี่ยนแปลงนี้ กรุณากรอกข้อมูลลับทั้งหมดอีกครั้งแล้วบันทึก",
