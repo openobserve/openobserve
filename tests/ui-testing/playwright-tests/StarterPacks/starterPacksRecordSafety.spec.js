@@ -79,4 +79,33 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
     await expect(packs.drawer).not.toContainText('Host Metrics');
     await sp.disposePack(request, org, 'hosts');
   });
+
+  test('A refresh mid-setup leaves the pack stopped with Finish in that tab, and Finish completes it (o2-enterprise#3944)', { tag: ['@P2', '@bug-3944'] }, async ({ page, request }) => {
+    const packs = new PageManager(page).starterPacksPage;
+    const leavePrompts = [];
+    page.on('dialog', async (dialog) => {
+      leavePrompts.push(dialog.type());
+      await dialog.accept();
+    });
+    await packs.openReview(org, 'hosts');
+    const hold = await packs.holdFirstAlertCreate();
+    await packs.submitBtn.click();
+    await hold.reached;
+
+    // The held create never reaches the server, so the reload strands the run as `installing`.
+    await page.reload();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    hold.release();
+    expect(leavePrompts, 'a running setup asks before the page unloads').toContain('beforeunload');
+    const stranded = await sp.packRecords(request, org, 'hosts');
+    stranded.forEach((r) => tracker.fromRecord(org, r));
+    expect(stranded.map((r) => r.status)).toEqual(['installing']);
+
+    await packs.openPack(org, 'hosts');
+    await expect(packs.finishBtn, 'the reloaded tab owns its stopped run').toBeVisible({ timeout: 30_000 });
+    await expect(packs.drawerSummary, 'the tab is told its own run stopped, not that it runs elsewhere').toHaveText(packs.interruptedText());
+    expect(await packs.retry()).toBe('ready');
+    await sp.waitForRecordTracked(request, tracker, org, 'hosts');
+    await sp.disposePack(request, org, 'hosts');
+  });
 });

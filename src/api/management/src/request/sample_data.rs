@@ -20,29 +20,6 @@ use crate::{
     service::sample_data::{self, PutSampleDataRequest, SampleDataError, SampleDataState},
 };
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/sample_data",
-    context_path = "/api",
-    tag = "Sample Data",
-    operation_id = "GetSampleData",
-    summary = "Get the sample data window",
-    description = "Returns the time window the organization's sample data was loaded into, in microseconds since the epoch. An organization without sample data gets `{\"status\":\"none\"}`.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SampleDataState),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get(Path(org_id): Path<String>) -> Response {
     match sample_data::get(&org_id).await {
         Ok(state) => MetaHttpResponse::json(state),
@@ -50,31 +27,6 @@ pub async fn get(Path(org_id): Path<String>) -> Response {
     }
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/sample_data",
-    context_path = "/api",
-    tag = "Sample Data",
-    operation_id = "PutSampleData",
-    summary = "Save the sample data window",
-    description = "Records the time window the organization's sample data was loaded into. `start_time` must be lower than `end_time`, both in microseconds since the epoch. A saved window always reads back as `loaded`.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = PutSampleDataRequest, description = "Sample data window", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SampleDataState),
-        (status = 400, description = "start_time is not lower than end_time", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn put(Path(org_id): Path<String>, Json(req): Json<PutSampleDataRequest>) -> Response {
     match sample_data::put(&org_id, req).await {
         Ok(state) => MetaHttpResponse::json(state),
@@ -83,29 +35,6 @@ pub async fn put(Path(org_id): Path<String>, Json(req): Json<PutSampleDataReques
     }
 }
 
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/sample_data",
-    context_path = "/api",
-    tag = "Sample Data",
-    operation_id = "DeleteSampleData",
-    summary = "Clear the sample data window",
-    description = "Clears the organization's sample data window, so the state reads `{\"status\":\"none\"}`. Clearing a missing state also succeeds.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SampleDataState),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete(Path(org_id): Path<String>) -> Response {
     match sample_data::delete(&org_id).await {
         Ok(()) => MetaHttpResponse::json(SampleDataState::default()),

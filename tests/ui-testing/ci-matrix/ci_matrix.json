@@ -60,7 +60,8 @@
       "alerts-ui-operations.spec.js",
       "alerts-vrl-encoding.spec.js",
       "alertsPagination.spec.js",
-      "list-quick-filter-cards.spec.js"
+      "list-quick-filter-cards.spec.js",
+      "alerts-list-tag-filter.spec.js"
     ],
     "disabled": [
       {
@@ -85,6 +86,7 @@
     "browser": "chrome",
     "run_files": [
       "custom-charts.spec.js",
+      "dashboard-config-hostmap.spec.js",
       "dashboard-geoMap.spec.js",
       "dashboard-html-chart.spec.js",
       "dashboard-maps.spec.js",
@@ -107,6 +109,7 @@
       "dashboard-config-legends.spec.js",
       "dashboard-config-line-style.spec.js",
       "dashboard-config-markline.spec.js",
+      "dashboard-config-tooltip-time-format.spec.js",
       "dashboard-config-unit-locale.spec.js",
       "dashboard-legends-copy.spec.js",
       "dashboard-multi-y-axis.spec.js",
@@ -416,7 +419,8 @@
       "logspage.spec.js",
       "logsquickmode.spec.js",
       "searchPatternsMultiStream.spec.js",
-      "streamsExploreLogsTypePersistence.spec.js"
+      "streamsExploreLogsTypePersistence.spec.js",
+      "logsDefaultStreamPreselect.spec.js"
     ],
     "disabled": [
       {
@@ -697,7 +701,8 @@
       "enrichment.spec.js",
       "schema.spec.js",
       "first-event-status.spec.js",
-      "ingestion-setup-card-tracing.spec.js"
+      "ingestion-setup-card-tracing.spec.js",
+      "ingestion-network-devices.spec.js"
     ],
     "disabled": []
   },
@@ -759,7 +764,8 @@
       "diagnosis.spec.js",
       "first-event.spec.js",
       "legacy-pages.spec.js",
-      "token-picker.spec.js"
+      "token-picker.spec.js",
+      "empty-org-first-run.spec.js"
     ],
     "disabled": []
   },

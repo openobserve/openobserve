@@ -137,7 +137,7 @@ impl<'a> Authority<'a> {
         })
     }
 
-    async fn shortcut_membership(&self, kinds: &[ResourceKind]) -> bool {
+    async fn shortcut_membership(&self, kinds: &[ResourceKind]) -> Result<bool, SourceReason> {
         use config::meta::user::UserRole;
         if !matches!(
             self.role.as_ref(),
@@ -146,18 +146,20 @@ impl<'a> Authority<'a> {
             .iter()
             .any(|kind| enabled(*kind) && kind.folder_type().is_some())
         {
-            return true;
+            return Ok(true);
         }
         // Standard-role enumeration returns wildcards without verifying the org relation itself.
         self.entry("folders", "LIST").await
     }
 
-    async fn entry(&self, object_type: &str, relation: &str) -> bool {
-        let Some(role) = &self.role else { return true };
+    async fn entry(&self, object_type: &str, relation: &str) -> Result<bool, SourceReason> {
+        let Some(role) = &self.role else {
+            return Ok(true);
+        };
         let key = o2_openfga::meta::mapping::OFGA_MODELS
             .get(object_type)
             .map_or(object_type, |model| model.key);
-        openobserve_core::authz::check_permissions(
+        openobserve_core::authz::try_check_permissions(
             self.subject,
             openobserve_core::auth::AuthExtractor {
                 auth: String::new(),
@@ -175,6 +177,11 @@ impl<'a> Authority<'a> {
             self.is_external,
         )
         .await
+        .map_err(|err| {
+            use openobserve_core::authz::unavailable as authz;
+            authz::unavailable(authz::SITE_PERMISSION_CHECK, err);
+            SourceReason::PermissionUnavailable
+        })
     }
 
     async fn listed(
@@ -226,7 +233,7 @@ pub(super) async fn resolve(
 ) -> Vec<ResourceAccess> {
     let shared = async {
         let authority = Authority::new(org, subject).await?;
-        let shortcut_verified = authority.shortcut_membership(kinds).await;
+        let shortcut_verified = authority.shortcut_membership(kinds).await?;
         Ok::<_, SourceReason>((authority, shortcut_verified))
     };
     let (authority, shortcut_verified) = match tokio::time::timeout_at(deadline, shared).await {
@@ -347,10 +354,10 @@ async fn resolve_kind(
         }
         ResourceKind::Stream => signals(authority).await,
         ResourceKind::User => {
-            let (entry, all) = tokio::join!(
+            let (entry, all) = tokio::try_join!(
                 authority.entry("users", "LIST"),
                 authority.entry("users", "GET")
-            );
+            )?;
             if !entry {
                 return Err(SourceReason::PermissionDenied);
             }
@@ -366,7 +373,7 @@ async fn resolve_kind(
 }
 
 async fn require_entry(authority: &Authority<'_>, object_type: &str) -> Result<(), SourceReason> {
-    if authority.entry(object_type, "LIST").await {
+    if authority.entry(object_type, "LIST").await? {
         Ok(())
     } else {
         Err(SourceReason::PermissionDenied)
@@ -392,7 +399,9 @@ async fn folders(
     object_type: &'static str,
     folder_type: &'static str,
 ) -> Result<Resolved, SourceReason> {
-    let security = async { object_type != "alert" || authority.entry("security", "GET").await };
+    let security = async {
+        Ok::<_, SourceReason>(object_type != "alert" || authority.entry("security", "GET").await?)
+    };
     let (individual, readable, listable, security) = tokio::try_join!(
         authority.listed(
             "GET_INDIVIDUAL_FROM_ROLE",
@@ -401,7 +410,7 @@ async fn folders(
         ),
         authority.listed("GET", folder_type, CollectionPolicy::Configured),
         authority.listed("LIST", folder_type, CollectionPolicy::Enforced),
-        async { Ok::<_, SourceReason>(security.await) }
+        security
     )?;
     let partial = capped(&individual) || capped(&readable) || capped(&listable);
     Ok(Resolved {
@@ -419,7 +428,7 @@ async fn folders(
 async fn signals(authority: &Authority<'_>) -> Result<Resolved, SourceReason> {
     let values =
         futures::future::join_all(["logs", "metrics", "traces"].map(|signal| async move {
-            let entry = signal_enabled(signal) && authority.entry(signal, "LIST").await;
+            let entry = signal_enabled(signal) && authority.entry(signal, "LIST").await?;
             let objects = if entry {
                 authority
                     .listed("GET", signal, CollectionPolicy::Enforced)

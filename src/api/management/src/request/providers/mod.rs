@@ -65,7 +65,7 @@ pub async fn list_providers(
         .await
         {
             Ok(list) => list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
         }
     };
     #[cfg(not(feature = "enterprise"))]
@@ -289,16 +289,13 @@ async fn require_provider_visibility(
     provider_id: &str,
     user_id: &str,
 ) -> Result<(), Response> {
-    if (UserReads { org_id, user_id })
-        .can_read("providers", provider_id)
-        .await
-    {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden(
-            "Not allowed to use this provider",
-        ))
-    }
+    let answer = (UserReads { org_id, user_id })
+        .try_can_read("providers", provider_id)
+        .await;
+    openobserve_core::authz::unavailable::require_permission(
+        answer,
+        "Not allowed to use this provider",
+    )
 }
 
 fn provider_auth_is_blank(auth_config: &serde_json::Value) -> bool {
