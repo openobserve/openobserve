@@ -49,6 +49,8 @@ pub struct Memory {
     pub telemetry_advisor: TelemetryAdvisorSample,
     #[cfg(feature = "enterprise")]
     pub autoobserve: AutoObserveListenerCache,
+    #[cfg(feature = "enterprise")]
+    pub service_versions: ServiceVersionsDetect,
     pub allocation: Allocation,
 }
 
@@ -250,6 +252,17 @@ pub struct AutoObserveListenerCache {
     pub listener_ratio: u32,
 }
 
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct ServiceVersionsDetect {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
+        default = 1,
+        help = "Share of the memory budget for the day of pods, K8s images and verdict events a scheduler keeps for deploy detection, while ZO_SERVICE_VERSIONS_ENABLED is true: an integer 0-100. One quota is shared by all orgs on the scheduler, first come first kept. An org whose day does not fit reads it from storage every window; 0 keeps no day."
+    )]
+    pub detect_ratio: u32,
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the budget is where node memory is split"
@@ -299,6 +312,7 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
             autoobserve_listener: autoobserve_listener_runs(
                 &std::env::var("O2_AUTOOBSERVE_ENABLED").unwrap_or_default(),
             ),
+            service_versions: cfg.service_versions.enabled,
         },
         merge_threads: cfg.limit.file_merge_thread_num,
         pool_unbounded: matches!(
@@ -355,6 +369,8 @@ fn consumer_setting(
         MemoryConsumer::TelemetryAdvisorSample => memory.telemetry_advisor.ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::AutoObserveListener => memory.autoobserve.listener_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVersionsDetect => memory.service_versions.detect_ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -610,6 +626,8 @@ mod tests {
             (TelemetryAdvisorSample, "1"),
             #[cfg(feature = "enterprise")]
             (AutoObserveListener, "2"),
+            #[cfg(feature = "enterprise")]
+            (ServiceVersionsDetect, "1"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {
