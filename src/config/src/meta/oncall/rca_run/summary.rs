@@ -37,7 +37,7 @@ use crate::meta::{
 };
 
 /// The run summary route body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RcaRunSummary {
     pub run_id: String,
     pub state: RunState,
@@ -59,7 +59,7 @@ pub struct RcaRunSummary {
 }
 
 /// The verdict card.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummaryCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<RcaOutcome>,
@@ -94,7 +94,7 @@ pub struct SummaryCard {
 }
 
 /// One root cause of a run with several.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummaryCause {
     pub id: String,
     pub statement: String,
@@ -105,7 +105,7 @@ pub struct SummaryCause {
     pub band: Confidence,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerdictSoFarLabel {
     Preliminary,
@@ -113,7 +113,7 @@ pub enum VerdictSoFarLabel {
 }
 
 /// "Verdict so far" of a live run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerdictSoFar {
     pub label: VerdictSoFarLabel,
     /// Revised: the statement that led before the current one.
@@ -122,7 +122,7 @@ pub struct VerdictSoFar {
 }
 
 /// The suspect change as code reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShownChangeState {
     /// A verified change item supports a root_cause or contributing hypothesis.
@@ -131,7 +131,7 @@ pub enum ShownChangeState {
     NotRead,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarySuspectChange {
     pub kind: ChangeKind,
     pub reference: String,
@@ -146,7 +146,7 @@ pub struct SummarySuspectChange {
 }
 
 /// How a timeline entry shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimelineView {
     Confirmed,
@@ -155,7 +155,7 @@ pub enum TimelineView {
     Unverified,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummaryTimelineEntry {
     /// Microseconds.
     pub at: i64,

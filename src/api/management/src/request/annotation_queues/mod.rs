@@ -16,7 +16,7 @@ use db::authz::{list_permitted_objects, remove_ownership, set_ownership};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{UserEmail, is_ofga_object_visible},
-    authz::{StreamPermissionResourceType, check_stream_permissions},
+    authz::{StreamPermissionResourceType, try_check_stream_permissions},
     llm_evaluations::annotation_queues::{
         self, AnnotationQueue, AnnotationQueueError, AnnotationQueueItem,
         ListAnnotationQueueItemsFilter, PinnedScoreConfig,
@@ -141,7 +141,7 @@ async fn permitted_objects(
         object_type,
     )
     .await
-    .map_err(|error| MetaHttpResponse::forbidden(error.to_string()))
+    .map_err(|error| openobserve_core::authz::unavailable::list_error_response(&error))
 }
 
 fn score_configs_visible(
@@ -237,7 +237,7 @@ pub(crate) async fn ensure_source_stream_readable(
     stream: &str,
     action: &str,
 ) -> Result<(), Response> {
-    match check_stream_permissions(
+    match try_check_stream_permissions(
         stream,
         org_id,
         user_id,
@@ -246,10 +246,14 @@ pub(crate) async fn ensure_source_stream_readable(
     )
     .await
     {
-        Some(_) => Err(MetaHttpResponse::forbidden(format!(
+        Ok(true) => Ok(()),
+        Ok(false) => Err(MetaHttpResponse::forbidden(format!(
             "Read access to traces stream '{stream}' is required to {action}"
         ))),
-        None => Ok(()),
+        Err(e) => Err(openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_STREAM_CHECK,
+            e,
+        )),
     }
 }
 
@@ -270,7 +274,7 @@ async fn hide_previews_for_user(
     }
     let permitted = list_permitted_objects(org_id, user_id, "GET", traces_ofga_key())
         .await
-        .map_err(|error| MetaHttpResponse::forbidden(error.to_string()))?;
+        .map_err(|error| openobserve_core::authz::unavailable::list_error_response(&error))?;
     Ok(hide_unreadable_previews(
         org_id,
         items,

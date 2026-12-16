@@ -196,9 +196,6 @@ struct ApiDocInfo;
     config::meta::gen_ai::HarnessStripped,
     gen_ai::GenAiAgentListItem,
     gen_ai::GenAiAgentListResponse,
-    openobserve_core::sample_data::SampleDataStatus,
-    openobserve_core::sample_data::SampleDataState,
-    openobserve_core::sample_data::PutSampleDataRequest,
     openobserve_api_management::request::gen_ai_health::DataHealthResponse,
     openobserve_api_management::request::gen_ai_health::HealthCheck,
     openobserve_api_management::request::gen_ai_health::ModelUsage,
@@ -325,17 +322,8 @@ struct CoreSchemas;
     openobserve_api_management::request::alerts::incidents::IncidentSeverity,
     openobserve_api_management::request::alerts::incidents::IncidentStatus,
     config::meta::alerts::incidents::Incident,
-    openobserve_api_management::request::alerts::incidents::RcaStartedResponse,
-    openobserve_api_management::request::alerts::incidents::CancelRcaResponse,
     openobserve_api_management::request::alerts::incidents::ListRcaRunsQuery,
-    openobserve_api_management::request::alerts::incidents::RcaThreadQuery,
-    openobserve_api_management::request::alerts::incidents::TriggerRcaBody,
-    openobserve_api_management::request::alerts::incidents::SteerRequestBody,
-    config::meta::alerts::rca_steering::SteerRecord,
     config::meta::alerts::rca_steering::SteerKind,
-    config::meta::alerts::rca_steering::SteerStatus,
-    config::meta::alerts::rca_steering::SteerAction,
-    config::meta::alerts::rca_steering::SteerStatusReason,
     config::meta::alerts::rca_runs::RcaSummary,
     config::meta::alerts::rca_runs::RcaDetailFields,
     config::meta::alerts::rca_runs::RunSummaryFields,
@@ -348,16 +336,10 @@ struct CoreSchemas;
     config::meta::alerts::rca_runs::RunError,
     config::meta::alerts::rca_runs::RunStats,
     config::meta::alerts::rca_runs::RunState,
-    config::meta::oncall::rca_run::RcaRunSummary,
-    config::meta::oncall::rca_run::SummaryCard,
-    config::meta::oncall::rca_run::SummaryCause,
-    config::meta::oncall::rca_run::SummaryTimelineEntry,
     config::meta::oncall::rca_run::SummaryHypothesis,
     config::meta::oncall::rca_run::EvidenceEntry,
     config::meta::oncall::rca_run::Citation,
     config::meta::oncall::rca_run::EvidenceTarget,
-    config::meta::oncall::rca_run::LeadingEntry,
-    config::meta::oncall::rca_run::BlindSpot,
     config::meta::oncall::confidence::UnverifiedCitation,
     config::meta::alerts::rca_runs::RunTrigger,
     config::meta::alerts::rca_runs::RunMode,
@@ -751,9 +733,6 @@ struct CorePaths;
     openobserve_api_management::request::dashboards::timed_annotations::delete_annotations,
     openobserve_api_management::request::dashboards::timed_annotations::update_annotations,
     openobserve_api_management::request::dashboards::timed_annotations::delete_annotation_panels,
-    openobserve_api_management::request::sample_data::get,
-    openobserve_api_management::request::sample_data::put,
-    openobserve_api_management::request::sample_data::delete,
 ))]
 struct SearchDashboardPaths;
 
@@ -800,16 +779,7 @@ struct SearchDashboardPaths;
     openobserve_api_management::request::alerts::incidents::get_incident,
     openobserve_api_management::request::alerts::incidents::update_incident,
     openobserve_api_management::request::alerts::incidents::get_incident_stats,
-    openobserve_api_management::request::alerts::incidents::trigger_incident_rca,
-    openobserve_api_management::request::alerts::incidents::cancel_incident_rca,
     openobserve_api_management::request::alerts::incidents::list_incident_rca_runs,
-    openobserve_api_management::request::alerts::incidents::get_incident_rca_run,
-    openobserve_api_management::request::alerts::incidents::get_incident_rca_thread,
-    openobserve_api_management::request::alerts::incidents::steer_incident_rca_run,
-    openobserve_api_management::request::alerts::incidents::get_incident_rca_steering,
-    openobserve_api_management::request::alerts::incidents::resume_incident_rca_run,
-    openobserve_api_management::request::alerts::incidents::get_incident_rca_summary,
-    openobserve_api_management::request::alerts::incidents::get_incident_rca_live_stream,
     openobserve_api_management::request::alerts::templates::list_templates,
     openobserve_api_management::request::alerts::templates::get_template,
     openobserve_api_management::request::alerts::templates::save_template,
@@ -951,8 +921,6 @@ struct PipelineAuthzPaths;
     openobserve_api_management::request::gen_ai_health::get_data_health,
     openobserve_api_management::request::model_pricing::list_unpriced,
     openobserve_api_management::request::alerts::deduplication::get_semantic_groups,
-    openobserve_api_management::request::alerts::deduplication::preview_semantic_groups_diff,
-    openobserve_api_management::request::alerts::deduplication::save_semantic_groups,
     openobserve_api_management::request::starter_packs::get_catalog,
     openobserve_api_management::request::metrics_usage::get_metric_usage,
     openobserve_api_management::request::metrics_usage::get_org_metric_usage,
@@ -1097,8 +1065,6 @@ struct SyntheticsRumPaths;
     openobserve_api_management::request::alerts::incident_integrations::set_integration_enabled,
     openobserve_api_management::request::alerts::incident_integrations::update_integration,
     openobserve_api_management::request::alerts::incidents::get_external_alert_payload,
-    openobserve_api_management::request::alerts::incidents::get_incident_events,
-    openobserve_api_management::request::alerts::incidents::post_incident_comment,
     openobserve_api_management::request::alerts::list_alert_group_transitions,
     openobserve_api_management::request::alerts::list_alert_groups,
     openobserve_api_management::request::alerts::templates::delete_template_bulk,
@@ -1180,17 +1146,9 @@ struct BulkSettingsPaths;
     openobserve_api_management::request::stream::delete_stream_data_by_time_range,
     openobserve_api_management::request::stream::get_delete_stream_data_status,
     openobserve_api_management::request::stream::update_fields,
-    openobserve_api_management::request::synthetics::create_agent_token,
     openobserve_api_management::request::synthetics::create_location,
-    openobserve_api_management::request::synthetics::delete_location,
     openobserve_api_management::request::synthetics::delete_synthetics_bulk,
-    openobserve_api_management::request::synthetics::get_artifact,
-    openobserve_api_management::request::synthetics::get_location,
     openobserve_api_management::request::synthetics::list_agent_tokens,
-    openobserve_api_management::request::synthetics::presign_artifacts,
-    openobserve_api_management::request::synthetics::rotate_agent_token,
-    openobserve_api_management::request::synthetics::set_agent_token_enabled,
-    openobserve_api_management::request::synthetics::update_location,
     openobserve_api_management::request::users::authentication,
     openobserve_api_management::request::users::delete_bulk,
     openobserve_api_management::request::users::list_roles,
@@ -1230,8 +1188,6 @@ struct StatusPagePaths;
     common::meta::organization::AiDataSharingLevel,
     o2_enterprise::enterprise::password_policy::lockout::LockoutState,
     openobserve_api_management::request::users::UserDetailsResponse,
-    openobserve_api_management::request::alerts::incidents::RcaResumedResponse,
-    openobserve_core::alerts::rca_resume::ResumeStep,
 )))]
 struct EnterpriseExperimentApiDoc;
 
@@ -3089,27 +3045,6 @@ mod tests {
             .collect();
         assert!(tags.contains(&"Product Analytics"), "{tags:?}");
         assert!(!tags.contains(&"RUM"), "{tags:?}");
-    }
-
-    #[test]
-    fn rca_resume_path_is_documented() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = spec["paths"].as_object().unwrap();
-        let resume = "/api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/resume";
-        let op = &paths[resume]["post"];
-        assert!(op.is_object(), "post {resume} missing");
-        assert_eq!(op["operationId"], "ResumeIncidentRcaRun");
-        assert_eq!(op["tags"], serde_json::json!(["Incidents"]));
-        assert_eq!(op["x-o2-ratelimit"]["module"], "Alerts");
-        assert_eq!(op["x-o2-ratelimit"]["operation"], "update");
-        #[cfg(feature = "enterprise")]
-        for status in ["202", "404", "409", "410", "503"] {
-            assert!(
-                op["responses"].get(status).is_some(),
-                "post {resume} {status}"
-            );
-        }
-        assert!(paths[resume].get("get").is_none());
     }
 
     #[test]

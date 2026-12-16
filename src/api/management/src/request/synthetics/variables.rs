@@ -70,7 +70,8 @@ const CHECK_GET: GetCheck = GetCheck {
 };
 
 /// The service's batch question "which of these ids may the caller GET?".
-type Permitted = std::pin::Pin<Box<dyn std::future::Future<Output = HashSet<String>> + Send>>;
+type Permitted =
+    std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<HashSet<String>>> + Send>>;
 
 /// A resource and the flags its per-object GET is resolved with.
 #[cfg(feature = "enterprise")]
@@ -269,7 +270,15 @@ pub async fn list_synthetics_environments(
             .filter(|env| !env.is_global)
             .map(|env| env.id.clone())
             .collect();
-        let readable = gettable(&org_id, &user_email.user_id, &ENVIRONMENT_GET, keys).await;
+        let readable = match gettable(&org_id, &user_email.user_id, &ENVIRONMENT_GET, keys).await {
+            Ok(readable) => readable,
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
         readable_environments(environments, &readable)
     };
 
@@ -614,11 +623,11 @@ async fn gettable(
     user_id: &str,
     target: &GetCheck,
     ids: Vec<String>,
-) -> HashSet<String> {
+) -> Result<HashSet<String>, openobserve_core::authz::unavailable::AuthzUnavailable> {
     use futures::StreamExt;
-    futures::stream::iter(ids)
+    let answers: Vec<_> = futures::stream::iter(ids)
         .map(|id| async move {
-            openobserve_core::auth::check_permissions(
+            openobserve_core::auth::try_check_permissions(
                 &id,
                 org_id,
                 user_id,
@@ -630,12 +639,16 @@ async fn gettable(
                 target.use_self_parent,
             )
             .await
-            .then_some(id)
+            .map(|allowed| allowed.then_some(id))
         })
         .buffer_unordered(PERMISSION_CONCURRENCY)
-        .filter_map(|id| async move { id })
         .collect()
-        .await
+        .await;
+    let mut readable = HashSet::new();
+    for answer in answers {
+        readable.extend(answer?);
+    }
+    Ok(readable)
 }
 
 /// [`gettable`] bound to the caller, in the shape the service's listings take.
@@ -646,13 +659,24 @@ fn permitted(
     target: &'static GetCheck,
 ) -> impl FnOnce(Vec<String>) -> Permitted + use<> {
     let (org_id, user_id) = (org_id.to_string(), user_id.to_string());
-    move |ids| Box::pin(async move { gettable(&org_id, &user_id, target, ids).await })
+    move |ids| {
+        Box::pin(async move {
+            gettable(&org_id, &user_id, target, ids)
+                .await
+                .map_err(|err| {
+                    anyhow::Error::new(openobserve_core::authz::unavailable::unavailable(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        err,
+                    ))
+                })
+        })
+    }
 }
 
 /// OSS has no per-object RBAC, so every id is readable.
 #[cfg(not(feature = "enterprise"))]
 fn permitted_all() -> impl FnOnce(Vec<String>) -> Permitted {
-    |ids| Box::pin(async move { ids.into_iter().collect() })
+    |ids| Box::pin(async move { Ok(ids.into_iter().collect()) })
 }
 
 /// Turns the URL's environment name into the row the service works against.
@@ -726,6 +750,9 @@ fn update_error(error: anyhow::Error) -> Response {
 }
 
 fn variables_error(operation: &str, error: anyhow::Error) -> Response {
+    if let Some(err) = openobserve_core::authz::unavailable::list_unavailable(&error) {
+        return openobserve_core::authz::unavailable::authz_unavailable_response(err);
+    }
     tracing::error!("[synthetics] {operation}: {error}");
     MetaHttpResponse::error(
         StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
@@ -979,7 +1006,7 @@ async fn require_scope_write(
     user_id: &str,
     destination: &SyntheticsEnvironmentRecord,
 ) -> Result<(), Response> {
-    if openobserve_core::auth::check_permissions(
+    if openobserve_core::auth::try_check_permissions(
         destination.fga_key(),
         org_id,
         user_id,
@@ -991,7 +1018,12 @@ async fn require_scope_write(
         true,
     )
     .await
-    {
+    .map_err(|err| {
+        openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            err,
+        )
+    })? {
         return Ok(());
     }
     Err(MetaHttpResponse::forbidden(format!(
@@ -1045,20 +1077,22 @@ pub async fn duplicate_synthetics_environment(
         Err(response) => return response,
     };
     #[cfg(feature = "enterprise")]
-    if !openobserve_core::auth::check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        ENVIRONMENT_RESOURCE,
-        "POST",
-        None,
-        true,
-        false,
-        true,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden: no permission to create environments");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            ENVIRONMENT_RESOURCE,
+            "POST",
+            None,
+            true,
+            false,
+            true,
+        )
+        .await,
+        "Forbidden: no permission to create environments",
+    ) {
+        return res;
     }
 
     match openobserve_synthetics::service::duplicate_environment(

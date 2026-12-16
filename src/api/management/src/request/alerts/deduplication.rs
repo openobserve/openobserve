@@ -24,7 +24,7 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::meta::correlation::FieldAlias;
 
 #[cfg(feature = "enterprise")]
-#[derive(Debug, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct SemanticGroupDiff {
     /// Groups that exist in the imported JSON but not in DB (new)
     pub additions: Vec<FieldAlias>,
@@ -35,7 +35,7 @@ pub struct SemanticGroupDiff {
 }
 
 #[cfg(feature = "enterprise")]
-#[derive(Debug, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct SemanticGroupModification {
     /// Current version in DB
     pub current: FieldAlias,
@@ -112,27 +112,6 @@ pub async fn get_semantic_groups(_org_id: Path<String>) -> Response {
 /// and returns a diff showing additions, modifications, and unchanged groups.
 /// The UI can use this to show users what will change before they commit.
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/alerts/deduplication/semantic-groups/preview-diff",
-    context_path = "/api",
-    tag = "Alerts",
-    operation_id = "PreviewSemanticGroupsDiff",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    request_body(content = Vec<FieldAlias>, description = "Semantic groups to compare", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", body = SemanticGroupDiff),
-        (status = 400, description = "Bad request - Invalid semantic groups"),
-        (status = 500, description = "Internal server error"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"}))
-    )
-)]
 pub async fn preview_semantic_groups_diff(
     Path(org_id): Path<String>,
     Json(proposed_groups): Json<Vec<FieldAlias>>,
@@ -200,25 +179,6 @@ pub async fn preview_semantic_groups_diff(
 
 /// Preview diff (OSS - Not Supported)
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/alerts/deduplication/semantic-groups/preview-diff",
-    context_path = "/api",
-    tag = "Alerts",
-    operation_id = "PreviewSemanticGroupsDiff",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    request_body(content = serde_json::Value, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Forbidden - Enterprise feature"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"}))
-    )
-)]
 pub async fn preview_semantic_groups_diff(_org_id: Path<String>) -> Response {
     axum::response::Response::builder()
         .status(axum::http::StatusCode::FORBIDDEN)
@@ -236,27 +196,6 @@ pub async fn preview_semantic_groups_diff(_org_id: Path<String>) -> Response {
 /// - New groups (no matching ID) are added
 /// - Existing groups not in the request are preserved
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/alerts/deduplication/semantic-groups",
-    context_path = "/api",
-    tag = "Alerts",
-    operation_id = "SaveSemanticGroups",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    request_body(content = Vec<FieldAlias>, description = "Semantic groups to save (merged with existing)", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success"),
-        (status = 400, description = "Bad request - Invalid semantic groups"),
-        (status = 500, description = "Internal server error"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"}))
-    )
-)]
 pub async fn save_semantic_groups(
     Path(org_id): Path<String>,
     Json(groups): Json<Vec<FieldAlias>>,
@@ -336,25 +275,6 @@ pub async fn save_semantic_groups(
 
 /// Save semantic groups (OSS - Not Supported)
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/alerts/deduplication/semantic-groups",
-    context_path = "/api",
-    tag = "Alerts",
-    operation_id = "SaveSemanticGroups",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    request_body(content = serde_json::Value, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Forbidden - Enterprise feature"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"}))
-    )
-)]
 pub async fn save_semantic_groups(_org_id: Path<String>) -> Response {
     axum::response::Response::builder()
         .status(axum::http::StatusCode::FORBIDDEN)

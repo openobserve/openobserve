@@ -298,7 +298,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/management/src/request/security/audit.rs", "search_meta", Caller::Exempt("Security audit trail from the meta org audit stream; its route stays open")),
     ("api/management/src/request/security/intel.rs", "run_search", Caller::InHandler),
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
-    ("api/management/src/request/security/sigma.rs", "search_rows", Caller::InHandler),
+    ("api/management/src/request/security/sigma.rs", "try_search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
