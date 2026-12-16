@@ -472,9 +472,24 @@ impl Ctx<'_> {
     ) -> PanelRun {
         if reason == NotAvailableReason::BuildError {
             let error = "the authorizer did not answer".to_string();
-            return self.panel_failed(panel, manifest, error);
+            return self.panel_unavailable(panel, manifest, error);
         }
         PanelRun::not_available(&panel.id, Class::Denied, reason, manifest, cause)
+    }
+
+    fn panel_unavailable(&self, panel: &Panel, manifest: ManifestPanel, error: String) -> PanelRun {
+        log::warn!(
+            "public dashboard {} panel {} authorization unavailable: {error}",
+            self.link.id,
+            panel.id
+        );
+        PanelRun::not_available(
+            &panel.id,
+            Class::Unavailable,
+            NotAvailableReason::BuildError,
+            manifest,
+            Some(error),
+        )
     }
 
     fn panel_failed(&self, panel: &Panel, manifest: ManifestPanel, error: String) -> PanelRun {
@@ -533,6 +548,8 @@ struct Values {
     values: BTreeMap<String, serde_json::Value>,
     denied: BTreeSet<String>,
     failed: BTreeSet<String>,
+    /// Failed keys whose values query, or an upstream one, got no answer from the authorizer.
+    outage: BTreeSet<String>,
     deps: BTreeMap<String, ValuesDependency>,
 }
 
@@ -1197,6 +1214,8 @@ async fn run_panels(
             variable_keys,
             values_dependencies,
             panels: vec![],
+            values_outage: !values.outage.is_empty(),
+            retention_outage: BTreeSet::new(),
         };
     };
     // Collected up front: an iterator adapter held across the awaits below isn't Send.
@@ -1234,6 +1253,8 @@ async fn run_panels(
         variable_keys,
         values_dependencies,
         panels: runs,
+        values_outage: !values.outage.is_empty(),
+        retention_outage: BTreeSet::new(),
     }
 }
 
@@ -1249,19 +1270,26 @@ pub async fn authorize_query(
 ) -> Result<Vec<(StreamType, String)>, NotAvailableReason> {
     #[cfg(feature = "enterprise")]
     {
-        use crate::authz::check_cipher_key_permissions;
         // An unreadable query can't be proven safe, so it is withheld rather than run.
         let streams = query_streams(query_type, text, target.0)
             .map_err(|_| NotAvailableReason::Unauthorized)?;
         let typed: Vec<(StreamType, String)> = streams.into_iter().map(|(s, t)| (t, s)).collect();
-        let cipher_denied = query_type != "promql"
-            && check_cipher_key_permissions(org, user_id, text)
-                .await
-                .is_some();
-        if cipher_denied || !streams_allowed(org, user_id, typed.iter()).await {
-            return Err(probe.refusal(org, user_id).await);
+        let answer = match cipher_keys_allowed(org, user_id, query_type, text).await {
+            Ok(true) => streams_allowed(org, user_id, typed.iter()).await,
+            other => other,
+        };
+        match answer {
+            Ok(true) => Ok(typed),
+            Ok(false) => Err(probe.refusal(org, user_id).await),
+            // An outage fails this build; it never withholds the panel as denied.
+            Err(err) => {
+                crate::authz::unavailable::unavailable(
+                    crate::authz::unavailable::SITE_STREAM_CHECK,
+                    err,
+                );
+                Err(NotAvailableReason::BuildError)
+            }
         }
-        Ok(typed)
     }
     #[cfg(not(feature = "enterprise"))]
     Ok(typed_sources(query_type, text, target))
@@ -1276,8 +1304,17 @@ pub async fn authorize_tables(
     probe: &AuthorizerProbe,
 ) -> Result<(), NotAvailableReason> {
     #[cfg(feature = "enterprise")]
-    if !tables_allowed(org, user_id, tables).await {
-        return Err(probe.refusal(org, user_id).await);
+    match tables_allowed(org, user_id, tables).await {
+        Ok(true) => {}
+        Ok(false) => return Err(probe.refusal(org, user_id).await),
+        // An outage fails this build; it never withholds the panel as denied.
+        Err(err) => {
+            crate::authz::unavailable::unavailable(
+                crate::authz::unavailable::SITE_STREAM_CHECK,
+                err,
+            );
+            return Err(NotAvailableReason::BuildError);
+        }
     }
     Ok(())
 }
@@ -1298,10 +1335,10 @@ pub async fn authorize_manifest(
                 .iter()
                 .flat_map(|d| d.sources.iter()),
         );
-        let denied = !streams_allowed(org, user_id, streams).await
-            || !tables_allowed(org, user_id, &panel.enrichment_tables).await
-            || !crate::authz::denied_named_cipher_keys(org, user_id, &panel.cipher_keys)
-                .await
+        let denied = !streams_allowed(org, user_id, streams).await?
+            || !tables_allowed(org, user_id, &panel.enrichment_tables).await?
+            || !crate::authz::try_denied_named_cipher_keys(org, user_id, &panel.cipher_keys)
+                .await?
                 .is_empty();
         if denied {
             probe.answers(org, user_id).await?;
@@ -1551,8 +1588,9 @@ async fn authorize_variable_edit(
     }
     crate::authz::authorize_query_sources(user_id, &sources)
         .await
-        .map_err(|denied| {
-            Forbidden(crate::authz::stream_access_message(&link.org_id, &denied)).into()
+        .map_err(|denied| match denied.outage() {
+            Some(err) => anyhow::Error::new(err),
+            None => Forbidden(crate::authz::stream_access_message(&link.org_id, &denied)).into(),
         })
 }
 
@@ -1821,6 +1859,9 @@ async fn run_panel(
     }
     if used.iter().any(|k| values.failed.contains(k)) {
         let error = "a variable's values query failed".to_string();
+        if used.iter().any(|k| values.outage.contains(k)) {
+            return ctx.panel_unavailable(panel, manifest, error);
+        }
         return ctx.panel_failed(panel, manifest, error);
     }
     let has_query = panel
@@ -2241,6 +2282,9 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
         }
         // A failed upstream leaves an empty value that the live picker never substitutes.
         if pending.depends_on.iter().any(|k| out.failed.contains(k)) {
+            if pending.depends_on.iter().any(|k| out.outage.contains(k)) {
+                out.outage.insert(key.clone());
+            }
             out.failed.insert(key);
             defaults.settle(pending, None);
             continue;
@@ -2271,6 +2315,7 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
             .await
         {
             Err(NotAvailableReason::BuildError) => {
+                out.outage.insert(key.clone());
                 out.failed.insert(key);
                 None
             }
@@ -2584,34 +2629,61 @@ fn parse_frozen_vars(json: Option<&str>) -> BTreeMap<String, serde_json::Value> 
         .unwrap_or_default()
 }
 
-/// Whether `user` may search every one of `streams`.
+/// Whether `user` may search every one of `streams`; an OpenFGA outage is `Err`.
 #[cfg(feature = "enterprise")]
 async fn streams_allowed<'a>(
     org: &str,
     user_id: &str,
     streams: impl Iterator<Item = &'a (StreamType, String)>,
-) -> bool {
-    use crate::authz::{StreamPermissionResourceType, check_stream_permissions};
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    use crate::authz::{StreamPermissionResourceType, try_check_stream_permissions};
     for (stream_type, stream) in streams {
-        let denied = check_stream_permissions(
+        let allowed = try_check_stream_permissions(
             stream,
             org,
             user_id,
             stream_type,
             StreamPermissionResourceType::Search,
         )
-        .await
-        .is_some();
-        if denied {
-            return false;
+        .await?;
+        if !allowed {
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
-/// Whether `user` may read every enrichment table of the link's `org` that a VRL reads.
+/// Whether `user` may read every cipher key a SQL query names; one that does not parse is denied.
 #[cfg(feature = "enterprise")]
-async fn tables_allowed(org: &str, user_id: &str, tables: &[(String, String)]) -> bool {
+async fn cipher_keys_allowed(
+    org: &str,
+    user_id: &str,
+    query_type: &str,
+    text: &str,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    if query_type == "promql" {
+        return Ok(true);
+    }
+    let Ok(mut keys) = ::search::sql::visitor::cipher_key::get_cipher_key_names(text) else {
+        return Ok(false);
+    };
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(
+        crate::authz::try_denied_named_cipher_keys(org, user_id, &keys)
+            .await?
+            .is_empty(),
+    )
+}
+
+/// Whether `user` may read every enrichment table of the link's `org` that a VRL reads; an
+/// OpenFGA outage with no refusal is `Err`.
+#[cfg(feature = "enterprise")]
+async fn tables_allowed(
+    org: &str,
+    user_id: &str,
+    tables: &[(String, String)],
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
     use crate::authz::QuerySource;
     // Another org's table is the default-org fallback, which the live search reads unchecked too.
     let sources: Vec<QuerySource> = tables
@@ -2623,10 +2695,13 @@ async fn tables_allowed(org: &str, user_id: &str, tables: &[(String, String)]) -
             name: name.clone(),
         })
         .collect();
-    sources.is_empty()
-        || crate::authz::authorize_query_sources(user_id, &sources)
-            .await
-            .is_ok()
+    if sources.is_empty() {
+        return Ok(true);
+    }
+    match crate::authz::authorize_query_sources(user_id, &sources).await {
+        Ok(()) => Ok(true),
+        Err(denied) => denied.outage().map_or(Ok(false), Err),
+    }
 }
 
 /// Confirms a denial through calls that return errors, which the permission check folds into false.
@@ -4922,7 +4997,7 @@ mod tests {
     #[tokio::test]
     async fn gate02_an_unanswered_authorizer_fails_the_build_and_a_denial_withholds() {
         let cases = [
-            (NotAvailableReason::BuildError, Class::Transient),
+            (NotAvailableReason::BuildError, Class::Unavailable),
             (NotAvailableReason::Unauthorized, Class::Denied),
         ];
         for (reason, class) in cases {
@@ -4953,7 +5028,7 @@ mod tests {
     #[tokio::test]
     async fn gate02_a_values_query_the_authorizer_did_not_answer_fails_its_panels_not_withholds() {
         let cases = [
-            (NotAvailableReason::BuildError, Class::Transient),
+            (NotAvailableReason::BuildError, Class::Unavailable),
             (NotAvailableReason::Unauthorized, Class::Denied),
         ];
         for (reason, class) in cases {
@@ -5607,7 +5682,7 @@ mod tests {
         let run = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
         assert_eq!(
             run.class,
-            Class::Transient,
+            Class::Unavailable,
             "a failed upstream values query must fail b's panel; failed={:?}, calls={}",
             values.failed,
             search.calls.load(Ordering::SeqCst)
@@ -5622,10 +5697,11 @@ mod tests {
                 Some((NotAvailableReason::BuildError, "secret_source")),
                 None,
                 0,
+                Class::Unavailable,
             ),
-            (None, Some("secret_source"), 1),
+            (None, Some("secret_source"), 1, Class::Transient),
         ];
-        for (refuse, fail_sql, calls) in cases {
+        for (refuse, fail_sql, calls, class) in cases {
             let (link, _, family) = ctx_parts();
             let dash = review_chained_dashboard();
             let search = FakeSearch {
@@ -5645,13 +5721,58 @@ mod tests {
             let vars = QueryVars::new(&dash, values.values.clone(), None);
             let tab = &dash.v8.as_ref().unwrap().tabs[0];
             let run = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
-            assert_eq!(run.class, Class::Transient, "{fail_sql:?}");
+            assert_eq!(run.class, class, "{fail_sql:?}");
             assert_eq!(
                 run.error.as_deref(),
                 Some("a variable's values query failed")
             );
             assert_eq!(search.calls.load(Ordering::SeqCst), calls, "{fail_sql:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_one_variable_leaves_a_runtime_failed_variables_panel_transient() {
+        let (link, mut dash, family) = ctx_parts();
+        let v8 = dash.v8.as_mut().unwrap();
+        v8.tabs[0].panels = vec![
+            typed_panel(
+                "po",
+                "table",
+                "sql",
+                "SELECT * FROM output WHERE t = '$o'",
+                None,
+            ),
+            typed_panel(
+                "pr",
+                "table",
+                "sql",
+                "SELECT * FROM output WHERE t = '$r'",
+                None,
+            ),
+        ];
+        v8.variables = Some(serde_json::from_value(json!({"list":[
+            {"type":"query_values", "name":"o", "label":"O", "query_data":{"stream_type":"logs", "stream":"secret_source", "field":"tenant"}},
+            {"type":"query_values", "name":"r", "label":"R", "query_data":{"stream_type":"logs", "stream":"flaky_source", "field":"region"}}
+        ]})).unwrap());
+        let search = FakeSearch {
+            hits: 1,
+            refuse: Some((NotAvailableReason::BuildError, "secret_source")),
+            fail_sql: Some("flaky_source"),
+            ..Default::default()
+        };
+        let ctx = ctx_with(&search, &link, &dash, &family);
+        let values = fill_defaults(&ctx, BTreeMap::new()).await;
+        assert_eq!(
+            values.failed,
+            BTreeSet::from(["o".to_string(), "r".to_string()])
+        );
+        assert_eq!(values.outage, BTreeSet::from(["o".to_string()]));
+        let vars = QueryVars::new(&dash, values.values.clone(), None);
+        let tab = &dash.v8.as_ref().unwrap().tabs[0];
+        let po = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
+        assert_eq!(po.class, Class::Unavailable);
+        let pr = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[1]).await;
+        assert_eq!(pr.class, Class::Transient);
     }
 
     #[tokio::test]

@@ -57,12 +57,9 @@ impl Context {
         rum_reads: RumReads,
     ) -> Result<Self, Response> {
         let authz = tracing::info_span!("authz.filter");
-        if !access::endpoint(org, user, method)
+        require_endpoint(org, user, method)
             .instrument(authz.clone())
-            .await
-        {
-            return Err(error(StatusCode::FORBIDDEN, "Unauthorized Access"));
-        }
+            .await?;
         let load = tracing::info_span!("db.load");
         let summaries = db::service_identity::get_cached_summaries(org)
             .instrument(load.clone())
@@ -687,8 +684,16 @@ pub async fn envs(ctx: &Context, params: &BTreeMap<String, String>) -> Result<Va
     };
     let enrich = tracing::info_span!("enrich");
     let envs = enrich.in_scope(|| env_options(&rows, &ctx.scope_labels(), versions.as_deref()));
-    let mut result = json!({"envs":envs,"can_edit":access::endpoint(&ctx.org, &ctx.user, "PUT")
-            .instrument(tracing::info_span!("authz.filter")).await});
+    let can_edit = access::try_endpoint(&ctx.org, &ctx.user, "PUT")
+        .instrument(tracing::info_span!("authz.filter"))
+        .await
+        .map_err(|err| {
+            crate::authz::unavailable::unavailable_response(
+                crate::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            )
+        })?;
+    let mut result = json!({"envs":envs,"can_edit":can_edit});
     if let (Some(place), Some(counts)) = (place, &versions) {
         let (services, versions) =
             enrich.in_scope(|| scope_counts(&rows, place, params.get("service"), counts));
@@ -959,6 +964,18 @@ pub async fn delete_version(ctx: &Context, key: &str) -> Result<Value, Response>
 
 pub fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
+}
+
+/// The `service_streams` endpoint permission: 403 when denied, 503 when OpenFGA cannot answer.
+pub async fn require_endpoint(org: &str, user: &str, method: &str) -> Result<(), Response> {
+    match access::try_endpoint(org, user, method).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(error(StatusCode::FORBIDDEN, "Unauthorized Access")),
+        Err(err) => Err(crate::authz::unavailable::unavailable_response(
+            crate::authz::unavailable::SITE_PERMISSION_CHECK,
+            err,
+        )),
+    }
 }
 
 pub fn unavailable(error: impl std::fmt::Display) -> Response {

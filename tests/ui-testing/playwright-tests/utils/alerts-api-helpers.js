@@ -59,6 +59,14 @@ function simpleAlert(name) {
   };
 }
 
+/** simpleAlert with a SQL query in place of the custom conditions. */
+function sqlAlert(name) {
+  const alert = simpleAlert(name);
+  alert.query_condition.type = 'sql';
+  alert.query_condition.sql = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" GROUP BY ts`;
+  return alert;
+}
+
 /** A grouped alert with the per-group opt-in ON (the M-10 "any breaching group" shape). */
 function multiAlert(name) {
   const a = simpleAlert(name);
@@ -226,13 +234,16 @@ async function requireAlertId(page, name) {
   return id;
 }
 
-/** Creates `payload`, throws unless the create answers 200, and returns the new alert's id. */
-async function createAlertForId(page, payload) {
-  const response = await createAlert(page, payload);
+/** Creates `payload` in `folderId`, throws unless the create answers 200, and returns the new alert's id. */
+async function createAlertForId(page, payload, folderId = 'default') {
+  const response = await api(page, 'post', `${urls().v2}/alerts?folder=${folderId}`, payload);
   if (response.status() !== 200) {
     throw new Error(`createAlertForId: "${payload.name}" -> ${response.status()}: ${await response.text()}`);
   }
-  return requireAlertId(page, payload.name);
+  if (folderId === 'default') return requireAlertId(page, payload.name);
+  const id = await findAlertIdInFolder(page, payload.name, folderId);
+  if (!id) throw new Error(`createAlertForId: "${payload.name}" is absent from folder ${folderId}`);
+  return id;
 }
 
 /**
@@ -442,7 +453,7 @@ function isFiringOutcome(outcome) {
 module.exports = {
   BASE, STREAM, SINK, TMPL, DEST,
   uniq, urls, api,
-  simpleAlert, multiAlert, groupedSimpleAlert, realtimeAlert, cronAlert,
+  simpleAlert, sqlAlert, multiAlert, groupedSimpleAlert, realtimeAlert, cronAlert,
   cityConditionAlert, firstRunFiringAlert, requireAlertId, createAlertForId,
   compositeAlert, validateComposite, getCompositeReferences,
   createChildAlerts, createCompositeAlert, deleteAlertsCascade,

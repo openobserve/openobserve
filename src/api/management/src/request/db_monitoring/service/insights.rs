@@ -73,6 +73,18 @@ pub(crate) async fn read_query_insights_response(
             Some(read_server_metrics_body(org, user, &metrics_q, prologue).await)
         },);
 
+    // An OpenFGA outage fails the request; as a section flag it would read as "nothing captured".
+    #[cfg(feature = "enterprise")]
+    let plans = match plans {
+        Err(outage) if is_authz_unavailable(&outage) => return outage,
+        plans => plans,
+    };
+    #[cfg(feature = "enterprise")]
+    let server_metrics = match server_metrics {
+        Some(Err(outage)) if is_authz_unavailable(&outage) => return outage,
+        metrics => metrics,
+    };
+
     // A denial on BOTH sections is a denial of the request: returning 200 with
     // two nulls would let the page render "nothing captured" over a permission
     // problem. One section failing is a section flag — the other still answers.

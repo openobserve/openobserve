@@ -321,7 +321,7 @@ pub async fn prepare(
             ctx.now,
         )
     };
-    let can_write = super::may_write(&org, &admitted).await;
+    let can_write = super::may_write(&org, &admitted).await?;
     let cap = if can_write { ACCESS_ROLE } else { ACCESS_READ };
     let access = match (mode, existing.as_ref()) {
         // Kept under an admin's limit too, so lifting it gives back what the person approved.
@@ -435,7 +435,7 @@ pub async fn allow(
     if claims.signed_in_at <= admitted.policy.signed_in_after {
         return Ok(Allowed::Expired);
     }
-    let can_write = super::may_write(&claims.org, &admitted).await;
+    let can_write = super::may_write(&claims.org, &admitted).await?;
     let grant_id = grant::grant_id(&claims.client_id);
     let key = grant::grant_key(&claims.org, user_id, &grant_id)?;
     let remote = remote_machine && claims.mode == Mode::Full && claims.app_class == AppClass::Local;

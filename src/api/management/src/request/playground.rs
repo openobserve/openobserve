@@ -26,7 +26,7 @@ use db::authz::set_ownership;
 use futures::StreamExt;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{ReadCheck, UserEmail, UserReads, first_unreadable, is_ofga_object_visible},
+    auth::{ReadCheck, UserEmail, UserReads, is_ofga_object_visible, try_first_unreadable},
     llm_evaluations::{
         experiments::runner::render_prompt,
         playground::{self, PlaygroundError},
@@ -120,7 +120,9 @@ async fn require_snapshot_visibility(
                 Err(MetaHttpResponse::not_found("Playground snapshot not found"))
             }
         }
-        Err(error) => Err(MetaHttpResponse::forbidden(error.to_string())),
+        Err(error) => Err(openobserve_core::authz::unavailable::list_error_response(
+            &error,
+        )),
     }
 }
 
@@ -136,16 +138,13 @@ async fn require_provider_visibility(
     provider_id: &str,
     user_id: &str,
 ) -> Result<(), Response> {
-    if (UserReads { org_id, user_id })
-        .can_read("providers", provider_id)
-        .await
-    {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden(
-            "Not allowed to use this provider",
-        ))
-    }
+    let answer = (UserReads { org_id, user_id })
+        .try_can_read("providers", provider_id)
+        .await;
+    openobserve_core::authz::unavailable::require_permission(
+        answer,
+        "Not allowed to use this provider",
+    )
 }
 
 /// Confirm the caller may use every scorer before resolving or invoking any of
@@ -164,11 +163,15 @@ async fn require_scorer_visibility(
         .iter()
         .map(|id| ("scorers", id.as_str()))
         .collect();
-    match first_unreadable(&scorers, &UserReads { org_id, user_id }).await {
-        Some((_, hidden_id)) => Err(MetaHttpResponse::not_found(format!(
+    match try_first_unreadable(&scorers, &UserReads { org_id, user_id }).await {
+        Ok(Some((_, hidden_id))) => Err(MetaHttpResponse::not_found(format!(
             "Scorer '{hidden_id}' not found"
         ))),
-        None => Ok(()),
+        Ok(None) => Ok(()),
+        Err(e) => Err(openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            e,
+        )),
     }
 }
 
@@ -181,11 +184,15 @@ async fn require_scorer_provider_visibility(
     let providers: Vec<_> = judge_provider_ids(scorers)
         .map(|id| ("providers", id))
         .collect();
-    match first_unreadable(&providers, &UserReads { org_id, user_id }).await {
-        Some(_) => Err(MetaHttpResponse::forbidden(
+    match try_first_unreadable(&providers, &UserReads { org_id, user_id }).await {
+        Ok(Some(_)) => Err(MetaHttpResponse::forbidden(
             "Not allowed to use a provider configured by this scorer",
         )),
-        None => Ok(()),
+        Ok(None) => Ok(()),
+        Err(e) => Err(openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            e,
+        )),
     }
 }
 

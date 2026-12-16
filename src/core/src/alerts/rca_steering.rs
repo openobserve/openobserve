@@ -44,7 +44,6 @@ use o2_enterprise::enterprise::{
     alerts::rca_service,
 };
 use serde::Serialize;
-use utoipa::ToSchema;
 
 use super::{
     rca_runs::{self, count_run_end},
@@ -75,14 +74,14 @@ pub struct SteerRequest {
 }
 
 /// The steer route's 201 body; `steer.status` may be `rejected`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SteerOutcome {
     pub steer: SteerRecord,
     pub run_state: RunState,
 }
 
 /// The question a paused run waits on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpenQuestion {
     pub question_id: String,
     pub question: String,
@@ -93,7 +92,7 @@ pub struct OpenQuestion {
 }
 
 /// The steering route's body.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SteeringView {
     /// The run's rows in `created_at` order, merged with what the transcript shows.
     pub items: Vec<SteerRecord>,
