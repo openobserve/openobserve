@@ -273,7 +273,12 @@ pub struct UserEmail {
 /// A per-object GET check, taken as a trait so tests can stand in for OpenFGA.
 #[cfg(feature = "enterprise")]
 pub trait ReadCheck {
-    fn can_read(&self, resource: &str, object_id: &str) -> impl Future<Output = bool> + Send;
+    /// An OpenFGA outage is `Err`, kept apart from a deny.
+    fn try_can_read(
+        &self,
+        resource: &str,
+        object_id: &str,
+    ) -> impl Future<Output = Result<bool, crate::authz::unavailable::AuthzUnavailable>> + Send;
 }
 
 /// One user's reads in one org, checked as the `GET /{org}/{resource}/{id}` routes check them.
@@ -285,8 +290,12 @@ pub struct UserReads<'a> {
 
 #[cfg(feature = "enterprise")]
 impl ReadCheck for UserReads<'_> {
-    async fn can_read(&self, resource: &str, object_id: &str) -> bool {
-        check_permissions(
+    async fn try_can_read(
+        &self,
+        resource: &str,
+        object_id: &str,
+    ) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+        try_check_permissions(
             object_id,
             self.org_id,
             self.user_id,
@@ -899,7 +908,7 @@ pub async fn check_permissions(
     false
 }
 
-/// Returns false if Auth fails
+/// False if Auth fails, an OpenFGA outage included; [`try_check_permissions`] keeps it apart.
 #[cfg(feature = "enterprise")]
 #[allow(clippy::too_many_arguments)]
 pub async fn check_permissions(
@@ -913,71 +922,114 @@ pub async fn check_permissions(
     use_self_context: bool,
     use_self_parent: bool,
 ) -> bool {
-    if !is_root_user(user_id) {
-        let user: config::meta::user::User = match get_user(Some(org_id), user_id).await {
-            Some(user) => user.clone(),
-            None => return false,
-        }
-        .clone();
-
-        // user_id here is generally safe because it comes from the `user_id` request header,
-        // which the auth middleware sets to the DB-resolved email. However, we use user.email
-        // directly to avoid any inconsistency between the input identifier and the canonical
-        // DB email (e.g. casing differences or aliased identifiers).
-        return crate::authz::check_permissions(
-            &user.email,
-            AuthExtractor {
-                auth: "".to_string(),
-                method: method.to_string(),
-                o2_type: format!(
-                    "{}:{}",
-                    OFGA_MODELS
-                        .get(object_type)
-                        .map_or(object_type, |model| model.key),
-                    object_id
-                ),
-                org_id: org_id.to_string(),
-                bypass_check: false,
-                parent_id: parent_id.unwrap_or("").to_string(),
-                use_all_org,
-                use_self_context,
-                use_self_parent,
-                feature: None,
-            },
-            user.role,
-            user.is_external,
-        )
-        .await;
-    }
-    true
+    try_check_permissions(
+        object_id,
+        org_id,
+        user_id,
+        object_type,
+        method,
+        parent_id,
+        use_all_org,
+        use_self_context,
+        use_self_parent,
+    )
+    .await
+    .unwrap_or_else(|err| {
+        crate::authz::list::record_error_denial(err.reason);
+        false
+    })
 }
 
-/// The first object `reads` refuses, asking once per distinct trimmed id.
+#[cfg(not(feature = "enterprise"))]
+#[allow(clippy::too_many_arguments)]
+pub async fn try_check_permissions(
+    _object_id: &str,
+    _org_id: &str,
+    _user_id: &str,
+    _object_type: &str,
+    _method: &str,
+    _parent_id: Option<&str>,
+    _use_all_org: bool,
+    _use_self_context: bool,
+    _use_self_parent: bool,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    Ok(false)
+}
+
+/// [`check_permissions`] that answers an OpenFGA outage as `Err`; a user outside the org is
+/// `Ok(false)`.
 #[cfg(feature = "enterprise")]
-pub async fn first_unreadable<'a>(
+#[allow(clippy::too_many_arguments)]
+pub async fn try_check_permissions(
+    object_id: &str,
+    org_id: &str,
+    user_id: &str,
+    object_type: &str,
+    method: &str,
+    parent_id: Option<&str>,
+    use_all_org: bool,
+    use_self_context: bool,
+    use_self_parent: bool,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    if is_root_user(user_id) {
+        return Ok(true);
+    }
+    let Some(user) = get_user(Some(org_id), user_id).await else {
+        return Ok(false);
+    };
+    // The stored email, not the header's user id, so casing or an alias cannot change the answer.
+    crate::authz::try_check_permissions(
+        &user.email,
+        AuthExtractor {
+            auth: "".to_string(),
+            method: method.to_string(),
+            o2_type: format!(
+                "{}:{}",
+                OFGA_MODELS
+                    .get(object_type)
+                    .map_or(object_type, |model| model.key),
+                object_id
+            ),
+            org_id: org_id.to_string(),
+            bypass_check: false,
+            parent_id: parent_id.unwrap_or("").to_string(),
+            use_all_org,
+            use_self_context,
+            use_self_parent,
+            feature: None,
+        },
+        user.role,
+        user.is_external,
+    )
+    .await
+}
+
+/// The first object `reads` refuses, asking once per distinct trimmed id; an outage is `Err`.
+#[cfg(feature = "enterprise")]
+pub async fn try_first_unreadable<'a, R: ReadCheck + Sync>(
     objects: &[(&'static str, &'a str)],
-    reads: &impl ReadCheck,
-) -> Option<(&'static str, &'a str)> {
+    reads: &R,
+) -> Result<Option<(&'static str, &'a str)>, crate::authz::unavailable::AuthzUnavailable> {
     let mut asked = std::collections::HashSet::new();
     for &(resource, id) in objects {
         let id = id.trim();
-        if asked.insert((resource, id)) && !reads.can_read(resource, id).await {
-            return Some((resource, id));
+        if asked.insert((resource, id)) && !reads.try_can_read(resource, id).await? {
+            return Ok(Some((resource, id)));
         }
     }
-    None
+    Ok(None)
 }
 
 // OSS has no folder boundary to cross, so this allows where the `check_permissions`
 // stub above denies: there is no folder ACL to consult, not a failed lookup.
 #[cfg(not(feature = "enterprise"))]
-pub async fn check_folder_write_permissions(
+pub async fn try_check_folder_write_permissions(
     _org_id: &str,
     _user_id: &str,
     _folder_type: &str,
     _folder_id: &str,
-) -> bool {
-    true
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 /// A source-folder check proves the caller may take the object out, never that
@@ -987,13 +1039,13 @@ pub async fn check_folder_write_permissions(
 /// object into a folder is authorized the same way whether it arrives by
 /// create, move or clone.
 #[cfg(feature = "enterprise")]
-pub async fn check_folder_write_permissions(
+pub async fn try_check_folder_write_permissions(
     org_id: &str,
     user_id: &str,
     folder_type: &str,
     folder_id: &str,
-) -> bool {
-    check_permissions(
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    try_check_permissions(
         folder_id,
         org_id,
         user_id,
@@ -1374,11 +1426,15 @@ mod tests {
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn test_check_folder_write_permissions_non_enterprise_allows() {
-        let result =
-            check_folder_write_permissions("test_org", "test_user", "alert_folders", "dst_folder")
-                .await;
+        let result = try_check_folder_write_permissions(
+            "test_org",
+            "test_user",
+            "alert_folders",
+            "dst_folder",
+        )
+        .await;
 
-        assert!(result);
+        assert_eq!(result, Ok(true));
     }
 
     #[test]

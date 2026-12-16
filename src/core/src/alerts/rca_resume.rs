@@ -27,7 +27,6 @@ use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
 use sea_orm::ConnectionTrait;
 use serde::Serialize;
 use serde_json::{Value, json};
-use utoipa::ToSchema;
 
 use super::{
     rca_runs::{
@@ -53,7 +52,7 @@ const NOT_RESUMABLE_CODES: [&str; 6] = [
 ];
 
 /// A step of the source run, as the thread names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResumeStep {
     /// 1-based, as the thread numbers the run's steps.
     pub index: u32,

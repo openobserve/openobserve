@@ -28,7 +28,7 @@ use o2_enterprise::enterprise::{
         sweep::{FeedInput, ReadAs},
     },
 };
-use openobserve_core::autoobserve::incidents;
+use openobserve_core::{authz::list::AuthzLatch, autoobserve::incidents};
 
 use super::{LiveDigest, decisions, readable_subjects, run_read_by};
 
@@ -53,8 +53,11 @@ async fn read(at: ReadAs) -> anyhow::Result<FeedInput> {
     };
     let (deps, filter) = (&deps, &filter);
     let at = &at;
+    let latch = AuthzLatch::default();
+    let subjects_latch = &latch;
     let items = every_page(|page| async move {
-        let readable = |subjects| readable_subjects(&at.org_id, &at.user_id, subjects);
+        let readable =
+            |subjects| readable_subjects(&at.org_id, &at.user_id, subjects, subjects_latch);
         let list = api::suggestions(
             deps,
             &at.org_id,
@@ -70,7 +73,11 @@ async fn read(at: ReadAs) -> anyhow::Result<FeedInput> {
         Ok((list.suggestions, list.total))
     })
     .await?;
-    let run = run_read_by(&at.org_id, &at.user_id, at.now).await;
+    // A masked subject from an outage would read as hidden, so the pass fails and retries.
+    if let Some(err) = latch.failure() {
+        return Err(err.into());
+    }
+    let run = run_read_by(&at.org_id, &at.user_id, at.now).await?;
     let calibration_run_at = run.as_ref().map(|run| run.emitted_at);
     let calibration_open = match &run {
         Some(run) => LiveDigest

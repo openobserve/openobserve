@@ -170,14 +170,13 @@ pub async fn extract_patterns(
             }
             Err(e) => {
                 log::error!("[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}");
-                // The audit middleware skips failures other than 403, so record this one here.
-                let code = e.http_status();
-                if code != axum::http::StatusCode::FORBIDDEN.as_u16() {
+                let response = map_error_to_http_response(&e, Some(trace_id.clone()));
+                if audits_own_failure(&response) {
                     audit::report_http(
                         user_id.clone(),
                         org_id.clone(),
                         trace_id.clone(),
-                        code,
+                        e.http_status(),
                         Some(e.to_string()),
                         method.to_string(),
                         uri.path().to_string(),
@@ -186,7 +185,7 @@ pub async fn extract_patterns(
                     )
                     .await;
                 }
-                map_error_to_http_response(&e, Some(trace_id.clone()))
+                response
             }
         }
     }
@@ -212,6 +211,12 @@ fn with_audit_trace(mut response: Response, trace_id: String) -> Response {
     response
 }
 
+/// The audit middleware records a 403 and an authz outage itself and skips other failures.
+#[cfg(any(feature = "enterprise", test))]
+fn audits_own_failure(response: &Response) -> bool {
+    response.status() != axum::http::StatusCode::FORBIDDEN && !super::is_authz_outage(response)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -231,5 +236,19 @@ mod tests {
 
         let json = serde_json::to_string(&search_req).unwrap();
         assert!(json.contains("SELECT"));
+    }
+
+    #[test]
+    fn only_a_failure_the_audit_middleware_skips_is_audited_by_the_handler() {
+        use openobserve_core::authz::unavailable::{UnavailableReason, authz_unavailable_response};
+
+        use crate::common::meta::http::HttpResponse;
+
+        let outage = authz_unavailable_response(UnavailableReason::Timeout.into());
+        assert!(!super::audits_own_failure(&outage));
+        assert!(!super::audits_own_failure(&HttpResponse::forbidden("no")));
+        assert!(super::audits_own_failure(&HttpResponse::internal_error(
+            "boom"
+        )));
     }
 }

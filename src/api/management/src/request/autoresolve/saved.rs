@@ -30,7 +30,8 @@ use infra::db::get_orm_client_rw;
 use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
 use openobserve_core::{
     alerts::alert::{self, AlertError},
-    auth::check_permissions,
+    auth::try_check_permissions,
+    authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
     autoresolve::{
         corrections,
         saved::{self, AttachInput, SavedError, SavedInput},
@@ -42,8 +43,8 @@ use svix_ksuid::Ksuid;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{
-    CallerAlerts, autoresolve_error, connection_refusal, disabled, failed, parse_body, reasoned,
-    refusal,
+    CallerAlerts, autoresolve_error, connection_refusal, db_failed, disabled, failed, parse_body,
+    reasoned, refusal,
     runs::{StartedRun, approve_error},
 };
 use crate::{
@@ -611,10 +612,13 @@ async fn guard_alert_update(org_id: &str, user_id: &str, alert_id: &str) -> Resu
         Err(e) => return Err(failed("read alert", e)),
     };
     let folder = Some(folder.folder_id.as_str());
-    let allowed = check_permissions(
+    let allowed = try_check_permissions(
         alert_id, org_id, user_id, "alerts", "PUT", folder, false, true, false,
     );
-    if !allowed.await {
+    let allowed = allowed
+        .await
+        .map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))?;
+    if !allowed {
         let message = "You cannot update this alert.".to_string();
         return Err(reasoned(
             StatusCode::FORBIDDEN,
@@ -631,7 +635,7 @@ async fn guard_alert_update(org_id: &str, user_id: &str, alert_id: &str) -> Resu
 fn saved_error(context: &str, e: SavedError) -> Response {
     let (message, reason) = (e.to_string(), e.reason());
     let (status, more) = match e {
-        SavedError::Db(e) => return failed(context, e),
+        SavedError::Db(e) => return db_failed(context, &e),
         SavedError::Run(e) => return autoresolve_error(context, e),
         SavedError::Connections(e) => return connection_refusal(context, e),
         SavedError::NoPermission {
