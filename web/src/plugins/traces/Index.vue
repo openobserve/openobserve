@@ -582,6 +582,7 @@ import {
 } from "@/utils/traces/tracesScope";
 import { isTextType } from "@/utils/traces/tracesGroups";
 import { isAuthoredStatement, streamTextTarget } from "@/utils/query/freeTextFilter";
+import { showsColumn } from "./tracesUrlState";
 import useTracesFieldSource, {
   buildTracesFieldList,
 } from "@/components/common/fieldPanel/useTracesFieldSource";
@@ -686,7 +687,6 @@ const {
   syncUrlViewState,
   copyTracesUrl,
   formatTracesMetaData,
-  setServiceColors,
   loadLocalLogFilterField,
   updatedLocalLogFilterField,
   loadTracesParser,
@@ -844,6 +844,15 @@ const fieldSource = useTracesFieldSource({
   onColumnsChange: async () => {
     await nextTick();
     rebuildColumns();
+    const { resultGrid } = searchObj.meta;
+    if (
+      resultGrid.sortBy &&
+      !showsColumn(resultGrid.sortBy, searchObj.data.stream.selectedFields)
+    ) {
+      Object.assign(resultGrid, { sortBy: "start_time", sortOrder: "desc" });
+      // A trace lookup still in flight starts its own search, which reads this sort.
+      if (searchResultRef.value && !traceLookup) runQueryOnSort();
+    }
   },
   onGroupByChange: (field: string) => onGroupByChange(field),
 });
@@ -1778,10 +1787,6 @@ async function getQueryData(
 
       const formattedHits =
         searchObj.meta.searchMode === "traces" ? formatTracesMetaData(rawHits) : rawHits;
-
-      if (searchObj.meta.searchMode === "spans") {
-        setServiceColors(rawHits);
-      }
 
       isLLMSpanPresent.value =
         (isFirstWrite ? false : isLLMSpanPresent.value) ||
@@ -3377,6 +3382,8 @@ const applyStreamChange = async (newStream: string, run = false) => {
       query: b64EncodeUnicode(""),
     };
     delete query.columns;
+    delete query.sort_by;
+    delete query.sort_order;
     router.push({ query });
   }
   await onChangeStream(run);

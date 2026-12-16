@@ -8750,6 +8750,49 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(mockSearchObj.data.groupsRequest?.key).toBe("http_method");
       });
 
+      const hideColumns = async (...names: string[]) => {
+        for (const name of names) wrapper.vm.fieldSource.toggleColumn({ name });
+        await flushPromises();
+      };
+
+      it.each([
+        ["after a search", false],
+        ["while a search is still running", true],
+      ])("re-runs with the default sort when the sorted column is hidden %s", async (_, busy) => {
+        await mountSql();
+        const { handlers } = await runSql('SELECT * FROM "default"');
+        if (!busy) await finish(handlers, [{ trace_id: "t1" }]);
+        expect(mockSearchObj.loading).toBe(busy);
+        mockSearchObj.data.stream.selectedFields = ["service_name", "duration", "http_method"];
+        Object.assign(mockSearchObj.meta.resultGrid, { sortBy: "duration", sortOrder: "asc" });
+        mockFetchQueryDataWithHttpStream.mockClear();
+        mockCancelStreamQueryBasedOnRequestId.mockClear();
+
+        await hideColumns("http_method");
+        expect(mockSearchObj.meta.resultGrid.sortBy).toBe("duration");
+        expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+
+        await hideColumns("duration");
+        expect(mockSearchObj.meta.resultGrid).toMatchObject({
+          sortBy: "start_time",
+          sortOrder: "desc",
+        });
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
+        expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledTimes(busy ? 1 : 0);
+      });
+
+      it("resets the sort without starting a search when no results are shown", async () => {
+        await mountSql();
+        wrapper.vm.searchResultRef = null;
+        mockSearchObj.data.stream.selectedFields = ["service_name", "duration"];
+        Object.assign(mockSearchObj.meta.resultGrid, { sortBy: "duration", sortOrder: "asc" });
+        mockFetchQueryDataWithHttpStream.mockClear();
+
+        await hideColumns("duration");
+        expect(mockSearchObj.meta.resultGrid.sortBy).toBe("start_time");
+        expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+      });
+
       it("opening a group runs the filtered span list at once, even with auto-run off", async () => {
         await mountSql();
         mockSearchObj.meta.groupBy = "service_name";
