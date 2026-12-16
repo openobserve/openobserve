@@ -49,7 +49,6 @@ pub static ARR_ZIP_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
 
 /// arrzip function for datafusion
 pub fn arr_zip_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
-    log::debug!("Inside arrzip");
     if args.len() != 3 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(

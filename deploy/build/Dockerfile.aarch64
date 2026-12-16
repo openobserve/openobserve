@@ -26,7 +26,7 @@ RUN mkdir -p /openobserve/target/release/
 ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
   CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
-RUN --mount=type=cache,target=/root/.cache/sccache cargo build --release --features mimalloc --target aarch64-unknown-linux-gnu \
+RUN --mount=type=cache,target=/root/.cache/sccache cargo build --release --features mimalloc-override --target aarch64-unknown-linux-gnu \
   && sccache --show-stats
 RUN mv /openobserve/target/aarch64-unknown-linux-gnu/release/openobserve /openobserve/target/release/openobserve
 

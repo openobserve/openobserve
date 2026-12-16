@@ -166,7 +166,7 @@ jobs:
 
       - name: Build and run binary
         run: |
-          cargo build --features mimalloc --profile release-profiling --target x86_64-unknown-linux-gnu
+          cargo build --features mimalloc-override --profile release-profiling --target x86_64-unknown-linux-gnu
           mkdir -p bin
           mv target/x86_64-unknown-linux-gnu/release-profiling/openobserve bin/openobserve
 
@@ -273,7 +273,7 @@ jobs:
 
       - name: Build and run binary
         run: |
-          cargo build --features mimalloc --profile release-profiling --target aarch64-unknown-linux-gnu
+          cargo build --features mimalloc-override --profile release-profiling --target aarch64-unknown-linux-gnu
           mkdir -p bin
           mv target/aarch64-unknown-linux-gnu/release-profiling/openobserve bin/openobserve
 

@@ -24,7 +24,7 @@ RUN mkdir -p /openobserve/target/release/
 ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
   CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
-RUN cargo build --profile release-prod --features mimalloc --target aarch64-unknown-linux-gnu
+RUN cargo build --profile release-prod --features mimalloc-override --target aarch64-unknown-linux-gnu
 RUN mv /openobserve/target/aarch64-unknown-linux-gnu/release-prod/openobserve /openobserve/target/release/openobserve
 
 FROM public.ecr.aws/debian/debian:trixie-slim AS runtime
