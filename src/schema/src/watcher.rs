@@ -26,12 +26,8 @@ use arrow_schema::Schema;
 use async_trait::async_trait;
 use common::infra::config::ORGANIZATIONS;
 use config::{
-    cluster::LOCAL_NODE_ID,
-    get_config,
-    ider::SnowflakeIdGenerator,
-    is_local_disk_storage,
-    meta::stream::StreamType,
-    utils::{json, time::now_micros},
+    cluster::LOCAL_NODE_ID, get_config, ider::SnowflakeIdGenerator, is_local_disk_storage,
+    meta::stream::StreamType, utils::json,
 };
 use infra::{
     cache,
@@ -122,13 +118,7 @@ async fn watch(
                     0
                 };
                 drop(r);
-                let ts_range = if ev_start_dt == 0 && prev_start_dt == 0 {
-                    None
-                } else if ev_start_dt == 0 || (prev_start_dt > 0 && ev_start_dt > prev_start_dt) {
-                    Some((prev_start_dt, now_micros()))
-                } else {
-                    Some((ev_start_dt, now_micros()))
-                };
+                let ts_range = version_range(ev_start_dt, prev_start_dt);
 
                 let mut schema_versions =
                     match db::list_values_by_start_dt(&format!("{ev_key}/"), ts_range).await {
@@ -361,6 +351,16 @@ async fn flush_cache_for_stream(
     Ok(())
 }
 
+fn version_range(event: i64, previous: i64) -> Option<(i64, i64)> {
+    if event == 0 && previous == 0 {
+        None
+    } else if event == 0 || (previous > 0 && event > previous) {
+        Some((previous, i64::MAX))
+    } else {
+        Some((event, i64::MAX))
+    }
+}
+
 /// The schema version a delete event removes; 0 means the whole stream.
 fn deleted_start_dt(columns: &[&str], ev_start_dt: Option<i64>) -> i64 {
     match columns.get(3) {
@@ -391,6 +391,16 @@ mod tests {
     }
 
     fn ignore(_: &str, _: StreamType, _: &str) {}
+
+    #[test]
+    fn widening_watch_refresh_includes_future_versions() {
+        let now = config::utils::time::now_micros();
+        let future = now + 3_600_000_000;
+        for (event, previous) in [(now, future), (future, now), (0, future)] {
+            let (start, end) = version_range(event, previous).unwrap();
+            assert!(start <= future && end > future);
+        }
+    }
 
     #[test]
     fn only_a_delete_without_a_version_removes_the_whole_stream() {

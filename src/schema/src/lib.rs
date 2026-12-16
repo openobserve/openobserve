@@ -738,7 +738,6 @@ pub async fn check_for_schema(
         inferred_schema.fields.len(),
     )?;
 
-    let mut need_insert_new_latest = false;
     let is_new = schema.schema().fields().is_empty();
     if !is_new {
         let (is_schema_changed, field_datatype_delta) =
@@ -772,16 +771,6 @@ pub async fn check_for_schema(
                 Some(inferred_schema),
             ));
         }
-        if !field_datatype_delta.is_empty() {
-            // check if the min_ts < current_version_created_at
-            let schema_metadata = schema.schema().metadata();
-            if let Some(start_dt) = schema_metadata.get("start_dt") {
-                let created_at = start_dt.parse().unwrap_or_default();
-                if record_ts <= created_at {
-                    need_insert_new_latest = true;
-                }
-            }
-        }
     }
 
     // slow path
@@ -800,20 +789,6 @@ pub async fn check_for_schema(
         is_schema_changed: false,
         types_delta: None,
     });
-
-    // if need_insert_new_latest, create a new version with start_dt = now
-    if need_insert_new_latest {
-        // The version stored at record_ts stays older than latest (picked by start time), so
-        // merge the widened schema at now too; handle_diff_schema's cache check would skip it.
-        let _ = db::schema::merge_with_change(
-            org_id,
-            stream_name,
-            stream_type,
-            &inferred_schema,
-            Some(now_micros()),
-        )
-        .await?;
-    }
 
     Ok((ret, Some(inferred_schema)))
 }
@@ -857,19 +832,6 @@ pub async fn handle_diff_schema(
         return Ok(None);
     }
     drop(read_cache);
-
-    // first update thread cache
-    if is_new {
-        let mut metadata = HashMap::with_capacity(1);
-        metadata.insert("created_at".to_string(), record_ts.to_string());
-        if is_derived {
-            metadata.insert("is_derived".to_string(), "true".to_string());
-        }
-        stream_schema_map.insert(
-            stream_name.to_string(),
-            SchemaCache::new(inferred_schema.clone().with_metadata(metadata)),
-        );
-    }
 
     let mut retries = 0;
     let mut err: Option<anyhow::Error> = None;
@@ -947,9 +909,13 @@ pub async fn handle_diff_schema(
             stream_type,
             &final_schema,
             &stream_setting,
-            stream_schema_map
-                .get(stream_name)
-                .map(|schema| schema.schema().as_ref()),
+            if is_new {
+                Some(inferred_schema)
+            } else {
+                stream_schema_map
+                    .get(stream_name)
+                    .map(|schema| schema.schema().as_ref())
+            },
             cfg.limit.schema_max_fields_to_enable_uds,
         )
         .await
@@ -1205,6 +1171,7 @@ mod tests {
 
     use arrow_schema::DataType;
     use config::meta::stream::StreamPartition;
+    use serde_json::json;
 
     #[test]
     fn advisor_streams_refuse_a_retention_below_the_seeded_floor() {
@@ -1973,62 +1940,170 @@ mod tests {
         infer_json_schema_from_map("test", stream_type, value_iter).unwrap();
     }
 
-    /// Latest is picked by start time, so a back-filled widening must also store a
-    /// widened version at now, or readers cast new data to the old narrower type.
-    #[tokio::test]
-    async fn backfilled_widening_keeps_the_latest_schema_widened() {
-        infra::db::create_table().await.unwrap();
-        let org_name = format!("backfill_{}", now_micros());
-        let stream_name = "backfill_widening";
-        let now = now_micros();
-        let backfilled = now - 48 * 60 * 60 * 1_000_000;
-
-        let mut map: HashMap<String, SchemaCache> = HashMap::new();
-        let current: json::Value =
-            json::from_str(&format!(r#"{{"code": 200, "_timestamp": {now}}}"#)).unwrap();
-        let (evolution, _) = check_for_schema(
-            &org_name,
-            stream_name,
-            StreamType::Logs,
-            &mut map,
-            vec![current.as_object().unwrap()],
-            now,
-            false,
-        )
-        .await
-        .unwrap();
-        assert!(evolution.is_schema_changed);
-
-        let backfill: json::Value =
-            json::from_str(&format!(r#"{{"code": "E0", "_timestamp": {backfilled}}}"#)).unwrap();
+    async fn ingest(
+        org: &str,
+        cache: &mut HashMap<String, SchemaCache>,
+        ts: i64,
+        mut record: Value,
+    ) -> Result<SchemaEvolution> {
+        record["_timestamp"] = ts.into();
         check_for_schema(
-            &org_name,
-            stream_name,
+            org,
+            "widening",
             StreamType::Logs,
-            &mut map,
-            vec![backfill.as_object().unwrap()],
-            backfilled,
+            cache,
+            vec![record.as_object().unwrap()],
+            ts,
             false,
         )
         .await
-        .unwrap();
+        .map(|(evolution, _)| evolution)
+    }
 
-        let latest = infra::schema::get_from_db(&org_name, stream_name, StreamType::Logs)
+    async fn versions(org: &str, cache: &HashMap<String, SchemaCache>) -> Vec<(i64, Schema)> {
+        let key = infra::schema::mk_key(org, StreamType::Logs, "widening");
+        let rows = infra::db::get_db()
+            .await
+            .list_values_by_start_dt(&key, Some((1, i64::MAX)))
             .await
             .unwrap();
+        let versions: Vec<_> = rows
+            .into_iter()
+            .map(|(ts, value)| {
+                let mut schemas: Vec<Schema> = json::from_slice(&value).unwrap();
+                (ts, schemas.pop().unwrap())
+            })
+            .collect();
+        let latest = &versions.last().unwrap().1;
         assert_eq!(
-            latest.field_with_name("code").unwrap().data_type(),
-            &DataType::Utf8,
-            "the latest schema version must carry the widened type"
+            &infra::schema::get_from_db(org, "widening", StreamType::Logs)
+                .await
+                .unwrap(),
+            latest
         );
-        let start_dt = latest
-            .metadata()
-            .get("start_dt")
-            .and_then(|value| value.parse::<i64>().ok())
-            .unwrap_or_default();
+        assert_eq!(cache["widening"].schema().as_ref(), latest);
+        assert_eq!(
+            infra::schema::get_stream_schema_from_cache(org, "widening", StreamType::Logs)
+                .await
+                .as_ref(),
+            Some(latest)
+        );
+        for (idx, (ts, schema)) in versions.iter().enumerate() {
+            assert_eq!(infra::schema::unwrap_stream_start_dt(schema), Some(*ts));
+            assert_eq!(
+                schema.metadata().get("end_dt"),
+                versions.get(idx + 1).map(|(ts, _)| ts.to_string()).as_ref()
+            );
+        }
+        versions
+    }
+
+    #[tokio::test]
+    async fn backfilled_widening_keeps_the_latest_schema_widened() -> Result<()> {
+        infra::db::create_table().await?;
+        let now = now_micros();
+        let org = format!("backfill_{now}");
+        let mut cache = HashMap::new();
+        let first = now - 1000;
+        let old = first - 1000;
+        let initial = json!({"code": 200, "status": 1});
         assert!(
-            start_dt > backfilled,
-            "a widened version at now must exist, latest starts at {start_dt}"
+            ingest(&org, &mut cache, first, initial)
+                .await?
+                .is_schema_changed
         );
+        ingest(&org, &mut cache, old, json!({"code": "E0"})).await?;
+
+        let rows = versions(&org, &cache).await;
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].0, rows[1].0), (old, first));
+        assert!(rows[2].0 > first);
+        for (ts, schema) in &rows {
+            assert_eq!(
+                schema.field_with_name("code").unwrap().data_type(),
+                if *ts == first {
+                    &DataType::Int64
+                } else {
+                    &DataType::Utf8
+                }
+            );
+            assert_eq!(schema.metadata()["created_at"], first.to_string());
+        }
+
+        let between = first + 1;
+        ingest(&org, &mut cache, between, json!({"status": "failed"})).await?;
+        let repeated = versions(&org, &cache).await;
+        assert_eq!(repeated.len(), 5);
+        assert_eq!(repeated[2].0, between);
+        assert_eq!(repeated[3].0, rows[2].0);
+        for idx in [2, 4] {
+            for name in ["code", "status"] {
+                assert_eq!(
+                    repeated[idx].1.field_with_name(name).unwrap().data_type(),
+                    &DataType::Utf8
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn widening_respects_future_and_occupied_timestamps() -> Result<()> {
+        infra::db::create_table().await?;
+        let future = now_micros() + 3_600_000_000;
+        let org = format!("future_{future}");
+        let mut cache = HashMap::new();
+        ingest(
+            &org,
+            &mut cache,
+            future,
+            json!({"a": 1, "b": 1, "c": 1, "d": 1}),
+        )
+        .await?;
+        ingest(&org, &mut cache, future - 1, json!({"a": "x"})).await?;
+        let rows = versions(&org, &cache).await;
+        assert_eq!(rows.len(), 3);
+        assert!(rows[2].0 > future);
+        ingest(&org, &mut cache, future, json!({"b": "x"})).await?;
+        let occupied = versions(&org, &cache).await;
+        assert_eq!(occupied.len(), 4);
+        assert_eq!(occupied[1], rows[1]);
+        ingest(&org, &mut cache, occupied[3].0, json!({"c": "x"})).await?;
+        let equal = versions(&org, &cache).await;
+        assert_eq!(equal.len(), 5);
+        let forward = equal[4].0 + 100;
+        ingest(&org, &mut cache, forward, json!({"d": "x"})).await?;
+        assert!(
+            !ingest(&org, &mut cache, future, json!({"d": "x"}))
+                .await?
+                .is_schema_changed
+        );
+        let rows = versions(&org, &cache).await;
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[5].0, forward);
+        for field in ["a", "b", "c", "d"] {
+            assert_eq!(
+                rows[5].1.field_with_name(field).unwrap().data_type(),
+                &DataType::Utf8
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn widening_without_a_later_timestamp_preserves_both_caches() -> Result<()> {
+        infra::db::create_table().await?;
+        let now = now_micros();
+        let org = format!("overflow_{now}");
+        let mut cache = HashMap::new();
+        ingest(&org, &mut cache, i64::MAX, json!({"a": 1})).await?;
+        let before = versions(&org, &cache).await;
+        assert!(
+            ingest(&org, &mut cache, now, json!({"a": "x"}))
+                .await
+                .is_err()
+        );
+        assert_eq!(versions(&org, &cache).await, before);
+        Ok(())
     }
 }

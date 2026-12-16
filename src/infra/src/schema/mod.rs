@@ -26,6 +26,7 @@ use config::{
     SQL_SECONDARY_INDEX_SEARCH_FIELDS, TIMESTAMP_COL_NAME, get_config,
     ider::SnowflakeIdGenerator,
     meta::{
+        meta_store::MetaStore,
         self_reporting::usage::is_user_data_stream,
         stream::{PartitionTimeLevel, StreamSettings, StreamType},
     },
@@ -37,6 +38,7 @@ use config::{
     },
 };
 use datafusion::arrow::datatypes::{DataType, Field, FieldRef, Metadata, Schema, SchemaRef};
+use sea_orm::TransactionTrait;
 use serde::Serialize;
 
 use crate::{
@@ -76,6 +78,78 @@ pub enum MergeChange {
     Unchanged,
     Created,
     Updated,
+}
+
+struct SchemaMerge {
+    latest: Schema,
+    delta: Vec<Field>,
+    change: MergeChange,
+    insert_at: Option<i64>,
+    previous: Option<Schema>,
+}
+
+impl SchemaMerge {
+    fn plan(
+        current: Option<Schema>,
+        inferred: &Schema,
+        event: Option<i64>,
+        now: i64,
+    ) -> Result<Self> {
+        let Some(mut current) = current else {
+            let start = event.unwrap_or(now);
+            let mut latest = inferred.clone();
+            if !latest.metadata.contains_key("created_at") {
+                latest.metadata.insert("created_at", start.to_string());
+            }
+            latest.metadata.insert("start_dt", start.to_string());
+            latest.metadata.remove("end_dt");
+            return Ok(Self {
+                latest,
+                delta: vec![],
+                change: MergeChange::Created,
+                insert_at: Some(start),
+                previous: None,
+            });
+        };
+        let (changed, delta, fields) = get_merge_schema_changes(&current, inferred);
+        if !changed {
+            return Ok(Self {
+                latest: current,
+                delta,
+                change: MergeChange::Unchanged,
+                insert_at: None,
+                previous: None,
+            });
+        }
+        let mut latest = Schema::new(fields).with_metadata(current.metadata.clone());
+        let widening = delta.iter().any(|f| !f.metadata().contains_key("zo_cast"));
+        let insert_at = match event.filter(|_| widening) {
+            Some(ts) => {
+                let start = unwrap_stream_start_dt(&current).unwrap_or_default();
+                let next = if ts > start {
+                    ts
+                } else {
+                    now.max(
+                        start
+                            .checked_add(1)
+                            .ok_or_else(|| Error::Message("schema timestamp overflow".into()))?,
+                    )
+                };
+                current.metadata.insert("end_dt", next.to_string());
+                latest.metadata.insert("start_dt", next.to_string());
+                latest.metadata.remove("end_dt");
+                Some(next)
+            }
+            None => None,
+        };
+        Ok(Self {
+            latest,
+            delta,
+            change: MergeChange::Updated,
+            insert_at,
+            previous: insert_at.map(|_| current),
+        })
+    }
 }
 
 pub async fn init() -> Result<()> {
@@ -667,140 +741,13 @@ pub async fn merge_with_change(
     if stream_name.is_empty() {
         return Ok(None);
     }
-    let start_dt = min_ts;
-    // build_key drops a zero start_dt, so a new schema row must get a real one
-    let create_start_dt = min_ts
-        .filter(|min_ts| *min_ts > 0)
-        .unwrap_or_else(|| Utc::now().timestamp_micros());
+    let event = min_ts.filter(|ts| *ts > 0);
     let key = mk_key(org_id, stream_type, stream_name);
-    let inferred_schema = schema.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let db = infra_db::get_db().await;
-    db.get_for_update(
-        &key.clone(),
-        infra_db::NEED_WATCH,
-        None,
-        Box::new(move |value| {
-            match value {
-                None => Ok(Some((
-                    None,
-                    Some((
-                        key,
-                        json::to_vec(&vec![{
-                            // there is no schema, just set the new schema
-                            let schema_metadata = inferred_schema.metadata();
-                            let inferred_schema = if schema_metadata.contains_key("created_at")
-                                && schema_metadata.contains_key("start_dt")
-                            {
-                                inferred_schema
-                            } else {
-                                let mut schema_metadata = inferred_schema.metadata().clone();
-                                if !schema_metadata.contains_key("created_at") {
-                                    schema_metadata.insert(
-                                        "created_at".to_string(),
-                                        create_start_dt.to_string(),
-                                    );
-                                }
-                                if !schema_metadata.contains_key("start_dt") {
-                                    schema_metadata.insert(
-                                        "start_dt".to_string(),
-                                        create_start_dt.to_string(),
-                                    );
-                                }
-                                inferred_schema.with_metadata(schema_metadata)
-                            };
-                            tx.send(Some((
-                                inferred_schema.clone(),
-                                vec![],
-                                MergeChange::Created,
-                            )))
-                            .unwrap();
-                            inferred_schema
-                        }])
-                        .unwrap()
-                        .into(),
-                        Some(create_start_dt),
-                    )),
-                ))),
-                Some(value) => {
-                    // there is schema, merge the schema
-                    // parse latest schema
-                    let mut schemas: Vec<Schema> = json::from_slice(&value)?;
-                    let latest_schema = match schemas.last_mut() {
-                        Some(s) => s,
-                        None => {
-                            return Err(Error::Message(format!(
-                                "Error parsing latest schema for schema: {key}"
-                            )));
-                        }
-                    };
-                    // merge schema
-                    let (is_schema_changed, field_datatype_delta, merged_fields) =
-                        get_merge_schema_changes(latest_schema, &inferred_schema);
-
-                    if !is_schema_changed {
-                        tx.send(Some((
-                            latest_schema.clone(),
-                            field_datatype_delta,
-                            MergeChange::Unchanged,
-                        )))
-                        .unwrap();
-                        return Ok(None); // no change, return
-                    }
-                    let metadata = latest_schema.metadata().clone();
-                    let final_schema = Schema::new(merged_fields).with_metadata(metadata);
-
-                    // Casting of data to existing schema isnt new version, we remove records
-                    // with zo_cast metadata
-                    let schema_version_changes = field_datatype_delta
-                        .iter()
-                        .filter(|f| f.metadata().get("zo_cast").is_none())
-                        .collect::<Vec<_>>();
-                    let need_new_version = !schema_version_changes.is_empty();
-
-                    if need_new_version
-                        && let Some(start_dt) = start_dt.filter(|start_dt| *start_dt > 0)
-                    {
-                        // update old version end_dt
-                        let mut metadata = latest_schema.metadata().clone();
-                        metadata.insert("end_dt".to_string(), start_dt.to_string());
-                        let prev_schema = vec![latest_schema.clone().with_metadata(metadata)];
-                        let mut new_metadata = latest_schema.metadata().clone();
-                        new_metadata.insert("start_dt".to_string(), start_dt.to_string());
-                        let new_schema = vec![final_schema.clone().with_metadata(new_metadata)];
-                        tx.send(Some((
-                            final_schema,
-                            field_datatype_delta,
-                            MergeChange::Updated,
-                        )))
-                        .unwrap();
-                        Ok(Some((
-                            Some(json::to_vec(&prev_schema).unwrap().into()),
-                            Some((
-                                key,
-                                json::to_vec(&new_schema).unwrap().into(),
-                                Some(start_dt),
-                            )),
-                        )))
-                    } else {
-                        // just update the latest schema
-                        tx.send(Some((
-                            final_schema.clone(),
-                            field_datatype_delta,
-                            MergeChange::Updated,
-                        )))
-                        .unwrap();
-                        Ok(Some((
-                            Some(json::to_vec(&vec![final_schema]).unwrap().into()),
-                            None,
-                        )))
-                    }
-                }
-            }
-        }),
-    )
-    .await?;
-    rx.await.map_err(|e| Error::Message(e.to_string()))
+    let merged = match get_config().common.meta_store.as_str().into() {
+        MetaStore::Sqlite | MetaStore::PostgreSQL => merge_versions(&key, schema, event).await?,
+        MetaStore::Nats => merge_nats(key, schema.clone(), event).await?,
+    };
+    Ok(Some((merged.latest, merged.delta, merged.change)))
 }
 
 pub async fn update_setting(
@@ -1162,6 +1109,128 @@ pub fn is_widening_conversion(from: &DataType, to: &DataType) -> bool {
     allowed_type.contains(to)
 }
 
+fn stored_schema(value: &[u8]) -> Result<Schema> {
+    let mut schemas: Vec<Schema> = json::from_slice(value)?;
+    schemas
+        .pop()
+        .ok_or_else(|| Error::Message("empty stored schema".into()))
+}
+
+async fn merge_versions(key: &str, inferred: &Schema, event: Option<i64>) -> Result<SchemaMerge> {
+    let tx = infra_db::get_orm_client_rw().await.begin().await?;
+    let row = infra_db::lock_latest(&tx, key).await?;
+    let current = if let Some(row) = &row {
+        let mut schema = stored_schema(row.value.as_bytes())?;
+        schema.metadata.insert("start_dt", row.start_dt.to_string());
+        Some(schema)
+    } else {
+        None
+    };
+    let merged = SchemaMerge::plan(current, inferred, event, now_micros())?;
+    if merged.change == MergeChange::Unchanged {
+        tx.rollback().await?;
+        return Ok(merged);
+    }
+
+    let mut notify_at = merged.insert_at;
+    if let (Some(previous), Some(row)) = (&merged.previous, &row) {
+        infra_db::write_version(
+            &tx,
+            key,
+            Some(row.id),
+            row.start_dt,
+            json::to_string(&[previous])?,
+        )
+        .await?;
+        if let Some(ts) = event.filter(|ts| *ts < row.start_dt) {
+            notify_at = Some(backfill_version(&tx, key, ts, &merged.latest).await?);
+        }
+    }
+    let update_id = if merged.insert_at.is_none() {
+        row.map(|r| r.id)
+    } else {
+        None
+    };
+    infra_db::write_version(
+        &tx,
+        key,
+        update_id,
+        merged.insert_at.unwrap_or_default(),
+        json::to_string(&[&merged.latest])?,
+    )
+    .await?;
+    tx.commit().await?;
+    infra_db::notify_version(key, notify_at).await?;
+    Ok(merged)
+}
+
+async fn backfill_version(
+    tx: &sea_orm::DatabaseTransaction,
+    key: &str,
+    ts: i64,
+    latest: &Schema,
+) -> Result<i64> {
+    let (previous, next) = infra_db::version_neighbors(tx, key, ts).await?;
+    // An occupied key belongs to a historical version and must keep its original types.
+    if next == ts {
+        return Ok(ts);
+    }
+    let mut notify_at = ts;
+    if let Some(row) = previous {
+        let mut prior = stored_schema(row.value.as_bytes())?;
+        prior.metadata.insert("end_dt", ts.to_string());
+        infra_db::write_version(
+            tx,
+            key,
+            Some(row.id),
+            row.start_dt,
+            json::to_string(&[prior])?,
+        )
+        .await?;
+        notify_at = row.start_dt;
+    }
+    let mut backfill = latest.clone();
+    backfill.metadata.insert("start_dt", ts.to_string());
+    backfill.metadata.insert("end_dt", next.to_string());
+    infra_db::write_version(tx, key, None, ts, json::to_string(&[backfill])?).await?;
+    Ok(notify_at)
+}
+
+async fn merge_nats(key: String, inferred: Schema, event: Option<i64>) -> Result<SchemaMerge> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let db = infra_db::get_db().await;
+    db.get_for_update(
+        &key.clone(),
+        infra_db::NEED_WATCH,
+        None,
+        Box::new(move |value| {
+            let current = value.as_deref().map(stored_schema).transpose()?;
+            let merged = SchemaMerge::plan(current, &inferred, event, now_micros())?;
+            let write = if merged.change == MergeChange::Unchanged {
+                None
+            } else {
+                let value = json::to_vec(&[&merged.latest])?.into();
+                if let Some(start) = merged.insert_at {
+                    let prev = merged
+                        .previous
+                        .as_ref()
+                        .map(|s| json::to_vec(&[s]))
+                        .transpose()?
+                        .map(Into::into);
+                    Some((prev, Some((key, value, Some(start)))))
+                } else {
+                    Some((Some(value), None))
+                }
+            };
+            tx.send(merged)
+                .map_err(|_| Error::Message("schema receiver closed".into()))?;
+            Ok(write)
+        }),
+    )
+    .await?;
+    rx.await.map_err(|e| Error::Message(e.to_string()))
+}
+
 fn insert_counted(
     map: &mut hashbrown::HashMap<String, SchemaCache>,
     index: &RwHashMap<String, u32>,
@@ -1223,6 +1292,47 @@ fn user_data_org(key: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn widening_failure_rolls_back_all_versions_before_retry() -> Result<()> {
+        if get_config().common.meta_store != "sqlite" {
+            return Ok(());
+        }
+        infra_db::create_table().await?;
+        let ts = now_micros();
+        let org = format!("rollback_{ts}");
+        let key = mk_key(&org, StreamType::Logs, "app");
+        let initial = Schema::new(vec![Field::new("code", DataType::Int64, true)]);
+        let widened = Schema::new(vec![Field::new("code", DataType::Utf8, true)]);
+        merge(&org, "app", StreamType::Logs, &initial, Some(ts)).await?;
+        let settings = r#"{"index_fields":["code"]}"#;
+        let metadata = Metadata::default()
+            .with("start_dt", (ts - 2).to_string())
+            .with("settings", settings);
+        update_setting(&org, "app", StreamType::Logs, metadata).await?;
+        let db = infra_db::get_db().await;
+        let before = db.list_primary(&key).await?;
+        let conn = &*infra_db::sqlite::CLIENT_RW;
+        sqlx::query(&format!(
+            "CREATE TEMP TRIGGER fail_{ts} BEFORE INSERT ON meta
+             WHEN NEW.key1 = '{org}' AND NEW.start_dt > {ts}
+             BEGIN SELECT RAISE(ABORT, 'latest failed'); END"
+        ))
+        .execute(conn)
+        .await?;
+        let result = merge(&org, "app", StreamType::Logs, &widened, Some(ts - 1)).await;
+        sqlx::query(&format!("DROP TRIGGER fail_{ts}"))
+            .execute(conn)
+            .await?;
+        assert!(result.unwrap_err().to_string().contains("latest failed"));
+        assert_eq!(db.list_primary(&key).await?, before);
+        merge(&org, "app", StreamType::Logs, &widened, Some(ts - 1)).await?;
+        assert_eq!(db.list_primary(&key).await?.len(), 3);
+        let latest = get_from_db(&org, "app", StreamType::Logs).await?;
+        assert_eq!(latest.metadata()["settings"], settings);
+        assert!(unwrap_stream_start_dt(&latest).unwrap() > ts);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn test_count_cached_versions_since_skips_creation_and_includes_boundary() {
