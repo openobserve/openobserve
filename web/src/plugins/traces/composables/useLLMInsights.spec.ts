@@ -403,12 +403,20 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
       total_cost: 0.1,
       p95_duration: 0,
     });
-    // Each partition sends every bucket merged so far.
-    allCallbacks[0].data(null, { content: { streaming_aggs: true, results: { hits: [] } } });
-    allCallbacks[0].data(null, { content: { results: { hits: [bucket("t0", 5)] } } });
-    allCallbacks[0].data(null, {
-      content: { results: { hits: [bucket("t0", 5), bucket("t1", 7)] } },
+    const meta = {
+      type: "search_response_metadata",
+      content: { streaming_aggs: true, results: {} },
+    };
+    const hits = (rows: unknown[]) => ({
+      type: "search_response_hits",
+      content: { results: { hits: rows } },
     });
+    // Each partition sends every bucket merged so far; the second one arrives in two chunks.
+    allCallbacks[0].data(null, meta);
+    allCallbacks[0].data(null, hits([bucket("t0", 5)]));
+    allCallbacks[0].data(null, meta);
+    allCallbacks[0].data(null, hits([bucket("t0", 5)]));
+    allCallbacks[0].data(null, hits([bucket("t1", 7)]));
     allCallbacks[0].complete();
     allCallbacks[1].complete();
     allCallbacks[2].complete();
