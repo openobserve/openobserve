@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Escaneado {size}",
     "quickModeHiddenFields": "El modo rápido está activado. Esta fila muestra {shown} de {total} campos.",
     "turnOffQuickMode": "Desactivar modo rápido",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Progreso de la búsqueda",
     "histogramTitleError": "Error al generar el título del histograma.",
     "selectLogStream": "Seleccione el stream de logs",
@@ -17775,10 +17776,11 @@
         "searchSuffixesAria": "Buscar filtros de sufijo",
         "searchTypesAria": "Filtros de tipo de búsqueda",
         "facetAria": "{label}, {count} métricas",
-        "facetAriaUnchecked": "{label}, {count} con datos, {unchecked} aún sin marcar",
+        "facetAriaCounting": "{label}, contando métricas con datos",
+        "facetAriaCountFailed": "{label}, recuento no disponible, actualiza para reintentar",
         "noPrefixMatch": "No coinciden prefijos.",
         "noSuffixMatch": "No coinciden sufijos.",
-        "uncheckedTooltip": "{count} con datos · {unchecked} aún sin marcar",
+        "countsFailedTooltip": "No se pudieron cargar los recuentos. Actualiza o cambia el intervalo de tiempo para reintentar.",
         "noTypeMatch": "Ningún tipo coincide."
       },
       "views": {

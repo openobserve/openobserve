@@ -140,6 +140,8 @@ export const TABLE_CELL_CLIP_ATTR = "data-o2-cell-clip";
  * style), the same edge line the first data column and toolbar search bar use.
  */
 export const TABLE_CHECKBOX_COL_SIZE = 44;
+/** Width (px) of the expand-chevron column, the left gutter a left-pinned column must clear. */
+export const TABLE_EXPAND_COL_SIZE = 24;
 /**
  * Fixed width (px) of the row-index ("#") column. Fits a 4-digit number at
  * text-xs after the `--spacing-table-edge` left inset (14px) + right padding.

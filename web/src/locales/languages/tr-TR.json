@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Taranan: {size}",
     "quickModeHiddenFields": "Hızlı mod açık. Bu satır {total} alandan {shown} tanesini gösteriyor.",
     "turnOffQuickMode": "Hızlı modu kapat",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Arama ilerlemesi",
     "histogramTitleError": "Histogram başlığı oluşturulurken hata.",
     "selectLogStream": "Günlükler akışını seçin",
@@ -17775,10 +17776,11 @@
         "searchSuffixesAria": "Sonek filtrelerini ara",
         "searchTypesAria": "Tür filtrelerinde ara",
         "facetAria": "{label}, {count} metrik",
-        "facetAriaUnchecked": "{label}, {count} verili, {unchecked} henüz işaretlenmedi",
+        "facetAriaCounting": "{label}, verisi olan metrikler sayılıyor",
+        "facetAriaCountFailed": "{label}, sayı kullanılamıyor, yeniden denemek için yenileyin",
         "noPrefixMatch": "Eşleşen önek yok.",
         "noSuffixMatch": "Eşleşen sonek yok.",
-        "uncheckedTooltip": "{count} verili · {unchecked} henüz işaretlenmedi",
+        "countsFailedTooltip": "Sayılar yüklenemedi. Yeniden denemek için yenileyin veya zaman aralığını değiştirin.",
         "noTypeMatch": "Eşleşen tür yok."
       },
       "views": {
