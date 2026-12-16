@@ -139,6 +139,42 @@ describe("object join", () => {
     expect(inventory.namespaces[0].object?.metadata.labels).toEqual({ team: "core" });
   });
 
+  it("drops a deleted pod still reported as Running only in the matching scope", () => {
+    const pod = { namespace: "data", pod: "x", uid: "u", phase: "Running" };
+    const inventory = buildInventory(
+      results({
+        P1: [
+          ksm(pod),
+          ksm({ ...pod, namespace: "other" }),
+          ksm({ ...pod, k8s_cluster: "other" }),
+          ksm({ ...pod, pod: "y", uid: "v" }),
+        ],
+      }),
+    );
+    joinObjects(inventory, "pod", "prod", parseObjects([record({ body_type: "DELETED" })]));
+    expect(inventory.pods.map((p) => [p.cluster, p.namespace, p.name])).toEqual([
+      ["prod", "other", "x"],
+      ["other", "data", "x"],
+      ["prod", "data", "y"],
+    ]);
+  });
+
+  it.each([
+    ["new", "old"],
+    ["new", null],
+    [undefined, null],
+  ])("keeps pod uid %s when deletion uid is %s", (uid, deletedUid) => {
+    const pod = { namespace: "data", pod: "x", phase: "Running", ...(uid && { uid }) };
+    const inventory = buildInventory(results({ P1: [ksm(pod)] }));
+    joinObjects(
+      inventory,
+      "pod",
+      "prod",
+      parseObjects([record({ uid: deletedUid, body_type: "DELETED" })]),
+    );
+    expect(inventory.pods).toHaveLength(1);
+  });
+
   it("ignores a pod object whose uid is not the KSM current uid", () => {
     const pod = { namespace: "data", pod: "x", uid: "new" };
     const inventory = buildInventory(results({ P1: [ksm({ ...pod, phase: "Running" })] }));
