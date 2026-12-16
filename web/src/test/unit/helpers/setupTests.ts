@@ -28,11 +28,13 @@ import "../../__mocks__/index";
 // modules — vi.spyOn() the shared instance instead (see utils/cookies.spec.ts).
 import i18n from "@/locales";
 import enSecurityMessages from "@/locales/languages/security/en-US.json";
-// The app lazy-loads the Security namespace on navigation; specs resolve it synchronously.
-i18n.global.mergeLocaleMessage("en-us", enSecurityMessages);
 config.global.plugins = [...(config.global.plugins ?? []), i18n];
-// The app's entry holds only the first screen's en-US keys and the rest load with their modules; specs get all of them.
-i18n.global.mergeLocaleMessage("en-us", enMessages);
+// The app loads most en-US text, and all Security text, only when it is needed; specs get all of it at once.
+// A copy, so a merge in a spec cannot change the imported files.
+i18n.global.setLocaleMessage(
+  "en-us",
+  structuredClone({ ...enMessages, ...enSecurityMessages }) as never,
+);
 
 // Mirrors main.ts: components call `useQuery`/`useMutation` with no explicit
 // client, so the plugin has to provide one. It is the app's own client — the

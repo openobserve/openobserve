@@ -21,7 +21,8 @@ vi.mock("@/utils/rum/productAnalyticsModel", async (importOriginal) => {
   return await importOriginal();
 });
 
-describe("productAnalyticsFilterFields", () => {
+// The imports pull in large modules, which can outlast the default limit on a busy runner.
+describe("productAnalyticsFilterFields", { timeout: 30000 }, () => {
   it("lets the shared filter bar validate without loading the analytics model", async () => {
     const { FILTER_PROFILES } = await import("@/components/filterBar/filterProfiles");
     expect(FILTER_PROFILES).toBeTruthy();

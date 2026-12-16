@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { transformWithEsbuild } from "vite";
 
 import { EXTERNAL_CONTENT_DIR } from "../src/utils/bundleDelta";
+import { computeLocaleSplit } from "./localeSplitPlugin";
 
 interface ChunkLike {
   type: string;
@@ -28,10 +29,10 @@ interface ModuleGraph {
 function localeNamespaces(id: string): Record<string, string> | null {
   const [file, query = ""] = id.split("?");
   if (!file.endsWith("/src/locales/languages/en-US.json")) return null;
-  // `?split` keeps only part of each namespace (localeSplitPlugin.ts): report it as one module.
-  if (new URLSearchParams(query).has("split")) return null;
-  const messages = JSON.parse(readFileSync(file, "utf8"));
-  return Object.fromEntries(Object.entries(messages).map(([k, v]) => [k, JSON.stringify(v)]));
+  const all = JSON.parse(readFileSync(file, "utf8"));
+  // The entry holds only part of each namespace, so count that part.
+  const shipped = new URLSearchParams(query).has("split") ? computeLocaleSplit(file.replace(/\/locales\/languages\/.*/, ""), all).entry : all;
+  return Object.fromEntries(Object.entries(shipped).map(([k, v]) => [k, JSON.stringify(v)]));
 }
 
 // A .vue file and its ?vue&type=... parts are one module to the author.

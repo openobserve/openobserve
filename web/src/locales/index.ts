@@ -101,7 +101,10 @@ const i18n = createI18n({
   },
   // Called for every locale the lookup misses (e.g. "de" for a key de lacks); only an en-us miss needs a load.
   missing: (_locale: string, key: string) => {
-    if (!i18n.global.te(key as never, "en-us")) loadLateSection(key);
+    if (i18n.global.te(key as never, "en-us")) return;
+    // This hook replaces vue-i18n's own warning, so a wrong key needs one here.
+    if (import.meta.env.DEV) console.warn(`[i18n] no en-US text for "${key}"`);
+    loadLateSection(key);
   },
 });
 

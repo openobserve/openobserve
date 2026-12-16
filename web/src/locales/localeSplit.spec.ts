@@ -97,6 +97,16 @@ describe("en-US text split at build time", () => {
     }
   });
 
+  it("names sections with plain characters, so the scan for keys finds them", () => {
+    expect(Object.keys(en).filter((section) => !/^[\w-]+$/.test(section))).toEqual([]);
+  });
+
+  it("finds no tm() on a whole section, which gives an empty list while its text is not loaded", () => {
+    const wholeSection = /\btm\(\s*["'`][\w-]+["'`]/;
+    const found = sourceFiles.filter((file) => wholeSection.test(readFileSync(file, "utf8")));
+    expect(found.map((file) => relative(SRC, file))).toEqual([]);
+  });
+
   it("loads the target of every linked message (@:key) with the message", () => {
     const broken: string[] = [];
     const check = (payload: Messages, label: string) => {
@@ -175,5 +185,111 @@ describe("en-US text split at build time", () => {
       undefined,
     );
     expect(server.moduleGraph.invalidateAll).toHaveBeenCalledTimes(1);
+  });
+
+  describe("build hooks", () => {
+    const section = (name: string) => `\0virtual:locale-section/${name}`;
+    const build = (inject = true) => {
+      const root = mkdtempSync(join(tmpdir(), "locale-split-build-"));
+      mkdirSync(join(root, "src/locales/languages"), { recursive: true });
+      writeFileSync(
+        join(root, "src/locales/languages/en-US.json"),
+        JSON.stringify({ a: { x: "X" }, b: { y: "Y" } }),
+      );
+      const [load, attach] = localeSplitPlugin({ inject }) as any[];
+      load.configResolved({ root });
+      attach.configResolved({ root });
+      const check = (bundle: Record<string, object>) =>
+        attach.generateBundle.call(
+          {
+            error: (message: string) => {
+              throw new Error(message);
+            },
+          },
+          {},
+          bundle,
+        );
+      return { load, attach, check, file: (name: string) => join(root, "src", name) };
+    };
+    const chunk = (
+      fileName: string,
+      code: string,
+      {
+        texts = [],
+        ...rest
+      }: { texts?: string[]; imports?: string[]; dynamicImports?: string[] } = {},
+    ) => ({
+      [fileName]: {
+        type: "chunk",
+        fileName,
+        code,
+        imports: [],
+        moduleIds: [`/src/${fileName}`, ...texts.map(section)],
+        ...rest,
+      },
+    });
+
+    it.each(["Page.vue", "Page.vue?vue&type=script&setup=true&lang.ts", "page.ts"])(
+      "attaches to %s the text of each section it names",
+      (name) => {
+        const { attach, file } = build();
+        const code = 't("b.y"); t(`a.${name}`);';
+        expect(attach.transform(code, file(name)).code).toBe(
+          `${code}\nimport "virtual:locale-section/a";\nimport "virtual:locale-section/b";\n`,
+        );
+      },
+    );
+
+    it("leaves alone a module that names no key, a style, a raw import, a library and a translation file", () => {
+      const { attach, file } = build();
+      const code = 't("a.x");';
+      expect(attach.transform("const z = 1;", file("Page.vue"))).toBeNull();
+      expect(attach.transform(code, file("Page.vue?vue&type=style&index=0&lang.css"))).toBeNull();
+      expect(attach.transform(code, file("page.ts?raw"))).toBeNull();
+      expect(attach.transform(code, file("node_modules/lib/index.js"))).toBeNull();
+      expect(attach.transform(code, file("locales/languages/de-DE.json"))).toBeNull();
+    });
+
+    it("attaches and checks nothing under unit tests", () => {
+      const { attach, check, file } = build(false);
+      expect(attach.transform('t("a.x");', file("Page.vue"))).toBeNull();
+      expect(() => check(chunk("page.js", 't("a.x")'))).not.toThrow();
+    });
+
+    it("fails the build when a chunk names a key whose text it does not load", () => {
+      const { check } = build();
+      expect(() => check(chunk("page.js", 't("a.x")'))).toThrow("page.js: a");
+      expect(() => check(chunk("page.js", 't("a.x");t("b.y")', { texts: ["a"] }))).toThrow(
+        /:\npage\.js: b$/,
+      );
+    });
+
+    it("passes a chunk whose text comes through the chunks it imports", () => {
+      const { check } = build();
+      expect(() =>
+        check({
+          ...chunk("page.js", 't("a.x")', { imports: ["shared.js"] }),
+          ...chunk("shared.js", "", { imports: ["text.js"] }),
+          ...chunk("text.js", "", { texts: ["a"] }),
+        }),
+      ).not.toThrow();
+    });
+
+    it("does not count text that a chunk only loads later", () => {
+      const { check } = build();
+      expect(() =>
+        check({
+          ...chunk("page.js", 't("a.x")', { dynamicImports: ["text.js"] }),
+          ...chunk("text.js", "", { texts: ["a"] }),
+        }),
+      ).toThrow("page.js: a");
+    });
+
+    it("fails on a section that en-US.json does not have", () => {
+      const { load } = build();
+      expect(() => load.load.call({ addWatchFile: vi.fn() }, section("gone"))).toThrow(
+        'en-US.json has no split section "gone"',
+      );
+    });
   });
 });
