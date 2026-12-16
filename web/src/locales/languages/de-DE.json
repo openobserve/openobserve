@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "Über diese Felder",
-      "dropByCondition": "Nach Bedingung verwerfen…",
       "fieldsLine": "Felder mit höchstens 50 unterschiedlichen Werten in der Stichprobe",
       "noFields": "Kein Feld mit wenigen Werten in der Stichprobe",
       "pick": "Feld auswählen",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Bedingung",
       "runAgain": "Erneut in der Vorschau ansehen",
-      "preview": "Vorschau",
       "operator": "Operator",
       "fromPattern": "Muster",
       "queryColumn": "Suche",
@@ -42083,7 +42081,6 @@
       "senderName": "Name beim Sender",
       "pipelineNote": "Fügen Sie der Echtzeit-Pipeline des Streams einen Bedingungsknoten hinzu, der einen Datensatz behält, wenn einer dieser Terme zutrifft, und klicken Sie dann auf „Ich habe es angewendet“. Die Aufnahme wird weiterhin abgerechnet.",
       "vrlNote": "Fügen Sie diese Funktion der Realtime-Pipeline des Streams hinzu und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
-      "writeConditionHelp": "Schreiben Sie eine eigene Bedingung; die Vorschau zählt die passenden Zeilen.",
       "tracked": "Die Regel wird unter Angewendet verfolgt",
       "trackFailed": "Regel konnte nicht registriert werden: {message}",
       "saveDraft": "Als Fleet-Entwurf speichern",

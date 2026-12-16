@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "关于这些字段",
-      "dropByCondition": "按条件丢弃…",
       "fieldsLine": "采样中不同值最多为 50 个的字段",
       "noFields": "采样中没有取值较少的字段",
       "pick": "选择字段",
@@ -42024,7 +42023,6 @@
       },
       "condition": "条件",
       "runAgain": "重新预览",
-      "preview": "预览",
       "operator": "运算符",
       "fromPattern": "模式",
       "queryColumn": "搜索",
@@ -42083,7 +42081,6 @@
       "senderName": "发送端的名称",
       "pipelineNote": "在该数据流的实时管道中添加一个条件节点：下列任一条件成立时保留记录，然后点击“我已应用”。写入仍然计费。",
       "vrlNote": "将此函数添加到该数据流的实时 Pipeline，然后点击“我已应用”。摄取仍会计量。",
-      "writeConditionHelp": "编写您自己的条件；预览会统计其匹配的行数。",
       "tracked": "该规则已在“已应用”中跟踪",
       "trackFailed": "无法注册规则：{message}",
       "saveDraft": "保存为 Fleet 草稿",

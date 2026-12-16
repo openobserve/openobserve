@@ -41874,7 +41874,6 @@
     },
     "values": {
       "about": "關於這些欄位",
-      "dropByCondition": "依條件捨棄…",
       "fieldsLine": "取樣中不同值最多 50 個的欄位",
       "noFields": "取樣中沒有不同值較少的欄位",
       "pick": "選擇欄位",
@@ -42019,7 +42018,6 @@
       },
       "condition": "條件",
       "runAgain": "重新預覽",
-      "preview": "預覽",
       "operator": "運算子",
       "fromPattern": "模式",
       "queryColumn": "搜尋",
@@ -42078,7 +42076,6 @@
       "senderName": "傳送端的名稱",
       "pipelineNote": "在該資料流的即時管道中新增一個條件節點：下列任一條件成立時保留記錄，然後點擊「我已套用」。寫入仍然計費。",
       "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
-      "writeConditionHelp": "撰寫您自己的條件；預覽會統計其符合的列數。",
       "tracked": "該規則已在「已套用」中追蹤",
       "trackFailed": "無法註冊規則：{message}",
       "saveDraft": "儲存為 Fleet 草稿",

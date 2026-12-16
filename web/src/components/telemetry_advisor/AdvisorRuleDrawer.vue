@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div v-if="target" class="flex flex-col gap-5">
       <section v-if="target.kind === 'rows'" class="flex flex-col gap-2">
-        <OText variant="card-title" as="h3">{{ t("telemetryAdvisor.rule.condition") }}</OText>
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.rule.condition") }}</AdvisorSectionTitle>
         <p
           v-if="dropRequest.pattern && !conditionChanged"
           class="flex min-w-0 items-baseline gap-2"
@@ -51,20 +51,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="telemetry-advisor-rule-rerun"
               @click="rerun"
             >
-              {{
-                needsCondition
-                  ? t("telemetryAdvisor.rule.preview")
-                  : t("telemetryAdvisor.rule.runAgain")
-              }}
+              {{ t("telemetryAdvisor.rule.runAgain") }}
             </OButton>
           </template>
         </AdvisorConditionEditor>
       </section>
 
-      <OText v-if="needsCondition" variant="meta" as="p" data-test="telemetry-advisor-rule-write">{{
-        t("telemetryAdvisor.rule.writeConditionHelp")
-      }}</OText>
-      <div v-else-if="previewQuery.isPending.value" class="flex flex-col gap-3">
+      <div v-if="previewQuery.isPending.value" class="flex flex-col gap-3">
         <OSkeleton class="rounded-default h-16 w-full" />
         <OSkeleton class="rounded-default h-32 w-full" />
       </div>
@@ -103,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OBanner>
 
         <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-figures">
-          <OText variant="card-title" as="h3">{{ t("telemetryAdvisor.rule.volume") }}</OText>
+          <AdvisorSectionTitle>{{ t("telemetryAdvisor.rule.volume") }}</AdvisorSectionTitle>
           <template v-if="target.kind === 'rows'">
             <OBanner v-if="count.partial.value" variant="warning" dense>
               {{ t("telemetryAdvisor.live.partial") }}
@@ -165,7 +158,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AdvisorRuleDependencies :dependencies="preview.dependencies" :kind="target.kind" />
 
         <section class="flex flex-col gap-3">
-          <OText variant="card-title" as="h3">{{ t("telemetryAdvisor.rule.pathTitle") }}</OText>
+          <AdvisorSectionTitle>{{ t("telemetryAdvisor.rule.pathTitle") }}</AdvisorSectionTitle>
           <OToggleGroup v-model="path" data-test="telemetry-advisor-rule-path">
             <OToggleGroupItem value="collector_manual" size="sm">
               {{ t("telemetryAdvisor.rule.atSender") }}
@@ -354,6 +347,7 @@ import analytics from "@/services/product_analytics";
 import AdvisorConditionEditor from "./AdvisorConditionEditor.vue";
 import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorRuleDependencies from "./AdvisorRuleDependencies.vue";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import {
   bytesPerUnit,
   countSummary,
@@ -396,8 +390,7 @@ watch(
   (next) => {
     if (!next) return;
     body.value = { target: next, keys: {} };
-    const given = fromCondition(next.condition);
-    terms.value = given.length ? given : [{ column: "", operator: "=", value: "" }];
+    terms.value = fromCondition(next.condition);
     path.value = "collector_manual";
     pathDefaulted.value = false;
     fleetReady.value = null;
@@ -407,14 +400,9 @@ watch(
   { immediate: true },
 );
 
-/** A rows rule opened without a condition waits for the user to write one. */
-const needsCondition = computed(
-  () => body.value?.target.kind === "rows" && !body.value.target.condition?.conditions.length,
-);
-
 const previewQuery = useQuery(() =>
   Object.assign(advisorRulePreviewQuery(orgId.value, body.value as PreviewBody), {
-    enabled: !!orgId.value && !!body.value && dropRequest.open && !needsCondition.value,
+    enabled: !!orgId.value && !!body.value && dropRequest.open,
     retry: false,
   }),
 );

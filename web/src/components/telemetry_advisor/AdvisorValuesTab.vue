@@ -31,14 +31,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}</OText>
         <OButton
           variant="outline"
-          size="sm"
-          data-test="telemetry-advisor-values-condition-drop"
-          @click="dropCondition"
-        >
-          {{ t("telemetryAdvisor.values.dropByCondition") }}
-        </OButton>
-        <OButton
-          variant="outline"
           size="icon-sm"
           icon-left="refresh"
           :disabled="!selected"
@@ -252,9 +244,6 @@ const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
   },
   { id: "actions", header: raw(""), isAction: true, meta: { actionCount: 2 } },
 ]);
-
-const dropCondition = () =>
-  openDrop({ kind: "rows", stream_type: "logs", stream_name: props.stream, condition: null });
 
 const openLogs = (value: string | null) =>
   router.push(logsLocation(orgId.value, props.stream, valueWhere(selected.value, value)));

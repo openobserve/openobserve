@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "Acerca de estos campos",
-      "dropByCondition": "Descartar por una condición…",
       "fieldsLine": "Campos con como máximo 50 valores distintos en la muestra",
       "noFields": "Ningún campo con pocos valores en la muestra",
       "pick": "Selecciona un campo",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Condición",
       "runAgain": "Previsualizar de nuevo",
-      "preview": "Vista previa",
       "operator": "Operador",
       "fromPattern": "Patrón",
       "queryColumn": "Búsqueda",
@@ -42083,7 +42081,6 @@
       "senderName": "Nombre en el emisor",
       "pipelineNote": "Añade al pipeline en tiempo real del stream un nodo de condición que conserve un registro cuando se cumpla cualquiera de estos términos y luego haz clic en «Ya la he aplicado». La ingesta se sigue facturando.",
       "vrlNote": "Añada esta función al pipeline en tiempo real del stream y, después, haga clic en Ya la he aplicado. La ingesta se sigue facturando.",
-      "writeConditionHelp": "Escriba una condición propia; la vista previa cuenta las filas que coinciden.",
       "tracked": "La regla está en seguimiento en Aplicadas",
       "trackFailed": "No se pudo registrar la regla: {message}",
       "saveDraft": "Guardar como borrador de Fleet",

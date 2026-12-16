@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "Bu alanlar hakkında",
-      "dropByCondition": "Koşula göre bırak…",
       "fieldsLine": "Örnekte en fazla 50 farklı değere sahip alanlar",
       "noFields": "Örnekte az sayıda değere sahip alan yok",
       "pick": "Bir alan seçin",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Koşul",
       "runAgain": "Yeniden önizle",
-      "preview": "Önizle",
       "operator": "Operatör",
       "fromPattern": "Kalıp",
       "queryColumn": "Arama",
@@ -42083,7 +42081,6 @@
       "senderName": "Gönderendeki ad",
       "pipelineNote": "Akışın gerçek zamanlı hattına, bu terimlerden herhangi biri doğru olduğunda kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım'a tıklayın. Alım yine faturalandırılır.",
       "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
-      "writeConditionHelp": "Kendi koşulunuzu yazın; önizleme eşleşen satırları sayar.",
       "tracked": "Kural Uygulananlar altında izleniyor",
       "trackFailed": "Kural kaydedilemedi: {message}",
       "saveDraft": "Fleet taslağı olarak kaydet",

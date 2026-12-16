@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "Về các trường này",
-      "dropByCondition": "Loại bỏ theo điều kiện…",
       "fieldsLine": "Các trường có tối đa 50 giá trị phân biệt trong mẫu",
       "noFields": "Không có trường nào có ít giá trị trong mẫu",
       "pick": "Chọn một trường",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Điều kiện",
       "runAgain": "Xem trước lại",
-      "preview": "Xem trước",
       "operator": "Toán tử",
       "fromPattern": "Mẫu",
       "queryColumn": "Tìm kiếm",
@@ -42083,7 +42081,6 @@
       "senderName": "Tên tại bên gửi",
       "pipelineNote": "Thêm vào pipeline thời gian thực của stream một nút điều kiện giữ lại bản ghi khi bất kỳ điều kiện nào dưới đây đúng, rồi nhấp Tôi đã áp dụng. Dữ liệu nhập vẫn được tính phí.",
       "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
-      "writeConditionHelp": "Viết điều kiện của riêng bạn; bản xem trước đếm các dòng khớp.",
       "tracked": "Quy tắc được theo dõi trong Đã áp dụng",
       "trackFailed": "Không thể đăng ký quy tắc: {message}",
       "saveDraft": "Lưu thành bản nháp Fleet",

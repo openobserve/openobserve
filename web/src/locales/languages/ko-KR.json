@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "이 필드 정보",
-      "dropByCondition": "조건으로 삭제…",
       "fieldsLine": "샘플에서 고유 값이 최대 50개인 필드",
       "noFields": "샘플에서 값이 적은 필드가 없습니다",
       "pick": "필드 선택",
@@ -42024,7 +42023,6 @@
       },
       "condition": "조건",
       "runAgain": "다시 미리 보기",
-      "preview": "미리 보기",
       "operator": "연산자",
       "fromPattern": "패턴",
       "queryColumn": "검색",
@@ -42083,7 +42081,6 @@
       "senderName": "전송 측 이름",
       "pipelineNote": "스트림의 실시간 파이프라인에 다음 조건 중 하나라도 참이면 레코드를 유지하는 조건 노드를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
       "vrlNote": "스트림의 실시간 파이프라인에 이 함수를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
-      "writeConditionHelp": "직접 조건을 작성하세요. 미리 보기에서 일치하는 행 수를 집계합니다.",
       "tracked": "이 규칙은 적용됨에서 추적됩니다",
       "trackFailed": "규칙을 등록할 수 없습니다: {message}",
       "saveDraft": "Fleet 초안으로 저장",

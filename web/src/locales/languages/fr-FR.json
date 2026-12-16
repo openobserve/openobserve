@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "À propos de ces champs",
-      "dropByCondition": "Supprimer selon une condition…",
       "fieldsLine": "Champs avec au plus 50 valeurs distinctes dans l'échantillon",
       "noFields": "Aucun champ avec peu de valeurs dans l'échantillon",
       "pick": "Choisir un champ",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Condition",
       "runAgain": "Prévisualiser à nouveau",
-      "preview": "Aperçu",
       "operator": "Opérateur",
       "fromPattern": "Motif",
       "queryColumn": "Recherche",
@@ -42083,7 +42081,6 @@
       "senderName": "Nom chez l'émetteur",
       "pipelineNote": "Ajoutez au pipeline temps réel du flux un nœud de condition qui conserve un enregistrement lorsque l'un de ces termes est vrai, puis cliquez sur « Je l'ai appliquée ». L'ingestion reste facturée.",
       "vrlNote": "Ajoutez cette fonction au pipeline temps réel du flux, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
-      "writeConditionHelp": "Écrivez votre propre condition ; l'aperçu compte les lignes qui correspondent.",
       "tracked": "La règle est suivie sous Appliquées",
       "trackFailed": "Impossible d'enregistrer la règle : {message}",
       "saveDraft": "Enregistrer comme brouillon Fleet",

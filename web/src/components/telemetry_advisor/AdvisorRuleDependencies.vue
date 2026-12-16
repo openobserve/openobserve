@@ -16,9 +16,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-dependencies">
-    <OText variant="card-title" as="h3">{{
+    <AdvisorSectionTitle>{{
       t("telemetryAdvisor.rule.dependencies", { days: dependencies.window_days })
-    }}</OText>
+    }}</AdvisorSectionTitle>
     <OBanner
       v-if="affected"
       variant="warning"
@@ -75,6 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTable from "@/lib/core/Table/OTable.vue";

@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "O tych polach",
-      "dropByCondition": "Odrzuć według warunku…",
       "fieldsLine": "Pola z co najwyżej 50 unikalnymi wartościami w próbce",
       "noFields": "Brak pola z niewieloma wartościami w próbce",
       "pick": "Wybierz pole",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Warunek",
       "runAgain": "Podejrzyj ponownie",
-      "preview": "Podgląd",
       "operator": "Operator",
       "fromPattern": "Wzorzec",
       "queryColumn": "Wyszukiwanie",
@@ -42083,7 +42081,6 @@
       "senderName": "Nazwa u nadawcy",
       "pipelineNote": "Dodaj do potoku czasu rzeczywistego strumienia węzeł warunku, który zachowuje rekord, gdy dowolny z tych warunków jest spełniony, a następnie kliknij „Zastosowałem to”. Pozyskiwanie danych jest nadal rozliczane.",
       "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
-      "writeConditionHelp": "Napisz własny warunek; podgląd zlicza pasujące wiersze.",
       "tracked": "Reguła jest śledzona w Zastosowanych",
       "trackFailed": "Nie udało się zarejestrować reguły: {message}",
       "saveDraft": "Zapisz jako wersję roboczą Fleet",

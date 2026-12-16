@@ -41954,7 +41954,6 @@
     },
     "values": {
       "about": "About these fields",
-      "dropByCondition": "Drop by a condition…",
       "fieldsLine": "Fields with at most 50 distinct values in the sample",
       "noFields": "No field with few values in the sample",
       "pick": "Pick a field",
@@ -42099,7 +42098,6 @@
       },
       "condition": "Condition",
       "runAgain": "Preview again",
-      "preview": "Preview",
       "operator": "Operator",
       "fromPattern": "Pattern",
       "queryColumn": "Search",
@@ -42158,7 +42156,6 @@
       "senderName": "Name at the sender",
       "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps a record when any of these terms is true, then click I've applied it. Ingest is still metered.",
       "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
-      "writeConditionHelp": "Write a condition of your own; the preview counts the rows it matches.",
       "tracked": "The rule is tracked under Applied",
       "trackFailed": "Could not register the rule: {message}",
       "saveDraft": "Save as a Fleet draft",

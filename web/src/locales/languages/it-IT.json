@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "Informazioni su questi campi",
-      "dropByCondition": "Scarta in base a una condizione…",
       "fieldsLine": "Campi con al massimo 50 valori distinti nel campione",
       "noFields": "Nessun campo con pochi valori nel campione",
       "pick": "Seleziona un campo",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Condizione",
       "runAgain": "Anteprima di nuovo",
-      "preview": "Anteprima",
       "operator": "Operatore",
       "fromPattern": "Pattern",
       "queryColumn": "Ricerca",
@@ -42083,7 +42081,6 @@
       "senderName": "Nome presso il mittente",
       "pipelineNote": "Aggiungi alla pipeline in tempo reale dello stream un nodo condizione che mantenga un record quando uno di questi termini è vero, poi fai clic su «L'ho applicata». L'ingestione resta fatturata.",
       "vrlNote": "Aggiungi questa funzione alla pipeline in tempo reale dello stream, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
-      "writeConditionHelp": "Scrivi una condizione tua; l'anteprima conta le righe che corrispondono.",
       "tracked": "La regola è monitorata in Applicate",
       "trackFailed": "Impossibile registrare la regola: {message}",
       "saveDraft": "Salva come bozza Fleet",

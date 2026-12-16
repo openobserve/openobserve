@@ -41879,7 +41879,6 @@
     },
     "values": {
       "about": "Over deze velden",
-      "dropByCondition": "Verwijderen op voorwaarde…",
       "fieldsLine": "Velden met maximaal 50 distincte waarden in het sample",
       "noFields": "Geen veld met weinig waarden in het sample",
       "pick": "Kies een veld",
@@ -42024,7 +42023,6 @@
       },
       "condition": "Voorwaarde",
       "runAgain": "Opnieuw in voorvertoning bekijken",
-      "preview": "Voorbeeld",
       "operator": "Operator",
       "fromPattern": "Patroon",
       "queryColumn": "Zoekopdracht",
@@ -42083,7 +42081,6 @@
       "senderName": "Naam bij de verzender",
       "pipelineNote": "Voeg aan de realtime pipeline van de stream een voorwaardeknooppunt toe dat een record behoudt als een van deze termen waar is, en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gefactureerd.",
       "vrlNote": "Voeg deze functie toe aan de realtime pipeline van de stream en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
-      "writeConditionHelp": "Schrijf een eigen voorwaarde; de voorvertoning telt de rijen die overeenkomen.",
       "tracked": "De regel wordt gevolgd onder Toegepast",
       "trackFailed": "Kon de regel niet registreren: {message}",
       "saveDraft": "Opslaan als Fleet-concept",
