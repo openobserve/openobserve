@@ -14,8 +14,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The installation status line for root users. The request itself decides who is root: a 403
-     renders nothing. The body has one shape, so `enabled` and `tls` alone choose the line. -->
+<!-- The installation status line for root and `_meta` admins. The request decides who sees it:
+     a 403 renders nothing. The body has one shape, so `enabled` and `tls` alone choose the line. -->
 <template>
   <div
     v-if="installation"
@@ -212,7 +212,7 @@ onMounted(async () => {
     const res = await statusPagesService.getDomainInstallation(props.orgIdentifier);
     installation.value = res.data;
   } catch (err: any) {
-    // A 403 means the user is not root: the line is not for them, and that is not an error.
+    // A 403 means the user is not an installation admin: the line is not for them, not an error.
     if (err?.response?.status !== 403) {
       console.error("[status-pages] failed to load the domain installation", err);
     }

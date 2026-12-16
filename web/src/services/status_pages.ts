@@ -186,8 +186,8 @@ export interface DomainInstallationListener {
   private_peers_only: boolean;
 }
 
-// Root only. One shape in every state: unless `enabled` with `tls: "built_in"`, every other
-// field is null and `listeners` is empty. Times are microseconds.
+// Root and `_meta` admins only. One shape in every state: unless `enabled` with
+// `tls: "built_in"`, every other field is null and `listeners` is empty. Times are microseconds.
 export interface DomainInstallation {
   enabled: boolean;
   tls: "built_in" | "proxy";
@@ -330,7 +330,8 @@ const statusPagesService = {
         return res;
       }),
 
-  // Root only: the 403 every other user gets is the answer, not an access refusal to report.
+  // Root and `_meta` admins only: the 403 every other user gets is the answer, not an access
+  // refusal to report.
   getDomainInstallation: (orgIdentifier: string) =>
     http().get<DomainInstallation>(`/api/${orgIdentifier}/status_pages/domains/installation`, {
       silentForbidden: true,

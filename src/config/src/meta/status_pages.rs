@@ -595,8 +595,8 @@ pub struct InstallationCaError {
     pub message: String,
 }
 
-/// The installation status root users read. Every key is always present: only `enabled` and `tls`
-/// are filled unless built-in TLS is on, and `listeners` is then empty.
+/// The installation status root and `_meta` admins read. Every key is always present: only
+/// `enabled` and `tls` are filled unless built-in TLS is on, and `listeners` is then empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct DomainInstallationView {
     /// Custom domains are on, in either mode.
