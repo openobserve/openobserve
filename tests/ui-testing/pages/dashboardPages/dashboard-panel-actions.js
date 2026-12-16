@@ -362,6 +362,10 @@ export default class DashboardactionPage {
     // overlay (e.g. still-closing date-time portal) intercepts the click,
     // press Escape and retry — and fall back to a programmatic click that
     // ignores overlay interception entirely.
+    // Enterprise builds swap Apply for dashboard-cancel while a query runs; OSS never renders it, so this returns at once.
+    await this.page
+      .locator('[data-test="dashboard-cancel"]')
+      .waitFor({ state: "hidden", timeout: 60000 });
     await this.applyDashboard.waitFor({ state: "visible", timeout: 15000 });
     try {
       await this.applyDashboard.click({ timeout: 5000 });
