@@ -889,28 +889,6 @@
     "unavailableTitle": "f865a5bd192108a8",
     "updateFailed": "db869d12c3c32a27"
   },
-  "aiDraft": {
-    "checking": "517784a2d8253220",
-    "drafting": "bafe3bfa6db69fc8",
-    "earlierSteps": "a6c65030307f0221",
-    "editPrompt": "da00ce1464b39171",
-    "failure": {
-      "expired": "7d9e551a980e627f",
-      "invalid": "d4e0016a8c226998",
-      "noProposal": "6f41c739f872c8f4",
-      "notCreated": "6f196242d21e234b",
-      "notCreatedReason": "eead9f97b00ad6de",
-      "quota": "cbb6f764136f1dc6",
-      "stream": "8adddf1b56e2508e",
-      "streamReason": "d60004e380536251",
-      "unavailable": "c27efcfc0d3ca972",
-      "unavailableReason": "d5faf18dbbfbc6a5"
-    },
-    "openSaved": "ed077f3d8125d60d",
-    "replyLabel": "4e68bf5c435545c5",
-    "replySend": "f6f4688ff23d50c6",
-    "savedByAssistant": "05001ffe27448deb"
-  },
   "aiFactory": {
     "common": {
       "add": "9fd728c66c9a256b",
@@ -3855,27 +3833,6 @@
     }
   },
   "alertStarter": {
-    "ai": {
-      "continueInChat": "67c53056c534cb27",
-      "create": "a7aa98743fde8426",
-      "created": "3fa56b6b5e6b9812",
-      "describe": "1b63e1ef7b04f7b8",
-      "destinationsRefused": "ba36e9fd4255bc60",
-      "draft": "ebf12ef47cf575b3",
-      "editInForm": "f3ab1a2859ccd400",
-      "example": {
-        "logsJump": "3a8dcf675d829f4d",
-        "logsSilent": "1b4ccdb692d7f4db",
-        "metricsJump": "b0d01439b1adcf97",
-        "metricsSilent": "6a60d9f9f0f143be",
-        "tracesSilent": "a68b50eeb2425765",
-        "tracesSlower": "98a6501db07b7386"
-      },
-      "stop": "cae7d57bc067a514",
-      "try": "85d6c0718cfecca1",
-      "unknownDestination": "ac8e66f1e5b01c7e",
-      "unknownDestinations": "54789424cc82505f"
-    },
     "bulk": {
       "added": "6b02e0d363a4af1c",
       "adding": "0a6691ef373d7074",
@@ -3892,9 +3849,11 @@
       "nothingYet": "e9d797911b10ac51",
       "remove": "c8677fd26333999a",
       "retryFailed": "ce56dde418bc887c",
+      "scopeNoField": "2f1d208ab37691ce",
       "scopeUnsupported": "70edee6d4551e442",
       "summaryAdded": "d7e5c2ac9661c291",
       "summaryFailed": "dc14920c704423d9",
+      "summarySkipped": "cb48a8c1d49f41fc",
       "testing": "c31d8581f8dc8f04",
       "waiting": "6e293a8c009e0011"
     },
@@ -3907,7 +3866,10 @@
       "firedTimesSpan": "1775fa453f624748",
       "noData": "42a2e095153da442",
       "noDataSpan": "1a1e1ac4c9f4a8b0",
+      "nothingMatched": "4b24f802e936a4cb",
+      "nothingMatchedSpan": "49112a7d7f29d8ba",
       "quiet": "f30e0c28daa8143a",
+      "quietSomeFailed": "4feebd3c05237d9c",
       "quietSpan": "ca4ca7e94ebfb1e4"
     },
     "library": {
@@ -3955,6 +3917,7 @@
     "shell": {
       "addSelected": "bd467a2684768a3d",
       "aiDescription": "113912ab052c6996",
+      "aiPrompt": "19fca60729f18664",
       "anotherWay": "8f37f6700416fbcc",
       "createWithAi": "1c193418577e6203",
       "dialogTitle": "5bdf78d80665ed03",
@@ -6063,7 +6026,6 @@
         "savedFunction": "4447d754d649eb2e",
         "showAll": "054e3c2eec72c4b5",
         "sql": "a7056a455639d1c7",
-        "tabOutHint": "83af52fd953ab608",
         "vrl": "350c73d410d6a3bc",
         "vrlHelp": "a7b42cfb90d07d4c"
       },
@@ -6098,9 +6060,6 @@
         "seriesOption": "a8295e08ff7a961c",
         "switchedToCount": "41e97ff0a0e37f94",
         "when": "15eaa75240aed625"
-      },
-      "header": {
-        "backToFolder": "ecce8b74e63d1c8f"
       },
       "holdFor": {
         "help": "42a285917daf4195",
@@ -7914,7 +7873,7 @@
       "checkEvery": "4415b9ab79abee43",
       "clearMultiWindowsMessage": "15ad2c80c5e6d142",
       "cron": "dd9d24965dbedc02",
-      "cronExpressionPlaceholder": "a4258a64942621f4",
+      "cronExpressionPlaceholder": "2a65344b0f77e424",
       "cronExpressionTimezoneRequired": "f878f2a12a544925",
       "customMode": "494ca78f7374e46f",
       "editAsSql": "77beb83bc1524f5e",
@@ -7988,29 +7947,6 @@
       "oncallOff": "ea38cdccf18a6a99",
       "setUpOncall": "3028c214442bf895",
       "viaIncident": "3bb2311feec1d3f2"
-    },
-    "readBack": {
-      "asItHappens": "61be1dc98b520e1e",
-      "checksCooldown": "bfea63de0f2a49b5",
-      "checksCron": "2d5fa2a7a94a856b",
-      "checksEvery": "6ef9ac0aec41490e",
-      "condition": "9cf4f2612f530a39",
-      "cooldown": "a49244184194393b",
-      "cron": "757bae7cea107d46",
-      "eventsIn": "d5f932d765fc0ad4",
-      "everyHours": "9a29cb43c996cb6e",
-      "everyMinutes": "f9d490abe2e4644e",
-      "firesAnyRow": "58e1ee64a0862a65",
-      "firesAnySeries": "b154e4aa9861d0db",
-      "firesRows": "54216d2994c9758b",
-      "firesSeries": "69077ba50954308d",
-      "firesValue": "a6777328297dbb1e",
-      "hold": "a11fc8d2e33559e2",
-      "measureIs": "b07e624b78779ff8",
-      "promql": "1156fbef18a45f74",
-      "realtime": "ccb76d2a18c8e5ca",
-      "sqlRowValue": "fe176911e366a773",
-      "sqlRows": "349608b2fb669863"
     },
     "realTime": "c8cdbd2d94cf9a22",
     "reloadAlertsTooltip": "a4829320657ef505",
@@ -8091,6 +8027,7 @@
         "fromTestIt": "60eb48ddc0eebd5f",
         "heldByMustLast": "fddf1ef6c794b134",
         "hourAlerts": "384498bc9d813ac2",
+        "hourFired": "643a614f3f461ce9",
         "hourTip": "06c465fca8d56536",
         "hourTipLowest": "1c73fdb4fd1b3ddd",
         "hourTipPeak": "7f4ed65ffd540513",
@@ -8118,7 +8055,8 @@
         "verdictLowest": "55e41cec072ade1c",
         "verdictNoisy": "f656675d89caaeb6",
         "verdictNone": "51200c5517093248",
-        "verdictSome": "1f9d596d34270684"
+        "verdictSome": "1f9d596d34270684",
+        "verdictSomeSpan": "ccf98ce295557482"
       },
       "condition": {
         "fixLimit": "9444a05ed9d44bda",
@@ -8363,6 +8301,7 @@
       "firedInChecksSpan": "ab7637e477e6cc22",
       "firedNoDestination": "59d80f7aedcb8038",
       "firedNoDestinationSpan": "4926a3f23872ae17",
+      "firedNoNotification": "6074dc54f1f23e0b",
       "groupCount": "e9376f7c195f0ecd",
       "groupsAbove": "04c92eeca0242c8f",
       "groupsBelow": "66946ed6db42e6db",
@@ -8380,6 +8319,8 @@
       "neverFired": "3e09eb8e67b6673b",
       "neverFiredSpan": "ce13e1d1da223519",
       "noAnswer": "9c9591f9c9e75717",
+      "noCheckDue": "5fe7c17cd9378b1c",
+      "noCheckFinished": "a1ae5d9b4a6fd6eb",
       "noDataAny": "1ef17f2e183f7e43",
       "noDataOne": "8bf377a689c5c28f",
       "noDestination": "6673badba664be75",
@@ -8493,6 +8434,7 @@
       "errorFetchingStreams": "2aa1523a4bb66f49",
       "fieldRequired": "8433d10c6c002791",
       "fieldRequiredPlain": "2c8afacdd93a8ec0",
+      "forecastNoIncident": "9976d4f1aab47839",
       "frequencyPositive": "bbe117b3f81d199d",
       "frequencyPositiveNumber": "cc0afeb0252ed217",
       "frequencyTypeMinutesOrCron": "2cb1afc36fecfa12",
@@ -8522,7 +8464,10 @@
       "orgIdMismatch": "ecbfab96773e5864",
       "pendingPeriodNonNegative": "f5477680acd56ed1",
       "pendingPeriodNotMultiple": "1753efbbdf668008",
+      "perGroupNoCompare": "f3e7625fe071cb6e",
+      "perGroupNoIncident": "0a8be47e62bba390",
       "perGroupOrderedOperator": "b6d2ae1754c3cc3a",
+      "perRowNeedsGroupBy": "41477a9e14119a68",
       "periodPositive": "cc3d9abcb0de9bc3",
       "periodPositiveNumber": "f31582a542f3e52b",
       "promqlQueryRequired": "53a3e6243d7e8473",
@@ -8555,7 +8500,8 @@
       "vrlFunctionString": "153a51c2e6cd2eaf",
       "warnBeforeHigher": "dc5f400229cec64f",
       "warnBeforeLower": "4453a6e444c2b7c6",
-      "warnNotWith": "c4c23a00c908556f"
+      "warnNotWith": "c4c23a00c908556f",
+      "wholeMinutes": "4858e141ff2f119e"
     },
     "variables": {
       "label": "e57e998726030b84"
@@ -14150,7 +14096,6 @@
     "providerLogo": "f555df26a5ece7cf",
     "query": "b80a37564fbb3c07",
     "queryEditorAriaLabel": "d296e0ba957295e7",
-    "queryEditorAriaLabelEscapeTab": "a00ece4b35f3549e",
     "queryEditorEscapeAction": "f7f8c8c24fd51657",
     "queryNumber": "b7ec3384f5adfc62",
     "rangeFallbackLabel": "5de74a81b192304c",
