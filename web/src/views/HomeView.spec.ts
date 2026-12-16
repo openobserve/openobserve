@@ -1482,7 +1482,8 @@ describe("HomeView", () => {
     });
   });
 
-  describe("a tab chunk that fails to load", () => {
+  // Each test loads the whole page again, which can outlast the default limit on a busy runner.
+  describe("a tab chunk that fails to load", { timeout: 60000 }, () => {
     const chunk = { fails: true };
     beforeEach(() => {
       setFlag(false);

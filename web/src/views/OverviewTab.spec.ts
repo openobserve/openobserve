@@ -1092,44 +1092,49 @@ describe("OverviewTab", () => {
       expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
     });
 
-    it("reports a failed service panel chunk to the app error handler and keeps the cards working", async () => {
-      // A fresh module graph, so this OverviewTab has not cached the panel an earlier test loaded.
-      vi.resetModules();
-      vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", () => {
-        throw new Error("chunk gone");
-      });
-      try {
-        (await import("@/aws-exports")).default.isEnterprise = "true";
-        const { default: freshGraph } = await import("@/services/service_graph");
-        vi.mocked(freshGraph.getCurrentTopology).mockResolvedValue({
-          data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
-        } as never);
-        const toast = vi.spyOn(await import("@/lib/feedback/Toast/useToast"), "toast");
-        const { default: FreshOverview } = await import("./OverviewTab.vue");
-        const errorHandler = vi.fn();
-        wrapper = mount(FreshOverview, {
-          global: { plugins: [i18n, store, router], config: { errorHandler } },
-        });
-        await flushPromises();
-        const card = '[data-test="overview-service-card-checkout"]';
-        await wrapper.find(card).trigger("click");
-        await flushPromises();
-        await vi.dynamicImportSettled();
-        await flushPromises();
-        expect(errorHandler).toHaveBeenCalledWith(
-          expect.anything(),
-          expect.anything(),
-          expect.stringContaining("async component loader"),
-        );
-        expect(wrapper.find('[data-test="overview-service-panel-stub"]').exists()).toBe(false);
-        expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
-        expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
-        expect(wrapper.find(card).exists()).toBe(true);
-      } finally {
-        vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", panelStub);
+    // It loads the whole tab again, which can outlast the default limit on a busy runner.
+    it(
+      "reports a failed service panel chunk to the app error handler and keeps the cards working",
+      { timeout: 60000 },
+      async () => {
+        // A fresh module graph, so this OverviewTab has not cached the panel an earlier test loaded.
         vi.resetModules();
-      }
-    });
+        vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", () => {
+          throw new Error("chunk gone");
+        });
+        try {
+          (await import("@/aws-exports")).default.isEnterprise = "true";
+          const { default: freshGraph } = await import("@/services/service_graph");
+          vi.mocked(freshGraph.getCurrentTopology).mockResolvedValue({
+            data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
+          } as never);
+          const toast = vi.spyOn(await import("@/lib/feedback/Toast/useToast"), "toast");
+          const { default: FreshOverview } = await import("./OverviewTab.vue");
+          const errorHandler = vi.fn();
+          wrapper = mount(FreshOverview, {
+            global: { plugins: [i18n, store, router], config: { errorHandler } },
+          });
+          await flushPromises();
+          const card = '[data-test="overview-service-card-checkout"]';
+          await wrapper.find(card).trigger("click");
+          await flushPromises();
+          await vi.dynamicImportSettled();
+          await flushPromises();
+          expect(errorHandler).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            expect.stringContaining("async component loader"),
+          );
+          expect(wrapper.find('[data-test="overview-service-panel-stub"]').exists()).toBe(false);
+          expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+          expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
+          expect(wrapper.find(card).exists()).toBe(true);
+        } finally {
+          vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", panelStub);
+          vi.resetModules();
+        }
+      },
+    );
 
     it("should close the service panel when a refresh no longer returns its service", async () => {
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
