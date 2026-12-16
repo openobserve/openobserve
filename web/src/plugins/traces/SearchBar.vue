@@ -340,6 +340,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <SyntaxGuide
             :sqlmode="searchObj.meta.sqlMode"
             :menuItem="true"
+            :stream="searchObj.data.stream.selectedStream.value"
             data-test="traces-search-bar-syntax-guide-btn"
           />
         </ODropdown>

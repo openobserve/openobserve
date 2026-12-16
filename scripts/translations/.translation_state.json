@@ -31091,6 +31091,30 @@
     "favoriteViewNamed": "ea8a16e59889a0d2",
     "fetchingResults": "4d15ef1c91fc8092",
     "fetchingValues": "c6837b65bbc83780",
+    "fieldGroup": {
+      "app": "e7ad522ea327e5ba",
+      "body": "6ccaa6415b5ee449",
+      "client": "0c77fe09ab336a3e",
+      "cloud": "b977b950c1ae31e5",
+      "code": "340f463033e0fd5d",
+      "common": "309955e00850b8af",
+      "container": "0c7823e8c759af7d",
+      "db": "fa7fe67124e94375",
+      "error": "54a0e8c17ebb21a1",
+      "host": "4a823118b9ba8baa",
+      "http": "56d6f32151ad8474",
+      "k8s": "a37d07fe30048d3a",
+      "messaging": "eebdbb25cbbc7651",
+      "net": "1744b96470b51bf3",
+      "node": "e93372533f323b2f",
+      "observability": "a37c93100e7c535c",
+      "process": "e083bd83e9d3e97e",
+      "runtime": "1093115897879aa3",
+      "server": "aef7de28d52977f1",
+      "service": "d677190e0a9990e7",
+      "system": "6725e7bbcd28f3a8",
+      "trace": "69e561abfb584b5e"
+    },
     "fieldMissingInStreams": "c349f2b1b98bca04",
     "fieldStreamCountMismatch": "7d4e3244b626f5c2",
     "fieldTruncated": "52eb9354bf18d5c4",
@@ -40055,9 +40079,11 @@
       "stream": "f43f151b94aefd1b"
     },
     "redCharts": {
+      "errors": "cb702378f31507ef",
       "loadFailed": "a8afaba49186f25d",
       "noData": "3b41ba9c7cb8c5d6",
       "notTraces": "340286d04587aaa8",
+      "rate": "45b63ffd01af7b9c",
       "shape": "01fdc7f52f2fc5af",
       "showAllSpans": "c40f7b8c9baf8759",
       "unreadable": "537b610356184b98"
@@ -40504,6 +40530,13 @@
     "startTime": "271189ae389a39d7",
     "streamNameRequiredForCorrelation": "b7180a809b3ce9ca",
     "success": "e2a8aca48c5b24df",
+    "syntaxGuide": {
+      "countByService": "71d1dfdefdd844e1",
+      "duration": "10acd486ab864e87",
+      "durationSql": "f7c4081260995532",
+      "errors": "d996d11889307a79",
+      "service": "981cb0aa807aa443"
+    },
     "tableColumns": {
       "cost": "204a5eb2cd28bcfd",
       "duration": "4fc52a3c4c558b51",

@@ -2101,7 +2101,31 @@
     "freeTextNoTextFields": "このストリームには検索可能なテキストフィールドがありません。",
     "freeTextNoTextFieldsNamed": "未検索: {streams}（テキストフィールドなし）。",
     "freeTextBuildNotice": "このフィルターにはテキスト検索が含まれています。SQL で編集してください。",
-    "filterNotChartableNotice": "このフィルターはビルダーではグラフ化できません。検索フィルターは変更されていません。グラフ化するには {custom} に切り替えてください。"
+    "filterNotChartableNotice": "このフィルターはビルダーではグラフ化できません。検索フィルターは変更されていません。グラフ化するには {custom} に切り替えてください。",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "データベース",
+      "net": "ネットワーク",
+      "trace": "トレーシング",
+      "messaging": "メッセージング",
+      "k8s": "Kubernetes",
+      "container": "コンテナ",
+      "cloud": "クラウド",
+      "process": "プロセス",
+      "runtime": "ランタイム",
+      "host": "ホスト",
+      "system": "システム",
+      "app": "アプリケーション",
+      "service": "サービス",
+      "server": "サーバー",
+      "client": "クライアント",
+      "error": "エラー",
+      "code": "コード",
+      "node": "ノード",
+      "body": "ボディ",
+      "common": "共通",
+      "observability": "オブザーバビリティ"
+    }
   },
   "menu": {
     "alertCalibration": "アラートキャリブレーション",
@@ -18360,7 +18384,9 @@
       "unreadable": "チャートは、クエリが選択するスパンを読み取れません。",
       "shape": "チャートは、このクエリがどのスパンを選択するかを判別できません。",
       "noData": "データなし",
-      "showAllSpans": "{stream} 内のすべてのスパンを表示"
+      "showAllSpans": "{stream} 内のすべてのスパンを表示",
+      "rate": "レート",
+      "errors": "エラー"
     },
     "latencyHeatmap": {
       "title": "所要時間",
@@ -19166,7 +19192,14 @@
         "time": "時間範囲"
       }
     },
-    "drillDownShowSpans": "スパンを表示"
+    "drillDownShowSpans": "スパンを表示",
+    "syntaxGuide": {
+      "service": "1つのサービスのスパンを検索するには次を使用します：",
+      "duration": "200ms以上かかったスパンを検索するには次を使用します：",
+      "durationSql": "所要時間はマイクロ秒で保存されます。1秒以上かかったスパンを検索するには次を使用します：",
+      "errors": "失敗したスパンを検索するには次を使用します：",
+      "countByService": "サービスごとのスパン数を数えるには次を使用します："
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'} ツールセット",

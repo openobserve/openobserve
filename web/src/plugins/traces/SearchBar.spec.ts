@@ -434,8 +434,9 @@ const sharedStubs = {
     },
   },
   SyntaxGuide: {
-    template: '<div data-test="traces-search-bar-syntax-guide-btn" class="syntax-guide-stub" />',
-    props: ["sqlmode", "menuItem"],
+    template:
+      '<div data-test="traces-search-bar-syntax-guide-btn" class="syntax-guide-stub" :data-stream="stream" />',
+    props: ["sqlmode", "menuItem", "stream"],
   },
   ShareButton: {
     template: '<button data-test="logs-search-bar-share-link-btn" class="share-btn-stub" />',
@@ -935,6 +936,14 @@ describe("SearchBar", () => {
       await flushPromises();
 
       expect(wrapper.find('[data-test="traces-search-bar-syntax-guide-btn"]').exists()).toBe(true);
+    });
+
+    it("should pass the selected stream to the Syntax Guide", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      const guide = wrapper.find('[data-test="traces-search-bar-syntax-guide-btn"]');
+      expect(guide.attributes("data-stream")).toBe("default");
     });
 
     it.each(["service-graph", "services-catalog"] as const)(
