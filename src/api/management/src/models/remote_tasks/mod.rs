@@ -1060,12 +1060,40 @@ mod tests {
         assert_eq!(registration.spec.auth, auth);
         assert!(registration.initial_secrets.is_empty());
 
-        let shown = RemoteTaskAuthResponse::from(&auth);
-        assert_eq!(shown.auth_type, "authorization");
-        assert!(!shown.uses_secret);
+        let mut stored = task(2, VerificationStatus::Verified);
+        stored.spec.auth = auth;
+        let shown = serde_json::to_value(RemoteTaskResponseBody::from(stored)).unwrap();
         assert_eq!(
-            shown.value.as_deref(),
-            Some("Bearer {{secrets.TASK_TOKEN}}")
+            shown["auth"],
+            serde_json::json!({
+                "type": "authorization",
+                "usesSecret": false,
+                "value": "Bearer {{secrets.TASK_TOKEN}}"
+            })
+        );
+    }
+
+    #[test]
+    fn an_edit_body_tells_an_omitted_auth_from_an_explicit_none() {
+        let body = |auth: serde_json::Value| -> RemoteTaskRequestBody {
+            let mut json = serde_json::json!({
+                "name": "summarizer",
+                "endpoint": "https://tasks.example.com/run"
+            });
+            if !auth.is_null() {
+                json["auth"] = auth;
+            }
+            serde_json::from_value(json).unwrap()
+        };
+        assert!(body(serde_json::Value::Null).auth.is_none());
+        let none = body(serde_json::json!({ "type": "none" }));
+        assert_eq!(none.auth, Some(RemoteTaskAuth::None));
+        let value = serde_json::json!({ "type": "authorization", "value": "Basic {{secrets.B}}" });
+        assert_eq!(
+            body(value).into_spec().auth,
+            RemoteTaskAuth::Authorization {
+                value: "Basic {{secrets.B}}".to_string()
+            }
         );
     }
 

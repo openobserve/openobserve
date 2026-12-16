@@ -55,6 +55,7 @@ export const makeRemoteTaskSchema = (
       username: z.string().optional().default(""),
       password: z.string().optional().default(""),
       authHeaderName: z.string().optional().default(""),
+      authorizationValue: z.string().optional().default(""),
       headers: z
         .array(
           z.object({
@@ -198,6 +199,7 @@ export const remoteTaskFormDefaults = (): RemoteTaskFormValues => ({
   username: "",
   password: "",
   authHeaderName: "",
+  authorizationValue: "",
   headers: [],
   requestTemplate: "",
   responseSchema: DEFAULT_RESPONSE_SCHEMA,
@@ -224,7 +226,10 @@ function authPayload(values: RemoteTaskFormValues): CreateRemoteTaskAuthPayload 
         secret: { type: "token", value: values.token },
       };
     default:
-      return { type: "none" };
+      // A stored `authorization` auth has no control yet; a test still sends its ref text.
+      return values.authorizationValue
+        ? { type: "authorization", value: values.authorizationValue }
+        : { type: "none" };
   }
 }
 
@@ -306,7 +311,7 @@ export function remoteTaskToFormValues(task: {
   description?: string | null;
   endpoint: string;
   httpMethod: string;
-  auth: { type: string; headerName?: string };
+  auth: { type: string; headerName?: string; value?: string };
   customHeaders: { key: string; value?: string; usesSecret?: boolean }[];
   requestTemplate?: string | null;
   responseSchema: string;
@@ -327,6 +332,7 @@ export function remoteTaskToFormValues(task: {
       : "POST",
     authType,
     authHeaderName: task.auth.headerName ?? "",
+    authorizationValue: task.auth.type === "authorization" ? (task.auth.value ?? "") : "",
     endpoint: task.endpoint,
     headers: task.customHeaders.map((header) => ({
       key: header.key,
