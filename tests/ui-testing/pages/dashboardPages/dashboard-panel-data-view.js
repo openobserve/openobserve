@@ -75,6 +75,12 @@ export default class DashboardPanelDataView {
     return this.page.locator(SEL.viewToggleData(prefix));
   }
 
+  async refreshPanel(title) {
+    const container = this.panelContainer(title);
+    await container.hover();
+    await container.locator(SELECTORS.PANEL_REFRESH_BTN).click();
+  }
+
   async switchToDataView(prefix) {
     await this.viewToggleData(prefix).click();
   }

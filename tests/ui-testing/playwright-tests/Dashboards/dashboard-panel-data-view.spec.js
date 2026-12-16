@@ -72,6 +72,10 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
       await expect(dv.dataView("dashboard-panel", container)).toHaveCount(0);
       await expect(dv.panelChart(PANEL)).toBeVisible();
 
+      // Positive control: the zero counts above mean nothing unless the counter sees this panel's queries.
+      const refreshRequests = await dv.countSearchRequestsDuring(() => dv.refreshPanel(PANEL));
+      expect(refreshRequests, "a panel refresh must be counted").toBeGreaterThan(0);
+
       testLogger.info("Test completed");
     }
   );
@@ -192,10 +196,14 @@ test.describe("Dashboard panel Chart | Data switch testcases", () => {
       await setupTestDashboard(page, pm, dashboardName);
 
       await addSimplePanel(pm, PANEL, { save: false });
-      await pm.dashboardPanelActions.applyAndWaitForSqlQuery();
+      // Positive control for the zero count below: the counter must see Apply's query.
+      const applyRequests = await dv.countSearchRequestsDuring(() =>
+        pm.dashboardPanelActions.applyAndWaitForSqlQuery()
+      );
+      expect(applyRequests, "Apply must be counted").toBeGreaterThan(0);
 
       await expect(dv.viewToggle(prefix)).toBeVisible();
-      await expect(dv.editorLegendsBtn).toBeAttached();
+      await expect(dv.editorLegendsBtn).toBeVisible();
 
       const requests = await dv.countSearchRequestsDuring(() => dv.switchToDataView(prefix));
       expect(requests, "switching to Data must reuse the applied result").toBe(0);
