@@ -184,10 +184,16 @@ const analysisRange = computed(() => {
   return { startTime: end - DEFAULT_ANALYSIS_SPAN_US, endTime: end + 1 };
 });
 
+// Each load takes a number; a response from an older load (a link to another error came first) is dropped.
+let loadGeneration = 0;
+const isCurrentLoad = (generation: number) => generation === loadGeneration;
+
 const load = async () => {
-  await Promise.all([getError(), loadSchema()]);
+  const generation = ++loadGeneration;
+  await Promise.all([getError(generation), loadSchema()]);
+  if (!isCurrentLoad(generation)) return;
   if (!errorDetails.value?.error_id && !errorDetails.value?.error_message) return;
-  getErrorLogs();
+  getErrorLogs(generation);
   fetchDetail({
     signature: {
       error_type: errorDetails.value.error_type,
@@ -225,7 +231,7 @@ const detailContext = computed<ErrorDetailContext>(() => ({
  * happened to receive in the window, i.e. other people's clicks presented as
  * the reproduction steps.
  */
-const getErrorLogs = () => {
+const getErrorLogs = (generation = loadGeneration) => {
   const sessionId = errorDetails.value.session_id;
   if (!sessionId) {
     errorDetails.value.events = [];
@@ -252,6 +258,7 @@ const getErrorLogs = () => {
       "RUM",
     )
     .then((res) => {
+      if (!isCurrentLoad(generation)) return;
       const hits = res.data.hits ?? [];
       const errorIndex = hits.findIndex((hit: any) => hit.error_id === errorDetails.value.error_id);
       // Without the error in the result set, anchor on the tail so the user
@@ -262,7 +269,7 @@ const getErrorLogs = () => {
         .map((event: any) => ({ ...event, category: getErrorCategory(event) }));
     })
     .catch(() => {
-      errorDetails.value.events = [];
+      if (isCurrentLoad(generation)) errorDetails.value.events = [];
     })
     .finally(() => isLoading.value.pop());
 };
@@ -276,7 +283,7 @@ const getErrorCategory = (row: any) => {
   else return row["type"];
 };
 
-const getError = () => {
+const getError = (generation = loadGeneration) => {
   return new Promise((resolve) => {
     const req = {
       query: {
@@ -304,6 +311,7 @@ const getError = () => {
         "RUM",
       )
       .then((res) => {
+        if (!isCurrentLoad(generation)) return;
         errorDetails.value = { ...res.data.hits[0] };
         errorDetails.value["category"] = [];
         // Prioritize error_stack (actual application error) over error_handling_stack (Vue internals)

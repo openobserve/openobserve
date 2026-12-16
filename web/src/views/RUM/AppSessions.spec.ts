@@ -1833,6 +1833,41 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
     wrapper.unmount();
   });
 
+  it("re-applies a repeated Service Versions link even when the list last ran its filter", async () => {
+    const { wrapper, router } = await mountKept();
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='v2'", "1") });
+    await flushPromises();
+    mockSessionState.data.editorValue = "typed but not run";
+    show.value = false;
+    await flushPromises();
+    await router.push({
+      name: "rumPerformanceSummary",
+      query: { org_identifier: "o", period: "1h" },
+    });
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='v2'", "2") });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v2'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  it("resets segments a Service Versions link does not name", async () => {
+    const { wrapper, router } = await mountKept();
+    const vm = wrapper.findComponent(AppSessions).vm as unknown as {
+      healthSegment: string;
+      typeSegment: string;
+    };
+    vm.healthSegment = "clean";
+    vm.typeSegment = "bounced";
+    await router.push({ name: "Sessions", query: evidence("300", "400", "type = 'error'", "5") });
+    await flushPromises();
+    expect(vm.healthSegment).toBe("all");
+    expect(vm.typeSegment).toBe("all");
+    wrapper.unmount();
+  });
+
   it("keeps the list's own filter for an unmarked link from outside RUM", async () => {
     const { wrapper, router } = await mountKept();
     show.value = false;

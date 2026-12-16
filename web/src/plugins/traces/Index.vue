@@ -2457,7 +2457,15 @@ async function initializePage() {
     console.error("Failed to load the traces parser", e),
   );
   if (generation !== pageGeneration) return;
-  if (!searchObj.loading) {
+  if (!searchObj.loading && fromEvidence()) {
+    // A first landing on an evidence link runs it and replaces its entry, as on an open page.
+    replaceNextUrlWrite = true;
+    try {
+      await loadPageData({ leftOrg, forceRun: true });
+    } finally {
+      replaceNextUrlWrite = false;
+    }
+  } else if (!searchObj.loading) {
     await loadPageData({ leftOrg });
   } else {
     searchObj.loadingStream = false;

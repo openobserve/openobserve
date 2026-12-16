@@ -1382,12 +1382,56 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(mockSearchObj.meta.searchMode).toBe("spans");
       expect((wrapper.vm as any).drillDownActive).toBe(false);
       await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+      await flushPromises();
+      expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
       // The run's URL write replaces the link's entry, so Back leaves the page and Forward survives.
       expect(routerReplaceSpy).toHaveBeenCalled();
       expect(routerPushSpy).not.toHaveBeenCalled();
       const written = routerReplaceSpy.mock.calls.at(-1)![0] as { query: Record<string, string> };
       expect(written.query.t).toBeUndefined();
       expect(written.query.type).toBeUndefined();
+    });
+
+    it("runs a Service Versions link on first mount once and replaces its entry", async () => {
+      mockSearchObj.meta.liveMode = false;
+      routerCurrentRouteSpy.mockReturnValue(
+        ref({
+          query: {
+            stream: "default",
+            tab: "spans",
+            from: "5",
+            to: "9",
+            query: btoa("span_status = 'ERROR'"),
+            type: "service_versions",
+            t: "1",
+          } as Record<string, string>,
+          name: "traces",
+          path: "/traces",
+        }) as any,
+      );
+      mockFetchQueryDataWithHttpStream.mockClear();
+      routerPushSpy.mockClear();
+      routerReplaceSpy.mockClear();
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+      await flushPromises();
+      expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+      expect(routerPushSpy).not.toHaveBeenCalled();
+      expect(routerReplaceSpy).toHaveBeenCalled();
     });
 
     it("leaves a nonce link that is not evidence or the assistant alone on the open page", async () => {
@@ -1523,6 +1567,8 @@ describe("Index.vue (Main Traces Page)", () => {
         await flushPromises();
         expect(mockSearchObj.data.editorValue).toBe("span_status = 'ERROR'");
         await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+        await flushPromises();
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
         expect(routerPushSpy).not.toHaveBeenCalled();
       });
 

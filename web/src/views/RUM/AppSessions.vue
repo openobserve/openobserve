@@ -831,6 +831,10 @@ function runReplacingUrl() {
 // list and Forward survives.
 function applyEvidenceLink() {
   lastAppliedUrlFilter = urlFilterSignature(router.currentRoute.value.query);
+  // A segment the link does not name would hide its rows (Clean under an error link), so it starts at All.
+  healthSegment.value = "all";
+  typeSegment.value = "all";
+  deviceSegment.value = "all";
   restoreUrlQueryParams();
   syncDateTimeFromSession();
   runReplacingUrl();
@@ -889,15 +893,20 @@ onActivated(() => {
     return;
   }
   const signature = urlFilterSignature(router.currentRoute.value.query);
+  // An evidence link is a fresh click, so it re-applies even when the list last ran the same filter.
+  if (
+    router.currentRoute.value.name === "Sessions" &&
+    enteredFromHandoff &&
+    isEvidenceLink(router.currentRoute.value.query)
+  ) {
+    applyEvidenceLink();
+    return;
+  }
   if (
     router.currentRoute.value.name === "Sessions" &&
     enteredFromHandoff &&
     signature !== lastAppliedUrlFilter
   ) {
-    if (isEvidenceLink(router.currentRoute.value.query)) {
-      applyEvidenceLink();
-      return;
-    }
     lastAppliedUrlFilter = signature;
     restoreUrlQueryParams();
     syncDateTimeFromSession();

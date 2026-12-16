@@ -694,6 +694,41 @@ describe("ErrorViewer.vue", () => {
     });
   });
 
+  describe("Responses that arrive out of order", () => {
+    it("keeps the newer error when the older lookup answers last", async () => {
+      let answerOld: (value: unknown) => void = () => {};
+      mockSearchService.search.mockImplementation((args: any) => {
+        const sql = String(args?.query?.query?.sql ?? "");
+        if (sql.includes("error_id='e1'")) {
+          return new Promise((resolve) => {
+            answerOld = resolve;
+          });
+        }
+        if (sql.includes("error_id='e2'")) {
+          return Promise.resolve({ data: { hits: [{ ...mockErrorData, error_id: "e2" }] } });
+        }
+        return Promise.resolve({ data: { hits: [] } });
+      });
+      const current = ref({
+        name: "ErrorViewer",
+        params: { id: "e1" } as Record<string, string>,
+        query: { timestamp: "1640995200000000" } as Record<string, string>,
+      });
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue(current as any);
+      const Host = defineComponent({ setup: () => () => h(KeepAlive, null, [h(ErrorViewer)]) });
+      wrapper = mount(Host, { global: { plugins: [store, router, i18n] } });
+      await flushPromises();
+      current.value = { ...current.value, params: { id: "e2" } };
+      await flushPromises();
+      answerOld({ data: { hits: [{ ...mockErrorData, error_id: "e1" }] } });
+      await flushPromises();
+      const viewer = wrapper.findComponent(ErrorViewer).vm as unknown as {
+        errorDetails: { error_id?: string };
+      };
+      expect(viewer.errorDetails.error_id).toBe("e2");
+    });
+  });
+
   describe("Search Service Integration", () => {
     it("should have access to search service methods", () => {
       // Test that the search service is properly mocked and accessible
