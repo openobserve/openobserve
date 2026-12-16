@@ -96,6 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @assistant-set-cleared="onAssistantSetCleared"
               @sql-stream-change="onSqlStreamChange"
               @open-spans-sql="onOpenSpansSql"
+              @query-fit-height="queryFitHeight = $event"
             />
           </div>
         </template>
@@ -785,6 +786,7 @@ const activeHealthView = computed(() =>
       : null,
 );
 const splitterModel = ref(90);
+const queryFitHeight = ref(0);
 const fieldValues = ref({});
 
 const { isMobile, isTablet } = useBreakpoint();
@@ -804,6 +806,15 @@ watch(
   },
   { immediate: true },
 );
+let autoSplitterHeight = 0;
+// The search pane grows to the query's rows, as on Logs; a larger height the user dragged to is kept.
+watch(queryFitHeight, (fit) => {
+  const base = isMobile.value ? 150 : 90;
+  const target = Math.max(base, fit);
+  if (splitterModel.value < target || splitterModel.value <= Math.max(base, autoSplitterHeight))
+    splitterModel.value = target;
+  autoSplitterHeight = target;
+});
 // md–lg: the desktop 20% pane is ~140px, too narrow for the stream picker.
 let preTabletSplitter: number | null = null;
 watch(

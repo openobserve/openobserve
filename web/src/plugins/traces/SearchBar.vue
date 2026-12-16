@@ -15,7 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="search-bar-component flex h-full flex-col pb-px" id="searchBarComponent">
+  <div
+    ref="rootRef"
+    class="search-bar-component flex h-full flex-col pb-px"
+    id="searchBarComponent"
+  >
     <div
       class="border-border-default lg:h-toolbar-row m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1"
     >
@@ -709,12 +713,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :debounce-time="100"
           :filter-mode="!searchObj.meta.sqlMode"
           filter-assist
+          :grow-rows="4"
           :hide-nl-toggle="!isAiEnabled"
           :transform-generated-query="toTracesFilter"
           editor-height="100%"
           @update:query="updateQueryValue"
           @user-edit="onRecentEditorEdit"
           @run-query="searchData()"
+          @fit-height="onQueryFitHeight"
           @focus="onQueryEditorFocus"
           @blur="onQueryEditorBlur"
         />
@@ -959,6 +965,7 @@ export default defineComponent({
     "sql-stream-change",
     "open-spans-sql",
     "cancel-drill-down",
+    "query-fit-height",
   ],
   props: {
     fieldValues: {
@@ -1017,6 +1024,13 @@ export default defineComponent({
     const router = useRouter();
     const { t } = useI18nTyped();
     const store = useStore();
+
+    const rootRef = ref<HTMLElement | null>(null);
+    // The pane also holds the toolbar, so it needs the editor's wanted height plus the rest.
+    const onQueryFitHeight = (fit: number, box: number) => {
+      const pane = rootRef.value?.getBoundingClientRect().height;
+      if (pane) emit("query-fit-height", Math.ceil(pane - box + fit));
+    };
 
     const {
       searchObj,
@@ -2067,6 +2081,8 @@ export default defineComponent({
     const showPinnedSavedViews = computed(() => pinnedFit.value.savedViews);
 
     return {
+      rootRef,
+      onQueryFitHeight,
       t,
       router,
       store,
