@@ -298,7 +298,7 @@ fn histogram_zone_is_pinned(req: &search::Request) -> bool {
         end_time: req.query.end_time,
         ..Default::default()
     };
-    Sql::normalize_query(&mut query).is_ok()
+    Sql::prepare_query(&mut query).is_ok()
         && query.sql == req.query.sql
         && query.timezone == req.query.timezone
 }
