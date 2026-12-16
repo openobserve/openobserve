@@ -86,17 +86,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="canAct"
       :class="[
         'flex flex-col gap-3',
-        rows.length || notAttached ? 'border-border-subtle border-t pt-4' : '',
+        hasRows && showsBox ? 'border-border-subtle border-t pt-4' : '',
       ]"
     >
+      <!-- With rows above, the box waits behind one button so the section stays short. -->
+      <OButton
+        v-if="!showsBox"
+        variant="outline"
+        size="sm"
+        icon-left="add"
+        class="self-start"
+        data-test="alert-autoresolve-block-add-another-open"
+        @click="expanded = true"
+      >
+        {{ t("alerts.autoresolve.block.addAnother") }}
+      </OButton>
       <h3
-        v-if="rows.length || notAttached"
+        v-else-if="hasRows"
         class="text-text-heading m-0 text-sm font-semibold"
         data-test="alert-autoresolve-block-add-another"
       >
         {{ t("alerts.autoresolve.block.addAnother") }}
       </h3>
-      <AlertAutoResolveAddBox ref="addBox" :alert="alert" @use-saved="emit('use-saved')" />
+      <AlertAutoResolveAddBox
+        v-show="showsBox"
+        ref="addBox"
+        :alert="alert"
+        @use-saved="emit('use-saved')"
+        @added="expanded = false"
+      />
     </section>
   </div>
 </template>
@@ -162,13 +180,20 @@ const loadError = computed<I18nText>(() => {
 
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
 
+const hasRows = computed(() => rows.value.length > 0 || !!props.notAttached);
+const expanded = ref(false);
+// Text in the box keeps it open, so nothing typed is hidden.
+const showsBox = computed(() => !hasRows.value || expanded.value || !!addBox.value?.pending);
+
 defineExpose({
   /** Saves what is typed in the text box as a new AutoResolve attached to the alert. */
   add: () => addBox.value?.add(),
   canAdd: computed(() => addBox.value?.canAdd ?? false),
   adding: computed(() => addBox.value?.adding ?? false),
   /** Puts a fix typed before back in the text box. */
-  fill: (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds" | "name">) =>
-    addBox.value?.fill(held),
+  fill: (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds" | "name">) => {
+    expanded.value = true;
+    addBox.value?.fill(held);
+  },
 });
 </script>

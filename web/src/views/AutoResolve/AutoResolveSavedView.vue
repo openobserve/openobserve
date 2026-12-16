@@ -59,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </template>
 
-    <div class="flex flex-col gap-6 py-6">
+    <div class="flex flex-col gap-4 py-4">
       <OEmptyState
         v-if="loadForbidden"
         preset="no-access"

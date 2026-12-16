@@ -15,13 +15,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OForm :form="form" class="flex flex-col gap-5" data-test="autoresolve-saved-form">
-    <OFormInput
-      name="name"
-      :label="t('autoresolve.saved.form.name')"
-      required
-      data-test="autoresolve-saved-form-name"
-    />
+  <OForm :form="form" class="@container flex flex-col gap-4" data-test="autoresolve-saved-form">
+    <!-- Name and MCPs are short, so on a wide page they share a row; a drawer stacks them. -->
+    <div class="grid items-start gap-4 @2xl:grid-cols-2">
+      <OFormInput
+        name="name"
+        :label="t('autoresolve.saved.form.name')"
+        required
+        data-test="autoresolve-saved-form-name"
+      />
+      <AutoResolveConnectionPicker
+        name="connection_ids"
+        :model-value="chosenIds"
+        :connections="connectionOptions"
+        :max="maxConnections"
+        :label="t('autoresolve.saved.form.connections')"
+        :removed-ids="[...learnedRemoved]"
+        :loading="mcps.isPending.value"
+        :help="connectionsHelp"
+        required
+        test-prefix="autoresolve-saved-form"
+        @update:model-value="setConnections"
+      >
+        <OInlineNotice
+          v-if="removedChosen.length"
+          ref="removedLine"
+          variant="error"
+          wrap
+          :text="
+            t(
+              'autoresolve.saved.connectionsRemoved',
+              { mcps: theMcpsStart(removedChosen, t) },
+              removedChosen.length,
+            )
+          "
+          data-test="autoresolve-saved-form-connections-removed"
+        />
+      </AutoResolveConnectionPicker>
+    </div>
     <OFormTextarea
       name="goal"
       :label="t('autoresolve.saved.form.goal')"
@@ -31,34 +62,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       required
       data-test="autoresolve-saved-form-goal"
     />
-    <AutoResolveConnectionPicker
-      name="connection_ids"
-      :model-value="chosenIds"
-      :connections="connectionOptions"
-      :max="maxConnections"
-      :label="t('autoresolve.saved.form.connections')"
-      :removed-ids="[...learnedRemoved]"
-      :loading="mcps.isPending.value"
-      :help="connectionsHelp"
-      required
-      test-prefix="autoresolve-saved-form"
-      @update:model-value="setConnections"
-    >
-      <OInlineNotice
-        v-if="removedChosen.length"
-        ref="removedLine"
-        variant="error"
-        wrap
-        :text="
-          t(
-            'autoresolve.saved.connectionsRemoved',
-            { mcps: theMcpsStart(removedChosen, t) },
-            removedChosen.length,
-          )
-        "
-        data-test="autoresolve-saved-form-connections-removed"
-      />
-    </AutoResolveConnectionPicker>
 
     <slot name="before-impact" />
 

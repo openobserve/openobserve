@@ -113,7 +113,7 @@ afterEach(() => {
 });
 
 describe("AlertAutoResolveDrawer", () => {
-  it("lists what is attached to the alert, with the text box under it", async () => {
+  it("lists what is attached to the alert, with the text box behind Add another", async () => {
     attached = [RESTART];
     saved = [RESTART, SCALE];
     const w = await mountDrawer();
@@ -123,6 +123,10 @@ describe("AlertAutoResolveDrawer", () => {
     expect(service.listSaved).toHaveBeenCalledWith("default", { alertId: "a-5xx" });
     expect(w.find(block("count")).text()).toBe("Attached · 1");
     expect(w.find(row("s1")).find(inRow("name")).text()).toBe("Restart payments pods");
+    // With a row above, the box waits behind one button.
+    expect(w.find(block("add-another")).exists()).toBe(false);
+    await w.find(block("add-another-open")).trigger("click");
+    expect(w.find(block("add-another-open")).exists()).toBe(false);
     expect(w.find(block("add-another")).text()).toBe("Add another");
     expect(w.find('[data-test="overlay-secondary"]').text()).toBe("Close");
     expect(w.find(ADD).text()).toBe("Add");
