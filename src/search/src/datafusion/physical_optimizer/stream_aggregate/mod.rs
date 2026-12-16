@@ -32,7 +32,7 @@ use parking_lot::Mutex;
 use self::cache_point::{CachePoint, find_cache_point};
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
     exec::StreamingAggsExec,
-    merge::state_merge_exec::merge_states,
+    merge::aggregate_state_merge_exec::merge_states,
     partition::{discovery::CacheEntry, partition_optimizer::StreamingAggsPartitionStrategy},
     registry::GLOBAL_CACHE,
 };
@@ -1052,7 +1052,11 @@ mod tests {
         );
         assert_eq!(
             wrapped,
-            vec!["StateMergeExec", "RepartitionExec", "RemoteScanExec"]
+            vec![
+                "AggregateStateMergeExec",
+                "RepartitionExec",
+                "RemoteScanExec"
+            ]
         );
     }
 
