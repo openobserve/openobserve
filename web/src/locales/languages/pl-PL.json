@@ -5505,6 +5505,8 @@
     "removeSchemaField": "Usuń zdefiniowany schemat",
     "udsFieldAlreadyInSchema": "Jeden lub więcej wybranych pól jest już częścią zdefiniowanego schematu",
     "storeOriginalData": "Przechowuj oryginalne dane",
+    "indexAllValues": "Indeksuj wszystkie wartości",
+    "indexAllValuesTooltip": "Indeksuje pełnotekstowo wartości wszystkich pól",
     "flattenLevel": "Poziom spłaszczenia",
     "approxPartition": "Użyj statystyk strumienia do partycjonowania",
     "dynamicPartition": "Partycjonowanie dynamiczne",
@@ -19448,7 +19450,7 @@
     },
     "collapseFields": "Zwiń pola",
     "openFields": "Rozwiń pola",
-    "timeRangeUpdated": "Wybrany zakres czasu nie obejmował tego trace. Zakres czasu został zaktualizowany, aby pasował do znacznika czasu trace.",
+    "timeRangeUpdated": "Zakres czasu dostosowano do dopasowania trace.",
     "fetchingTraces": "Ładowanie trace...",
     "noStream": {
       "title": "Wybierz strumień, aby rozpocząć eksplorację",

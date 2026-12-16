@@ -5505,6 +5505,8 @@
     "removeSchemaField": "移除已定義結構描述",
     "udsFieldAlreadyInSchema": "一個或多個選取的欄位已存在於已定義的結構描述中",
     "storeOriginalData": "儲存原始資料",
+    "indexAllValues": "索引所有值",
+    "indexAllValuesTooltip": "為所有欄位的值建立全文索引",
     "flattenLevel": "展平層級",
     "approxPartition": "使用串流統計進行分割",
     "dynamicPartition": "動態分割",
@@ -19443,7 +19445,7 @@
     },
     "collapseFields": "收合欄位",
     "openFields": "展開欄位",
-    "timeRangeUpdated": "選取的時間範圍未包含此追蹤。時間範圍已更新以符合追蹤的時間戳記。",
+    "timeRangeUpdated": "時間範圍已調整以符合此追蹤。",
     "fetchingTraces": "載入追蹤中...",
     "noStream": {
       "title": "選擇一個串流以開始探索",

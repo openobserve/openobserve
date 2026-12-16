@@ -9,6 +9,7 @@ const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHel
 const { isCloudEnvironment } = require('../cloudPages/cloud-env.js');
 const { ingestTraces } = require('../../playwright-tests/utils/trace-ingestion.js');
 const { orgId } = require('../../playwright-tests/utils/traces-api.js');
+const { decodeSearchSql } = require('../../playwright-tests/utils/auto-run-helpers.js');
 
 // Rate and Errors come from web/src/plugins/traces/metrics/metrics.json; Duration is the latency heatmap.
 const TRACES_METRICS_PANELS = ['Rate', 'Errors', 'Duration'];
@@ -3022,6 +3023,23 @@ export class TracesPage {
     return this.page.locator(this.llmIoSection).nth(1);
   }
 
+  getLlmInputJsonMessages() {
+    return this.getLlmInputPane().locator('.message-content-json');
+  }
+
+  /** Monaco editors mounted inside `scope` (default: the whole LLM Input pane). */
+  getLlmInputEditors(scope = this.getLlmInputPane()) {
+    return scope.locator('.monaco-editor');
+  }
+
+  getLlmInputJsonPlaceholders() {
+    return this.getLlmInputPane().locator('[data-test="traces-llm-content-renderer-json-placeholder"]');
+  }
+
+  getLlmInputScriptTags() {
+    return this.getLlmInputPane().locator('script');
+  }
+
   /**
    * Open the sidebar for the span whose trace-tree operation name contains
    * `operationName`, by clicking that span row's select button.
@@ -3254,6 +3272,22 @@ export class TracesPage {
   }
 
   // ----- Search windows, saved views and the shared error state (#15130) -----
+
+  // Traces sends its SQL base64-encoded, so a request body is only searchable once decoded.
+  trackSearchSql() {
+    const sent = [];
+    this.page.on('request', (request) => {
+      if (request.method() !== 'POST' || !/\/_search/.test(request.url())) return;
+      let body = null;
+      try {
+        body = JSON.parse(request.postData() || '{}');
+      } catch {
+        body = null;
+      }
+      if (body?.query?.sql) sent.push(decodeSearchSql(body));
+    });
+    return sent;
+  }
 
   // Records every traces search the page sends; `panel` is the RED chart name or 'results'.
   captureSearchRequests() {
@@ -4173,6 +4207,10 @@ export class TracesPage {
 
   getSqlResultTable() {
     return this.page.locator('[data-test="traces-sql-result-table"]');
+  }
+
+  getSqlResultFirstCell() {
+    return this.getSqlResultTable().locator('[data-test^="o2-table-row-"]').first().locator('td').first();
   }
 
   // The caption lives in the tooltip of the info icon after the Rate chart title.

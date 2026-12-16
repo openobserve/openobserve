@@ -79,11 +79,26 @@ export default {
     });
 
     // Watch for theme mode changes (light ↔ dark toggle) and reapply colors.
-    // Resolution uses per-mode priority (preview > selected name > custom > default),
+    // Resolution uses per-mode priority (preview > selected name > custom > org > default),
     // so switching modes always applies the correct colors for that mode.
     watch(
       () => store.state.theme,
       () => {
+        initializeThemeColors();
+      },
+    );
+
+    // Org settings (incl. the org theme colors) are loaded asynchronously by
+    // MainLayout after the first paint, so reapply once they arrive or change.
+    // A live preview from General Settings must not be overridden.
+    watch(
+      [
+        () => store.state.organizationData?.organizationSettings?.light_mode_theme_color,
+        () => store.state.organizationData?.organizationSettings?.dark_mode_theme_color,
+      ],
+      () => {
+        const temp = store.state.tempThemeColors;
+        if (temp?.light || temp?.dark) return;
         initializeThemeColors();
       },
     );
@@ -94,7 +109,8 @@ export default {
      *   1. Vuex tempThemeColors (live preview from General Settings)
      *   2. Selected predefined theme — resolved by NAME from the registry
      *   3. Selected custom theme — the persisted hex color
-     *   4. Default theme (O2 Signature) — resolved by NAME from the registry
+     *   4. Org-level theme color from the organization settings
+     *   5. Default theme (O2 Signature) — resolved by NAME from the registry
      */
     const initializeThemeColors = () => {
       applyCurrentTheme(store);

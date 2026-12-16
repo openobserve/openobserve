@@ -91,7 +91,7 @@ pub async fn view(
     let rows = table::list_for_alerts(org, &alert_ids).await?;
     let mut related: Vec<IncidentRelated> = saved::views(org, rows, reader)
         .await
-        .map_err(|e| AutoResolveError::Db(anyhow::anyhow!(e)))?
+        .map_err(saved_failure)?
         .into_iter()
         .filter_map(|v| related_by(v, &alert_ids))
         .collect();
@@ -108,6 +108,14 @@ pub(crate) fn probable_cause(result: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(result).ok()?;
     let cause = value.pointer("/verdict/probable_cause")?.as_str()?.trim();
     (!cause.is_empty() && cause != "cause unknown").then(|| cause.to_string())
+}
+
+/// A store error keeps its own source, so an authorization outage inside it still answers 503.
+fn saved_failure(e: saved::SavedError) -> AutoResolveError {
+    match e {
+        saved::SavedError::Db(e) => AutoResolveError::Db(e),
+        e => AutoResolveError::Db(anyhow::anyhow!(e)),
+    }
 }
 
 /// The AutoResolve under its link to one of the incident's `alert_ids`, which are sorted; an
@@ -193,6 +201,17 @@ mod tests {
         for (result, want) in cases {
             assert_eq!(probable_cause(result).as_deref(), want, "{result}");
         }
+    }
+
+    #[test]
+    fn an_alert_visibility_outage_stays_an_outage() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason, list_unavailable};
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let failure = saved_failure(saved::SavedError::Db(outage.into()));
+        let AutoResolveError::Db(e) = failure else {
+            panic!("{failure:?}");
+        };
+        assert_eq!(list_unavailable(&e), Some(outage));
     }
 
     #[test]

@@ -1411,8 +1411,7 @@ describe("SearchBar", () => {
 
       await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
 
-      expect(wrapper.emitted("searchdata")).toBeTruthy();
-      expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      expect(wrapper.emitted("searchdata")).toEqual([["run"]]);
     });
 
     it("moves focus from Run to Cancel and back as the run starts and ends", async () => {
@@ -2468,8 +2467,7 @@ describe("SearchBar", () => {
         userChangedValue: true,
       });
 
-      expect(wrapper.emitted("searchdata")).toBeTruthy();
-      expect(wrapper.emitted("searchdata")).toHaveLength(1);
+      expect(wrapper.emitted("searchdata")).toEqual([[]]);
     });
 
     it("should NOT emit searchdata for a programmatic date change (userChangedValue false) in live mode", async () => {
@@ -2511,6 +2509,50 @@ describe("SearchBar", () => {
         relative_period: "1h",
       });
       expect(analytics.track).not.toHaveBeenCalledWith("Button Click", expect.anything());
+    });
+
+    it("cancels an older pending date run when an explicit lookup starts", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: false });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        await (wrapper.vm as any).updateDateTime({
+          startTime: 1000,
+          endTime: 2000,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
+        await wrapper.setProps({ isLoading: true });
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toEqual([["run"]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("discards queued absolute changes on Run without a loading transition", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: true });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        const bar = wrapper.vm as any;
+        await bar.updateDateTime({
+          startTime: 10,
+          endTime: 20,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        bar.cancelPendingDateRun();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("tracks a debounced user absolute change in live mode as traces_time_range_changed", async () => {

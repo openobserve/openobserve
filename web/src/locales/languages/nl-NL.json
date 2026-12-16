@@ -5505,6 +5505,8 @@
     "removeSchemaField": "Gedefinieerde schemavelden verwijderen",
     "udsFieldAlreadyInSchema": "Een of meer geselecteerde velden maken al deel uit van het gedefinieerde schema",
     "storeOriginalData": "Originele gegevens opslaan",
+    "indexAllValues": "Alle waarden indexeren",
+    "indexAllValuesTooltip": "Indexeert de waarden van elk veld voor full-text zoeken",
     "flattenLevel": "Niveau afvlakken",
     "approxPartition": "Streamstatistieken gebruiken voor partitionering",
     "dynamicPartition": "Dynamische partitie",
@@ -19448,7 +19450,7 @@
     },
     "collapseFields": "Velden samenvouwen",
     "openFields": "Open velden",
-    "timeRangeUpdated": "Het geselecteerde tijdsbereik bevatte deze trace niet. Het tijdsbereik is bijgewerkt naar de tijdstempel van de trace.",
+    "timeRangeUpdated": "Tijdbereik aangepast om overeen te komen met de trace.",
     "fetchingTraces": "Traces laden...",
     "noStream": {
       "title": "Kies een stream om te beginnen met verkennen",

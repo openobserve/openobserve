@@ -35,10 +35,13 @@ use o2_enterprise::enterprise::security::{
     streams::is_security_source,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{SITE_STREAM_CHECK, require_permission, unavailable_response},
+};
 use search_service::input::SearchInput;
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::alerts::history::validate_history_range,
@@ -54,8 +57,11 @@ pub async fn sweep(
     Json(req): Json<SweepRequest>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden(READ_REFUSED);
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        READ_REFUSED,
+    ) {
+        return res;
     }
     if let Err(msg) = validate_sweep_range(req.start_time, req.end_time) {
         return MetaHttpResponse::bad_request(msg);
@@ -71,9 +77,11 @@ pub async fn sweep(
     let mut unread_streams = vec![];
     let mut fields_of = vec![];
     for target in &req.streams {
-        let Some((searchable, source_type)) =
-            security_source_access(&org_id, &user_id, &target.name).await
-        else {
+        let access = match security_source_access(&org_id, &user_id, &target.name).await {
+            Ok(access) => access,
+            Err(res) => return res,
+        };
+        let Some((searchable, source_type)) = access else {
             continue;
         };
         match infra::schema::get(&org_id, &target.name, StreamType::Logs).await {
@@ -165,8 +173,11 @@ pub async fn sightings(
     Json(req): Json<SightingsRequest>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden(READ_REFUSED);
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        READ_REFUSED,
+    ) {
+        return res;
     }
     if let Err(msg) = validate_sweep_range(req.start_time, req.end_time) {
         return MetaHttpResponse::bad_request(msg);
@@ -184,7 +195,10 @@ pub async fn sightings(
     }
     let mut series = Vec::with_capacity(req.sightings.len());
     for target in &req.sightings {
-        let access = security_source_access(&org_id, &user_id, &target.stream).await;
+        let access = match security_source_access(&org_id, &user_id, &target.stream).await {
+            Ok(access) => access,
+            Err(res) => return res,
+        };
         let answer = if access.is_some_and(|(searchable, _)| searchable) {
             let sql = sightings_sql(
                 &target.stream,
@@ -214,8 +228,11 @@ pub async fn validate(
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<ValidateRequest>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden(READ_REFUSED);
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        READ_REFUSED,
+    ) {
+        return res;
     }
     MetaHttpResponse::json(intel::validate(&req))
 }
@@ -227,13 +244,11 @@ pub async fn guard_intel_list(
     table: &str,
     method: &str,
 ) -> Result<(), Response> {
-    if openobserve_core::security::intel_list_write_allowed(org_id, user_id, table, method).await {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden(
-            openobserve_core::security::INTEL_LIST_REFUSED,
-        ))
-    }
+    require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(org_id, user_id, table, method)
+            .await,
+        openobserve_core::security::INTEL_LIST_REFUSED,
+    )
 }
 
 fn validate_sweep_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
@@ -249,16 +264,19 @@ async fn security_source_access(
     org_id: &str,
     user_id: &str,
     stream: &str,
-) -> Option<(bool, String)> {
+) -> Result<Option<(bool, String)>, Response> {
     let settings = infra::schema::get_settings(org_id, stream, StreamType::Logs).await;
-    let security = settings.and_then(|s| s.security.clone())?;
+    let Some(security) = settings.and_then(|s| s.security.clone()) else {
+        return Ok(None);
+    };
     if !is_security_source(Some(&security)) {
-        return None;
+        return Ok(None);
     }
     let readable = super::unreadable_streams(org_id, user_id, [stream])
         .await
+        .map_err(|err| unavailable_response(SITE_STREAM_CHECK, err))?
         .is_empty();
-    Some((readable, security.source_type))
+    Ok(Some((readable, security.source_type)))
 }
 
 async fn run_search(
@@ -316,11 +334,20 @@ mod tests {
     async fn test_intel_lists_are_checked_against_the_security_grant() {
         let stranger = format!("{}@example.com", config::ider::ksuid());
         for (table, method) in [("ioc_feed", "POST"), ("threat_intel_x", "DELETE")] {
-            let allowed = security_allowed("org", &stranger, method).await;
+            let allowed = super::super::try_security_allowed("org", &stranger, method).await;
             let res = guard_intel_list("org", &stranger, table, method).await;
-            assert_eq!(res.is_ok(), allowed, "{table} {method}");
-            if let Err(refused) = res {
-                assert_eq!(refused.status(), axum::http::StatusCode::FORBIDDEN);
+            match allowed {
+                Ok(allowed) => {
+                    assert_eq!(res.is_ok(), allowed, "{table} {method}");
+                    if let Err(refused) = res {
+                        assert_eq!(refused.status(), axum::http::StatusCode::FORBIDDEN);
+                    }
+                }
+                Err(_) => assert_eq!(
+                    res.err().map(|outage| outage.status()),
+                    Some(axum::http::StatusCode::SERVICE_UNAVAILABLE),
+                    "{table} {method}"
+                ),
             }
         }
     }

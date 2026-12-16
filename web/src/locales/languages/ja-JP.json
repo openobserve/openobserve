@@ -5505,6 +5505,8 @@
     "removeSchemaField": "定義済みスキーマフィールドを削除",
     "udsFieldAlreadyInSchema": "1 つまたは複数の選択されたフィールドは、すでに定義済みスキーマの一部です",
     "storeOriginalData": "オリジナルデータを保存",
+    "indexAllValues": "すべての値をインデックス化",
+    "indexAllValuesTooltip": "すべてのフィールドの値を全文インデックス化します",
     "flattenLevel": "フラット化レベル",
     "approxPartition": "ストリーム統計でパーティション分割",
     "dynamicPartition": "動的パーティション",
@@ -19448,7 +19450,7 @@
     },
     "collapseFields": "フィールドを折りたたむ",
     "openFields": "フィールドを開く",
-    "timeRangeUpdated": "選択した時間範囲にこのトレースが含まれていませんでした。時間範囲はトレースのタイムスタンプに合わせて更新されました。",
+    "timeRangeUpdated": "トレースに合わせて時間範囲を調整しました。",
     "fetchingTraces": "トレースを読み込んでいます...",
     "noStream": {
       "title": "ストリームを選んで探索を始めましょう",

@@ -433,7 +433,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     ? ''
                     : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                 ]"
-                @click="searchData"
+                @click="searchData()"
                 :loading="isLoading"
                 :disabled="isLoading || noStreamsInOrg"
                 :focusable-unavailable="noStreamsInOrg"
@@ -732,8 +732,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :free-text="false"
             :extra-suggestions="recentFilterSection"
             data-test="traces-search-bar-filter-builder"
-            @update:query="(sql: string) => onFilterBuilderQuery(sql) && searchData()"
-            @submit="searchData"
+            @update:query="(sql: string) => onFilterBuilderQuery(sql) && searchData('auto')"
+            @submit="searchData()"
             @exit="toggleFilterBuilder"
             @focus="onFilterBuilderFocus"
             @extra-select="pickRecentFilterRow"
@@ -771,7 +771,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           editor-height="100%"
           @update:query="updateQueryValue"
           @user-edit="onRecentEditorEdit"
-          @run-query="searchData"
+          @run-query="searchData()"
           @focus="onQueryEditorFocus"
           @blur="onQueryEditorBlur"
         />
@@ -1070,10 +1070,9 @@ export default defineComponent({
     },
   },
   methods: {
-    searchData() {
+    searchData(source: "auto" | "run" = "run") {
       if (this.searchObj?.loading == false) {
-        // this.searchObj.runQuery = true;
-        this.$emit("searchdata");
+        this.$emit("searchdata", source);
       }
     },
     cancelQueryData() {
@@ -1583,6 +1582,15 @@ export default defineComponent({
       if (autoRunOn()) emit("searchdata");
     }, 2500);
 
+    // Automatic searches can also supersede a queued picker edit.
+    watch(
+      () => props.isLoading,
+      (loading) => {
+        if (loading) triggerAbsoluteQueryDebounced.cancel();
+      },
+    );
+    onBeforeUnmount(() => triggerAbsoluteQueryDebounced.cancel());
+
     const updateDateTime = async (value: object) => {
       if (router.currentRoute.value.name !== "traces") return;
       // Mount replays and programmatic sets emit too; only a user's pick takes the label away.
@@ -1642,11 +1650,6 @@ export default defineComponent({
         queryRangeRestrictionInHour: searchObj.data.datetime?.queryRangeRestrictionInHour || 0,
       };
 
-      await nextTick();
-      await nextTick();
-      await nextTick();
-      await nextTick();
-
       if (
         value.valueType === "absolute" &&
         autoRunOn() &&
@@ -1657,6 +1660,11 @@ export default defineComponent({
         triggerAbsoluteQueryDebounced(value);
         return;
       }
+
+      await nextTick();
+      await nextTick();
+      await nextTick();
+      await nextTick();
 
       // Live mode: auto-trigger search ONLY on a genuine user-driven time-range
       // change. `userChangedValue` (stamped by DateTime.vue) is the authoritative
@@ -2212,6 +2220,7 @@ export default defineComponent({
       emit,
       updateQueryValue,
       updateDateTime,
+      cancelPendingDateRun: triggerAbsoluteQueryDebounced.cancel,
       downloadLogs,
       createAlertDisabledReason,
       createAlertNote,
@@ -2324,7 +2333,7 @@ export default defineComponent({
       this.searchObj.data.stream.addToFilter = "";
       if (this.queryEditorRef?.setValue) this.queryEditorRef.setValue(newValue);
       if (this.store.state.zoConfig.auto_query_enabled && this.searchObj.meta.liveMode) {
-        this.searchData();
+        this.searchData("auto");
       }
     },
     removeFieldTerm(fieldName: string) {
@@ -2339,7 +2348,7 @@ export default defineComponent({
       this.searchObj.data.stream.removeFilterField = "";
       if (this.queryEditorRef?.setValue) this.queryEditorRef.setValue(newValue);
       if (this.store.state.zoConfig.auto_query_enabled && this.searchObj.meta.liveMode) {
-        this.searchData();
+        this.searchData("auto");
       }
     },
     filters() {},
