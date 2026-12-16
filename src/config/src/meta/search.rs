@@ -364,7 +364,8 @@ pub struct Response {
     pub columns: Vec<String>,
     #[schema(value_type = Vec<Object>)]
     pub hits: Vec<json::Value>,
-    /// The number of hits returned; a `track_total_hits` count is in `total_hits()` instead.
+    /// The number of hits returned; with `track_total_hits` this is 1 and the count is
+    /// `hits[0].zo_sql_num`.
     pub total: usize,
     pub from: i64,
     pub size: i64,
