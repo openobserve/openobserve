@@ -1931,6 +1931,7 @@
     "scannedSoFar": "تم فحص {size}",
     "quickModeHiddenFields": "الوضع السريع مفعّل. يعرض هذا الصف {shown} من {total} حقلًا.",
     "turnOffQuickMode": "إيقاف الوضع السريع",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "تقدم البحث",
     "histogramTitleError": "خطأ أثناء إنشاء عنوان المدرج التكراري.",
     "selectLogStream": "اختر تدفق السجلات",

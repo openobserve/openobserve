@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Taranan: {size}",
     "quickModeHiddenFields": "Hızlı mod açık. Bu satır {total} alandan {shown} tanesini gösteriyor.",
     "turnOffQuickMode": "Hızlı modu kapat",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Arama ilerlemesi",
     "histogramTitleError": "Histogram başlığı oluşturulurken hata.",
     "selectLogStream": "Günlükler akışını seçin",

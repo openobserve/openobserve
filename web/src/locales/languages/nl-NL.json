@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Gescand: {size}",
     "quickModeHiddenFields": "Snelle modus staat aan. Deze rij toont {shown} van {total} velden.",
     "turnOffQuickMode": "Snelle modus uitzetten",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Zoekvoortgang",
     "histogramTitleError": "Fout bij het genereren van de histogramtitel.",
     "selectLogStream": "Logstream selecteren",

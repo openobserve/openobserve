@@ -1931,6 +1931,7 @@
     "scannedSoFar": "Gescannt: {size}",
     "quickModeHiddenFields": "Schnellmodus ist aktiv. Diese Zeile zeigt {shown} von {total} Feldern.",
     "turnOffQuickMode": "Schnellmodus ausschalten",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Suchfortschritt",
     "histogramTitleError": "Fehler beim Generieren des Histogrammtitels.",
     "selectLogStream": "Logs-Stream auswählen",
