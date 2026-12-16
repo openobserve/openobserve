@@ -50,12 +50,16 @@ export interface FilterAssistOptions {
   /** A whole SQL statement gets the editor's SQL menus instead. */
   isStatement: (text: string) => boolean;
   say: Say;
-  /** Restyles the open list: no typed-letter marks after a move into a part, tick boxes in a tick list. */
-  setListState: (state: { entered: boolean; ticks: boolean }) => void;
+  /** Restyles the open list: no kind icons, no typed-letter marks after a move into a part, tick boxes in a tick list. */
+  setListState: (state: { assisted: boolean; entered: boolean; ticks: boolean }) => void;
   /** The editor's own key options, put back while a statement is typed. */
   sqlKeyOptions: () => Record<string, unknown>;
   /** The editor's clock rows for recent searches matching the text, listed after the filter rows. */
   recents: (model: Model, position: MonacoEditor.Position) => unknown[];
+  /** The editor's inline hint at the caret; null clears it. */
+  hint: (text: string | null) => void;
+  /** What the hint says when a field's value lookup found nothing in the searched window. */
+  emptyValues: (field: string) => string;
   run: () => void;
 }
 
@@ -71,6 +75,9 @@ export interface FilterAssist {
 export const FILTER_ASSIST_CONTEXT_KEY = "o2FilterAssist";
 const ACTION_COMMAND = "o2.filterAssist.action";
 const NUMBER = /^-?\d+(\.\d+)?$/;
+// Word and selection highlights grey out the rest of a value beside a selection, so a filter turns them off.
+const FILTER_HIGHLIGHTS = { occurrencesHighlight: "off", selectionHighlight: false } as const;
+const EDITOR_HIGHLIGHTS = { occurrencesHighlight: "singleFile", selectionHighlight: true } as const;
 const quote = (text: string) => `'${text.replace(/'/g, "''")}'`;
 
 const assists = new Map<string, (action: Action) => void>();
@@ -134,10 +141,16 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     }
     const position = editor.getPosition();
     const caret = editor.hasTextFocus() && position ? target.getOffsetAt(position) : -1;
-    collection.set(decorationsFor(raw, caret, target));
+    const selected = (editor.getSelections() ?? [])
+      .filter((selection) => !selection.isEmpty())
+      .map((selection) => [
+        target.getOffsetAt(selection.getStartPosition()),
+        target.getOffsetAt(selection.getEndPosition()),
+      ]);
+    collection.set(decorationsFor(raw, caret, target, selected));
   };
 
-  const decorationsFor = (raw: string, caret: number, target: Model) => {
+  const decorationsFor = (raw: string, caret: number, target: Model, selected: number[][]) => {
     const out: MonacoEditor.editor.IModelDeltaDecoration[] = [];
     const known = reader().known;
     // A part being typed is not marked unfinished; a space typed after it still counts as typing.
@@ -155,6 +168,8 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     const valueClass = (value: Value, numeric: boolean) =>
       !value.quoted && (numeric || NUMBER.test(value.text)) ? "o2-fa-number" : "o2-fa-value";
     const chip = (node: Node) => {
+      // Chip backgrounds paint over Monaco's selection layer, so a selected chip shows the selection instead.
+      if (selected.some(([from, to]) => from < node.end && to > node.start)) return;
       const open =
         (node.k === "label" ||
           (node.k === "cond" && !!node.noValue) ||
@@ -268,14 +283,14 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
 
   const lookupValues = async (
     wanted: Map<string, { field: string; typed: string }>,
-    found: Map<string, string[]>,
+    found: Map<string, string[] | null>,
   ): Promise<{ done: boolean; all: Promise<unknown> }> => {
     const resolver = options.resolveValues();
     if (!resolver) return { done: true, all: Promise.resolve() };
     const lookups = [...wanted].map(([key, { field, typed }]) =>
       resolver(field, typed ? { prefix: typed } : {}).then(
         (values) => found.set(key, values),
-        () => found.set(key, []),
+        () => found.set(key, null),
       ),
     );
     const all = Promise.all(lookups);
@@ -289,15 +304,18 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   };
 
   // Declines without a tick, so the editor's own Esc and blur guards still see the request start.
-  const provide = (target: Model, position: MonacoEditor.Position, token: any) =>
-    target !== model() || statement() ? null : listAt(target, position, token);
+  const provide = (target: Model, position: MonacoEditor.Position, token: any) => {
+    if (target === model() && !statement()) return listAt(target, position, token);
+    options.setListState({ assisted: false, entered: false, ticks: false });
+    return null;
+  };
 
   const listAt = async (target: Model, position: MonacoEditor.Position, token: any) => {
     const raw = target.getValue();
     const caret = target.getOffsetAt(position);
     const version = target.getVersionId();
     const entered = version === enteredVersion;
-    const found = new Map<string, string[]>();
+    const found = new Map<string, string[] | null>();
     const wanted = new Map<string, { field: string; typed: string }>();
     const values = (field: string, typed: string) => {
       const key = `${field}\u0000${typed}`;
@@ -309,12 +327,15 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       const { done, all } = await lookupValues(wanted, found);
       if (token?.isCancellationRequested || target.getVersionId() !== version)
         return { suggestions: [] };
-      if (done)
+      if (done) {
         rows = menuAt(menuInput(raw, caret, entered, (f, t) => found.get(`${f}\u0000${t}`) ?? []));
-      else refillWhenLoaded(all, version, caret, entered);
+        // A failed lookup says nothing; an empty one names the window it searched, as the editor does.
+        const empty = [...wanted].find(([key]) => found.get(key)?.length === 0)?.[1].field;
+        if (!rows && empty) options.hint(options.emptyValues(empty));
+      } else refillWhenLoaded(all, version, caret, entered);
     }
     const ticks = !!rows?.some((row) => row.kind.startsWith("tick"));
-    options.setListState({ entered, ticks });
+    options.setListState({ assisted: true, entered, ticks });
     const list = rows?.find((row) => row.then?.name === "tick" || row.then?.name === "done")?.then;
     openTicks =
       list?.name === "tick" || list?.name === "done"
@@ -555,8 +576,12 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     contextKey.set(filter);
     editor.updateOptions(
       filter
-        ? { suggest: { selectionMode: "always" }, acceptSuggestionOnEnter: "on" }
-        : options.sqlKeyOptions(),
+        ? {
+            suggest: { selectionMode: "always" },
+            acceptSuggestionOnEnter: "on",
+            ...FILTER_HIGHLIGHTS,
+          }
+        : { ...options.sqlKeyOptions(), ...EDITOR_HIGHLIGHTS },
     );
     paint();
   };
@@ -578,8 +603,8 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
         sync();
       } else paint();
     }),
+    editor.onDidChangeCursorSelection(paint),
     editor.onDidChangeCursorPosition((event) => {
-      paint();
       if (!writing && openTicks) setTimeout(leaveTicks, 0);
       if (event.reason !== monaco.editor.CursorChangeReason.Explicit) return;
       if (event.source !== "mouse" && event.source !== "keyboard") return;
@@ -617,7 +642,8 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       disposables.forEach((one) => one.dispose());
       collection.clear();
       contextKey.set(false);
-      options.setListState({ entered: false, ticks: false });
+      editor.updateOptions(EDITOR_HIGHLIGHTS);
+      options.setListState({ assisted: false, entered: false, ticks: false });
     },
   };
 }

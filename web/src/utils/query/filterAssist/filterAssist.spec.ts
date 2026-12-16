@@ -21,6 +21,7 @@ const FIELDS: FilterField[] = [
   { name: "level", type: "string" },
   { name: "method", type: "string" },
   { name: "region", type: "string" },
+  { name: "zone", type: "string" },
 ];
 const VALUES: Record<string, string[]> = {
   level: ["debug", "error"],
@@ -90,8 +91,18 @@ function fakeEditor(initial: string) {
     return { lineNumber: lines.length, column: lines[lines.length - 1].length + 1 };
   };
   let caret = positionAt(text.length);
+  // The selected span as offsets; empty while nothing is selected.
+  let selected: [number, number] = [text.length, text.length];
   const content = hub();
   const cursor = hub();
+  const selection = hub();
+  const decorations = { set: vi.fn(), clear: vi.fn() };
+  const selectionOf = ([from, to]: [number, number]) => ({
+    isEmpty: () => from === to,
+    getPosition: () => caret,
+    getStartPosition: () => positionAt(from),
+    getEndPosition: () => positionAt(to),
+  });
   const model = {
     getValue: () => text,
     getVersionId: () => version,
@@ -113,14 +124,16 @@ function fakeEditor(initial: string) {
     getPosition: () => caret,
     setPosition: (position: { lineNumber: number; column: number }) => {
       caret = position;
+      selected = [offsetAt(caret), offsetAt(caret)];
       cursor.fire({ reason: 0, source: "api" });
     },
-    getSelection: () => ({ isEmpty: () => true, getPosition: () => caret }),
+    getSelection: () => selectionOf(selected),
+    getSelections: () => [selectionOf(selected)],
     hasTextFocus: () => true,
     getDomNode: () => null,
     getContainerDomNode: () => document.createElement("div"),
     createContextKey: () => ({ set: vi.fn() }),
-    createDecorationsCollection: () => ({ set: vi.fn(), clear: vi.fn() }),
+    createDecorationsCollection: () => decorations,
     executeEdits: (_source: string, edits: { range: Range; text: string }[]) => {
       const spans = edits.map(({ range, text: insert }) => ({
         start: offsetAt({ lineNumber: range.startLineNumber, column: range.startColumn }),
@@ -136,6 +149,7 @@ function fakeEditor(initial: string) {
     focus: vi.fn(),
     onDidChangeModelContent: content.on,
     onDidChangeCursorPosition: cursor.on,
+    onDidChangeCursorSelection: selection.on,
     onMouseUp: hub().on,
     onDidFocusEditorText: hub().on,
     onDidBlurEditorText: hub().on,
@@ -147,6 +161,20 @@ function fakeEditor(initial: string) {
     text: () => text,
     caret: () => offsetAt(caret),
     at: positionAt,
+    /** The chip backgrounds last painted, as [start, end] offsets. */
+    chips: () =>
+      (decorations.set.mock.calls.at(-1)?.[0] ?? [])
+        .filter((one: any) => one.options.className?.includes("o2-fa-chip"))
+        .map((one: any) => [
+          offsetAt({ lineNumber: one.range.startLineNumber, column: one.range.startColumn }),
+          offsetAt({ lineNumber: one.range.endLineNumber, column: one.range.endColumn }),
+        ]),
+    /** The user selects the text between two offsets, as Shift+arrows or Cmd+A do. */
+    select: (from: number, to: number) => {
+      selected = [from, to];
+      caret = positionAt(to);
+      selection.fire();
+    },
     /** The user moves the caret with a key or a click. */
     moveTo: (offset: number) => {
       caret = positionAt(offset);
@@ -172,23 +200,30 @@ describe("createFilterAssist — tidying the filter before it runs", () => {
     assist = null;
   });
 
-  const setup = (initial: string, recents: unknown[] = []) => {
+  const setup = (
+    initial: string,
+    recents: unknown[] = [],
+    lookup: (field: string) => Promise<string[]> = async (field) => VALUES[field] ?? [],
+  ) => {
     const fake = fakeEditor(initial);
     const run = vi.fn();
+    const hint = vi.fn();
     assist = createFilterAssist({
       monaco: monaco as any,
       editor: fake.editor as any,
       fields: () => FIELDS,
-      resolveValues: () => async (field: string) => VALUES[field] ?? [],
+      resolveValues: () => lookup,
       fullTextSearch: () => true,
       isStatement: startsStatement,
       say: (key) => key,
       setListState: vi.fn(),
       sqlKeyOptions: () => ({}),
       recents: () => recents,
+      hint,
+      emptyValues: (field) => `no values for ${field}`,
       run,
     });
-    return { ...fake, run, assist };
+    return { ...fake, run, hint, assist };
   };
 
   /** Opens the tick list the way Monaco does, with the caret before the closing bracket. */
@@ -265,6 +300,45 @@ describe("createFilterAssist — tidying the filter before it runs", () => {
       {},
     );
     expect(tickList?.suggestions).not.toContain(recent);
+  });
+
+  it("drops the chip under a selection, so the selection shows over it", () => {
+    const fake = setup("level = 'error' AND method = 'GET'");
+    fake.assist.sync();
+    expect(fake.chips()).toEqual([
+      [0, 15],
+      [20, 34],
+    ]);
+
+    fake.select(9, 12);
+    expect(fake.chips()).toEqual([[20, 34]]);
+
+    fake.select(0, fake.text().length);
+    expect(fake.chips()).toEqual([]);
+  });
+
+  it("names the searched window when a value lookup finds nothing, and says nothing when it fails", async () => {
+    const empty = setup("zone = ");
+    await empty.assist.provide(empty.model as any, empty.at(7) as any, {});
+    expect(empty.hint).toHaveBeenCalledWith("no values for zone");
+
+    const failed = setup("zone = ", [], () => Promise.reject(new Error("down")));
+    await failed.assist.provide(failed.model as any, failed.at(7) as any, {});
+    expect(failed.hint).not.toHaveBeenCalled();
+  });
+
+  it("turns word and selection highlights off for a filter and back on for a statement", () => {
+    const fake = setup("level = 'error'");
+    fake.assist.sync();
+    expect(fake.editor.updateOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ occurrencesHighlight: "off", selectionHighlight: false }),
+    );
+
+    fake.moveTo(0);
+    fake.type("SELECT * FROM logs WHERE ");
+    expect(fake.editor.updateOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ occurrencesHighlight: "singleFile", selectionHighlight: true }),
+    );
   });
 
   it("leaves a SQL statement to the editor's own menus and keys", () => {
