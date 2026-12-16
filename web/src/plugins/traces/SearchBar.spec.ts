@@ -807,6 +807,17 @@ describe("SearchBar", () => {
       expect(wrapper.emitted("service-graph-refresh")).toBeTruthy();
     });
 
+    it("disables the Service Graph refresh with the reason while the org has no trace stream", async () => {
+      searchObjInstance.meta.searchMode = "service-graph";
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+
+      expect(wrapper.findComponent({ name: "ORefreshButton" }).props()).toMatchObject({
+        disabled: true,
+        tooltip: "search.sendDataFirst",
+      });
+    });
+
     it("shows how long ago the Service Graph last loaded beside its refresh control", async () => {
       searchObjInstance.meta.searchMode = "service-graph";
       const lastRunAt = Date.now() - 3 * 60 * 1000;

@@ -629,6 +629,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="header"
               :loading="refreshLoading"
               :last-run-at="refreshLastRunAt"
+              :disabled="noStreamsInOrg"
+              :tooltip="noStreamsInOrg ? t('search.sendDataFirst') : undefined"
               @click="$emit('service-graph-refresh')"
             />
             <OToggleGroup
