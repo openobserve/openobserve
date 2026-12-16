@@ -82,6 +82,7 @@ pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
     "gen_ai_agent_name",
     "gen_ai_agent_id",
     GEN_AI_ROOT_AGENT_NAME_COLUMN,
+    GEN_AI_ROOT_AGENT_ID_COLUMN,
     "gen_ai_agent_env",
     "gen_ai_agent_version",
     "gen_ai_input_messages",
@@ -161,6 +162,7 @@ pub static GEN_AI_SCHEMA_FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
         Field::new("gen_ai_agent_name", DataType::Utf8, true),
         Field::new("gen_ai_agent_id", DataType::Utf8, true),
         Field::new(GEN_AI_ROOT_AGENT_NAME_COLUMN, DataType::Utf8, true),
+        Field::new(GEN_AI_ROOT_AGENT_ID_COLUMN, DataType::Utf8, true),
         // Registry write-back columns; provisioned so version-scoped queries never hit "No field
         // named".
         Field::new("gen_ai_agent_env", DataType::Utf8, true),

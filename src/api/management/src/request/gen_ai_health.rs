@@ -59,6 +59,7 @@ const LLM_SPAN_COLUMN: &str = "gen_ai_operation_name";
 const AGENT_NAME_COLUMN: &str = "gen_ai_agent_name";
 const AGENT_ID_COLUMN: &str = "gen_ai_agent_id";
 const ROOT_AGENT_COLUMN: &str = config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN;
+const ROOT_AGENT_ID_COLUMN: &str = config::meta::traces::GEN_AI_ROOT_AGENT_ID_COLUMN;
 const AGENT_ENV_COLUMN: &str = "gen_ai_agent_env";
 const AGENT_VERSION_COLUMN: &str = "gen_ai_agent_version";
 const TOKENS_COLUMN: &str = "gen_ai_usage_total_tokens";
@@ -286,8 +287,8 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 /// The LLM-span and scope predicates every check query shares; `None` when the stream has no
 /// LLM spans in scope at all (a scope column or the operation column is absent).
 ///
-/// The agent is matched on `gen_ai_agent_id` when an id is given, else on its name (and its
-/// subagents'), as the Insights panels do.
+/// The agent is matched on its id when one is given, else on its name, with its subagents
+/// either way, as the Insights panels do.
 fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
     if !cols.has(LLM_SPAN_COLUMN) {
         return None;
@@ -306,27 +307,34 @@ fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
             continue;
         };
         // A destination may hold only spans whose root is known, so its owner column can be absent.
-        let root_only = column == AGENT_NAME_COLUMN && cols.has(ROOT_AGENT_COLUMN);
-        if !cols.has(column) && !root_only {
+        let root = root_column(column).filter(|root| cols.has(root));
+        if !cols.has(column) && root.is_none() {
             return None;
         }
-        preds.push(scope_pred(cols, column, quote_sql_string(value)));
+        preds.push(scope_pred(cols, column, root, quote_sql_string(value)));
     }
     Some(preds.join(" AND "))
 }
 
-/// Mirrors `buildAgentTraceFilter`: a name also selects spans that name it as their root
-/// agent, and spans stored before that column existed still match by name.
-fn scope_pred(cols: &Columns, column: &str, literal: String) -> String {
-    if column == AGENT_NAME_COLUMN && cols.has(ROOT_AGENT_COLUMN) {
-        if !cols.has(column) {
-            return format!("{ROOT_AGENT_COLUMN} = {literal}");
-        }
-        return format!(
-            "({ROOT_AGENT_COLUMN} = {literal} OR ({ROOT_AGENT_COLUMN} IS NULL AND {column} = {literal}))"
-        );
+/// Mirrors `buildAgentTraceFilter`: an agent also selects spans that name it as their root
+/// agent, and spans stored before the root column existed still match on their own column.
+fn scope_pred(cols: &Columns, column: &str, root: Option<&str>, literal: String) -> String {
+    let Some(root) = root else {
+        return format!("{column} = {literal}");
+    };
+    if !cols.has(column) {
+        return format!("{root} = {literal}");
     }
-    format!("{column} = {literal}")
+    format!("({root} = {literal} OR ({root} IS NULL AND {column} = {literal}))")
+}
+
+/// The column naming a span's root agent by the same identity (name or id) as `column`.
+fn root_column(column: &str) -> Option<&'static str> {
+    match column {
+        AGENT_NAME_COLUMN => Some(ROOT_AGENT_COLUMN),
+        AGENT_ID_COLUMN => Some(ROOT_AGENT_ID_COLUMN),
+        _ => None,
+    }
 }
 
 /// The one window-wide search behind the checks: per-model unpriced `spans`/`tokens` rows, each
@@ -1326,11 +1334,17 @@ mod tests {
             .unwrap(),
             "gen_ai_operation_name IS NOT NULL AND gen_ai_root_agent_name = 'claude-code'"
         );
-        // An id is stable and names one agent: it never rolls up.
+        // An id rolls up the same way, on the column holding the root agent's id.
         q.agent_id = Some("agent-1".into());
         assert_eq!(
             base_where(&cols(&with_root), &q).unwrap(),
             "gen_ai_operation_name IS NOT NULL AND gen_ai_agent_id = 'agent-1'"
+        );
+        with_root.push("gen_ai_root_agent_id");
+        assert_eq!(
+            base_where(&cols(&with_root), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND (gen_ai_root_agent_id = 'agent-1' OR \
+             (gen_ai_root_agent_id IS NULL AND gen_ai_agent_id = 'agent-1'))"
         );
     }
 
