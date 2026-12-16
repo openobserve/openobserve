@@ -19,6 +19,7 @@ import echartsTokens from "echarts/lib/visual/tokens.js";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { formatAxisTickValue } from "./axisTickFormat";
 import { applySeriesColorMappings, getContrastColor } from "./chartColorUtils";
+import { isTrellisActive } from "./chartTypeGroups";
 import { FULL_TIME_FORMAT, formatBucketTime } from "./dateTimeUtils";
 import { toZonedTime } from "date-fns-tz";
 import { calculateGridPositions } from "./calculateGridForSubPlot";
@@ -1447,7 +1448,7 @@ export const convertPromQLData = async (
       panelSchema.type,
     ) &&
     isTimeSeriesFlag &&
-    !panelSchema.config.trellis?.layout
+    !isTrellisActive(panelSchema)
   ) {
     options.series.push({
       type: "line",

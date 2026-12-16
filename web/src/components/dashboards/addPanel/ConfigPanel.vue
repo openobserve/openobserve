@@ -3620,6 +3620,7 @@ import {
   DISTRIBUTION_ROW_LIMIT,
   isRawValueChart,
   isRowTimeline,
+  supportsTrellis,
 } from "@/utils/dashboard/chartTypeGroups";
 import { rawRowLimitHelp } from "@/utils/dashboard/rawRowCap";
 import {
@@ -4827,10 +4828,7 @@ export default defineComponent({
       ].includes(dashboardPanelData.data.type);
     });
 
-    const showTrellisConfig = computed(() => {
-      const supportedTypes = ["area", "bar", "h-bar", "line", "scatter"];
-      return supportedTypes.includes(dashboardPanelData.data.type);
-    });
+    const showTrellisConfig = computed(() => supportsTrellis(dashboardPanelData.data.type));
 
     const showTooltipTimeFormat = computed(() =>
       shouldShowTooltipTimeFormat(

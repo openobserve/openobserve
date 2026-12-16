@@ -21,6 +21,7 @@ import {
 import { isGivenFieldInOrderBy } from "../../query/sqlUtils";
 import { applyLegendConfiguration } from "../legendConfiguration";
 import { applySeriesColorMappings } from "../chartColorUtils";
+import { isTrellisActive } from "../chartTypeGroups";
 
 import { buildSQLContext } from "./shared/contextBuilder";
 import { applyLineAreaScatterBarChart } from "./charts/convertSQLLineAreaChart";
@@ -231,7 +232,7 @@ export const convertSQLChartData = async (
   if (
     ["area", "area-stacked", "bar", "line", "scatter", "stacked"].includes(panelSchema.type) &&
     isTimeSeriesFlag &&
-    !panelSchema.config.trellis?.layout
+    !isTrellisActive(panelSchema)
   ) {
     options.series.push({
       type: "line",
