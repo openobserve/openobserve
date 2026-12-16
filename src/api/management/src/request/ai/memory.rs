@@ -15,6 +15,8 @@
 
 //! The `/{org_id}/ai/memory` API, each MCP toolset's `/memory`, and the agent's `agent_edits`.
 
+use std::collections::HashMap;
+
 use ::db::ai_memory::{self as memory_db, Submission, Submitted};
 use axum::{
     Json,
@@ -469,7 +471,10 @@ pub async fn list_pending_memory_edits(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    pending_edits(&org_id).await
+    match visible_toolsets(&org_id, &user_email.user_id).await {
+        Ok(visible) => pending_edits(&org_id, &visible).await,
+        Err(resp) => resp,
+    }
 }
 
 pub async fn accept_pending_memory_edits(
@@ -484,7 +489,10 @@ pub async fn accept_pending_memory_edits(
         Ok(admin) => admin,
         Err(err) => return authz_down(err),
     };
-    decide_many(&org_id, body.ids, Decision::Accept, admin).await
+    match visible_toolsets(&org_id, &user_email.user_id).await {
+        Ok(visible) => decide_many(&org_id, body.ids, Decision::Accept, admin, &visible).await,
+        Err(resp) => resp,
+    }
 }
 
 pub async fn discard_pending_memory_edits(
@@ -499,7 +507,10 @@ pub async fn discard_pending_memory_edits(
         Ok(admin) => admin,
         Err(err) => return authz_down(err),
     };
-    decide_many(&org_id, body.ids, Decision::Discard, admin).await
+    match visible_toolsets(&org_id, &user_email.user_id).await {
+        Ok(visible) => decide_many(&org_id, body.ids, Decision::Discard, admin, &visible).await,
+        Err(resp) => resp,
+    }
 }
 
 #[utoipa::path(
@@ -536,10 +547,8 @@ pub async fn get_toolset_memory(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     // Without GET on the toolset it reads as missing, as a turn would never load its memory.
-    match may_get_toolset(&org_id, &user_email.user_id, &id).await {
-        Ok(true) => {}
-        Ok(false) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
-        Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
+    if let Some(hidden) = toolset_hidden(&org_id, &user_email.user_id, &id).await {
+        return hidden;
     }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
@@ -563,6 +572,9 @@ pub async fn update_toolset_memory(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
+    if let Some(hidden) = toolset_hidden(&org_id, &user_email.user_id, &id).await {
+        return hidden;
+    }
     let path = format!("ai/toolsets/{id}/memory");
     let audited = PersonWrite::new(&org_id, &user_email.user_id, &path, &body);
     // The caller's grants come first, so a refused caller can't tell which toolsets exist.
@@ -584,10 +596,8 @@ pub async fn list_toolset_memory_revisions(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    match may_get_toolset(&org_id, &user_email.user_id, &id).await {
-        Ok(true) => {}
-        Ok(false) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
-        Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
+    if let Some(hidden) = toolset_hidden(&org_id, &user_email.user_id, &id).await {
+        return hidden;
     }
     match may_read(&org_id, &user_email.user_id, TOOLSET_READERS).await {
         Ok(true) => {}
@@ -607,10 +617,8 @@ pub async fn get_toolset_memory_revision(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    match may_get_toolset(&org_id, &user_email.user_id, &id).await {
-        Ok(true) => {}
-        Ok(false) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
-        Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
+    if let Some(hidden) = toolset_hidden(&org_id, &user_email.user_id, &id).await {
+        return hidden;
     }
     match may_read(&org_id, &user_email.user_id, TOOLSET_READERS).await {
         Ok(true) => {}
@@ -631,6 +639,9 @@ pub async fn revert_toolset_memory(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
+    if let Some(hidden) = toolset_hidden(&org_id, &user_email.user_id, &id).await {
+        return hidden;
+    }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
         Err(resp) => return resp,
@@ -647,6 +658,9 @@ pub async fn accept_toolset_memory_revision(
 ) -> Response {
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
+    }
+    if let Some(hidden) = toolset_hidden(&org_id, &user_email.user_id, &id).await {
+        return hidden;
     }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
@@ -665,6 +679,9 @@ pub async fn discard_toolset_memory_revision(
 ) -> Response {
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
+    }
+    if let Some(hidden) = toolset_hidden(&org_id, &user_email.user_id, &id).await {
+        return hidden;
     }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
@@ -962,11 +979,12 @@ async fn manage_refused(org_id: &str, user_id: &str) -> Option<Response> {
     ))
 }
 
-async fn pending_edits(org_id: &str) -> Response {
+async fn pending_edits(org_id: &str, visible: &VisibleToolsets) -> Response {
     match memory_db::list_pending(org_id).await {
         Ok(pending) => Json(PendingListResponse {
             pending: pending
                 .into_iter()
+                .filter(|p| visible.shows(&p.key))
                 .map(|p| PendingEdit {
                     scope: p.key.scope,
                     scope_key: p.key.scope_key,
@@ -1040,6 +1058,59 @@ async fn may_get_toolset(org_id: &str, user_id: &str, id: &str) -> Result<bool, 
             Ok(false)
         }
     }
+}
+
+/// 404 without GET on toolset `id`, as reading its memory answers; 503 when grants are unreadable.
+async fn toolset_hidden(org_id: &str, user_id: &str, id: &str) -> Option<Response> {
+    match may_get_toolset(org_id, user_id, id).await {
+        Ok(true) => None,
+        Ok(false) => Some(MetaHttpResponse::not_found(format!(
+            "toolset '{id}' not found"
+        ))),
+        Err(err) => Some(unavailable_response(SITE_LIST_OBJECTS, err)),
+    }
+}
+
+/// The toolsets the caller holds GET on, so org-wide lists leave the others' memory out.
+struct VisibleToolsets {
+    org_id: String,
+    permitted: Option<Vec<String>>,
+    /// Toolset id by agent name, the name a toolset's memory is kept under.
+    ids: HashMap<String, String>,
+}
+
+impl VisibleToolsets {
+    fn shows(&self, key: &MemoryKey) -> bool {
+        key.scope != MemoryScope::Toolset
+            || self
+                .ids
+                .get(&key.scope_key)
+                .is_some_and(|id| is_toolset_permitted(&self.org_id, id, self.permitted.as_deref()))
+    }
+}
+
+async fn visible_toolsets(org_id: &str, user_id: &str) -> Result<VisibleToolsets, Response> {
+    let permitted = match permitted_toolsets(org_id, user_id, "GET").await {
+        Ok(permitted) => permitted,
+        Err(e) => {
+            if let Some(outage) = list_unavailable(&e) {
+                return Err(unavailable_response(SITE_LIST_OBJECTS, outage));
+            }
+            log::error!("[AI-MEMORY] toolset grants of {user_id} in org={org_id} unknown: {e}");
+            Some(Vec::new())
+        }
+    };
+    let ids = load_agent_names(org_id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?
+        .into_iter()
+        .map(|(id, name)| (name, id))
+        .collect();
+    Ok(VisibleToolsets {
+        org_id: org_id.to_string(),
+        permitted,
+        ids,
+    })
 }
 
 /// Memory belongs to MCP toolsets only, under the agent name every region shares.
@@ -1264,6 +1335,7 @@ async fn decide_many(
     ids: Vec<String>,
     decision: Decision,
     is_memory_admin: bool,
+    visible: &VisibleToolsets,
 ) -> Response {
     if !is_memory_admin {
         return MetaHttpResponse::forbidden("only a memory admin can accept or discard edits");
@@ -1271,6 +1343,7 @@ async fn decide_many(
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
         let outcome = match memory_db::revision_memory(org_id, &id).await {
+            Ok(Some((_, key))) if !visible.shows(&key) => Ok(Outcome::NotFound),
             Ok(Some((memory_id, key))) => apply_decision(&key, &memory_id, &id, decision).await,
             Ok(None) => Ok(Outcome::NotFound),
             Err(e) => Err(e),
@@ -1766,8 +1839,40 @@ pub(crate) mod tests {
         }
         let resp = decide(&MemoryKey::org("o1"), "r1", Decision::Accept, false).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-        let resp = decide_many("o1", vec!["r1".to_string()], Decision::Discard, false).await;
+        let none = VisibleToolsets {
+            org_id: "o1".to_string(),
+            permitted: None,
+            ids: HashMap::new(),
+        };
+        let resp = decide_many(
+            "o1",
+            vec!["r1".to_string()],
+            Decision::Discard,
+            false,
+            &none,
+        )
+        .await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn org_wide_lists_show_only_toolsets_the_caller_may_get() {
+        let ids = HashMap::from([("github".to_string(), "t1".to_string())]);
+        let all = VisibleToolsets {
+            org_id: "o1".to_string(),
+            permitted: None,
+            ids: ids.clone(),
+        };
+        let none = VisibleToolsets {
+            org_id: "o1".to_string(),
+            permitted: Some(Vec::new()),
+            ids,
+        };
+        let github = MemoryKey::toolset("o1", "github");
+        assert!(all.shows(&github));
+        assert!(!all.shows(&MemoryKey::toolset("o1", "gone")));
+        assert!(!none.shows(&github));
+        assert!(none.shows(&MemoryKey::org("o1")));
     }
 
     #[tokio::test]
@@ -3053,7 +3158,8 @@ pub(crate) mod tests {
         let plain = add("- checkout calls payments (http)");
         let (_, reply) = write_for_turn(agent_write(ids, MemoryScope::Org, None, 0, plain)).await;
         assert_eq!(reply["status"], "pending", "{reply}");
-        let body = body_of(pending_edits(&org).await).await;
+        let visible = visible_toolsets(&org, "root@example.com").await.unwrap();
+        let body = body_of(pending_edits(&org, &visible).await).await;
         let flags: Vec<Value> = body["pending"]
             .as_array()
             .unwrap()
