@@ -54,6 +54,7 @@ import { AlertFormRegressionPage } from "./alertsPages/alertFormRegressionPage.j
 import { AlertListFiltersPage } from "./alertsPages/alertListFiltersPage.js";
 import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js";
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
+import { AlertFormSectionsPage } from "./alertsPages/alertFormSectionsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
 import { IncidentMapPage } from "./alertsPages/incidentMapPage.js";
 import { AlertCalibrationPage } from "./alertsPages/alertCalibrationPage.js";
@@ -281,6 +282,7 @@ class PageManager {
     this.alertListFiltersPage = new AlertListFiltersPage(page);
     this.alertNoDestinationPage = new AlertNoDestinationPage(page);
     this.compositeAlertsPage = new CompositeAlertsPage(page);
+    this.alertFormSections = new AlertFormSectionsPage(page);
     this.incidentsPage = new IncidentsPage(page);
     this.incidentMapPage = new IncidentMapPage(page);
     this.alertCalibrationPage = new AlertCalibrationPage(page);

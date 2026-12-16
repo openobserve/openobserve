@@ -487,21 +487,11 @@ test.describe("Dashboard Table Chart Pagination Feature - SQL Tables", () => {
     await pm.dashboardPanelActions.applyDashboardBtn();
     await pm.dashboardPanelActions.waitForChartToRender();
 
-    // Wait for row count text to show actual data in format "X-Y of Z"
-    // (After re-apply, rows load asynchronously so we poll until the text matches)
-    await page.waitForFunction(
-      () => {
-        const el = document.querySelector('[data-test="dashboard-table-row-count"]');
-        return el && /\d+-\d+\s+of\s+\d+/.test(el.textContent ?? "");
-      },
-      undefined,
-      { timeout: 15000 }
-    );
-    const rowCount = pm.dashboardPanelConfigs.tableRowCount;
-    const bottomText = await rowCount.textContent();
-
-    // Verify the text contains the expected format (e.g., "1-10 of 100" or similar)
-    expect(bottomText).toMatch(/\d+-\d+\s+of\s+\d+/);
+    // Rows load asynchronously after re-apply, so this polls until the footer reads "1-10 of N".
+    const rowCount = await pm.dashboardPanelConfigs.expectRowCountRange({ timeout: 15000 });
+    expect(rowCount.start).toBe(1);
+    expect(rowCount.total).toBeGreaterThan(0);
+    expect(rowCount.end).toBe(Math.min(10, rowCount.total));
 
     testLogger.info('Verified row count information is displayed correctly');
 
@@ -1000,18 +990,9 @@ test.describe("Dashboard Table Chart Pagination Feature - PromQL Tables", () => 
     // Select metrics stream type (required for PromQL button to appear)
     await pm.chartTypeSelector.selectStreamType("metrics");
 
-    // Check if PromQL button is visible (only shows for metrics stream type)
+    // The PromQL button shows for the metrics stream type; its absence is a failure.
     const promqlButton = pm.chartTypeSelector.promqlQueryTypeBtn;
-    const isPromqlVisible = await promqlButton.isVisible().catch(() => false);
-
-    if (!isPromqlVisible) {
-      testLogger.warn('PromQL button not visible - metrics stream type may not support PromQL or no metrics data available');
-      // Skip test gracefully if PromQL is not available
-      await pm.dashboardCreate.backToDashboardList();
-      await deleteDashboard(page, dashboardName);
-      test.skip(true, 'PromQL button not available for metrics stream');
-      return;
-    }
+    await expect(promqlButton).toBeVisible();
 
     // Switch to PromQL mode
     await promqlButton.click();
@@ -1089,18 +1070,9 @@ test.describe("Dashboard Table Chart Pagination Feature - PromQL Tables", () => 
     // Select metrics stream type (required for PromQL button to appear)
     await pm.chartTypeSelector.selectStreamType("metrics");
 
-    // Check if PromQL button is visible (only shows for metrics stream type)
+    // The PromQL button shows for the metrics stream type; its absence is a failure.
     const promqlButton = pm.chartTypeSelector.promqlQueryTypeBtn;
-    const isPromqlVisible = await promqlButton.isVisible().catch(() => false);
-
-    if (!isPromqlVisible) {
-      testLogger.warn('PromQL button not visible - metrics stream type may not support PromQL or no metrics data available');
-      // Skip test gracefully if PromQL is not available
-      await pm.dashboardCreate.backToDashboardList();
-      await deleteDashboard(page, dashboardName);
-      test.skip(true, 'PromQL button not available for metrics stream');
-      return;
-    }
+    await expect(promqlButton).toBeVisible();
 
     // Switch to PromQL mode
     await promqlButton.click();
@@ -1132,8 +1104,7 @@ test.describe("Dashboard Table Chart Pagination Feature - PromQL Tables", () => 
     await pm.dashboardPanelConfigs.setRowsPerPage("10");
 
     // The server's auto step can leave fewer than 12 rows on freshly seeded data; 1s guarantees more than one page.
-    await pm.dashboardPanelConfigs.scrollSidebarToElement(pm.dashboardPanelConfigs.stepValue);
-    await pm.dashboardPanelConfigs.stepValue.locator('[data-test$="-field"]').fill("1s");
+    await pm.dashboardPanelConfigs.setStepValue("1s");
 
     // Apply changes and wait for table data to load
     await pm.dashboardPanelActions.applyAndWaitForPromQLQuery();
@@ -1143,8 +1114,8 @@ test.describe("Dashboard Table Chart Pagination Feature - PromQL Tables", () => 
     const tablePanel = pm.dashboardPanelActions.dashboardTable;
     await tablePanel.waitFor({ state: "visible", timeout: 15000 });
 
-    // Rows render directly in tbody, keyed data-test="o2-table-row-<index>"; data is required for pagination to render
-    const tableRows = tablePanel.locator('tbody tr[data-test^="o2-table-row-"]');
+    // Data rows are required for pagination to render.
+    const tableRows = pm.dashboardPanelActions.dashboardTableDataRows;
     await expect(tableRows.first(), 'PromQL query "sum(cpu_usage)" must return data rows for pagination test - check metrics ingestion').toBeVisible({ timeout: 15000 });
 
     // Wait for the table bottom container which holds all pagination controls
@@ -1156,25 +1127,20 @@ test.describe("Dashboard Table Chart Pagination Feature - PromQL Tables", () => 
     const rowsPerPageText = pm.dashboardPanelConfigs.tableRowsPerPageLabel;
     await expect(rowsPerPageText).toBeVisible({ timeout: 10000 });
 
-    const paginationInfo = pm.dashboardPanelConfigs.tableRowCount;
-    await expect(paginationInfo).toHaveText(/^\s*\d+-\d+\s+of\s+\d+\s*$/, { timeout: 15000 });
-
     // The page size must bound the range: "1-10 of N" with N > 10, never "1-N of N" (#15544).
-    const paginationText = (await paginationInfo.textContent()).trim();
-    const match = paginationText.match(/^1-(\d+)\s+of\s+(\d+)$/);
-    expect(match, `unexpected footer text "${paginationText}"`).not.toBeNull();
-    const total = Number(match[2]);
-    // The run's cpu_usage series count varies, so the second page is only checked when one exists.
-    expect(Number(match[1])).toBe(Math.min(10, total));
+    const firstPage = await pm.dashboardPanelConfigs.expectRowCountRange({ timeout: 15000 });
+    expect(firstPage.start, `unexpected footer text "${firstPage.text}"`).toBe(1);
+    expect(firstPage.end, `unexpected footer text "${firstPage.text}"`).toBe(10);
+    // The 1s step above guarantees more than one page, so the second page is always checked.
+    expect(firstPage.total).toBeGreaterThan(10);
 
-    if (total > 10) {
-      const nextPage = page.locator('[data-test="dashboard-table-pagination-next-page"]');
-      await expect(nextPage).toBeVisible();
-      await nextPage.click();
-      await expect(paginationInfo).toHaveText(new RegExp(`^\\s*11-\\d+\\s+of\\s+${total}\\s*$`));
-    }
+    await pm.dashboardPanelConfigs.goToNextTablePage(11);
+    const secondPage = await pm.dashboardPanelConfigs.expectRowCountRange();
+    expect(secondPage.start).toBe(11);
+    expect(secondPage.end).toBe(Math.min(20, firstPage.total));
+    expect(secondPage.total).toBe(firstPage.total);
 
-    testLogger.info(`Verified PromQL table pagination: ${paginationText}`);
+    testLogger.info(`Verified PromQL table pagination: ${firstPage.text} then ${secondPage.text}`);
 
     // Clean up - save panel first before navigating back
     await pm.dashboardPanelActions.savePanel();

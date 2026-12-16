@@ -9,7 +9,7 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
 import { type CompositeChildOption, letterFor } from "./expression";
 
 const props = withDefaults(
@@ -30,6 +30,17 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+// The form names alert types the way its type picker does, not the alert list's short names.
+const TYPE_NAMES: Record<string, I18nKey> = {
+  scheduled: "alerts.sections.onSchedule",
+  realtime: "alerts.sections.asItHappens",
+  anomalydetection: "alerts.sections.whenUnusual",
+  composite: "alerts.sections.whenCombined",
+};
+const typeName = (type: string) => {
+  const key = TYPE_NAMES[type.toLowerCase().replace(/[\s_-]/g, "")];
+  return key ? t(key) : undefined;
+};
 
 const byId = computed(() => new Map(props.options.map((option) => [option.alert_id, option])));
 const count = computed(() => props.modelValue.length);
@@ -80,30 +91,6 @@ const childLink = (child: CompositeChildOption): string =>
 
 <template>
   <section class="flex flex-col gap-2" data-test="alerts-composite-child-selector">
-    <div class="flex items-center justify-between gap-3">
-      <div class="flex">
-        <OTooltip v-if="addUnavailableReason" :content="addUnavailableReason" />
-        <OButton
-          variant="outline"
-          size="xs"
-          icon-left="add"
-          :disabled="!!addUnavailableReason"
-          focusable-unavailable
-          data-test="alerts-composite-child-add"
-          @click="add"
-        >
-          {{ t("alerts.composite.addAlert") }}
-          <template #unavailable-reason>{{ addUnavailableReason }}</template>
-        </OButton>
-      </div>
-      <OTag
-        data-test="alerts-composite-child-cap"
-        :variant="atCap ? 'warning-soft' : 'default-soft'"
-        size="sm"
-        :label="t('alerts.composite.childCap', { count, max })"
-      />
-    </div>
-
     <div class="flex flex-col gap-2">
       <div
         v-for="(id, index) in modelValue"
@@ -136,6 +123,7 @@ const childLink = (child: CompositeChildOption): string =>
           v-if="byId.get(id)?.alert_type"
           type="alertType"
           :value="byId.get(id)!.alert_type!"
+          :label="typeName(byId.get(id)!.alert_type!)"
           size="xs"
           :data-test="`alerts-composite-child-type-${id}`"
         />
@@ -170,10 +158,40 @@ const childLink = (child: CompositeChildOption): string =>
 
       <div
         v-if="count === 0"
-        class="text-text-secondary py-4 text-center text-xs"
+        class="text-text-secondary text-xs"
         data-test="alerts-composite-child-empty"
       >
-        {{ t("alerts.composite.noChildren") }}
+        {{ t("alerts.form.composite.empty") }}
+      </div>
+
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex">
+          <OTooltip v-if="addUnavailableReason" :content="addUnavailableReason" />
+          <OButton
+            variant="outline"
+            size="sm"
+            :disabled="!!addUnavailableReason"
+            focusable-unavailable
+            data-test="alerts-composite-child-add"
+            @click="add"
+          >
+            {{ count > 0 ? t("alerts.composite.addAnotherAlert") : t("alerts.composite.addAlert") }}
+            <template #unavailable-reason>{{ addUnavailableReason }}</template>
+          </OButton>
+        </div>
+        <OTag
+          data-test="alerts-composite-child-cap"
+          :variant="atCap ? 'warning-soft' : 'default-soft'"
+          size="sm"
+          :label="t('alerts.composite.alertCap', { count, max })"
+        />
+      </div>
+      <div
+        v-if="count === 1"
+        class="text-text-secondary text-xs"
+        data-test="alerts-composite-child-need-more"
+      >
+        {{ t("alerts.composite.needMoreChildren") }}
       </div>
     </div>
   </section>
