@@ -117,11 +117,13 @@ pub const LLM_SPAN_MARKER_KEYS: &[&str] = &[
     "mlflow.spanInputs",
 ];
 
-/// [`LLM_SPAN_MARKER_KEYS`] in their stored (flattened) form.
+/// The `gen_ai.*` and Langfuse keys of [`LLM_SPAN_MARKER_KEYS`] in their stored (flattened)
+/// form. Flattened, the other keys (`tool_name`, `agent_name`) are any application's fields.
 static LLM_SPAN_MARKER_KEYS_FLATTENED: std::sync::LazyLock<Vec<String>> =
     std::sync::LazyLock::new(|| {
         LLM_SPAN_MARKER_KEYS
             .iter()
+            .filter(|key| key.starts_with("gen_ai.") || key.starts_with("langfuse."))
             .map(|key| crate::utils::flatten::format_label_name_cow(key).into_owned())
             .collect()
     });
@@ -704,9 +706,13 @@ mod tests {
         let has = |keys: &[&str]| has_llm_span_marker(|k| keys.contains(&k));
         // Raw OTLP attributes are dotted; stored records are flattened and lowercased.
         assert!(has(&["openinference.span.kind"]));
-        assert!(has(&["openinference_span_kind"]));
-        assert!(has(&["mlflow_spaninputs"]));
+        assert!(has(&["tool.name"]));
         assert!(has(&["gen_ai_agent_name"]));
+        assert!(has(&["langfuse_observation_input"]));
+        // Flattened, a marker outside `gen_ai.*` and Langfuse is any application's field name.
+        for generic in ["tool_name", "agent_name", "input_value", "llm_model"] {
+            assert!(!has(&[generic]), "{generic}");
+        }
         assert!(!has(&["http.method", "service.name", "input", "prompt"]));
     }
 
