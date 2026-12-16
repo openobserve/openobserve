@@ -186,9 +186,8 @@ export interface DomainInstallationListener {
   private_peers_only: boolean;
 }
 
-// One shape in every state: unless `enabled` with `tls: "built_in"`, every other field is null
-// and `listeners` is empty. Times are microseconds. With `can_act: false` (not root or a `_meta`
-// admin) listener `node`/`address` and the CA error `message` are blank and `lease` is null.
+// Unless `enabled` with `tls: "built_in"`, other fields are null and `listeners` is empty; times
+// are µs. `can_act: false` blanks listener `node`/`address` and CA error `message`, nulls `lease`.
 export interface DomainInstallation {
   enabled: boolean;
   tls: "built_in" | "proxy";

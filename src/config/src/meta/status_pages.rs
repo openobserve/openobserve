@@ -619,10 +619,8 @@ pub struct DomainInstallationView {
     pub next_check_at: Option<i64>,
 }
 
-/// The installation status as the API answers it. `can_act` is true for root and `_meta` admins,
-/// who read everything and may run the repair actions. Anyone else who may read it (whoever may
-/// create status pages in the org) gets the same keys with what names OpenObserve's servers or
-/// other orgs blanked: listener nodes and addresses, the lease, and the raw CA error text.
+/// `can_act` is false for readers other than root and `_meta` admins, whose view blanks what names
+/// OpenObserve's servers or other orgs: listener nodes and addresses, the lease, the CA error text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct DomainInstallationResponse {
     #[serde(flatten)]

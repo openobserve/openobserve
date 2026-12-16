@@ -1122,10 +1122,8 @@ async fn installation_admin<'a>(headers: &'a HeaderMap, action: &str) -> Result<
     }
 }
 
-/// Who may read the installation status: `Ok(true)` for root and `_meta` admins, `Ok(false)` for
-/// whoever may create status pages in the org (OpenFGA `POST` on `status_page`, or an org admin
-/// when OpenFGA is off). They set up custom domains and need to see why one is not served; SSO
-/// users are never root.
+/// `Ok(true)` for root and `_meta` admins, `Ok(false)` for whoever may create status pages in the
+/// org: they set up custom domains and must see why one is not served.
 #[cfg(feature = "enterprise")]
 async fn installation_reader(org_id: &str, headers: &HeaderMap) -> Result<bool, Response> {
     let refused = || {
