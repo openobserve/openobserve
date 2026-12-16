@@ -370,6 +370,23 @@ export function deriveSpanSet(
   });
 }
 
+/** The stream typed SQL reads its spans from, through a CTE or FROM subquery; null when the text does not say. */
+export function sqlSpanStream(sql: string, parser: any): string | null {
+  const set = deriveSpanSet(sql, parser);
+  if (set.kind !== "set") return null;
+  const [first, dot, qualified] = tokenize(set.from);
+  // In "traces"."name" the first part is the stream type.
+  if (dot?.kind === "punct" && dot.text === ".") return nameOf(qualified);
+  const name = nameOf(first);
+  if (!set.with || !name) return name;
+  const tokens = tokenize(set.with);
+  const top = tokens.filter((tok) => tok.depth === 0);
+  const head = cteHeads(top, top.length).find((h) => h.name.toLowerCase() === name.toLowerCase());
+  if (!head) return name;
+  const close = matchingClose(tokens, head.open);
+  return close ? sqlSpanStream(set.with.slice(head.open.end, close.start), parser) : null;
+}
+
 /** histogram() with a subquery or CTE is split by time partition on the stream path and can lose spans. */
 export function histogramLosesSpans(sql: string): boolean {
   const tokens = tokenize(sql ?? "");

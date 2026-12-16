@@ -1875,11 +1875,16 @@ export default defineComponent({
 
     const buildSavedViewData = () => {
       const { datetime, stream } = searchObj.data;
+      const sqlMode = !!searchObj.meta.sqlMode;
+      // Only the Spans view uses Scope and Group by; the other views keep them unused.
+      const isSpans = searchObj.meta.searchMode === "spans";
+      const scope = isSpans && isTracesScope(searchObj.meta.scope) ? searchObj.meta.scope : "all";
+      const groupBy = (isSpans && searchObj.meta.groupBy) || "";
+      // Released loaders open only version 1, so a view using no v2 field stays version 1.
+      const v2Fields =
+        sqlMode || scope !== "all" || groupBy ? { version: 2, sqlMode, scope, groupBy } : null;
       return {
-        version: 2,
-        sqlMode: !!searchObj.meta.sqlMode,
-        scope: isTracesScope(searchObj.meta.scope) ? searchObj.meta.scope : "all",
-        groupBy: searchObj.meta.groupBy ?? "",
+        ...(v2Fields ?? { version: 1 }),
         stream: { label: stream.selectedStream.label, value: stream.selectedStream.value },
         editorValue: searchObj.data.editorValue,
         datetime: {
