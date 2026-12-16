@@ -122,10 +122,14 @@ impl Sql {
     pub fn prepare_query(query: &mut Query) -> Result<(), Error> {
         histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)?;
         if query.track_total_hits {
-            histogram::rewrite_statements(&mut query.sql, |statement| {
-                let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
-                Ok(true)
-            })?;
+            let mut statement = Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)
+                .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?
+                .pop()
+                .ok_or_else(|| {
+                    Error::ErrorCode(ErrorCodes::SearchSQLNotValid("empty sql".to_string()))
+                })?;
+            let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
+            query.sql = statement.to_string();
         }
         Ok(())
     }

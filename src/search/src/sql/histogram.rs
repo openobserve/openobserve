@@ -295,7 +295,7 @@ fn pin_request_timezone(timezone: &mut Option<String>, end_time: i64) {
 }
 
 /// Parses, applies `rewrite` per statement and serializes back only when a statement changed.
-pub(crate) fn rewrite_statements(
+fn rewrite_statements(
     sql: &mut String,
     mut rewrite: impl FnMut(&mut Statement) -> Result<bool, Error>,
 ) -> Result<(), Error> {
