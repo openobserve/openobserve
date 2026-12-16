@@ -21,13 +21,12 @@ use std::{
 
 use arrow::{array::RecordBatch, datatypes::SchemaRef};
 use datafusion::{
-    common::{DataFusionError, Result},
+    common::Result,
     execution::{RecordBatchStream, SendableRecordBatchStream},
 };
-use futures::{FutureExt, Stream, StreamExt};
+use futures::{Stream, StreamExt};
 use futures_util::ready;
 use parking_lot::Mutex;
-use tokio::task::JoinHandle;
 
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
     files::{
@@ -48,7 +47,6 @@ pub(crate) struct MonitorStream {
     done: bool,
     overwrite_cache: bool,
     remote_partial_errs: Vec<Arc<Mutex<String>>>,
-    cache_task: Option<JoinHandle<()>>,
 }
 
 impl MonitorStream {
@@ -71,7 +69,6 @@ impl MonitorStream {
             done: false,
             overwrite_cache,
             remote_partial_errs,
-            cache_task: None,
         }
     }
 
@@ -95,9 +92,8 @@ impl MonitorStream {
             .any(|err| !err.lock().is_empty())
     }
 
-    /// Counts this partition as done; the last one returns the task that writes the window, kept
-    /// off the async worker because a high-cardinality window holds millions of states.
-    fn finish_partition(&mut self) -> Result<Option<JoinHandle<()>>> {
+    /// Counts this partition as done; the last one writes the window to the cache.
+    fn finish_partition(&mut self) -> Result<()> {
         let partition_done = self.check_and_add_partition();
         // A failed remote node ends its stream cleanly; keep its window query-local (_tmp)
         // so later windows of this query still add it, but no other query reuses it.
@@ -113,7 +109,7 @@ impl MonitorStream {
                 .id_cache
                 .check_time(&self.id, self.start_time, self.end_time);
         if !partition_done || (streaming_done && !self.is_complete_partition_window()) {
-            return Ok(None);
+            return Ok(());
         }
 
         let file_path = get_cache_file_path_from_streaming_id(&self.id)?;
@@ -130,9 +126,8 @@ impl MonitorStream {
             records: self.root_cache_buf.lock().take_data(),
             overwrite_cache: self.overwrite_cache,
         };
-        Ok(Some(tokio::task::spawn_blocking(move || {
-            write_window_cache(request)
-        })))
+        write_window_cache(request);
+        Ok(())
     }
 }
 
@@ -140,15 +135,6 @@ impl Stream for MonitorStream {
     type Item = Result<RecordBatch>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if let Some(task) = self.cache_task.as_mut() {
-            let res = ready!(task.poll_unpin(cx));
-            self.cache_task = None;
-            return Poll::Ready(
-                res.err()
-                    .map(|e| Err(DataFusionError::External(Box::new(e)))),
-            );
-        }
-
         if self.done {
             return Poll::Ready(None);
         }
@@ -162,14 +148,7 @@ impl Stream for MonitorStream {
             }
             None => {
                 self.done = true;
-                match self.finish_partition() {
-                    Ok(Some(task)) => {
-                        self.cache_task = Some(task);
-                        return self.poll_next(cx);
-                    }
-                    Ok(None) => None,
-                    Err(e) => Some(Err(e)),
-                }
+                self.finish_partition().err().map(Err)
             }
             Some(Err(e)) => {
                 // A failed partition must never complete or publish a partial cache entry.
