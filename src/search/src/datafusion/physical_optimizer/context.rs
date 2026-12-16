@@ -46,10 +46,6 @@ pub struct StreamingAggregationContext {
 }
 
 impl StreamingAggregationContext {
-    pub fn enabled(request: &Request) -> bool {
-        request.streaming_aggs.is_some()
-    }
-
     pub fn new(request: &Request) -> Option<Self> {
         let slice = request.streaming_aggs.clone()?;
         let (start_time, end_time) = request.time_range.unwrap_or_default();

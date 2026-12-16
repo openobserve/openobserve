@@ -44,7 +44,9 @@ use infra::errors::Error;
 use crate::{
     datafusion::{
         physical_optimizer::sdr_redact::redaction_digest,
-        physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsState},
+        physical_plan::streaming_aggs_exec::state::{
+            SliceSource, StreamingAggsSlice, StreamingAggsState,
+        },
         request::Request,
     },
     input::{CacheMode, SearchInput},
@@ -57,6 +59,21 @@ use crate::{
 pub(crate) struct StreamingAggsRun {
     pub(crate) state: Arc<StreamingAggsState>,
     pub(crate) slices: Vec<([i64; 2], SliceSource)>,
+}
+
+impl StreamingAggsRun {
+    pub(crate) fn ranges(&self) -> impl Iterator<Item = [i64; 2]> + '_ {
+        self.slices.iter().map(|(range, _)| *range)
+    }
+
+    /// The streaming aggregation part of slice `idx`'s request.
+    pub(crate) fn slice(&self, idx: usize, slice_only: bool) -> StreamingAggsSlice {
+        StreamingAggsSlice {
+            state: Arc::clone(&self.state),
+            source: self.slices[idx].1.clone(),
+            slice_only,
+        }
+    }
 }
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.

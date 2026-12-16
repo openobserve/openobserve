@@ -4600,6 +4600,7 @@ dependencies = [
  "rayon",
  "reqwest 0.13.4",
  "schema",
+ "search",
  "search_service",
  "serde",
  "serde_json",
