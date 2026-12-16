@@ -465,6 +465,9 @@ const loadDashboard = async () => {
             .replace(/approx_distinct\(trace_id\)/gi, "count(*)");
         }
 
+        // A bucket with no spans is a zero, as in SQL mode and Logs, not a line bridged over the gap.
+        panel.config.connect_nulls = false;
+        panel.config.no_value_replacement = 0;
         convertedDashboard.tabs[0].panels[index]["queries"][0].query = query;
       },
     );
@@ -589,6 +592,7 @@ const DROPPED_LABELS: Record<RedDroppedClause, I18nKey> = {
   qualify: "traces.redCaption.clause.qualify",
   outerWhere: "traces.redCaption.clause.outerWhere",
   bothSidesWhere: "traces.redCaption.clause.bothSidesWhere",
+  rightWhere: "traces.redCaption.clause.rightWhere",
   join: "traces.redCaption.clause.join",
 };
 

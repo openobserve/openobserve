@@ -18300,11 +18300,11 @@
       "matchAllEmpty": {
         "title": "未找到 Span",
         "description": "在所选时间窗口内没有匹配此查询的内容。该数据流可能没有已填充的全文检索字段，因此 match_all 可能没有可搜索的内容。",
+        "descriptionNoMatch": "在所选时间窗口内没有匹配此查询的内容。match_all 仅搜索全文检索字段，因此文本可能位于其他字段中。",
         "searchOneField": "改为搜索单个字段",
         "searchOneFieldDesc": "运行 {call}"
       },
       "strayKeyword": "服务器会忽略数据流名称与 WHERE 之间的 {word}。请将其移除，或将条件移入 WHERE。",
-      "joinLongRange": "超过 1 小时的 JOIN 可能导致内存不足。如果查询失败，请缩小时间范围。",
       "partialResults": "结果在行数上限处被截断，因此缺少部分行。请添加 LIMIT 或缩小查询范围。",
       "allFieldsNote": "数据流 schema 之外的字段存储在 {column} 中。使用 json_get_str({column}, 'field')。",
       "maybeInAll": "此字段可能存储在 {column} 中"
@@ -18351,6 +18351,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "外层 WHERE",
         "bothSidesWhere": "两侧的 WHERE",
+        "rightWhere": "关联表上的 WHERE",
         "join": "join"
       }
     },

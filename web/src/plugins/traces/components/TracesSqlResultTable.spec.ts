@@ -198,6 +198,8 @@ describe("TracesSqlResultTable", () => {
       columns: buildResultColumns(["service_name", "duration"], {}, ["service_name", "duration"]),
     });
     const columns = wrapper.findComponent({ name: "OTable" }).props("columns");
-    expect(columns.map((c: any) => c.meta.format)).toEqual([undefined, undefined]);
+    expect(columns.map((c: any) => (c.meta.format ? c.meta.format(row[c.id]) : row[c.id]))).toEqual(
+      ["cart", 6000],
+    );
   });
 });

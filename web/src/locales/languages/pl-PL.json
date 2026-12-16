@@ -18300,11 +18300,11 @@
       "matchAllEmpty": {
         "title": "Nie znaleziono spanów",
         "description": "Nic nie pasowało do tego zapytania w wybranym oknie. Strumień może nie mieć wypełnionych pól pełnotekstowych, więc match_all może nie mieć czego przeszukiwać.",
+        "descriptionNoMatch": "Nic nie pasowało do tego zapytania w wybranym oknie. match_all przeszukuje tylko pola pełnotekstowe, więc tekst może znajdować się w innym polu.",
         "searchOneField": "Wyszukaj zamiast tego jedno pole",
         "searchOneFieldDesc": "Uruchamia {call}"
       },
       "strayKeyword": "Serwer ignoruje {word} między nazwą strumienia a WHERE. Usuń go lub przenieś warunek do WHERE.",
-      "joinLongRange": "JOIN obejmujący ponad 1 godzinę może spowodować brak pamięci. Jeśli zapytanie się nie powiedzie, zawęź zakres czasu.",
       "partialResults": "Wynik został obcięty na limicie wierszy, więc brakuje niektórych wierszy. Dodaj LIMIT lub zawęź zapytanie.",
       "allFieldsNote": "Pola spoza schematu strumienia są przechowywane w {column}. Użyj json_get_str({column}, 'field').",
       "maybeInAll": "To pole może być przechowywane w {column}"
@@ -18351,6 +18351,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "zewnętrzne WHERE",
         "bothSidesWhere": "WHERE po obu stronach",
+        "rightWhere": "WHERE na połączonej tabeli",
         "join": "złączenie"
       }
     },

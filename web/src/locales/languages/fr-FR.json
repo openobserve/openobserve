@@ -18300,11 +18300,11 @@
       "matchAllEmpty": {
         "title": "Aucun span trouvé",
         "description": "Rien ne correspond à cette requête dans la fenêtre sélectionnée. Le flux n'a peut-être aucun champ de texte intégral rempli, donc match_all n'a peut-être rien à rechercher.",
+        "descriptionNoMatch": "Aucun résultat ne correspond à cette requête dans la fenêtre sélectionnée. match_all recherche uniquement les champs en texte intégral, le texte peut donc se trouver dans un autre champ.",
         "searchOneField": "Rechercher dans un seul champ",
         "searchOneFieldDesc": "Exécute {call}"
       },
       "strayKeyword": "Le serveur ignore {word} entre le nom du flux et WHERE. Supprimez-le ou déplacez la condition dans le WHERE.",
-      "joinLongRange": "Une JOIN sur plus d'une heure peut manquer de mémoire. Réduisez la plage temporelle si la requête échoue.",
       "partialResults": "Le résultat a été tronqué à la limite de lignes, donc certaines lignes manquent. Ajoutez un LIMIT ou réduisez la requête.",
       "allFieldsNote": "Les champs hors du schéma du flux sont stockés dans {column}. Utilisez json_get_str({column}, 'field').",
       "maybeInAll": "Ce champ est peut-être stocké dans {column}"
@@ -18351,6 +18351,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE externe",
         "bothSidesWhere": "WHERE des deux côtés",
+        "rightWhere": "WHERE sur la table jointe",
         "join": "jointure"
       }
     },

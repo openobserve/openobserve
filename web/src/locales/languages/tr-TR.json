@@ -18300,11 +18300,11 @@
       "matchAllEmpty": {
         "title": "Span bulunamadı",
         "description": "Seçilen pencerede bu sorguyla hiçbir şey eşleşmedi. Akışta dolu tam metin alanı olmayabilir, bu yüzden match_all'ın arayacağı bir şey olmayabilir.",
+        "descriptionNoMatch": "Seçili pencerede bu sorguyla hiçbir şey eşleşmedi. match_all yalnızca tam metin alanlarını arar, bu nedenle metin başka bir alanda olabilir.",
         "searchOneField": "Bunun yerine tek bir alanda arama yap",
         "searchOneFieldDesc": "{call} çalıştırır"
       },
       "strayKeyword": "Sunucu, akış adı ile WHERE arasındaki {word} ifadesini yok sayar. Kaldırın veya koşulu WHERE'e taşıyın.",
-      "joinLongRange": "1 saatten uzun süren bir JOIN belleği tüketebilir. Sorgu başarısız olursa zaman aralığını daraltın.",
       "partialResults": "Sonuç satır sınırında kesildiği için bazı satırlar eksik. Bir LIMIT ekleyin veya sorguyu daraltın.",
       "allFieldsNote": "Akış şeması dışındaki alanlar {column} içinde saklanır. json_get_str({column}, 'field') kullanın.",
       "maybeInAll": "Bu alan {column} içinde saklanıyor olabilir"
@@ -18351,6 +18351,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "dış WHERE",
         "bothSidesWhere": "her iki tarafı kapsayan WHERE",
+        "rightWhere": "Birleştirilmiş tablodaki WHERE",
         "join": "JOIN"
       }
     },
