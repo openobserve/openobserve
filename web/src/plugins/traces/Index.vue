@@ -3032,12 +3032,11 @@ const onRemoveTracesFilter = () => {
 };
 
 const onJumpToTracesStreamData = (fromUs: number, toUs: number) => {
-  searchBarRef.value?.dateTimeRef?.setAbsoluteTime(fromUs, toUs);
   searchObj.data.datetime.startTime = fromUs;
   searchObj.data.datetime.endTime = toUs;
   searchObj.data.datetime.type = "absolute";
-  // setAbsoluteTime only moves the picker's fields; without this it still holds the old relative range as applied.
-  searchBarRef.value?.dateTimeRef?.setDateType("absolute");
+  // Muted, because the picker would echo the window back rounded and marked as the user's own change.
+  void syncSavedViewDateTime({ ...searchObj.data.datetime });
   runQueryFn();
 };
 
@@ -3045,13 +3044,11 @@ const onJumpToTracesStreamData = (fromUs: number, toUs: number) => {
 // the datetime + picker sync above, but does not run the traces query — each
 // panel reloads itself from its own watch on the shared datetime.
 const onJumpToPanelStreamData = (fromUs: number, toUs: number) => {
-  searchBarRef.value?.dateTimeRef?.setAbsoluteTime(fromUs, toUs);
   searchObj.data.datetime.startTime = fromUs;
   searchObj.data.datetime.endTime = toUs;
   searchObj.data.datetime.type = "absolute";
   searchObj.data.datetime.relativeTimePeriod = null;
-  // setAbsoluteTime only moves the picker's fields; without this it still holds the old relative range as applied.
-  searchBarRef.value?.dateTimeRef?.setDateType("absolute");
+  void syncSavedViewDateTime({ ...searchObj.data.datetime });
 };
 
 const onSelectTracesStream = () => {

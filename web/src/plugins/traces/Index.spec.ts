@@ -8871,14 +8871,33 @@ describe("Index.vue (Main Traces Page)", () => {
     });
 
     describe("jump to latest data", () => {
-      const picker = { setRelativeTime: vi.fn(), setAbsoluteTime: vi.fn(), setDateType: vi.fn() };
+      let pickerEmits: any[];
+      // The real picker, so a change event it sends back during the jump is seen here.
       const PickerBar = defineComponent({
         name: "search-bar",
-        setup: () => ({ dateTimeRef: picker }),
-        render: () => h("div"),
+        setup: () => ({ dateTimeRef: ref<any>(null) }),
+        render: () =>
+          h(DateTime, {
+            ref: "dateTimeRef",
+            autoApply: true,
+            defaultType: "relative",
+            defaultRelativeTime: "15m",
+            "onOn:date-change": (value: any) => pickerEmits.push(value),
+          }),
       });
+      const picker = () => wrapper.findComponent(DateTime).vm as any;
+      const openAndCloseRelativeTab = async () => {
+        picker().onMenuOpenChange(true);
+        picker().menuOpen = true;
+        picker().selectTab("relative");
+        await flushPromises();
+        picker().menuOpen = false;
+        picker().onMenuOpenChange(false);
+        await flushPromises();
+      };
       let saved: Record<string, any>;
-      const FROM_US = 1_700_000_000_000_000;
+      // Sub-second bounds, which the picker's own fields cannot hold.
+      const FROM_US = 1_700_000_000_654_321;
       const TO_US = FROM_US + 3_600_000_000;
 
       const mountWithPicker = async () => {
@@ -8906,10 +8925,11 @@ describe("Index.vue (Main Traces Page)", () => {
         await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
         await flushPromises();
         mockFetchQueryDataWithHttpStream.mockClear();
-        Object.values(picker).forEach((fn) => fn.mockClear());
+        pickerEmits.length = 0;
       };
 
       beforeEach(() => {
+        pickerEmits = [];
         saved = {
           searchMode: mockSearchObj.meta.searchMode,
           sqlMode: mockSearchObj.meta.sqlMode,
@@ -8927,28 +8947,38 @@ describe("Index.vue (Main Traces Page)", () => {
         Object.assign(mockSearchObj.data.datetime, saved.datetime);
       });
 
-      it("marks the picker absolute and runs one search for the traces jump", async () => {
+      it("searches the exact window once and keeps the picker absolute for the traces jump", async () => {
         await mountWithPicker();
         wrapper.vm.onJumpToTracesStreamData(FROM_US, TO_US);
         await flushPromises();
 
-        expect(picker.setAbsoluteTime).toHaveBeenCalledWith(FROM_US, TO_US);
-        expect(picker.setDateType).toHaveBeenCalledWith("absolute");
-        expect(mockSearchObj.data.datetime.type).toBe("absolute");
+        expect(pickerEmits).toEqual([]);
+        expect(mockSearchObj.data.datetime).toMatchObject({
+          type: "absolute",
+          startTime: FROM_US,
+          endTime: TO_US,
+        });
+        await openAndCloseRelativeTab();
+        expect(picker().selectedType).toBe("absolute");
         expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
         const [request] = mockFetchQueryDataWithHttpStream.mock.calls[0] as any[];
         expect(request.queryReq.query.start_time).toBe(FROM_US);
         expect(request.queryReq.query.end_time).toBe(TO_US);
       });
 
-      it("marks the picker absolute for a panel jump without running the traces search", async () => {
+      it("keeps the exact window and an absolute picker for a panel jump, without a traces search", async () => {
         await mountWithPicker();
         wrapper.vm.onJumpToPanelStreamData(FROM_US, TO_US);
         await flushPromises();
 
-        expect(picker.setAbsoluteTime).toHaveBeenCalledWith(FROM_US, TO_US);
-        expect(picker.setDateType).toHaveBeenCalledWith("absolute");
-        expect(mockSearchObj.data.datetime.type).toBe("absolute");
+        expect(pickerEmits).toEqual([]);
+        expect(mockSearchObj.data.datetime).toMatchObject({
+          type: "absolute",
+          startTime: FROM_US,
+          endTime: TO_US,
+        });
+        await openAndCloseRelativeTab();
+        expect(picker().selectedType).toBe("absolute");
         expect(mockSearchObj.data.datetime.relativeTimePeriod).toBeNull();
         expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
       });
