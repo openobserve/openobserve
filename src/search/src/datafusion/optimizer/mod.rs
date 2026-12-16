@@ -254,21 +254,12 @@ pub fn generate_physical_optimizer_rules(
     // *********** custom rules ***********
     rules.push(Arc::new(JoinReorderRule::new()));
 
-    let streaming_aggregation = contexts
-        .iter()
-        .any(|c| matches!(c, PhysicalOptimizerContext::StreamingAggregation(Some(_))));
-
     let mut has_remote_scan = false;
     for context in contexts.into_iter() {
         match context {
             PhysicalOptimizerContext::RemoteScan(context) => {
                 has_remote_scan = true;
-                rules.push(generate_remote_scan_rules(
-                    req,
-                    sql,
-                    context,
-                    streaming_aggregation,
-                ));
+                rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
                 rules.push(Arc::new(AggregateTopkRule::new(sql.limit)));
@@ -884,6 +875,7 @@ mod tests {
         });
         let req = Request {
             use_index,
+            streaming_output: streaming.is_some(),
             ..Request::default()
         };
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
