@@ -46,11 +46,15 @@ pub struct StreamingAggregationContext {
 }
 
 impl StreamingAggregationContext {
+    pub fn enabled(request: &Request) -> bool {
+        request.streaming_output && config::get_config().search.feature_query_streaming_aggs
+    }
+
     pub async fn new(
         request: &Request,
         is_complete_cache_hit: Arc<Mutex<bool>>,
     ) -> Result<Option<Self>, Error> {
-        if !request.streaming_output || !config::get_config().search.feature_query_streaming_aggs {
+        if !Self::enabled(request) {
             return Ok(None);
         }
 

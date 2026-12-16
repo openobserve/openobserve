@@ -1416,6 +1416,7 @@ pub async fn delete_user(email_id: &str) -> Result<Response, Error> {
     let deleted = db::user::delete(email_id).await;
     if deleted.is_ok() {
         delete_ai_chats(&orgs, email_id, user_id.as_deref()).await;
+        end_mobile_sessions(email_id).await;
     }
     match deleted.and_then(|d| d.notified) {
         Ok(_) => {
@@ -1897,6 +1898,16 @@ async fn delete_cloud_invites(org_id: &str, email_id: &str) -> Option<Response> 
     ))
 }
 
+/// Ends the person's app sessions in every region. [weak: idle expiry ends what a failure left]
+async fn end_mobile_sessions(email_id: &str) {
+    let now = config::utils::time::now_micros();
+    if let Err(e) = infra::table::mobile_sessions::revoke_all_for_user(email_id, now).await {
+        log::error!("error ending the app sessions of {email_id}: {e}");
+    }
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::oncall::replicate::mobile_session_revoked(email_id, None).await;
+}
+
 /// Deletes the user's chats in `orgs` by their stable id, once the user row is gone.
 #[cfg(feature = "enterprise")]
 async fn delete_ai_chats(orgs: &[String], email_id: &str, user_id: Option<&str>) {
@@ -2081,6 +2092,8 @@ mod tests {
         let _ = infra::table::org_users::clear().await;
         let _ = infra::table::users::clear().await;
         let _ = infra::table::organizations::clear().await;
+        // A test that looked "dummy" up cached its row, which the clear above does not drop.
+        infra::table::organizations::invalidate_cache(None).await;
         let _ = infra_db::create_table().await;
         let _ = infra_table::create_user_tables().await;
         // Create organization - this should succeed now that we hold the lock
@@ -2618,6 +2631,28 @@ mod tests {
         true
     }
 
+    /// Meta store and users-test lock without clearing tables; boots the cipher key if unset.
+    async fn own_rows_only() -> Option<tokio::sync::MutexGuard<'static, ()>> {
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return None;
+        }
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        if infra::table::cipher::master_key().is_err() {
+            infra::table::cipher::boot(None).await.expect("cipher");
+        }
+        let guard = TEST_SETUP_LOCK
+            .get_or_init(|| async { Mutex::new(()) })
+            .await
+            .lock()
+            .await;
+        organization::check_and_create_org_without_ofga("dummy")
+            .await
+            .expect("dummy organization");
+        Some(guard)
+    }
+
     #[tokio::test]
     async fn a_failed_memory_delete_rolls_back_the_removal_and_a_retry_finishes_it() {
         if !meta_store_with_memory().await {
@@ -2676,6 +2711,86 @@ mod tests {
         let resp = delete_user(&email).await.unwrap();
         assert_eq!(resp.status(), http::StatusCode::OK);
         assert!(!user_memory_exists("dummy", &user_id).await);
+    }
+
+    /// A2b-R12: deleting a person ends every app session of theirs, on every install.
+    #[tokio::test]
+    async fn deleting_a_user_ends_their_app_sessions() {
+        use config::meta::oncall::pairing::{MobileSession, SessionDevice, hash_secret};
+
+        let Some(_guard) = own_rows_only().await else {
+            return;
+        };
+        let email = format!("app-sessions-{}@example.com", config::ider::uuid());
+        create_user_with_history(&email).await;
+        let now = config::utils::time::now_micros();
+        for install in ["i_1", "i_2"] {
+            let device = SessionDevice {
+                install_id: install.into(),
+                device_name: "Pixel 8".into(),
+                platform: 2,
+                device_public_key: "k".into(),
+            };
+            let token = format!("o2m.{email}.{install}");
+            let session = MobileSession::issue(
+                &config::ider::ksuid(),
+                &email,
+                &device,
+                &token,
+                &format!("o2mr.{email}.{install}"),
+                now,
+            );
+            infra_table::mobile_sessions::issue_for_login(&session, now)
+                .await
+                .unwrap();
+        }
+
+        let resp = delete_user(&email).await.unwrap();
+
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        for install in ["i_1", "i_2"] {
+            let hash = hash_secret(&format!("o2m.{email}.{install}"));
+            let session = infra_table::mobile_sessions::get_by_access_hash(&hash)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(session.revoked_at.is_some(), "{install}");
+        }
+    }
+
+    /// A2b-R12 [weak] tag: a failed revoke never fails the delete; idle expiry ends that session.
+    #[tokio::test]
+    async fn a_failed_app_session_revoke_still_deletes_the_user() {
+        use config::meta::oncall::pairing::{MobileSession, SessionDevice, hash_secret};
+        use infra::db::fail_writes_for_test as fail;
+
+        let Some(_guard) = own_rows_only().await else {
+            return;
+        };
+        let email = format!("app-session-fail-{}@example.com", config::ider::uuid()).to_lowercase();
+        create_user_with_history(&email).await;
+        let now = config::utils::time::now_micros();
+        let device = SessionDevice {
+            install_id: "i_1".into(),
+            device_name: "Pixel 8".into(),
+            platform: 2,
+            device_public_key: "k".into(),
+        };
+        let token = format!("o2m.{email}");
+        let refresh = format!("o2mr.{email}");
+        let id = config::ider::ksuid();
+        let session = MobileSession::issue(&id, &email, &device, &token, &refresh, now);
+        infra_table::mobile_sessions::issue_for_login(&session, now)
+            .await
+            .unwrap();
+
+        fail("UPDATE", "mobile_sessions", "user_email", &email, true).await;
+        let resp = delete_user(&email).await.unwrap();
+        fail("UPDATE", "mobile_sessions", "user_email", &email, false).await;
+
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        let stored = infra_table::mobile_sessions::get_by_access_hash(&hash_secret(&token)).await;
+        assert!(stored.unwrap().unwrap().revoked_at.is_none());
     }
 
     #[tokio::test]
