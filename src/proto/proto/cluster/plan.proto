@@ -19,6 +19,7 @@ message PhysicalPlanNode {
     TmpExecNode                 tmp_exec = 4;
     EnrichmentExecNode    enrichment_exec = 5;
     DeduplicationExecNode deduplication_exec = 6;
+    StateMergeExecNode           state_merge = 7;
   }
 }
 
@@ -62,6 +63,10 @@ message AggregateTopkExecNode {
   uint64       limit = 3;
   // Inverted so a node without this field keeps NULLS FIRST, the old heap order.
   bool    nulls_last = 4;
+}
+
+message StateMergeExecNode {
+  datafusion.PhysicalPlanNode aggregate_plan = 1;
 }
 
 message StreamingAggsExecNode {

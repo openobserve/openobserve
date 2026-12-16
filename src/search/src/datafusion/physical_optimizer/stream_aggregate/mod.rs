@@ -32,6 +32,7 @@ use parking_lot::Mutex;
 use self::cache_point::{CachePoint, find_cache_point};
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
     exec::StreamingAggsExec,
+    merge::state_merge_exec::merge_states,
     partition::{discovery::CacheEntry, partition_optimizer::StreamingAggsPartitionStrategy},
     registry::GLOBAL_CACHE,
 };
@@ -634,12 +635,18 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
                 cached_files.len()
             );
 
+            // A window is cached as one row per group, so the merge must not stop at memory limits.
+            let input = merge_states(
+                node,
+                Arc::clone(&self.cache_point.final_aggregate),
+                self.target_partitions,
+            )?;
             let plan = Arc::new(StreamingAggsExec::new(
                 self.id.clone(),
                 self.start_time,
                 self.end_time,
                 cached_files,
-                node,
+                input,
                 self.target_partitions,
                 *self.is_complete_cache_hit.lock(),
                 Arc::clone(&self.cache_point.final_aggregate),
@@ -1032,7 +1039,12 @@ mod tests {
         let mut wrapped = vec![];
         plan.apply(|node| {
             if node.name() == "StreamingAggsExec" {
-                wrapped.push(node.children()[0].name().to_string());
+                let mut below = node.children()[0];
+                while below.name() != "RemoteScanExec" {
+                    wrapped.push(below.name().to_string());
+                    below = below.children()[0];
+                }
+                wrapped.push(below.name().to_string());
             }
             Ok(TreeNodeRecursion::Continue)
         })
@@ -1040,7 +1052,10 @@ mod tests {
         crate::datafusion::physical_plan::streaming_aggs_exec::registry::remove_cache(
             "wraps_remote_scan",
         );
-        assert_eq!(wrapped, vec!["RemoteScanExec"]);
+        assert_eq!(
+            wrapped,
+            vec!["StateMergeExec", "RepartitionExec", "RemoteScanExec"]
+        );
     }
 
     #[tokio::test]

@@ -33,7 +33,7 @@ use datafusion::{
 use parking_lot::Mutex;
 
 use super::{
-    merge::cache_buf::{CacheBuf, CacheStream},
+    merge::cache_buf::CacheBuf,
     stream::{cached_file_stream::CachedFileStream, monitor_stream::MonitorStream},
 };
 use crate::datafusion::distributed::remote_scan::remote_scan_exec::RemoteScanExec;
@@ -83,11 +83,6 @@ impl StreamingAggsExec {
 
         let cache = Self::compute_properties(&input, total_partition_num);
 
-        let cached_buf = CacheStream::new(
-            !aggregate_plan.group_expr().is_empty(),
-            aggregate_plan.clone(),
-        );
-
         Self {
             id,
             start_time,
@@ -99,11 +94,10 @@ impl StreamingAggsExec {
             target_partitions,
             is_complete_cache_hit,
             aggregate_plan,
-            cache_buf: Arc::new(Mutex::new(CacheBuf {
+            cache_buf: Arc::new(Mutex::new(CacheBuf::new(
                 total_partition_num,
                 cached_partition_num,
-                cached_buf,
-            })),
+            ))),
             overwrite_cache,
             slice_only,
         }

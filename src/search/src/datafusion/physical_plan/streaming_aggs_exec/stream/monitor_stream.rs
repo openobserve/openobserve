@@ -21,12 +21,13 @@ use std::{
 
 use arrow::{array::RecordBatch, datatypes::SchemaRef};
 use datafusion::{
-    common::Result,
+    common::{DataFusionError, Result},
     execution::{RecordBatchStream, SendableRecordBatchStream},
 };
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 use futures_util::ready;
 use parking_lot::Mutex;
+use tokio::task::JoinHandle;
 
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
     files::{
@@ -47,6 +48,7 @@ pub(crate) struct MonitorStream {
     done: bool,
     overwrite_cache: bool,
     remote_partial_errs: Vec<Arc<Mutex<String>>>,
+    cache_task: Option<JoinHandle<()>>,
 }
 
 impl MonitorStream {
@@ -69,6 +71,7 @@ impl MonitorStream {
             done: false,
             overwrite_cache,
             remote_partial_errs,
+            cache_task: None,
         }
     }
 
@@ -91,12 +94,61 @@ impl MonitorStream {
             .iter()
             .any(|err| !err.lock().is_empty())
     }
+
+    /// Counts this partition as done; the last one returns the task that writes the window, kept
+    /// off the async worker because a high-cardinality window holds millions of states.
+    fn finish_partition(&mut self) -> Result<Option<JoinHandle<()>>> {
+        let partition_done = self.check_and_add_partition();
+        // A failed remote node ends its stream cleanly; keep its window query-local (_tmp)
+        // so later windows of this query still add it, but no other query reuses it.
+        let missing_remote_data = partition_done && self.has_remote_partial_err();
+        if missing_remote_data {
+            log::warn!(
+                "[streaming_id: {}] a remote node returned a partial error, caching the window as a temporary file",
+                self.id
+            );
+        }
+        let streaming_done = partition_done
+            && GLOBAL_CACHE
+                .id_cache
+                .check_time(&self.id, self.start_time, self.end_time);
+        if !partition_done || (streaming_done && !self.is_complete_partition_window()) {
+            return Ok(None);
+        }
+
+        let file_path = get_cache_file_path_from_streaming_id(&self.id)?;
+        let file_name = generate_aggregation_cache_file_name(
+            &self.id,
+            self.start_time,
+            self.end_time,
+            self.is_complete_partition_window() && !missing_remote_data,
+        );
+        let request = RecordBatchCacheRequest {
+            streaming_id: self.id.clone(),
+            file_path: get_cache_file_path(&file_path, &file_name),
+            schema: self.schema.clone(),
+            records: self.root_cache_buf.lock().take_data(),
+            overwrite_cache: self.overwrite_cache,
+        };
+        Ok(Some(tokio::task::spawn_blocking(move || {
+            write_window_cache(request)
+        })))
+    }
 }
 
 impl Stream for MonitorStream {
     type Item = Result<RecordBatch>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(task) = self.cache_task.as_mut() {
+            let res = ready!(task.poll_unpin(cx));
+            self.cache_task = None;
+            return Poll::Ready(
+                res.err()
+                    .map(|e| Err(DataFusionError::External(Box::new(e)))),
+            );
+        }
+
         if self.done {
             return Poll::Ready(None);
         }
@@ -110,65 +162,14 @@ impl Stream for MonitorStream {
             }
             None => {
                 self.done = true;
-
-                let partition_done = self.check_and_add_partition();
-                // A failed remote node ends its stream cleanly; keep its window query-local (_tmp)
-                // so later windows of this query still add it, but no other query reuses it.
-                let missing_remote_data = partition_done && self.has_remote_partial_err();
-                if missing_remote_data {
-                    log::warn!(
-                        "[streaming_id: {}] a remote node returned a partial error, caching the window as a temporary file",
-                        self.id
-                    );
-                }
-                let streaming_done = partition_done
-                    && GLOBAL_CACHE
-                        .id_cache
-                        .check_time(&self.id, self.start_time, self.end_time);
-
-                let file_path = get_cache_file_path_from_streaming_id(&self.id)?;
-                let file_name = generate_aggregation_cache_file_name(
-                    &self.id,
-                    self.start_time,
-                    self.end_time,
-                    self.is_complete_partition_window() && !missing_remote_data,
-                );
-
-                // Start - Cache record batches to disk
-                if partition_done && (!streaming_done || self.is_complete_partition_window()) {
-                    let result_vec = self.root_cache_buf.lock().get_final_result(&self.id)?;
-
-                    let file_path = get_cache_file_path(&file_path, &file_name);
-                    let request = RecordBatchCacheRequest {
-                        streaming_id: self.id.clone(),
-                        file_path: file_path.clone(),
-                        schema: self.schema.clone(),
-                        records: result_vec.into_iter().map(Arc::new).collect(),
-                        overwrite_cache: self.overwrite_cache,
-                    };
-
-                    let start = std::time::Instant::now();
-                    match cache_record_batches_to_disk(request) {
-                        Ok(()) => {
-                            // add to cache list
-                            GLOBAL_CACHE.insert(self.id.clone(), file_path);
-                        }
-                        Err(e) => {
-                            log::error!(
-                                "[streaming_id: {}] Error caching streaming aggs record batchesto disk file: {file_path}, error: {e:?}",
-                                self.id,
-                            );
-                        }
+                match self.finish_partition() {
+                    Ok(Some(task)) => {
+                        self.cache_task = Some(task);
+                        return self.poll_next(cx);
                     }
-                    log::info!(
-                        "[streaming_id: {}] cache_record_batches_to_disk time: {} ms",
-                        self.id,
-                        start.elapsed().as_millis()
-                    );
+                    Ok(None) => None,
+                    Err(e) => Some(Err(e)),
                 }
-                // End - Cache record batches to disk
-
-                None
             }
             Some(Err(e)) => {
                 // A failed partition must never complete or publish a partial cache entry.
@@ -191,6 +192,22 @@ impl RecordBatchStream for MonitorStream {
     }
 }
 
+fn write_window_cache(request: RecordBatchCacheRequest) {
+    let id = request.streaming_id.clone();
+    let file_path = request.file_path.clone();
+    let start = std::time::Instant::now();
+    match cache_record_batches_to_disk(request) {
+        Ok(()) => GLOBAL_CACHE.insert(id.clone(), file_path),
+        Err(e) => log::error!(
+            "[streaming_id: {id}] Error caching streaming aggs record batches to disk file: {file_path}, error: {e:?}"
+        ),
+    }
+    log::info!(
+        "[streaming_id: {id}] cache_record_batches_to_disk time: {} ms",
+        start.elapsed().as_millis()
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -199,26 +216,12 @@ mod tests {
     use datafusion::{
         error::DataFusionError,
         execution::SendableRecordBatchStream,
-        physical_expr::expressions::col,
-        physical_plan::{
-            aggregates::{AggregateExec, AggregateMode, PhysicalGroupBy},
-            empty::EmptyExec,
-            memory::MemoryStream,
-            stream::RecordBatchStreamAdapter,
-        },
+        physical_plan::{memory::MemoryStream, stream::RecordBatchStreamAdapter},
     };
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::datafusion::physical_plan::streaming_aggs_exec::{
-        merge::cache_buf::CacheStream, registry::init_cache,
-    };
-
-    // DataFusion rejects an AggregateExec with neither grouping nor aggregates.
-    fn group_by_col1(schema: &Schema) -> PhysicalGroupBy {
-        let col1 = col("col1", schema).unwrap();
-        PhysicalGroupBy::new_single(vec![(col1, "col1".to_string())])
-    }
+    use crate::datafusion::physical_plan::streaming_aggs_exec::registry::init_cache;
 
     #[test]
     fn test_monitor_stream_new() {
@@ -239,24 +242,7 @@ mod tests {
         ) = mpsc::channel(1);
 
         // Create a dummy cache buffer for MonitorStream
-        let cache_buf = Arc::new(parking_lot::Mutex::new(CacheBuf {
-            total_partition_num: 1,
-            cached_partition_num: 0,
-            cached_buf: CacheStream::new(
-                false,
-                Arc::new(
-                    AggregateExec::try_new(
-                        AggregateMode::Partial,
-                        group_by_col1(&schema),
-                        vec![],
-                        vec![],
-                        Arc::new(EmptyExec::new(schema.clone())),
-                        schema.clone(),
-                    )
-                    .unwrap(),
-                ),
-            ),
-        }));
+        let cache_buf = Arc::new(parking_lot::Mutex::new(CacheBuf::new(1, 0)));
 
         // Test MonitorStream::new
         let monitor_stream = MonitorStream::new(
@@ -278,27 +264,7 @@ mod tests {
     #[tokio::test]
     async fn test_failed_partition_does_not_complete_cache() {
         let schema = Arc::new(Schema::empty());
-        let agg_schema = Arc::new(Schema::new(vec![Field::new(
-            "col1",
-            DataType::Int64,
-            false,
-        )]));
-        let aggregate = Arc::new(
-            AggregateExec::try_new(
-                AggregateMode::Partial,
-                group_by_col1(&agg_schema),
-                vec![],
-                vec![],
-                Arc::new(EmptyExec::new(agg_schema.clone())),
-                agg_schema.clone(),
-            )
-            .unwrap(),
-        );
-        let cache = Arc::new(Mutex::new(CacheBuf {
-            total_partition_num: 1,
-            cached_partition_num: 0,
-            cached_buf: CacheStream::new(false, aggregate),
-        }));
+        let cache = Arc::new(Mutex::new(CacheBuf::new(1, 0)));
         let input = Box::pin(RecordBatchStreamAdapter::new(
             schema.clone(),
             futures::stream::iter([Err(DataFusionError::Execution(
@@ -323,27 +289,7 @@ mod tests {
     async fn test_remote_partial_err_keeps_window_query_local() {
         async fn run(label: &str, partial_err: &str) -> (String, String, String) {
             let schema = Arc::new(Schema::empty());
-            let agg_schema = Arc::new(Schema::new(vec![Field::new(
-                "col1",
-                DataType::Int64,
-                false,
-            )]));
-            let aggregate = Arc::new(
-                AggregateExec::try_new(
-                    AggregateMode::Partial,
-                    group_by_col1(&agg_schema),
-                    vec![],
-                    vec![],
-                    Arc::new(EmptyExec::new(agg_schema.clone())),
-                    agg_schema.clone(),
-                )
-                .unwrap(),
-            );
-            let cache = Arc::new(Mutex::new(CacheBuf {
-                total_partition_num: 1,
-                cached_partition_num: 0,
-                cached_buf: CacheStream::new(false, aggregate),
-            }));
+            let cache = Arc::new(Mutex::new(CacheBuf::new(1, 0)));
             let id = format!("monitor_{label}_{}", config::ider::generate());
             let (start, end) = (0, 60_000_000);
             let dir = format!("org_t/logs/{id}/1");

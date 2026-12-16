@@ -3354,7 +3354,7 @@ pub mod query_cache_server {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhysicalPlanNode {
-    #[prost(oneof = "physical_plan_node::Plan", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "physical_plan_node::Plan", tags = "1, 2, 3, 4, 5, 6, 7")]
     pub plan: ::core::option::Option<physical_plan_node::Plan>,
 }
 /// Nested message and enum types in `PhysicalPlanNode`.
@@ -3374,6 +3374,8 @@ pub mod physical_plan_node {
         EnrichmentExec(super::EnrichmentExecNode),
         #[prost(message, tag = "6")]
         DeduplicationExec(super::DeduplicationExecNode),
+        #[prost(message, tag = "7")]
+        StateMerge(super::StateMergeExecNode),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -3442,6 +3444,13 @@ pub struct AggregateTopkExecNode {
     /// Inverted so a node without this field keeps NULLS FIRST, the old heap order.
     #[prost(bool, tag = "4")]
     pub nulls_last: bool,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct StateMergeExecNode {
+    #[prost(message, optional, tag = "1")]
+    pub aggregate_plan: ::core::option::Option<
+        ::datafusion_proto::protobuf::PhysicalPlanNode,
+    >,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StreamingAggsExecNode {

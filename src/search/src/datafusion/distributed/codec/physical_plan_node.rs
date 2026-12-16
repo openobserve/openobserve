@@ -26,9 +26,12 @@ use prost::Message;
 use proto::cluster_rpc;
 
 use crate::datafusion::physical_plan::{
-    aggregate_topk_exec::AggregateTopkExec, broadcast_join::tmp_exec::TmpExec,
-    deduplication_exec::DeduplicationExec, empty_exec::NewEmptyExec,
-    enrichment_exec::EnrichmentExec, streaming_aggs_exec::exec::StreamingAggsExec,
+    aggregate_topk_exec::AggregateTopkExec,
+    broadcast_join::tmp_exec::TmpExec,
+    deduplication_exec::DeduplicationExec,
+    empty_exec::NewEmptyExec,
+    enrichment_exec::EnrichmentExec,
+    streaming_aggs_exec::{exec::StreamingAggsExec, merge::state_merge_exec::StateMergeExec},
 };
 
 /// A PhysicalExtensionCodec that can serialize and deserialize ChildExec
@@ -61,6 +64,9 @@ impl PhysicalExtensionCodec for PhysicalPlanNodePhysicalExtensionCodec {
             Some(cluster_rpc::physical_plan_node::Plan::StreamingAggs(node)) => {
                 super::streaming_aggs_exec::try_decode(node, inputs, ctx, proto_converter)
             }
+            Some(cluster_rpc::physical_plan_node::Plan::StateMerge(node)) => {
+                super::state_merge_exec::try_decode(node, inputs, ctx, proto_converter)
+            }
             Some(cluster_rpc::physical_plan_node::Plan::TmpExec(node)) => {
                 super::tmp_exec::try_decode(node, inputs, ctx)
             }
@@ -87,6 +93,8 @@ impl PhysicalExtensionCodec for PhysicalPlanNodePhysicalExtensionCodec {
             super::aggregate_topk_exec::try_encode(node, buf)
         } else if node.downcast_ref::<StreamingAggsExec>().is_some() {
             super::streaming_aggs_exec::try_encode(node, buf, proto_converter)
+        } else if node.downcast_ref::<StateMergeExec>().is_some() {
+            super::state_merge_exec::try_encode(node, buf, proto_converter)
         } else if node.downcast_ref::<TmpExec>().is_some() {
             super::tmp_exec::try_encode(node, buf)
         } else if node.downcast_ref::<EnrichmentExec>().is_some() {
