@@ -112,7 +112,6 @@ pub(super) struct TantivyIndexSchema {
     /// Set of column names we must populate per row — union of fts fields and
     /// secondary index fields, filtered by data type.
     pub(super) fields: HashSet<String>,
-    index_fields: HashSet<String>,
     /// Field handle for `INDEX_FIELD_NAME_FOR_ALL`, present when there is at
     /// least one full-text-search field.
     pub(super) fts_field: Option<tantivy::schema::Field>,
@@ -122,8 +121,9 @@ impl TantivyIndexSchema {
     /// Drops redundant FTS inputs once the file is known to populate `_all_values` on every row.
     pub(super) fn prefer_all_values(&mut self) {
         if self.fields.contains(config::ALL_VALUES_COL_NAME) {
+            // a field with its own tantivy field is a secondary index and never feeds `_all`
             self.fields.retain(|field| {
-                field == config::ALL_VALUES_COL_NAME || self.index_fields.contains(field)
+                field == config::ALL_VALUES_COL_NAME || self.schema.get_field(field).is_ok()
             });
         }
     }
@@ -198,7 +198,6 @@ fn build_tantivy_schema(
     Some(TantivyIndexSchema {
         schema: tantivy_schema,
         fields: tantivy_fields,
-        index_fields: index_fields_filtered,
         fts_field,
     })
 }
