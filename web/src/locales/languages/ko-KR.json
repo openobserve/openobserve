@@ -42089,7 +42089,7 @@
       "otherSenders": "Fleet이 관리하지 않는 전송자에는 같은 블록을 직접 추가하세요.",
       "pipelineCreate": "Advisor가 이 스트림에 이 행들을 삭제하는 실시간 파이프라인 {name}을(를) 만듭니다. 스트림의 유일한 파이프라인 슬롯을 사용합니다.",
       "pipelineExtend": "Advisor가 이 규칙을 이 행들을 삭제하는 자체 파이프라인 {name}에 추가합니다.",
-      "pipelineAutoNote": "직접 작성할 것이 없습니다. 수집은 계속 과금됩니다.",
+      "pipelineAutoNote": "Advisor가 이 조건을 직접 작성합니다. 다음 조건 중 하나라도 참이면 레코드를 유지합니다. 수집은 계속 과금됩니다.",
       "draftSaved": "Fleet 초안으로 저장되어 적용됨에서 추적됩니다. Fleet에서 게시하고 롤아웃하세요.",
       "pipelineSaved": "파이프라인이 저장되었고 규칙이 적용됨에서 추적됩니다"
     },

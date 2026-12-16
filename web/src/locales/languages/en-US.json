@@ -42164,7 +42164,7 @@
       "otherSenders": "For a sender Fleet does not manage, add the same block by hand.",
       "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
       "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
-      "pipelineAutoNote": "Nothing to write by hand. Ingest is still metered.",
+      "pipelineAutoNote": "The Advisor writes this condition itself: it keeps a record when any of these terms is true. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
       "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
     },

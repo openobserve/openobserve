@@ -42089,7 +42089,7 @@
       "otherSenders": "Pour un émetteur que Fleet ne gère pas, ajoutez le même bloc à la main.",
       "pipelineCreate": "L'Advisor crée sur ce flux le pipeline temps réel {name} pour supprimer ces lignes. Il occupe l'unique emplacement de pipeline du flux.",
       "pipelineExtend": "L'Advisor ajoute cette règle à son pipeline {name}, qui supprime ces lignes.",
-      "pipelineAutoNote": "Rien à écrire à la main. L'ingestion reste facturée.",
+      "pipelineAutoNote": "L'Advisor écrit lui-même cette condition : elle conserve un enregistrement lorsque l'un de ces termes est vrai. L'ingestion reste facturée.",
       "draftSaved": "Enregistré comme brouillon Fleet et suivi dans Appliquées. Publiez-le et déployez-le dans Fleet.",
       "pipelineSaved": "Le pipeline est enregistré et la règle est suivie dans Appliquées"
     },

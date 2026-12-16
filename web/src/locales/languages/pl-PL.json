@@ -42089,7 +42089,7 @@
       "otherSenders": "W przypadku nadawcy, którym Fleet nie zarządza, dodaj ten sam blok ręcznie.",
       "pipelineCreate": "Advisor tworzy w tym strumieniu potok czasu rzeczywistego {name}, który odrzuca te wiersze. Zajmuje on jedyne miejsce na potok w strumieniu.",
       "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}, który odrzuca te wiersze.",
-      "pipelineAutoNote": "Nic nie trzeba pisać ręcznie. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineAutoNote": "Advisor sam zapisuje ten warunek: zachowuje rekord, gdy dowolny z tych warunków jest spełniony. Pozyskiwanie danych jest nadal rozliczane.",
       "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
       "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane"
     },

@@ -157,7 +157,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <AdvisorRuleDependencies :dependencies="preview.dependencies" :kind="target.kind" />
 
-        <section class="flex flex-col gap-3">
+        <section v-if="!preview.existing" class="flex flex-col gap-3">
           <AdvisorSectionTitle>{{ t("telemetryAdvisor.rule.pathTitle") }}</AdvisorSectionTitle>
           <OToggleGroup v-model="path" data-test="telemetry-advisor-rule-path">
             <OToggleGroupItem value="collector_manual" size="sm">
@@ -268,7 +268,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       })
                 }}
               </OBanner>
-              <OText v-if="preview.pipeline.auto" variant="meta" as="p">{{
+              <OText v-if="preview.pipeline.auto" variant="body" as="p">{{
                 t("telemetryAdvisor.rule.pipelineAutoNote")
               }}</OText>
               <template v-else>
@@ -281,16 +281,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   {{ raw(preview.pipeline.auto_blocked) }}
                 </OText>
                 <OText variant="body" as="p">{{ t("telemetryAdvisor.rule.pipelineNote") }}</OText>
-                <OTable
-                  :data="keptTerms"
-                  :columns="keptColumns"
-                  row-key="key"
-                  :fill-height="false"
-                  pagination="none"
-                  :show-global-filter="false"
-                  data-test="telemetry-advisor-rule-kept"
-                />
               </template>
+              <OTable
+                v-if="keptTerms.length"
+                :data="keptTerms"
+                :columns="keptColumns"
+                row-key="key"
+                :fill-height="false"
+                pagination="none"
+                :show-global-filter="false"
+                data-test="telemetry-advisor-rule-kept"
+              />
             </template>
             <template v-else-if="preview.pipeline.vrl">
               <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.vrlNote") }}</OText>

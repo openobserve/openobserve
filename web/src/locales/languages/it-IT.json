@@ -42089,7 +42089,7 @@
       "otherSenders": "Per un mittente che Fleet non gestisce, aggiungi lo stesso blocco a mano.",
       "pipelineCreate": "L'Advisor crea su questo stream la pipeline in tempo reale {name} per scartare queste righe. Occupa l'unico slot pipeline dello stream.",
       "pipelineExtend": "L'Advisor aggiunge questa regola alla sua pipeline {name}, che scarta queste righe.",
-      "pipelineAutoNote": "Niente da scrivere a mano. L'ingestione resta fatturata.",
+      "pipelineAutoNote": "L'Advisor scrive da solo questa condizione: mantiene un record quando uno di questi termini è vero. L'ingestione resta fatturata.",
       "draftSaved": "Salvata come bozza Fleet e monitorata in Applicate. Pubblica e distribuisci in Fleet.",
       "pipelineSaved": "La pipeline è salvata e la regola è monitorata in Applicate"
     },

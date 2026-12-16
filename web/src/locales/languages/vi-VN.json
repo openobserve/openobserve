@@ -42089,7 +42089,7 @@
       "otherSenders": "Với bộ gửi mà Fleet không quản lý, hãy thêm cùng khối này theo cách thủ công.",
       "pipelineCreate": "Advisor tạo pipeline thời gian thực {name} trên stream này để loại bỏ các hàng này. Pipeline đó chiếm vị trí pipeline duy nhất của stream.",
       "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó, pipeline này loại bỏ các hàng này.",
-      "pipelineAutoNote": "Không cần tự viết gì. Dữ liệu nhập vẫn được tính phí.",
+      "pipelineAutoNote": "Advisor tự viết điều kiện này: giữ lại bản ghi khi bất kỳ điều kiện nào dưới đây đúng. Dữ liệu nhập vẫn được tính phí.",
       "draftSaved": "Đã lưu thành bản nháp Fleet và được theo dõi trong Đã áp dụng. Hãy xuất bản và triển khai trong Fleet.",
       "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng"
     },

@@ -42089,7 +42089,7 @@
       "otherSenders": "Voeg voor een afzender die Fleet niet beheert hetzelfde blok handmatig toe.",
       "pipelineCreate": "De Advisor maakt op deze stream de realtime pipeline {name} die deze rijen verwijdert. Die neemt de enige pipelineplek van de stream in.",
       "pipelineExtend": "De Advisor voegt deze regel toe aan zijn pipeline {name}, die deze rijen verwijdert.",
-      "pipelineAutoNote": "Niets met de hand te schrijven. Ingest wordt nog steeds gefactureerd.",
+      "pipelineAutoNote": "De Advisor schrijft deze voorwaarde zelf: die behoudt een record als een van deze termen waar is. Ingest wordt nog steeds gefactureerd.",
       "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet.",
       "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast"
     },

@@ -42084,7 +42084,7 @@
       "otherSenders": "對於 Fleet 不管理的傳送端，請手動新增相同的區塊。",
       "pipelineCreate": "Advisor 會在這個資料流上建立即時管道 {name} 來捨棄這些列。它會佔用該資料流唯一的管道位置。",
       "pipelineExtend": "Advisor 會把這條規則加到它的管道 {name} 中，由該管道捨棄這些列。",
-      "pipelineAutoNote": "無需手動撰寫。寫入仍然計費。",
+      "pipelineAutoNote": "Advisor 會自己寫入這個條件：下列任一條件成立時保留記錄。寫入仍然計費。",
       "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
       "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤"
     },

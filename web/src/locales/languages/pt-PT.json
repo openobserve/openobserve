@@ -42089,7 +42089,7 @@
       "otherSenders": "Para um emissor que o Fleet não gere, adicione o mesmo bloco manualmente.",
       "pipelineCreate": "O Advisor cria neste stream o pipeline em tempo real {name} para descartar estas linhas. Ocupa o único espaço de pipeline do stream.",
       "pipelineExtend": "O Advisor adiciona esta regra ao seu pipeline {name}, que descarta estas linhas.",
-      "pipelineAutoNote": "Nada para escrever à mão. A ingestão continua a ser faturada.",
+      "pipelineAutoNote": "O Advisor escreve esta condição sozinho: mantém um registo quando qualquer um destes termos é verdadeiro. A ingestão continua a ser faturada.",
       "draftSaved": "Guardado como rascunho do Fleet e acompanhado em Aplicadas. Publique e implemente no Fleet.",
       "pipelineSaved": "A pipeline foi guardada e a regra é acompanhada em Aplicadas"
     },

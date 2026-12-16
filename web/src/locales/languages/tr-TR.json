@@ -42089,7 +42089,7 @@
       "otherSenders": "Fleet'in yönetmediği bir gönderici için aynı bloğu elle ekleyin.",
       "pipelineCreate": "Advisor bu akışta bu satırları bırakan gerçek zamanlı {name} hattını oluşturur. Bu hat akışın tek hat yuvasını kullanır.",
       "pipelineExtend": "Advisor bu kuralı, bu satırları bırakan {name} hattına ekler.",
-      "pipelineAutoNote": "Elle yazılacak bir şey yok. Alım yine faturalandırılır.",
+      "pipelineAutoNote": "Advisor bu koşulu kendisi yazar: bu terimlerden herhangi biri doğru olduğunda kaydı tutar. Alım yine faturalandırılır.",
       "draftSaved": "Fleet taslağı olarak kaydedildi ve Uygulananlar altında izleniyor. Fleet'te yayımlayın ve dağıtın.",
       "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor"
     },

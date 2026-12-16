@@ -42089,7 +42089,7 @@
       "otherSenders": "对于 Fleet 不管理的发送端，请手动添加同样的代码块。",
       "pipelineCreate": "Advisor 会在这个数据流上创建实时管道 {name} 来丢弃这些行。它会占用该数据流唯一的管道位置。",
       "pipelineExtend": "Advisor 会把这条规则加到它的管道 {name} 中，由该管道丢弃这些行。",
-      "pipelineAutoNote": "无需手动编写。写入仍然计费。",
+      "pipelineAutoNote": "Advisor 会自己写入这个条件：下列任一条件成立时保留记录。写入仍然计费。",
       "draftSaved": "已保存为 Fleet 草稿，并在“已应用”中跟踪。请在 Fleet 中发布并上线。",
       "pipelineSaved": "流水线已保存，规则已在“已应用”中跟踪"
     },
