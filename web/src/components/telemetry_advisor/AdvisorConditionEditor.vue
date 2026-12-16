@@ -74,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div class="flex items-center gap-2 ps-12">
       <OButton
-        variant="ghost"
+        variant="ghost-neutral"
         size="sm"
         icon-left="add"
         :disabled="terms.length >= MAX_TERMS"
@@ -83,6 +83,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("telemetryAdvisor.rule.addTerm") }}
       </OButton>
+      <div class="ms-auto flex items-center gap-2">
+        <slot name="actions" />
+      </div>
     </div>
   </div>
 </template>

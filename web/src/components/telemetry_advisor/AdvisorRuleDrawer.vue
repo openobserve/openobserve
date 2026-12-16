@@ -31,19 +31,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div v-if="target" class="flex flex-col gap-5">
       <section v-if="target.kind === 'rows'" class="flex flex-col gap-2">
-        <OText variant="label" as="h3">{{ t("telemetryAdvisor.rule.condition") }}</OText>
-        <AdvisorConditionEditor v-model="terms" :fields="fieldNames" />
-        <div>
-          <OButton
-            variant="outline"
-            size="sm"
-            :disabled="!terms.every(isComplete) || !conditionChanged"
-            data-test="telemetry-advisor-rule-rerun"
-            @click="rerun"
-          >
-            {{ t("telemetryAdvisor.rule.runAgain") }}
-          </OButton>
-        </div>
+        <OText variant="card-title" as="h3">{{ t("telemetryAdvisor.rule.condition") }}</OText>
+        <p
+          v-if="dropRequest.pattern && !conditionChanged"
+          class="flex min-w-0 items-baseline gap-2"
+          data-test="telemetry-advisor-rule-pattern"
+        >
+          <OText variant="meta" class="shrink-0">{{
+            t("telemetryAdvisor.rule.fromPattern")
+          }}</OText>
+          <OText variant="mono" class="break-all">{{ dropRequest.pattern }}</OText>
+        </p>
+        <AdvisorConditionEditor v-model="terms" :fields="fieldNames">
+          <template #actions>
+            <OButton
+              variant="outline"
+              size="sm"
+              :disabled="!terms.every(isComplete) || !conditionChanged"
+              data-test="telemetry-advisor-rule-rerun"
+              @click="rerun"
+            >
+              {{ t("telemetryAdvisor.rule.runAgain") }}
+            </OButton>
+          </template>
+        </AdvisorConditionEditor>
       </section>
 
       <div v-if="previewQuery.isPending.value" class="flex flex-col gap-3">
@@ -85,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OBanner>
 
         <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-figures">
-          <OText variant="label" as="h3">{{ t("telemetryAdvisor.rule.volume") }}</OText>
+          <OText variant="card-title" as="h3">{{ t("telemetryAdvisor.rule.volume") }}</OText>
           <template v-if="target.kind === 'rows'">
             <OBanner v-if="count.partial.value" variant="warning" dense>
               {{ t("telemetryAdvisor.live.partial") }}
@@ -114,7 +125,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </OBanner>
             <OSkeleton
-              v-else-if="count.state.value === 'running' && !count.hits.value.length"
+              v-else-if="count.state.value !== 'done'"
               class="rounded-default h-10 w-full"
             />
             <OText v-else variant="body" as="p" data-test="telemetry-advisor-rule-count">
@@ -147,7 +158,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AdvisorRuleDependencies :dependencies="preview.dependencies" :kind="target.kind" />
 
         <section class="flex flex-col gap-3">
-          <OText variant="label" as="h3">{{ t("telemetryAdvisor.rule.pathTitle") }}</OText>
+          <OText variant="card-title" as="h3">{{ t("telemetryAdvisor.rule.pathTitle") }}</OText>
           <OToggleGroup v-model="path" data-test="telemetry-advisor-rule-path">
             <OToggleGroupItem value="collector_manual" size="sm">
               {{ t("telemetryAdvisor.rule.atSender") }}
@@ -363,6 +374,7 @@ const count = useAdvisorSearch(() => orgId.value);
 const body = ref<PreviewBody | null>(null);
 const terms = ref<EditableTerm[]>([]);
 const path = ref<RulePath>("collector_manual");
+const pathDefaulted = ref(false);
 const fleetReady = ref<{ choice: FleetChoice; token: DraftToken } | null>(null);
 const apply = useMutation(() => applyRuleMutation(orgId.value));
 const editedKeys = reactive<Record<string, string>>({});
@@ -376,6 +388,7 @@ watch(
     body.value = { target: next, keys: {} };
     terms.value = fromCondition(next.condition);
     path.value = "collector_manual";
+    pathDefaulted.value = false;
     fleetReady.value = null;
     for (const key of Object.keys(editedKeys)) delete editedKeys[key];
     sentKeys.value = {};
@@ -391,6 +404,19 @@ const previewQuery = useQuery(() =>
 );
 const preview = computed(() => previewQuery.data.value ?? null);
 const target = computed<RuleTarget | null>(() => body.value?.target ?? null);
+
+// A condition the sender cannot express opens on the pipeline path; later picks stay the user's.
+watch(
+  [preview, pathDefaulted],
+  ([value, defaulted]) => {
+    if (!value || defaulted) return;
+    pathDefaulted.value = true;
+    if (value.collector.not_translatable && !value.pipeline.not_offered) {
+      path.value = "pipeline_manual";
+    }
+  },
+  { flush: "post" },
+);
 
 const countKey = (query: CountQuery | null | undefined) =>
   query ? `${query.sql}\n${query.start_time}\n${query.end_time}` : "";

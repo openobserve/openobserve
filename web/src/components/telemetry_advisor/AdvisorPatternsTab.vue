@@ -107,7 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="icon-sm"
               icon-left="block"
               :data-test="`telemetry-advisor-patterns-drop-${row.pattern_key}`"
-              @click.stop="openDrop(row.target)"
+              @click.stop="openDrop(row.target, row.template)"
             >
               <OTooltip side="left" :content="t('telemetryAdvisor.actions.drop')" />
             </OButton>

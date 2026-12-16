@@ -61,12 +61,19 @@ export interface EditableTerm {
 }
 
 /** The drawer every Drop button opens; one rule at a time. */
-export const dropRequest = reactive<{ open: boolean; target: RuleTarget | null }>({
+export const dropRequest = reactive<{
+  open: boolean;
+  target: RuleTarget | null;
+  pattern: string | null;
+}>({
   open: false,
   target: null,
+  pattern: null,
 });
 
-export function openDrop(target: RuleTarget) {
+/** `pattern` is the log pattern template the condition was built from, if any. */
+export function openDrop(target: RuleTarget, pattern: string | null = null) {
+  dropRequest.pattern = pattern;
   dropRequest.target = target;
   dropRequest.open = true;
 }

@@ -152,18 +152,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <OText variant="label" as="h3">{{ t("telemetryAdvisor.rule.writeCondition") }}</OText>
             <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.writeConditionHelp") }}</OText>
-            <AdvisorConditionEditor v-model="terms" :fields="valueFields.map((f) => f.field)" />
-            <div>
-              <OButton
-                variant="outline"
-                size="sm"
-                :disabled="!terms.every(isComplete)"
-                data-test="telemetry-advisor-values-condition-drop"
-                @click="dropCondition"
-              >
-                {{ t("telemetryAdvisor.actions.drop") }}
-              </OButton>
-            </div>
+            <AdvisorConditionEditor v-model="terms" :fields="valueFields.map((f) => f.field)">
+              <template #actions>
+                <OButton
+                  variant="outline"
+                  size="sm"
+                  :disabled="!terms.every(isComplete)"
+                  data-test="telemetry-advisor-values-condition-drop"
+                  @click="dropCondition"
+                >
+                  {{ t("telemetryAdvisor.actions.drop") }}
+                </OButton>
+              </template>
+            </AdvisorConditionEditor>
           </section>
         </div>
       </div>
