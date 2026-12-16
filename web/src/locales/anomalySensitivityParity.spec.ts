@@ -77,20 +77,15 @@ const ADDED = [
   "alerts.anomaly.bandGroupingHourOfDay",
   "alerts.anomaly.bandGroupingGlobal",
   "alerts.anomaly.alertDirection",
-  "alerts.anomaly.alertDirectionTooltip",
   "alerts.anomaly.directionBoth",
   "alerts.anomaly.directionAbove",
   "alerts.anomaly.directionBelow",
   "alerts.anomaly.windowShare",
   "alerts.anomaly.windowShareTooltip",
   "alerts.anomaly.windowBuckets",
-  "alerts.anomaly.windowFirePct",
-  "alerts.anomaly.windowRecoverPct",
   "alerts.anomaly.windowRecoverSameAsFire",
   "alerts.anomaly.windowShareHint",
   "alerts.anomaly.windowBucketsRange",
-  "alerts.anomaly.windowFireRange",
-  "alerts.anomaly.windowRecoverRange",
   "alerts.anomaly.bandGrouping",
   "alerts.anomaly.trainingSpan",
   "alerts.anomaly.trainingSpanValue",
@@ -137,6 +132,11 @@ const REMOVED = [
   "alerts.anomaly.summaryThresholdPercentile",
   "alerts.anomaly.summaryBandWidthAuto",
   "alerts.anomaly.bandGroupingHourOfWeekIfData",
+  "alerts.anomaly.alertDirectionTooltip",
+  "alerts.anomaly.windowFirePct",
+  "alerts.anomaly.windowRecoverPct",
+  "alerts.anomaly.windowFireRange",
+  "alerts.anomaly.windowRecoverRange",
 ];
 
 // Still read by AlertConfigSummary.vue — it sits one paragraph from the
@@ -232,119 +232,119 @@ const STALE_PERCENTILE_PROMISE_TOOLTIPS: Record<string, string> = {
 const PINNED_COPY: Record<string, { tooltip: string; budgetTooltip: string; hint: string }> = {
   "ar-SA": {
     tooltip:
-      "تُقارن كل فترة بشريط يساوي القيمة المتوقعة ± المستوى × σ، حيث σ هو التشتت المعتاد لتلك الساعة. تُعلَّم الفترة الواقعة خارج الشريط على أنها شاذة. الشريط الأعرض (مستوى أعلى) يرسل تنبيهات أقل، والأضيق يرسل أكثر. تُطبَّق التغييرات دون إعادة تدريب.",
+      "«عالية» تنبّه عند التغييرات الأصغر؛ و«متحفظة» عند التغييرات الكبيرة فقط. «تلقائي» يختار مستوى من بياناتك. تُطبَّق التغييرات دون إعادة تدريب.",
     budgetTooltip:
       "الحد الأقصى لعدد التنبيهات التي يمكن لهذا الإعداد إرسالها، ويُفرض عند الإرسال. يستمر الكشف في تقييم كل فترة؛ وعند استنفاد الميزانية تُمنع التنبيهات الإضافية حتى تتجدد.",
     hint: "تُعلَّم الفترة على أنها شاذة عندما تقع خارج القيمة المتوقعة ± {k}σ.",
   },
   "de-DE": {
     tooltip:
-      "Jeder Bucket wird mit einem Band aus Erwartungswert ± Stufe × σ verglichen, wobei σ die typische Streuung für diese Stunde ist. Ein Bucket außerhalb des Bands wird als Anomalie markiert. Ein breiteres Band (höhere Stufe) sendet weniger Alarme, ein schmaleres mehr. Änderungen gelten ohne erneutes Training.",
+      "Aggressiv alarmiert bei kleineren Änderungen; Konservativ nur bei großen. Auto wählt eine Stufe anhand Ihrer Daten. Änderungen werden ohne Neutraining übernommen.",
     budgetTooltip:
       "Die maximale Zahl von Alarmen, die diese Konfiguration zustellen darf — bei der Zustellung erzwungen. Die Erkennung bewertet weiterhin jeden Bucket; ist das Budget aufgebraucht, werden weitere Alarme unterdrückt, bis es sich auffüllt.",
     hint: "Ein Bucket wird markiert, wenn er außerhalb von Erwartungswert ± {k}σ liegt.",
   },
   "en-US": {
     tooltip:
-      "Each bucket is compared with a band of expected ± level × σ, where σ is the typical spread for that hour. A bucket outside the band is flagged as anomalous. A wider band (higher level) sends fewer alerts; a narrower one sends more. Changes apply without retraining.",
+      "Aggressive alerts on smaller changes; Conservative only on large ones. Auto picks a level from your data. Changes apply without retraining.",
     budgetTooltip:
       "The maximum number of alerts this configuration may deliver, enforced at delivery. Detection still scores every bucket; once the budget is spent, further alerts are suppressed until it refills.",
     hint: "A bucket is flagged when it falls outside expected ± {k}σ.",
   },
   "es-ES": {
     tooltip:
-      "Cada bucket se compara con una banda de esperado ± nivel × σ, donde σ es la dispersión típica de esa hora. Un bucket fuera de la banda se marca como anómalo. Una banda más ancha (nivel más alto) envía menos alertas; una más estrecha, más. Los cambios se aplican sin reentrenar.",
+      "Agresivo alerta ante cambios más pequeños; Conservador, solo ante los grandes. Auto elige un nivel según tus datos. Los cambios se aplican sin volver a entrenar.",
     budgetTooltip:
       "El número máximo de alertas que esta configuración puede entregar, aplicado en la entrega. La detección sigue puntuando cada bucket; agotado el presupuesto, las alertas adicionales se suprimen hasta que se repone.",
     hint: "Un bucket se marca cuando queda fuera de esperado ± {k}σ.",
   },
   "fr-FR": {
     tooltip:
-      "Chaque intervalle est comparé à une bande égale à la valeur attendue ± niveau × σ, où σ est la dispersion typique pour cette heure. Un intervalle hors de la bande est signalé comme anormal. Une bande plus large (niveau plus élevé) envoie moins d'alertes ; une bande plus étroite en envoie plus. Les modifications s'appliquent sans réentraînement.",
+      "Agressif alerte sur des changements plus faibles ; Conservateur uniquement sur les changements importants. Automatique choisit un niveau à partir de vos données. Les modifications s'appliquent sans réentraînement.",
     budgetTooltip:
       "Le nombre maximal d'alertes que cette configuration peut envoyer, appliqué au moment de l'envoi. La détection continue d'évaluer chaque intervalle ; une fois le budget épuisé, les alertes suivantes sont bloquées jusqu'à ce qu'il se reconstitue.",
     hint: "Un intervalle est signalé lorsqu'il sort de la valeur attendue ± {k}σ.",
   },
   "it-IT": {
     tooltip:
-      "Ogni intervallo viene confrontato con una fascia pari al valore previsto ± livello × σ, dove σ è la dispersione tipica per quell'ora. Un intervallo fuori dalla fascia viene segnalato come anomalo. Una fascia più ampia (livello più alto) invia meno avvisi; una più stretta ne invia di più. Le modifiche si applicano senza riaddestramento.",
+      "Aggressivo avvisa su cambiamenti più piccoli; Conservativo solo su quelli grandi. Auto sceglie un livello in base ai tuoi dati. Le modifiche vengono applicate senza riaddestramento.",
     budgetTooltip:
       "Il numero massimo di avvisi che questa configurazione può recapitare, applicato al recapito. Il rilevamento continua a valutare ogni bucket; esaurito il budget, gli avvisi ulteriori vengono soppressi finché non si ricarica.",
     hint: "Un intervallo viene segnalato quando esce dal valore previsto ± {k}σ.",
   },
   "ja-JP": {
     tooltip:
-      "各バケットは予想値 ± レベル × σ の帯と比較されます。σ はその時間帯の典型的なばらつきです。帯の外にあるバケットは異常としてフラグされます。帯を広く (レベルを高く) するとアラートは減り、狭くすると増えます。変更は再学習なしで適用されます。",
+      "積極的は小さな変化にもアラートし、保守的は大きな変化のみにアラートします。自動はデータからレベルを選択します。変更は再トレーニングなしで適用されます。",
     budgetTooltip:
       "この設定が配信できるアラートの上限で、配信時に強制されます。検出はすべてのバケットをスコアリングし続けます。予算を使い切ると、回復するまで追加のアラートは抑制されます。",
     hint: "バケットが予想値 ± {k}σ の外に出ると異常としてフラグされます。",
   },
   "ko-KR": {
     tooltip:
-      "각 버킷은 예상값 ± 레벨 × σ 띠와 비교되며, σ는 해당 시간대의 일반적인 산포입니다. 띠 밖에 있는 버킷은 이상으로 표시됩니다. 띠가 넓을수록(레벨이 높을수록) 알림이 줄고, 좁을수록 늘어납니다. 변경 사항은 재학습 없이 적용됩니다.",
+      "공격적은 더 작은 변화에도 알림을 보내고, 보수적은 큰 변화에만 알림을 보냅니다. 자동은 데이터에 따라 수준을 선택합니다. 변경 사항은 재훈련 없이 적용됩니다.",
     budgetTooltip:
       "이 구성이 전달할 수 있는 알림의 최대 개수로, 전달 시점에 강제됩니다. 감지는 모든 버킷을 계속 채점하며, 예산이 소진되면 회복될 때까지 추가 알림이 억제됩니다.",
     hint: "버킷이 예상값 ± {k}σ를 벗어나면 이상으로 표시됩니다.",
   },
   "nl-NL": {
     tooltip:
-      "Elk interval wordt vergeleken met een band van verwachte waarde ± niveau × σ, waarbij σ de typische spreiding voor dat uur is. Een interval buiten de band wordt als afwijkend gemarkeerd. Een bredere band (hoger niveau) stuurt minder alarmen, een smallere meer. Wijzigingen gelden zonder opnieuw te trainen.",
+      "Agressief alarmeert bij kleinere wijzigingen; Conservatief alleen bij grote. Auto kiest een niveau op basis van je gegevens. Wijzigingen worden toegepast zonder opnieuw te trainen.",
     budgetTooltip:
       "Het maximale aantal meldingen dat deze configuratie mag bezorgen, afgedwongen bij bezorging. Detectie blijft elke bucket scoren; is het budget op, dan worden verdere meldingen onderdrukt tot het zich aanvult.",
     hint: "Een interval wordt gemarkeerd als het buiten verwachte waarde ± {k}σ valt.",
   },
   "pl-PL": {
     tooltip:
-      "Każdy przedział jest porównywany z pasem wartość oczekiwana ± poziom × σ, gdzie σ to typowy rozrzut dla danej godziny. Przedział poza pasem jest oznaczany jako anomalia. Szerszy pas (wyższy poziom) wysyła mniej alertów, węższy więcej. Zmiany obowiązują bez ponownego trenowania.",
+      "Agresywna ostrzega przy mniejszych zmianach; Konserwatywna tylko przy dużych. Auto wybiera poziom na podstawie danych. Zmiany działają bez ponownego trenowania.",
     budgetTooltip:
       "Maksymalna liczba alertów, jaką ta konfiguracja może dostarczyć, egzekwowana przy dostarczaniu. Wykrywanie nadal ocenia każdy przedział; po wyczerpaniu budżetu kolejne alerty są wstrzymywane, aż budżet się odnowi.",
     hint: "Przedział jest oznaczany, gdy wychodzi poza wartość oczekiwaną ± {k}σ.",
   },
   "pt-PT": {
     tooltip:
-      "Cada intervalo é comparado com uma faixa de valor esperado ± nível × σ, em que σ é a dispersão típica dessa hora. Um intervalo fora da faixa é assinalado como anómalo. Uma faixa mais larga (nível mais alto) envia menos alertas; uma mais estreita envia mais. As alterações aplicam-se sem novo treino.",
+      "Agressivo alerta sobre alterações mais pequenas; Conservador apenas sobre alterações grandes. Auto escolhe um nível com base nos seus dados. As alterações aplicam-se sem treinar novamente.",
     budgetTooltip:
       "O número máximo de alertas que esta configuração pode entregar, aplicado na entrega. A deteção continua a pontuar todos os buckets; esgotado o orçamento, os alertas adicionais são suprimidos até ele se repor.",
     hint: "Um intervalo é assinalado quando sai do valor esperado ± {k}σ.",
   },
   "ru-RU": {
     tooltip:
-      "Каждый интервал сравнивается с полосой «ожидаемое значение ± уровень × σ», где σ — типичный разброс для этого часа. Интервал за пределами полосы помечается как аномальный. Более широкая полоса (более высокий уровень) даёт меньше оповещений, более узкая — больше. Изменения применяются без переобучения.",
+      "Агрессивная оповещает о меньших изменениях; Консервативная — только о крупных. Авто выбирает уровень по вашим данным. Изменения применяются без переобучения.",
     budgetTooltip:
       "Максимальное число оповещений, которое эта конфигурация может доставить; ограничение применяется при доставке. Обнаружение продолжает оценивать каждый бакет; когда бюджет исчерпан, дальнейшие оповещения подавляются, пока он не восстановится.",
     hint: "Интервал помечается, когда выходит за пределы ожидаемого значения ± {k}σ.",
   },
   "th-TH": {
     tooltip:
-      "แต่ละช่วงเวลาจะถูกเปรียบเทียบกับแถบค่าที่คาดไว้ ± ระดับ × σ โดย σ คือการกระจายทั่วไปของชั่วโมงนั้น ช่วงเวลาที่อยู่นอกแถบจะถูกระบุว่าผิดปกติ แถบที่กว้างขึ้น (ระดับสูงขึ้น) จะส่งการแจ้งเตือนน้อยลง แถบที่แคบลงจะส่งมากขึ้น การเปลี่ยนแปลงมีผลโดยไม่ต้องฝึกใหม่",
+      "Aggressive จะแจ้งเตือนเมื่อมีการเปลี่ยนแปลงเล็กน้อย ส่วน Conservative จะแจ้งเตือนเฉพาะการเปลี่ยนแปลงใหญ่ Auto จะเลือกระดับจากข้อมูลของคุณ การเปลี่ยนแปลงมีผลโดยไม่ต้องฝึกสอนใหม่",
     budgetTooltip:
       "จำนวนการแจ้งเตือนสูงสุดที่การกำหนดค่านี้ส่งได้ โดยบังคับใช้ ณ เวลาส่ง การตรวจจับยังคงให้คะแนนทุกช่วงเวลา เมื่อใช้งบประมาณหมดแล้ว การแจ้งเตือนเพิ่มเติมจะถูกระงับจนกว่างบประมาณจะเติมใหม่",
     hint: "ช่วงเวลาจะถูกระบุเมื่ออยู่นอกค่าที่คาดไว้ ± {k}σ",
   },
   "tr-TR": {
     tooltip:
-      "Her aralık, beklenen ± seviye × σ bandıyla karşılaştırılır; σ o saat için tipik yayılımdır. Bandın dışındaki bir aralık anormal olarak işaretlenir. Daha geniş bir bant (daha yüksek seviye) daha az uyarı, daha dar bir bant daha fazla uyarı gönderir. Değişiklikler yeniden eğitim olmadan uygulanır.",
+      "Agresif, daha küçük değişikliklerde uyarı verir; Muhafazakâr, yalnızca büyük değişikliklerde. Otomatik, verilerinize göre bir düzey seçer. Değişiklikler yeniden eğitim olmadan uygulanır.",
     budgetTooltip:
       "Bu yapılandırmanın teslim edebileceği en fazla uyarı sayısı; teslimde uygulanır. Algılama her aralığı puanlamaya devam eder; bütçe tükenince, yenilenene kadar ek uyarılar bastırılır.",
     hint: "Bir aralık beklenen ± {k}σ dışına çıktığında işaretlenir.",
   },
   "vi-VN": {
     tooltip:
-      "Mỗi khoảng được so sánh với dải giá trị dự kiến ± mức × σ, trong đó σ là độ phân tán điển hình của giờ đó. Khoảng nằm ngoài dải sẽ được gắn cờ là bất thường. Dải rộng hơn (mức cao hơn) gửi ít cảnh báo hơn; dải hẹp hơn gửi nhiều hơn. Thay đổi được áp dụng mà không cần huấn luyện lại.",
+      "Quyết liệt cảnh báo về những thay đổi nhỏ hơn; Thận trọng chỉ cảnh báo về những thay đổi lớn. Tự động chọn mức từ dữ liệu của bạn. Các thay đổi được áp dụng mà không cần huấn luyện lại.",
     budgetTooltip:
       "Số cảnh báo tối đa mà cấu hình này được phép gửi, được áp đặt khi gửi. Việc phát hiện vẫn chấm điểm mọi bucket; khi ngân sách cạn, các cảnh báo tiếp theo bị chặn cho đến khi ngân sách hồi phục.",
     hint: "Một khoảng sẽ được gắn cờ khi nằm ngoài giá trị dự kiến ± {k}σ.",
   },
   "zh-CN": {
     tooltip:
-      "每个时间桶都会与“预期值 ± 级别 × σ”的带进行比较，其中 σ 是该小时的典型离散度。落在带外的时间桶会被标记为异常。带越宽（级别越高），告警越少；带越窄，告警越多。更改无需重新训练即可生效。",
+      "激进：对较小的变化即告警；保守：仅对较大的变化告警。自动：根据数据选择级别。更改无需重新训练即可生效。",
     budgetTooltip:
       "此配置可投递告警的上限，在投递时强制执行。检测仍会为每个数据桶评分；预算用尽后，多余的告警将被抑制，直到预算恢复。",
     hint: "当时间桶超出预期值 ± {k}σ 时会被标记为异常。",
   },
   "zh-TW": {
     tooltip:
-      "每個時間桶都會與「預期值 ± 層級 × σ」的帶比較，其中 σ 是該小時的典型離散度。落在帶外的時間桶會被標記為異常。帶越寬（層級越高），警示越少；帶越窄，警示越多。變更不需重新訓練即可生效。",
+      "積極模式會對較小變化發出警示；保守模式僅對較大變化發出警示。自動會從您的資料中選擇等級。變更無需重新訓練即可套用。",
     budgetTooltip:
       "此設定可傳送警示的上限，於傳送時強制執行。偵測仍會為每個區間評分；預算用盡後，多餘的警示會被抑制，直到預算回復。",
     hint: "當時間桶超出預期值 ± {k}σ 時會被標記為異常。",
@@ -399,12 +399,15 @@ describe("anomaly sensitivity locale parity", () => {
     }).toEqual(PINNED_COPY[name]);
   });
 
-  // The control sets k directly, so its tooltip speaks in σ and quotes no percentile preset.
-  it.each(ALL_LOCALES)("%s describes the band in σ, not a training percentile", (_name, locale) => {
-    const tooltip = String(at(locale, "alerts.anomaly.sensitivityTooltip"));
-    expect(tooltip).toContain("σ");
-    expect(tooltip).not.toMatch(/(?<!\d)9[579](?!\d)/);
-  });
+  it.each(ALL_LOCALES)(
+    "%s names each level as its own button does, and quotes no training percentile",
+    (_name, locale) => {
+      const tooltip = String(at(locale, "alerts.anomaly.sensitivityTooltip"));
+      for (const key of ["sensitivityAggressive", "sensitivityConservative", "sensitivityAuto"])
+        expect(tooltip).toContain(String(at(locale, `alerts.anomaly.${key}`)));
+      expect(tooltip).not.toMatch(/(?<!\d)9[579](?!\d)/);
+    },
+  );
 
   it("en-US no longer says scores outside the range are ignored", () => {
     const tooltip = String(at(en, "alerts.anomaly.sensitivityTooltip")).toLowerCase();
@@ -426,13 +429,6 @@ describe("anomaly sensitivity locale parity", () => {
     ]) {
       expect(tooltip).not.toContain(claim);
     }
-  });
-
-  it("en-US ties a wider band to fewer alerts and states it needs no retrain", () => {
-    const tooltip = String(at(en, "alerts.anomaly.sensitivityTooltip")).toLowerCase();
-    expect(tooltip).toContain("wider band");
-    expect(tooltip).toContain("fewer alerts");
-    expect(tooltip).toContain("without retraining");
   });
 
   // A threshold sweep found recall flat across p90-p97, so lowering flags more, it detects no more.
@@ -530,11 +526,10 @@ describe("anomaly sensitivity locale parity", () => {
   // Anomalies are marked in score space by a trained model, so they cannot appear
   // on the config-time value preview. The caption has to send the reader somewhere
   // REAL — pinned against the rendered label, not a phrase no screen shows.
-  it("en-US points the preview reader at a destination the app actually renders", () => {
+  it("en-US promises marks after training without sending the reader to a missing place", () => {
     const caption = String(at(en, "alerts.anomaly.previewCaption")).toLowerCase();
     expect(caption).toContain("training");
-    const destination = String(at(en, "alerts.anomaly.detectionCharts")).toLowerCase();
-    expect(destination.length).toBeGreaterThan(0);
-    expect(caption).toContain(destination);
+    // It names no place at all now, so it cannot name one the app does not render.
+    expect(caption).not.toMatch(/\bsee\b/);
   });
 });

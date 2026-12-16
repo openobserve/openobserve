@@ -259,7 +259,15 @@ pub async fn list_integrations(
         return MetaHttpResponse::internal_error(e);
     }
 
-    let writable = can_write_integrations(&org_id, &user_email.user_id).await;
+    let writable = match can_write_integrations(&org_id, &user_email.user_id).await {
+        Ok(writable) => writable,
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    };
     match infra::table::incident_integrations::list_by_org(&org_id).await {
         Ok(records) => MetaHttpResponse::json(ListIntegrationsResponse {
             integrations: records
@@ -279,8 +287,11 @@ pub async fn list_integrations(
 
 /// Same object and verb as the rotate route, so whoever may rotate a token may read it.
 #[cfg(feature = "enterprise")]
-async fn can_write_integrations(org_id: &str, user_id: &str) -> bool {
-    openobserve_core::auth::check_permissions(
+async fn can_write_integrations(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    openobserve_core::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,

@@ -123,7 +123,7 @@ async function spanCount(request) {
     },
   );
   if (!response.ok()) return -1;
-  return (await response.json()).total;
+  return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
 }
 
 async function openList(page) {

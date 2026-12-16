@@ -253,6 +253,21 @@ export class ServiceGraphPage {
     return { status: response.status(), data };
   }
 
+  /** Polls the topology API until every named node is present. */
+  async waitForTopologyNodes(names, { timeout = 480000, interval = 15000 } = {}) {
+    await expect
+      .poll(
+        async () => {
+          const result = await this.getTopologyViaAPI();
+          const data = result.data?.nodes ? result.data : result.data?.data;
+          const present = new Set((data?.nodes || []).map((n) => n.id || n.label));
+          return names.every((n) => present.has(n));
+        },
+        { timeout, intervals: [interval], message: `service graph nodes ${names.join(', ')}` }
+      )
+      .toBe(true);
+  }
+
   async getNodeCount() {
     const result = await this.getTopologyViaAPI();
     return result.data?.nodes?.length || result.data?.data?.nodes?.length || 0;
@@ -624,6 +639,18 @@ export class ServiceGraphPage {
     await this.page.waitForTimeout(300);
     const selector = type === 'logs' ? this.sidePanelViewRelatedLogsBtn : this.sidePanelViewRelatedTracesBtn;
     await this.page.locator(selector).click();
+  }
+
+  async openViewRelatedMenu() {
+    await this.page.locator(this.sidePanelViewRelatedBtn).click();
+  }
+
+  getViewRelatedLogsItem() {
+    return this.page.locator(this.sidePanelViewRelatedLogsBtn);
+  }
+
+  getViewRelatedTracesItem() {
+    return this.page.locator(this.sidePanelViewRelatedTracesBtn);
   }
 
   /** The traces page keeps its filter base64-encoded in ?query=, with '.' standing in for '=' padding. */

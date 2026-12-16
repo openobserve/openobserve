@@ -27,6 +27,15 @@ vi.mock("@/services/search", async (importOriginal) => {
   });
 });
 
+const streamFetch = vi.fn();
+const streamCancel = vi.fn();
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: streamFetch,
+    cancelStreamQueryBasedOnRequestId: streamCancel,
+  }),
+}));
+
 vi.mock("@/composables/useQuery", () => ({
   default: () => ({
     buildQueryPayload: vi.fn().mockReturnValue({
@@ -181,6 +190,92 @@ describe("QueryEditorDialog - defined schema", () => {
     await w.setProps({ streamName: "other" });
     await flushPromises();
     expect(definedSchema(w)).toBeNull();
+  });
+});
+
+describe("QueryEditorDialog - canceled run", () => {
+  it("stops loading when the drawer closes mid-run", async () => {
+    streamFetch.mockImplementation(() => {});
+    const wrapper = await mountComp({ tab: "promql", streamType: "metrics", promqlQuery: "up" });
+    const vm = wrapper.vm as any;
+    vm.runPromqlQuery();
+    await flushPromises();
+    expect(vm.runQueryLoading).toBe(true);
+    await wrapper.setProps({ modelValue: false });
+    await flushPromises();
+    expect(vm.runQueryLoading).toBe(false);
+  });
+});
+
+describe("QueryEditorDialog - streamed hits", () => {
+  const hitsEvent = (hits: unknown[]) => ({
+    type: "search_response_hits",
+    content: { results: { hits } },
+  });
+  const metaEvent = (content: Record<string, unknown>) => ({
+    type: "search_response_metadata",
+    content: { ...content, results: {} },
+  });
+
+  it("replaces the rows on each partition under streaming_aggs", async () => {
+    streamFetch.mockImplementation((_req: unknown, cb: any) => {
+      cb.data({}, metaEvent({ streaming_aggs: true }));
+      cb.data({}, hitsEvent([{ g: "a", n: 1 }]));
+      cb.data({}, metaEvent({ streaming_aggs: true }));
+      cb.data(
+        {},
+        hitsEvent([
+          { g: "a", n: 2 },
+          { g: "b", n: 1 },
+        ]),
+      );
+      cb.data({}, hitsEvent([]));
+      cb.complete();
+    });
+    const wrapper = await mountComp();
+    const vm = wrapper.vm as any;
+    await vm.triggerQuery();
+    expect(JSON.parse(vm.outputEvents)).toEqual([
+      { g: "a", n: 2 },
+      { g: "b", n: 1 },
+    ]);
+  });
+
+  it("appends plain partitions", async () => {
+    streamFetch.mockImplementation((_req: unknown, cb: any) => {
+      cb.data({}, hitsEvent([{ i: 1 }]));
+      cb.data({}, hitsEvent([{ i: 2 }]));
+      cb.complete();
+    });
+    const wrapper = await mountComp();
+    const vm = wrapper.vm as any;
+    await vm.triggerQuery();
+    expect(JSON.parse(vm.outputEvents)).toEqual([{ i: 1 }, { i: 2 }]);
+  });
+});
+
+describe("QueryEditorDialog - Apply VRL during a query", () => {
+  it("does not cancel the running query", async () => {
+    streamCancel.mockClear();
+    const callbacks: any[] = [];
+    streamFetch.mockImplementation((_req: unknown, cb: any) => {
+      callbacks.push(cb);
+    });
+    const wrapper = await mountComp();
+    const vm = wrapper.vm as any;
+    const query = vm.triggerQuery();
+    await flushPromises();
+    const fn = vm.triggerQuery(true);
+    await flushPromises();
+    expect(streamCancel).not.toHaveBeenCalled();
+    callbacks[0].data(
+      {},
+      { type: "search_response_hits", content: { results: { hits: [{ a: 1 }] } } },
+    );
+    callbacks[0].complete();
+    callbacks[1].complete();
+    await Promise.all([query, fn]);
+    expect(JSON.parse(vm.outputEvents)).toEqual([{ a: 1 }]);
   });
 });
 
@@ -1113,5 +1208,77 @@ describe("QueryEditorDialog with the revamped assistant", () => {
     (wrapper.vm as unknown as { localTab: string }).localTab = "promql";
     await settleAsyncParts();
     expect(document.querySelector('[data-test="ai-label-editor"]')).toBeNull();
+  });
+});
+
+describe("QueryEditorDialog - Run query over the streaming search", () => {
+  type Handlers = { data: Function; error: Function; complete: Function };
+  it.each([
+    [
+      "a refused query shows the server's reason",
+      (h: Handlers) => h.error({}, { content: { message: "Search field not found: lvl" } }),
+      {
+        state: "sql-status-bar--error",
+        error: "The query failed: Search field not found: lvl",
+        count: 0,
+      },
+    ],
+    [
+      "returned rows are counted",
+      (h: Handlers) => {
+        h.data({}, { type: "search_response_metadata", content: { results: { total: 42 } } });
+        h.data({}, { type: "search_response_hits", content: { results: { hits: [{ a: 1 }] } } });
+        h.complete({});
+      },
+      { state: "sql-status-bar--success", error: "", count: 42 },
+    ],
+  ])("%s", async (_name, respond, expected) => {
+    streamFetch.mockReset();
+    streamFetch.mockImplementation((_request: unknown, handlers: Handlers) => respond(handlers));
+    const wrapper = await mountComp({ sqlQuery: "SELECT lvl FROM t" });
+    const vm = wrapper.vm as any;
+    vm.tempRunQuery = true;
+    await vm.triggerQuery();
+    await flushPromises();
+    expect(streamFetch.mock.calls[0][0]).toMatchObject({ type: "search", pageType: "logs" });
+    expect(vm.sqlStatusState).toBe(expected.state);
+    expect(vm.localSqlQueryErrorMsg).toBe(expected.error);
+    expect(vm.queryHitCount).toBe(expected.count);
+  });
+
+  it.each([
+    [
+      "a refused PromQL query shows the server's reason",
+      (h: Handlers) => h.error({}, { content: { error: "unknown function: rat" } }),
+      {
+        state: "sql-status-bar--error",
+        error: "The query failed: unknown function: rat",
+        count: 0,
+      },
+    ],
+    [
+      "PromQL points are counted across every chunk",
+      (h: Handlers) => {
+        const series = (values: unknown[]) => ({
+          type: "promql_response",
+          content: { results: { resultType: "matrix", result: [{ metric: { a: "1" }, values }] } },
+        });
+        h.data({}, series([[1, "1"]]));
+        h.data({}, series([[2, "2"]]));
+        h.complete({});
+      },
+      { state: "sql-status-bar--success", error: "", count: 2 },
+    ],
+  ])("%s", async (_name, respond, expected) => {
+    streamFetch.mockReset();
+    streamFetch.mockImplementation((_request: unknown, handlers: Handlers) => respond(handlers));
+    const wrapper = await mountComp({ tab: "promql", promqlQuery: "rate(up[5m])" });
+    const vm = wrapper.vm as any;
+    await vm.runPromqlQuery();
+    await flushPromises();
+    expect(streamFetch.mock.calls[0][0]).toMatchObject({ type: "promql" });
+    expect(vm.sqlStatusState).toBe(expected.state);
+    expect(vm.runPromqlError).toBe(expected.error);
+    expect(vm.queryHitCount).toBe(expected.count);
   });
 });

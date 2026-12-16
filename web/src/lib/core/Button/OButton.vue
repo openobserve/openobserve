@@ -189,7 +189,7 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
   // destructive (delete/danger). No dedicated hover/active token yet, so
   // states are opacity-derived from the one cancel-query-bg color.
   "cancel-query": [
-    "bg-cancel-query-bg text-button-primary-foreground",
+    "bg-cancel-query-bg text-cancel-query-foreground",
     "enabled:hover:opacity-90",
     "enabled:active:opacity-80",
     "focus-visible:ring-3 focus-visible:ring-cancel-query-bg",
@@ -312,6 +312,13 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
     "h-auto! p-0! align-baseline",
     "enabled:hover:opacity-80",
     "focus-visible:ring-3 focus-visible:ring-button-outline-hover-border",
+  ].join(" "),
+  // phrase: words in a sentence that open what they describe; the hover fill is the only affordance.
+  phrase: [
+    "bg-transparent border-0 text-inherit font-normal text-start rounded-default",
+    "inline! h-auto! px-0.5! py-0! -mx-0.5! align-baseline whitespace-normal!",
+    "enabled:hover:bg-button-ghost-hover-bg",
+    "focus-visible:ring-3 focus-visible:ring-button-ghost-focus-ring",
   ].join(" "),
   // outline-primary: Subtle primary bg + primary text + primary border — always visually highlighted.
   // Use for edition/tier badges that must stand out without being a heavy CTA.
@@ -445,6 +452,7 @@ const disabledVariantClasses: Record<NonNullable<ButtonProps["variant"]>, string
   "webinar-dismiss": "opacity-60",
   "banner-dismiss": "opacity-60",
   link: "opacity-60",
+  phrase: "opacity-60",
   "outline-primary": "opacity-50",
   field: "opacity-50",
   dashed: "opacity-50",

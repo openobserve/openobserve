@@ -41,34 +41,37 @@
       <div class="inline-flex items-stretch self-center [&_button:focus-visible]:z-1">
         <OButton
           variant="outline"
-          size="icon-xs-sq"
+          size="icon-toolbar"
           icon-left="chevron-left"
           class="rounded-s-default! rounded-e-none!"
           :disabled="stepping || sample.index <= 0"
-          :title="t('aiObservability.playground.samplePrev')"
           data-test="ai-playground-sample-prev"
           @click="emit('step-sample', -1)"
-        />
+        >
+          <OTooltip :content="t('aiObservability.playground.samplePrev')" />
+        </OButton>
         <OButton
           variant="outline"
-          size="icon-xs-sq"
+          size="icon-toolbar"
           icon-left="chevron-right"
           class="rounded-e-default! rounded-s-none! border-s-0"
           :disabled="stepping || sample.index >= sample.total - 1"
-          :title="t('aiObservability.playground.sampleNext')"
           data-test="ai-playground-sample-next"
           @click="emit('step-sample', 1)"
-        />
+        >
+          <OTooltip :content="t('aiObservability.playground.sampleNext')" />
+        </OButton>
       </div>
       <OButton
         variant="ghost-muted"
-        size="icon-xs-sq"
+        size="icon-toolbar"
         icon-left="close"
         class="self-center"
-        :title="t('aiObservability.playground.sampleClear')"
         data-test="ai-playground-sample-clear"
         @click="emit('clear-sample')"
-      />
+      >
+        <OTooltip :content="t('aiObservability.playground.sampleClear')" />
+      </OButton>
     </template>
 
     <!-- Shared by every column, so they live here rather than being redrawn per
@@ -78,7 +81,7 @@
     <div class="inline-flex items-stretch self-center [&_button:focus-visible]:z-1">
       <OButton
         variant="outline"
-        size="xs"
+        size="sm-toolbar"
         icon-left="build"
         class="rounded-s-default! rounded-e-none!"
         data-test="ai-playground-tools-btn"
@@ -94,7 +97,7 @@
         <template #trigger>
           <OButton
             variant="outline"
-            size="icon-xs-sq"
+            size="icon-toolbar"
             class="rounded-e-default! rounded-s-none! border-s-0"
             :aria-label="t('aiObservability.playground.tools')"
             data-test="ai-playground-tools-menu"
@@ -150,7 +153,7 @@
 
     <OButton
       variant="outline"
-      size="xs"
+      size="sm-toolbar"
       icon-left="table-chart"
       class="self-center"
       data-test="ai-playground-sample-btn"
@@ -193,6 +196,7 @@
 import { computed, ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";

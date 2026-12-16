@@ -27,10 +27,10 @@ const queryConfigSchema = makeQueryConfigSchema(t);
 const CONDITION_REQUIRED_MESSAGE = t("alerts.validation.fieldRequired");
 const THRESHOLD_REQUIRED_MESSAGE = t("alerts.validation.thresholdInteger");
 const FREQUENCY_REQUIRED_MESSAGE = t("alerts.validation.frequencyPositive");
-const CONDITION_VALUE_REQUIRED_MESSAGE = t("alerts.validation.fieldRequired");
+const CONDITION_VALUE_REQUIRED_MESSAGE = t("alerts.guard.thresholdRequired", { example: "90" });
 const AGGREGATION_COLUMN_REQUIRED_MESSAGE = t("alerts.validation.aggregationColumnRequired");
 const PROMQL_OPERATOR_REQUIRED_MESSAGE = t("alerts.validation.fieldRequired");
-const PROMQL_VALUE_REQUIRED_MESSAGE = t("alerts.validation.fieldRequired");
+const PROMQL_VALUE_REQUIRED_MESSAGE = t("alerts.guard.thresholdRequired", { example: "90" });
 
 // Builders matching the V2 shapes the condition builder writes.
 const leaf = (overrides: Record<string, unknown> = {}) => ({
@@ -200,8 +200,11 @@ describe("QueryConfig.schema — conditions tree", () => {
         conditions: group([]),
         aggregation: null,
         promql_condition: null,
+        sql: "SELECT 1",
+        promql: "up",
         ...(overrides.query_condition || {}),
       },
+      stream_type: overrides.stream_type ?? "logs",
       logGroupBy: overrides.logGroupBy ?? [],
       // DISPLAY value: equals the stored minutes in minutes mode, stored/60 in
       // hours mode.
@@ -268,12 +271,73 @@ describe("QueryConfig.schema — conditions tree", () => {
       );
     });
 
-    it("does NOT require frequency in cron mode (cronError owns it)", () => {
+    it("does NOT require frequency in cron mode (the cron rule owns it)", () => {
       const r = parse({
         _ui: { checkEvery: "" },
         _meta: { frequencyMode: "cron" },
       });
       expect(paths(r)).not.toContain("_ui.checkEvery");
+    });
+
+    const cron = (expression: string, timezone = "UTC") => ({
+      trigger_condition: { frequency_type: "cron", cron: expression, timezone },
+      _meta: { frequencyMode: "cron", minAutoRefreshInterval: 300 },
+    });
+    it.each([
+      ["a blank expression", cron(""), t("alerts.queryConfig.cronExpressionTimezoneRequired")],
+      [
+        "no timezone",
+        cron("0 */10 * * * *", ""),
+        t("alerts.queryConfig.cronExpressionTimezoneRequired"),
+      ],
+      ["five fields", cron("0 9 * * 1-5"), t("alerts.validation.cronSixFields")],
+      ["an unparseable one", cron("a b c d e f"), t("alerts.queryConfig.invalidCronExpression")],
+      [
+        "one below the org floor",
+        cron("0 * * * * *"),
+        t("alerts.queryConfig.frequencyGreaterThanSeconds", { seconds: 299 }),
+      ],
+      ["a valid one", cron("0 */10 * * * *"), undefined],
+    ])("checks a cron schedule with %s", (_, overrides, message) => {
+      const r = parse(overrides);
+      const issue = r.success
+        ? undefined
+        : r.error.issues.find((i: any) => i.path.join(".") === "trigger_condition.cron");
+      expect(issue?.message).toBe(message);
+    });
+
+    it.each([
+      ["SQL with nothing written", { tab: "sql" }, { sql: "", promql: "" }, "query_condition.sql"],
+      [
+        "PromQL with nothing written",
+        { tab: "promql" },
+        { sql: "", promql: "" },
+        "query_condition.promql",
+      ],
+      [
+        "SQL while filters hold the query",
+        { tab: "sql" },
+        { sql: "", conditions: group([leaf()]) },
+        null,
+      ],
+      ["SQL with a query", { tab: "sql" }, {}, null],
+    ])("asks for a query: %s", (_, metaOver, qcOver, path) => {
+      const r = parse({ stream_type: "metrics", query_condition: qcOver, _meta: metaOver });
+      const queryPaths = paths(r).filter((p: string) => /^query_condition\.(sql|promql)$/.test(p));
+      expect(queryPaths).toEqual(path ? [path] : []);
+    });
+
+    it.each([
+      ["minutes", 525_600],
+      ["minutes", 525_601],
+      ["hours", 8_760],
+      ["hours", 8_761],
+      ["minutes", "1" + "0".repeat(60)],
+    ])("does not block Check every at or above one year (%s, %s)", (frequencyMode, checkEvery) => {
+      // Above a year is a non-blocking hint in the component; the schema raises no issue.
+      const r = parse({ _ui: { checkEvery }, _meta: { frequencyMode } });
+      const issue = r.error?.issues.find((i: any) => i.path.join(".") === "_ui.checkEvery");
+      expect(issue).toBeUndefined();
     });
 
     // ── Org min-frequency floor (R5 RESTORE) ────────────────────────────────
@@ -645,6 +709,39 @@ describe("QueryConfig.schema — conditions tree", () => {
         expect(paths(r)).toContain("trigger_condition.warning_threshold");
       });
 
+      it.each([
+        [">=", 250000000000, "alerts.validation.warnBeforeLower", { limit: "2,500,000,000" }],
+        [">", 2500000000, "alerts.validation.warnBeforeLower", { limit: "2,500,000,000" }],
+        ["<=", 2000000000, "alerts.validation.warnBeforeHigher", { limit: "2,500,000,000" }],
+        ["<", 2500000000, "alerts.validation.warnBeforeHigher", { limit: "2,500,000,000" }],
+        [
+          "=",
+          3,
+          "alerts.validation.warnNotWith",
+          { comparison: t("alerts.sections.operators.eq") },
+        ],
+        [
+          "!=",
+          3,
+          "alerts.validation.warnNotWith",
+          { comparison: t("alerts.sections.operators.ne") },
+        ],
+        [">=", 1.5, "alerts.validation.thresholdInteger", {}],
+        ["<=", 2.5, "alerts.validation.thresholdInteger", {}],
+      ])(
+        "a bad warning count for '%s' (%s) says how to fix it",
+        (operator, warning, key, named) => {
+          const r = parse({
+            _meta: { tab: "sql" },
+            trigger_condition: { operator, threshold: 2500000000, warning_threshold: warning },
+          });
+          const issue = issuesOf(r).find(
+            (i: any) => i.path.join(".") === "trigger_condition.warning_threshold",
+          );
+          expect(issue.message).toBe(t(key, named));
+        },
+      );
+
       it("count family: warning below critical passes (strings included)", () => {
         expect(
           parse({
@@ -713,6 +810,97 @@ describe("QueryConfig.schema — conditions tree", () => {
           }).success,
         ).toBe(true);
       });
+    });
+  });
+
+  describe("one alert per group: what the server refuses", () => {
+    const having = { column: "c", operator: ">=", value: 5 };
+    const perRow = {
+      sql: "SELECT host, count(*) AS c FROM s GROUP BY host",
+      aggregation: { multi_alert: true, function: "count", group_by: [], having },
+    };
+    const issues = (over: Record<string, any>) =>
+      issuesOf(
+        queryConfigSchema.safeParse({
+          trigger_condition: { operator: ">=", threshold: 1, period: 10, frequency: 10 },
+          _ui: { checkEvery: 10 },
+          ...over,
+          _meta: {
+            tab: "sql",
+            isRealTime: "false",
+            isEventBased: true,
+            selectedFunction: "total_events",
+            frequencyMode: "minutes",
+            hasConditions: false,
+            hasGroupBy: false,
+            aggregationEnabled: false,
+            ...over._meta,
+          },
+        }),
+      ).map((issue: any) => [issue.path.join("."), issue.message]);
+    const ANSWER = "query_condition.aggregation.multi_alert";
+
+    it("accepts a complete per-row SQL alert", () => {
+      expect(issues({ query_condition: perRow })).toEqual([]);
+    });
+
+    it.each([
+      ["incidents", { creates_incident: true, query_condition: perRow }, "perGroupNoIncident"],
+      [
+        "past windows",
+        { query_condition: { ...perRow, multi_time_range: [{ offSet: "1d" }] } },
+        "perGroupNoCompare",
+      ],
+      [
+        "no GROUP BY",
+        { query_condition: { ...perRow, sql: "SELECT DISTINCT host FROM s -- GROUP BY host" } },
+        "perRowNeedsGroupBy",
+      ],
+    ])("%s", (_case, over, key) => {
+      expect(issues(over)).toEqual([[ANSWER, t(`alerts.validation.${key}`)]]);
+    });
+
+    it("the same settings pass with one alert", () => {
+      const one = { ...perRow, sql: "SELECT host FROM s", multi_time_range: [{ offSet: "1d" }] };
+      one.aggregation = { ...perRow.aggregation, multi_alert: false };
+      expect(issues({ creates_incident: true, query_condition: one })).toEqual([]);
+    });
+
+    it("a GROUP BY inside a CTE is enough, as it is for the server", () => {
+      const sql = `WITH t AS (${perRow.sql}) SELECT host, c FROM t`;
+      expect(issues({ query_condition: { ...perRow, sql } })).toEqual([]);
+    });
+
+    it("PromQL one per series refuses incidents too", () => {
+      const query_condition = {
+        promql: "up",
+        promql_multi_alert: true,
+        promql_condition: { operator: ">=", value: 1 },
+      };
+      expect(issues({ creates_incident: true, query_condition, _meta: { tab: "promql" } })).toEqual(
+        [["query_condition.promql_multi_alert", t("alerts.validation.perGroupNoIncident")]],
+      );
+    });
+
+    it("a per-row SQL alert needs a value", () => {
+      const aggregation = { ...perRow.aggregation, having: { ...having, value: "" } };
+      expect(issues({ query_condition: { ...perRow, aggregation } })).toEqual([
+        ["query_condition.aggregation.having.value", CONDITION_VALUE_REQUIRED_MESSAGE],
+      ]);
+    });
+
+    it.each([
+      [{ _ui: { checkEvery: "1.5" } }, ["_ui.checkEvery"]],
+      [{ _ui: { checkEvery: "1.5" }, _meta: { frequencyMode: "hours" } }, []],
+      [{ _ui: { checkEvery: 1.1 }, _meta: { frequencyMode: "hours" } }, []],
+      [
+        { trigger_condition: { operator: ">=", threshold: 1, period: 2.5, frequency: 10 } },
+        ["trigger_condition.period"],
+      ],
+    ])("whole minutes only: %j", (over, expected) => {
+      expect(issues({ query_condition: perRow, ...over }).map(([path]: string[]) => path)).toEqual(
+        expected,
+      );
     });
   });
 

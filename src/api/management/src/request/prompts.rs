@@ -12,14 +12,14 @@ use config::meta::folder::DEFAULT_FOLDER;
 use db::authz::{remove_ownership, set_ownership};
 use openobserve_api_common::{auth::validator::list_objects_for_user, extractors::Headers};
 use openobserve_core::{
-    auth::{UserEmail, check_folder_write_permissions, is_ofga_object_visible},
+    auth::{UserEmail, is_ofga_object_visible},
     prompts::{self, MutationContext, PromptError, PromptSelector, PromptSource, ResolvePurpose},
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 #[cfg(feature = "enterprise")]
-use crate::service::auth::check_permissions;
+use crate::service::auth::try_check_permissions;
 use crate::{
     common::meta::authz::Authz,
     models::prompts::{
@@ -92,14 +92,14 @@ async fn can_move_protected_label(
     if !settings.protected_labels.contains(label) {
         return Ok(false);
     }
-    Ok(can_manage_protected_labels(org_id, _user_id).await)
+    can_manage_protected_labels(org_id, _user_id).await
 }
 
 /// Org-wide `prompt_label` grant; editors need it explicitly, admins always pass.
-async fn can_manage_protected_labels(org_id: &str, _user_id: &str) -> bool {
+async fn can_manage_protected_labels(org_id: &str, _user_id: &str) -> Result<bool, Response> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        try_check_permissions(
             org_id,
             org_id,
             _user_id,
@@ -111,10 +111,16 @@ async fn can_manage_protected_labels(org_id: &str, _user_id: &str) -> bool {
             false,
         )
         .await
+        .map_err(|err| {
+            openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            )
+        })
     }
     #[cfg(not(feature = "enterprise"))]
     {
-        true
+        Ok(true)
     }
 }
 
@@ -138,11 +144,33 @@ fn folder_forbidden() -> Response {
     )
 }
 
+async fn folder_write_allowed(
+    org_id: &str,
+    user_id: &str,
+    folder_id: &str,
+) -> Result<(), Response> {
+    match openobserve_core::auth::try_check_folder_write_permissions(
+        org_id,
+        user_id,
+        PROMPT_FOLDERS,
+        folder_id,
+    )
+    .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(folder_forbidden()),
+        Err(e) => Err(openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            e,
+        )),
+    }
+}
+
 /// Whether the caller may list prompts in every folder, not just one.
-async fn can_list_all_folders(org_id: &str, _user_id: &str) -> bool {
+async fn can_list_all_folders(org_id: &str, _user_id: &str) -> Result<bool, Response> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        try_check_permissions(
             org_id,
             org_id,
             _user_id,
@@ -154,10 +182,16 @@ async fn can_list_all_folders(org_id: &str, _user_id: &str) -> bool {
             false,
         )
         .await
+        .map_err(|err| {
+            openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            )
+        })
     }
     #[cfg(not(feature = "enterprise"))]
     {
-        true
+        Ok(true)
     }
 }
 
@@ -166,6 +200,12 @@ async fn readable_prompts(org_id: &str, user_id: &str) -> Result<Option<Vec<Stri
     list_objects_for_user(org_id, user_id, "GET", "prompt")
         .await
         .map_err(|error| {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&error) {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_LIST_OBJECTS,
+                    outage,
+                );
+            }
             machine_error(
                 StatusCode::FORBIDDEN,
                 "unauthorized_access",
@@ -175,17 +215,23 @@ async fn readable_prompts(org_id: &str, user_id: &str) -> Result<Option<Vec<Stri
 }
 
 /// `/resolve` and `/match` reach prompts by name or content, so the per-prompt GET is checked here.
-async fn can_read_prompt(org_id: &str, _user_id: &str, _entity_id: &str) -> bool {
+async fn can_read_prompt(org_id: &str, _user_id: &str, _entity_id: &str) -> Result<bool, Response> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        try_check_permissions(
             _entity_id, org_id, _user_id, "prompts", "GET", None, false, false, true,
         )
         .await
+        .map_err(|err| {
+            openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            )
+        })
     }
     #[cfg(not(feature = "enterprise"))]
     {
-        true
+        Ok(true)
     }
 }
 
@@ -307,8 +353,11 @@ pub async fn list_prompts(
     // folder needs the org-wide grant; otherwise the listing stays in that folder.
     let folder_id = match query.folder_id {
         Some(folder_id) => Some(folder_id),
-        None if can_list_all_folders(&org_id, &user.user_id).await => None,
-        None => Some(DEFAULT_FOLDER.to_string()),
+        None => match can_list_all_folders(&org_id, &user.user_id).await {
+            Ok(true) => None,
+            Ok(false) => Some(DEFAULT_FOLDER.to_string()),
+            Err(response) => return response,
+        },
     };
     match prompts::list_prompts(&org_id, query.include_archived, folder_id.as_deref()).await {
         Ok(list) => Json(ListPromptsResponseBody {
@@ -358,8 +407,8 @@ pub async fn create_prompt(
         "" => DEFAULT_FOLDER,
         folder_id => folder_id,
     };
-    if !check_folder_write_permissions(&org_id, &user.user_id, PROMPT_FOLDERS, folder_id).await {
-        return folder_forbidden();
+    if let Err(res) = folder_write_allowed(&org_id, &user.user_id, folder_id).await {
+        return res;
     }
     let via = request.source;
     match prompts::create_prompt(
@@ -429,7 +478,10 @@ pub async fn match_prompts(
             Some(readable) => {
                 is_ofga_object_visible(&org_id, "prompt", &version.entity_id, Some(readable))
             }
-            None => can_read_prompt(&org_id, &user.user_id, &version.entity_id).await,
+            None => match can_read_prompt(&org_id, &user.user_id, &version.entity_id).await {
+                Ok(visible) => visible,
+                Err(response) => return response,
+            },
         };
         if !visible {
             continue;
@@ -502,15 +554,20 @@ pub async fn resolve_prompt(
             // Errors past the name lookup prove the prompt exists, so non-readers get not-found.
             if !matches!(error, PromptError::PromptNotFound)
                 && let Ok(Some(entity_id)) = prompts::entity_id_by_name(&org_id, &query.name).await
-                && !can_read_prompt(&org_id, &user.user_id, &entity_id).await
             {
-                return prompt_error_response(PromptError::PromptNotFound);
+                match can_read_prompt(&org_id, &user.user_id, &entity_id).await {
+                    Ok(true) => {}
+                    Ok(false) => return prompt_error_response(PromptError::PromptNotFound),
+                    Err(response) => return response,
+                }
             }
             return prompt_error_response(error);
         }
     };
-    if !can_read_prompt(&org_id, &user.user_id, &resolved.prompt.entity_id).await {
-        return prompt_error_response(PromptError::PromptNotFound);
+    match can_read_prompt(&org_id, &user.user_id, &resolved.prompt.entity_id).await {
+        Ok(true) => {}
+        Ok(false) => return prompt_error_response(PromptError::PromptNotFound),
+        Err(response) => return response,
     }
     let etag = format!(
         "\"{}\"",
@@ -602,14 +659,18 @@ pub async fn update_prompt_settings(
     } else {
         body.protected_labels.clone()
     };
-    if requested != current.protected_labels
-        && !can_manage_protected_labels(&org_id, &user.user_id).await
-    {
-        return machine_error(
-            StatusCode::FORBIDDEN,
-            "protected_label_forbidden",
-            "Changing protected labels requires the Prompt Protected Labels permission",
-        );
+    if requested != current.protected_labels {
+        match can_manage_protected_labels(&org_id, &user.user_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return machine_error(
+                    StatusCode::FORBIDDEN,
+                    "protected_label_forbidden",
+                    "Changing protected labels requires the Prompt Protected Labels permission",
+                );
+            }
+            Err(response) => return response,
+        }
     }
     let secret_ref = current.webhook.and_then(|webhook| webhook.secret_ref);
     match db::prompt_settings::set(&org_id, &user.user_id, body.into_settings(secret_ref)).await {
@@ -694,10 +755,8 @@ pub async fn update_prompt(
             Err(error) => return prompt_error_response(error),
         };
         if current != destination {
-            if !check_folder_write_permissions(&org_id, &user.user_id, PROMPT_FOLDERS, destination)
-                .await
-            {
-                return folder_forbidden();
+            if let Err(res) = folder_write_allowed(&org_id, &user.user_id, destination).await {
+                return res;
             }
             moved_from = Some(current);
         }

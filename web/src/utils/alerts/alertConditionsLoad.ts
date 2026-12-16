@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { cloneDeep } from "lodash-es";
+import { cloneDeep, isEqual } from "lodash-es";
 import { getUUID } from "@/utils/zincutils";
 import {
   convertV0ToV2,
@@ -71,11 +71,19 @@ export function loadAlertConditions(saved: any): LoadedAlertConditions {
   return { tree: saved, legacy: null };
 }
 
+/** A filter's or a variable list's content without the ids each load makes anew. */
+export const withoutRowIds = (value: unknown): unknown =>
+  JSON.parse(
+    JSON.stringify(value ?? null, (key, v) => (key === "id" || key === "groupId" ? undefined : v)),
+  );
+
 /** What Save sends: the stored V0/V1 shape while it is unedited, otherwise the V2 envelope. */
 export function alertConditionsPayload(
   current: unknown,
   legacy: LegacyAlertConditions | null,
 ): unknown {
-  if (legacy && JSON.stringify(current) === legacy.converted) return legacy.raw;
+  // A continued draft brings the same filter back under other ids.
+  if (legacy && isEqual(withoutRowIds(current), withoutRowIds(JSON.parse(legacy.converted))))
+    return legacy.raw;
   return { version: 2, conditions: current };
 }

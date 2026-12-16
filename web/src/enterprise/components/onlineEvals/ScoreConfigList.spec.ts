@@ -54,3 +54,31 @@ describe("ScoreConfigList summary strip", () => {
     expect(wrapper.get('[data-test="score-config-summary-all"]').text()).not.toContain("—");
   });
 });
+
+describe("ScoreConfigList cancelled first load", () => {
+  const mountEmpty = (cancelled: boolean) =>
+    mount(ScoreConfigList, {
+      props: { rows: [], allScoreConfigs: [], scorers: [], search: "", cancelled },
+      global: {
+        stubs: {
+          OTable: { template: "<div><slot name='empty' /></div>" },
+          EvalListShell: { template: "<div><slot name='table' /></div>" },
+        },
+      },
+    });
+
+  it("shows the cancelled state with its Refresh, not the first-run empty state", async () => {
+    const wrapper = mountEmpty(true);
+    const state = wrapper.findComponent('[data-test="score-config-cancelled"]');
+    expect(state.props("preset")).toBe("page-cancelled");
+    expect(wrapper.find('[data-test="score-config-empty-state"]').exists()).toBe(false);
+    state.vm.$emit("action", "refresh");
+    expect(wrapper.emitted("refresh")).toHaveLength(1);
+  });
+
+  it("keeps the first-run empty state when nothing was cancelled", () => {
+    const wrapper = mountEmpty(false);
+    expect(wrapper.find('[data-test="score-config-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="score-config-empty-state"]').exists()).toBe(true);
+  });
+});

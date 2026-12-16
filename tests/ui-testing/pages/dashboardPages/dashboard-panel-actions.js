@@ -51,6 +51,7 @@ export default class DashboardactionPage {
     this.addTabBtn = page.locator('[data-test="dashboard-tab-add-btn"]');
     this.dashboardBackBtn = page.locator('[data-test="dashboard-back-btn"]');
     this.dashboardTable = page.locator('[data-test="dashboard-panel-table"]');
+    this.dashboardTableDataRows = this.dashboardTable.locator('tbody tr[data-test^="o2-table-row-"]');
     this.chartRenderer = page.locator('[data-test="dashboard-panel-table"], [data-test="chart-renderer"]');
     this.chartRendererSelector = '[data-test="chart-renderer"]';
     this.chartRendererCanvas = page.locator(this.chartRendererSelector);
@@ -1091,6 +1092,80 @@ export default class DashboardactionPage {
       expect(row.length).toBe(layout.sampleTimes);
       expect(row.every((segment) => segment.end - segment.start <= bucketMs)).toBe(true);
     }
+  }
+
+  // Host map cells are canvas-painted: series 0 holds one item per cell in display order, and its graphic
+  // element is the drawn shape, or a group of the shape and its label when cell labels are on.
+  async getHostmapCells(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let model;
+        try {
+          model = chart.getModel().getSeriesByIndex(0);
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        const items = chart.getOption()?.series?.[0]?.data ?? [];
+        if (model?.subType !== "custom" || !items.some((item) => item && "cellValue" in item)) continue;
+        const data = model.getData();
+        return items.map((item, index) => {
+          const el = data.getItemGraphicEl(index);
+          const shapeEl = el?.type === "group" ? el.childAt(0) : el;
+          const textEl = el?.type === "group" ? el.childAt(1) : null;
+          return {
+            name: String(item.name),
+            groups: item.groups ?? [],
+            value: item.cellValue,
+            fill: item.fill ?? null,
+            shape: shapeEl?.type ?? null,
+            label: textEl?.style?.text ?? null,
+          };
+        });
+      }
+      return null;
+    });
+  }
+
+  // Polls because freshly ingested rows can miss the panel's first query.
+  async waitForHostmapCells(cellCount, scopeSelector = this.chartRendererSelector) {
+    let cells = null;
+    await expect
+      .poll(
+        async () => {
+          cells = await this.getHostmapCells(scopeSelector);
+          return cells?.length ?? 0;
+        },
+        { timeout: 30000, message: `host map never drew ${cellCount} cells` },
+      )
+      .toBe(cellCount);
+    return cells;
+  }
+
+  /** Polls until `check(cells)` holds, since options re-render the canvas after Apply settles. */
+  async waitForHostmapCellsMatching(check, message, timeout = 15000) {
+    let cells = [];
+    await expect
+      .poll(
+        async () => {
+          cells = (await this.getHostmapCells()) ?? [];
+          return cells.length > 0 && check(cells);
+        },
+        { timeout, message },
+      )
+      .toBe(true);
+    return cells;
+  }
+
+  async expectHostmapCellNames(names) {
+    await expect
+      .poll(async () => (await this.getHostmapCells())?.map((cell) => cell.name), { timeout: 15000 })
+      .toEqual(names);
+  }
+
+  async applyAndGetHostmapCells(cellCount) {
+    await this.applyDashboardBtn();
+    await this.waitForChartToRender();
+    return this.waitForHostmapCells(cellCount);
   }
 
   // Each trellis cell is its own grid, so read every series' resolved value-axis range and label visibility.

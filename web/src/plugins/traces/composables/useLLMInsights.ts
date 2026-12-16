@@ -21,7 +21,8 @@ import { buildAgentTraceFilter } from "../llmAgentFilter";
 import { compactSql, LLM_SPAN_FILTER, usageSpanFilter } from "../config/llmInsightsPanels";
 import { traceUsageSum } from "../llmAttribution";
 import useHttpStreaming from "@/composables/useStreamingSearch";
-import { streamQueryError } from "./useLLMStreamQuery";
+import { cancelQueriesOnServer, streamQueryError } from "./useLLMStreamQuery";
+import { createStreamingHits } from "@/utils/traces/streamingHits";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { useStore } from "vuex";
 
@@ -31,6 +32,10 @@ export interface LLMKPI {
   errorCount: number;
   totalTokens: number;
   totalCost: number;
+  /** Usage spans ingest priced from a partial model-name match. */
+  approximateSpans?: number;
+  /** The stream has `gen_ai_usage_cost_status`, so a $0 total is a real price. */
+  costStatusTracked?: boolean;
   p95DurationMicros: number;
 }
 
@@ -105,12 +110,11 @@ export function useLLMInsights() {
 
   /** Stops this instance's in-flight queries on the server and settles their promises. */
   function abortActive() {
+    const orgId = store.state.selectedOrganization.identifier;
     activeTraceIds.forEach((id) => {
-      cancelStreamQueryBasedOnRequestId({
-        trace_id: id,
-        org_id: store.state.selectedOrganization.identifier,
-      });
+      cancelStreamQueryBasedOnRequestId({ trace_id: id, org_id: orgId });
     });
+    cancelQueriesOnServer(orgId, activeTraceIds);
     activeTraceIds = [];
     settleCancelled.forEach((settle) => settle());
     settleCancelled.clear();
@@ -145,7 +149,7 @@ export function useLLMInsights() {
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
-      let streamingAggs = false;
+      const hitsStep = createStreamingHits();
       activeTraceIds.push(traceId);
       settleCancelled.set(traceId, resolve);
 
@@ -170,10 +174,9 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
-            const content = response.content;
-            streamingAggs ||= !!(content?.streaming_aggs ?? content?.results?.streaming_aggs);
-            const hits: any[] = content?.results?.hits || [];
-            if (hits.length > 0) onData(hits, streamingAggs);
+            const step = hitsStep(response);
+            const hits: any[] = response.content?.results?.hits || [];
+            if (hits.length > 0) onData(hits, step === "replace");
           },
           error: (_payload: any, response: any) => {
             settleCancelled.delete(traceId);
@@ -224,6 +227,7 @@ export function useLLMInsights() {
     endTime: number,
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
+    costStatusTracked = false,
   ): Promise<{ totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries }> {
     // One size must cover every bucket — there's no pagination here. 10_000
     // is a wide margin (even a 1-year window at a coarse interval stays under).
@@ -259,11 +263,11 @@ export function useLLMInsights() {
     const usageSql = compactSql(`
       SELECT
         SUM(tokens) as total_tokens,
-        SUM(cost) as total_cost
+        SUM(cost) as total_cost${costStatusTracked ? ", SUM(approximate) as approximate_spans" : ""}
       FROM (
         SELECT trace_id,
           ${traceUsageSum("gen_ai_usage_total_tokens")} as tokens,
-          ${traceUsageSum("gen_ai_usage_cost")} as cost
+          ${traceUsageSum("gen_ai_usage_cost")} as cost${costStatusTracked ? ", COUNT(*) FILTER (WHERE gen_ai_usage_cost_status = 'approximate') as approximate" : ""}
         FROM ${quoteStream(streamName)}
         ${scopeWhere(agent, streamName, extraFilter, usageSpanFilter(usageColumns))}
         GROUP BY trace_id
@@ -283,6 +287,8 @@ export function useLLMInsights() {
       errorCount: 0,
       totalTokens: 0,
       totalCost: 0,
+      approximateSpans: 0,
+      costStatusTracked,
     };
 
     const histogram = executeQuery(
@@ -291,7 +297,7 @@ export function useLLMInsights() {
       startTime,
       endTime,
       (hits, replace) => {
-        // Under streaming_aggs every batch is the whole series so far, so it replaces.
+        // Under streaming_aggs each partition is the whole series so far, so its first chunk replaces.
         if (replace) {
           for (const points of Object.values(series)) points.length = 0;
           totals.requestCount = 0;
@@ -320,6 +326,7 @@ export function useLLMInsights() {
     const usage = executeQuery(usageSql, streamName, startTime, endTime, (hits) => {
       totals.totalTokens = Number(hits[0].total_tokens) || 0;
       totals.totalCost = Number(hits[0].total_cost) || 0;
+      totals.approximateSpans = Number(hits[0].approximate_spans) || 0;
     });
     await Promise.all([histogram, counts, usage]);
 
@@ -332,6 +339,7 @@ export function useLLMInsights() {
     endTime: number,
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
+    costStatusTracked = false,
   ): Promise<{ kpi: LLMKPI; sparklines: LLMSparklineSeries } | null> {
     if (!streamName || !startTime || !endTime) return null;
     const seq = ++fetchSeq;
@@ -351,7 +359,14 @@ export function useLLMInsights() {
     } = { p95: 0 };
 
     // Resolves independently of P95 so the strip never waits on the slower query.
-    const summaryPromise = fetchSummary(streamName, startTime, endTime, agent, extraFilter)
+    const summaryPromise = fetchSummary(
+      streamName,
+      startTime,
+      endTime,
+      agent,
+      extraFilter,
+      costStatusTracked,
+    )
       .then((summary) => {
         own.summary = summary;
         if (!isLatest()) return;

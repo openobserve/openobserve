@@ -1,5 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
+import { browserCron, CRON_SHORTHANDS, isServerCron } from "@/utils/alerts/scheduleOverlap";
 import config from "../aws-exports";
 import { useStore } from "vuex";
 import CronExpressionParser from "cron-parser";
@@ -317,7 +318,7 @@ export const getEndPoint = (ingestionURL: string) => {
 export function getCronIntervalDifferenceInSeconds(cronExpression: string) {
   try {
     // `utc` is a cron-parser v4 option; v5 types only accept `tz` — cast keeps runtime unchanged
-    const interval = CronExpressionParser.parse(cronExpression, {
+    const interval = CronExpressionParser.parse(browserCron(cronExpression), {
       currentDate: new Date(),
       utc: true,
     } as Parameters<typeof CronExpressionParser.parse>[1]);
@@ -334,7 +335,7 @@ export function getCronIntervalDifferenceInSeconds(cronExpression: string) {
 export const getCronIntervalInMinutes = (cronExpression: string): number => {
   try {
     // `utc` is a cron-parser v4 option; v5 types only accept `tz` — cast keeps runtime unchanged
-    const interval = CronExpressionParser.parse(cronExpression, {
+    const interval = CronExpressionParser.parse(browserCron(cronExpression), {
       currentDate: new Date(),
       utc: true,
     } as Parameters<typeof CronExpressionParser.parse>[1]);
@@ -362,10 +363,16 @@ export function isAboveMinRefreshInterval(
 export const describeCron = (t: TranslateFn, cronExpression: string, timezone?: string): string => {
   if (!cronExpression || !cronExpression.trim()) return "";
   try {
-    const parts = cronExpression.trim().split(/\s+/);
-    if (parts.length !== 6) return t("common.invalidCronSixFields");
+    const written = cronExpression.trim();
+    if (!isServerCron(written)) return t("common.invalidCronSixFields");
 
-    const [sec, min, hour, dom, month, dow] = parts;
+    const parts = (CRON_SHORTHANDS[written] ?? written).split(/\s+/);
+    const [sec, min, hour, dom, month, dow, year] = parts;
+    // No words here name a year, so a schedule limited to one gets none rather than a wrong date.
+    if (year && year !== "*") {
+      CronExpressionParser.parse(browserCron(written));
+      return "";
+    }
     const tz = timezone || "UTC";
     const tzLabel = tz.replace(/_/g, " ");
 
@@ -431,7 +438,7 @@ export const describeCron = (t: TranslateFn, cronExpression: string, timezone?: 
       return t("common.cronEveryHourAtMinute", { minute: fixedMin });
     }
 
-    const interval = CronExpressionParser.parse(cronExpression, {
+    const interval = CronExpressionParser.parse(browserCron(written), {
       currentDate: new Date(),
       tz,
     });
@@ -465,7 +472,7 @@ export const convertMinutesToCron = (minutes: number): string => {
     return `0 0 */${minutes / 60} * * *`;
   if (minutes === 1440) return "0 0 0 * * *";
   // Day of month restarts on the 1st, so weekly has to use day of week instead.
-  if (minutes === 10080) return "0 0 0 * * 0";
+  if (minutes === 10080) return "0 0 0 * * SUN";
   return "";
 };
 
