@@ -27,6 +27,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
+#[cfg(feature = "enterprise")]
+use config::meta::status_pages::DomainInstallationResponse;
 use config::meta::status_pages::{
     CreateDomainRequest, CreateNoticeRequest, CreatePageRequest, MarkFalsePositiveRequest,
     NoticeUpdateRequest, SetComponentsRequest, UpdateNoticeRequest, UpdatePageRequest,
@@ -893,13 +895,13 @@ pub async fn release_shadowed(Path(org_id): Path<String>, headers: HeaderMap) ->
     tag = "Status Pages",
     operation_id = "GetStatusPageDomainInstallation",
     summary = "Read the custom domain installation status",
-    description = "Root or an admin of the `_meta` organization only. Every key is always present: with built-in TLS the status is filled, in proxy mode only `enabled` and `tls` are, and while custom domains are off only `tls` says which mode is configured.",
+    description = "Root and admins of the `_meta` organization read everything, with `can_act` true. Whoever may create status pages in the org (an org admin when OpenFGA is off) reads the same keys with `can_act` false and without listener nodes and addresses, the lease, or the CA error text. Every key is always present: with built-in TLS the status is filled, in proxy mode only `enabled` and `tls` are, and while custom domains are off only `tls` says which mode is configured.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -915,8 +917,14 @@ pub async fn installation_status(Path(org_id): Path<String>, headers: HeaderMap)
     }
     #[cfg(feature = "enterprise")]
     {
-        let call = openobserve_core::status_pages::installation_status();
-        installation_action(&org_id, &headers, ("installation_status", None), call).await
+        let can_act = match installation_reader(&org_id, &headers).await {
+            Ok(can_act) => can_act,
+            Err(refused) => return refused,
+        };
+        match openobserve_core::status_pages::installation_status().await {
+            Ok(view) => MetaHttpResponse::json(DomainInstallationResponse::new(view, can_act)),
+            Err(e) => map_err("installation_status", e),
+        }
     }
 }
 
@@ -933,7 +941,7 @@ pub async fn installation_status(Path(org_id): Path<String>, headers: HeaderMap)
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -968,7 +976,7 @@ pub async fn installation_check(Path(org_id): Path<String>, headers: HeaderMap) 
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -1006,7 +1014,7 @@ pub async fn installation_reset_key_check(
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -1042,7 +1050,7 @@ async fn installation_action(
         Output = Result<config::meta::status_pages::DomainInstallationView, anyhow::Error>,
     >,
 ) -> Response {
-    let user_id = match installation_admin(headers, "read or repair the installation").await {
+    let user_id = match installation_admin(headers, "repair the installation").await {
         Ok(user_id) => user_id,
         Err(refused) => return refused,
     };
@@ -1051,7 +1059,7 @@ async fn installation_action(
             if let Some(action) = audited {
                 audit(org_id, user_id, action, None).await;
             }
-            MetaHttpResponse::json(view)
+            MetaHttpResponse::json(DomainInstallationResponse::new(view, true))
         }
         Err(e) => map_err(ctx, e),
     }
@@ -1112,6 +1120,43 @@ async fn installation_admin<'a>(headers: &'a HeaderMap, action: &str) -> Result<
             "only the root user or an administrator of the {meta} organization may {action}"
         ))),
     }
+}
+
+/// Who may read the installation status: `Ok(true)` for root and `_meta` admins, `Ok(false)` for
+/// whoever may create status pages in the org (OpenFGA `POST` on `status_page`, or an org admin
+/// when OpenFGA is off). They set up custom domains and need to see why one is not served; SSO
+/// users are never root.
+#[cfg(feature = "enterprise")]
+async fn installation_reader(org_id: &str, headers: &HeaderMap) -> Result<bool, Response> {
+    let refused = || {
+        MetaHttpResponse::forbidden(format!(
+            "only a user who may create status pages in {org_id} may read the installation"
+        ))
+    };
+    let Some(user_id) = user_id_of(headers) else {
+        return Err(refused());
+    };
+    if openobserve_core::users::is_org_admin(config::META_ORG_ID, user_id).await {
+        return Ok(true);
+    }
+    let writer = if o2_openfga::config::get_config().enabled {
+        try_check_permissions(
+            org_id,
+            org_id,
+            user_id,
+            "status_page",
+            "POST",
+            None,
+            false,
+            false,
+            false,
+        )
+        .await
+        .map_err(openobserve_core::authz::unavailable::authz_unavailable_response)?
+    } else {
+        openobserve_core::users::is_org_admin(org_id, user_id).await
+    };
+    if writer { Ok(false) } else { Err(refused()) }
 }
 
 #[cfg(test)]
@@ -1407,6 +1452,38 @@ mod tests {
         join(META_ORG_ID, meta_admin, UserRole::Admin);
         let status = send(META_ORG_ID, Method::GET, "installation", user(meta_admin)).await;
         assert_eq!(status.status(), StatusCode::OK);
+        assert_eq!(json_of(status).await["can_act"], true);
+    }
+
+    // OpenFGA is off in tests, so the org admin is who may create status pages: they read the
+    // installation without acting on it, and an editor of the same org reads nothing.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_org_admin_reads_the_installation_status_and_may_not_act() {
+        use config::meta::user::UserRole;
+
+        let org = "installation-reader-acme";
+        let admin = "admin@installation-reader.test";
+        let editor = "editor@installation-reader.test";
+        join(org, admin, UserRole::Admin);
+        join(org, editor, UserRole::Editor);
+
+        let status = send(org, Method::GET, "installation", user(admin)).await;
+        assert_eq!(status.status(), StatusCode::OK);
+        assert_eq!(json_of(status).await["can_act"], false);
+        for (method, tail) in [
+            (Method::POST, "installation/check"),
+            (Method::POST, "installation/reset_key_check"),
+            (Method::POST, "installation/recheck_epoch"),
+            (Method::POST, "release_shadowed"),
+        ] {
+            let refused = send(org, method, tail, user(admin)).await;
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{tail}");
+        }
+        for (org_id, who) in [(org, editor), ("default", admin)] {
+            let refused = send(org_id, Method::GET, "installation", user(who)).await;
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{org_id} {who}");
+        }
     }
 
     #[cfg(feature = "enterprise")]
@@ -1424,8 +1501,12 @@ mod tests {
         assert_eq!(status.status(), StatusCode::OK);
         let body = json_of(status).await;
         assert_eq!(
-            (body["enabled"].clone(), body.as_object().unwrap().len()),
-            (false.into(), 16)
+            (
+                body["enabled"].clone(),
+                body["can_act"].clone(),
+                body.as_object().unwrap().len()
+            ),
+            (false.into(), true.into(), 17)
         );
         for (route, response) in got {
             assert_eq!(response.status(), reference.0, "{route}");

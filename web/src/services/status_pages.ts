@@ -186,8 +186,9 @@ export interface DomainInstallationListener {
   private_peers_only: boolean;
 }
 
-// Root and `_meta` admins only. One shape in every state: unless `enabled` with
-// `tls: "built_in"`, every other field is null and `listeners` is empty. Times are microseconds.
+// One shape in every state: unless `enabled` with `tls: "built_in"`, every other field is null
+// and `listeners` is empty. Times are microseconds. With `can_act: false` (not root or a `_meta`
+// admin) listener `node`/`address` and the CA error `message` are blank and `lease` is null.
 export interface DomainInstallation {
   enabled: boolean;
   tls: "built_in" | "proxy";
@@ -203,6 +204,8 @@ export interface DomainInstallation {
   last_validation_at: number | null;
   last_ca_error: { at: number; message: string } | null;
   visitor_addresses_visible: boolean | null;
+  // Absent from servers older than the reduced view, which answered admins only.
+  can_act?: boolean;
   probe_mode: string | null;
   next_check_at: number | null;
 }
