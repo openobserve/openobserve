@@ -81,6 +81,15 @@ struct PointLabels {
 }
 
 impl PointLabels {
+    fn from_base(base_labels: &[(String, String)]) -> Self {
+        Self {
+            labels: base_labels.to_vec(),
+            len: base_labels.len(),
+            index: HashMap::new(),
+            base_overwritten: false,
+        }
+    }
+
     fn reset(&mut self, base_labels: &[(String, String)]) {
         if self.base_overwritten {
             for (slot, (name, value)) in self.labels.iter_mut().zip(base_labels) {
@@ -118,6 +127,13 @@ impl PointLabels {
     }
 }
 
+/// Metric-level labels overlaid on top of shared scope/resource labels.
+#[derive(Clone, Copy)]
+struct MetricExtras<'a> {
+    name: &'a str,
+    sum: Option<(&'static str, &'static str)>,
+}
+
 /// A metric's data, as JSON records or as number data points not yet turned into records.
 enum MetricRecords<'a> {
     /// Sample rows for the metric's streams and exemplar rows for its exemplar stream.
@@ -125,7 +141,10 @@ enum MetricRecords<'a> {
         records: Vec<json::Value>,
         exemplars: Vec<json::Value>,
     },
-    NumberPoints(&'a [NumberDataPoint]),
+    NumberPoints {
+        points: &'a [NumberDataPoint],
+        sum_attrs: Option<(&'static str, &'static str)>,
+    },
 }
 
 impl MetricRecords<'_> {
@@ -133,7 +152,7 @@ impl MetricRecords<'_> {
     fn is_empty(&self) -> bool {
         match self {
             Self::Json { records, .. } => records.is_empty(),
-            Self::NumberPoints(points) => !points
+            Self::NumberPoints { points, .. } => !points
                 .iter()
                 .any(|point| number_point_value(point).is_some()),
         }
@@ -143,7 +162,7 @@ impl MetricRecords<'_> {
     fn only_stale(&self) -> bool {
         match self {
             Self::Json { .. } => false,
-            Self::NumberPoints(points) => !points
+            Self::NumberPoints { points, .. } => !points
                 .iter()
                 .any(|point| matches!(number_point_value(point), Some(Some(_)))),
         }
@@ -270,7 +289,28 @@ pub async fn handle_otlp_request(
         if resource_metric.scope_metrics.is_empty() {
             continue;
         }
+        let shared_resource = (resource_metric.scope_metrics.len() > 1)
+            .then(|| build_resource_rec(resource_metric.resource.as_ref()));
         for scope_metric in &resource_metric.scope_metrics {
+            if scope_metric.metrics.is_empty() {
+                continue;
+            }
+            let mut scope_rec = match &shared_resource {
+                Some(res) => res.clone(),
+                None => build_resource_rec(resource_metric.resource.as_ref()),
+            };
+            if let Some(lib) = &scope_metric.scope {
+                scope_rec.insert(
+                    "instrumentation_library_name".to_string(),
+                    serde_json::Value::String(lib.name.to_owned()),
+                );
+                scope_rec.insert(
+                    "instrumentation_library_version".to_string(),
+                    serde_json::Value::String(lib.version.to_owned()),
+                );
+            }
+            let scope_base_labels = columnar_base_labels_from_map(&scope_rec);
+            let mut point_labels = scope_base_labels.as_deref().map(PointLabels::from_base);
             for metric in &scope_metric.metrics {
                 let metric_name = format_stream_name(metric.name.to_string());
 
@@ -300,18 +340,6 @@ pub async fn handle_otlp_request(
                     continue;
                 }
 
-                let mut rec = json::json!({});
-                if let Some(res) = &resource_metric.resource {
-                    insert_attributes(&mut rec, &res.attributes);
-                }
-                if let Some(lib) = &scope_metric.scope {
-                    rec["instrumentation_library_name"] =
-                        serde_json::Value::String(lib.name.to_owned());
-                    rec["instrumentation_library_version"] =
-                        serde_json::Value::String(lib.version.to_owned());
-                }
-                rec[NAME_LABEL] = metric_name.to_owned().into();
-
                 // process metadata
                 let metadata = build_metadata(&metric_name, metric);
                 let mut prom_meta: HashMap<String, String> = HashMap::new();
@@ -320,18 +348,26 @@ pub async fn handle_otlp_request(
                     Some(data) => match data {
                         Data::Gauge(gauge) => {
                             prepare_gauge(metadata, &mut prom_meta);
-                            MetricRecords::NumberPoints(&gauge.data_points)
+                            MetricRecords::NumberPoints {
+                                points: &gauge.data_points,
+                                sum_attrs: None,
+                            }
                         }
                         Data::Sum(sum) => {
-                            prepare_sum(&mut rec, sum, metadata, &mut prom_meta);
-                            MetricRecords::NumberPoints(&sum.data_points)
+                            let sum_attrs = prepare_sum_metadata(sum, metadata, &mut prom_meta);
+                            MetricRecords::NumberPoints {
+                                points: &sum.data_points,
+                                sum_attrs: Some(sum_attrs),
+                            }
                         }
                         Data::Histogram(hist) => {
+                            let mut rec = build_metric_rec(&scope_rec, &metric_name, None);
                             let (records, exemplars) =
                                 process_histogram(&mut rec, hist, metadata, &mut prom_meta);
                             MetricRecords::Json { records, exemplars }
                         }
                         Data::ExponentialHistogram(exp_hist) => {
+                            let mut rec = build_metric_rec(&scope_rec, &metric_name, None);
                             let (records, exemplars) = process_exponential_histogram(
                                 &mut rec,
                                 exp_hist,
@@ -340,10 +376,13 @@ pub async fn handle_otlp_request(
                             );
                             MetricRecords::Json { records, exemplars }
                         }
-                        Data::Summary(summary) => MetricRecords::Json {
-                            records: process_summary(&rec, summary, metadata, &mut prom_meta),
-                            exemplars: vec![],
-                        },
+                        Data::Summary(summary) => {
+                            let rec = build_metric_rec(&scope_rec, &metric_name, None);
+                            MetricRecords::Json {
+                                records: process_summary(&rec, summary, metadata, &mut prom_meta),
+                                exemplars: vec![],
+                            }
+                        }
                     },
                     None => {
                         // a flattened oneof that fails to deserialize turns into
@@ -450,8 +489,17 @@ pub async fn handle_otlp_request(
 
                 let (records, exemplars) = match records {
                     MetricRecords::Json { records, exemplars } => (records, exemplars),
-                    MetricRecords::NumberPoints(points) => {
-                        let exemplars = number_point_exemplar_records(&rec, points);
+                    MetricRecords::NumberPoints { points, sum_attrs } => {
+                        let has_exemplars = points.iter().any(|p| !p.exemplars.is_empty());
+                        let mut materialized_rec: Option<json::Value> = None;
+                        let exemplars = if has_exemplars {
+                            let rec = materialized_rec.get_or_insert_with(|| {
+                                build_metric_rec(&scope_rec, &metric_name, sum_attrs)
+                            });
+                            number_point_exemplar_records(rec, points)
+                        } else {
+                            Vec::new()
+                        };
                         if !stream_executable_pipelines.contains_key(&metric_name) {
                             let stream_param =
                                 StreamParams::new(org_id, &metric_name, StreamType::Metrics);
@@ -474,9 +522,43 @@ pub async fn handle_otlp_request(
                                         &stream_partitioning_map,
                                     )
                                 });
-                        let records = match columnar {
-                            Some(columnar) => append_number_points(columnar, &rec, points),
-                            None => number_point_records(&rec, points),
+                        let records = match (
+                            columnar,
+                            scope_base_labels.as_deref(),
+                            point_labels.as_mut(),
+                        ) {
+                            (Some(columnar), Some(base_labels), Some(scratch)) => {
+                                let rejected = append_number_points_shared(
+                                    columnar,
+                                    base_labels,
+                                    scratch,
+                                    MetricExtras {
+                                        name: &metric_name,
+                                        sum: sum_attrs,
+                                    },
+                                    points,
+                                );
+                                if rejected.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    let rec = materialized_rec.get_or_insert_with(|| {
+                                        build_metric_rec(&scope_rec, &metric_name, sum_attrs)
+                                    });
+                                    number_point_records(rec, rejected)
+                                }
+                            }
+                            (Some(columnar), ..) => {
+                                let rec = materialized_rec.get_or_insert_with(|| {
+                                    build_metric_rec(&scope_rec, &metric_name, sum_attrs)
+                                });
+                                append_number_points(columnar, rec, points)
+                            }
+                            (None, ..) => {
+                                let rec = materialized_rec.get_or_insert_with(|| {
+                                    build_metric_rec(&scope_rec, &metric_name, sum_attrs)
+                                });
+                                number_point_records(rec, points)
+                            }
                         };
                         (records, exemplars)
                     }
@@ -881,13 +963,38 @@ fn prepare_gauge(mut metadata: Metadata, prom_meta: &mut HashMap<String, String>
     );
 }
 
-/// Sets a sum's family metadata and the fields every one of its records carries.
-fn prepare_sum(
-    rec: &mut json::Value,
+fn build_resource_rec(
+    resource: Option<&opentelemetry_proto::tonic::resource::v1::Resource>,
+) -> json::Map<String, json::Value> {
+    let mut map = json::Map::new();
+    if let Some(res) = resource {
+        for attr in &res.attributes {
+            map.insert(format_label_name(&attr.key), get_val(&attr.value.as_ref()));
+        }
+    }
+    map
+}
+
+fn build_metric_rec(
+    scope_rec: &json::Map<String, json::Value>,
+    metric_name: &str,
+    sum_attrs: Option<(&'static str, &'static str)>,
+) -> json::Value {
+    let mut map = scope_rec.clone();
+    map.insert(NAME_LABEL.to_string(), metric_name.into());
+    if let Some((temporality, is_monotonic)) = sum_attrs {
+        map.insert("aggregation_temporality".to_string(), temporality.into());
+        map.insert("is_monotonic".to_string(), is_monotonic.into());
+    }
+    json::Value::Object(map)
+}
+
+/// Sets a sum's family metadata and returns its fixed record fields.
+fn prepare_sum_metadata(
     sum: &Sum,
     mut metadata: Metadata,
     prom_meta: &mut HashMap<String, String>,
-) {
+) -> (&'static str, &'static str) {
     // a sum that can go down is a Prometheus gauge, not a counter
     metadata.metric_type = if sum.is_monotonic {
         MetricType::Counter
@@ -898,8 +1005,10 @@ fn prepare_sum(
         METADATA_LABEL.to_string(),
         json::to_string(&metadata).unwrap(),
     );
-    process_aggregation_temporality(rec, sum.aggregation_temporality);
-    rec["is_monotonic"] = sum.is_monotonic.to_string().into();
+    (
+        aggregation_temporality_str(sum.aggregation_temporality),
+        if sum.is_monotonic { "true" } else { "false" },
+    )
 }
 
 /// Whether a sum that can go down is still stored as a counter and needs its type corrected.
@@ -954,6 +1063,20 @@ fn number_point_exemplar_records(
     rows
 }
 
+/// Writes number data points straight to arrow using shared scope labels, returning rejected ones.
+fn append_number_points_shared<'a>(
+    columnar: &mut ColumnarStream,
+    base_labels: &[(String, String)],
+    scratch: &mut PointLabels,
+    extras: MetricExtras<'_>,
+    data_points: &'a [NumberDataPoint],
+) -> Vec<&'a NumberDataPoint> {
+    data_points
+        .iter()
+        .filter(|point| !append_number_point(columnar, base_labels, Some(extras), point, scratch))
+        .collect()
+}
+
 /// Writes number data points straight to arrow, returning JSON records for those it cannot take.
 fn append_number_points(
     columnar: &mut ColumnarStream,
@@ -963,23 +1086,23 @@ fn append_number_points(
     let Some(base_labels) = columnar_base_labels(rec) else {
         return number_point_records(rec, data_points);
     };
-    let mut scratch = PointLabels {
-        labels: base_labels.clone(),
-        len: base_labels.len(),
-        index: HashMap::new(),
-        base_overwritten: false,
-    };
+    let mut scratch = PointLabels::from_base(&base_labels);
     let rejected: Vec<&NumberDataPoint> = data_points
         .iter()
-        .filter(|point| !append_number_point(columnar, &base_labels, point, &mut scratch))
+        .filter(|point| !append_number_point(columnar, &base_labels, None, point, &mut scratch))
         .collect();
     number_point_records(rec, rejected)
 }
 
 /// The labels every record of a metric starts from, `None` if one is not a plain string label.
 fn columnar_base_labels(rec: &json::Value) -> Option<Vec<(String, String)>> {
-    rec.as_object()?
-        .iter()
+    columnar_base_labels_from_map(rec.as_object()?)
+}
+
+fn columnar_base_labels_from_map(
+    map: &json::Map<String, json::Value>,
+) -> Option<Vec<(String, String)>> {
+    map.iter()
         .map(|(name, value)| match value {
             json::Value::String(value) if name.is_ascii() => Some((name.clone(), value.clone())),
             _ => None,
@@ -991,6 +1114,7 @@ fn columnar_base_labels(rec: &json::Value) -> Option<Vec<(String, String)>> {
 fn append_number_point(
     columnar: &mut ColumnarStream,
     base_labels: &[(String, String)],
+    extras: Option<MetricExtras<'_>>,
     data_point: &NumberDataPoint,
     scratch: &mut PointLabels,
 ) -> bool {
@@ -1003,6 +1127,13 @@ fn append_number_point(
     };
 
     scratch.reset(base_labels);
+    if let Some(extras) = extras {
+        scratch.push(base_labels.len(), NAME_LABEL, extras.name);
+        if let Some((temporality, is_monotonic)) = extras.sum {
+            scratch.push(base_labels.len(), "aggregation_temporality", temporality);
+            scratch.push(base_labels.len(), "is_monotonic", is_monotonic);
+        }
+    }
     for attr in &data_point.attributes {
         let name = format_label_name_cow(&attr.key);
         // `__name__` would move the record to another stream
@@ -1411,14 +1542,17 @@ fn no_recorded_value(flags: u32) -> bool {
     flags & (DataPointFlags::NoRecordedValueMask as u32) != 0
 }
 
-fn process_aggregation_temporality(rec: &mut json::Value, val: i32) {
-    rec["aggregation_temporality"] = match val {
+fn aggregation_temporality_str(val: i32) -> &'static str {
+    match val {
         0 => AggregationTemporality::Unspecified.as_str_name(),
         1 => AggregationTemporality::Delta.as_str_name(),
         2 => AggregationTemporality::Cumulative.as_str_name(),
         _ => AggregationTemporality::Unspecified.as_str_name(),
     }
-    .into();
+}
+
+fn process_aggregation_temporality(rec: &mut json::Value, val: i32) {
+    rec["aggregation_temporality"] = aggregation_temporality_str(val).into();
 }
 
 fn format_response(
@@ -1480,6 +1614,17 @@ mod tests {
     ) -> Vec<serde_json::Value> {
         prepare_gauge(metadata, prom_meta);
         number_point_records(rec, &gauge.data_points)
+    }
+
+    fn prepare_sum(
+        rec: &mut json::Value,
+        sum: &Sum,
+        metadata: Metadata,
+        prom_meta: &mut HashMap<String, String>,
+    ) {
+        let (temporality, is_monotonic) = prepare_sum_metadata(sum, metadata, prom_meta);
+        rec["aggregation_temporality"] = temporality.into();
+        rec["is_monotonic"] = is_monotonic.into();
     }
 
     fn process_sum(
@@ -4040,12 +4185,21 @@ mod tests {
                 ..number_dp(2.0, vec![])
             };
             let points = [stale.clone()];
-            let records = MetricRecords::NumberPoints(&points);
+            let records = MetricRecords::NumberPoints {
+                points: &points,
+                sum_attrs: None,
+            };
             assert!(!records.is_empty());
             assert!(records.only_stale());
 
             let points = [stale, number_dp(1.0, vec![])];
-            assert!(!MetricRecords::NumberPoints(&points).only_stale());
+            assert!(
+                !MetricRecords::NumberPoints {
+                    points: &points,
+                    sum_attrs: None,
+                }
+                .only_stale()
+            );
             assert!(
                 !MetricRecords::Json {
                     records: vec![json!({})],
@@ -4622,5 +4776,89 @@ mod tests {
             status(anyhow::anyhow!("invalid label")),
             http::StatusCode::BAD_REQUEST
         );
+    }
+
+    #[test]
+    fn test_append_number_points_shared_matches_per_metric_path() {
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        use opentelemetry_proto::tonic::resource::v1::Resource;
+
+        let resource = Resource {
+            attributes: vec![
+                string_attr("service.name", "payments"),
+                string_attr("env", "prod"),
+                string_attr("region", "us-east"),
+            ],
+            ..Default::default()
+        };
+        let mut scope_rec = build_resource_rec(Some(&resource));
+        scope_rec.insert("instrumentation_library_name".to_string(), json!("otel-rs"));
+        scope_rec.insert("instrumentation_library_version".to_string(), json!("1.0"));
+        let base_labels = columnar_base_labels_from_map(&scope_rec).unwrap();
+        let mut scratch = PointLabels::from_base(&base_labels);
+
+        let schema = Schema::new(vec![
+            Field::new(NAME_LABEL, DataType::Utf8, true),
+            Field::new("service_name", DataType::Utf8, true),
+            Field::new("env", DataType::Utf8, true),
+            Field::new("region", DataType::Utf8, true),
+            Field::new("instrumentation_library_name", DataType::Utf8, true),
+            Field::new("instrumentation_library_version", DataType::Utf8, true),
+            Field::new("aggregation_temporality", DataType::Utf8, true),
+            Field::new("is_monotonic", DataType::Utf8, true),
+            Field::new("start_time", DataType::Utf8, true),
+            Field::new("flag", DataType::Utf8, true),
+            Field::new(VALUE_LABEL, DataType::Float64, true),
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new(HASH_LABEL, DataType::UInt64, true),
+        ]);
+
+        let cases = [
+            (
+                "cpu_usage",
+                None,
+                vec![
+                    number_point(vec![string_attr("region", "eu-west")], 42.5, 1),
+                    number_point(vec![], 12.0, 2),
+                ],
+            ),
+            (
+                "http_total",
+                Some((aggregation_temporality_str(2), "true")),
+                vec![
+                    number_point(vec![string_attr("env", "staging")], 100.0, 3),
+                    number_point(vec![], 105.0, 4),
+                ],
+            ),
+        ];
+
+        for (metric_name, sum_attrs, points) in cases {
+            let mut shared_col = ColumnarStream::for_schema(&schema).unwrap();
+            let rejected = append_number_points_shared(
+                &mut shared_col,
+                &base_labels,
+                &mut scratch,
+                MetricExtras {
+                    name: metric_name,
+                    sum: sum_attrs,
+                },
+                &points,
+            );
+            assert!(rejected.is_empty(), "{metric_name}");
+
+            let mut direct_col = ColumnarStream::for_schema(&schema).unwrap();
+            let rec = build_metric_rec(&scope_rec, metric_name, sum_attrs);
+            assert!(append_number_points(&mut direct_col, &rec, &points).is_empty());
+
+            let shared_entries = shared_col.into_entries("org", metric_name).unwrap();
+            let direct_entries = direct_col.into_entries("org", metric_name).unwrap();
+            assert_eq!(shared_entries.len(), direct_entries.len());
+            assert_eq!(shared_entries[0].data_size, direct_entries[0].data_size);
+            assert_eq!(
+                shared_entries[0].batch.as_ref().unwrap(),
+                direct_entries[0].batch.as_ref().unwrap(),
+                "{metric_name}"
+            );
+        }
     }
 }

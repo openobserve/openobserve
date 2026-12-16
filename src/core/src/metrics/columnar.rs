@@ -167,6 +167,15 @@ impl ColumnarStream {
     }
 }
 
+/// Per-stream features whose presence forces records through the JSON path.
+struct StreamJsonNeeds<'a> {
+    pipelines: &'a HashMap<String, Vec<ExecutablePipeline>>,
+    user_defined_schema: &'a HashMap<String, Option<HashSet<String>>>,
+    alerts: &'a HashMap<String, Vec<std::sync::Arc<alert::Alert>>>,
+    partitioning: &'a HashMap<String, Vec<StreamPartition>>,
+    sdr_active: bool,
+}
+
 /// Remote write's streams nothing downstream needs as JSON (pipeline, UDS, alert, partition key).
 pub(super) fn plan_columnar_streams(
     org_id: &str,
@@ -204,23 +213,18 @@ pub(super) fn columnar_stream_for(
     stream_alerts_map: &HashMap<String, Vec<std::sync::Arc<alert::Alert>>>,
     stream_partitioning_map: &HashMap<String, Vec<StreamPartition>>,
 ) -> Option<ColumnarStream> {
-    // pattern associations rewrite the JSON records, which the columnar path never builds
-    if cfg!(feature = "enterprise") {
-        return None;
-    }
-    let alert_key = format!("{org_id}/{}/{stream_name}", StreamType::Metrics);
-    let plain = !stream_executable_pipelines
-        .get(stream_name)
-        .is_some_and(|v| !v.is_empty())
-        && !matches!(user_defined_schema_map.get(stream_name), Some(Some(_)))
-        && !stream_alerts_map.contains_key(&alert_key)
-        && stream_partitioning_map
-            .get(stream_name)
-            .is_none_or(|keys| keys.iter().all(|key| key.disabled));
-    if !plain {
-        return None;
-    }
-    ColumnarStream::for_schema(metric_schema_map.get(stream_name)?.schema())
+    columnar_stream_for_checked(
+        org_id,
+        stream_name,
+        metric_schema_map,
+        &StreamJsonNeeds {
+            pipelines: stream_executable_pipelines,
+            user_defined_schema: user_defined_schema_map,
+            alerts: stream_alerts_map,
+            partitioning: stream_partitioning_map,
+            sdr_active: sdr_acts_on(org_id, stream_name),
+        },
+    )
 }
 
 /// Replaces an earlier label of the same formatted name in place, returning its position.
@@ -263,6 +267,50 @@ pub(super) fn find_label<L: LabelPair>(
         );
     }
     index.get(name).copied()
+}
+
+fn columnar_stream_for_checked(
+    org_id: &str,
+    stream_name: &str,
+    metric_schema_map: &HashMap<String, SchemaCache>,
+    needs: &StreamJsonNeeds<'_>,
+) -> Option<ColumnarStream> {
+    if needs.sdr_active {
+        return None;
+    }
+    let alert_key = format!("{org_id}/{}/{stream_name}", StreamType::Metrics);
+    let plain = !needs
+        .pipelines
+        .get(stream_name)
+        .is_some_and(|v| !v.is_empty())
+        && !matches!(needs.user_defined_schema.get(stream_name), Some(Some(_)))
+        && !needs.alerts.contains_key(&alert_key)
+        && needs
+            .partitioning
+            .get(stream_name)
+            .is_none_or(|keys| keys.iter().all(|key| key.disabled));
+    if !plain {
+        return None;
+    }
+    ColumnarStream::for_schema(metric_schema_map.get(stream_name)?.schema())
+}
+
+/// Whether SDR acts on this stream; stays on JSON until the pattern manager initializes.
+#[cfg(feature = "enterprise")]
+fn sdr_acts_on(org_id: &str, stream_name: &str) -> bool {
+    !config::meta::self_reporting::redaction::is_self_reporting_stream(
+        org_id,
+        stream_name,
+        StreamType::Metrics,
+    ) && match o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER.get() {
+        Some(manager) => manager.has_stream_associations(org_id, StreamType::Metrics, stream_name),
+        None => true,
+    }
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn sdr_acts_on(_org_id: &str, _stream_name: &str) -> bool {
+    false
 }
 
 /// The label half of what `estimate_json_bytes` counts, shared by every sample of a series.
@@ -531,5 +579,86 @@ mod tests {
             );
             assert!(keys.contains(&expected), "{ts}");
         }
+    }
+
+    #[test]
+    fn test_columnar_stream_for_checked_gates_on_sdr_association() {
+        let mut schemas = HashMap::new();
+        schemas.insert(
+            "http_requests".to_string(),
+            SchemaCache::new(columnar_schema(&[NAME_LABEL, "instance"]).as_ref().clone()),
+        );
+        let pipelines = HashMap::new();
+        let uds = HashMap::new();
+        let alerts = HashMap::new();
+        let partitioning = HashMap::new();
+
+        for (sdr_active, expect_some) in [(false, true), (true, false)] {
+            let needs = StreamJsonNeeds {
+                pipelines: &pipelines,
+                user_defined_schema: &uds,
+                alerts: &alerts,
+                partitioning: &partitioning,
+                sdr_active,
+            };
+            let result = columnar_stream_for_checked("nexus", "http_requests", &schemas, &needs);
+            assert_eq!(result.is_some(), expect_some, "sdr_active={sdr_active}");
+        }
+
+        // Public entrypoint takes the fast path when no SDR association is active.
+        #[cfg(not(feature = "enterprise"))]
+        assert!(
+            columnar_stream_for(
+                "nexus",
+                "http_requests",
+                &schemas,
+                &pipelines,
+                &uds,
+                &alerts,
+                &partitioning,
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn test_columnar_and_json_paths_match_hash_with_exemplars_label() {
+        use config::meta::promql::EXEMPLARS_LABEL;
+        use datafusion::arrow::datatypes::UInt64Type;
+
+        let labels = [
+            (NAME_LABEL.to_string(), "requests_total".to_string()),
+            (EXEMPLARS_LABEL.to_string(), "on".to_string()),
+        ];
+        let schema = columnar_schema(&[NAME_LABEL, EXEMPLARS_LABEL]);
+        let mut columnar = ColumnarStream::for_schema(&schema).unwrap();
+        let label_bytes = columnar.resolve_columns(&labels).unwrap();
+        let series_hash = crate::metrics::signature_of_series_labels(&labels);
+        columnar.append(
+            &labels,
+            label_bytes,
+            Some(1.0),
+            1_700_000_000_000_000,
+            series_hash,
+        );
+        let entries = columnar.into_entries("nexus", "requests_total").unwrap();
+        let batch = entries[0].batch.as_ref().unwrap();
+        let hash_col = batch
+            .column_by_name(HASH_LABEL)
+            .unwrap()
+            .as_primitive::<UInt64Type>();
+
+        let mut json_record = json::Map::new();
+        for (k, v) in &labels {
+            json_record.insert(k.clone(), json::Value::String(v.clone()));
+        }
+        json_record.insert(VALUE_LABEL.to_string(), json::json!(1.0));
+        json_record.insert(
+            TIMESTAMP_COL_NAME.to_string(),
+            json::json!(1_700_000_000_000_000_i64),
+        );
+        let json_hash =
+            crate::metrics::signature_without_labels(&json_record, &[VALUE_LABEL, EXEMPLARS_LABEL]);
+        assert_eq!(hash_col.value(0), json_hash);
     }
 }

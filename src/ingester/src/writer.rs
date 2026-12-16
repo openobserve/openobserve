@@ -145,6 +145,26 @@ fn stream_bucket_indices(org_id: &str, stream_name: &str) -> Vec<usize> {
     indices
 }
 
+async fn send_rotate_to_bucket(bucket: &RwMap<WriterKey, Arc<Writer>>) {
+    // Drop the map read guard before awaiting `.send()` so channel backpressure cannot stall
+    // WRITERS.
+    let queues: Vec<_> = {
+        let guard = bucket.read().await;
+        guard
+            .values()
+            .map(|r| (r.idx, Arc::clone(&r.write_queue)))
+            .collect()
+    };
+    for (idx, queue) in queues {
+        if let Err(e) = queue
+            .send((WriterSignal::Rotate, crate::ProcessedBatch::empty(), false))
+            .await
+        {
+            log::error!("[INGESTER:MEM:{idx}] writer queue rotate error: {e}");
+        }
+    }
+}
+
 /// Get a writer for a given org_id and stream_type
 pub async fn get_writer(
     thread_id: usize,
@@ -252,16 +272,7 @@ pub(crate) async fn memtable_min_ts(
 
 pub async fn check_ttl() -> Result<()> {
     for w in WRITERS.iter() {
-        let w = w.read().await;
-        for r in w.values() {
-            if let Err(e) = r
-                .write_queue
-                .send((WriterSignal::Rotate, crate::ProcessedBatch::empty(), false))
-                .await
-            {
-                log::error!("[INGESTER:MEM:{}] writer queue rotate error: {e}", r.idx);
-            }
-        }
+        send_rotate_to_bucket(w).await;
     }
     Ok(())
 }
@@ -864,5 +875,59 @@ mod tests {
         let new_wal = writer.wal.read().await.path().clone();
         let _ = std::fs::remove_file(old_wal);
         let _ = std::fs::remove_file(new_wal);
+    }
+
+    #[tokio::test]
+    async fn test_check_ttl_drops_writers_lock_before_send_backpressure() {
+        let dir = tempfile::tempdir().unwrap();
+        let wal_path = dir.path().join("ttl_backpressure.wal");
+        let (wal_writer, _) = WalWriter::new(wal_path.as_path(), 0, 4096, None).unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send((WriterSignal::Produce, crate::ProcessedBatch::empty(), false))
+            .unwrap();
+
+        let key = WriterKey::new_replay("ttl_lock_org", "logs");
+        let writer = Arc::new(Writer {
+            idx: 0,
+            key: key.clone(),
+            wal: Arc::new(RwLock::new(wal_writer)),
+            memtable: Arc::new(RwLock::new(MemTable::new())),
+            next_seq: AtomicU64::new(1),
+            created_at: AtomicI64::new(0),
+            write_queue: Arc::new(tx),
+        });
+
+        let bucket = Arc::new(RwMap::default());
+        bucket.write().await.insert(key, Arc::clone(&writer));
+
+        let bucket_for_task = Arc::clone(&bucket);
+        let rotate_task = tokio::spawn(async move {
+            send_rotate_to_bucket(&bucket_for_task).await;
+        });
+
+        for _ in 0..1000 {
+            if Arc::strong_count(&writer.write_queue) >= 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            Arc::strong_count(&writer.write_queue) >= 2,
+            "send_rotate_to_bucket did not clone sender"
+        );
+        assert!(
+            !rotate_task.is_finished(),
+            "send_rotate_to_bucket should be blocked on full channel"
+        );
+        assert!(
+            bucket.try_write().is_ok(),
+            "WRITERS bucket read lock must be released before awaiting send()"
+        );
+
+        let (first_sig, ..) = rx.recv().await.unwrap();
+        assert!(matches!(first_sig, WriterSignal::Produce));
+        let (second_sig, ..) = rx.recv().await.unwrap();
+        assert!(matches!(second_sig, WriterSignal::Rotate));
+        rotate_task.await.unwrap();
     }
 }

@@ -30,6 +30,7 @@ pub fn sum64(key: &str) -> u64 {
 /// back to `DefaultHasher` when the `gxhash` cargo feature is off — the
 /// fallback exists for archs like Raspberry Pi that lack AES; production
 /// builds always have it on).
+#[inline]
 pub fn sum64_bytes(bytes: &[u8]) -> u64 {
     gxhash::sum64_bytes(bytes)
 }

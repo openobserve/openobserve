@@ -933,6 +933,9 @@ pub fn convert_json_to_record_batch(
     // Cache data types for faster access
     let data_types: Vec<&DataType> = schema.fields().iter().map(|f| f.data_type()).collect();
 
+    // Reuse field presence flags across rows to avoid per-row heap allocation
+    let mut field_present = vec![false; num_fields];
+
     // Single-pass traversal with bitmap for present fields
     for record in data.iter() {
         let obj = match record.as_object() {
@@ -942,8 +945,7 @@ pub fn convert_json_to_record_batch(
             }
         };
 
-        // Use bitmap to track present fields (more efficient than HashSet)
-        let mut field_present = vec![false; num_fields];
+        field_present.fill(false);
 
         // Process all fields present in this record
         for (key, value) in obj.iter() {
@@ -3246,5 +3248,58 @@ mod test {
             col.as_any().downcast_ref::<StringArray>().unwrap().value(0),
             "hello"
         );
+    }
+
+    #[test]
+    fn test_convert_json_to_record_batch_reuses_presence_flags_across_sparse_rows() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("a", DataType::Utf8, true),
+            Field::new("b", DataType::Int64, true),
+            Field::new("c", DataType::Float64, true),
+            Field::new("d", DataType::Boolean, true),
+        ]));
+        let rows: Vec<Arc<serde_json::Value>> = vec![
+            Arc::new(serde_json::json!({"a": "first", "b": 1, "c": 1.5, "d": true})),
+            Arc::new(serde_json::json!({"b": 2})),
+            Arc::new(serde_json::json!({})),
+            Arc::new(serde_json::json!({"a": null, "c": 3.25, "d": false})),
+        ];
+        let batch = convert_json_to_record_batch(&schema, &rows).unwrap();
+        assert_eq!(batch.num_rows(), 4);
+
+        let a = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert_eq!(a.value(0), "first");
+        assert!(a.is_null(1) && a.is_null(2) && a.is_null(3));
+
+        let b = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        assert_eq!(b.value(0), 1);
+        assert_eq!(b.value(1), 2);
+        assert!(b.is_null(2) && b.is_null(3));
+
+        let c = batch
+            .column(2)
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        assert_eq!(c.value(0), 1.5);
+        assert!(c.is_null(1) && c.is_null(2));
+        assert_eq!(c.value(3), 3.25);
+
+        let d = batch
+            .column(3)
+            .as_any()
+            .downcast_ref::<BooleanArray>()
+            .unwrap();
+        assert!(d.value(0));
+        assert!(d.is_null(1) && d.is_null(2));
+        assert!(!d.value(3));
     }
 }

@@ -17,7 +17,7 @@
 use std::hash::{Hash, Hasher};
 use std::{
     collections::{HashMap, HashSet},
-    sync::LazyLock as Lazy,
+    sync::{Arc, LazyLock as Lazy},
     time::{Duration, Instant},
 };
 
@@ -51,7 +51,7 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 use tokio_util::sync::CancellationToken;
 use transform::{
-    QUERY_FUNCTIONS, apply_vrl_fn_checked, compile_vrl_function,
+    QUERY_FUNCTIONS, VrlBatchContext, apply_vrl_fn_with_context, compile_vrl_function,
     js::{JSRuntimeConfig, apply_js_fn, compile_js_function},
 };
 use usage_reporting::publish_error;
@@ -147,7 +147,7 @@ impl BatchBuffer {
 
     fn add_records(&mut self, new_records: Vec<json::Value>) {
         for record in new_records {
-            self.total_bytes += record.to_string().len();
+            self.total_bytes += serialized_json_len(&record);
             self.records.push(record);
         }
     }
@@ -179,7 +179,7 @@ static DYNAMIC_STREAM_NAME_PATTERN: Lazy<regex::Regex> =
 /// Enum to represent compiled function runtime (VRL or JS)
 #[derive(Clone, Debug)]
 pub enum CompiledFunctionRuntime {
-    VRL(Box<VRLResultResolver>, bool), // (resolver, is_result_array)
+    VRL(Arc<VRLResultResolver>, bool), // (resolver, is_result_array)
     JS(JSRuntimeConfig, bool),         // (js_config, is_result_array)
 }
 
@@ -224,7 +224,7 @@ impl PipelineExt for Pipeline {
                         .unwrap();
                     registry.finish_load();
                     CompiledFunctionRuntime::VRL(
-                        Box::new(VRLResultResolver {
+                        Arc::new(VRLResultResolver {
                             program: vrl_runtime_config.program,
                             fields: vrl_runtime_config.fields,
                         }),
@@ -288,54 +288,14 @@ impl PipelineExt for Workflow {
 pub struct ExecutablePipeline {
     pub id: String,
     pub version: i32,
-    name: String,
-    is_realtime: bool,
-    source_node_id: String,
-    sorted_nodes: Vec<String>,
-    function_map: HashMap<String, CompiledFunctionRuntime>,
-    node_map: HashMap<String, ExecutableNode>,
-    /// Parallel to `node_map`: per node, the targets grouped by the `source_handle` they
-    /// leave from. Kept out of `ExecutableNode.children` because that must stay the full
-    /// handle-blind fan-out that topological sort and the leaf checks depend on.
-    handle_children: HashMap<String, Vec<(String, Vec<String>)>>,
     pub kind: PipelineKind,
-}
-
-impl MemorySize for ExecutablePipeline {
-    fn mem_size(&self) -> usize {
-        std::mem::size_of::<ExecutablePipeline>()
-            + self.id.mem_size()
-            + self.name.mem_size()
-            + self.is_realtime.mem_size()
-            + self.source_node_id.mem_size()
-            + self.sorted_nodes.mem_size()
-            + self.function_map.mem_size()
-            + self.node_map.mem_size()
-            + self.handle_children.mem_size()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ExecutableNode {
-    id: String,
-    node_data: NodeData,
-    children: Vec<String>,
-    is_disabled: bool,
-}
-
-impl MemorySize for ExecutableNode {
-    fn mem_size(&self) -> usize {
-        std::mem::size_of::<ExecutableNode>()
-            + self.id.mem_size()
-            + self.node_data.mem_size()
-            + self.children.mem_size()
-            + self.is_disabled.mem_size()
-    }
+    inner: Arc<ExecutablePipelineInner>,
 }
 
 impl ExecutablePipeline {
     pub fn contains_llm_evaluation_node(&self) -> bool {
-        self.node_map
+        self.inner
+            .node_map
             .values()
             .any(|node| matches!(node.node_data, NodeData::LlmEvaluation(_)))
     }
@@ -430,14 +390,16 @@ impl ExecutablePipeline {
         Ok(Self {
             id: pipeline.id.to_string(),
             version: pipeline.version,
-            name: pipeline.name.to_string(),
-            is_realtime: pipeline.source.is_realtime(),
-            source_node_id,
-            node_map,
-            sorted_nodes,
-            function_map,
-            handle_children: HashMap::new(), // pipelines have no output handles
             kind: pipeline.kind.clone(),
+            inner: Arc::new(ExecutablePipelineInner {
+                name: pipeline.name.to_string(),
+                is_realtime: pipeline.source.is_realtime(),
+                source_node_id,
+                node_map,
+                sorted_nodes,
+                function_map,
+                handle_children: HashMap::new(), // pipelines have no output handles
+            }),
         })
     }
 
@@ -527,14 +489,16 @@ impl ExecutablePipeline {
         Ok(Self {
             id: workflow.id.to_string(),
             version: 0,
-            name: workflow.name.to_string(),
-            source_node_id,
-            node_map,
-            sorted_nodes,
-            function_map,
-            handle_children,
-            is_realtime: false,
             kind: PipelineKind::User,
+            inner: Arc::new(ExecutablePipelineInner {
+                name: workflow.name.to_string(),
+                source_node_id,
+                node_map,
+                sorted_nodes,
+                function_map,
+                handle_children,
+                is_realtime: false,
+            }),
         })
     }
 
@@ -545,7 +509,7 @@ impl ExecutablePipeline {
         stream_name: Option<String>,
     ) -> Result<HashMap<StreamParams, Vec<(usize, Value)>>> {
         let batch_size = records.len();
-        let pipeline_name = self.name.clone();
+        let pipeline_name = self.inner.name.clone();
         // Unique invocation ID to correlate logs across concurrent pipeline runs
         let inv_id = &format!("{:08x}", rand::random::<u32>());
         // Gated detailed timing logs (ZO_PRINT_KEY_EVENT). Per-batch / per-node only,
@@ -564,7 +528,7 @@ impl ExecutablePipeline {
         let source_stream_params = self.get_source_stream_params();
         let source_size: f64 = records
             .iter()
-            .map(|record| record.to_string().len() as f64)
+            .map(|record| serialized_json_len(record) as f64)
             .sum::<f64>()
             / config::SIZE_IN_MB;
 
@@ -574,7 +538,7 @@ impl ExecutablePipeline {
                 self.id,
                 pipeline_name,
                 stream_name,
-                self.sorted_nodes.len(),
+                self.inner.sorted_nodes.len(),
                 self.num_of_func(),
             );
         }
@@ -590,18 +554,18 @@ impl ExecutablePipeline {
         let mut node_senders = HashMap::new();
         let mut node_receivers = HashMap::new();
 
-        for node_id in &self.sorted_nodes {
+        for node_id in &self.inner.sorted_nodes {
             let (sender, receiver) = channel::<PipelineItem>(batch_size);
             node_senders.insert(node_id.to_string(), sender);
             node_receivers.insert(node_id.to_string(), receiver);
         }
 
         // Spawn tasks for each node
-        let mut node_tasks = Vec::with_capacity(self.sorted_nodes.len());
-        for (idx, node_id) in self.sorted_nodes.iter().enumerate() {
+        let mut node_tasks = Vec::with_capacity(self.inner.sorted_nodes.len());
+        for (idx, node_id) in self.inner.sorted_nodes.iter().enumerate() {
             let pl_id_cp = self.id.to_string();
             let org_id_cp = org_id.to_string();
-            let node = self.node_map.get(node_id).unwrap().clone();
+            let node = self.inner.node_map.get(node_id).unwrap().clone();
             let node_receiver = node_receivers.remove(node_id).unwrap();
             let child_senders: Vec<_> = node
                 .children
@@ -611,7 +575,7 @@ impl ExecutablePipeline {
             let result_sender_cp = node.children.is_empty().then_some(result_sender.clone());
             let error_sender_cp = error_sender.clone();
             let function_runtime: Option<CompiledFunctionRuntime> =
-                self.function_map.get(node_id).cloned();
+                self.inner.function_map.get(node_id).cloned();
             let pipeline_name = pipeline_name.clone();
             let pipeline_kind = self.kind.clone();
             let stream_name = stream_name.clone();
@@ -625,7 +589,7 @@ impl ExecutablePipeline {
             // TODO: check if this is actually used, or no longer needed
             let _leaf_dest_stream = if matches!(&node.node_data, NodeData::LlmEvaluation(_)) {
                 node.children.iter().find_map(|child_id| {
-                    self.node_map.get(child_id).and_then(|child_node| {
+                    self.inner.node_map.get(child_id).and_then(|child_node| {
                         if let NodeData::Stream(sp) = &child_node.node_data {
                             Some(sp.clone())
                         } else {
@@ -654,7 +618,7 @@ impl ExecutablePipeline {
                 status_only_http_errors: false,
                 cancel: None,
                 flatten_records: true, // ingest depends on flattened records
-                ingest_other_types: self.is_realtime,
+                ingest_other_types: self.inner.is_realtime,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -704,7 +668,7 @@ impl ExecutablePipeline {
         });
 
         // task to collect errors
-        let mut pipeline_error = PipelineError::new(&self.id, &self.name);
+        let mut pipeline_error = PipelineError::new(&self.id, &self.inner.name);
         let inv_id_for_errors = inv_id.clone();
         let error_task = tokio::spawn(async move {
             log::debug!("[Pipeline] [inv={inv_id_for_errors}]: starts error collecting job");
@@ -724,10 +688,10 @@ impl ExecutablePipeline {
 
         // Send records to the source node to begin processing
         let flattened = {
-            let source_node = self.node_map.get(&self.source_node_id).unwrap();
+            let source_node = self.inner.node_map.get(&self.inner.source_node_id).unwrap();
             matches!(&source_node.node_data, NodeData::Stream(stream_params) if stream_params.stream_type == StreamType::Metrics)
         };
-        let source_sender = node_senders.remove(&self.source_node_id).unwrap();
+        let source_sender = node_senders.remove(&self.inner.source_node_id).unwrap();
         for (idx, record) in records.into_iter().enumerate() {
             let pipeline_item = PipelineItem {
                 idx,
@@ -796,7 +760,7 @@ impl ExecutablePipeline {
         // Histogram metrics (always on): realtime pipeline batch execution time (ms)
         // and batch size, labeled by pipeline so latency can be attributed per pipeline.
         let elapsed_secs = batch_start.elapsed().as_secs_f64();
-        if self.is_realtime {
+        if self.inner.is_realtime {
             metrics::PIPELINE_EXEC_TIME_MS
                 .with_label_values(&[org_id, &self.id])
                 .observe(elapsed_secs * 1000.0);
@@ -856,7 +820,7 @@ impl ExecutablePipeline {
         options: WorkflowRunOptions,
     ) -> Result<WorkflowResult> {
         let batch_size = records.len();
-        let pipeline_name = self.name.clone();
+        let pipeline_name = self.inner.name.clone();
         // Unique invocation ID to correlate logs across concurrent pipeline runs
         let inv_id = &format!("{:08x}", rand::random::<u32>());
         let batch_start = Instant::now();
@@ -868,7 +832,7 @@ impl ExecutablePipeline {
         // pipeline. Usage is reported at the end with the real pipeline response time.
         let source_size: f64 = records
             .iter()
-            .map(|record| record.to_string().len() as f64)
+            .map(|record| serialized_json_len(record) as f64)
             .sum::<f64>()
             / config::SIZE_IN_MB;
 
@@ -887,7 +851,7 @@ impl ExecutablePipeline {
         let mut node_senders = HashMap::new();
         let mut node_receivers = HashMap::new();
 
-        for node_id in &self.sorted_nodes {
+        for node_id in &self.inner.sorted_nodes {
             let (sender, receiver) = channel::<PipelineItem>(batch_size);
             node_senders.insert(node_id.to_string(), sender);
             node_receivers.insert(node_id.to_string(), receiver);
@@ -895,10 +859,10 @@ impl ExecutablePipeline {
 
         // Spawn tasks for each node
         let mut tasks = tokio::task::JoinSet::new();
-        for (idx, node_id) in self.sorted_nodes.iter().enumerate() {
+        for (idx, node_id) in self.inner.sorted_nodes.iter().enumerate() {
             let pl_id_cp = self.id.to_string();
             let org_id_cp = org_id.to_string();
-            let node = self.node_map.get(node_id).unwrap().clone();
+            let node = self.inner.node_map.get(node_id).unwrap().clone();
             let node_receiver = node_receivers.remove(node_id).unwrap();
             let child_senders: Vec<_> = node
                 .children
@@ -910,7 +874,7 @@ impl ExecutablePipeline {
             let inputs_sender_cp = inputs_sender.clone();
             let outputs_sender_cp = outputs_sender.clone();
             let function_runtime: Option<CompiledFunctionRuntime> =
-                self.function_map.get(node_id).cloned();
+                self.inner.function_map.get(node_id).cloned();
             let pipeline_name = pipeline_name.clone();
             let inv_id_cp = inv_id.to_string();
 
@@ -918,7 +882,7 @@ impl ExecutablePipeline {
             // TODO: check if this is actually used, or no longer needed
             let _leaf_dest_stream = if matches!(&node.node_data, NodeData::LlmEvaluation(_)) {
                 node.children.iter().find_map(|child_id| {
-                    self.node_map.get(child_id).and_then(|child_node| {
+                    self.inner.node_map.get(child_id).and_then(|child_node| {
                         if let NodeData::Stream(sp) = &child_node.node_data {
                             Some(sp.clone())
                         } else {
@@ -958,6 +922,7 @@ impl ExecutablePipeline {
                 outputs_sender: Some(outputs_sender_cp),
             };
             let handle_routes = self
+                .inner
                 .handle_children
                 .get(node_id)
                 .map(|handles| {
@@ -1004,7 +969,7 @@ impl ExecutablePipeline {
         });
 
         // task to collect errors
-        let mut pipeline_error = PipelineError::new(&self.id, &self.name);
+        let mut pipeline_error = PipelineError::new(&self.id, &self.inner.name);
         let inv_id_for_errors = inv_id.clone();
         tasks.spawn(async move {
             log::debug!("[Workflow] [inv={inv_id_for_errors}]: starts error collecting job");
@@ -1036,7 +1001,7 @@ impl ExecutablePipeline {
 
         // Send records to the source node to begin processing
         let flattened = {
-            let source_node = self.node_map.get(&self.source_node_id).unwrap();
+            let source_node = self.inner.node_map.get(&self.inner.source_node_id).unwrap();
             matches!(&source_node.node_data, NodeData::Stream(stream_params) if stream_params.stream_type == StreamType::Metrics)
         };
         let source_sender = match from_node {
@@ -1046,7 +1011,7 @@ impl ExecutablePipeline {
                 };
                 node
             }
-            None => node_senders.remove(&self.source_node_id).unwrap(),
+            None => node_senders.remove(&self.inner.source_node_id).unwrap(),
         };
         for (idx, record) in records.into_iter().enumerate() {
             let pipeline_item = PipelineItem {
@@ -1168,7 +1133,8 @@ impl ExecutablePipeline {
     }
 
     pub fn get_all_destination_streams(&self) -> Vec<StreamParams> {
-        self.node_map
+        self.inner
+            .node_map
             .values()
             .filter_map(|exec_node| {
                 if exec_node.children.is_empty() {
@@ -1185,14 +1151,16 @@ impl ExecutablePipeline {
     }
 
     pub fn num_of_func(&self) -> usize {
-        self.node_map
+        self.inner
+            .node_map
             .values()
             .filter(|exec_node| matches!(exec_node.node_data, NodeData::Function(_)))
             .count()
     }
 
     pub fn function_names(&self) -> impl Iterator<Item = &str> {
-        self.node_map
+        self.inner
+            .node_map
             .values()
             .filter_map(|exec_node| match &exec_node.node_data {
                 NodeData::Function(func_params) => Some(func_params.name.as_str()),
@@ -1205,12 +1173,23 @@ impl ExecutablePipeline {
     }
 
     pub fn get_pipeline_name(&self) -> &str {
-        &self.name
+        &self.inner.name
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_compiled_state_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
     }
 
     fn get_source_stream_params(&self) -> StreamParams {
         // source_node_id must exist in node_map
-        match &self.node_map.get(&self.source_node_id).unwrap().node_data {
+        match &self
+            .inner
+            .node_map
+            .get(&self.inner.source_node_id)
+            .unwrap()
+            .node_data
+        {
             NodeData::Stream(stream_params) => stream_params.clone(),
             NodeData::Query(derived_stream) => StreamParams::new(
                 &derived_stream.org_id,
@@ -1220,6 +1199,46 @@ impl ExecutablePipeline {
             _ => unreachable!(), // compile admits only a Stream or Query source node
         }
     }
+}
+
+impl MemorySize for ExecutablePipeline {
+    fn mem_size(&self) -> usize {
+        std::mem::size_of::<ExecutablePipeline>() + self.id.mem_size() + self.inner.mem_size()
+    }
+}
+
+#[derive(Debug)]
+struct ExecutablePipelineInner {
+    name: String,
+    is_realtime: bool,
+    source_node_id: String,
+    sorted_nodes: Vec<String>,
+    function_map: HashMap<String, CompiledFunctionRuntime>,
+    node_map: HashMap<String, ExecutableNode>,
+    /// Per-node targets grouped by `source_handle`; kept separate from `ExecutableNode.children`
+    /// because topological sort and leaf checks depend on the full handle-blind fan-out.
+    handle_children: HashMap<String, Vec<(String, Vec<String>)>>,
+}
+
+impl MemorySize for ExecutablePipelineInner {
+    fn mem_size(&self) -> usize {
+        std::mem::size_of::<ExecutablePipelineInner>()
+            + self.name.mem_size()
+            + self.is_realtime.mem_size()
+            + self.source_node_id.mem_size()
+            + self.sorted_nodes.mem_size()
+            + self.function_map.mem_size()
+            + self.node_map.mem_size()
+            + self.handle_children.mem_size()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ExecutableNode {
+    id: String,
+    node_data: NodeData,
+    children: Vec<String>,
+    is_disabled: bool,
 }
 
 impl ExecutableNode {
@@ -1246,6 +1265,16 @@ impl ExecutableNode {
     }
 }
 
+impl MemorySize for ExecutableNode {
+    fn mem_size(&self) -> usize {
+        std::mem::size_of::<ExecutableNode>()
+            + self.id.mem_size()
+            + self.node_data.mem_size()
+            + self.children.mem_size()
+            + self.is_disabled.mem_size()
+    }
+}
+
 impl std::fmt::Display for ExecutableNode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.node_data {
@@ -1268,6 +1297,19 @@ struct PipelineItem {
     idx: usize,
     record: Value,
     flattened: bool,
+}
+
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -2029,6 +2071,7 @@ async fn process_function_node(
         .stream_name
         .clone()
         .unwrap_or_else(|| "pipeline".to_string());
+    let mut vrl_batch_ctx = None;
     let mut result_array_records = Vec::new();
     while let Some(pipeline_item) = channels.receiver.recv().await {
         channels
@@ -2087,9 +2130,13 @@ async fn process_function_node(
                         // Single record processing with VRL
 
                         let vrl_timer = Instant::now();
-                        let (res, failure) = apply_vrl_fn_checked(
+                        let ctx = vrl_batch_ctx.get_or_insert_with(|| {
+                            VrlBatchContext::new(&metadata.org_id, &stream_name)
+                        });
+                        let (res, failure) = apply_vrl_fn_with_context(
                             &mut vrl_runtime_state,
                             vrl_resolver,
+                            ctx,
                             record,
                             &metadata.org_id,
                             std::slice::from_ref(&stream_name),
@@ -2216,9 +2263,12 @@ async fn process_function_node(
             CompiledFunctionRuntime::VRL(vrl_resolver, true) => {
                 // VRL result array processing
                 let vrl_arr_timer = Instant::now();
-                let (res, failure) = apply_vrl_fn_checked(
+                let ctx = vrl_batch_ctx
+                    .get_or_insert_with(|| VrlBatchContext::new(&metadata.org_id, &stream_name));
+                let (res, failure) = apply_vrl_fn_with_context(
                     &mut vrl_runtime_state,
                     vrl_resolver,
+                    ctx,
                     json::Value::Array(result_array_records),
                     &metadata.org_id,
                     std::slice::from_ref(&stream_name),
@@ -2255,7 +2305,7 @@ async fn process_function_node(
                         res
                     }
                 };
-                let Some(result_arr) = result.as_array() else {
+                let Value::Array(result_arr) = result else {
                     if let Err(send_err) = channels
                         .error_sender
                         .send((
@@ -2276,14 +2326,14 @@ async fn process_function_node(
                     return count;
                 };
                 // since apply_vrl_fn can produce unflattened data
-                for record in result_arr.iter() {
+                for record in result_arr {
                     // use usize::MAX as a flag to disregard original_value
-                    channels.send_output(&metadata, &node.id, record).await;
+                    channels.send_output(&metadata, &node.id, &record).await;
                     send_to_children(
                         &mut channels.child_senders,
                         PipelineItem {
                             idx: usize::MAX,
-                            record: record.clone(),
+                            record,
                             flattened: false,
                         },
                         "FunctionNode",
@@ -2328,16 +2378,15 @@ async fn process_function_node(
                         res
                     }
                 };
-                // Process result array
-                if let Some(result_arr) = result.as_array() {
-                    for record in result_arr.iter() {
+                if let Value::Array(result_arr) = result {
+                    for record in result_arr {
                         // use usize::MAX as a flag to disregard original_value
-                        channels.send_output(&metadata, &node.id, record).await;
+                        channels.send_output(&metadata, &node.id, &record).await;
                         send_to_children(
                             &mut channels.child_senders,
                             PipelineItem {
                                 idx: usize::MAX,
-                                record: record.clone(),
+                                record,
                                 flattened: false,
                             },
                             "FunctionNode",
@@ -3321,22 +3370,21 @@ async fn send_to_children(
     item: PipelineItem,
     node_type: &str,
 ) {
-    if child_senders.len() == 1 {
-        // HACK to avoid cloning
-        if let Err(send_err) = child_senders[0].send(item).await {
+    let Some((last, rest)) = child_senders.split_last_mut() else {
+        return;
+    };
+    for child_sender in rest {
+        if let Err(send_err) = child_sender.send(item.clone()).await {
             log::error!(
                 "[Pipeline]: {node_type} errors sending record to its children caused by: {send_err}"
             );
+            return;
         }
-    } else {
-        for child_sender in child_senders.iter_mut() {
-            if let Err(send_err) = child_sender.send(item.clone()).await {
-                log::error!(
-                    "[Pipeline]: {node_type} errors sending record to its children caused by: {send_err}"
-                );
-                break;
-            }
-        }
+    }
+    if let Err(send_err) = last.send(item).await {
+        log::error!(
+            "[Pipeline]: {node_type} errors sending record to its children caused by: {send_err}"
+        );
     }
 }
 
@@ -3434,6 +3482,12 @@ fn resolve_stream_name(haystack: &str, record: &Value) -> Result<String> {
     Ok(result)
 }
 
+fn serialized_json_len(value: &json::Value) -> usize {
+    let mut counter = ByteCounter(0);
+    let _ = serde_json::to_writer(&mut counter, value);
+    counter.0
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -3508,14 +3562,16 @@ mod tests {
         let pipeline = ExecutablePipeline {
             id: "pipe-1".to_string(),
             version: 0,
-            name: "__eval__job".to_string(),
-            is_realtime: false,
-            source_node_id: "input".to_string(),
-            sorted_nodes: vec!["eval".to_string()],
-            function_map: HashMap::new(),
-            node_map,
-            handle_children: HashMap::new(),
             kind: PipelineKind::User,
+            inner: Arc::new(ExecutablePipelineInner {
+                name: "__eval__job".to_string(),
+                is_realtime: false,
+                source_node_id: "input".to_string(),
+                sorted_nodes: vec!["eval".to_string()],
+                function_map: HashMap::new(),
+                node_map,
+                handle_children: HashMap::new(),
+            }),
         };
 
         assert!(pipeline.contains_llm_evaluation_node());
@@ -3904,7 +3960,7 @@ mod tests {
             fields: fields.clone(),
         };
 
-        let runtime = CompiledFunctionRuntime::VRL(Box::new(vrl_resolver), false);
+        let runtime = CompiledFunctionRuntime::VRL(Arc::new(vrl_resolver), false);
 
         // Test pattern matching
         match runtime {
@@ -3943,7 +3999,7 @@ mod tests {
             program: vrl_config.program,
             fields,
         };
-        let vrl_runtime = CompiledFunctionRuntime::VRL(Box::new(vrl_resolver), true);
+        let vrl_runtime = CompiledFunctionRuntime::VRL(Arc::new(vrl_resolver), true);
         match vrl_runtime {
             CompiledFunctionRuntime::VRL(_, is_result_array) => {
                 assert!(is_result_array, "VRL result array flag should be true");
@@ -4338,7 +4394,7 @@ mod tests {
             .unwrap()
             .program;
         let runtime = CompiledFunctionRuntime::VRL(
-            Box::new(VRLResultResolver {
+            Arc::new(VRLResultResolver {
                 program,
                 fields: vec![],
             }),
@@ -4516,14 +4572,16 @@ mod tests {
         let pipeline = ExecutablePipeline {
             id: "pipe-1".to_string(),
             version: 0,
-            name: "to-table".to_string(),
-            is_realtime: false,
-            source_node_id: "query".to_string(),
-            sorted_nodes: vec!["query".to_string(), "table".to_string()],
-            function_map: HashMap::new(),
-            node_map,
-            handle_children: HashMap::new(),
             kind: PipelineKind::User,
+            inner: Arc::new(ExecutablePipelineInner {
+                name: "to-table".to_string(),
+                is_realtime: false,
+                source_node_id: "query".to_string(),
+                sorted_nodes: vec!["query".to_string(), "table".to_string()],
+                function_map: HashMap::new(),
+                node_map,
+                handle_children: HashMap::new(),
+            }),
         };
         let records = vec![
             json::json!({"_timestamp": 1, "user": "a"}),
@@ -4605,7 +4663,7 @@ mod tests {
             .await
             .expect("should build executable pipeline from a partial workflow graph");
 
-        assert_eq!(executable.source_node_id, "trigger-1");
+        assert_eq!(executable.inner.source_node_id, "trigger-1");
     }
 
     #[tokio::test]
@@ -4630,7 +4688,7 @@ mod tests {
             .await
             .expect("currently succeeds instead of erroring on a trigger-less graph");
 
-        assert_eq!(executable.source_node_id, "dest-1");
+        assert_eq!(executable.inner.source_node_id, "dest-1");
     }
 
     // --- pipeline entry node, on stored rows that never went through validate() ---
@@ -4698,7 +4756,7 @@ mod tests {
         for pipeline in shapes {
             for _ in 0..32 {
                 let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
-                assert_eq!(executable.source_node_id, "S", "{:?}", pipeline.edges);
+                assert_eq!(executable.inner.source_node_id, "S", "{:?}", pipeline.edges);
             }
         }
     }
@@ -4734,7 +4792,7 @@ mod tests {
             match ExecutablePipeline::compile(&pipeline).await {
                 Ok(executable) => {
                     assert!(compiles, "{:?} compiled", pipeline.nodes);
-                    assert_eq!(executable.source_node_id, pipeline.nodes[0].id);
+                    assert_eq!(executable.inner.source_node_id, pipeline.nodes[0].id);
                 }
                 Err((report, e)) => {
                     let error = e.to_string();
@@ -5273,11 +5331,27 @@ mod tests {
             .await
             .expect("handle-less graph must still build");
 
-        let trigger_node = executable.node_map.get("t1").unwrap();
+        let trigger_node = executable.inner.node_map.get("t1").unwrap();
         assert_eq!(trigger_node.children.len(), 2);
         // leaf detection must survive the parallel handle structure
-        assert!(executable.node_map.get("d1").unwrap().children.is_empty());
-        assert!(executable.node_map.get("d2").unwrap().children.is_empty());
+        assert!(
+            executable
+                .inner
+                .node_map
+                .get("d1")
+                .unwrap()
+                .children
+                .is_empty()
+        );
+        assert!(
+            executable
+                .inner
+                .node_map
+                .get("d2")
+                .unwrap()
+                .children
+                .is_empty()
+        );
 
         // Same graph with ONE handled edge added: the handle-less children must be
         // unaffected BY the presence of handle-aware wiring, which is the actual
@@ -5313,8 +5387,19 @@ mod tests {
         let executable = ExecutablePipeline::new_from_workflow(&mixed)
             .await
             .expect("graph with a handled edge must still build");
-        assert_eq!(executable.node_map.get("t1").unwrap().children.len(), 1);
-        assert!(executable.node_map.get("d1").unwrap().children.is_empty());
+        assert_eq!(
+            executable.inner.node_map.get("t1").unwrap().children.len(),
+            1
+        );
+        assert!(
+            executable
+                .inner
+                .node_map
+                .get("d1")
+                .unwrap()
+                .children
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -6037,7 +6122,7 @@ mod tests {
     async fn test_result_array_vrl_returning_non_array_reports_node_error() {
         let vrl = transform::compile_vrl_function(". = {\"not\": \"an array\"}", "org-1").unwrap();
         let runtime = CompiledFunctionRuntime::VRL(
-            Box::new(VRLResultResolver {
+            Arc::new(VRLResultResolver {
                 program: vrl.program,
                 fields: vec![],
             }),
@@ -6429,6 +6514,38 @@ mod tests {
         let buffers = BATCH_BUFFERS.lock().await;
         for key in &keys {
             assert!(!buffers.contains_key(key), "{key} kept");
+        }
+    }
+
+    #[test]
+    fn test_compiled_vrl_runtime_clone_shares_arc_resolver() {
+        let compiled = compile_vrl_function(".x = 1\n.", "test_org").unwrap();
+        let runtime = CompiledFunctionRuntime::VRL(
+            Arc::new(VRLResultResolver {
+                program: compiled.program,
+                fields: compiled.fields,
+            }),
+            false,
+        );
+        let cloned = runtime.clone();
+        match (&runtime, &cloned) {
+            (CompiledFunctionRuntime::VRL(a, false), CompiledFunctionRuntime::VRL(b, false)) => {
+                assert!(Arc::ptr_eq(a, b));
+            }
+            _ => panic!("Expected VRL variants"),
+        }
+    }
+
+    #[test]
+    fn test_serialized_json_len_matches_to_string_len() {
+        let samples = [
+            json::json!({"_original": "raw\nline\t\"q\"", "_all_values": ["a", "b"], "k\"1": 1.50}),
+            serde_json::from_str(r#"{"big":123456789012345678901234567,"ctrl":"\u0000\u001f"}"#)
+                .unwrap(),
+            json::json!([null, true, false, -42, {"nested": "\\slash\\"}]),
+        ];
+        for sample in &samples {
+            assert_eq!(serialized_json_len(sample), sample.to_string().len());
         }
     }
 }

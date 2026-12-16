@@ -206,6 +206,36 @@ impl VrlRunErrors {
     }
 }
 
+/// Reusable per-batch VRL metadata and secrets; resets only when mutated.
+pub struct VrlBatchContext {
+    metadata: vrl::value::Value,
+    secrets: vrl::value::Secrets,
+    default_metadata: vrl::value::Value,
+    default_secrets: vrl::value::Secrets,
+}
+
+impl VrlBatchContext {
+    pub fn new(org_id: &str, stream_name: &str) -> Self {
+        let default_metadata = build_vrl_metadata(org_id, stream_name);
+        let default_secrets = build_vrl_secrets(stream_name);
+        Self {
+            metadata: default_metadata.clone(),
+            secrets: default_secrets.clone(),
+            default_metadata,
+            default_secrets,
+        }
+    }
+
+    fn reset_if_mutated(&mut self) {
+        if self.metadata != self.default_metadata {
+            self.metadata = self.default_metadata.clone();
+        }
+        if self.secrets != self.default_secrets {
+            self.secrets = self.default_secrets.clone();
+        }
+    }
+}
+
 pub fn register_global_enrichment_table<T>(name: impl Into<String>, table: T)
 where
     T: Table + Send + Sync + 'static,
@@ -336,80 +366,38 @@ pub fn apply_vrl_fn_checked(
     org_id: &str,
     stream_name: &[String],
 ) -> (json::Value, Option<VrlFailure>) {
-    let mut metadata = vrl::value::Value::from(BTreeMap::new());
-    metadata.insert("org_id", vrl::value::Value::from(org_id.to_string()));
-    metadata.insert(
-        "stream_name",
-        vrl::value::Value::from(stream_name[0].clone()),
+    let mut metadata = build_vrl_metadata(org_id, &stream_name[0]);
+    let mut secrets = build_vrl_secrets(&stream_name[0]);
+    resolve_vrl_row(
+        runtime,
+        vrl_runtime,
+        row,
+        org_id,
+        stream_name,
+        &mut metadata,
+        &mut secrets,
+    )
+}
+
+pub fn apply_vrl_fn_with_context(
+    runtime: &mut Runtime,
+    vrl_runtime: &VRLResultResolver,
+    ctx: &mut VrlBatchContext,
+    row: json::Value,
+    org_id: &str,
+    stream_name: &[String],
+) -> (json::Value, Option<VrlFailure>) {
+    let out = resolve_vrl_row(
+        runtime,
+        vrl_runtime,
+        row,
+        org_id,
+        stream_name,
+        &mut ctx.metadata,
+        &mut ctx.secrets,
     );
-    let mut target = TargetValueRef {
-        value: &mut vrl::value::Value::from(&row),
-        metadata: &mut metadata,
-        secrets: &mut vrl::value::Secrets::new(),
-    };
-
-    target
-        .secrets
-        .insert(stream_name[0].clone(), stream_name[0].clone());
-
-    let timezone = vrl::compiler::TimeZone::Local;
-    let result = match vrl::compiler::VrlRuntime::default() {
-        vrl::compiler::VrlRuntime::Ast => {
-            runtime.resolve(&mut target, &vrl_runtime.program, &timezone)
-        }
-    };
-    match result {
-        Ok(res) => match res.try_into() {
-            Ok(val) => (val, None),
-            Err(err) => {
-                metrics::INGEST_ERRORS
-                    .with_label_values(&[
-                        org_id,
-                        StreamType::Logs.as_str(),
-                        &format!("{stream_name:?}"),
-                        TRANSFORM_FAILED,
-                    ])
-                    .inc();
-                // Log full error with record for debugging
-                log::debug!(
-                    "{org_id}/{stream_name:?} vrl failed at processing result {err:?} on record {row:?}. Returning original row."
-                );
-                // Return only error message without sensitive record data
-                let detail = format!("{org_id}/{stream_name:?} vrl failed: {err:?}");
-                let failure = VrlFailure {
-                    detail,
-                    reason: first_line(&err.to_string()),
-                    aborted: false,
-                };
-                (row, Some(failure))
-            }
-        },
-        Err(err) => {
-            let aborted = matches!(err, vrl::compiler::runtime::Terminate::Abort(_));
-            if !aborted {
-                metrics::INGEST_ERRORS
-                    .with_label_values(&[
-                        org_id,
-                        StreamType::Logs.as_str(),
-                        &format!("{stream_name:?}"),
-                        TRANSFORM_FAILED,
-                    ])
-                    .inc();
-            }
-            // Log full error with record for debugging
-            log::debug!(
-                "{org_id}/{stream_name:?} vrl runtime failed at getting result {err:?} on record {row:?}. Returning original row."
-            );
-            // Return only error message without sensitive record data
-            let detail = format!("{org_id}/{stream_name:?} vrl runtime error: {err:?}");
-            let failure = VrlFailure {
-                detail,
-                reason: first_line(&err.to_string()),
-                aborted,
-            };
-            (row, Some(failure))
-        }
-    }
+    ctx.reset_if_mutated();
+    out
 }
 
 /// Query-time variant for one row: an intentional `abort` drops the row (returns null).
@@ -427,10 +415,6 @@ pub fn apply_vrl_row_checked(
         Some(f) if f.aborted && is_row => (json::Value::Null, Some(f)),
         failure => (value, failure),
     }
-}
-
-fn first_line(msg: &str) -> String {
-    msg.lines().next().unwrap_or_default().to_string()
 }
 
 pub fn convert_to_vrl(value: &json::Value) -> vrl::value::Value {
@@ -479,6 +463,126 @@ pub fn convert_from_vrl(value: &vrl::value::Value) -> json::Value {
             ts.timestamp_nanos_opt().unwrap_or(0) / 1000,
         )),
         vrl::value::Value::Regex(_) => json::Value::String("regex".to_string()),
+    }
+}
+
+fn first_line(msg: &str) -> String {
+    msg.lines().next().unwrap_or_default().to_string()
+}
+
+fn build_vrl_metadata(org_id: &str, stream_name: &str) -> vrl::value::Value {
+    let mut map = BTreeMap::new();
+    map.insert("org_id".into(), vrl::value::Value::from(org_id));
+    map.insert("stream_name".into(), vrl::value::Value::from(stream_name));
+    vrl::value::Value::Object(map)
+}
+
+fn build_vrl_secrets(stream_name: &str) -> vrl::value::Secrets {
+    let mut secrets = vrl::value::Secrets::new();
+    secrets.insert(stream_name, stream_name);
+    secrets
+}
+
+// Avoids `Value::from(&json::Value)` cloning the whole JSON tree before converting.
+fn json_ref_to_vrl(value: &json::Value) -> vrl::value::Value {
+    match value {
+        json::Value::Null => vrl::value::Value::Null,
+        json::Value::Bool(b) => vrl::value::Value::Boolean(*b),
+        json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                vrl::value::Value::Integer(i)
+            } else if n.is_f64()
+                && let Some(f) = n.as_f64()
+                && let Ok(not_nan) = NotNan::new(f)
+            {
+                vrl::value::Value::Float(not_nan)
+            } else {
+                vrl::value::Value::from(json::Value::Number(n.clone()))
+            }
+        }
+        json::Value::String(s) => vrl::value::Value::from(s.as_str()),
+        json::Value::Array(arr) => {
+            vrl::value::Value::Array(arr.iter().map(json_ref_to_vrl).collect())
+        }
+        json::Value::Object(obj) => vrl::value::Value::Object(
+            obj.iter()
+                .map(|(k, v)| (k.as_str().into(), json_ref_to_vrl(v)))
+                .collect(),
+        ),
+    }
+}
+
+fn resolve_vrl_row(
+    runtime: &mut Runtime,
+    vrl_runtime: &VRLResultResolver,
+    row: json::Value,
+    org_id: &str,
+    stream_name: &[String],
+    metadata: &mut vrl::value::Value,
+    secrets: &mut vrl::value::Secrets,
+) -> (json::Value, Option<VrlFailure>) {
+    let mut value = json_ref_to_vrl(&row);
+    let mut target = TargetValueRef {
+        value: &mut value,
+        metadata,
+        secrets,
+    };
+
+    let timezone = vrl::compiler::TimeZone::Local;
+    let result = match vrl::compiler::VrlRuntime::default() {
+        vrl::compiler::VrlRuntime::Ast => {
+            runtime.resolve(&mut target, &vrl_runtime.program, &timezone)
+        }
+    };
+    match result {
+        Ok(res) => match res.try_into() {
+            Ok(val) => (val, None),
+            Err(err) => {
+                metrics::INGEST_ERRORS
+                    .with_label_values(&[
+                        org_id,
+                        StreamType::Logs.as_str(),
+                        &format!("{stream_name:?}"),
+                        TRANSFORM_FAILED,
+                    ])
+                    .inc();
+                log::debug!(
+                    "{org_id}/{stream_name:?} vrl failed at processing result {err:?} on record {row:?}. Returning original row."
+                );
+                // Return only error message without sensitive record data
+                let detail = format!("{org_id}/{stream_name:?} vrl failed: {err:?}");
+                let failure = VrlFailure {
+                    detail,
+                    reason: first_line(&err.to_string()),
+                    aborted: false,
+                };
+                (row, Some(failure))
+            }
+        },
+        Err(err) => {
+            let aborted = matches!(err, vrl::compiler::runtime::Terminate::Abort(_));
+            if !aborted {
+                metrics::INGEST_ERRORS
+                    .with_label_values(&[
+                        org_id,
+                        StreamType::Logs.as_str(),
+                        &format!("{stream_name:?}"),
+                        TRANSFORM_FAILED,
+                    ])
+                    .inc();
+            }
+            log::debug!(
+                "{org_id}/{stream_name:?} vrl runtime failed at getting result {err:?} on record {row:?}. Returning original row."
+            );
+            // Return only error message without sensitive record data
+            let detail = format!("{org_id}/{stream_name:?} vrl runtime error: {err:?}");
+            let failure = VrlFailure {
+                detail,
+                reason: first_line(&err.to_string()),
+                aborted,
+            };
+            (row, Some(failure))
+        }
     }
 }
 
@@ -933,5 +1037,142 @@ mod tests {
             assert!(f.is_some(), "{code}");
             assert_eq!(failed() - before, counted, "{code}");
         }
+    }
+
+    #[test]
+    fn json_ref_to_vrl_matches_owned_vrl_conversion() {
+        let sample: json::Value = serde_json::from_str(
+            r#"{
+                "null": null,
+                "bool": true,
+                "neg": -42,
+                "pos": 123456789012345,
+                "u64_big": 18446744073709551615,
+                "huge_pos_int": 123456789012345678901234567,
+                "below_i64_min": -9223372036854775809,
+                "float": 3.5,
+                "str": "hello",
+                "arr": [1, "two", { "nested": [false, null] }]
+            }"#,
+        )
+        .unwrap();
+        let converted = json_ref_to_vrl(&sample);
+        assert_eq!(converted, vrl::value::Value::from(sample));
+        assert_eq!(
+            converted.get("huge_pos_int"),
+            Some(&vrl::value::Value::from("123456789012345678901234567"))
+        );
+        assert_eq!(
+            converted.get("below_i64_min"),
+            Some(&vrl::value::Value::from("-9223372036854775809"))
+        );
+        assert_eq!(
+            converted.get("u64_big"),
+            Some(&vrl::value::Value::from(u64::MAX.to_string()))
+        );
+        assert_eq!(
+            converted.get("float"),
+            Some(&vrl::value::Value::Float(NotNan::new(3.5).unwrap()))
+        );
+    }
+
+    #[test]
+    fn vrl_batch_context_matches_single_shot_output_and_errors() {
+        let org = "vrl_batch_ctx_org";
+        let streams = vec!["events".to_string()];
+        let source = r#"
+            .org = %org_id
+            .stream = %stream_name
+            if .mode == "abort" { abort }
+            if .mode == "fail" {
+                .mutated_before_fail = true
+                .parsed = parse_json!(.bad)
+            }
+            .
+        "#;
+        let compiled = compile_vrl_function(source, org).unwrap();
+        let resolver = VRLResultResolver {
+            program: compiled.program,
+            fields: compiled.fields,
+        };
+        let rows = vec![
+            json::json!({"mode": "ok", "n": 1}),
+            json::json!({"mode": "fail", "bad": "not-json"}),
+            json::json!({"mode": "abort", "n": 2}),
+            json::json!({"mode": "ok", "n": 3}),
+        ];
+
+        let mut rt_single = init_vrl_runtime();
+        let mut rt_batch = init_vrl_runtime();
+        let mut ctx = VrlBatchContext::new(org, &streams[0]);
+        for row in rows {
+            let single =
+                apply_vrl_fn_checked(&mut rt_single, &resolver, row.clone(), org, &streams);
+            let batch = apply_vrl_fn_with_context(
+                &mut rt_batch,
+                &resolver,
+                &mut ctx,
+                row.clone(),
+                org,
+                &streams,
+            );
+            assert_eq!(batch, single);
+            if batch.1.is_some() {
+                assert_eq!(batch.0, row);
+            }
+        }
+    }
+
+    #[test]
+    fn vrl_batch_context_isolates_metadata_and_secrets_mutations() {
+        let org = "vrl_batch_iso_org";
+        let streams = vec!["logs".to_string()];
+        let source = r#"
+            .seen_org = %org_id
+            .seen_stream = %stream_name
+            .seen_leaked = %leaked
+            if .mutate == true {
+                %org_id = "poisoned_org"
+                %leaked = "should_not_leak"
+            }
+            .
+        "#;
+        let compiled = compile_vrl_function(source, org).unwrap();
+        let resolver = VRLResultResolver {
+            program: compiled.program,
+            fields: compiled.fields,
+        };
+        let mut runtime = init_vrl_runtime();
+        let mut ctx = VrlBatchContext::new(org, &streams[0]);
+
+        let (first, err1) = apply_vrl_fn_with_context(
+            &mut runtime,
+            &resolver,
+            &mut ctx,
+            json::json!({"mutate": true}),
+            org,
+            &streams,
+        );
+        assert_eq!(err1, None);
+        assert_eq!(first["seen_org"], org);
+
+        let (second, err2) = apply_vrl_fn_with_context(
+            &mut runtime,
+            &resolver,
+            &mut ctx,
+            json::json!({"mutate": false}),
+            org,
+            &streams,
+        );
+        assert_eq!(err2, None);
+        assert_eq!(second["seen_org"], org);
+        assert_eq!(second["seen_stream"], "logs");
+        assert_eq!(second["seen_leaked"], json::Value::Null);
+
+        ctx.secrets.insert("logs", "poisoned_secret");
+        ctx.secrets.insert("extra", "leaked_secret");
+        ctx.reset_if_mutated();
+        assert_eq!(ctx.secrets.get("logs").map(AsRef::as_ref), Some("logs"));
+        assert_eq!(ctx.secrets.get("extra"), None);
     }
 }

@@ -92,7 +92,7 @@ impl ColumnarBuckets {
             .filter(|col| {
                 self.buckets
                     .values()
-                    .any(|bucket| bucket.builders[*col].is_some())
+                    .any(|bucket| bucket.slots[*col].builder.is_some())
             })
             .collect()
     }
@@ -145,26 +145,31 @@ impl ColumnarBuckets {
 /// The rows of one write partition.
 pub struct ColumnarBucket {
     partition_key: String,
-    /// Boxed: a block freed on the writing thread keeps mimalloc reusing pages the memtable frees.
-    builders: Vec<Option<Box<ColumnBuilder>>>,
-    /// Rows a column's builder already holds, values and nulls; the gap is padded lazily.
-    filled: Vec<usize>,
+    slots: Vec<ColumnSlot>,
     rows: usize,
     json_size: usize,
 }
 
 impl ColumnarBucket {
     /// The builder for `col` in the row being written, padded with nulls up to it.
+    #[inline]
     pub fn column(&mut self, col: usize, kind: ColumnKind) -> &mut ColumnBuilder {
         let rows = self.rows;
-        let builder =
-            self.builders[col].get_or_insert_with(|| Box::new(ColumnBuilder::new(kind, rows)));
-        builder.append_nulls(rows - self.filled[col]);
-        self.filled[col] = rows + 1;
+        let slot = &mut self.slots[col];
+        let builder = slot
+            .builder
+            .get_or_insert_with(|| Box::new(ColumnBuilder::new(kind, rows)))
+            .as_mut();
+        let gap = rows - slot.filled;
+        if gap != 0 {
+            builder.append_nulls(gap);
+        }
+        slot.filled = rows + 1;
         builder
     }
 
     /// Closes the row being written; a column it gave no value reads null.
+    #[inline]
     pub fn finish_row(&mut self, json_size: usize) {
         self.rows += 1;
         self.json_size += json_size;
@@ -185,22 +190,37 @@ impl ColumnarBucket {
                 &json::Map::new(),
                 Some(schema_key),
             ),
-            builders: (0..columns).map(|_| None).collect(),
-            filled: vec![0; columns],
+            slots: (0..columns)
+                .map(|_| ColumnSlot {
+                    filled: 0,
+                    builder: None,
+                })
+                .collect(),
             rows: 0,
             json_size: 0,
         }
     }
 
     fn finish_column(&mut self, col: usize, data_type: &DataType) -> ArrayRef {
-        match self.builders[col].take() {
+        let slot = &mut self.slots[col];
+        match slot.builder.take() {
             Some(mut builder) => {
-                builder.append_nulls(self.rows - self.filled[col]);
+                let gap = self.rows - slot.filled;
+                if gap != 0 {
+                    builder.append_nulls(gap);
+                }
                 (*builder).finish()
             }
             None => new_null_array(data_type, self.rows),
         }
     }
+}
+
+struct ColumnSlot {
+    /// Boxed so empty slots stay pointer-sized on wide sparse schemas.
+    builder: Option<Box<ColumnBuilder>>,
+    /// Rows this column's builder already holds; any gap to `bucket.rows` is padded lazily.
+    filled: usize,
 }
 
 /// A column type values can be appended to directly.
@@ -225,6 +245,18 @@ impl ColumnKind {
             DataType::Float64 => Self::Float64,
             _ => return None,
         })
+    }
+
+    /// Whether a value of `inferred` kind lands in a column of `self` kind without cast/evolution.
+    #[inline]
+    pub fn accepts(self, inferred: Self) -> bool {
+        self == inferred
+            || matches!(
+                (self, inferred),
+                (Self::Float64, Self::Int64 | Self::UInt64)
+                    | (Self::UInt64, Self::Int64)
+                    | (Self::LargeUtf8, Self::Utf8)
+            )
     }
 }
 
@@ -285,6 +317,8 @@ impl ColumnBuilder {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn new(kind: ColumnKind, rows: usize) -> Self {
         let rows = BUILDER_START_ROWS.max(rows);
         match kind {
@@ -299,6 +333,8 @@ impl ColumnBuilder {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn append_nulls(&mut self, n: usize) {
         // arrow materializes the validity bitmap even for zero nulls, taxing every later append
         if n == 0 {
@@ -440,6 +476,27 @@ mod tests {
                     .any(|entry| entry.partition_key.as_ref() == expected),
                 "{ts}"
             );
+        }
+    }
+
+    #[test]
+    fn test_column_kind_accepts_matches_data_type_column_accepts() {
+        let all = [
+            (ColumnKind::Utf8, DataType::Utf8),
+            (ColumnKind::LargeUtf8, DataType::LargeUtf8),
+            (ColumnKind::Boolean, DataType::Boolean),
+            (ColumnKind::Int64, DataType::Int64),
+            (ColumnKind::UInt64, DataType::UInt64),
+            (ColumnKind::Float64, DataType::Float64),
+        ];
+        for (existing_kind, existing_dt) in &all {
+            for (inferred_kind, inferred_dt) in &all {
+                assert_eq!(
+                    existing_kind.accepts(*inferred_kind),
+                    crate::ingestion::column_accepts(existing_dt, inferred_dt),
+                    "{existing_kind:?} vs {inferred_kind:?}"
+                );
+            }
         }
     }
 }

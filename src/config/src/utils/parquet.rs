@@ -52,6 +52,16 @@ use crate::{FileFormat, config::*, ider, meta::stream::FileMeta, utils::json};
 
 /// Key of the vortex metadata segment carrying the o2 [`FileMeta`].
 pub const VORTEX_FILE_META_KEY: &str = "o2_file_meta";
+pub const DEFAULT_DICTIONARY_PAGE_SIZE_LIMIT: usize = 1024 * 1024;
+
+/// Configuration for [`new_parquet_writer_with_options`].
+pub struct ParquetWriterOptions<'a> {
+    pub bloom_filter_fields: &'a [String],
+    pub metadata: &'a FileMeta,
+    pub write_metadata: bool,
+    pub compression: Option<&'a str>,
+    pub no_dict_columns: &'a [String],
+}
 
 /// Same four fields [`new_parquet_writer`] writes into the parquet footer.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -74,6 +84,15 @@ pub fn encode_vortex_file_meta(metadata: &FileMeta) -> Vec<u8> {
     .expect("file meta is always serializable")
 }
 
+pub fn new_parquet_writer_with_options<W: AsyncFileWriter>(
+    buf: W,
+    schema: &Arc<Schema>,
+    options: &ParquetWriterOptions<'_>,
+) -> AsyncArrowWriter<W> {
+    let writer_props = build_parquet_writer_properties(options);
+    AsyncArrowWriter::try_new(buf, schema.clone(), Some(writer_props)).unwrap()
+}
+
 pub fn new_parquet_writer<W: AsyncFileWriter>(
     buf: W,
     schema: &Arc<Schema>,
@@ -82,50 +101,17 @@ pub fn new_parquet_writer<W: AsyncFileWriter>(
     write_metadata: bool,
     compression: Option<&str>,
 ) -> AsyncArrowWriter<W> {
-    let cfg = get_config();
-    let compression = compression.unwrap_or(&cfg.common.parquet_compression);
-    let mut writer_props = WriterProperties::builder()
-        .set_write_batch_size(cfg.limit.batch_size) // in bytes
-        .set_max_row_group_row_count(Some(PARQUET_MAX_ROW_GROUP_SIZE)) // maximum number of rows in a row group
-        .set_compression(get_parquet_compression(compression))
-        .set_column_dictionary_enabled(TIMESTAMP_COL_NAME.into(), false)
-        .set_column_encoding(TIMESTAMP_COL_NAME.into(), Encoding::DELTA_BINARY_PACKED);
-    if cfg.common.timestamp_compression_disabled {
-        writer_props = writer_props
-            .set_column_compression(TIMESTAMP_COL_NAME.into(), Compression::UNCOMPRESSED);
-    }
-    if write_metadata {
-        writer_props = writer_props.set_key_value_metadata(Some(vec![
-            KeyValue::new("min_ts".to_string(), metadata.min_ts.to_string()),
-            KeyValue::new("max_ts".to_string(), metadata.max_ts.to_string()),
-            KeyValue::new("records".to_string(), metadata.records.to_string()),
-            KeyValue::new(
-                "original_size".to_string(),
-                metadata.original_size.to_string(),
-            ),
-        ]));
-    }
-
-    // Bloom filter stored by row_group, set NDV to reduce the memory usage.
-    // In this link, it says that the optimal number of NDV is 1000, here we use rg_size / NDV_RATIO
-    // refer: https://www.influxdata.com/blog/using-parquets-bloom-filters/
-    let mut bf_ndv = min(metadata.records as u64, PARQUET_MAX_ROW_GROUP_SIZE as u64);
-    if bf_ndv > 1000 {
-        bf_ndv = max(1000, bf_ndv / 100);
-    }
-    if cfg.common.bloom_filter_parquet_enabled {
-        let mut fields = bloom_filter_fields.to_vec();
-        fields.sort();
-        fields.dedup();
-        for field in fields {
-            writer_props = writer_props
-                .set_column_bloom_filter_enabled(field.as_str().into(), true)
-                .set_column_bloom_filter_fpp(field.as_str().into(), DEFAULT_BLOOM_FILTER_FPP)
-                .set_column_bloom_filter_max_ndv(field.into(), bf_ndv); // take the field ownership
-        }
-    }
-    let writer_props = writer_props.build();
-    AsyncArrowWriter::try_new(buf, schema.clone(), Some(writer_props)).unwrap()
+    new_parquet_writer_with_options(
+        buf,
+        schema,
+        &ParquetWriterOptions {
+            bloom_filter_fields,
+            metadata,
+            write_metadata,
+            compression,
+            no_dict_columns: &[],
+        },
+    )
 }
 
 pub async fn write_recordbatch_to_parquet(
@@ -135,8 +121,17 @@ pub async fn write_recordbatch_to_parquet(
     metadata: &FileMeta,
 ) -> Result<Vec<u8>, anyhow::Error> {
     let mut buf = Vec::new();
-    let mut writer =
-        new_parquet_writer(&mut buf, &schema, bloom_filter_fields, metadata, true, None);
+    let mut writer = new_parquet_writer_with_options(
+        &mut buf,
+        &schema,
+        &ParquetWriterOptions {
+            bloom_filter_fields,
+            metadata,
+            write_metadata: true,
+            compression: None,
+            no_dict_columns: &[],
+        },
+    );
     for batch in record_batches {
         writer.write(batch).await?;
     }
@@ -337,6 +332,67 @@ pub fn parse_time_range_from_filename(mut name: &str) -> (i64, i64) {
     let min_ts = columns[0].parse::<i64>().unwrap_or(0);
     let max_ts = columns[1].parse::<i64>().unwrap_or(0);
     (min_ts, max_ts)
+}
+
+fn build_parquet_writer_properties(options: &ParquetWriterOptions<'_>) -> WriterProperties {
+    let cfg = get_config();
+    let compression = options
+        .compression
+        .unwrap_or(&cfg.common.parquet_compression);
+    let mut writer_props = WriterProperties::builder()
+        .set_write_batch_size(cfg.limit.batch_size)
+        .set_max_row_group_row_count(Some(PARQUET_MAX_ROW_GROUP_SIZE))
+        .set_dictionary_page_size_limit(DEFAULT_DICTIONARY_PAGE_SIZE_LIMIT)
+        .set_compression(get_parquet_compression(compression))
+        .set_column_dictionary_enabled(TIMESTAMP_COL_NAME.into(), false)
+        .set_column_encoding(TIMESTAMP_COL_NAME.into(), Encoding::DELTA_BINARY_PACKED)
+        .set_column_dictionary_enabled(ORIGINAL_DATA_COL_NAME.into(), false)
+        .set_column_encoding(ORIGINAL_DATA_COL_NAME.into(), Encoding::PLAIN)
+        .set_column_dictionary_enabled(ALL_VALUES_COL_NAME.into(), false)
+        .set_column_encoding(ALL_VALUES_COL_NAME.into(), Encoding::PLAIN);
+    for col in options.no_dict_columns {
+        if col != TIMESTAMP_COL_NAME {
+            writer_props = writer_props
+                .set_column_dictionary_enabled(col.as_str().into(), false)
+                .set_column_encoding(col.as_str().into(), Encoding::PLAIN);
+        }
+    }
+    if cfg.common.timestamp_compression_disabled {
+        writer_props = writer_props
+            .set_column_compression(TIMESTAMP_COL_NAME.into(), Compression::UNCOMPRESSED);
+    }
+    if options.write_metadata {
+        writer_props = writer_props.set_key_value_metadata(Some(vec![
+            KeyValue::new("min_ts".to_string(), options.metadata.min_ts.to_string()),
+            KeyValue::new("max_ts".to_string(), options.metadata.max_ts.to_string()),
+            KeyValue::new("records".to_string(), options.metadata.records.to_string()),
+            KeyValue::new(
+                "original_size".to_string(),
+                options.metadata.original_size.to_string(),
+            ),
+        ]));
+    }
+
+    // Bloom filter stored by row_group; clamp NDV to cap memory usage.
+    let mut bf_ndv = min(
+        options.metadata.records as u64,
+        PARQUET_MAX_ROW_GROUP_SIZE as u64,
+    );
+    if bf_ndv > 1000 {
+        bf_ndv = max(1000, bf_ndv / 100);
+    }
+    if cfg.common.bloom_filter_parquet_enabled {
+        let mut fields = options.bloom_filter_fields.to_vec();
+        fields.sort();
+        fields.dedup();
+        for field in fields {
+            writer_props = writer_props
+                .set_column_bloom_filter_enabled(field.as_str().into(), true)
+                .set_column_bloom_filter_fpp(field.as_str().into(), DEFAULT_BLOOM_FILTER_FPP)
+                .set_column_bloom_filter_max_ndv(field.into(), bf_ndv);
+        }
+    }
+    writer_props.build()
 }
 
 #[cfg(test)]
@@ -555,5 +611,142 @@ mod tests {
         let (min_ts, max_ts) = parse_time_range_from_filename(old_format);
         assert_eq!(min_ts, 1000);
         assert_eq!(max_ts, 2000);
+    }
+
+    #[test]
+    fn test_default_dictionary_page_size_limit_is_1_mib() {
+        let meta = FileMeta::default();
+        let props = build_parquet_writer_properties(&ParquetWriterOptions {
+            bloom_filter_fields: &[],
+            metadata: &meta,
+            write_metadata: false,
+            compression: Some("none"),
+            no_dict_columns: &[],
+        });
+        assert_eq!(props.dictionary_page_size_limit(), 1024 * 1024);
+    }
+
+    #[tokio::test]
+    async fn test_no_dict_only_disables_raw_payload_and_explicit_fts_columns() {
+        let n = 128usize;
+        let schema = Arc::new(Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("host", DataType::Utf8, false),
+            Field::new("pod", DataType::Utf8, false),
+            Field::new("path", DataType::Utf8, false),
+            Field::new("service", DataType::Utf8, false),
+            Field::new("level", DataType::Utf8, false),
+            Field::new(ORIGINAL_DATA_COL_NAME, DataType::Utf8, false),
+            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, false),
+            Field::new("message", DataType::Utf8, false),
+        ]));
+
+        let ts_col = arrow::array::Int64Array::from((0..n as i64).collect::<Vec<_>>());
+        let host_col =
+            StringArray::from((0..n).map(|i| format!("host-{i:04}")).collect::<Vec<_>>());
+        let pod_col = StringArray::from((0..n).map(|i| format!("pod-{i:04}")).collect::<Vec<_>>());
+        let path_col = StringArray::from(
+            (0..n)
+                .map(|i| format!("/api/v1/items/{i}"))
+                .collect::<Vec<_>>(),
+        );
+        let service_col = StringArray::from(
+            (0..n)
+                .map(|i| ["auth", "billing", "gateway"][i % 3])
+                .collect::<Vec<_>>(),
+        );
+        let level_col = StringArray::from(
+            (0..n)
+                .map(|i| ["INFO", "WARN", "ERROR", "DEBUG"][i % 4])
+                .collect::<Vec<_>>(),
+        );
+        let original_col = StringArray::from(
+            (0..n)
+                .map(|i| format!(r#"{{"i":{i},"payload":"{}"}}"#, "x".repeat(64)))
+                .collect::<Vec<_>>(),
+        );
+        let all_values_col = StringArray::from(
+            (0..n)
+                .map(|i| format!("all values line {i} {}", "y".repeat(64)))
+                .collect::<Vec<_>>(),
+        );
+        let message_col = StringArray::from(
+            (0..n)
+                .map(|i| format!("fts log message {i} {}", "z".repeat(64)))
+                .collect::<Vec<_>>(),
+        );
+
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(ts_col),
+                Arc::new(host_col),
+                Arc::new(pod_col),
+                Arc::new(path_col),
+                Arc::new(service_col),
+                Arc::new(level_col),
+                Arc::new(original_col),
+                Arc::new(all_values_col),
+                Arc::new(message_col),
+            ],
+        )
+        .unwrap();
+
+        let metadata = FileMeta {
+            min_ts: 0,
+            max_ts: (n - 1) as i64,
+            records: n as i64,
+            original_size: 4096,
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        let no_dict_columns = vec![TIMESTAMP_COL_NAME.to_string(), "message".to_string()];
+        let mut writer = new_parquet_writer_with_options(
+            &mut buf,
+            &schema,
+            &ParquetWriterOptions {
+                bloom_filter_fields: &["host".to_string()],
+                metadata: &metadata,
+                write_metadata: true,
+                compression: None,
+                no_dict_columns: &no_dict_columns,
+            },
+        );
+        writer.write(&batch).await.unwrap();
+        writer.close().await.unwrap();
+        let bytes = bytes::Bytes::from(buf);
+
+        let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes.clone()))
+            .await
+            .unwrap();
+        let rg = builder.metadata().row_group(0);
+        // `_timestamp` keeps DELTA_BINARY_PACKED even when passed in `no_dict_columns`.
+        assert!(rg.column(0).dictionary_page_offset().is_none());
+        assert!(
+            rg.column(0)
+                .encodings()
+                .any(|e| e == Encoding::DELTA_BINARY_PACKED)
+        );
+        // Cardinality columns keep dictionary pages even when all 128 values are distinct.
+        assert!(rg.column(1).dictionary_page_offset().is_some());
+        assert!(rg.column(2).dictionary_page_offset().is_some());
+        assert!(rg.column(3).dictionary_page_offset().is_some());
+        assert!(rg.column(4).dictionary_page_offset().is_some());
+        assert!(rg.column(5).dictionary_page_offset().is_some());
+        // Raw payload and explicit FTS columns skip dictionary pages.
+        assert!(rg.column(6).dictionary_page_offset().is_none());
+        assert!(rg.column(7).dictionary_page_offset().is_none());
+        assert!(rg.column(8).dictionary_page_offset().is_none());
+
+        let (read_schema, read_batches) = read_recordbatch_from_bytes(FileFormat::Parquet, bytes)
+            .await
+            .unwrap();
+        let read_schema = read_schema
+            .as_ref()
+            .clone()
+            .with_metadata(Metadata::default());
+        assert_eq!(Arc::new(read_schema), schema);
+        assert_eq!(read_batches.len(), 1);
+        assert_eq!(read_batches[0], batch);
     }
 }

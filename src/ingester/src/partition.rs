@@ -26,7 +26,10 @@ use config::{
     metrics,
     stats::MemorySize,
     utils::{
-        parquet::{generate_filename_with_time_range, new_parquet_writer},
+        parquet::{
+            ParquetWriterOptions, generate_filename_with_time_range,
+            new_parquet_writer_with_options,
+        },
         record_batch_ext::merge_record_batches,
         schema::filter_source_by_partition_key,
         schema_ext::SchemaExt,
@@ -199,13 +202,15 @@ impl Partition {
                     records: file_meta.records as usize,
                 };
                 // write into parquet buf
+                let stream_settings = infra::schema::unwrap_stream_settings(self.schema.as_ref());
                 let bloom_filter_fields =
                     if self.schema.fields().len() >= cfg.limit.file_move_fields_limit {
-                        let settings = infra::schema::unwrap_stream_settings(self.schema.as_ref());
-                        infra::schema::get_stream_setting_bloom_filter_fields(&settings)
+                        infra::schema::get_stream_setting_bloom_filter_fields(&stream_settings)
                     } else {
                         vec![]
                     };
+                let no_dict_columns =
+                    infra::schema::get_stream_setting_fts_fields(&stream_settings);
                 let batches = data
                     .iter()
                     .map(|r| {
@@ -224,13 +229,16 @@ impl Partition {
                 } else {
                     None
                 };
-                let mut writer = new_parquet_writer(
+                let mut writer = new_parquet_writer_with_options(
                     &mut buf_parquet,
                     &schema,
-                    &bloom_filter_fields,
-                    &file_meta,
-                    true,
-                    compression,
+                    &ParquetWriterOptions {
+                        bloom_filter_fields: &bloom_filter_fields,
+                        metadata: &file_meta,
+                        write_metadata: true,
+                        compression,
+                        no_dict_columns: &no_dict_columns,
+                    },
                 );
 
                 writer

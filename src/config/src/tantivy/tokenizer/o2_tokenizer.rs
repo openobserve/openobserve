@@ -13,9 +13,27 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::str::CharIndices;
-
 use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
+
+const CLASS_ASCII_DELIM: u8 = 0;
+const CLASS_ASCII_ALNUM: u8 = 1;
+const CLASS_NON_ASCII: u8 = 2;
+
+const ASCII_CLASS: [u8; 256] = {
+    let mut table = [CLASS_ASCII_DELIM; 256];
+    let mut i = 0;
+    while i < 256 {
+        table[i] = if i >= 0x80 {
+            CLASS_NON_ASCII
+        } else if (i as u8).is_ascii_alphanumeric() {
+            CLASS_ASCII_ALNUM
+        } else {
+            CLASS_ASCII_DELIM
+        };
+        i += 1;
+    }
+    table
+};
 
 #[derive(Default, Clone)]
 pub enum CollectType {
@@ -28,6 +46,7 @@ pub enum CollectType {
 #[derive(Clone, Default)]
 pub struct O2Tokenizer {
     token: Token,
+    buffer: Vec<(usize, usize)>,
     collect_type: CollectType,
 }
 
@@ -40,49 +59,45 @@ impl O2Tokenizer {
     }
 }
 
-/// TokenStream produced by the `O2Tokenizer`.
-pub struct O2TokenStream<'a> {
-    text: &'a str,
-    chars: CharIndices<'a>,
-    token: &'a mut Token,
-    buffer: Vec<&'a str>,
-    buffer_offset: usize,
-    collect_type: &'a CollectType,
-}
-
 impl Tokenizer for O2Tokenizer {
     type TokenStream<'a> = O2TokenStream<'a>;
     fn token_stream<'a>(&'a mut self, text: &'a str) -> O2TokenStream<'a> {
         self.token.reset();
+        self.buffer.clear();
         O2TokenStream {
             text,
-            chars: text.char_indices(),
+            pos: 0,
             token: &mut self.token,
-            buffer: Vec::new(),
-            buffer_offset: 0,
+            buffer: &mut self.buffer,
+            buffer_pos: 0,
             collect_type: &self.collect_type,
         }
     }
 }
 
-impl O2TokenStream<'_> {
-    // search for the end of the current token.
-    fn search_token_end(&mut self) -> (usize, char) {
-        (self.chars)
-            .find(|(_, c)| !c.is_ascii_alphanumeric())
-            .unwrap_or((self.text.len(), ' '))
-    }
+/// TokenStream produced by the `O2Tokenizer`.
+pub struct O2TokenStream<'a> {
+    text: &'a str,
+    pos: usize,
+    token: &'a mut Token,
+    buffer: &'a mut Vec<(usize, usize)>,
+    buffer_pos: usize,
+    collect_type: &'a CollectType,
+}
 
-    // get the next token from the buffer
+impl O2TokenStream<'_> {
     fn get_buffer_token(&mut self) -> bool {
-        if self.buffer.is_empty() {
+        let Some(&(from, to)) = self.buffer.get(self.buffer_pos) else {
             return false;
+        };
+        self.buffer_pos += 1;
+        self.token.offset_from = from;
+        self.token.offset_to = to;
+        self.token.text.push_str(&self.text[from..to]);
+        if self.buffer_pos >= self.buffer.len() {
+            self.buffer.clear();
+            self.buffer_pos = 0;
         }
-        let token = self.buffer.remove(0);
-        self.token.offset_from = self.buffer_offset;
-        self.token.offset_to = self.buffer_offset + token.len();
-        self.token.text.push_str(token);
-        self.buffer_offset += token.len();
         true
     }
 }
@@ -92,77 +107,68 @@ impl TokenStream for O2TokenStream<'_> {
         self.token.text.clear();
         self.token.position = self.token.position.wrapping_add(1);
 
-        // First, check if we have buffered tokens from previous camel case split
         if self.get_buffer_token() {
             return true;
         }
 
-        // Scan for the next alphanumeric character (skipping punctuation/whitespace)
-        while let Some((offset_from, c)) = self.chars.next() {
-            if c.is_alphanumeric() {
-                // Non-ASCII alphanumeric characters are emitted individually
-                if !c.is_ascii() {
-                    self.token.text.push(c);
-                    self.token.offset_from = offset_from;
-                    self.token.offset_to = offset_from + c.len_utf8();
-                    return true;
+        let bytes = self.text.as_bytes();
+        let mut pos = self.pos;
+
+        while pos < bytes.len() {
+            while pos < bytes.len() && ASCII_CLASS[bytes[pos] as usize] == CLASS_ASCII_DELIM {
+                pos += 1;
+            }
+            if pos >= bytes.len() {
+                break;
+            }
+
+            if bytes[pos] < 0x80 {
+                let offset_from = pos;
+                pos += 1;
+                while pos < bytes.len() && ASCII_CLASS[bytes[pos] as usize] == CLASS_ASCII_ALNUM {
+                    pos += 1;
+                }
+                let offset_to = pos;
+                if matches!(self.collect_type, CollectType::Ingest) {
+                    push_camel_splits(&bytes[offset_from..offset_to], offset_from, self.buffer);
                 }
 
-                // Find where this ASCII token ends
-                let (offset_to, stop_c) = self.search_token_end();
-                let token_text = &self.text[offset_from..offset_to];
-
-                // Check if this token has uppercase letters after the first character (camel case)
-                // This excludes tokens like "Hello" or "INFO" that are just capitalized or all-caps
-                if token_text.len() > 1 && token_text.chars().skip(1).any(char::is_uppercase) {
-                    // Split "CamelCase" -> ["Camel", "Case"] and buffer them for later
-                    let splits = split_camel_case(token_text);
-
-                    // Only emit root separately if we have actual splits (len > 1)
-                    if splits.len() > 1 {
-                        // Ingest mode buffers the splits to emit after the root token;
-                        // search mode only keeps the root token and drops the splits.
-                        if matches!(self.collect_type, CollectType::Ingest) {
-                            self.buffer.extend(splits);
-                            self.buffer_offset = offset_from;
-                        }
-
-                        // If the delimiter after this token is non-ASCII, buffer it as a separate
-                        // token
-                        if !stop_c.is_ascii() {
-                            if matches!(self.collect_type, CollectType::Search) {
-                                self.buffer_offset = offset_to;
-                            }
-                            self.buffer
-                                .push(&self.text[offset_to..offset_to + stop_c.len_utf8()]);
-                        }
-
-                        // Emit the root token (the full "CamelCase" before splits)
-                        self.token.offset_from = offset_from;
-                        self.token.offset_to = offset_to;
-                        self.token.text.push_str(token_text);
-                        return true;
+                // Match legacy tokenizer: consume a trailing non-ASCII char and emit it next.
+                if pos < bytes.len() && bytes[pos] >= 0x80 {
+                    if let Some(stop_c) = self.text[pos..].chars().next() {
+                        let stop_end = pos + stop_c.len_utf8();
+                        self.buffer.push((pos, stop_end));
+                        self.pos = stop_end;
+                    } else {
+                        self.pos = pos;
                     }
-                    // If splits.len() == 1, fall through to emit normally
+                } else if pos < bytes.len() {
+                    self.pos = pos + 1;
+                } else {
+                    self.pos = pos;
                 }
 
-                if !stop_c.is_ascii() {
-                    // No camel case, but the delimiter is non-ASCII, so buffer it for next call
-                    self.buffer
-                        .push(&self.text[offset_to..offset_to + stop_c.len_utf8()]);
-                    self.buffer_offset = offset_to;
-                }
-
-                // Emit the token we found
                 self.token.offset_from = offset_from;
                 self.token.offset_to = offset_to;
-                self.token.text.push_str(token_text);
+                self.token.text.push_str(&self.text[offset_from..offset_to]);
                 return true;
             }
-            // If c is not alphanumeric, continue looping (skip punctuation/whitespace)
+
+            let Some(c) = self.text[pos..].chars().next() else {
+                break;
+            };
+            let offset_from = pos;
+            pos += c.len_utf8();
+            if c.is_alphanumeric() {
+                self.pos = pos;
+                self.token.offset_from = offset_from;
+                self.token.offset_to = pos;
+                self.token.text.push(c);
+                return true;
+            }
         }
 
-        // No more tokens
+        self.pos = pos;
         false
     }
 
@@ -175,25 +181,19 @@ impl TokenStream for O2TokenStream<'_> {
     }
 }
 
-fn split_camel_case(input: &str) -> Vec<&str> {
-    if looks_like_base64(input) {
-        return vec![input];
+/// Push camelCase sub-token byte ranges into `out` without allocating when no split exists.
+fn push_camel_splits(bytes: &[u8], base_offset: usize, out: &mut Vec<(usize, usize)>) {
+    // Tokens longer than MAX_TOKEN_LENGTH are treated as base64-like and left unsplit.
+    if bytes.len() <= 1 || bytes.len() > super::MAX_TOKEN_LENGTH {
+        return;
     }
-    let mut words = Vec::new();
+
     let mut start = 0;
-    let mut prev_was_upper = false;
-    for (i, c) in input.char_indices() {
-        if c.is_uppercase() {
-            if i != 0
-                && (!prev_was_upper
-                    || (i + 1 < input.len()
-                        && input[i + 1..]
-                            .chars()
-                            .next()
-                            .map(|c| c.is_lowercase())
-                            .unwrap_or(false)))
-            {
-                words.push(&input[start..i]);
+    let mut prev_was_upper = bytes[0].is_ascii_uppercase();
+    for (i, &b) in bytes.iter().enumerate().skip(1) {
+        if b.is_ascii_uppercase() {
+            if !prev_was_upper || (i + 1 < bytes.len() && bytes[i + 1].is_ascii_lowercase()) {
+                out.push((base_offset + start, base_offset + i));
                 start = i;
             }
             prev_was_upper = true;
@@ -202,23 +202,9 @@ fn split_camel_case(input: &str) -> Vec<&str> {
         }
     }
 
-    words.push(&input[start..]);
-    words
-}
-
-// Add this helper function to detect base64-like strings
-fn looks_like_base64(s: &str) -> bool {
-    // Base64 characteristics:
-    // 1. Only contains [A-Za-z0-9], the tokenizer will remove all non-alphanumeric characters
-    // 2. Should be reasonably long (to avoid false positives)
-    const MIN_BASE64_LENGTH: usize = super::MAX_TOKEN_LENGTH + 1; // Adjust this threshold as needed
-
-    if s.len() < MIN_BASE64_LENGTH {
-        return false;
+    if start > 0 {
+        out.push((base_offset + start, base_offset + bytes.len()));
     }
-
-    s.chars()
-        .all(|c| matches!(c, 'A'..='Z' | 'a'..='z' | '0'..='9' ))
 }
 
 #[cfg(test)]
@@ -644,5 +630,97 @@ mod tests {
         assert_token(&tokens[1], 1, "168", 4, 7);
         assert_token(&tokens[2], 2, "1", 8, 9);
         assert_token(&tokens[3], 3, "80", 10, 12);
+    }
+
+    #[test]
+    fn test_o2_tokenizer_table_driven_equivalence() {
+        type Expected<'a> = (&'a str, usize, usize);
+        let cases: &[(&str, CollectType, &[Expected<'_>])] = &[
+            (
+                "INFO ERROR WARN HTTP GET POST UUID",
+                CollectType::Ingest,
+                &[
+                    ("INFO", 0, 4),
+                    ("ERROR", 5, 10),
+                    ("WARN", 11, 15),
+                    ("HTTP", 16, 20),
+                    ("GET", 21, 24),
+                    ("POST", 25, 29),
+                    ("UUID", 30, 34),
+                ],
+            ),
+            (
+                "JSONParser parseHTTPResponse",
+                CollectType::Ingest,
+                &[
+                    ("JSONParser", 0, 10),
+                    ("JSON", 0, 4),
+                    ("Parser", 4, 10),
+                    ("parseHTTPResponse", 11, 28),
+                    ("parse", 11, 16),
+                    ("HTTP", 16, 20),
+                    ("Response", 20, 28),
+                ],
+            ),
+            (
+                "JSONParser parseHTTPResponse",
+                CollectType::Search,
+                &[("JSONParser", 0, 10), ("parseHTTPResponse", 11, 28)],
+            ),
+            (
+                "HTTP200 HTTP200OK A1B",
+                CollectType::Ingest,
+                &[
+                    ("HTTP200", 0, 7),
+                    ("HTTP200OK", 8, 17),
+                    ("HTTP200", 8, 15),
+                    ("OK", 15, 17),
+                    ("A1B", 18, 21),
+                    ("A1", 18, 20),
+                    ("B", 20, 21),
+                ],
+            ),
+            (
+                "  --foo::bar/baz\t🔥\nINFO🚀café ",
+                CollectType::Ingest,
+                &[
+                    ("foo", 4, 7),
+                    ("bar", 9, 12),
+                    ("baz", 13, 16),
+                    ("INFO", 22, 26),
+                    ("🚀", 26, 30),
+                    ("caf", 30, 33),
+                    ("é", 33, 35),
+                ],
+            ),
+        ];
+
+        for (input, mode, expected) in cases {
+            let tokens = token_stream_helper(input, mode.clone());
+            assert_eq!(tokens.len(), expected.len(), "input: {input:?}");
+            for (pos, (token, &(text, from, to))) in tokens.iter().zip(*expected).enumerate() {
+                assert_token(token, pos, text, from, to);
+            }
+        }
+    }
+
+    #[test]
+    fn test_o2_tokenizer_reuses_buffer_across_streams() {
+        let mut analyzer = TextAnalyzer::from(O2Tokenizer::new(CollectType::Ingest));
+
+        for (input, expected) in [
+            (
+                "parseHTTPResponse",
+                vec!["parseHTTPResponse", "parse", "HTTP", "Response"],
+            ),
+            ("INFO", vec!["INFO"]),
+            ("JSONParser", vec!["JSONParser", "JSON", "Parser"]),
+            ("WARN", vec!["WARN"]),
+        ] {
+            let mut stream = analyzer.token_stream(input);
+            let mut got = Vec::new();
+            stream.process(&mut |tok| got.push(tok.text.clone()));
+            assert_eq!(got, expected, "input: {input:?}");
+        }
     }
 }
