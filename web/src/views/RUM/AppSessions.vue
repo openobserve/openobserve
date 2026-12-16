@@ -587,6 +587,9 @@ const dateTime = ref({
 const rumSessionStreamName = "_rumdata";
 
 // SDK telemetry rows carry no session_id and must not group into a phantom session.
+// An org that never recorded a replay has no _sessionreplay stream; that is an empty answer, not an error.
+const SEARCH_STREAM_NOT_FOUND = 20002;
+
 const SESSION_ROWS_FILTER = "session_id IS NOT NULL AND session_id <> ''";
 
 // Mirrors getSessions()'s WHERE clause minus the editor value, so the sidebar's checkbox state reflects the query, not what the user is still typing (health/type/device segments are excluded too — they filter client-side, see tableRows).
@@ -893,6 +896,9 @@ const getStreamFields = () => {
           "action_target_name",
           "error_message",
           "session_has_replay",
+          "user_agent_device_family",
+          "user_agent_os_family",
+          "user_agent_user_agent_family",
         ]);
 
         // Define priority fields that should appear at the top
@@ -1042,8 +1048,18 @@ const getSessions = () => {
   let hasReplayField = "0 AS has_replay";
   if (schemaMapping.value["session_has_replay"]) {
     hasReplayField =
-      "MAX(CASE WHEN session_has_replay IS NOT NULL THEN 1 ELSE 0 END) AS has_replay";
+      "MAX(CASE WHEN CAST(session_has_replay AS VARCHAR) = 'true' THEN 1 ELSE 0 END) AS has_replay";
   }
+
+  // Every session has these in _rumdata; the replay row only adds them for recorded sessions.
+  const userAgentFields = [
+    ["user_agent_user_agent_family", "browser"],
+    ["user_agent_os_family", "os"],
+    ["user_agent_device_family", "device_family"],
+  ]
+    .filter(([field]) => schemaMapping.value[field])
+    .map(([field, alias]) => `min(${field}) as ${alias},`)
+    .join("");
 
   let whereClause = SESSION_ROWS_FILTER;
   if (sessionState.data.editorValue.length) {
@@ -1065,6 +1081,7 @@ const getSessions = () => {
       ${frustrationCountField},
       SUM(CASE WHEN type!='null' THEN 1 ELSE 0 END) AS events,
       ${geoFields}
+      ${userAgentFields}
       ${hasReplayField},
       session_id
     FROM "_rumdata"
@@ -1111,6 +1128,9 @@ const getSessions = () => {
           timestamp: hit.zo_sql_timestamp,
           type: hit.type,
           source: hit.source,
+          browser: hit.browser,
+          os: hit.os,
+          device_family: hit.device_family,
           error_count: hit.error_count,
           frustration_count: hit.frustration_count || 0,
           events: hit.events || 0,
@@ -1261,9 +1281,10 @@ const getSessionTimeFromReplay = (req: any, sessionIds: string[], signal?: Abort
         if (sessionState.data.sessions[hit.session_id]) {
           sessionState.data.sessions[hit.session_id].start_time = hit.start_time;
           sessionState.data.sessions[hit.session_id].end_time = hit.end_time;
-          sessionState.data.sessions[hit.session_id].browser = hit.browser;
-          sessionState.data.sessions[hit.session_id].os = hit.os;
-          sessionState.data.sessions[hit.session_id].device_family = hit.device_family;
+          const session = sessionState.data.sessions[hit.session_id];
+          session.browser = hit.browser ?? session.browser;
+          session.os = hit.os ?? session.os;
+          session.device_family = hit.device_family ?? session.device_family;
           sessionState.data.sessions[hit.session_id].ip = hit.ip;
           sessionState.data.sessions[hit.session_id].source = hit.source;
           sessionState.data.sessions[hit.session_id].time_spent = hit.end_time - hit.start_time;
@@ -1273,6 +1294,7 @@ const getSessionTimeFromReplay = (req: any, sessionIds: string[], signal?: Abort
     })
     .catch((err) => {
       if (isAbortError(err)) return;
+      if (err.response?.data?.code === SEARCH_STREAM_NOT_FOUND) return;
       toast({
         message: err.response?.data?.message || t("rum.errorWhileFetchingSessionReplay"),
         variant: "error",
