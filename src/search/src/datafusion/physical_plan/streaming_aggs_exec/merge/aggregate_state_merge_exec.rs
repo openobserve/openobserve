@@ -26,7 +26,10 @@ use datafusion::{
         aggregates::AggregateExec,
         coalesce_partitions::CoalescePartitionsExec,
         execution_plan::{Boundedness, EmissionType},
-        metrics::{BaselineMetrics, Count, ExecutionPlanMetricsSet, MetricBuilder, MetricsSet},
+        metrics::{
+            BaselineMetrics, Count, ExecutionPlanMetricsSet, MetricBuilder, MetricsSet,
+            RecordOutput,
+        },
         repartition::RepartitionExec,
         stream::RecordBatchStreamAdapter,
     },
@@ -212,11 +215,13 @@ async fn merge_partition(
         merger.get_final_result()?
     };
 
-    let output_rows = merged.iter().map(|batch| batch.num_rows()).sum::<usize>();
-    metrics.baseline.record_output(output_rows);
+    for batch in &merged {
+        batch.record_output(&metrics.baseline);
+    }
     log::debug!(
-        "[AggregateStateMergeExec] merged {} rows into {output_rows} groups in {} ms",
+        "[AggregateStateMergeExec] merged {} rows into {} groups in {} ms",
         metrics.input_rows.value(),
+        metrics.baseline.output_rows().value(),
         elapsed_compute.value() / 1_000_000,
     );
     Ok(merged)
@@ -464,6 +469,13 @@ mod tests {
             Some(input_rows)
         );
         assert!(metrics.elapsed_compute().unwrap() > 0);
+        let sum = |name: &str| {
+            metrics
+                .sum(|m| m.value().name() == name)
+                .map(|v| v.as_usize())
+        };
+        assert!(sum("output_bytes").unwrap() > 0);
+        assert_eq!(sum("output_batches"), Some(merged.len()));
         assert_eq!(finalize(&ctx, &final_agg, merged).await?, expected);
         Ok(())
     }
