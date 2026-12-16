@@ -483,11 +483,8 @@ jobs:
         # backend bugs, not spec-conformance nits). `-n 20` bounds runtime;
         # `--mode positive` keeps inputs realistic (negative inputs are a
         # separate exercise once the noise floor here is understood).
-        # run_fuzz.py prevents Hypothesis' auto-loaded CI profile from
-        # overriding --suppress-health-check. Keep CI's too_slow suppression
-        # alongside filter_too_much; the 5xx response check is unchanged.
         run: |
-          rye run python run_fuzz.py run \
+          rye run schemathesis run \
             -u http://localhost:5080 \
             --auth "$ZO_ROOT_USER_EMAIL:$ZO_ROOT_USER_PASSWORD" \
             --checks not_a_server_error \
