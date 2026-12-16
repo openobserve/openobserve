@@ -73,7 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
         <div class="flex min-w-0 items-center gap-1.5 text-xs">
           <OIcon name="settings" size="sm" />
-          <OTruncatedText>{{ sessionDetails.browser }}, {{ sessionDetails.os }}</OTruncatedText>
+          <OTruncatedText data-test="session-viewer-browser-os">{{ browserOs }}</OTruncatedText>
         </div>
         <div
           v-if="frustrationCount > 0"
@@ -320,6 +320,7 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useStreams from "@/composables/useStreams";
+import { browserOsLabel } from "@/utils/rum/browserOs";
 import { sessionEventsProbeSql, type StepKind } from "@/utils/rum/productAnalyticsQueries";
 import { MAX_KEY_LENGTH } from "@/utils/rum/productAnalyticsModel";
 import ShareButton from "@/components/common/ShareButton.vue";
@@ -655,6 +656,10 @@ const sessionDetails = ref({
   id: "",
 });
 
+const browserOs = computed(() =>
+  browserOsLabel(sessionDetails.value.browser, sessionDetails.value.os, t("common.unknown")),
+);
+
 // The metadata bounds come first; the manifest's first start and last end stand in when they are missing.
 const sessionStartMs = computed(
   () =>
@@ -883,6 +888,11 @@ async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> 
       time_spent: existingSpent > 0 ? existingSpent : Number(hit.end_time) - Number(hit.start_time),
       user_email: hit.user_email,
       source: hit.source,
+      browser: hit.browser,
+      os: hit.os,
+      ip: hit.ip,
+      city: hit.city,
+      country: hit.country,
       replay_start: null,
     };
     getSessionDetails();
