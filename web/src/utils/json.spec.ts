@@ -190,6 +190,26 @@ describe("JSON Utilities", () => {
       expect(byString(testObject, ".a2")).toBe("334");
       expect(byString(testObject, ".a1.b2")).toBe("1");
     });
+
+    it("should resolve nested keys under a dotted parent key", () => {
+      expect(byString(testObject, "a1.b1.nested.c1")).toBe("123");
+      const dottedNested = {
+        "k8s.pod.labels": {
+          "app.name": "web",
+          meta: { tier: "api" },
+        },
+      };
+      expect(byString(dottedNested, "k8s.pod.labels.app.name")).toBe("web");
+      expect(byString(dottedNested, "k8s.pod.labels.meta.tier")).toBe("api");
+    });
+
+    it("should return empty string safely when root or intermediate value is null or non-object", () => {
+      expect(byString(null, "a1")).toBe("");
+      expect(byString(undefined, "a1")).toBe("");
+      expect(byString("primitive" as any, "a1")).toBe("");
+      expect(byString({ a1: null }, "a1.b1")).toBe("");
+      expect(byString({ a1: "scalar" }, "a1.b1")).toBe("");
+    });
   });
 
   describe("deepKeys", () => {
