@@ -27,7 +27,10 @@ export interface ToolsetRow {
   name: string;
   kind: ToolsetKindId;
   description: string;
+  /** The name the agent calls it by, as the server reports it. */
   agentName: string;
+  /** Its name collides with an older toolset's, so only a rename lets the agent update its memory. */
+  renameNeeded?: boolean;
   enabled?: boolean;
   health?: "ok" | "failing" | "never";
   failingSince?: number;
@@ -102,8 +105,9 @@ function parseToolsetRow(value: unknown): ToolsetRow | null {
     name,
     kind: kind as ToolsetKindId,
     description: text(value.description) ?? "",
-    agentName: agentNameOf(name),
+    agentName: text(value.agent_name) || agentNameOf(name),
   };
+  if (value.rename_needed === true) row.renameNeeded = true;
   if (typeof value.enabled === "boolean") row.enabled = value.enabled;
   if (value.region_only === true) row.regionOnly = true;
   if (value.needs_credentials === true) row.needsCredentials = true;
@@ -140,13 +144,6 @@ export function hasToolsetHealth(rows: ToolsetRow[]): boolean {
 export function healthOf(row: ToolsetRow): ToolsetHealth {
   if (row.enabled === false) return "disabled";
   return row.health ?? "never";
-}
-
-/** Agent names reached by more than one toolset, where one hides the other. */
-export function clashingNames(rows: ToolsetRow[]): Set<string> {
-  const seen = new Map<string, number>();
-  for (const row of rows) seen.set(row.agentName, (seen.get(row.agentName) ?? 0) + 1);
-  return new Set([...seen].filter(([, count]) => count > 1).map(([agent]) => agent));
 }
 
 /** Search covers the label a person reads for the kind, not its raw id. */
