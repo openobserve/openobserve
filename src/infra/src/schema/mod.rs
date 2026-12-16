@@ -1295,6 +1295,58 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn widening_retries_the_committed_notification_on_postgres() -> Result<()> {
+        let cfg = get_config();
+        if !cfg.common.local_mode || !cfg.common.meta_store.starts_with("postgres") {
+            return Ok(());
+        }
+        infra_db::create_table().await?;
+        let org = format!("notify_{}", now_micros());
+        let key = mk_key(&org, StreamType::Logs, "app");
+        let initial = Schema::new(vec![
+            Field::new("code", DataType::Int64, true),
+            Field::new("status", DataType::Int64, true),
+        ]);
+        merge(&org, "app", StreamType::Logs, &initial, Some(300)).await?;
+
+        // Local PostgreSQL uses SQLite for coordination. Each put commits its insert before
+        // updating.
+        let coordinator = &*infra_db::sqlite::CLIENT_RW;
+        sqlx::raw_sql(&format!(
+            "CREATE TEMP TABLE attempts (ts INTEGER);
+             CREATE TEMP TRIGGER count_attempt BEFORE INSERT ON meta WHEN NEW.key1='{org}'
+             BEGIN INSERT INTO attempts VALUES(NEW.start_dt); END;
+             CREATE TEMP TRIGGER fail_notification BEFORE UPDATE ON meta
+             WHEN NEW.key1='{org}' AND (SELECT count(*) FROM attempts) != 2
+             BEGIN SELECT RAISE(ABORT, 'coordinator unavailable'); END;"
+        ))
+        .execute(coordinator)
+        .await?;
+        let code = Schema::new(vec![Field::new("code", DataType::Utf8, true)]);
+        let (latest, delta, change) =
+            merge_with_change(&org, "app", StreamType::Logs, &code, Some(100))
+                .await?
+                .unwrap();
+        assert_eq!(change, MergeChange::Updated);
+        assert_eq!(delta.len(), 1);
+        assert_eq!(latest, get_from_db(&org, "app", StreamType::Logs).await?);
+        assert_eq!(infra_db::get_db().await.list_primary(&key).await?.len(), 3);
+
+        let status = Schema::new(vec![Field::new("status", DataType::Utf8, true)]);
+        let err = merge(&org, "app", StreamType::Logs, &status, Some(200))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::SchemaNotificationFailed { .. }));
+        assert!(err.to_string().contains("coordinator unavailable"));
+        let attempts: Vec<i64> = sqlx::query_scalar("SELECT ts FROM attempts ORDER BY rowid")
+            .fetch_all(coordinator)
+            .await?;
+        assert_eq!(attempts, [100, 100, 100, 100, 100]);
+        assert_eq!(infra_db::get_db().await.list_primary(&key).await?.len(), 5);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn widening_failure_rolls_back_all_versions_before_retry() -> Result<()> {
         if get_config().common.meta_store != "sqlite" {
             return Ok(());

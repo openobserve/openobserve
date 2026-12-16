@@ -50,6 +50,7 @@ static CLUSTER_COORDINATOR: OnceCell<Box<dyn Db>> = OnceCell::const_new();
 static SUPER_CLUSTER: OnceCell<Box<dyn Db>> = OnceCell::const_new();
 
 pub const SQLITE_STORE: &str = "sqlite";
+const SCHEMA_NOTIFICATION_RESENDS: u32 = 2;
 
 static ORM_CLIENT_RO: OnceCell<DatabaseConnection> = OnceCell::const_new();
 pub(crate) static ORM_CLIENT_RW: OnceCell<DatabaseConnection> = OnceCell::const_new();
@@ -544,7 +545,20 @@ pub(crate) async fn write_version<C: ConnectionTrait>(
 
 pub(crate) async fn notify_version(key: &str, start_dt: Option<i64>) -> Result<()> {
     if get_config().common.meta_store != SQLITE_STORE {
-        return put_into_db_coordinator(key, Bytes::new(), NEED_WATCH, start_dt).await;
+        return send_until_delivered(
+            vec![key.to_string()],
+            SCHEMA_NOTIFICATION_RESENDS,
+            |key| async move {
+                put_into_db_coordinator(&key, Bytes::new(), NEED_WATCH, start_dt)
+                    .await
+                    .map_err(Into::into)
+            },
+        )
+        .await
+        .map_err(|source| Error::SchemaNotificationFailed {
+            key: key.to_string(),
+            source,
+        });
     }
     if let Err(e) = sqlite::CHANNEL
         .watch_tx

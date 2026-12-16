@@ -854,6 +854,16 @@ pub async fn handle_diff_schema(
         )
         .await
         {
+            // Re-merging a committed change would report Unchanged without delivering the
+            // notification.
+            Err(e)
+                if matches!(
+                    e.downcast_ref(),
+                    Some(infra::errors::Error::SchemaNotificationFailed { .. })
+                ) =>
+            {
+                return Err(e);
+            }
             Err(e) => {
                 log::error!(
                     "handle_diff_schema [{org_id}/{stream_type}/{stream_name}] with hash {}, start_dt {record_ts}, error: {e}, retrying...{retries}",
