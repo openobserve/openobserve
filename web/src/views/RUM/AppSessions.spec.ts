@@ -1667,9 +1667,9 @@ describe("AppSessions.vue", () => {
       ]);
 
       const mainSql = sqls.find((sql) => sql.includes('FROM "_rumdata"'));
-      expect(mainSql).toContain("min(user_agent_device_family) as device_family");
-      expect(mainSql).toContain("min(user_agent_os_family) as os");
-      expect(mainSql).toContain("min(user_agent_user_agent_family) as browser");
+      expect(mainSql).toContain("min(NULLIF(user_agent_device_family, '')) as device_family");
+      expect(mainSql).toContain("min(NULLIF(user_agent_os_family, '')) as os");
+      expect(mainSql).toContain("min(NULLIF(user_agent_user_agent_family, '')) as browser");
       expect(wrapper.vm.sessionsSummary.deviceCounts).toEqual({ desktop: 1, mobile: 2, tablet: 0 });
     });
 

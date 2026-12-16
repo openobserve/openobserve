@@ -1058,7 +1058,7 @@ const getSessions = () => {
     ["user_agent_device_family", "device_family"],
   ]
     .filter(([field]) => schemaMapping.value[field])
-    .map(([field, alias]) => `min(${field}) as ${alias},`)
+    .map(([field, alias]) => `min(NULLIF(${field}, '')) as ${alias},`)
     .join("");
 
   let whereClause = SESSION_ROWS_FILTER;

@@ -836,7 +836,7 @@ describe("drop-off builders (G5, AC-16, AC-17, AC-59)", () => {
 
   it("Q19 probes one session and gates its columns on the schema", () => {
     expect(sessionEventsProbeSql("a'b", { usr_email: true, source: true })).toBe(
-      `SELECT MIN(date) AS start_time, MAX(date) AS end_time, MAX(usr_email) AS user_email, MIN(source) AS source, CAST(NULL AS VARCHAR) AS browser, CAST(NULL AS VARCHAR) AS os, CAST(NULL AS VARCHAR) AS ip, CAST(NULL AS VARCHAR) AS city, CAST(NULL AS VARCHAR) AS country FROM "_rumdata" WHERE session_id = 'a''b' LIMIT 1`,
+      `SELECT MIN(date) AS start_time, MAX(date) AS end_time, MAX(usr_email) AS user_email, MIN(NULLIF(source, '')) AS source, CAST(NULL AS VARCHAR) AS browser, CAST(NULL AS VARCHAR) AS os, CAST(NULL AS VARCHAR) AS ip, CAST(NULL AS VARCHAR) AS city, CAST(NULL AS VARCHAR) AS country FROM "_rumdata" WHERE session_id = 'a''b' LIMIT 1`,
     );
     expect(sessionEventsProbeSql("x", {})).toContain("CAST(NULL AS VARCHAR) AS user_email");
   });
@@ -849,11 +849,11 @@ describe("drop-off builders (G5, AC-16, AC-17, AC-59)", () => {
       geo_info_city: true,
       geo_info_country: true,
     });
-    expect(sql).toContain("MIN(user_agent_user_agent_family) AS browser");
-    expect(sql).toContain("MIN(user_agent_os_family) AS os");
-    expect(sql).toContain("MIN(ip) AS ip");
-    expect(sql).toContain("MIN(geo_info_city) AS city");
-    expect(sql).toContain("MIN(geo_info_country) AS country");
+    expect(sql).toContain("MIN(NULLIF(user_agent_user_agent_family, '')) AS browser");
+    expect(sql).toContain("MIN(NULLIF(user_agent_os_family, '')) AS os");
+    expect(sql).toContain("MIN(NULLIF(ip, '')) AS ip");
+    expect(sql).toContain("MIN(NULLIF(geo_info_city, '')) AS city");
+    expect(sql).toContain("MIN(NULLIF(geo_info_country, '')) AS country");
   });
 });
 

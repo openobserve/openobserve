@@ -2144,7 +2144,7 @@ export function cohortSessionsSql(
 export function sessionEventsProbeSql(sessionId: string, schema: Record<string, boolean>): string {
   const email = schema.usr_email ? "MAX(usr_email)" : "CAST(NULL AS VARCHAR)";
   const min = (column: string, alias: string) =>
-    `${schema[column] ? `MIN(${column})` : "CAST(NULL AS VARCHAR)"} AS ${alias}`;
+    `${schema[column] ? `MIN(NULLIF(${column}, ''))` : "CAST(NULL AS VARCHAR)"} AS ${alias}`;
   const details = [
     min("source", "source"),
     min("user_agent_user_agent_family", "browser"),

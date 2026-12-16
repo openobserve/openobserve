@@ -4734,7 +4734,7 @@ describe("SessionViewer.vue — events-only fallback never hides a failure (W23)
   it("reads the _rumdata columns before probing, so it never names one the stream lacks", async () => {
     const wrapper = await mountNoReplay();
     const sql = seen.find((q) => q.includes("MIN(date) AS start_time"))!;
-    expect(sql).toContain("MIN(source)");
+    expect(sql).toContain("MIN(NULLIF(source, ''))");
     expect(sql).not.toContain("usr_email");
     wrapper.unmount();
   });
