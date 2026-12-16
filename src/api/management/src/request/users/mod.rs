@@ -871,11 +871,7 @@ pub async fn get_presigned_url(
     let payload = PresignedURLGeneratorResponse { url };
     #[cfg(feature = "enterprise")]
     {
-        let query_string = _query
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect::<Vec<_>>()
-            .join("&");
+        let query_string = config::utils::audit_redact::redact_query_pairs(&_query);
         let audit_message = AuditMessage {
             login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
             user_agent: crate::request::audit_user_agent(&headers),

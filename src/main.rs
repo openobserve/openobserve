@@ -58,9 +58,21 @@ pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0
 #[unsafe(export_name = "malloc_conf")]
 pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0";
 
+/// Runs before the WAL flush and the cluster leave: an ingester writes audit rows to its own WAL.
 async fn flush_audit() {
     #[cfg(feature = "enterprise")]
-    audit::flush().await;
+    {
+        let deadline = usage_reporting::SHUTDOWN_FLUSH_DEADLINE;
+        let buffered = audit::buffered_len().await;
+        // Spawned so the deadline never cancels it: a dropped flush loses the batch it had taken.
+        let flush = tokio::spawn(audit::flush());
+        if tokio::time::timeout(deadline, flush).await.is_err() {
+            log::warn!(
+                "[AUDIT] shutdown flush did not finish in {}s, up to {buffered} audit rows may be unpublished",
+                deadline.as_secs()
+            );
+        }
+    }
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -289,6 +301,7 @@ async fn run() -> Result<(), anyhow::Error> {
 
             // local usage rows must land in the WAL before it is flushed
             usage_reporting::flush(usage_reporting::SHUTDOWN_FLUSH_DEADLINE).await;
+            flush_audit().await;
             // flush WAL cache to disk
             _ = ingester::flush_all().await;
             #[cfg(feature = "enterprise")]
@@ -429,8 +442,6 @@ async fn run() -> Result<(), anyhow::Error> {
         let result = tracer_provider.shutdown();
         log::info!("Tracer provider shutdown result: {result:?}");
     }
-
-    flush_audit().await;
 
     // flush service discovery
     #[cfg(feature = "enterprise")]

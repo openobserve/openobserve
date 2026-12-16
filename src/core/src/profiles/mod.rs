@@ -437,7 +437,7 @@ async fn buffer_records(
         let mut schema = infra::schema::get(org_id, stream_name, StreamType::Profiles).await?;
         if schema.fields().is_empty() {
             schema = new_stream_schema(org_id, stream_name, &records[0])?;
-            db::schema::merge(
+            crate::ingestion::merge_new_stream_schema(
                 org_id,
                 stream_name,
                 StreamType::Profiles,

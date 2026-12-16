@@ -712,6 +712,20 @@ pub async fn replacing_content<F: std::future::Future>(fut: F) -> F::Output {
     REPLACING_CONTENT.scope((), fut).await
 }
 
+/// Records a stream that an ingestion write outside [handle_diff_schema] created.
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+pub fn record_stream_created(org_id: &str, stream_type: StreamType, stream_name: &str) {
+    #[cfg(feature = "enterprise")]
+    record_schema_change(
+        org_id,
+        stream_type,
+        stream_name,
+        infra::schema::MergeChange::Created,
+        &[],
+        None,
+    );
+}
+
 pub async fn check_for_schema(
     org_id: &str,
     stream_name: &str,
