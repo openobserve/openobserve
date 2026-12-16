@@ -90,7 +90,6 @@ use crate::{
             aggregate_topk::AggregateTopkRule,
             context::{PhysicalOptimizerContext, generate_streaming_agg_rules},
             distribute_analyze::optimize_distribute_analyze,
-            eliminate_aggregate::EliminateAggregateRule,
             index_optimizer::LeaderIndexOptimizerRule,
             join_reorder::JoinReorderRule,
             leader_scan_check::LeaderScanCheckRule,
@@ -267,7 +266,6 @@ pub fn generate_physical_optimizer_rules(
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
                     rules.push(generate_streaming_agg_rules(context));
-                    rules.push(Arc::new(EliminateAggregateRule::new()));
                 }
             }
         }

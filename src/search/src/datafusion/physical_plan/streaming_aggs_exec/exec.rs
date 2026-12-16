@@ -17,7 +17,7 @@ use std::{fmt::Debug, sync::Arc};
 
 use datafusion::{
     common::{
-        Result,
+        Result, internal_err,
         tree_node::{TreeNode, TreeNodeRecursion},
     },
     execution::{SendableRecordBatchStream, TaskContext},
@@ -167,12 +167,15 @@ impl ExecutionPlan for StreamingAggsExec {
         self: Arc<Self>,
         children: Vec<Arc<dyn ExecutionPlan>>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
+        let [input] = children.as_slice() else {
+            return internal_err!("StreamingAggsExec expected 1 child, got {}", children.len());
+        };
         Ok(Arc::new(StreamingAggsExec::new(
             self.id.clone(),
             self.start_time,
             self.end_time,
             self.cached_files.clone(),
-            children[0].clone(),
+            Arc::clone(input),
             self.is_complete_cache_hit,
             self.overwrite_cache,
             self.slice_only,
@@ -230,7 +233,9 @@ fn collect_remote_partial_errs(plan: &Arc<dyn ExecutionPlan>) -> Result<Vec<Arc<
 #[cfg(test)]
 mod tests {
     use arrow::datatypes::{DataType, Field, Schema};
-    use datafusion::physical_plan::empty::EmptyExec;
+    use datafusion::physical_plan::{
+        ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec,
+    };
     use futures::StreamExt;
 
     use super::*;
@@ -269,5 +274,15 @@ mod tests {
             .unwrap();
 
         assert!(stream.collect::<Vec<_>>().await.is_empty());
+    }
+
+    #[test]
+    fn test_with_new_children_rejects_a_wrong_child_count() {
+        let exec: Arc<dyn ExecutionPlan> = Arc::new(exec(0, false));
+
+        let options = ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute);
+
+        let err = exec.replace_children(vec![], options).unwrap_err();
+        assert!(err.to_string().contains("expected 1 child"), "{err}");
     }
 }
