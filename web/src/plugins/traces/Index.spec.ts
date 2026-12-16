@@ -907,6 +907,28 @@ describe("Index.vue (Main Traces Page)", () => {
       });
     });
 
+    it("view traces from the catalog lists every span, whatever Scope and Group by were set", async () => {
+      routerCurrentRouteSpy.mockReturnValue({
+        value: { query: { tab: "services-catalog" }, name: "traces", path: "/traces" },
+      } as any);
+      wrapper = mountIndex();
+      await flushPromises();
+      mockSearchObj.meta.scope = "root";
+      mockSearchObj.meta.groupBy = "service_name";
+
+      await wrapper.findComponent({ name: "services-catalog" }).vm.$emit("view-traces", {
+        serviceName: "cart-service",
+        operationName: "GET /cart",
+        mode: "spans",
+        stream: "default",
+      });
+      await flushPromises();
+
+      expect(mockSearchObj.meta.scope).toBe("all");
+      expect(mockSearchObj.meta.groupBy).toBe("");
+      mockSearchObj.meta.scope = "all";
+    });
+
     it("should hydrate the handoff ?filter= into the editor on mount", async () => {
       routerCurrentRouteSpy.mockReturnValue({
         value: {
@@ -2172,6 +2194,53 @@ describe("Index.vue (Main Traces Page)", () => {
       await flushPromises();
       expect(record).not.toHaveBeenCalled();
       record.mockRestore();
+    });
+
+    describe("the columns of a restored recent search", () => {
+      const SPANS_COLUMNS = ["service_name", "operation_name", "duration", "span_status"];
+      const entryFor = (tab: "spans" | "traces", stream: string): QueryHistoryEntry => ({
+        id: "t1",
+        source: "traces",
+        query: "service_name='web-frontend' and http_status_code=500",
+        query_key: "k",
+        streams: [stream],
+        context: { page: { stream, tab } },
+        status: "ok",
+        starred: false,
+        run_count: 1,
+        created_at: 1,
+        updated_at: 2,
+      });
+      const restore = async (tab: "spans" | "traces", stream = "default") => {
+        mockSearchObj.data.stream.streamLists = ["default", "shop_traces"].map((value) => ({
+          label: value,
+          value,
+        }));
+        mockSearchObj.data.stream.selectedFields = [...SPANS_COLUMNS];
+        mockLoadLocalLogFilterField.mockImplementation((mode: string) => {
+          const { selectedStream } = mockSearchObj.data.stream;
+          mockSearchObj.data.stream.selectedFields = [`${selectedStream.value}-${mode}-saved`];
+        });
+        wrapper
+          .findComponent({ name: "search-bar" })
+          .vm.$emit("recent-restore", entryFor(tab, stream), "original", false);
+        await flushPromises();
+      };
+
+      afterEach(() => mockLoadLocalLogFilterField.mockReset());
+
+      it("loads the Traces view's own columns, not the Spans columns on screen", async () => {
+        await mountPage();
+        await restore("traces");
+        expect(mockSearchObj.meta.searchMode).toBe("traces");
+        expect(mockSearchObj.data.stream.selectedFields).toEqual(["default-traces-saved"]);
+      });
+
+      it("loads the restored stream's own columns, not those of the stream on screen", async () => {
+        await mountPage();
+        await restore("spans", "shop_traces");
+        expect(mockSearchObj.data.stream.selectedFields).toEqual(["shop_traces-spans-saved"]);
+      });
     });
 
     describe("spans ORDER BY across pages", () => {
