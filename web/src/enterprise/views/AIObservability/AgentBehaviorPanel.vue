@@ -21,7 +21,9 @@
       <OStatStrip :items="behaviorStats" :loading="tableLoading" inline />
     </div>
     <div
-      class="bg-card-glass-bg rounded-default border-border-default flex min-h-0 flex-1 flex-col overflow-hidden border"
+      class="bg-card-glass-bg rounded-default border-border-default flex basis-0 flex-col overflow-hidden border"
+      :class="cardMinHeight(loopRows.length)"
+      :style="{ flexGrow: cardGrow(loopRows.length) }"
       data-test="agent-behavior-loops-card"
     >
       <PanelSectionHeader
@@ -39,7 +41,9 @@
             data-test="agent-behavior-install-ai-alerts"
             @click="packOpen = true"
           >
-            {{ t("aiAlertPack.open") }}
+            <!-- Icon-only on phones, so the card title keeps its row; sr-only keeps the button named. -->
+            <span class="max-md:sr-only">{{ t("aiAlertPack.open") }}</span>
+            <OTooltip :content="t('aiAlertPack.open')" />
           </OButton>
         </template>
       </PanelSectionHeader>
@@ -93,7 +97,9 @@
 
     <!-- Failure taxonomy -->
     <div
-      class="bg-card-glass-bg rounded-default border-border-default flex min-h-0 flex-1 flex-col overflow-hidden border"
+      class="bg-card-glass-bg rounded-default border-border-default flex basis-0 flex-col overflow-hidden border"
+      :class="cardMinHeight(failureRows.length)"
+      :style="{ flexGrow: cardGrow(failureRows.length) }"
       data-test="agent-behavior-failures-card"
     >
       <PanelSectionHeader
@@ -163,7 +169,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -174,6 +180,7 @@ import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import AgentSignalDetailPanel from "./AgentSignalDetailPanel.vue";
 import PanelSectionHeader from "./PanelSectionHeader.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import AiAlertPackDialog from "@/components/alerts/AiAlertPackDialog.vue";
 import { buildAiPrefill } from "@/utils/alerts/prefill/fromAi";
@@ -268,6 +275,13 @@ const failuresEmptyMessage = computed(() =>
       })
     : t("aiObservability.behavior.noFailures"),
 );
+
+// Each card takes height in step with its rows (one page at most) plus its header and pager, so a long list is not boxed beside an empty one.
+const CARD_CHROME_ROWS = 3;
+const CARD_PAGE_ROWS = 20;
+const cardGrow = (rows: number) => Math.min(rows, CARD_PAGE_ROWS) + CARD_CHROME_ROWS;
+// An empty card holds the table's empty state under its header and pager, so its sentence is never cut.
+const cardMinHeight = (rows: number) => (rows ? "min-h-56" : "min-h-80");
 
 /** Failure rows: one per (agent, class) over the range, most frequent first. */
 const failureRows = computed<FailureRow[]>(() =>
@@ -440,16 +454,23 @@ const tableLoading = computed(() => loading.value || props.scopeReady === false)
 
 // A stream, org or range change refetches; only the latest call's answer lands.
 let seq = 0;
+let controller: AbortController | null = null;
 const fetchSignals = async () => {
   if (!orgId.value || !props.sourceStream) return;
   const mine = ++seq;
+  controller?.abort();
+  controller = new AbortController();
   loading.value = true;
   try {
-    const res = await agentSignalsService.getAgentSignals(orgId.value, {
-      start_time: props.startTime,
-      end_time: props.endTime,
-      source_stream: props.sourceStream,
-    });
+    const res = await agentSignalsService.getAgentSignals(
+      orgId.value,
+      {
+        start_time: props.startTime,
+        end_time: props.endTime,
+        source_stream: props.sourceStream,
+      },
+      controller.signal,
+    );
     if (mine === seq) signals.value = res.data?.signals ?? [];
   } catch {
     // Feature may be disabled (403) or stream not present yet — show empty state.
@@ -462,8 +483,17 @@ const fetchSignals = async () => {
   }
 };
 
+// Cancel keeps the signals already on screen.
+function cancel() {
+  seq++;
+  controller?.abort();
+  controller = null;
+  loading.value = false;
+}
+
 onMounted(fetchSignals);
+onBeforeUnmount(cancel);
 watch(() => [props.startTime, props.endTime, props.sourceStream, orgId.value], fetchSignals);
 
-defineExpose({ refresh: fetchSignals, lastRunAt, loading });
+defineExpose({ refresh: fetchSignals, cancel, lastRunAt, loading });
 </script>

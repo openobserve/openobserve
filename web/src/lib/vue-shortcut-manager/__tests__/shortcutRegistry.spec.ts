@@ -92,6 +92,14 @@ function entryVisible(id: string, caps: ShortcutCapabilities): boolean {
 }
 
 const GATED_IN_OSS = [
+  "shortcuts.pages.aiDatasets",
+  "shortcuts.pages.aiDatasetItems",
+  "shortcuts.pages.aiQueues",
+  "shortcuts.pages.aiQueueItems",
+  "shortcuts.pages.aiPrompts",
+  "shortcuts.pages.aiExperiments",
+  "shortcuts.pages.aiExperimentResults",
+  "shortcuts.pages.aiRemoteTasks",
   "shortcuts.pages.searchSchedulers",
   "shortcuts.pages.alertSources",
   "shortcuts.pages.alertIncidents",

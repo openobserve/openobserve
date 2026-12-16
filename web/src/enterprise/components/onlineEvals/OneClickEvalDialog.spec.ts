@@ -21,10 +21,11 @@ import store from "@/test/unit/helpers/store";
 import onlineEvalsService, { type Provider } from "@/services/online-evals.service";
 import OneClickEvalDialog from "./OneClickEvalDialog.vue";
 
-const { push, executeQueryOnce, pricingTest } = vi.hoisted(() => ({
+const { push, executeQueryOnce, pricingTest, getStreams } = vi.hoisted(() => ({
   push: vi.fn(() => Promise.resolve()),
   executeQueryOnce: vi.fn(),
   pricingTest: vi.fn(),
+  getStreams: vi.fn(),
 }));
 
 vi.mock("vue-router", () => ({
@@ -41,7 +42,10 @@ vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
   useLLMStreamQuery: () => ({ executeQueryOnce }),
 }));
 vi.mock("@/composables/useStreams", () => ({
-  default: () => ({ getStreams: vi.fn().mockResolvedValue({ list: [{ name: "llm" }] }) }),
+  default: () => ({ getStreams }),
+}));
+vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
+  default: { listAgents: vi.fn().mockRejectedValue(new Error("no agents")) },
 }));
 vi.mock("@/services/online-evals-catalog.service", () => ({
   fetchOnlineEvalsCatalog: vi.fn().mockResolvedValue({ scorers: [], scoreConfigs: [] }),
@@ -64,6 +68,7 @@ describe("OneClickEvalDialog", () => {
     vi.clearAllMocks();
     vi.mocked(onlineEvalsService.providers.list).mockResolvedValue([]);
     executeQueryOnce.mockResolvedValue([{ cnt: 200 }, { cnt: 400 }]);
+    getStreams.mockResolvedValue({ list: [{ name: "llm" }] });
   });
 
   afterEach(() => {
@@ -72,9 +77,9 @@ describe("OneClickEvalDialog", () => {
     document.body.innerHTML = "";
   });
 
-  async function mountDialog() {
+  async function mountDialog(agent: string | null = "support-bot") {
     wrapper = mount(OneClickEvalDialog, {
-      props: { open: true, agent: "support-bot" },
+      props: { open: true, agent },
       global: { plugins: [store, i18n] },
     });
     await flushPromises();
@@ -94,6 +99,30 @@ describe("OneClickEvalDialog", () => {
     // 300 traces a day × the 10% default sample.
     expect(estimate()).toContain("30");
     expect(estimate()).toContain("$5.00");
+  });
+
+  it("titles the dialog with the agent, never the stream", async () => {
+    await mountDialog();
+    expect(document.body.textContent).toContain("Evaluate support-bot");
+    wrapper?.unmount();
+    document.body.innerHTML = "";
+
+    await mountDialog(null);
+    expect(document.body.textContent).toContain("Evaluate traces");
+    expect(document.body.textContent).not.toContain("Evaluate llm");
+  });
+
+  it("defaults to the stream with the newest traffic, not the first listed", async () => {
+    getStreams.mockResolvedValue({
+      list: [
+        { name: "older", stats: { doc_time_max: 1 } },
+        { name: "_evaluator", stats: { doc_time_max: 99 } },
+        { name: "newer", stats: { doc_time_max: 9 } },
+      ],
+    });
+    await mountDialog();
+
+    expect(executeQueryOnce.mock.calls[0][0]).toContain('FROM "newer"');
   });
 
   it("states the budget without traffic to estimate from", async () => {

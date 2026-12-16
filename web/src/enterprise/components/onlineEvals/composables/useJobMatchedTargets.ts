@@ -116,7 +116,10 @@ export function useJobMatchedTargets(
     const { startUs, endUs } = buildJobMatchedTargetsTimeRange();
     isLoading.value = true;
     try {
-      const hits = await executeQuery(sql, startUs, endUs, "traces");
+      // An aggregate's partitions stream its running answer, so each batch replaces the last.
+      const hits = await executeQuery(sql, startUs, endUs, "traces", {
+        replaceStreamingAggs: true,
+      });
       const raw = (hits as Array<{ cnt?: number | string }>)[0]?.cnt;
       const value = typeof raw === "number" ? raw : Number(raw);
       count.value = Number.isFinite(value) ? value : 0;

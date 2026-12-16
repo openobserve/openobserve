@@ -90,13 +90,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             left: cluster.left + '%',
             zIndex: 3,
           }"
-          :title="clusterLabel(cluster)"
           :aria-label="clusterAriaLabel(cluster)"
           :data-event-severity="cluster.severity"
           :data-event-count="cluster.events.length"
           data-test="span-event-marker"
           @click.stop="selectSpanEvent(cluster)"
-        />
+        >
+          <OTooltip :content="clusterLabel(cluster)" />
+        </button>
         <div
           :style="{
             ...durationStyle,
@@ -121,6 +122,7 @@ import useTraces from "@/composables/useTraces";
 import { getImageURL, formatTimeWithSuffix } from "@/utils/zincutils";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import {
   useSpanEventMarkers,
   clusterSpanEventMarkers,
@@ -199,6 +201,7 @@ const BAR_LABEL_ABOVE_REM = "-1rem";
 
 export default defineComponent({
   name: "SpanBlock",
+  components: { OTooltip },
   props: {
     span: {
       type: Object,

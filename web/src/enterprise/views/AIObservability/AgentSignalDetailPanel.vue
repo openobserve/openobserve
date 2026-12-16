@@ -31,11 +31,7 @@
       </div>
     </template>
 
-    <section
-      class="flex min-h-full flex-col gap-3 overflow-auto px-5 pt-4 pb-6"
-      data-test="agent-signal-detail-body"
-    >
-      <!-- Headline: the finding, stated plainly -->
+    <div class="flex flex-col gap-4" data-test="agent-signal-detail-body">
       <div class="flex items-start gap-2" data-test="agent-signal-detail-headline">
         <OIcon :name="signalIcon" size="sm" class="mt-0.5 shrink-0" :class="signalIconColor" />
         <div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -61,25 +57,19 @@
           icon-left="auto-awesome"
           class="shrink-0"
           :disabled="loading"
-          :title="t('aiObservability.behavior.detail.explainHelp')"
           data-test="agent-signal-detail-explain"
           @click="explain"
         >
           {{ t("aiObservability.behavior.detail.explain") }}
+          <OTooltip side="bottom" :content="t('aiObservability.behavior.detail.explainHelp')" />
         </OButton>
       </div>
 
-      <!-- FAILURE: the real error messages (the "read it, know the fix" section) -->
-      <section
-        v-if="signalType === 'failure'"
-        class="card-container bg-surface-base border-border-default rounded-surface border px-3.5 py-3 pb-3.5"
-      >
-        <header class="mb-1.5 flex items-center gap-1.5">
+      <section v-if="signalType === 'failure'" class="flex flex-col gap-2">
+        <h2 class="text-text-heading m-0 flex items-center gap-1.5 text-sm font-semibold">
           <OIcon name="error-outline" size="xs" class="text-badge-error-soft-text" />
-          <h4 class="text-compact text-text-heading m-0 font-semibold">
-            {{ t("aiObservability.behavior.detail.errorsTitle") }}
-          </h4>
-        </header>
+          {{ t("aiObservability.behavior.detail.errorsTitle") }}
+        </h2>
         <OTable
           data-test="agent-signal-detail-errors"
           :data="errorRows"
@@ -90,7 +80,6 @@
           @retry="fetchDetails"
           :empty-message="t('aiObservability.behavior.detail.noErrors')"
           :default-columns="false"
-          :frame="false"
           wrap
         >
           <!-- Show the condensed one-liner; reveal the full raw error on demand
@@ -121,18 +110,19 @@
         </OTable>
       </section>
 
-      <!-- LOOP / COST: the worst traces, ranked by what makes them bad -->
-      <section
-        class="card-container bg-surface-base border-border-default rounded-surface border px-3.5 py-3 pb-3.5"
-      >
-        <header class="mb-1.5 flex items-center justify-between gap-2">
-          <h4 class="text-compact text-text-heading m-0 font-semibold">
-            {{ tracesTitle }}
-          </h4>
-          <span class="text-2xs text-text-secondary">
-            {{ t("aiObservability.behavior.detail.tracesHint") }}
+      <section class="flex flex-col gap-2">
+        <h2 class="text-text-heading m-0 flex items-center gap-1.5 text-sm font-semibold">
+          {{ tracesTitle }}
+          <span
+            tabindex="0"
+            role="img"
+            class="text-text-secondary flex items-center"
+            :aria-label="t('aiObservability.behavior.detail.tracesHint')"
+          >
+            <OIcon name="info-outline" size="xs" />
+            <OTooltip :content="t('aiObservability.behavior.detail.tracesHint')" />
           </span>
-        </header>
+        </h2>
         <OTable
           data-test="agent-signal-detail-traces"
           :data="traceRows"
@@ -143,7 +133,6 @@
           @retry="fetchDetails"
           :empty-message="t('aiObservability.behavior.detail.noTraces')"
           :default-columns="false"
-          :frame="false"
           pagination="client"
           :page-size="10"
           v-on="rowClickListeners"
@@ -172,23 +161,20 @@
               v-else
               class="text-text-link inline-flex max-w-full items-center gap-1 hover:underline"
             >
-              <OIcon
-                name="open-in-new"
-                size="xs"
-                class="opacity-70"
-                :title="t('aiObservability.behavior.detail.openInNewTab')"
-              />
+              <OIcon name="open-in-new" size="xs" class="opacity-70">
+                <OTooltip :content="t('aiObservability.behavior.detail.openInNewTab')" />
+              </OIcon>
               <OTruncatedText class="font-mono">{{ row.trace_id }}</OTruncatedText>
             </span>
           </template>
         </OTable>
       </section>
-    </section>
+    </div>
   </ODrawer>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, onBeforeUnmount, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -199,6 +185,7 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import searchService from "@/services/search";
+import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
 import { errorMessage } from "@/services/alert_calibration";
 import useStreams from "@/composables/useStreams";
 import {
@@ -494,18 +481,28 @@ const condenseError = (raw: string): string => {
   return s;
 };
 
+const { runCancellable, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+onBeforeUnmount(cancelAll);
+
 const runQuery = async (sql: string): Promise<any[]> => {
   if (!orgId.value) return [];
   const now = Date.now() * 1000;
   const start = props.startTime ?? now - 24 * 60 * 60 * 1_000_000;
   const end = props.endTime ?? now;
-  const res = await searchService.search({
-    org_identifier: orgId.value,
-    query: {
-      query: { sql, start_time: start, end_time: end, from: 0, size: 50 },
-    },
-    page_type: "traces",
-  });
+  const res = await runCancellable(
+    (ctx) =>
+      searchService.search({
+        org_identifier: orgId.value,
+        query: {
+          query: { sql, start_time: start, end_time: end, from: 0, size: 50 },
+        },
+        page_type: "traces",
+        ...ctx,
+        // Keeps our traceparent on the request, so the server-side cancel finds it.
+        cancel_by_traceparent: true,
+      }),
+    { onServer: true },
+  );
   return res.data?.hits ?? [];
 };
 
@@ -513,6 +510,8 @@ const runQuery = async (sql: string): Promise<any[]> => {
 let seq = 0;
 const fetchDetails = async () => {
   const mine = ++seq;
+  // The previous row's reads are no longer wanted.
+  cancelAll();
   const r = props.row;
   expandedErrors.value = new Set();
   queryError.value = null;

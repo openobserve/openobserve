@@ -29,6 +29,7 @@ export interface ServiceGraphParams {
   incidents?: boolean;
   /** With `incidents`: narrows the read to the placed incidents' neighbourhoods. */
   aroundIncidents?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface EdgeTrendParams {
@@ -81,6 +82,7 @@ const serviceGraphService = {
 
     return http().get<TopologyResponse>(`/api/${orgId}/traces/service_graph/topology/current`, {
       params,
+      signal: options?.signal,
     });
   },
 
