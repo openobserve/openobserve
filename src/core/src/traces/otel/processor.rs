@@ -83,6 +83,7 @@ const DERIVED_KEYS: &[&str] = &[
     GenAiAttributes::USAGE_REASONING_OUTPUT_TOKENS,
     GenAiExtensions::SPAN_ROLE,
     GenAiExtensions::ROOT_AGENT_NAME,
+    GenAiExtensions::ROOT_AGENT_ID,
     GenAiExtensions::USAGE_COST_STATUS,
 ];
 
@@ -734,6 +735,13 @@ impl OtelIngestionProcessor {
             span_attributes.insert(
                 GenAiExtensions::ROOT_AGENT_NAME.to_string(),
                 json::json!(root),
+            );
+        }
+
+        if let Some(root_id) = &extracted.agent.root_id {
+            span_attributes.insert(
+                GenAiExtensions::ROOT_AGENT_ID.to_string(),
+                json::json!(root_id),
             );
         }
 
@@ -3474,6 +3482,7 @@ mod tests {
             );
             // The per-run id is not an agent id; it stays on the span under its own name.
             assert_eq!(get_str(&call, GenAiAttributes::AGENT_ID), None);
+            assert_eq!(get_str(&call, GenAiExtensions::ROOT_AGENT_ID), None);
             assert_eq!(get_str(&call, "agent_id"), Some("a3f2c1b4d5e6f7a80"));
 
             let tool = claude_code(
@@ -3766,6 +3775,7 @@ mod tests {
                     ("gen_ai_usage_input_tokens", json::json!(99)),
                     ("gen_ai_span_role", json::json!("call")),
                     ("gen_ai_root_agent_name", json::json!("spoofed")),
+                    ("gen_ai_root_agent_id", json::json!("spoofed")),
                 ],
                 "ai",
                 "ai.generateText",
@@ -3777,6 +3787,7 @@ mod tests {
                 "gen_ai_usage_input_tokens",
                 "gen_ai_span_role",
                 "gen_ai_root_agent_name",
+                "gen_ai_root_agent_id",
             ] {
                 assert!(!wrapper.contains_key(column), "{column}");
             }
@@ -3816,6 +3827,53 @@ mod tests {
             assert_eq!(
                 get_i64(&plain, GenAiAttributes::USAGE_INPUT_TOKENS),
                 Some(0)
+            );
+        }
+
+        #[test]
+        fn a_span_stores_the_stable_id_of_its_root_agent() {
+            let stored = |resource: &[(&str, json::Value)], agent_id: &str| {
+                let mut span = attrs(&[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    ("gen_ai.agent.name", json::json!("researcher")),
+                    ("gen_ai.agent.id", json::json!(agent_id)),
+                ]);
+                OtelIngestionProcessor::new().process_span_with_pricing_and_agent_mapping(
+                    &mut span,
+                    &attrs(resource),
+                    None,
+                    &[],
+                    Some(built_in_pricing()),
+                    SpanContext::default(),
+                    &GenAiAgentMappingConfig::default(),
+                );
+                let field = |key: &str| get_str(&span, key).map(str::to_string);
+                (
+                    field(GenAiAttributes::AGENT_ID),
+                    field(GenAiExtensions::ROOT_AGENT_NAME),
+                    field(GenAiExtensions::ROOT_AGENT_ID),
+                )
+            };
+            let named = |value: &str| Some(value.to_string());
+
+            // A flat agent is its own root: two agents sharing a name stay apart by id.
+            assert_eq!(
+                stored(&[], "asst_1"),
+                (named("asst_1"), named("researcher"), named("asst_1"))
+            );
+            assert_eq!(
+                stored(&[], "asst_2"),
+                (named("asst_2"), named("researcher"), named("asst_2"))
+            );
+            // A subagent's span carries its main agent's id beside its own.
+            let main_agent = [
+                ("gen_ai.main_agent.name", json::json!("orchestrator")),
+                ("gen_ai.main_agent.id", json::json!("asst_main")),
+            ];
+            assert_eq!(
+                stored(&main_agent, "asst_1"),
+                (named("asst_1"), named("orchestrator"), named("asst_main"))
             );
         }
 

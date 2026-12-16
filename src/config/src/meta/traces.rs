@@ -34,6 +34,9 @@ pub const GEN_AI_SPAN_ROLE_COLUMN: &str = "gen_ai_span_role";
 /// name their main agent here and their own agent in `gen_ai_agent_name`.
 pub const GEN_AI_ROOT_AGENT_NAME_COLUMN: &str = "gen_ai_root_agent_name";
 
+/// Stored column holding the root agent's stable id, on spans whose producer reports one.
+pub const GEN_AI_ROOT_AGENT_ID_COLUMN: &str = "gen_ai_root_agent_id";
+
 /// Required fields for the new (gen_ai_*) schema. If any are missing, the
 /// query is rejected with a clear error.
 pub const REQUIRED_GEN_AI_FIELDS: &[&str] = &[

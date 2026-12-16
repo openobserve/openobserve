@@ -116,8 +116,10 @@ impl GenAiAttributes {
     pub const AGENT_ID: &'static str = "gen_ai.agent.id";
     pub const AGENT_DESCRIPTION: &'static str = "gen_ai.agent.description";
     pub const AGENT_VERSION: &'static str = "gen_ai.agent.version";
-    /// Resource attribute of the `gen_ai.main_agent` entity: the top-level agent of the process.
+    /// Resource attributes of the `gen_ai.main_agent` entity: the top-level agent of the
+    /// process. The id identifies the entity; the name only describes it.
     pub const MAIN_AGENT_NAME: &'static str = "gen_ai.main_agent.name";
+    pub const MAIN_AGENT_ID: &'static str = "gen_ai.main_agent.id";
 }
 
 /// OpenObserve extensions in the `gen_ai.*` namespace.
@@ -155,6 +157,9 @@ impl GenAiExtensions {
     /// The top-level agent a span's usage rolls up to; a subagent's spans name their main
     /// agent here. Stored as `gen_ai_root_agent_name`. OO extension.
     pub const ROOT_AGENT_NAME: &'static str = "gen_ai.root_agent.name";
+    /// The root agent's stable id: `gen_ai.main_agent.id`, else a flat agent's own id. Stored
+    /// as `gen_ai_root_agent_id`. OO extension.
+    pub const ROOT_AGENT_ID: &'static str = "gen_ai.root_agent.id";
 }
 
 pub struct LLMAttributes;
