@@ -179,7 +179,7 @@ pub fn is_kind_variable(name: &str) -> bool {
 }
 
 /// One group of the variable guide: `common`, or a kind whose producer renders templates.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct VariableGroup {
     pub name: String,
     pub variables: Vec<String>,

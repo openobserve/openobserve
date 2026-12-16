@@ -333,7 +333,7 @@ impl SystemSetting {
 }
 
 /// Request to create or update a setting
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSettingPayload {
     /// Setting key
     pub setting_key: String,

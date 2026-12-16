@@ -440,7 +440,9 @@ describe("TraceDetails - All Missing Fields (Real Data)", () => {
     it("should render trace ID", () => {
       const traceId = wrapper.find('[data-test="trace-details-trace-id"]');
       if (traceId.exists()) {
-        expect(traceId.text()).toContain("e3af81cb1ad290bdb81e7f2b493f0b09");
+        expect(traceId.findComponent({ name: "OTooltip" }).props("content")).toBe(
+          "e3af81cb1ad290bdb81e7f2b493f0b09",
+        );
       }
     });
 

@@ -76,7 +76,7 @@ static WRITERS: LazyLock<DashMap<String, Arc<tokio::sync::Mutex<()>>>> =
     LazyLock::new(DashMap::new);
 
 /// POST `/service_identity/aliases`.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct AliasCreate {
     pub kind: String,
     #[serde(default)]
@@ -88,7 +88,7 @@ pub struct AliasCreate {
 }
 
 /// PUT `/service_identity/aliases/{alias_key}`.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct AliasUpdate {
     pub status: String,
     #[serde(default)]
@@ -118,7 +118,7 @@ pub struct AliasBulkFilter {
 }
 
 /// POST `/service_identity/aliases/_undo`.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct AliasUndo {
     pub batch_id: String,
 }

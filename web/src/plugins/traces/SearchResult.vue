@@ -327,7 +327,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="traces-sql-match-all-empty"
         >
           <template #title>{{ t("traces.sqlMode.matchAllEmpty.title") }}</template>
-          <template #description>{{ t("traces.sqlMode.matchAllEmpty.description") }}</template>
+          <template #description>{{
+            hasFullTextFields === false
+              ? t("traces.sqlMode.matchAllEmpty.description")
+              : t("traces.sqlMode.matchAllEmpty.descriptionNoMatch")
+          }}</template>
           <template #actions>
             <EmptyStateActionCard
               icon="search"
@@ -541,6 +545,11 @@ export default defineComponent({
     drillDownPending: {
       type: Boolean,
       default: false,
+    },
+    /** Null while the stream's settings are unknown. */
+    hasFullTextFields: {
+      type: Boolean as PropType<boolean | null>,
+      default: null,
     },
   },
   emits: [
@@ -820,7 +829,13 @@ export default defineComponent({
       const hints = Object.fromEntries(
         allNullColumns(hits.value, sqlKeys.value).map((key) => [key, hint]),
       );
-      return buildResultColumns(sqlKeys.value, hints, sqlInfo.value?.notDurationNames);
+      return buildResultColumns(
+        sqlKeys.value,
+        hints,
+        sqlInfo.value?.notDurationNames,
+        hits.value,
+        sqlInfo.value?.timeBucketNames,
+      );
     });
     const offerAddTraceId = computed(
       () => sqlShape.value === "rows" && !!sqlInfo.value && canAddTraceId(sqlInfo.value),
@@ -829,6 +844,8 @@ export default defineComponent({
     const sqlCapNote = computed(() => {
       const limit = sqlInfo.value?.limit ?? null;
       if (limit === null || limit <= 0 || searchObj.loading || hits.value.length < limit) return "";
+      // EXPLAIN returns plan rows, which its statement's LIMIT does not count.
+      if (sqlInfo.value?.explain) return "";
       const perTrace =
         sqlShape.value === "traces" && groupsByTraceIdOnly(searchObj.data.queryResults?.sql ?? "");
       return t(
@@ -849,12 +866,14 @@ export default defineComponent({
       Object.prototype.hasOwnProperty.call(searchObj.data.queryResults, "total"),
     );
     // match_all searches only full-text fields, so an empty result offers one field instead.
+    // The rewrite reads the editor, so text typed after the run is kept.
     const matchAllFix = computed(() => {
       const sql = searchObj.data.queryResults?.sql;
       if (!sqlInfo.value || searchObj.loading || hits.value.length || !searchPerformed.value) {
         return null;
       }
-      return matchAllToStrMatch(String(sql), MATCH_ALL_FALLBACK_FIELD);
+      if (!matchAllToStrMatch(String(sql), MATCH_ALL_FALLBACK_FIELD)) return null;
+      return matchAllToStrMatch(String(searchObj.data.editorValue ?? ""), MATCH_ALL_FALLBACK_FIELD);
     });
 
     const rowsPerPageOptions = [10, 25, 50, 100];
@@ -918,7 +937,7 @@ export default defineComponent({
       return sqlRowsOnly.value ? hits.value.length : resultTotal.value;
     });
 
-    // Another stream or mode is another count, so its previous value is never kept.
+    // Another stream, mode or count kind (SQL rows vs matches) is another count, so its value is never kept.
     // A failed count with nothing kept has no total; the page size is not one.
     const countSettled = useSettledValue<{ total: number | null; errorCount: number }>(() => {
       const results = searchObj.data.queryResults;
@@ -931,7 +950,7 @@ export default defineComponent({
               errorCount: Number(results?.errorCount ?? 0),
             },
         busy,
-        key: `${searchObj.data.stream.selectedStream.value}|${searchObj.meta.searchMode}`,
+        key: `${searchObj.data.stream.selectedStream.value}|${searchObj.meta.searchMode}|${sqlRowsOnly.value}`,
       };
     });
     const countState = computed(() => countSettled.state.value);

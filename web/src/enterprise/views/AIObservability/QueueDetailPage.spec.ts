@@ -23,6 +23,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetQueue = vi.fn();
 const mockListItems = vi.fn();
+const mockRemoveItems = vi.fn();
+const mockConfirm = vi.fn();
 const mockToast = vi.fn();
 const mockPush = vi.fn();
 const mockBack = vi.fn();
@@ -31,7 +33,12 @@ vi.mock("@/services/llm-queues.service", () => ({
   default: {
     get: (...args: any[]) => mockGetQueue(...args),
     listItems: (...args: any[]) => mockListItems(...args),
+    removeItems: (...args: unknown[]) => mockRemoveItems(...args),
   },
+}));
+
+vi.mock("@/composables/useConfirmDialog", () => ({
+  useConfirmDialog: () => ({ confirm: (...args: unknown[]) => mockConfirm(...args) }),
 }));
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({
@@ -116,6 +123,8 @@ beforeEach(() => {
   mockGetQueue.mockReset().mockResolvedValue(QUEUE);
   mockListItems.mockReset().mockResolvedValue(ITEMS);
   mockToast.mockReset();
+  mockRemoveItems.mockReset().mockResolvedValue(1);
+  mockConfirm.mockReset().mockResolvedValue(true);
   mockPush.mockReset();
   mockBack.mockReset();
 });
@@ -165,6 +174,21 @@ describe("QueueDetailPage", () => {
     expect(rows()).toBe("i1,i2,i3");
   });
 
+  it("shows Review as an icon named by aria-label and tooltip, Review again once reviewed", async () => {
+    const wrapper = await mountPage();
+    for (const [id, label, icon] of [
+      ["i1", "aiObservability.queues.review", "play-arrow"],
+      ["i2", "aiObservability.queues.detail.reviewAgain", "replay"],
+    ]) {
+      const button = wrapper.findComponent(`[data-test="ai-queue-detail-review-${id}"]`);
+      expect(button.props("size")).toBe("icon-sm");
+      expect(button.props("iconLeft")).toBe(icon);
+      expect(button.text()).toBe("");
+      expect(button.attributes("aria-label")).toBe(label);
+      expect(button.findComponent({ name: "OTooltip" }).props("content")).toBe(label);
+    }
+  });
+
   it("opens the Workbench on the clicked item, and without one from the header action", async () => {
     const wrapper = await mountPage();
 
@@ -182,6 +206,29 @@ describe("QueueDetailPage", () => {
       params: { id: "q1" },
       query: { org_identifier: "test-org" },
     });
+  });
+
+  it("removes an item from the queue after confirmation and reloads the list", async () => {
+    const wrapper = await mountPage();
+    mockListItems.mockResolvedValue(ITEMS.filter((i) => i.id !== "i2"));
+
+    await wrapper.find('[data-test="ai-queue-detail-remove-i2"]').trigger("click");
+    await flushPromises();
+
+    expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({ messageName: "span-1" }));
+    expect(mockRemoveItems).toHaveBeenCalledWith("test-org", "q1", ["i2"]);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(wrapper.find(".o-table").attributes("data-rows")).toBe("i1,i3");
+  });
+
+  it("keeps the item when the removal is cancelled", async () => {
+    mockConfirm.mockResolvedValue(false);
+    const wrapper = await mountPage();
+
+    await wrapper.find('[data-test="ai-queue-detail-remove-i1"]').trigger("click");
+    await flushPromises();
+
+    expect(mockRemoveItems).not.toHaveBeenCalled();
   });
 
   it("reports a failed load", async () => {

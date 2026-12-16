@@ -9,13 +9,7 @@
       @cancel="leaveForm"
     />
 
-    <OPageLayout
-      v-else
-      icon="smart-toy"
-      :subtitle="t('llmProviders.subtitle')"
-      bleed
-      :scroll="false"
-    >
+    <OPageLayout v-else icon="smart-toy" bleed :scroll="false">
       <template #title>
         <span data-test="llm-providers-settings-title">{{ t("llmProviders.title") }}</span>
       </template>
@@ -93,14 +87,13 @@
             />
           </template>
           <template #toolbar-trailing>
-            <ORefreshButton
-              layout="inline"
-              variant="outline"
+            <AiRefreshControls
+              data-test="llm-providers-list"
+              :is-loading="isFetching"
               :last-run-at="lastUpdatedAt"
-              :loading="isFetching"
+              :cancellable="false"
               shortcut-id="llmProvidersRefresh"
-              data-test="llm-providers-list-refresh-btn"
-              @click="() => loadProviders(true)"
+              @refresh="() => loadProviders(true)"
             />
           </template>
           <template #empty>
@@ -117,11 +110,15 @@
           </template>
 
           <template #cell-endpoint="{ row }">
-            <span class="font-mono text-xs">{{ resolvedEndpointOf(row) || "—" }}</span>
+            <OTruncatedText class="font-mono text-xs">{{
+              resolvedEndpointOf(row) || "—"
+            }}</OTruncatedText>
           </template>
 
           <template #cell-defaultModel="{ row }">
-            <span class="font-mono text-xs">{{ defaultModelOf(row) || "—" }}</span>
+            <OTruncatedText class="font-mono text-xs">{{
+              defaultModelOf(row) || "—"
+            }}</OTruncatedText>
           </template>
         </OTable>
       </div>
@@ -140,12 +137,13 @@
 </template>
 
 <script setup lang="ts">
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { computed, onBeforeMount, ref, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";

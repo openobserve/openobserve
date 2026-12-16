@@ -197,6 +197,16 @@ describe("RemoteTaskDetailPage", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("draws an unused task's Used by tab as the shared empty state", async () => {
+    const wrapper = mountPage();
+    (wrapper.vm as unknown as { currentTab: string }).currentTab = "usedBy";
+    await flushPromises();
+
+    const empty = wrapper.find('[data-test="ai-remote-task-detail-used-by-empty"]');
+    expect(empty.classes()).toContain("o2-empty-state");
+    expect(empty.text()).toContain("No experiment references this task");
+  });
+
   it("offers Discard Draft only when a draft exists", async () => {
     const wrapper = mountPage();
     (wrapper.vm as any).currentTab = "versions";

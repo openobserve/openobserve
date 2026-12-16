@@ -18,6 +18,7 @@ import type {
   LlmExperiment,
 } from "@/services/llm-experiments.service";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
+import { formatCost } from "@/utils/llmUtils";
 
 /** `key` identifies a column across runs: Score Config name, or (config, client key) for client dimensions. */
 export type ExperimentScoreSummary = {
@@ -89,10 +90,10 @@ export function experimentCostText(
     case "none":
       return raw("—");
     case "exact":
-      return raw(`$${display.value.toFixed(4)}`);
+      return raw(`$${formatCost(display.value)}`);
     case "atLeast":
       return t("aiObservability.experiments.costAtLeast", {
-        cost: `$${display.value.toFixed(4)}`,
+        cost: `$${formatCost(display.value)}`,
       });
     case "unknown":
       return t("aiObservability.experiments.costUnknown");

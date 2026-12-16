@@ -117,6 +117,10 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupStreams([/^e2e_pe_traces_/], ['default'], { streamType: 'traces' });
     await pm.apiCleanup.cleanupStreams([/^e2e_pe_gauge_/], [], { streamType: 'metrics' });
 
+    // Alerts-Form specs (alerts-form-*.spec.js) seed per-run log streams, a sink stream and a gauge metric under e2e_afs_.
+    await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], ['default']);
+    await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], [], { streamType: 'metrics' });
+
 
     // Clean up all reports owned by automation user
     await pm.apiCleanup.cleanupReports();

@@ -10,10 +10,11 @@
 // vi.mock() must be hoisted above imports.
 
 const mockExecuteQuery = vi.fn();
+const mockCancelAll = vi.fn();
 vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
   useLLMStreamQuery: () => ({
     executeQuery: mockExecuteQuery,
-    cancelAll: vi.fn(),
+    cancelAll: mockCancelAll,
   }),
 }));
 
@@ -33,6 +34,44 @@ const AGENT_FILTER = {
 
 beforeEach(() => {
   mockExecuteQuery.mockReset();
+  mockCancelAll.mockReset();
+});
+
+describe("useEvalJobRuns — cancel and stale reads", () => {
+  it("keeps the newer window's KPIs when an older read answers last", async () => {
+    const old = Promise.withResolvers<unknown[]>();
+    mockExecuteQuery
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce([{ total_runs: 4, success_runs: 4, failure_runs: 0 }]);
+    const dateWindow = ref(DEFAULT_WINDOW);
+    const { kpis, isLoadingKpis } = useEvalJobRuns(ref("job-1"), dateWindow, ref(false));
+    await flushAsync();
+    dateWindow.value = { startUs: 300, endUs: 400 };
+    await flushAsync();
+    old.resolve([{ total_runs: 9, success_runs: 0, failure_runs: 9 }]);
+    await flushAsync();
+
+    expect(kpis.value.totalRuns).toBe(4);
+    expect(isLoadingKpis.value).toBe(false);
+  });
+
+  it("Cancel stops the streams and the spinners, and the cancelled read never lands", async () => {
+    mockExecuteQuery.mockResolvedValueOnce([{ total_runs: 2, success_runs: 2, failure_runs: 0 }]);
+    const runs = useEvalJobRuns(ref("job-1"), ref(DEFAULT_WINDOW), ref(false));
+    await flushAsync();
+    const late = Promise.withResolvers<unknown[]>();
+    mockExecuteQuery.mockReturnValue(late.promise);
+    void runs.refresh();
+    expect(runs.isLoadingKpis.value).toBe(true);
+
+    runs.cancel();
+    expect(mockCancelAll).toHaveBeenCalledTimes(1);
+    expect(runs.isLoadingKpis.value).toBe(false);
+    expect(runs.isLoading.value).toBe(false);
+    late.resolve([{ total_runs: 99, success_runs: 0, failure_runs: 99 }]);
+    await flushAsync();
+    expect(runs.kpis.value.totalRuns).toBe(2);
+  });
 });
 
 // `flushAsync` waits long enough for all the chained promise microtasks

@@ -26,14 +26,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   a hint not a hard block).
 -->
 <template>
-  <!-- The compare bar holds ONLY the two version pickers (the "what am I
-       comparing" selection). The alignment toggle + manual date windows live with
-       the trend chart (they reshape the chart's x-axis), and Exit lives up in the
-       scope row next to where Compare was entered — mirroring how Grafana and
-       Sentry keep entity-selection separate from the overlay/align control. -->
-  <div class="px-page-edge border-border-default border-b py-2">
-    <div class="flex items-center gap-3">
-      <div class="w-64 flex-shrink-0">
+  <Teleport :to="target || 'body'" :disabled="!target" defer>
+    <div
+      class="flex items-center gap-1"
+      :class="{ 'px-page-edge border-border-default border-b py-2': !target }"
+      data-test="version-compare-bar"
+    >
+      <div class="w-40 flex-shrink-0">
         <OSelect
           :model-value="a"
           :label="t('aiObservability.versionCompare.bar.versionA')"
@@ -42,12 +41,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           labelKey="label"
           valueKey="value"
           class="rounded-default w-full"
+          :error="sameVersion"
           data-test="version-compare-bar-a"
           @update:model-value="(v: unknown) => emit('update:a', v as string)"
         />
       </div>
-
-      <div class="w-64 flex-shrink-0">
+      <div class="w-40 flex-shrink-0">
         <OSelect
           :model-value="b"
           :label="t('aiObservability.versionCompare.bar.versionB')"
@@ -56,20 +55,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           labelKey="label"
           valueKey="value"
           class="rounded-default w-full"
+          :error="sameVersion"
           data-test="version-compare-bar-b"
           @update:model-value="(v: unknown) => emit('update:b', v as string)"
         />
+        <OTooltip
+          v-if="sameVersion"
+          :content="t('aiObservability.versionCompare.bar.samePickHint')"
+        />
       </div>
-
-      <span
-        v-if="sameVersion"
-        data-test="version-compare-bar-same-hint"
-        class="text-text-secondary text-xs"
-      >
-        {{ t("aiObservability.versionCompare.bar.samePickHint") }}
-      </span>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -77,6 +73,7 @@ import { computed } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
 // Mirrors useAgentScope's UNSET sentinel — kept as a local literal to avoid a
 // cross-composable import for a single constant.
@@ -89,6 +86,8 @@ const props = defineProps<{
   a: string;
   /** Selected version for arm B (two-way via update:b). */
   b: string;
+  /** Selector of the scope-row slot the pickers render into; unset renders them in place. */
+  target?: string;
 }>();
 
 const emit = defineEmits<{

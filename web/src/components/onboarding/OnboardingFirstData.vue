@@ -76,7 +76,7 @@ import { useStore } from "vuex";
 
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import { rangeRoute } from "@/composables/firstEvent/confirmQuery";
+import { aiInsightsRoute, rangeRoute } from "@/composables/firstEvent/confirmQuery";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import { refreshUserStreamLists } from "@/composables/useOrgHasUserData";
 import analytics from "@/services/product_analytics";
@@ -88,6 +88,8 @@ const props = defineProps<{
   result: FirstEventResult;
   /** The app route the page sets up, for analytics. */
   route: string;
+  /** An AI integration: traces open in AI Observability. */
+  ai?: boolean;
 }>();
 
 const { t } = useI18nTyped();
@@ -97,8 +99,10 @@ const store = useStore();
 const countText = computed(() => raw(props.result.count.toLocaleString()));
 const streamText = computed(() => raw(props.result.streamName));
 
+const openInAi = computed(() => props.ai && props.result.streamType === "traces");
 const openLabel = computed(() => {
   const type = props.result.streamType;
+  if (openInAi.value) return t("ingestion.firstEvent.openInAiObservability");
   if (type === "metrics") return t("onboarding.firstData.exploreMetrics");
   if (type === "traces") return t("onboarding.firstData.exploreTraces");
   if (type === "profiles") return t("onboarding.firstData.exploreProfiles");
@@ -114,9 +118,12 @@ const go = (name: string) =>
 // The same stream and time range as the inline status's own "Open in" button.
 const openData = () => {
   const r = props.result;
+  const range = { startUs: r.rangeStart, endUs: r.rangeEnd };
   router
     .push(
-      rangeRoute(org(), r.streamType, r.streamName, { startUs: r.rangeStart, endUs: r.rangeEnd }),
+      openInAi.value
+        ? aiInsightsRoute(org(), r.streamName, range)
+        : rangeRoute(org(), r.streamType, r.streamName, range),
     )
     .catch(() => {});
 };

@@ -153,7 +153,6 @@ const mountAt = async (query: string) => {
         stubs: {
           QualityPage: true,
           DateTimePickerDashboard: true,
-          AgentScopeCascade: true,
           JobScorerPicker: true,
           JobFilterBuilder: true,
           JobInputMapping: true,

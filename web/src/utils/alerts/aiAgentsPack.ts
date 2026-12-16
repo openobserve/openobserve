@@ -109,7 +109,8 @@ const ONLINE_SCORES_SQL = "(task_producer IS NULL OR task_producer != 'manual')"
 
 /** Online evaluator scores only: annotations, feedback and manual runs carry the target's time, which is not lag. */
 export function evaluatorLagSql(opts: { maxLagMinutes?: number } = {}): string {
-  const { maxLagMinutes = 10 } = opts;
+  // ref_timestamp is a whole-run score's run start, so the lag holds the run too: measured p95 was 16 min, so 10 never cleared.
+  const { maxLagMinutes = 30 } = opts;
   const lagMinutes = "approx_percentile_cont(_timestamp - ref_timestamp, 0.95) / 60000000.0";
   return (
     `SELECT name, count(*) AS scores, ${lagMinutes} AS lag_minutes FROM "${LLM_SCORES_STREAM}" ` +
@@ -148,6 +149,64 @@ export function judgeErrorRateSql(
   );
 }
 
+/** A score config's healthy rule, as the score drop query applies it. */
+export type ScoreDropRule =
+  | { configId: string; kind: "numeric"; direction: "gte" | "lte"; value: number }
+  | { configId: string; kind: "boolean"; healthy: boolean }
+  | { configId: string; kind: "categorical"; healthy: readonly string[] };
+
+/** What the pack reads besides the stream: the score configs' healthy rules. */
+export interface AiPackContext {
+  scoreRules?: readonly ScoreDropRule[];
+}
+
+/** 1 for a score that breaks its config's rule, 0 for a healthy one, NULL when it carries no value. */
+function scoreFailedSql(rule: ScoreDropRule): string {
+  if (rule.kind === "numeric") {
+    return (
+      `CASE WHEN value_numeric IS NULL THEN NULL WHEN value_numeric ` +
+      `${rule.direction === "gte" ? "<" : ">"} ${rule.value} THEN 1 ELSE 0 END`
+    );
+  }
+  if (rule.kind === "boolean") {
+    return `CASE WHEN value_boolean IS NULL THEN NULL WHEN value_boolean = ${rule.healthy} THEN 0 ELSE 1 END`;
+  }
+  // An empty healthy list makes every value unhealthy, as the backend counts it.
+  const healthy = rule.healthy.length
+    ? ` WHEN value_categorical IN (${rule.healthy.map(sqlLiteral).join(", ")}) THEN 0`
+    : "";
+  return `CASE WHEN value_categorical IS NULL OR value_categorical = '' THEN NULL${healthy} ELSE 1 END`;
+}
+
+/** The Quality bar turns amber at a quarter of scores failing. */
+export const SCORE_DROP_MAX_FAIL_PCT = 25;
+export const SCORE_DROP_MIN_RUNS = 10;
+
+/** Judges whose latest score per evaluation fails its own rule more than `maxFailPct` of the time, over `minRuns`+ runs. */
+export function scoreDropSql(
+  rules: readonly ScoreDropRule[],
+  opts: { maxFailPct?: number; minRuns?: number } = {},
+): string {
+  const { maxFailPct = SCORE_DROP_MAX_FAIL_PCT, minRuns = SCORE_DROP_MIN_RUNS } = opts;
+  const ids = rules.map((r) => sqlLiteral(r.configId)).join(", ");
+  const failed = rules
+    .map((r) => `WHEN score_config_id = ${sqlLiteral(r.configId)} THEN ${scoreFailedSql(r)}`)
+    .join(" ");
+  const failPct = "100.0 * sum(failed) / count(failed)";
+  return (
+    `SELECT score_config_id, max(name) AS name, count(failed) AS runs, ${failPct} AS fail_pct FROM (` +
+    `SELECT score_config_id, name, CASE ${failed} END AS failed, ` +
+    // A retried evaluation writes a row per attempt; only its latest answer counts, ranked as Quality ranks it.
+    `ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(evaluation_key, ''), CAST(id AS VARCHAR)) ` +
+    `ORDER BY COALESCE(score_version, 0) DESC, _timestamp DESC) AS rn ` +
+    `FROM "${LLM_SCORES_STREAM}" WHERE score_config_id IN (${ids}) AND status = 'success' ` +
+    `AND (skip_reason IS NULL OR skip_reason = '') ` +
+    `AND source_type IN ('llm_judge', 'code', 'remote') AND ${ONLINE_SCORES_SQL}) ` +
+    `WHERE rn = 1 GROUP BY score_config_id ` +
+    `HAVING count(failed) >= ${minRuns} AND ${failPct} > ${maxFailPct}`
+  );
+}
+
 export type AiPackRuleReadiness = "ready" | "needs-data" | "waits";
 
 export interface AiPackRule {
@@ -157,7 +216,9 @@ export interface AiPackRule {
   whenKey: I18nKey;
   /** Shown instead of "Runs now" for a rule without a query (see ruleWaitsKey). */
   waitsKey?: I18nKey;
-  spec?: (stream: string) => AiAlertSpec;
+  /** The query is built from the score configs' healthy rules, so it waits for one. */
+  needsScoreRules?: boolean;
+  spec?: (stream: string, ctx?: AiPackContext) => AiAlertSpec;
 }
 
 const traces = (
@@ -255,7 +316,18 @@ export const AI_AGENTS_PACK: AiPackRule[] = [
     kind: "template",
     titleKey: "aiAlertPack.rules.scoreDrop.title",
     whenKey: "aiAlertPack.rules.scoreDrop.when",
-    waitsKey: "aiAlertPack.waits.perConfig",
+    needsScoreRules: true,
+    spec: (_stream, ctx) => ({
+      name: "ai_score_drop",
+      streamName: LLM_SCORES_STREAM,
+      streamType: "logs",
+      sql: scoreDropSql(ctx?.scoreRules ?? []),
+      // A day holds enough judged runs for a rate; judges run once per finished run, not per minute.
+      periodMinutes: 1440,
+      frequencyMinutes: 60,
+      silenceMinutes: 360,
+      severity: "warning",
+    }),
   },
   {
     id: "evaluator_lag",
@@ -316,14 +388,16 @@ export function ruleReadiness(
   rule: AiPackRule,
   stream: string,
   streams: ReadonlySet<string>,
+  ctx: AiPackContext = {},
 ): AiPackRuleReadiness {
-  if (!rule.spec) return "waits";
-  const spec = rule.spec(stream);
+  if (!rule.spec || (rule.needsScoreRules && !ctx.scoreRules?.length)) return "waits";
+  const spec = rule.spec(stream, ctx);
   return streams.has(streamKey(spec.streamType, spec.streamName)) ? "ready" : "needs-data";
 }
 
-export function ruleWaitsKey(rule: AiPackRule, stream: string): I18nKey {
+export function ruleWaitsKey(rule: AiPackRule, stream: string, ctx: AiPackContext = {}): I18nKey {
   if (!rule.spec) return rule.waitsKey ?? "aiAlertPack.waits.perConfig";
+  if (rule.needsScoreRules && !ctx.scoreRules?.length) return "aiAlertPack.waits.scoreRules";
   const { streamName } = rule.spec(stream);
   if (streamName === LLM_SCORES_STREAM) return "aiAlertPack.waits.scores";
   if (streamName === EVALUATOR_STREAM) return "aiAlertPack.waits.evaluator";

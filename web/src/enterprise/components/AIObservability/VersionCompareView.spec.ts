@@ -4,7 +4,9 @@ import { describe, it, expect, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 
 vi.mock("vue-i18n", () => ({
-  useI18n: () => ({ t: (k: string) => k }),
+  useI18n: () => ({
+    t: (k: string, p?: Record<string, unknown>) => (p ? `${k}:${Object.values(p).join(",")}` : k),
+  }),
 }));
 
 import VersionCompareView from "./VersionCompareView.vue";
@@ -105,6 +107,8 @@ function mountView(
           template: `<div :data-test="dataTest"></div>`,
         },
         OContent: { template: "<div><slot /></div>" },
+        OTooltip: { props: ["content"], template: '<span class="tip">{{ content }}</span>' },
+        OIcon: true,
         OCard: { template: "<div><slot /></div>" },
         OCardSection: { template: "<div><slot /></div>" },
         // Align toggle now lives in the view's chart header. Stub renders its slot
@@ -234,5 +238,22 @@ describe("VersionCompareView — manual override wiring (the app-standard DateTi
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("VersionCompareView — how the numbers were taken", () => {
+  it("names the clamped window in the info tooltip, formatted, not a raw hours float", () => {
+    const wrapper = mountView(undefined, {
+      ...WINDOWS,
+      limitedBy: "b",
+      deltaMicros: 6 * 3_600_000_000,
+    });
+    const note = wrapper.find('[data-test="version-compare-sampled-note"] .tip');
+    expect(note.text()).toContain("6.0h");
+  });
+
+  it("shows no info icon when the window is not clamped and nothing was sampled", () => {
+    const wrapper = mountView(undefined, WINDOWS);
+    expect(wrapper.find('[data-test="version-compare-sampled-note"]').exists()).toBe(false);
   });
 });

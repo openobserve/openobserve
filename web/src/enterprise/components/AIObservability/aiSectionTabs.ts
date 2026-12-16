@@ -22,13 +22,14 @@ export interface AiSectionTab {
   label: I18nText;
   icon: IconName;
   locked?: boolean;
+  /** Rows behind the tab; null while unknown. */
+  count?: number | null;
   dataTest: string;
 }
 
 /** A tabbed rail item's own header: the same on every one of its tabs, as in Alerts. */
 export interface AiSectionHeader {
   title: I18nText;
-  subtitle: I18nText;
   icon: IconName;
 }
 

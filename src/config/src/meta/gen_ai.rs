@@ -216,7 +216,7 @@ fn parse_harness_pattern(pattern: &str) -> Result<CompiledHarnessPattern, String
 }
 
 /// What hiding harness text left of one message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessStripped {
     pub text: String,
     /// Blocks hidden.
@@ -226,7 +226,7 @@ pub struct HarnessStripped {
 }
 
 /// An agent's patterns and messages to hide them in, shared so results match Sessions list.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct HarnessStripRequest {
     #[serde(default)]
     pub patterns: Vec<String>,
@@ -234,7 +234,7 @@ pub struct HarnessStripRequest {
     pub texts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessStripResponse {
     /// One per text, in request order.
     pub results: Vec<HarnessStripped>,

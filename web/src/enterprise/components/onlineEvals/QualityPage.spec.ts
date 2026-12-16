@@ -50,7 +50,7 @@ import QualityPage from "./QualityPage.vue";
 
 const TableStub = defineComponent({
   name: "QualityConfigsTable",
-  props: ["rows", "tiles", "search", "forbidden", "agent"],
+  props: ["rows", "search", "forbidden", "agent", "columnVisibility"],
   emits: ["open", "update:search", "one-click"],
   template: `<div data-test="table-stub">{{ rows.length }} rows</div>`,
 });
@@ -196,6 +196,91 @@ describe("QualityPage", () => {
     expect(wrapper.find('[data-test="quality-detail-edit-config"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="header-actions-slot"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="filters-slot"]').exists()).toBe(true);
+  });
+
+  it("puts the config search and column picker in the scope row and hands the search to the table", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const bar = wrapper.get('[data-test="quality-scope-bar"]');
+    expect(bar.findComponent({ name: "OTableColumnToggle" }).exists()).toBe(true);
+    await bar.get('[data-test="quality-configs-search"] input').setValue("tox");
+    await flushPromises();
+    expect(wrapper.findComponent(TableStub).props("search")).toBe("tox");
+  });
+
+  it("filters the list from summary chips in the scope row, one at a time", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const bar = wrapper.get('[data-test="quality-scope-bar"]');
+    const chip = (key: string) => bar.get(`[data-test="quality-tile-${key}"]`);
+    const rowsShown = () => wrapper.get('[data-test="table-stub"]').text();
+    expect(chip("attention").text()).toContain("Needs attention");
+    expect(chip("without-result").text()).toContain("No result");
+
+    await chip("attention").trigger("click");
+    expect(rowsShown()).toBe("1 rows");
+    expect(chip("attention").attributes("aria-pressed")).toBe("true");
+
+    await chip("without-result").trigger("click");
+    expect(rowsShown()).toBe("1 rows");
+    expect(chip("attention").attributes("aria-pressed")).toBe("false");
+    expect(chip("without-result").attributes("aria-pressed")).toBe("true");
+
+    await chip("without-result").trigger("click");
+    expect(rowsShown()).toBe("2 rows");
+
+    await chip("attention").trigger("click");
+    await chip("all").trigger("click");
+    expect(rowsShown()).toBe("2 rows");
+    expect(chip("all").attributes("aria-pressed")).toBe("true");
+  });
+
+  // One tooltip per chip: what it counts, then what a click does.
+  it("names what each chip counts in the chip's own tooltip", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const items = () =>
+      wrapper.getComponent({ name: "OStatStrip" }).props("items") as {
+        key: string;
+        description?: string;
+      }[];
+    const description = (key: string) => items().find((i) => i.key === key)?.description;
+    expect(description("withoutResult")).toBe("1 has no threshold");
+    expect(description("attention")).toBe("Configs with at least one unhealthy score");
+  });
+
+  it("hides the chips when there are no configs, and on a config's detail", async () => {
+    list.mockResolvedValue([]);
+    const empty = mountPage();
+    await flushPromises();
+    expect(empty.find('[data-test="quality-tiles"]').exists()).toBe(false);
+    list.mockResolvedValue(LIST);
+    route.query = { tab: "quality", config: "tox" };
+    const detail = mountPage(undefined, [TOX_CONFIG]);
+    await flushPromises();
+    expect(detail.find('[data-test="quality-tiles"]').exists()).toBe(false);
+  });
+
+  it("shares one column choice between the picker and the table", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const toggle = wrapper.findComponent({ name: "OTableColumnToggle" });
+    toggle.vm.$emit("update:columnVisibility", { typical: false });
+    await flushPromises();
+    expect(wrapper.findComponent(TableStub).props("columnVisibility")).toEqual({ typical: false });
+  });
+
+  it("drops the config search from the scope row on a config's detail", async () => {
+    route.query = { tab: "quality", config: "tox" };
+    const wrapper = mountPage(undefined, [TOX_CONFIG]);
+    await flushPromises();
+    expect(wrapper.find('[data-test="quality-configs-search"]').exists()).toBe(false);
+  });
+
+  it("shows no tagline under the list title", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "OPageHeader" }).props("subtitle")).toBeFalsy();
   });
 
   it("turns the page header into the detail header: back, name, description, tags, Edit config", async () => {
@@ -345,8 +430,9 @@ describe("QualityPage", () => {
   });
 
   it("reads the cache on remount and only a forced refetch reaches the server again", async () => {
-    mountPage().unmount();
+    const first = mountPage();
     await flushPromises();
+    first.unmount();
     mountPage();
     await flushPromises();
     expect(list).toHaveBeenCalledTimes(1);
@@ -359,15 +445,26 @@ describe("QualityPage", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
+  it("cancels an unfinished read when the page unmounts and reads again on return", async () => {
+    list.mockReturnValueOnce(new Promise(() => {}));
+    mountPage().unmount();
+    await flushPromises();
+    expect((list.mock.calls[0][2] as AbortSignal).aborted).toBe(true);
+    mountPage();
+    await flushPromises();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it("reads a moved window with its own times", async () => {
     const wrapper = mountPage();
     await flushPromises();
     await wrapper.setProps({ dateWindow: { startUs: 5_000_000_000, endUs: 9_000_000_000 } });
     await flushPromises();
-    expect(list).toHaveBeenLastCalledWith("default", {
-      start_time: 5_000_000_000,
-      end_time: 9_000_000_000,
-    });
+    expect(list).toHaveBeenLastCalledWith(
+      "default",
+      { start_time: 5_000_000_000, end_time: 9_000_000_000 },
+      expect.any(AbortSignal),
+    );
   });
 
   it("reports the oldest data time of the reads on screen", async () => {

@@ -5,10 +5,10 @@
  *
  * Tests run in PARALLEL.
  *
- * Note: The v3 alert creation UI is a single-page layout with two tabs
- * (Alert Rules, Advanced), NOT a multi-step wizard. Template Override
- * is in the Advanced tab; the preview chart appears automatically in
- * the right panel when stream type + name are selected.
+ * Note: The alert editor is NOT a multi-step wizard: an Alert Rules tab of
+ * three sections plus an Advanced tab. Template Override is on the Advanced
+ * tab; the preview chart appears automatically in the right rail when stream
+ * type + name are selected.
  */
 
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
@@ -137,21 +137,23 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
       const delDestResp = await page.evaluate(
         async ({ url, authToken }) => {
           const r = await fetch(url, { method: 'DELETE', headers: { Authorization: `Basic ${authToken}` } });
-          return { status: r.status, body: await r.text().catch(() => '') };
+          return { status: r.status };
         },
         { url: `${baseUrl}/api/${org}/alerts/destinations/${DESTINATION_NAME}`, authToken },
       );
       testLogger.info('Destination cleanup', { destinationName: DESTINATION_NAME, status: delDestResp.status });
+      expect(delDestResp.status, `Destination cleanup should succeed (got ${delDestResp.status})`).toBeLessThan(400);
 
       // Delete template via API
       const delTplResp = await page.evaluate(
         async ({ url, authToken }) => {
           const r = await fetch(url, { method: 'DELETE', headers: { Authorization: `Basic ${authToken}` } });
-          return { status: r.status, body: await r.text().catch(() => '') };
+          return { status: r.status };
         },
         { url: `${baseUrl}/api/${org}/alerts/templates/${TEMPLATE_NAME}`, authToken },
       );
       testLogger.info('Template cleanup', { templateName: TEMPLATE_NAME, status: delTplResp.status });
+      expect(delTplResp.status, `Template cleanup should succeed (got ${delTplResp.status})`).toBeLessThan(400);
     } finally {
       await page.close();
       await context.close();
@@ -199,19 +201,11 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     await pm.alertsPage.selectStreamByName('e2e_automate');
     testLogger.info('✓ Selected stream: e2e_automate');
 
-    // Add a condition
-    const addConditionBtn = pm.alertsPage.getAddConditionButtonLocator();
-    if (await addConditionBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await addConditionBtn.click();
-      testLogger.info('✓ Added condition');
-    }
-
-    // Switch to the Advanced tab
+    // Template Override lives on the Advanced tab beside Alert Rules.
     await expect(pm.alertsPage.getAdvancedTabLocator(), 'Advanced tab should be visible').toBeVisible({ timeout: 3000 });
     await pm.alertsPage.clickAdvancedTab();
     testLogger.info('✓ Switched to Advanced tab');
 
-    // Template Override in Advanced tab
     const templateOverrideSelect = pm.alertsPage.getAdvancedTemplateOverrideSelect();
     await expect(templateOverrideSelect, 'Template override select should be visible').toBeVisible({ timeout: 3000 });
     testLogger.info('✓ Template override field found');
@@ -226,8 +220,8 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     await templateOption.click();
     testLogger.info(`✓ Selected template: ${templateText?.trim()}`);
 
-    // Get the displayed value from the select
-    const selectedText = await templateOverrideSelect.textContent().catch(() => '');
+    await expect(templateOverrideSelect, 'Bug #10110: the picked template must show in the field').toContainText(templateText.trim());
+    const selectedText = await templateOverrideSelect.textContent();
     testLogger.info(`Template override display text: "${selectedText?.trim()}"`);
 
     // Check for duplication — the same template name appearing twice
@@ -282,11 +276,9 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     // Bug verification: no premature "already exists" error before import
     const errorMessages = pm.alertsPage.getErrorOrNegativeElements()
       .filter({ hasText: /already exists|duplicate/i });
-    const hasPrematureError = await errorMessages.first().isVisible({ timeout: 2000 }).catch(() => false);
-
-    expect(hasPrematureError,
+    await expect(errorMessages.filter({ visible: true }),
       'Bug #11315: Import dialog should not show "already exists" error before import'
-    ).toBeFalsy();
+    ).toHaveCount(0);
 
     testLogger.info('PASSED: Bulk alert import dialog opens without premature errors');
   });
@@ -295,7 +287,7 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
   // Bug #4342: Alert name with #, %, : special chars fails with unauthorized
   // https://github.com/openobserve/openobserve/issues/4342
   // ==========================================================================
-  test("Alert name with special characters should be accepted", {
+  test("Alert name with special characters is kept as typed and shows the error", {
     tag: ['@bug-4342', '@P2', '@regression', '@alertsRegression']
   }, async ({ page }) => {
     testLogger.info('Test: Verify alert name with special chars works (Bug #4342)');
@@ -310,19 +302,20 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
 
     // Enter alert name with characters that triggered bug #4342: #, %, :
     const specialName = 'test#special%alert:chars';
-    await pm.alertsPage.fillAlertName(specialName);
-    await page.waitForTimeout(500);
-
-    // Read back the value from the inner OInput field
-    const nameInput = pm.alertsPage.getAlertNameInputFieldLocator();
-    const enteredValue = await nameInput.inputValue().catch(() => '');
+    const nameInput = await pm.alertsPage.typeAlertNameDraft(specialName);
+    const enteredValue = await nameInput.inputValue();
     testLogger.info(`Alert name entered: "${enteredValue}"`);
 
     expect(enteredValue, 'Bug #4342: name input should accept #').toContain('#');
     expect(enteredValue, 'Bug #4342: name input should accept %').toContain('%');
     expect(enteredValue, 'Bug #4342: name input should accept :').toContain(':');
 
-    testLogger.info('PASSED: Alert name with special chars accepted');
+    // On commit the typed name stays as typed and the name rule's error shows; nothing is rewritten.
+    await pm.alertsPage.commitAlertNameDraft();
+    await expect(pm.alertsPage.getAlertNameValueLocator()).toHaveText(specialName);
+    await expect(page.locator('[data-test="add-alert-header-title-error"]')).toBeVisible({ timeout: 5000 });
+
+    testLogger.info('PASSED: Alert name with special chars kept as typed with its error shown');
   });
 
   // ==========================================================================
@@ -347,11 +340,10 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     await pm.alertsPage.selectStreamByName('e2e_automate');
     testLogger.info('Selected stream: logs / e2e_automate');
 
-    // Add a condition so the inline query editor renders
-    const addConditionBtn = pm.alertsPage.getAddConditionButtonLocator();
-    await expect(addConditionBtn, 'Add Condition button should be visible').toBeVisible({ timeout: 5000 });
-    await addConditionBtn.click();
-    testLogger.info('Added condition');
+    // The Where builder adds conditions inline, and the SQL tab needs no condition first.
+    await pm.alertsPage.openFilterBuilder();
+    await pm.alertsPage.expectFilterBuilderVisible();
+    testLogger.info('Filter builder shown');
 
     // Switch to SQL tab using POM selectors
     const sqlTab = pm.alertsPage.getSqlTabInQueryTabs();
@@ -378,14 +370,10 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
       'Bug #4288: "default" keyword should be accepted in the SQL editor'
     ).toContain('default');
 
-    // Verify no app-level error (check OToast error variant + ARIA alerts —
-    // the app's actual error notification mechanisms, not Monaco syntax squiggles)
-    const errorToastVisible = await pm.alertsPage.getErrorToastOrAlert()
-      .first().isVisible({ timeout: 2000 }).catch(() => false);
-
-    expect(errorToastVisible,
+    // OToast error variant + ARIA alerts are the app's error surfaces, not Monaco syntax squiggles.
+    await expect(pm.alertsPage.getErrorToastOrAlert().filter({ visible: true }),
       'Bug #4288: "default" keyword without quotes should not cause a UI error'
-    ).toBeFalsy();
+    ).toHaveCount(0);
 
     testLogger.info('PASSED: Alert SQL default keyword verified');
   });

@@ -493,37 +493,51 @@ const onlineEvalsService = {
   },
 
   quality: {
-    list: async (orgId: string, params: QualityListParams): Promise<QualityConfigSummary[]> =>
+    list: async (
+      orgId: string,
+      params: QualityListParams,
+      signal?: AbortSignal,
+    ): Promise<QualityConfigSummary[]> =>
       unwrapList<QualityConfigSummary>(
-        await http().get(`/api/${orgId}/score_configs/quality`, { params: qualityQuery(params) }),
+        await http().get(`/api/${orgId}/score_configs/quality`, {
+          params: qualityQuery(params),
+          signal,
+        }),
       ),
     scores: async (
       orgId: string,
       entityId: string,
       params: QualityScoresParams,
+      signal?: AbortSignal,
     ): Promise<QualityScorePage> =>
       (
         await http().get(`/api/${orgId}/score_configs/${encodeURIComponent(entityId)}/quality`, {
           params: qualityQuery(params),
+          signal,
         })
       ).data,
     timeline: async (
       orgId: string,
       entityId: string,
       params: QualityListParams,
+      signal?: AbortSignal,
     ): Promise<{ timeline: QualityTimelineBucket[] }> =>
       (
         await http().get(
           `/api/${orgId}/score_configs/${encodeURIComponent(entityId)}/quality/timeline`,
-          { params: qualityQuery(params) },
+          { params: qualityQuery(params), signal },
         )
       ).data,
   },
 
   jobs: {
-    list: async (orgId: string, status?: EvalJobStatus): Promise<EvalJob[]> => {
+    list: async (
+      orgId: string,
+      status?: EvalJobStatus,
+      signal?: AbortSignal,
+    ): Promise<EvalJob[]> => {
       const query = status ? `?status=${encodeURIComponent(status)}` : "";
-      return unwrapList<EvalJob>(await http().get(`/api/${orgId}/eval_jobs${query}`));
+      return unwrapList<EvalJob>(await http().get(`/api/${orgId}/eval_jobs${query}`, { signal }));
     },
     create: async (orgId: string, payload: EvalJobPayload): Promise<EvalJob> => {
       const response = await http().post(`/api/${orgId}/eval_jobs`, payload);

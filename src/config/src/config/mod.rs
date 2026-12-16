@@ -2870,6 +2870,18 @@ pub struct Common {
         help = "Interval in seconds for syncing built-in model pricing from GitHub. Default: 6 hours (21600)."
     )]
     pub model_pricing_sync_interval_secs: u64,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_URL",
+        default = "https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/",
+        help = "Base URL of the published Alert Library (manifest.json and the alert files). Point it at an internal mirror of the same files on an air-gapped install."
+    )]
+    pub alert_library_url: String,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_SYNC_INTERVAL_SECS",
+        default = 21600,
+        help = "How often each node re-checks the Alert Library manifest ETag. Default: 6 hours (21600)."
+    )]
+    pub alert_library_sync_interval_secs: u64,
     #[env_config(name = "ZO_FAKE_ES_VERSION", default = "")]
     pub fake_es_version: String,
     #[env_config(
@@ -3501,7 +3513,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_INDEX_ALL_MAX_VALUE_LENGTH",
         default = 0,
-        help = "Maximum length of a value in the index all feature."
+        help = "Maximum string length in bytes for _all_values (0 = unlimited). Longer strings are omitted entirely, even from full-text fields, so match_all may miss them."
     )]
     pub index_all_max_value_length: usize,
     #[env_config(

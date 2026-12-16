@@ -14,7 +14,7 @@
         size="sm"
         :variant="statusVariant(detail.experiment.status, 'eval').variant"
       >
-        {{ statusVariant(detail.experiment.status, "eval").label }}
+        {{ experimentStatusLabel(detail.experiment.status, t) }}
       </OTag>
       <OButton
         v-if="detail?.experiment.executionStatus === 'running'"
@@ -171,7 +171,8 @@
           </OButton>
         </template>
       </OBanner>
-      <KpiCardRow v-if="metricCards.length" class="px-page-edge shrink-0 py-2.5">
+      <!-- Below lg the row wraps; growing cards fill each line, so no row ends ragged. -->
+      <KpiCardRow v-if="metricCards.length" class="px-page-edge shrink-0 py-2.5 max-lg:[&>*]:grow">
         <KpiCard
           v-for="card in metricCards"
           :key="card.key"
@@ -223,19 +224,6 @@
         >
           <template #toolbar>
             <div class="flex flex-1 items-center gap-2 max-md:contents">
-              <OInput
-                v-model="rowSearch"
-                class="min-w-0 flex-1"
-                :placeholder="
-                  t(
-                    isMultiTrial
-                      ? 'aiObservability.experiments.detail.searchInputPlaceholder'
-                      : 'aiObservability.experiments.detail.searchPlaceholder',
-                  )
-                "
-                clearable
-                data-test="ai-experiment-detail-search"
-              />
               <OSelect
                 v-model="statusFilter"
                 class="shrink-0 max-md:w-36"
@@ -259,27 +247,38 @@
               >
                 {{ t("aiObservability.experiments.detail.sortByDispersion") }}
               </OButton>
+              <OInput
+                v-model="rowSearch"
+                class="min-w-0 flex-1"
+                :placeholder="
+                  t(
+                    isMultiTrial
+                      ? 'aiObservability.experiments.detail.searchInputPlaceholder'
+                      : 'aiObservability.experiments.detail.searchPlaceholder',
+                  )
+                "
+                clearable
+                data-test="ai-experiment-detail-search"
+              />
             </div>
           </template>
 
           <template #toolbar-trailing>
-            <OButton
-              variant="outline"
-              size="icon-sm"
-              icon-left="refresh"
-              :loading="loading"
-              data-test="ai-experiment-detail-refresh"
-              @click="refresh"
-            >
-              <OTooltip side="bottom" :content="t('common.refresh')" />
-            </OButton>
+            <AiRefreshControls
+              shortcut-id="aiExperimentResultsRefresh"
+              data-test="ai-experiment-detail"
+              :is-loading="loading || rowsLoading"
+              :last-run-at="lastRunAt"
+              @refresh="refresh()"
+              @cancel="cancelReads"
+            />
           </template>
 
           <template #cell-slotStatus="{ row }: { row: any }">
             <OTag
               size="sm"
               :variant="statusVariant(row.status, 'eval').variant"
-              :label="statusVariant(row.status, 'eval').label"
+              :label="experimentStatusLabel(row.status, t)"
               :data-test="`ai-experiment-row-status-${row.rowKey}`"
             />
           </template>
@@ -384,20 +383,24 @@
 </template>
 
 <script setup lang="ts">
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
+import { formatCost as formatLlmCost } from "@/utils/llmUtils";
 import { computed, onUnmounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import { gt, raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useSmartBack from "@/composables/useSmartBack";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
+import { useExperimentLivePoll } from "./experimentLivePoll";
 import ExperimentComparePickerDialog from "@/enterprise/components/AIObservability/ExperimentComparePickerDialog.vue";
 import KpiCard from "@/components/common/KpiCard.vue";
 import KpiCardRow from "@/components/common/KpiCardRow.vue";
@@ -405,6 +408,7 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import { statusVariant } from "@/lib/core/Table/cells/statusVariant";
+import { experimentStatusLabel } from "./experimentStatus";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { type ScoreConfig } from "@/services/online-evals.service";
 import { scoreConfigsQuery } from "@/services/online-evals.service.queries";
@@ -442,7 +446,11 @@ import {
   durationUnit,
   formatDuration,
 } from "@/enterprise/components/AIObservability/experimentRowContent";
-import { experimentScoreSummaryValue, openExperimentTrace } from "./experimentResults";
+import {
+  experimentScoreSummaryValue,
+  openExperimentTrace,
+  openLocatedExperimentTrace,
+} from "./experimentResults";
 import { experimentCostText, scoreColumnLabel } from "./experimentDiscovery";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 
@@ -604,7 +612,7 @@ const STATUS_FILTERS = [
 
 const statusOptions = computed(() =>
   STATUS_FILTERS.map((status) => ({
-    label: statusVariant(status, "eval").label,
+    label: experimentStatusLabel(status, t),
     value: status,
   })),
 );
@@ -614,9 +622,14 @@ const visibleRows = computed(() => {
   return tableRows.value.filter((row) => {
     if (statusFilter.value && row.status !== statusFilter.value) return false;
     if (!term) return true;
-    return `${row.input} ${row.output}`.toLowerCase().includes(term);
+    return `${searchText(row.input)} ${searchText(row.output)}`.toLowerCase().includes(term);
   });
 });
+
+// Inputs and outputs are often JSON objects; a template literal would search "[object Object]".
+function searchText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
 
 // Run-level: a page-local count would show or hide the action depending on
 // which page happened to be loaded.
@@ -843,7 +856,9 @@ const metricCards = computed<MetricCard[]>(() => {
 
 /** One side of the breakdown. A zero on an incomplete run is not a price. */
 function formatCost(cost: number | null | undefined, incomplete?: boolean): string {
-  return cost == null || (incomplete && cost === 0) ? "—" : `$${cost.toFixed(4)}`;
+  return cost === null || cost === undefined || (incomplete && cost === 0)
+    ? "—"
+    : `$${formatLlmCost(cost)}`;
 }
 
 function isMetricCardActionable(card: MetricCard) {
@@ -884,6 +899,7 @@ const columns = computed<OTableColumnDef[]>(() => [
     ? [
         {
           id: "trialCount",
+          hideable: true,
           header: t("aiObservability.experiments.detail.columns.trials"),
           accessorKey: "trialCount",
           sortable: true,
@@ -894,6 +910,7 @@ const columns = computed<OTableColumnDef[]>(() => [
     : [
         {
           id: "output",
+          hideable: true,
           header: t("aiObservability.experiments.detail.columns.output"),
           accessorKey: "output",
           sortable: false,
@@ -914,6 +931,7 @@ const columns = computed<OTableColumnDef[]>(() => [
     ? [
         {
           id: "dispersion",
+          hideable: true,
           header: t("aiObservability.experiments.detail.columns.dispersion"),
           accessorKey: "dispersion",
           sortable: true,
@@ -928,6 +946,7 @@ const columns = computed<OTableColumnDef[]>(() => [
     ? [
         {
           id: "errorMessage",
+          hideable: true,
           header: t("aiObservability.experiments.detail.columns.error"),
           accessorKey: "errorMessage",
           sortable: true,
@@ -938,6 +957,7 @@ const columns = computed<OTableColumnDef[]>(() => [
     : []),
   {
     id: "latency",
+    hideable: true,
     header: isMultiTrial.value
       ? t("aiObservability.experiments.detail.columns.p50Latency")
       : t("aiObservability.experiments.detail.columns.latency"),
@@ -958,7 +978,7 @@ function resultRowOptions(page: number) {
   };
 }
 
-async function fetchAllResultRows() {
+async function fetchAllResultRows(signal?: AbortSignal) {
   const rows: ExperimentResultRow[] = [];
   let page = 1;
   let hasMore = true;
@@ -967,6 +987,7 @@ async function fetchAllResultRows() {
       orgId.value,
       experimentId.value,
       resultRowOptions(page),
+      signal,
     );
     rows.push(...next.rows);
     hasMore = next.pagination.hasMore;
@@ -983,15 +1004,27 @@ function showLoadError(error: any) {
   });
 }
 
+// Bumped by every read and by Cancel, so a slower earlier read never overwrites a newer one.
+let refreshRun = 0;
+let rowsRun = 0;
+const lastRunAt = ref<number | null>(null);
+let refreshRead: AbortController | null = null;
+let rowsRead: AbortController | null = null;
+
 async function refreshRows() {
   if (!orgId.value || !experimentId.value) return;
+  const mine = ++rowsRun;
+  rowsRead?.abort();
+  const controller = new AbortController();
+  rowsRead = controller;
   rowsLoading.value = true;
   try {
-    resultRows.value = await fetchAllResultRows();
+    const rows = await fetchAllResultRows(controller.signal);
+    if (mine === rowsRun) resultRows.value = rows;
   } catch (error: any) {
-    showLoadError(error);
+    if (mine === rowsRun) showLoadError(error);
   } finally {
-    rowsLoading.value = false;
+    if (mine === rowsRun) rowsLoading.value = false;
   }
 }
 // `refresh` only re-reads this page; the list's run status comes from the mutations' scope drop.
@@ -1000,27 +1033,76 @@ const retryWrite = useMutation(() => retryExperimentMutation(orgId.value));
 const retrySlotWrite = useMutation(() => retryExperimentSlotMutation(orgId.value));
 const cloneWrite = useMutation(() => cloneExperimentMutation(orgId.value));
 
-async function refresh() {
+useShortcuts([
+  {
+    id: "aiExperimentResultsRefresh",
+    handler: () => {
+      if (!isInputFocused()) refresh();
+    },
+  },
+]);
+
+// `quiet` is the live poll's read: it shows no loading, never interrupts the user's own read, and a failure waits for the next poll.
+async function refresh(quiet = false) {
   if (!orgId.value || !experimentId.value) return;
-  loading.value = true;
-  rowsLoading.value = true;
+  if (quiet && (loading.value || rowsLoading.value)) {
+    scheduleLivePoll();
+    return;
+  }
+  const mine = ++refreshRun;
+  const rowsMine = ++rowsRun;
+  refreshRead?.abort();
+  rowsRead?.abort();
+  const controller = new AbortController();
+  refreshRead = controller;
+  if (!quiet) {
+    loading.value = true;
+    rowsLoading.value = true;
+  }
   try {
     const [nextDetail, rows] = await Promise.all([
-      llmExperimentsService.get(orgId.value, experimentId.value, {
-        resultPage: 1,
-        resultPageSize: 1,
-      }),
-      fetchAllResultRows(),
+      llmExperimentsService.get(
+        orgId.value,
+        experimentId.value,
+        { resultPage: 1, resultPageSize: 1 },
+        controller.signal,
+      ),
+      fetchAllResultRows(controller.signal),
     ]);
+    if (mine !== refreshRun) return;
     detail.value = nextDetail;
-    resultRows.value = rows;
+    // A sort or filter changed during a poll reads its own rows.
+    if (rowsMine === rowsRun) resultRows.value = rows;
+    lastRunAt.value = Date.now();
   } catch (error: any) {
-    showLoadError(error);
+    if (mine !== refreshRun) return;
+    if (!quiet) showLoadError(error);
+    scheduleLivePoll();
   } finally {
-    loading.value = false;
-    rowsLoading.value = false;
+    if (mine === refreshRun && !quiet) {
+      loading.value = false;
+      rowsLoading.value = false;
+    }
   }
 }
+
+// Keeps the run and rows on screen; a live run goes on polling.
+function cancelReads() {
+  refreshRun++;
+  rowsRun++;
+  refreshRead?.abort();
+  rowsRead?.abort();
+  refreshRead = rowsRead = null;
+  loading.value = false;
+  rowsLoading.value = false;
+  scheduleLivePoll();
+}
+
+const { schedule: scheduleLivePoll } = useExperimentLivePoll(
+  () => (detail.value ? [detail.value.experiment] : []),
+  () => refresh(true),
+);
+watch(detail, () => scheduleLivePoll());
 
 async function openRow(row: { rowId: string }) {
   await loadRowDetail(row.rowId);
@@ -1044,12 +1126,12 @@ async function loadRowDetail(rowId: string) {
 }
 
 function openTrace(execution: ExperimentExecution) {
-  openExperimentTrace(
-    orgId.value,
-    execution,
-    (location) => router.resolve(location),
-    globalThis.open,
-  );
+  const resolve = (location: RouteLocationRaw) => router.resolve(location);
+  if (detail.value?.experiment.task.type === "sdk") {
+    void openLocatedExperimentTrace(orgId.value, execution, resolve, globalThis.open);
+    return;
+  }
+  openExperimentTrace(orgId.value, execution, resolve, globalThis.open);
 }
 
 async function retryRowSlot(slot: ExperimentResultSlot) {
@@ -1224,9 +1306,12 @@ async function runAction(
   }
 }
 
-watch([orgId, experimentId], refresh, { immediate: true });
+watch([orgId, experimentId], () => refresh(), { immediate: true });
 watch([sortByDispersion, highDispersionOnly], refreshRows);
 watch(orgId, loadScoreConfigs, { immediate: true });
 watch([orgId, experimentId], stopSlotRetryPolling);
-onUnmounted(stopSlotRetryPolling);
+onUnmounted(() => {
+  stopSlotRetryPolling();
+  cancelReads();
+});
 </script>

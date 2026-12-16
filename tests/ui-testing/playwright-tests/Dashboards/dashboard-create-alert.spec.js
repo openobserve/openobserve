@@ -15,6 +15,8 @@ import {
 } from "./utils/dashCreation.js";
 import { waitForStreamComplete } from "../utils/streaming-helpers.js";
 import testLogger from "../utils/test-logger.js";
+import { DEST, seedAlertFixturesOnce } from "../utils/alerts-api-helpers.js";
+import { afsName, deleteAlerts } from "../utils/alert-form-fixtures.js";
 
 const randomDashboardName =
   "Dashboard_Alert_" + Math.random().toString(36).slice(2, 11);
@@ -519,13 +521,12 @@ test.describe("Dashboard Create Alert testcases", () => {
   );
 
   // ===== P0: END-TO-END ALERT CREATION =====
-  // this is skipped for now as we are working on alert v3 
-
-  test.skip(
+  // The panel's Create Alert opens the sectioned form; the alert it saves is read back through the API.
+  test(
     "should create a real alert end-to-end from dashboard panel Create Alert option",
-    { tag: ["@dashboardCreateAlert", "@smoke", "@P0"] },
+    { tag: ["@dashboardCreateAlert", "@alertsForm", "@smoke", "@P0"] },
     async ({ page }) => {
-      test.slow(); // E2E test covering dashboard + alert wizard flow
+      test.slow(); // E2E test covering dashboard + alert form flow
 
       testLogger.info(
         "Testing full E2E alert creation from dashboard panel menu"
@@ -536,23 +537,9 @@ test.describe("Dashboard Create Alert testcases", () => {
       const dashName = "Dashboard_Alert_E2E_" + randomSuffix;
       const panelName =
         pm.dashboardPanelActions.generateUniquePanelName("alert-e2e");
+      const alertName = afsName("from_panel");
+      await seedAlertFixturesOnce(page);
 
-      // Step 1: Set up alert infrastructure (template + destination)
-      const templateName = "auto_dash_alert_template_" + randomSuffix;
-      const destinationName = "auto_dash_alert_dest_" + randomSuffix;
-
-      await pm.alertTemplatesPage.ensureTemplateExists(templateName);
-      await pm.alertDestinationsPage.ensureDestinationExists(
-        destinationName,
-        "https://example.com/webhook",
-        templateName
-      );
-      testLogger.info("Alert infrastructure ready", {
-        templateName,
-        destinationName,
-      });
-
-      // Step 2: Create dashboard with bar chart panel
       await pm.dashboardList.menuItem("dashboards-item");
       await waitForDashboardPage(page);
       await pm.dashboardCreate.createDashboard(dashName);
@@ -574,101 +561,32 @@ test.describe("Dashboard Create Alert testcases", () => {
       await pm.dashboardPanelActions.savePanel();
       testLogger.info("Dashboard panel created and saved", { panelName });
 
-      // Step 3: Click "Create Alert" from panel dropdown menu
-      await pm.dashboardPanelEdit
-        .getPanelContainer()
-        .first()
-        .hover();
+      await pm.dashboardPanelEdit.getPanelContainer().first().hover();
       await pm.dashboardPanelEdit.createAlertFromPanelMenu(panelName);
-
-      // Verify navigation to pre-filled alert creation page
       await page.waitForURL(/.*alerts\/add.*prefill=panel.*/, {
         timeout: 15000,
       });
 
-      // Get the pre-filled alert name
-      const alertNameInput = pm.alertsPage.getAlertNameInput();
-      await expect(alertNameInput).toBeVisible({ timeout: 30000 });
-      const alertName = await alertNameInput.inputValue();
-      expect(alertName).toContain("Alert_from_");
-      testLogger.info("Alert form pre-filled from panel", { alertName });
+      // fromPanel.ts names the alert after the panel and carries the panel's stream.
+      const afs = pm.alertFormSections;
+      await afs.expectHeaderName(/Alert_from_/);
+      await afs.expectStreamPicked("logs", "e2e_automate");
 
-      // Step 4: Complete the alert wizard (scheduled alert from panel data)
-      const continueBtn = pm.alertsPage.getContinueButton();
+      await afs.nameAlert(alertName);
+      await afs.pickDestination(DEST);
+      const saved = await afs.saveAndReadBack();
+      expect(saved.alert.name).toBe(alertName);
+      expect(saved.alert.stream_type).toBe("logs");
+      expect(saved.alert.stream_name).toBe("e2e_automate");
+      expect(saved.alert.query_condition.type).toBe("sql");
+      expect(saved.alert.query_condition.sql).toContain("e2e_automate");
+      expect(saved.alert.query_condition.sql).toContain("kubernetes_container_name");
+      expect(saved.alert.destinations).toEqual([DEST]);
+      testLogger.info("Alert created from dashboard panel and read back", { alertName });
 
-      // Step 1 (Setup) - pre-filled → Continue
-      await continueBtn.click();
-
-      // Step 2 (SQL/Conditions) - pre-filled → Continue
-      await continueBtn.click();
-
-      // Step 3 (Compare with Past) → Skip, Continue
-      await continueBtn.click();
-
-      // Step 4 (Settings) → Set threshold and select destination
-      const thresholdOperator = pm.alertsPage.getThresholdOperatorSelect();
-      await thresholdOperator.waitFor({ state: "visible", timeout: 10000 });
-      await thresholdOperator.click();
-      await pm.alertsPage.getThresholdOperatorOption(">=").waitFor({ state: "visible", timeout: 5000 });
-      await pm.alertsPage.getThresholdOperatorOption(">=").click();
-
-      // The input may place data-test on the native <input> or on its root div,
-      // so match both: 'input[data-test]' (on input) and '[data-test] input' (input inside parent)
-      const thresholdInput = pm.alertsPage.getThresholdValueInput();
-      await thresholdInput.waitFor({ state: "visible", timeout: 10000 });
-      await thresholdInput.clear();
-      await thresholdInput.fill("1");
-
-      // Select destination
-      const destinationDropdown = pm.alertsPage.getDestinationsSelect();
-      await destinationDropdown.waitFor({ state: "visible", timeout: 5000 });
-      await destinationDropdown.click();
-
-      const destOption = pm.alertsPage.getDestinationOption(destinationName);
-      await expect(destOption).toBeVisible({ timeout: 5000 });
-      await destOption.click();
-      await page.keyboard.press("Escape");
-
-      // Step 5 (Advanced) → Skip, Continue
-      await continueBtn.click();
-
-      // Submit the alert
-      await pm.alertsPage.getAddAlertSubmitButton().click();
-
-      // Verify alert saved successfully
-      await expect(
-        pm.alertsPage.getToastMessageByText('Alert saved successfully.')
-      ).toBeVisible({ timeout: 30000 });
-      testLogger.info("Alert created successfully from dashboard panel", {
-        alertName,
-      });
-
-      // Verify alert appears in the alerts list
-      const alertSearchInput = pm.alertsPage.getAlertListSearchInput();
-      await alertSearchInput.waitFor({ state: "visible", timeout: 15000 });
-      await alertSearchInput.fill(alertName.toLowerCase());
-      await pm.alertsPage.getAlertTableRows().first().waitFor({ state: "visible", timeout: 10000 });
-
-      // Verify alert row is visible
-      const firstRow = pm.alertsPage.getAlertTableRows().first();
-      await expect(firstRow).toBeVisible({ timeout: 10000 });
-      const firstRowText = await firstRow.textContent();
-      expect(firstRowText).toContain("Alert_from_");
-      testLogger.info("Alert found in alerts list", { alertName });
-
-      // Cleanup: Delete the alert via kebab menu on the first row
-      const kebabButton = pm.alertsPage.getAlertRowMoreOptions(firstRow);
-      await kebabButton.waitFor({ state: "visible", timeout: 5000 });
-      await kebabButton.click();
-      await pm.alertsPage.getDeleteMenuOption().waitFor({ state: "visible", timeout: 5000 });
-      await pm.alertsPage.getDeleteMenuOption().click();
-      await pm.alertsPage.getDialogPrimaryButton().click();
-      await expect(pm.alertsPage.getAlertDeletedText()).toBeVisible({ timeout: 10000 });
-      testLogger.info("Alert deleted", { alertName });
-
-      // Cleanup: Delete the dashboard
-      await pm.dashboardList.menuItem("dashboards-item");
-      await waitForDashboardPage(page);
+      // A failure above leaves the auto_afs_ alert to cleanup.spec.js.
+      expect(await deleteAlerts(page, [{ id: saved.id }]), "the alert this test saved is deleted").toEqual([]);
+      await returnToDashboardFolder(page, pm);
       await deleteDashboard(page, dashName);
 
       testLogger.info(
