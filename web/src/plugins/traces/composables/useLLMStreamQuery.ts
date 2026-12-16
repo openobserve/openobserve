@@ -159,15 +159,13 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
      * backwards compatibility with LLM Insights; pass `"logs"` for log streams
      * (e.g. `_llm_scores`), `"metrics"` for metric streams, etc. */
     pageType: "traces" | "logs" | "metrics" = "traces",
-    /** `replaceStreamingAggs`: every batch with rows of a streaming aggregate is the running answer, so it replaces. */
-    options: { replaceStreamingAggs?: boolean } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
       activeTraceIds.add(traceId);
       let accumulated: any[] = [];
       const metadataHits: any[] = [];
-      const step = options.replaceStreamingAggs ? createStreamingHits() : null;
+      const step = createStreamingHits();
 
       // SQL's own LIMIT becomes `size` so the backend doesn't scan more rows than needed.
       const size = querySize(sql);
@@ -202,11 +200,10 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             // Metadata hits are kept separately as a fallback for responses
             // that never emit a hits event.
             const hits: any[] = response.content?.results?.hits || [];
-            const merge = step?.(response);
+            const merge = step(response);
             if (hits.length === 0) return;
             if (response.type === "search_response_hits") {
-              if (merge) accumulated = mergeHits(accumulated, hits, merge);
-              else accumulated.push(...hits);
+              accumulated = mergeHits(accumulated, hits, merge);
             } else {
               metadataHits.push(...hits);
             }

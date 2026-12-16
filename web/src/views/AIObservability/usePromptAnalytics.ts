@@ -198,9 +198,8 @@ export function usePromptAnalytics(
     try {
       const { startUs, endUs } = bounds.value;
       const [kpiRows, breakdownRows, recentRows] = await Promise.all([
-        // The two aggregates stream their running answer per partition, so each batch replaces the last.
-        executeQuery(kpiSql, startUs, endUs, "traces", { replaceStreamingAggs: true }),
-        executeQuery(breakdownSql, startUs, endUs, "traces", { replaceStreamingAggs: true }),
+        executeQuery(kpiSql, startUs, endUs),
+        executeQuery(breakdownSql, startUs, endUs),
         executeQuery(recentSql, startUs, endUs),
       ]);
       if (mine !== trafficSeq) return;

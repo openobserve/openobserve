@@ -286,10 +286,7 @@ export function useEvalJobRuns(
     const mine = ++kpiSeq;
     isLoadingKpis.value = true;
     try {
-      // An aggregate's partitions stream its running answer, so each batch replaces the last.
-      const kpiHits = await executeQuery(kpiSql.value, startUs, endUs, "traces", {
-        replaceStreamingAggs: true,
-      }).catch((err) => {
+      const kpiHits = await executeQuery(kpiSql.value, startUs, endUs, "traces").catch((err) => {
         console.warn("[JobRuns:kpis] failed", err);
         return [] as KpiRow[];
       });
