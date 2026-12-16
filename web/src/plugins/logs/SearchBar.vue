@@ -4766,6 +4766,8 @@ export default defineComponent({
     const handleQuickMode = () => {
       searchObj.meta.quickMode = !searchObj.meta.quickMode;
       emit("handleQuickModeChange");
+      // The shown rows were fetched with the other field list, so they stay stale until a run.
+      autoRun.request("filter");
     };
 
     const toggleLiveMode = () => {

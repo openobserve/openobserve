@@ -1942,6 +1942,7 @@
     "scannedSoFar": "Przeskanowano {size}",
     "quickModeHiddenFields": "Tryb szybki jest włączony. Ten wiersz pokazuje {shown} z {total} pól.",
     "turnOffQuickMode": "Wyłącz tryb szybki",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "Postęp wyszukiwania",
     "histogramTitleError": "Błąd podczas generowania tytułu histogramu.",
     "selectLogStream": "Wybierz strumień logów",
@@ -17763,10 +17764,11 @@
         "searchSuffixesAria": "Szukaj filtrów sufiksu",
         "searchTypesAria": "Filtry typów wyszukiwania",
         "facetAria": "{label}, metryki: {count}",
-        "facetAriaUnchecked": "{label}, {count} z danymi, {unchecked} jeszcze nieoznaczonych",
+        "facetAriaCounting": "{label}, zliczanie metryk z danymi",
+        "facetAriaCountFailed": "{label}, liczba niedostępna, odśwież, aby ponowić",
         "noPrefixMatch": "Brak pasujących prefiksów.",
         "noSuffixMatch": "Brak pasujących sufiksów.",
-        "uncheckedTooltip": "{count} z danymi · {unchecked} jeszcze nieoznaczonych",
+        "countsFailedTooltip": "Nie udało się wczytać liczb. Odśwież lub zmień zakres czasu, aby ponowić.",
         "noTypeMatch": "Brak pasujących typów."
       },
       "views": {
