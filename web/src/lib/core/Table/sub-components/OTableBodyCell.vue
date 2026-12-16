@@ -132,9 +132,13 @@ const pinnedBgClass = computed(() => {
   ];
 });
 
+const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
+
 const pinOffset = computed(() => {
   if (!isPinned.value) return 0;
-  if (isPinned.value === "left") return props.cell.column.getStart?.("left") ?? 0;
+  if (isPinned.value === "left") {
+    return (props.cell.column.getStart?.("left") ?? 0) + (leftGutter?.value ?? 0);
+  }
   if (isPinned.value === "right") return props.cell.column.getAfter?.("right") ?? 0;
   return 0;
 });

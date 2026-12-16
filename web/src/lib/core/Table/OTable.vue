@@ -37,6 +37,7 @@ import {
   OTableStaleKey,
   ROW_RAIL_TONE_CLASS,
   ROW_TONE_CLASS,
+  TABLE_EXPAND_COL_SIZE,
   type OTableProps,
   type OTableEmits,
   type OTableSlots,
@@ -1211,6 +1212,14 @@ const hasBoundedFill = computed(() =>
 );
 
 provide("o2TableBoundedFill", hasBoundedFill);
+
+// The expand column scrolls with the table unless it is pinned too, so left-pinned columns start after it.
+const leftPinGutter = computed(() =>
+  expansion.isEnabled.value && props.columns.some((c) => c.pinned === "left")
+    ? TABLE_EXPAND_COL_SIZE
+    : 0,
+);
+provide("o2TableLeftGutter", leftPinGutter);
 
 // Suppress the horizontal scrollbar for fill tables that aren't intentionally
 // scrolling (sub-pixel rounding otherwise shows a 1-2px scrollbar). Keep it for

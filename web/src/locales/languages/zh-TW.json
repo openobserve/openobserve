@@ -1928,6 +1928,7 @@
     "scannedSoFar": "已掃描 {size}",
     "quickModeHiddenFields": "快速模式已開啟。此列顯示 {total} 個欄位中的 {shown} 個。",
     "turnOffQuickMode": "關閉快速模式",
+    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
     "resultsProgressLabel": "搜尋進度",
     "histogramTitleError": "產生直方圖標題時發生錯誤。",
     "selectLogStream": "選擇日誌串流",

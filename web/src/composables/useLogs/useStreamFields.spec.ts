@@ -404,6 +404,19 @@ describe("useStreamFields Composable", () => {
 
       expect(columnIds()).toEqual(["_timestamp", "source"]);
     });
+
+    it("pins the timestamp column left so a wide table keeps rows identifiable", () => {
+      wrapper.vm.updateGridColumns();
+      const pinned = (id: string) =>
+        searchObj.data.resultGrid.columns.find((column: any) => column.id === id)?.pinned;
+      expect(pinned("_timestamp")).toBe("left");
+      expect(pinned("source")).toBeUndefined();
+
+      searchObj.data.stream.selectedFields = ["message"];
+      wrapper.vm.updateGridColumns();
+      expect(pinned("_timestamp")).toBe("left");
+      expect(pinned("message")).toBeUndefined();
+    });
   });
 
   describe("updateGridColumns with a shared link's columns (4c C7)", () => {
