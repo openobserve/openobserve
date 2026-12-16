@@ -59,7 +59,7 @@ impl VisitorMut for AddO2IdVisitor {
                             break;
                         }
                     }
-                    SelectItem::Wildcard(_) => {
+                    SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => {
                         has_o2_id = true;
                         break;
                     }

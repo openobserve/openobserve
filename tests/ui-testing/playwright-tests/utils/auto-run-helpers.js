@@ -157,6 +157,13 @@ async function waitForStats(request, org, stream, timeoutMs = 180000) {
   throw new Error(`no stats for ${org}/${stream} within ${timeoutMs} ms`);
 }
 
+async function logsStreamExists(request, org, name) {
+  const response = await request.get(`${apiBase()}/api/${org}/streams?type=logs`, { headers: getAuthHeaders() });
+  expect(response.ok(), `stream list: ${response.status()}`).toBe(true);
+  const body = await response.json();
+  return (body.list || []).some((entry) => entry.name === name);
+}
+
 function estimateMb(entry, windowUs, retentionDays = 0) {
   const now = Date.now() * 1000;
   const min = Number(entry.stats.doc_time_min);
@@ -241,6 +248,13 @@ function rerunWindowRows({ recent, older, errors, infos }) {
   return rows;
 }
 
+function messageRows(stream, newestUs, count = 3) {
+  return Array.from({ length: count }, (_, i) => ({
+    _timestamp: newestUs - i * 1e6,
+    message: `${stream} row ${i}`,
+  }));
+}
+
 function serviceCountRows(counts) {
   const nowUs = Date.now() * 1000;
   return Object.entries(counts).flatMap(([service, count]) =>
@@ -310,6 +324,8 @@ module.exports = {
   columnOfCsv,
   waitForSearchable,
   waitForStats,
+  logsStreamExists,
+  messageRows,
   estimateMb,
   readConfig,
 };
