@@ -32,6 +32,12 @@ vi.mock("@/services/autoresolve", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { getSummary: vi.fn() } });
 });
 
+const { adminRole } = vi.hoisted(() => ({ adminRole: vi.fn(() => false) }));
+vi.mock("@/utils/orgAdmin", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/orgAdmin")>()),
+  isOrgAdmin: adminRole,
+}));
+
 import autoresolve, {
   type AutoResolveSaved,
   type AutoResolveSummary,
@@ -100,6 +106,7 @@ const add = async (w: Box) => {
 afterEach(() => {
   wrapper?.unmount();
   queryClient.clear();
+  adminRole.mockReturnValue(false);
   window.localStorage.removeItem(MCPS_KEY);
   vi.clearAllMocks();
 });
@@ -478,6 +485,32 @@ describe("AlertAutoResolveAddBox", () => {
     expect(w.find(sel("line")).exists()).toBe(false);
     expect(w.find(sel("connections-help")).text()).toBe("Choose at least one MCP.");
     expect(w.vm.canAdd).toBe(false);
+  });
+
+  describe("an admin whose org has no MCP", () => {
+    const asAdmin = async (saved: AutoResolveSaved[] = []) => {
+      adminRole.mockReturnValue(true);
+      return mountBox({ summary: { connections: [] }, saved });
+    };
+
+    it("gets one prompt to add it, without the lead lines", async () => {
+      const w = await asAdmin();
+
+      expect(text(w, "state")).toBe(
+        "AutoResolve needs an MCP, for example Kubernetes or GitHub, to find the cause and fix it.",
+      );
+      expect(w.find(sel("lead")).exists()).toBe(false);
+      expect(w.find(sel("mcp")).exists()).toBe(true);
+      expect(w.find(sel("use-saved")).exists()).toBe(false);
+    });
+
+    it("can pick a saved AutoResolve once the org has one", async () => {
+      const w = await asAdmin([RUNNER]);
+
+      await w.find(sel("use-saved")).trigger("click");
+
+      expect(w.emitted("use-saved")).toHaveLength(1);
+    });
   });
 
   it("Use a saved AutoResolve asks the parent for the picker", async () => {

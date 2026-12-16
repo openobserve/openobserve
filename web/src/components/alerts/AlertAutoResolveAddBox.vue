@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-3" data-test="alert-autoresolve-add">
-    <div class="text-text-secondary flex flex-col gap-1 text-xs">
+    <div v-if="blocked !== 'noMcps'" class="text-text-secondary flex flex-col gap-1 text-xs">
       <p class="m-0" data-test="alert-autoresolve-add-lead">
         {{
           t(
@@ -31,30 +31,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </p>
     </div>
 
-    <div v-if="blocked" class="flex flex-col items-start gap-2">
-      <p class="text-text-body m-0 text-sm" data-test="alert-autoresolve-add-state">
-        {{ blockedText }}
-      </p>
-      <div v-if="blocked === 'noMcps'" class="flex flex-wrap items-center gap-2">
-        <OButton
-          v-if="isAdmin"
-          variant="outline"
-          size="sm-action"
-          data-test="alert-autoresolve-add-mcp"
-          @click="openToolsets"
-        >
-          {{ t("autoresolve.goalBox.addConnection") }}
-        </OButton>
-        <OButton
-          variant="ghost-primary"
-          size="sm"
-          data-test="alert-autoresolve-add-use-saved"
-          @click="emit('use-saved')"
-        >
-          {{ t("alerts.autoresolve.add.useSaved") }}
-        </OButton>
-      </div>
-    </div>
+    <OSettingRow
+      v-if="blocked === 'noMcps'"
+      :label="t('autoresolve.saved.field.connections')"
+      grid
+      wide
+      class="border-t-0! px-0! py-0!"
+    >
+      <OButton
+        v-if="isAdmin"
+        variant="outline"
+        size="sm-action"
+        data-test="alert-autoresolve-add-mcp"
+        @click="openToolsets"
+      >
+        {{ t("autoresolve.goalBox.addConnection") }}
+      </OButton>
+      <OButton
+        v-if="hasSaved"
+        variant="outline"
+        size="sm-action"
+        data-test="alert-autoresolve-add-use-saved"
+        @click="emit('use-saved')"
+      >
+        {{ t("alerts.autoresolve.add.useSaved") }}
+      </OButton>
+      <template #note>
+        <span data-test="alert-autoresolve-add-state">{{ blockedText }}</span>
+      </template>
+    </OSettingRow>
+    <p
+      v-else-if="blocked"
+      class="text-text-body m-0 text-sm"
+      data-test="alert-autoresolve-add-state"
+    >
+      {{ blockedText }}
+    </p>
 
     <OSkeleton
       v-else-if="summary.isPending.value"
@@ -223,6 +235,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
@@ -297,6 +310,8 @@ const attached = useQuery(() =>
 const blocked = computed(() => alertAutoResolveBlocked(props.alert, summary.data.value));
 const askedIn = computed(() => approvalAskedIn(summary.data.value));
 const isAdmin = computed(() => isOrgAdmin(store.state));
+// A failed list still offers the picker, which says why.
+const hasSaved = computed(() => savedAll.isError.value || !!savedAll.data.value?.length);
 const blockedText = computed<I18nText | null>(() => {
   switch (blocked.value) {
     case "unsupported":
@@ -304,7 +319,9 @@ const blockedText = computed<I18nText | null>(() => {
     case "region":
       return t("alerts.autoresolve.state.region");
     case "noMcps":
-      return noMcpsText(t, isAdmin.value && !summary.data.value?.connections.length);
+      return isAdmin.value && !summary.data.value?.connections.length
+        ? t("alerts.autoresolve.add.noMcpsHint", { one: raw("Kubernetes"), other: raw("GitHub") })
+        : noMcpsText(t, false);
     default:
       return null;
   }

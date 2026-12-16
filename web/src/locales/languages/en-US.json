@@ -13267,6 +13267,7 @@
           "restart": "Restart what is failing and check it recovers"
         },
         "useSaved": "Use a saved AutoResolve",
+        "noMcpsHint": "AutoResolve needs an MCP, for example {one} or {other}, to find the cause and fix it.",
         "line": "Add creates {name} {rename} and attaches it. It runs each time this alert fires.",
         "lineIncident": "Add creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
         "lineOnSave": "Save creates {name} {rename} and attaches it. It runs each time this alert fires.",
