@@ -93,6 +93,11 @@ export interface PageTimeRange {
   [extra: string]: unknown;
 }
 
+export interface ActiveFolder {
+  type: "alerts" | "reports" | "workflows" | "synthetics" | "downtimes" | "prompts";
+  id: string;
+}
+
 /** The provider contract, typed from the agent whitelist (`00` §6.1); extras are kept and marked "not read". */
 export interface PageContext {
   /** Route name for the default provider; a page id ("logs", "Alerts") for the others. */
@@ -103,6 +108,7 @@ export interface PageContext {
   pageTitle?: string;
   /** The router's route name, set by the default provider (B-13). */
   routeName?: string;
+  routeQuery?: Record<string, unknown>;
   selectedStreams?: string[];
   streamType?: string | null;
   timeRange?: PageTimeRange;
@@ -110,6 +116,8 @@ export interface PageContext {
   currentVRLQuery?: string;
   currentQuery?: string;
   dashboardId?: string;
+  dashboardFolderId?: string;
+  activeFolder?: ActiveFolder;
   panelId?: string;
   alertId?: string;
   pipelineId?: string;

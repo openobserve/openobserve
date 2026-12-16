@@ -188,7 +188,7 @@ describe("AnomalyDetectionChart", () => {
 
     it("bypasses the result cache, which would keep a tail the detector writes later empty", async () => {
       wrapper = await mountChart();
-      expect(search.mock.calls[search.mock.calls.length - 1]?.[3]).toBe(false);
+      expect(search.mock.calls[search.mock.calls.length - 1]?.[2]).toBe(false);
     });
 
     it("formats a traces duration percentile in time units", async () => {

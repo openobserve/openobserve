@@ -526,6 +526,18 @@ describe("the request", () => {
       turn(PAGE_CONTEXTS.logs, { rcaChatMode: true }),
     );
     expect(plain).not.toHaveProperty("mode");
+    // An Ask's pinned incident follows the same rule as the page's.
+    const asked = session();
+    asked.pinnedContext = { incident_id: "INC-7" };
+    const pinnedOn = serialize(
+      asked,
+      snapshot(),
+      CLIENT,
+      turn(PAGE_CONTEXTS.logs, { rcaChatMode: true }),
+    );
+    expect([pinnedOn.mode, pinnedOn.context.incident_id]).toEqual(["chat", "INC-7"]);
+    const pinnedOff = serialize(asked, snapshot(), CLIENT, turn(PAGE_CONTEXTS.logs));
+    expect(pinnedOff.context).not.toHaveProperty("incident_id");
   });
 
   it("never sends agent_type, nor a field the agent does not read (constraint 41)", () => {
@@ -589,6 +601,71 @@ describe("the request", () => {
   it("sends no range on a page with none, so the agent picks the window", () => {
     const request = serialize(session(), snapshot(), CLIENT, turn(PAGE_CONTEXTS.dashboards));
     expect(request.context).not.toHaveProperty("timeRange");
+  });
+
+  it("sends the selected dashboard folder unless removed or outside the chat's org", () => {
+    const page = { ...PAGE_CONTEXTS.dashboards, dashboardFolderId: "folder-123" };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+
+    expect(wireContextOf(page, composer, { org: "acme-prod" }).dashboardFolderId).toBe(
+      "folder-123",
+    );
+    expect(
+      wireContextOf(
+        page,
+        { ...composer, removedPageKeys: ["dashboardFolderId"] },
+        { org: "acme-prod" },
+      ),
+    ).not.toHaveProperty("dashboardFolderId");
+    expect(wireContextOf(page, composer, { org: "another-org" })).not.toHaveProperty(
+      "dashboardFolderId",
+    );
+  });
+
+  it("keeps an active alert folder in the page's org and drops it for another alert", () => {
+    const activeFolder = { type: "alerts" as const, id: "payments-folder" };
+    const page = { ...PAGE_CONTEXTS.alerts, activeFolder };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+
+    expect(wireContextOf(page, composer, { org: "acme-prod" }).activeFolder).toEqual(activeFolder);
+    expect(wireContextOf(page, composer, { org: "other-org" })).not.toHaveProperty("activeFolder");
+    expect(
+      wireContextOf(page, { ...composer, removedPageKeys: ["activeFolder"] }, { org: "acme-prod" }),
+    ).not.toHaveProperty("activeFolder");
+
+    const otherAlert: ContextChip = {
+      id: "mention-other-alert",
+      kind: "alert",
+      label: raw("Alert · Other"),
+      ref: { type: "alert", id: "other-id", org: "acme-prod" },
+      sizeBytes: 0,
+      provenance: "mention",
+      sent: "whitelist",
+    };
+    const wire = wireContextOf(page, { ...composer, chips: [otherAlert] }, { org: "acme-prod" });
+    expect(wire.alertId).toBe("other-id");
+    expect(wire).not.toHaveProperty("activeFolder");
+  });
+
+  it("drops folder context while the route still points to the previous organization", () => {
+    const context = {
+      organization_identifier: "acme-prod",
+      routeQuery: { org_identifier: "old-org" },
+    };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+    const opts = { org: "acme-prod" };
+    const alerts = {
+      ...PAGE_CONTEXTS.alerts,
+      ...context,
+      activeFolder: { type: "alerts" as const, id: "old-alert-folder" },
+    };
+    const dashboards = {
+      ...PAGE_CONTEXTS.dashboards,
+      ...context,
+      dashboardFolderId: "old-dashboard-folder",
+    };
+    expect(wireContextOf(alerts, composer, opts)).not.toHaveProperty("activeFolder");
+    expect(wireContextOf(dashboards, composer, opts)).not.toHaveProperty("dashboardFolderId");
   });
 
   it("sends a mention of another stream type under its own type, never mislabelled (F5)", () => {
@@ -694,6 +771,13 @@ describe("the request", () => {
       alertId: "a9",
       dashboardId: "d3",
     });
+    const fromAnotherDashboard = wireContextOf(
+      { ...PAGE_CONTEXTS.dashboards, dashboardFolderId: "folder-123" },
+      { chips: mentioned, timeOverride: null, removedPageKeys: [] },
+      { org: "acme-prod" },
+    );
+    expect(fromAnotherDashboard.dashboardId).toBe("d3");
+    expect(fromAnotherDashboard).not.toHaveProperty("dashboardFolderId");
   });
 
   it("sends the alert page's name, state and condition, and drops them all with the alert chip", () => {
@@ -807,6 +891,28 @@ describe("the request", () => {
     expect((local as { transcript?: unknown }).transcript).toEqual([
       { role: "user", content: "before" },
     ]);
+  });
+
+  it("sends a door's title with the chat's first question only, so the server names the chat by it", () => {
+    const current = session();
+    current.title = raw("Dashboard · Checkout");
+    current.titleSource = "object";
+    current.messages.push({ role: "user", content: raw("explain") });
+    expect(serialize(current, snapshot(), CLIENT, turn(null)).title).toBe("Dashboard · Checkout");
+    expect(
+      serialize(current, snapshot(), CLIENT, turn(null, { persisted: false })).title,
+    ).toBeUndefined();
+    current.messages.push(
+      { role: "assistant", content: raw("It shows checkout latency.") },
+      { role: "user", content: raw("and now?") },
+    );
+    expect(
+      serialize(current, snapshot(), CLIENT, turn(null, { userIndex: 2 })).title,
+    ).toBeUndefined();
+    const typed = session();
+    typed.title = raw("why?");
+    typed.messages.push({ role: "user", content: raw("why?") });
+    expect(serialize(typed, snapshot(), CLIENT, turn(null)).title).toBeUndefined();
   });
 
   it("keeps an earlier paste in a browser-only transcript, since the paste was a chip", () => {

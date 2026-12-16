@@ -44,7 +44,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :chat-open="chatOpen"
       @restore="restore"
     />
-    <AssistantMinimisedEdge :pills="trayPills" @restore="restore" @close="close" />
+    <AssistantMinimisedEdge
+      :pills="trayPills"
+      :windows="windowsShown"
+      @restore="restore"
+      @close="close"
+    />
     <div
       v-if="lgUp && dropTarget === 'sidebar'"
       class="border-border-strong text-text-secondary fixed end-[calc(var(--o-tray-end,0)*1rem)] top-[calc(var(--o-drop-top,0)*1rem)] bottom-2 z-5000 flex w-48 items-center justify-center border-2 border-dashed text-sm"

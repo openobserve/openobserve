@@ -52,7 +52,7 @@ use crate::{
         },
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::remote_scan::wrap_partial_reduce_for_aggregate,
-        physical_plan::empty_exec::NewEmptyExecVisitor,
+        physical_plan::{aggregate_topk_exec::AggregateTopkExec, empty_exec::NewEmptyExecVisitor},
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     work_group::DeferredLock,
@@ -278,11 +278,7 @@ pub async fn search(
     );
     remote_scan_node.set_is_super_cluster(false);
 
-    physical_plan = add_region_remote_scan_partial_reduce(
-        cfg.search.feature_partial_reduce_enabled,
-        physical_plan,
-        remote_scan_node,
-    )?;
+    physical_plan = add_region_remote_scan_partial_reduce(physical_plan, remote_scan_node)?;
 
     log::info!("[trace_id {trace_id}] flight->follower_leader: generate physical plan finish");
 
@@ -297,7 +293,6 @@ pub async fn search(
 }
 
 fn add_region_remote_scan_partial_reduce(
-    partial_reduce_enabled: bool,
     physical_plan: Arc<dyn ExecutionPlan>,
     remote_scan_node: RemoteScanNode,
 ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -315,15 +310,17 @@ fn add_region_remote_scan_partial_reduce(
     let remote_scan_exec: Arc<dyn ExecutionPlan> =
         Arc::new(RemoteScanExec::new(physical_plan, remote_scan_node)?);
 
-    let Some(agg) = source_plan.downcast_ref::<AggregateExec>() else {
+    // Each node's top-k sits above its PartialReduce; merge the region below that.
+    let agg_plan = if source_plan.is::<AggregateTopkExec>() {
+        Arc::clone(source_plan.children()[0])
+    } else {
+        source_plan
+    };
+    let Some(agg) = agg_plan.downcast_ref::<AggregateExec>() else {
         return Ok(remote_scan_exec);
     };
 
-    Ok(wrap_partial_reduce_for_aggregate(
-        partial_reduce_enabled,
-        agg,
-        remote_scan_exec,
-    )?)
+    Ok(wrap_partial_reduce_for_aggregate(agg, remote_scan_exec)?)
 }
 
 #[tracing::instrument(
@@ -357,7 +354,10 @@ pub async fn get_file_id_lists(
 mod tests {
     use std::sync::Arc;
 
-    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::{
+        compute::SortOptions,
+        datatypes::{DataType, Field, Schema},
+    };
     use datafusion::{
         error::DataFusionError,
         physical_plan::{
@@ -391,8 +391,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_region_remote_scan_wraps_partial_aggregate() -> datafusion::common::Result<()> {
+    fn partial_aggregate() -> datafusion::common::Result<AggregateExec> {
         let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int64, false)]));
         let group_by = PhysicalGroupBy::new(
             vec![(col("a", &schema)?, "a".to_string())],
@@ -400,21 +399,25 @@ mod tests {
             vec![vec![false]],
             false,
         );
-        let partial_agg = AggregateExec::try_new(
+        AggregateExec::try_new(
             AggregateMode::Partial,
             group_by,
             vec![],
             vec![],
             Arc::new(EmptyExec::new(Arc::clone(&schema)).with_partitions(2)),
             Arc::clone(&schema),
-        )?;
-        let physical_plan: Arc<dyn ExecutionPlan> = Arc::new(partial_agg);
+        )
+    }
+
+    fn assert_region_partial_reduce(
+        physical_plan: Arc<dyn ExecutionPlan>,
+    ) -> datafusion::common::Result<()> {
         let remote_scan_node = RemoteScanNode {
             nodes: vec![Arc::new(TestNode)],
             ..Default::default()
         };
 
-        let result = add_region_remote_scan_partial_reduce(true, physical_plan, remote_scan_node)
+        let result = add_region_remote_scan_partial_reduce(physical_plan, remote_scan_node)
             .map_err(|e| DataFusionError::Internal(e.to_string()))?;
         let result_agg = result
             .downcast_ref::<AggregateExec>()
@@ -426,5 +429,20 @@ mod tests {
             .expect("GROUP BY region reduce should hash-partition remote output");
         assert_eq!(repartition.children()[0].name(), "RemoteScanExec");
         Ok(())
+    }
+
+    #[test]
+    fn test_region_remote_scan_wraps_partial_aggregate() -> datafusion::common::Result<()> {
+        assert_region_partial_reduce(Arc::new(partial_aggregate()?))
+    }
+
+    #[test]
+    fn test_region_remote_scan_wraps_partial_reduce_under_topk() -> datafusion::common::Result<()> {
+        let partial: Arc<dyn ExecutionPlan> = Arc::new(partial_aggregate()?);
+        let agg = partial.downcast_ref::<AggregateExec>().unwrap();
+        let node_reduce = wrap_partial_reduce_for_aggregate(agg, Arc::clone(&partial))?;
+        let topk = AggregateTopkExec::try_new(node_reduce, "a", SortOptions::default().desc(), 10)?;
+
+        assert_region_partial_reduce(Arc::new(topk))
     }
 }

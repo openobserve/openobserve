@@ -23,9 +23,10 @@
 
 import { queryClient } from "@/composables/query/queryClient";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { nextTick } from "vue";
 import i18n from "@/locales";
+import config from "@/aws-exports";
 import store from "@/test/unit/helpers/store";
 
 vi.mock("@/services/service_accounts", async (importOriginal) => {
@@ -231,10 +232,33 @@ describe("AddServiceAccount", () => {
       w.unmount();
     });
 
+    it("omits the role and group pickers on an OSS build", async () => {
+      const { getRoles, getGroups } = await import("@/services/iam");
+      queryClient.clear();
+      vi.mocked(getRoles).mockClear();
+      vi.mocked(getGroups).mockClear();
+      const w = mountComp();
+      await flushPromises();
+
+      for (const id of ["roles-select", "groups-select", "create-role-btn"]) {
+        expect(w.find(`[data-test="iam-add-service-account-${id}"]`).exists()).toBe(false);
+      }
+      expect(getRoles).not.toHaveBeenCalled();
+      expect(getGroups).not.toHaveBeenCalled();
+      w.unmount();
+    });
+
     it("keeps the role and group pickers disabled, and skips their gated lists, while rbac is locked", async () => {
-      expect(wrapper.find('[data-test="iam-add-service-account-roles-select"]').exists()).toBe(
+      const edition = config.isEnterprise;
+      config.isEnterprise = "true";
+      onTestFinished(() => {
+        config.isEnterprise = edition;
+      });
+      const enterprise = mountComp();
+      expect(enterprise.find('[data-test="iam-add-service-account-roles-select"]').exists()).toBe(
         true,
       );
+      enterprise.unmount();
       const { getRoles, getGroups } = await import("@/services/iam");
       const saved = store.state.zoConfig;
       store.state.zoConfig = { ...saved, features: { rbac: "locked" } };

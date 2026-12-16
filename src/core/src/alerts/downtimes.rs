@@ -1293,6 +1293,7 @@ mod tests {
             group: None,
             fields: vec!["service".to_string(), "service_name".to_string()],
             is_workload_type: false,
+            is_location: false,
         }];
         let mut measured = slo();
         measured.definition.sli_config = SliConfig::Count {
@@ -1352,6 +1353,7 @@ mod tests {
             group: None,
             fields: vec!["service".to_string(), "service_name".to_string()],
             is_workload_type: false,
+            is_location: false,
         }];
         let filters = serde_json::json!([
             {"field": "service", "operator": "=", "value": "payments"}

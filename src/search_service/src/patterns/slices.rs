@@ -169,14 +169,13 @@ async fn count_slices(
             count_req.query.track_total_hits = true;
             // A VRL function runs over the count row and could drop it, reading as zero rows.
             count_req.query.query_fn = None;
-            count_req.query.uses_zo_fn = false;
             count_req
         })
         .collect();
     let mut rows = Vec::with_capacity(ranges.len());
     for result in run_slices(ctx, label, reqs).await {
         match result {
-            Ok(res) if !res.is_partial => rows.push(res.total),
+            Ok(res) if !res.is_partial => rows.push(res.total_hits()),
             Ok(res) => {
                 log::warn!(
                     "[PATTERNS trace_id {}] Pattern extraction: slice count partial, using sample shares: {:?}",

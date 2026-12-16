@@ -126,7 +126,7 @@ describe("legacyRelayArgs", () => {
     ]);
   });
 
-  it("carries the hand-off context without its RCA scoping keys, and none when only those are left", () => {
+  it("carries the hand-off context without its RCA scoping keys, but an Investigator hand-off keeps the incident", () => {
     const args = legacyRelayArgs({
       query: "q",
       chipName: "Incident · pool",
@@ -144,8 +144,17 @@ describe("legacyRelayArgs", () => {
       },
     });
     expect(args.payload?.context).toEqual({ currentPage: "incidents", org_id: "default" });
+    expect(args).not.toHaveProperty("agent");
     const rcaOnly = legacyRelayArgs({ query: "q", chipName: "c", context: { incident_id: "i" } });
     expect(rcaOnly.payload).not.toHaveProperty("context");
+    const investigator = legacyRelayArgs({
+      query: "q",
+      chipName: "c",
+      agent: "sre",
+      context: { incident_id: "i", run_id: "r" },
+    });
+    expect(investigator.agent).toBe("sre");
+    expect(investigator.payload?.context).toEqual({ incident_id: "i" });
   });
 
   it("keeps a row with a query column as a row, and a JSON value with no rows as text (S2)", () => {

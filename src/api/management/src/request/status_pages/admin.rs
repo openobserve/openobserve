@@ -35,7 +35,7 @@ use openobserve_api_common::extractors::Headers;
 
 use crate::service::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use crate::service::auth::check_permissions;
+use crate::service::auth::try_check_permissions;
 
 fn map_err(ctx: &str, e: anyhow::Error) -> Response {
     let msg = e.to_string();
@@ -93,7 +93,7 @@ pub async fn list_pages(Path(org_id): Path<String>, headers: HeaderMap) -> Respo
     .await
     {
         Ok(list) => list,
-        Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+        Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
     };
     match openobserve_core::status_pages::list_pages_view(&org_id, permitted.as_deref()).await {
         Ok(resp) => MetaHttpResponse::json(resp),
@@ -311,7 +311,16 @@ pub async fn set_components(
                         "you do not have read access to check {check_id}"
                     ));
                 }
-                Err(e) => return map_err("set_components:authz", e),
+                Err(e) => {
+                    use openobserve_core::authz::unavailable as authz_unavailable;
+                    if let Some(outage) = authz_unavailable::list_unavailable(&e) {
+                        return authz_unavailable::unavailable_response(
+                            authz_unavailable::SITE_PERMISSION_CHECK,
+                            outage,
+                        );
+                    }
+                    return map_err("set_components:authz", e);
+                }
             }
         }
     }
@@ -1063,7 +1072,7 @@ async fn caller_can_read_check(
     else {
         return Ok(false); // unknown check → deny
     };
-    Ok(check_permissions(
+    Ok(try_check_permissions(
         check_id,
         org_id,
         user_id,
@@ -1074,7 +1083,7 @@ async fn caller_can_read_check(
         true,
         false,
     )
-    .await)
+    .await?)
 }
 
 /// R-4: append an uptime-affecting mutation to the immutable audit log. Best

@@ -40,7 +40,10 @@ use {
     o2_enterprise::enterprise::common::auditor::{AuditMessage, Protocol, ResponseMeta},
     o2_enterprise::enterprise::password_policy::lockout::{self, LockoutState},
     o2_openfga::config::get_config as get_openfga_config,
-    openobserve_core::auth::check_permissions,
+    openobserve_core::{
+        auth::try_check_permissions,
+        authz::unavailable::{SITE_PERMISSION_CHECK, require_permission, unavailable_response},
+    },
 };
 
 #[cfg(feature = "enterprise")]
@@ -53,7 +56,7 @@ use crate::{
         http::HttpResponse as MetaHttpResponse,
         user::{
             PostUserRequest, RolesResponse, SignInResponse, SignInUser, UpdateUser, UserOrgRole,
-            UserRequest, UserRoleRequest, UserUpdateMode, get_roles,
+            UserRequest, UserRoleRequest, UserUpdateMode, builtin_role, get_roles,
         },
     },
     request::{BulkDeleteRequest, BulkDeleteResponse},
@@ -135,8 +138,8 @@ pub async fn list(
 
     #[cfg(feature = "enterprise")]
     // Check if user has access to get users
-    if get_openfga_config().enabled
-        && check_permissions(
+    if get_openfga_config().enabled {
+        match try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -148,8 +151,11 @@ pub async fn list(
             false,
         )
         .await
-    {
-        _user_list_from_rbac = Some(vec![]);
+        {
+            Ok(true) => _user_list_from_rbac = Some(vec![]),
+            Ok(false) => {}
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        }
     }
 
     match users::list_users(
@@ -253,6 +259,19 @@ fn validate_org_id(org_id: &str) -> Option<&'static str> {
     }
 }
 
+/// The account a users route acts on, as stored: `post_user` keeps every email lowercase.
+fn target_email(email_id: &str) -> String {
+    email_id.trim().to_lowercase()
+}
+
+fn update_mode(initiator_id: &str, email_id: &str) -> UserUpdateMode {
+    if initiator_id.to_lowercase() == email_id {
+        UserUpdateMode::SelfUpdate
+    } else {
+        UserUpdateMode::OtherUpdate
+    }
+}
+
 /// CreateUser
 #[utoipa::path(
     post,
@@ -290,6 +309,10 @@ pub async fn save(
     }
     let initiator_id = user_email.user_id;
     let sso = user.signs_in_with_sso;
+    // The OSS build applies sre_agent as a custom name, so its refusal is decided on the name.
+    if builtin_role(&user.role.role) == Some(UserRole::SreAgent) {
+        return MetaHttpResponse::bad_request(users::SRE_AGENT_ROLE_REFUSED);
+    }
     let mut user = UserRequest::from(&user);
     user.email = user.email.trim().to_lowercase();
 
@@ -353,7 +376,7 @@ pub async fn update(
     Headers(user_email): Headers<UserEmail>,
     axum::Json(user): axum::Json<UpdateUser>,
 ) -> Response {
-    let email_id = email_id.trim().to_string();
+    let email_id = target_email(&email_id);
     #[cfg(not(feature = "enterprise"))]
     let mut user = user;
     if user.eq(&UpdateUser::default()) {
@@ -386,22 +409,13 @@ pub async fn update(
             .unwrap();
     }
 
-    // Prevent assignment of SreAgent role via API
-    if let Some(ref role_request) = user.role
-        && let Ok(parsed_role) = role_request.role.parse::<UserRole>()
-        && parsed_role == UserRole::SreAgent
+    // Checked before the OSS build overwrites the requested role below.
+    if let Some(msg) = user
+        .role
+        .as_ref()
+        .and_then(|role| users::api_role_refusal(role, db::user::is_root_user(&email_id)))
     {
-        return Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_string(&meta::http::HttpResponse::error(
-                    axum::http::StatusCode::BAD_REQUEST,
-                    "SRE Agent role cannot be assigned via API".to_string(),
-                ))
-                .unwrap(),
-            ))
-            .unwrap();
+        return MetaHttpResponse::bad_request(msg);
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -412,11 +426,7 @@ pub async fn update(
         });
     }
     let initiator_id = &user_email.user_id;
-    let update_mode = if user_email.user_id.eq(&email_id) {
-        UserUpdateMode::SelfUpdate
-    } else {
-        UserUpdateMode::OtherUpdate
-    };
+    let update_mode = update_mode(initiator_id, &email_id);
     match users::update_user(&org_id, &email_id, update_mode, initiator_id, user).await {
         Ok(resp) => resp,
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -460,22 +470,11 @@ pub async fn add_user_to_org(
         return MetaHttpResponse::forbidden(CLOUD_ADD_MEMBER_REFUSED);
     }
     let initiator_id = user_email.user_id;
-    let role = UserOrgRole::from(&role);
-
-    // Prevent assignment of SreAgent role via API
-    if role.base_role == UserRole::SreAgent {
-        return Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_string(&meta::http::HttpResponse::error(
-                    axum::http::StatusCode::BAD_REQUEST,
-                    "SRE Agent role cannot be assigned via API".to_string(),
-                ))
-                .unwrap(),
-            ))
-            .unwrap();
+    let email_id = target_email(&email_id);
+    if let Some(msg) = users::api_role_refusal(&role, false) {
+        return MetaHttpResponse::bad_request(msg);
     }
+    let role = UserOrgRole::from(&role);
 
     match users::add_user_to_org(&org_id, &email_id, role, &initiator_id).await {
         Ok(resp) => resp,
@@ -521,7 +520,7 @@ pub async fn delete(
     let initiator_id = user_email.user_id;
     match users::remove_user_from_org(
         &org_id,
-        &email_id,
+        &target_email(&email_id),
         &initiator_id,
         users::RemovalTarget::User,
     )
@@ -568,20 +567,22 @@ pub async fn delete_bulk(
 
     #[cfg(feature = "enterprise")]
     for email in &req.ids {
-        if !check_permissions(
-            email,
-            &org_id,
-            &initiator_id,
-            "users",
-            "DELETE",
-            None,
-            false,
-            false,
-            true,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                email,
+                &org_id,
+                &initiator_id,
+                "users",
+                "DELETE",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
     }
 
@@ -668,7 +669,7 @@ pub async fn authentication(
             .unwrap();
     }
 
-    // Until decoding the token or body, we can not know the the user_email
+    // Until decoding the token or body, we can not know the user_email
     #[cfg(feature = "enterprise")]
     let mut audit_message = AuditMessage {
         login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
@@ -689,6 +690,7 @@ pub async fn authentication(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let mut resp = SignInResponse::default();
@@ -807,7 +809,7 @@ pub struct PresignedURLGenerator {
     exp_in: u32,
 }
 
-#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(serde::Deserialize, serde::Serialize)]
 struct PresignedURLGeneratorResponse {
     url: String,
 }
@@ -816,23 +818,6 @@ const fn default_exp_in() -> u32 {
     600
 }
 
-#[utoipa::path(
-    get,
-    path = "/auth/presigned-url",
-    tag = "Auth",
-    operation_id = "GetPresignedLoginUrl",
-    summary = "Generate a presigned login URL",
-    security(("BasicAuth" = [])),
-    params(
-        ("exp_in" = Option<u32>, Query, description = "URL lifetime in seconds, 600 by default"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = PresignedURLGeneratorResponse),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_presigned_url(
     Query(_query): Query<HashMap<String, String>>,
     headers: HeaderMap,
@@ -909,6 +894,7 @@ pub async fn get_presigned_url(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
         audit(audit_message).await;
     }
@@ -956,6 +942,7 @@ pub async fn get_auth(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
 
         let (name, password) = {
@@ -1256,7 +1243,7 @@ async fn create_refusal(
     } else if user.role.base_role == UserRole::Root {
         Some("Not allowed".to_string())
     } else if user.role.base_role == UserRole::SreAgent {
-        Some("SRE Agent role cannot be assigned via API".to_string())
+        Some(users::SRE_AGENT_ROLE_REFUSED.to_string())
     } else if !is_valid_email(user.email.as_str()) {
         Some("Invalid Email address".to_string())
     } else {
@@ -1298,30 +1285,7 @@ async fn audit_locked_error(audit_message: AuditMessage) {
     .await;
 }
 
-/// ListUserInvitations
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    get,
-    path = "/invites",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "UserInvitations",
-    summary = "List user invitations",
-    description = "Retrieves a list of pending organization invitations for the authenticated user across different \
-                   organizations. Shows invitation details including organization names, invited roles, expiration \
-                   dates, and invitation status. Users can review and accept invitations to join new organizations \
-                   with appropriate access permissions.",
-    security(
-        ("Authorization"= [])
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = common::meta::user::UserInviteList),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_invitations(Headers(user_email): Headers<UserEmail>) -> Response {
     let user_id = user_email.user_id.to_lowercase();
     match users::list_user_invites(&user_id, true).await {
@@ -1331,27 +1295,6 @@ pub async fn list_invitations(Headers(user_email): Headers<UserEmail>) -> Respon
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    delete,
-    path = "/invites/{token}",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "DeclineUserInvitation",
-    summary = "Decline an invitation",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("token" = String, Path, description = "invitation token"),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn decline_invitation(
     Headers(user_email): Headers<UserEmail>,
     Path(token): Path<String>,
@@ -1417,35 +1360,6 @@ pub async fn decline_invitation(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/all_users",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "ListAllUsers",
-    summary = "List users across all organizations (meta only)",
-    description = "Lists every non-root user, newest first, with the organizations each belongs to. Searching and \
-                   paging run in the database. Only accessible through the '_meta' organization, and only to the \
-                   root user or an administrator of '_meta'.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name (must be '_meta')"),
-        ("search" = Option<String>, Query, description = "Matches a user id exactly, or a substring of the email in any case"),
-        ("org" = Option<String>, Query, description = "Only members of this organization identifier"),
-        ("page" = Option<i64>, Query, description = "1-based page number (default 1)"),
-        ("page_size" = Option<i64>, Query, description = "Users per page (default 20, at most 100)"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = infra::table::users::UserListPage),
-        (status = 403, description = "The caller is neither the root user nor an administrator of '_meta'", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn all_users(
     Headers(user_email): Headers<UserEmail>,
     Path(org_id): Path<String>,
@@ -1473,27 +1387,6 @@ pub async fn all_users(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    delete,
-    path = "/invites/{token}",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "DeclineUserInvitation",
-    summary = "Decline an invitation",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("token" = String, Path, description = "invitation token"),
-      ),
-    responses(
-        (status = 403, description = "Invitations are only supported in the cloud edition", content_type = "application/json", body = String, example = json!("Not Supported")),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn decline_invitation(
     Headers(_user_email): Headers<UserEmail>,
     Path(_token): Path<String>,
@@ -1506,28 +1399,6 @@ pub async fn decline_invitation(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    get,
-    path = "/invites",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "UserInvitations",
-    summary = "List user invitations",
-    description = "Retrieves a list of pending organization invitations for the authenticated user across different \
-                   organizations. Shows invitation details including organization names, invited roles, expiration \
-                   dates, and invitation status. Users can review and accept invitations to join new organizations \
-                   with appropriate access permissions.",
-    security(
-        ("Authorization"= [])
-    ),
-    responses(
-        (status = 403, description = "Invitations are only supported in the cloud edition", content_type = "application/json", body = String, example = json!("Not Supported")),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_invitations(Headers(_user_email): Headers<UserEmail>) -> Response {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
@@ -1571,11 +1442,101 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "cloud")]
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn no_spelling_of_root_or_sre_agent_is_assigned_through_the_api() {
+        let path = || Path(("default".to_string(), "member@example.com".to_string()));
+        let (root, sre) = (users::ROOT_ROLE_REFUSED, users::SRE_AGENT_ROLE_REFUSED);
+        #[rustfmt::skip]
+        let cases = [
+            ("root", root, "Not allowed"), ("Root", root, "Not allowed"), ("ROOT", root, "Not allowed"),
+            (" root", root, "Not allowed"), ("sre_agent", sre, sre), ("Sre_Agent", sre, sre),
+            ("SRE_AGENT", sre, sre), ("sre_agent ", sre, sre),
+        ];
+        for (role, want, want_create) in cases {
+            let request = UserRoleRequest {
+                role: role.to_string(),
+                custom: None,
+            };
+            let body = || UpdateUser {
+                role: Some(request.clone()),
+                ..Default::default()
+            };
+            let mode = UserUpdateMode::OtherUpdate;
+            let caller_id = caller().0.user_id;
+            let create: PostUserRequest = serde_json::from_value(serde_json::json!({
+                "email": "new@example.com",
+                "password": "Complexpass#123456",
+                "role": role,
+            }))
+            .unwrap();
+            let created = save(Path("default".to_string()), caller(), axum::Json(create)).await;
+            assert_eq!(message(created).await, want_create, "POST /users {role}");
+            let responses = [
+                ("PUT", update(path(), caller(), axum::Json(body())).await),
+                (
+                    "update_user",
+                    users::update_user("default", "member@example.com", mode, &caller_id, body())
+                        .await
+                        .unwrap(),
+                ),
+                (
+                    "POST",
+                    add_user_to_org(path(), caller(), axum::Json(request.clone())).await,
+                ),
+            ];
+            for (route, resp) in responses {
+                assert_eq!(message(resp).await, want, "{route} {role}");
+            }
+        }
+        let applied = |role: &str| {
+            UserOrgRole::from(&UserRoleRequest {
+                role: role.to_string(),
+                custom: None,
+            })
+        };
+        let (padded, custom) = (applied(" Admin "), applied(" Team Lead "));
+        assert_eq!(
+            (padded.base_role, padded.custom_role),
+            (UserRole::Admin, None)
+        );
+        assert_eq!(custom.custom_role, Some(vec![" Team Lead ".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_viewer_naming_itself_in_another_case_cannot_upgrade_its_role() {
+        let viewer = "viewer@user-update-case.test";
+        join(config::DEFAULT_ORG, viewer, UserRole::Viewer);
+        let path = Path((
+            config::DEFAULT_ORG.to_string(),
+            " Viewer@User-Update-Case.TEST ".to_string(),
+        ));
+        let caller = Headers(UserEmail {
+            user_id: viewer.to_string(),
+        });
+        let body = UpdateUser {
+            role: Some(UserRoleRequest {
+                role: "admin".to_string(),
+                custom: None,
+            }),
+            ..Default::default()
+        };
+        let resp = update(path, caller, axum::Json(body)).await;
+        assert_eq!(message(resp).await, "Self role cannot be upgraded");
+    }
+
     fn caller() -> Headers<UserEmail> {
         Headers(UserEmail {
             user_id: "admin@example.com".to_string(),
         })
+    }
+
+    async fn message(resp: Response) -> serde_json::Value {
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["message"].take()
     }
 
     #[cfg(feature = "cloud")]
@@ -1765,7 +1726,6 @@ mod tests {
     /// Seeds the caches a running node fills from the coordinator watcher. Nothing watches under
     /// test, and every allow path below is answered from these two alone — a miss would reach for
     /// the database.
-    #[cfg(feature = "enterprise")]
     fn join(org_id: &str, email: &str, role: UserRole) {
         common::infra::config::USERS.insert(
             email.to_string(),

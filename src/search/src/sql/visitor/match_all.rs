@@ -15,6 +15,7 @@
 
 use std::{ops::ControlFlow, sync::Arc};
 
+use config::ALL_VALUES_COL_NAME;
 use datafusion::{common::TableReference, sql::planner::object_name_to_table_reference};
 use hashbrown::HashMap;
 use infra::schema::{SchemaCache, get_stream_setting_fts_fields};
@@ -45,10 +46,10 @@ impl MatchVisitor {
         for (table_name, schema) in total_schemas {
             let stream_settings = infra::schema::unwrap_stream_settings(schema.schema());
             let fts_fields = get_stream_setting_fts_fields(&stream_settings);
-            // check if schema don't have full text search field
+            // the leader schema never holds `_all_values`; followers add it for match_all
             if fts_fields
                 .into_iter()
-                .all(|field| !schema.contains_field(&field))
+                .all(|field| field != ALL_VALUES_COL_NAME && !schema.contains_field(&field))
             {
                 has_fst_fields.insert(table_name.clone(), false);
             } else {
@@ -79,7 +80,8 @@ impl VisitorMut for MatchVisitor {
     type Break = ();
 
     fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<Self::Break> {
-        if !self.has_match_all && has_match_all(expr) {
+        // The visitor reaches every node, so a subtree walk here is quadratic in deep OR chains.
+        if !self.has_match_all && is_match_all_call(expr) {
             self.has_match_all = true;
         }
         ControlFlow::Continue(())
@@ -142,28 +144,30 @@ impl VisitorMut for MatchVisitor {
 }
 
 pub fn has_match_all(expr: &Expr) -> bool {
-    let mut has_match_all = false;
-    let _ = visit_expressions(expr, |expr| {
-        if let Expr::Function(func) = expr {
-            let name = func.name.to_string().to_lowercase();
-            if (name == MATCH_ALL_UDF_NAME
-                || name == FUZZY_MATCH_ALL_UDF_NAME
-                || name == MATCH_ALL_HASH_UDF_NAME)
-                && let FunctionArguments::List(list) = &func.args
-                && !list.args.is_empty()
-            {
-                has_match_all = true;
-                return ControlFlow::Break(());
-            }
+    visit_expressions(expr, |expr| {
+        if is_match_all_call(expr) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
         }
-        ControlFlow::Continue(())
-    });
-    has_match_all
+    })
+    .is_break()
+}
+
+fn is_match_all_call(expr: &Expr) -> bool {
+    let Expr::Function(func) = expr else {
+        return false;
+    };
+    let name = func.name.to_string().to_lowercase();
+    (name == MATCH_ALL_UDF_NAME
+        || name == FUZZY_MATCH_ALL_UDF_NAME
+        || name == MATCH_ALL_HASH_UDF_NAME)
+        && matches!(&func.args, FunctionArguments::List(list) if !list.args.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
-
+    use arrow_schema::{DataType, Field, Schema};
     use sqlparser::{ast::VisitMut, dialect::GenericDialect, parser::Parser};
 
     use super::*;
@@ -444,5 +448,25 @@ mod tests {
         assert!(match_visitor.is_support_match_all);
         assert!(!match_visitor.has_match_all);
         assert!(!match_visitor.match_all_wrong_streams);
+    }
+
+    #[test]
+    fn test_match_all_allowed_when_only_all_values_is_indexed() {
+        let settings = config::meta::stream::StreamSettings {
+            index_all_values: true,
+            ..Default::default()
+        };
+        let metadata = std::collections::HashMap::from([(
+            "settings".to_string(),
+            config::utils::json::to_string(&settings).unwrap(),
+        )]);
+        let schema =
+            Schema::new_with_metadata(vec![Field::new("code", DataType::Int64, true)], metadata);
+        let name = TableReference::from("logs");
+        let schemas = HashMap::from([(name.clone(), Arc::new(SchemaCache::new(schema)))]);
+        assert_eq!(
+            MatchVisitor::new(&schemas).has_fst_fields.get(&name),
+            Some(&true)
+        );
     }
 }

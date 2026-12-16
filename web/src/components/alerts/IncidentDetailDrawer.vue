@@ -350,13 +350,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Tab Content Area -->
             <div
               v-else
-              class="px-page-edge relative flex flex-1 flex-col overflow-hidden pt-4 pb-2"
+              class="relative flex flex-1 flex-col overflow-hidden pt-4 pb-2"
+              :class="{
+                'px-page-edge': activeTab !== 'logs' || !!findingLogsRoute,
+              }"
             >
               <div
                 v-if="activeTab === 'overview'"
                 class="flex flex-1 flex-col gap-3 overflow-y-auto"
                 data-test="incident-overview"
               >
+                <IncidentLinksStrip
+                  :incident="incidentDetails"
+                  :links="incidentDetails.links ?? []"
+                />
                 <div class="flex shrink-0 gap-3 max-lg:flex-col">
                   <IncidentOverviewTimeline
                     class="min-w-0 lg:flex-2"
@@ -603,7 +610,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     </li>
                                   </ul>
                                 </OPopover>
-                                <OTooltip :content="tracesLockedReason" :disabled="!tracesLocked">
+                                <OTooltip
+                                  v-if="mapBuilt"
+                                  :content="tracesLockedReason"
+                                  :disabled="!tracesLocked"
+                                >
                                   <OButton
                                     variant="ghost-primary"
                                     size="xs"
@@ -660,9 +671,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :visible="activeTab === 'activity'"
                 :refresh-trigger="timelineRefreshTrigger"
                 :format-time="momentOf"
+                :format-span="spanOf"
               />
               <div v-if="activeTab === 'serviceGraph'" class="absolute inset-0 flex flex-col">
-                <IncidentUnfoldGraph :incident="incidentDetails" />
+                <IncidentServiceMapTab :key="incidentDetails.id" :incident="incidentDetails" />
               </div>
 
               <!-- Alert Triggers Tab Content -->
@@ -1002,8 +1014,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- Success State - CorrelatedLogsTable -->
                 <div
                   v-else-if="hasCorrelatedData && correlationData"
-                  class="h-full flex-1 overflow-hidden"
+                  class="flex h-full flex-1 flex-col overflow-hidden"
                 >
+                  <div
+                    v-for="stream in alertLogStreams"
+                    :key="stream.stream_name"
+                    class="border-card-glass-border flex flex-wrap items-center gap-1.5 border-b border-solid px-3 py-1 text-xs"
+                    data-test="incident-alert-log-stream"
+                  >
+                    <span class="font-medium">{{ stream.stream_name }}</span>
+                    <OTag v-for="alert in stream.alerts" :key="alert.id" type="fieldTag"
+                      ><OIcon name="notifications-active" size="xs" class="me-0.5" />{{
+                        alert.name
+                      }}</OTag
+                    >
+                    <template v-if="stream.alert_condition">
+                      <span class="text-text-secondary">{{
+                        t("correlation.alertFilteredBy")
+                      }}</span>
+                      <OTag type="fieldTag">{{ stream.alert_condition }}</OTag>
+                    </template>
+                  </div>
+                  <OInlineNotice
+                    v-for="name in alertBlockedStreams.logs"
+                    :key="name"
+                    class="px-3"
+                    wrap
+                    :text="t('correlation.alertLogsBlocked', { stream: name })"
+                    data-test="incident-alert-log-stream-blocked"
+                  />
                   <CorrelatedLogsTable
                     :service-name="correlationData.serviceName"
                     :matched-dimensions="actualMatchedDimensions"
@@ -1019,6 +1058,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :hide-search-term-actions="true"
                     :hide-dimension-filters="true"
                     :hide-reset-filters-button="true"
+                    indent-header
                   />
                 </div>
               </div>
@@ -1100,11 +1140,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :additionalDimensions="correlationData.additionalDimensions"
                     :matched-set-id="correlationMatchedSetId"
                     :chip-dimensions="correlationChipDimensions"
+                    :chip-groups="correlationChipGroups"
                     :logStreams="correlationData.logStreams"
                     :metricStreams="correlationData.metricStreams"
                     :traceStreams="correlationData.traceStreams"
                     :timeRange="telemetryTimeRange"
                     :hideDimensionFilters="true"
+                    :alert-firings="alertFirings"
+                    :alerts-started-at="incidentDetails?.first_alert_at"
+                    :trust-server-data-check="true"
+                    :served-time-range="correlationData.servedTimeRange"
                   />
                 </div>
               </div>
@@ -1196,6 +1241,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-else-if="hasCorrelatedData && correlationData"
                   class="flex-1 overflow-hidden"
                 >
+                  <OInlineNotice
+                    v-for="name in alertBlockedStreams.traces"
+                    :key="name"
+                    class="px-3"
+                    wrap
+                    :text="t('correlation.alertLogsBlocked', { stream: name })"
+                    data-test="incident-alert-trace-stream-blocked"
+                  />
                   <TelemetryCorrelationDashboard
                     mode="embedded-tabs"
                     :externalActiveTab="'traces'"
@@ -1281,6 +1334,7 @@ import {
 } from "@/utils/incidents/incidentUnfold";
 import {
   incidentMoment,
+  incidentSpan,
   incidentUntil,
   servicesAffected,
 } from "@/utils/incidents/incidentOverview";
@@ -1288,14 +1342,18 @@ import { getIntlLocale } from "@/locales";
 import { useOrgId } from "@/composables/query";
 import serviceStreamsApi, {
   buildChipDimensionsFromFilters,
+  chipDimensionGroups,
   type CorrelationResponse,
+  type StreamInfo,
 } from "@/services/service_streams";
 import { buildConditionsString } from "@/utils/alerts/conditionsFormatter";
 import TelemetryCorrelationDashboard from "@/plugins/correlation/TelemetryCorrelationDashboard.vue";
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
 import AiFactoryImpactCard from "@/components/aiFactory/AiFactoryImpactCard.vue";
-import IncidentUnfoldGraph from "./IncidentUnfoldGraph.vue";
+import IncidentServiceMapTab from "./incidentMap/IncidentServiceMapTab.vue";
+import IncidentLinksStrip from "./incidentMap/IncidentLinksStrip.vue";
+import { useMapIncidentNav } from "./incidentMap/useMapIncidentNav";
 import IncidentRCAAnalysis from "./IncidentRCAAnalysis.vue";
 import IncidentTimeline from "./IncidentTimeline.vue";
 import IncidentOverviewAlerts from "./IncidentOverviewAlerts.vue";
@@ -1335,6 +1393,13 @@ import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
+import {
+  alertRowFilter,
+  correlatedScope,
+  isAlertStream,
+  type AlertFiring,
+} from "@/plugins/correlation/alertSignal";
 import OCard from "@/lib/core/Card/OCard.vue";
 import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -1370,7 +1435,7 @@ const TAB_TEST_IDS: Record<IncidentTab, string> = {
   report: "incident-report-tab",
   overview: "incident-overview-tab",
   activity: "incident-activity-tab",
-  serviceGraph: "incident-alert-graph-tab",
+  serviceGraph: "incident-service-map-tab",
   alertTriggers: "incident-alert-triggers-tab",
   logs: "incident-logs-tab",
   metrics: "incident-metrics-tab",
@@ -1411,6 +1476,7 @@ const SHOWN_SERVICES = 3;
 export default defineComponent({
   name: "IncidentDetailDrawer",
   components: {
+    OInlineNotice,
     LinkedRecordTag,
     OPageLayout,
     OTabs,
@@ -1418,7 +1484,8 @@ export default defineComponent({
     TelemetryCorrelationDashboard,
     ServiceNameLabel,
     CorrelatedLogsTable,
-    IncidentUnfoldGraph,
+    IncidentServiceMapTab,
+    IncidentLinksStrip,
     IncidentAlertTriggersTable,
     IncidentFindingDetails,
     IssueLogsLink,
@@ -1573,6 +1640,8 @@ export default defineComponent({
 
     const zone = computed(() => incidentZone(store.state.timezone));
     const momentOf = (us: number) => incidentMoment(t, zone.value, us, nowMicros.value);
+    const spanOf = (fromUs: number, toUs: number) =>
+      String(incidentSpan(t, zone.value, fromUs, toUs, nowMicros.value));
     const alertListRows = computed(() => liveRowsOf(alertRows.data.value));
     const locale = getIntlLocale();
 
@@ -1638,7 +1707,7 @@ export default defineComponent({
       report: t("alerts.incidents.reportTab"),
       overview: t("alerts.insights.tabs.overview"),
       activity: t("alerts.incidents.activityTab"),
-      serviceGraph: t("alerts.incidents.alertGraph"),
+      serviceGraph: t("alerts.incidents.map.serviceMapTab"),
       alertTriggers: t("alerts.incidents.alertTriggers"),
       logs: t("common.logs"),
       metrics: t("search.metrics"),
@@ -1792,14 +1861,21 @@ export default defineComponent({
     });
 
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
-    const shownTabs = computed<IncidentTab[]>(() =>
-      isFinding.value
-        ? tabOrder.value.filter(
+    const { openMap, mapBuilt } = useMapIncidentNav();
+    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
+    // The Service map reads the service graph, which is licensed with Traces.
+    const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
+    const shownTabs = computed<IncidentTab[]>(() => {
+      const tabs = serviceMapShown.value
+        ? tabOrder.value
+        : tabOrder.value.filter((tab) => tab !== "serviceGraph");
+      return isFinding.value
+        ? tabs.filter(
             (tab) =>
               tab !== "metrics" && tab !== "traces" && (tab !== "logs" || !!findingLogsRoute.value),
           )
-        : tabOrder.value,
-    );
+        : tabs;
+    });
     watch(shownTabs, (tabs) => {
       if (!tabs.includes(activeTab.value as IncidentTab)) activeTab.value = tabs[0];
     });
@@ -1819,7 +1895,6 @@ export default defineComponent({
     );
     const shownServices = computed(() => services.value.slice(0, SHOWN_SERVICES));
     const moreServices = computed(() => services.value.slice(SHOWN_SERVICES));
-    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
     // The catalog keys a Kubernetes place as "k8s:<cluster>/<namespace>"; without both it picks the service's own.
     const serviceWhere = computed(() => {
       const values = incidentDetails.value?.group_values ?? {};
@@ -1863,7 +1938,7 @@ export default defineComponent({
     const openServiceGraph = () => {
       const [first] = services.value;
       if (tracesLocked.value || !first) return;
-      void router.push(serviceRoute(first.key, "service-graph"));
+      void openMap(incidentDetails.value ?? undefined);
     };
     // The service dimension is the Services affected row, so it is not listed twice.
     const overviewDimensions = computed(() =>
@@ -1894,6 +1969,10 @@ export default defineComponent({
     const correlationChipDimensions = computed<Record<string, string>>(() => {
       const resp = correlationData.value?.correlationData;
       return resp ? buildChipDimensionsFromFilters(resp, semanticGroups.value) : {};
+    });
+    const correlationChipGroups = computed<Record<string, string>>(() => {
+      const resp = correlationData.value?.correlationData;
+      return resp ? chipDimensionGroups(resp, semanticGroups.value) : {};
     });
 
     // Run state, history and report text come from the detail's `rca`; while the
@@ -2001,6 +2080,7 @@ export default defineComponent({
           t,
           { triggers: triggers.value, window: telemetryTimeRange.value },
         );
+        alertBlockedStreams.value = await carryAlertConditions(correlationData.value);
 
         // Check if correlation failed (null response or no data) — try fallback
         if (
@@ -2019,6 +2099,55 @@ export default defineComponent({
       } finally {
         correlationLoading.value = false;
       }
+    };
+
+    // The firings the Metrics tab marks and keeps first when its series cap cuts.
+    const alertFirings = computed<AlertFiring[]>(() =>
+      triggers.value.map((trigger) => ({
+        alert_id: trigger.alert_id,
+        fired_at: trigger.alert_fired_at,
+        labels: trigger.labels ?? {},
+      })),
+    );
+    const alertBlockedStreams = ref<{ logs: string[]; traces: string[] }>({ logs: [], traces: [] });
+    const alertLogStreams = computed(() =>
+      (correlationData.value?.logStreams ?? []).filter(isAlertStream),
+    );
+
+    // A log or trace alert's stream is searched under its condition; one that can't carry it
+    // is left out with a reason, never searched wider than the alert counted.
+    const carryAlertConditions = async (data: IncidentCorrelatedStreams | null) => {
+      const blocked = { logs: [] as string[], traces: [] as string[] };
+      if (!data) return blocked;
+      const carry = async (streams: StreamInfo[], kind: "logs" | "traces") => {
+        const kept: StreamInfo[] = [];
+        for (const stream of streams) {
+          if (!isAlertStream(stream)) {
+            kept.push(stream);
+            continue;
+          }
+          const filter = await alertRowFilter(stream);
+          const own = stream.filters ?? {};
+          // The traces tab searches by fields only, so it carries a condition only as field values.
+          const asFields = kind === "traces" && !!filter.where;
+          const clash = Object.entries(filter.fields ?? {}).some(
+            ([k, v]) => k in own && own[k] !== v,
+          );
+          if (filter.blocked || (asFields && (!filter.fields || clash))) {
+            blocked[kind].push(stream.stream_name);
+          } else {
+            kept.push({
+              ...stream,
+              filters: asFields ? { ...own, ...filter.fields } : own,
+              alert_condition: kind === "logs" ? filter.where : undefined,
+            });
+          }
+        }
+        return kept;
+      };
+      data.logStreams = await carry(data.logStreams ?? [], "logs");
+      data.traceStreams = await carry(data.traceStreams ?? [], "traces");
+      return blocked;
     };
 
     // Build fallback correlation using first alert's stream schema
@@ -2204,32 +2333,25 @@ export default defineComponent({
 
     const hasAnyStreams = computed(() => {
       if (!correlationData.value) return false;
+      // A blocked alert stream still shows, as its reason, so the tab isn't an unexplained empty.
+      const { logs, traces } = alertBlockedStreams.value;
       return (
+        logs.length + traces.length > 0 ||
         correlationData.value.logStreams.length > 0 ||
         correlationData.value.metricStreams.length > 0 ||
         correlationData.value.traceStreams.length > 0
       );
     });
 
-    // Computed properties for CorrelatedLogsTable
-    // Extract actual field names from logStreams filters
-    // The filters contain the correct field name mappings (e.g., k8s_namespace_name)
-    // instead of semantic dimension names (e.g., k8s-namespace)
-    const actualMatchedDimensions = computed(() => {
-      if (!correlationData.value?.logStreams?.[0]?.filters) {
-        return correlationData.value?.matchedDimensions || {};
-      }
-      // Use the filters from the first log stream as they contain the actual field names
-      return correlationData.value.logStreams[0].filters;
-    });
+    // A correlated stream's filters hold the shared scope under real field names; an alert's
+    // condition stays on its own stream, else it would narrow every other stream too.
+    const logsScope = computed(() => correlatedScope(correlationData.value?.logStreams ?? []));
 
-    const availableDimensions = computed(() => {
-      if (!correlationData.value?.logStreams?.[0]?.filters) {
-        return {};
-      }
-      // Use the filters from the first log stream as they contain the actual field names
-      return correlationData.value.logStreams[0].filters;
-    });
+    const actualMatchedDimensions = computed(
+      () => logsScope.value ?? correlationData.value?.matchedDimensions ?? {},
+    );
+
+    const availableDimensions = computed(() => logsScope.value ?? {});
 
     const ftsFields = computed(() => {
       // FTS fields can be empty for now, as the log streams will determine this
@@ -2283,7 +2405,7 @@ export default defineComponent({
     // Watch for URL route parameter
     watch(
       () => router.currentRoute.value.params.id,
-      (incidentIdFromUrl) => {
+      (incidentIdFromUrl, previousId) => {
         if (incidentIdFromUrl && typeof incidentIdFromUrl === "string") {
           // Load incident from URL route parameter
           // Validate incident ID format (e.g., UUID validation)
@@ -2291,6 +2413,8 @@ export default defineComponent({
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
             const { tab, ...restQuery } = router.currentRoute.value.query;
+            // The page is reused across incidents, so another incident opens on the first tab.
+            if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
             if (tab !== undefined) {
               if (isIncidentTab(tab)) {
                 activeTab.value = tab;
@@ -2782,6 +2906,8 @@ export default defineComponent({
 
     // Humanize key_type for display
     const getCorrelationMethodLabel = (keyType: string | undefined) => {
+      // A finding opens its own incident, so no alert rule correlated it.
+      if (isFinding.value) return t("alerts.incidents.correlatedByFinding");
       switch (keyType?.toLowerCase()) {
         case "primary":
           return t("alerts.incidents.correlatedByServiceDiscovery");
@@ -2795,17 +2921,22 @@ export default defineComponent({
     };
 
     return {
+      alertFirings,
+      alertBlockedStreams,
+      alertLogStreams,
       findingBadge,
       firingsChip,
       zone,
       nowMicros,
       momentOf,
+      spanOf,
       services,
       shownServices,
       moreServices,
       tracesLocked,
       tracesLockedReason,
       serviceRoute,
+      mapBuilt,
       openServiceGraph,
       overviewDimensions,
       alertListRows,
@@ -2875,6 +3006,7 @@ export default defineComponent({
       correlationData,
       correlationMatchedSetId,
       correlationChipDimensions,
+      correlationChipGroups,
       correlationLoading,
       correlationError,
       telemetryEmptyText,

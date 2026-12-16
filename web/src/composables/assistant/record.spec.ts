@@ -23,6 +23,7 @@ import type { TranslateFn } from "@/types/i18n";
 
 import { CHAT_STEERS_EXPECTED } from "./__fixtures__/projectionGoldens";
 import { STEER_FRAMES } from "./__fixtures__/steerFrames";
+import { toolLinksOf } from "./evidence";
 import { assistantFrameSchema } from "./frames";
 import { generateNavigationFromToolResult } from "./navigationRoutes";
 import {
@@ -425,7 +426,7 @@ describe("mergeIncremental", () => {
 
   it("keeps committed turns, replaces a grown turn and appends new ones", () => {
     const cached = foldTurns([seqTurn("a", 1, 2), seqTurn("b", 3, 4)], t);
-    cached.messages[1].feedback = "thumbs_up";
+    cached.messages[1].feedback = { rating: "up" };
     const merged = mergeIncremental(cached, 4, [seqTurn("b2", 3, 6), seqTurn("c", 7, 8)], t);
     expect(merged.messages.map((m) => m.content)).toEqual([
       "a",
@@ -435,7 +436,7 @@ describe("mergeIncremental", () => {
       "c",
       "re c",
     ]);
-    expect(merged.messages[1].feedback).toBe("thumbs_up");
+    expect(merged.messages[1].feedback).toEqual({ rating: "up" });
     expect(merged.spans.map((s) => s.first_seq)).toEqual([1, 3, 7]);
   });
 
@@ -725,6 +726,24 @@ describe("projectRecord turn versions", () => {
     expect(messages[1].versions?.map((v) => String(v.content))).toEqual(["first"]);
   });
 
+  it("carries the reader's stored vote onto each answer version it was cast on", () => {
+    const [first, second, third] = wire.turns;
+    const voted = {
+      ...wire,
+      turns: [
+        { ...first, feedback: { rating: "down", comment: "too_slow", by: "a@b", at: 3 } },
+        { ...second, feedback: { rating: "up", by: "a@b", at: 4 } },
+        third,
+      ],
+    };
+    const turns = parseChatDetail(voted).turns ?? [];
+    const messages = projectRecord(turns, "owner", { timezone: "UTC", scrubModels: false });
+    expect(messages[1].feedback).toEqual({ rating: "up" });
+    expect(messages[1].versions?.[0].feedback).toEqual({ rating: "down", comment: "too_slow" });
+    expect(messages[3]).not.toHaveProperty("feedback");
+    expect(messages[0]).not.toHaveProperty("feedback");
+  });
+
   it("keeps every attempt in an export, which lists turns as stored", () => {
     const turns = parseChatDetail(wire).turns ?? [];
     expect(projectRecord(turns, "export", { timezone: "UTC", scrubModels: true })).toHaveLength(6);
@@ -761,6 +780,71 @@ describe("projectRecord turn agent", () => {
     });
     const [prompt] = projectRecord(detail.turns!, "owner", { timezone: "UTC" });
     expect(prompt).toMatchObject({ agentId: "sre", handoffFrom: "o2-ai" });
+  });
+});
+
+describe("projectRecord link cards after a reload", () => {
+  const history = JSON.parse(readFileSync(join(__dirname, "__fixtures__/history.json"), "utf8"));
+  // The recorded GetAlert result's `{tool, args}` wrapper, carrying a dashboard call's arguments.
+  const resultOf = (tool: string, args: Record<string, unknown>, response?: unknown) => {
+    const frame = history["decided-approval"].turns[0].frames.find(
+      (f: any) => f.type === "tool_result" && f.tool === "GetAlert",
+    );
+    return {
+      ...frame,
+      tool,
+      call_id: `call_${tool}`,
+      call_args: { ...frame.call_args, tool, args },
+      ...(response !== undefined && { response }),
+    };
+  };
+  const reload = (frames: any[]) =>
+    projectRecord(
+      [
+        {
+          turn_id: "t1",
+          user: { text: "make a checkout dashboard" },
+          frames: [
+            { type: "tool_call", tool: frames[0].tool, call_id: frames[0].call_id, context: {} },
+            ...frames,
+            { type: "message_delta", content: "Created it." },
+            { type: "complete" },
+          ],
+          status: "completed",
+        },
+      ],
+      "owner",
+      { timezone: "UTC" },
+    ).at(-1)!;
+
+  it("keeps the navigation frame's link and drops the tool link to the same dashboard", () => {
+    const answer = reload([
+      resultOf(
+        "CreateDashboard",
+        { folder: "f1", request_body: { title: "Checkout", dashboardId: "" } },
+        { v8: { dashboardId: "d1", title: "Checkout" } },
+      ),
+      {
+        type: "navigation_action",
+        resource_type: "dashboard",
+        action: "navigate_direct",
+        target: { dashboard_id: "d1", folder: "f1", name: "Checkout" },
+      },
+    ]);
+    const links = (answer.contentBlocks ?? []).filter((block) => block.type === "link");
+    expect(links.map((block) => block.link?.target)).toEqual([
+      { dashboard_id: "d1", folder: "f1", name: "Checkout" },
+    ]);
+    expect(toolLinksOf(answer)).toEqual([]);
+  });
+
+  it("keeps the link an update's nested args name when no navigation frame came", () => {
+    const answer = reload([
+      resultOf("UpdateDashboard", { dashboard_id: "d1", folder: "f1", request_body: {} }),
+    ]);
+    expect(toolLinksOf(answer).map((action) => action.target)).toEqual([
+      { dashboard_id: "d1", folder: "f1" },
+    ]);
   });
 });
 

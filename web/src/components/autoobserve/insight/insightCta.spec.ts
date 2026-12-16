@@ -44,7 +44,7 @@ const LABELS: Record<CtaAction, string> = {
   reviewServices: "Review services",
   openInCalibration: "Open in Alert calibration",
   askAi: en.brand.askAutobot,
-  dismiss: "Dismiss…",
+  dismiss: "Dismiss",
   markIntendedReport: "Mark as intended report",
   reviewAndMarkIntendedReports: "Review and mark as intended reports",
   undo: "Undo",

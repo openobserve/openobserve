@@ -60,7 +60,7 @@ impl SearchContextBuilder {
     }
 
     pub async fn build(self, req: &Request, sql: &Arc<Sql>) -> Result<SessionContext> {
-        let analyzer_rules = generate_analyzer_rules(sql);
+        let analyzer_rules = generate_analyzer_rules();
         let optimizer_rules = generate_optimizer_rules(req, sql);
         let physical_optimizer_rules = generate_physical_optimizer_rules(req, sql, self.contexts);
         let mut ctx = DataFusionContextBuilder::new()
@@ -88,7 +88,7 @@ pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
             continue;
         }
         registered_schemas.insert(stream_type.clone());
-        let schema_provider = StreamTypeProvider::create(&stream_type).await?;
+        let schema_provider = StreamTypeProvider::create().await?;
         let _ = ctx
             .catalog("datafusion")
             .unwrap()

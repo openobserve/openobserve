@@ -26,6 +26,7 @@ import {
   metricsAvailability,
   pointFamily,
   pointGroupFilters,
+  pointGroupScope,
   promqlDurationUs,
   promqlLookBackUs,
   promqlMetricName,
@@ -60,9 +61,9 @@ describe("pointFamily", () => {
     ["sunburst", false, "category"],
     ["funnel", false, "category"],
     ["heatmap", true, "heatmap"],
-    ["metric", true, null],
-    ["gauge", false, null],
-    ["bar-gauge", false, null],
+    ["metric", true, "category"],
+    ["gauge", false, "category"],
+    ["bar-gauge", false, "category"],
     ["table", false, null],
     ["sankey", false, null],
     ["custom_chart", false, null],
@@ -71,6 +72,15 @@ describe("pointFamily", () => {
     ["state-timeline", true, null],
   ])("%s with a time axis %s is %s", (type, timeAxis, family) => {
     expect(pointFamily(type, timeAxis)).toBe(family);
+  });
+
+  it.each(["metric", "gauge", "bar-gauge"])("a PromQL %s has no point menu", (type) => {
+    expect(pointFamily(type, true, "promql")).toBeNull();
+  });
+
+  it("a PromQL chart of another type keeps its family", () => {
+    expect(pointFamily("line", true, "promql")).toBe("time");
+    expect(pointFamily("pie", true, "promql")).toBe("category");
   });
 });
 
@@ -189,6 +199,23 @@ describe("pointGroupFilters", () => {
         [],
       ),
     ).toEqual([]);
+  });
+
+  it("marks the top-N 'others' point unfiltered, so its menu row says the series is not filtered", () => {
+    const query = {
+      fields: {
+        x: [builder("x_axis_1", "service")],
+        breakdown: [builder("breakdown_1", "region")],
+      },
+    };
+    const panel = { type: "bar", config: { top_results_others: true } };
+    const scope = (seriesValue: string) =>
+      pointGroupScope(query, panel, "category", { name: "cart", seriesValue }, []);
+    expect(scope(OTHERS_BREAKDOWN_VALUE)).toEqual({
+      filters: [{ field: "service", value: "cart" }],
+      unfiltered: true,
+    });
+    expect(scope("eu").unfiltered).toBe(false);
   });
 
   it("a breakdown series named 'others' is a real value; a NULL series filters IS NULL", () => {
@@ -336,7 +363,7 @@ describe("treeOpensPointMenu", () => {
   const tree = (streamType: string, queries: any[] = [{}]) => ({
     type: "treemap",
     queryType: "sql",
-    queries: queries.map((q) => ({ fields: { stream_type: streamType }, ...q })),
+    queries: queries.map((q) => ({ fields: { stream: "app", stream_type: streamType }, ...q })),
   });
   const ctx = { correlationEnabled: false, isLocked: () => false };
 
@@ -414,6 +441,15 @@ describe("fieldPredicate / filtersWhere", () => {
     expect(filtersSummary(nulls)).toBe("service=cart, region IS NULL");
   });
 
+  it("quotes a field that is not a plain name, so the drawer's SQL reads it as one column", () => {
+    expect(fieldPredicate({ field: "user-agent", value: "curl" })).toBe(`"user-agent" = 'curl'`);
+    expect(fieldPredicate({ field: "@timestamp", value: 5 })).toBe(`"@timestamp" = 5`);
+    expect(fieldPredicate({ field: "k8s.pod", value: null })).toBe(`"k8s.pod" IS NULL`);
+    expect(fieldPredicate({ field: "5xx_count", value: 3 })).toBe(`"5xx_count" = 3`);
+    expect(fieldPredicate({ field: 'say "hi"', value: "x" })).toBe(`"say ""hi""" = 'x'`);
+    expect(fieldPredicate({ field: "level' OR '1'='1", value: 1 })).toBe(`"level' OR '1'='1" = 1`);
+  });
+
   it("wraps the panel WHERE and ANDs every condition after it", () => {
     const filters = [
       { field: "ns", value: "checkout" },
@@ -428,7 +464,7 @@ describe("fieldPredicate / filtersWhere", () => {
 });
 
 describe("logsAvailability", () => {
-  const unlocked = () => false;
+  const base = { stream: "app", filters: [], isLocked: () => false };
 
   it.each([
     [{ queryType: "sql", streamType: "logs" }, { kind: "enabled" }],
@@ -436,15 +472,55 @@ describe("logsAvailability", () => {
     [{ queryType: "sql", streamType: "metrics" }, { kind: "blocked" }],
     [{ queryType: "sql", streamType: "traces" }, { kind: "blocked" }],
     [{ queryType: "promql", streamType: "metrics" }, { kind: "blocked" }],
-    [{ queryType: "sql", streamType: "logs", joinsStreams: true }, { kind: "blocked" }],
+    [{ queryType: "sql", streamType: "logs", joinsStreams: true }, { kind: "joinsStreams" }],
     [{ queryType: "sql", streamType: "logs", joinsStreams: false }, { kind: "enabled" }],
   ])("%o gives %o", (input, expected) => {
-    expect(logsAvailability({ ...input, isLocked: unlocked })).toEqual(expected);
+    expect(logsAvailability({ ...base, ...input })).toEqual(expected);
+  });
+
+  // The drawer quotes the names, so only a name it cannot write as one column or stream is refused.
+  it.each([
+    ["a stream with a dash", { stream: "app-logs" }, { kind: "enabled" }],
+    ["a stream with a colon", { stream: "app:logs" }, { kind: "enabled" }],
+    ["no stream", { stream: "" }, { kind: "blocked" }],
+    ["a stream holding a double quote", { stream: 'app"logs' }, { kind: "blocked" }],
+    [
+      "a field starting with a digit",
+      { filters: [{ field: "5xx_count", value: 3 }] },
+      { kind: "enabled" },
+    ],
+    ["a field with an at sign", { filters: [{ field: "@user", value: "a" }] }, { kind: "enabled" }],
+    ["a field with no name", { filters: [{ field: "", value: "a" }] }, { kind: "blocked" }],
+    ["a blank field", { filters: [{ field: "  ", value: "a" }] }, { kind: "blocked" }],
+    ["an empty quoted field", { filters: [{ field: '""', value: "a" }] }, { kind: "blocked" }],
+    ["a star field", { filters: [{ field: "*", value: "a" }] }, { kind: "blocked" }],
+    ["a quoted star field", { filters: [{ field: '"*"', value: "a" }] }, { kind: "blocked" }],
+    [
+      "a field of one space, quoted",
+      { filters: [{ field: '" "', value: "a" }] },
+      { kind: "blocked" },
+    ],
+    [
+      "a field of two spaces, quoted",
+      { filters: [{ field: '"  "', value: "a" }] },
+      { kind: "blocked" },
+    ],
+    ["a dotted field", { filters: [{ field: "k8s.pod", value: "a" }] }, { kind: "enabled" }],
+    ["a plain field", { filters: [{ field: "service", value: null }] }, { kind: "enabled" }],
+  ])("%s: %o", (_name, input, expected) => {
+    expect(logsAvailability({ ...base, queryType: "sql", streamType: "logs", ...input })).toEqual(
+      expected,
+    );
   });
 
   it("is locked while logs is license-locked", () => {
     expect(
-      logsAvailability({ queryType: "sql", streamType: "logs", isLocked: (k) => k === "logs" }),
+      logsAvailability({
+        ...base,
+        queryType: "sql",
+        streamType: "logs",
+        isLocked: (k) => k === "logs",
+      }),
     ).toEqual({ kind: "locked", feature: "logs" });
   });
 });
@@ -474,8 +550,25 @@ describe("tracesAvailability", () => {
       tracesAvailability({ ...base, streamType: "traces", isLocked: (k) => k === "traces" }),
     ).toEqual({ kind: "locked", feature: "traces" });
     expect(
+      tracesAvailability({ ...base, streamType: "logs", isLocked: (k) => k === "traces" }),
+    ).toEqual({ kind: "locked", feature: "traces" });
+    expect(
       tracesAvailability({ ...base, streamType: "logs", isLocked: (k) => k === "correlation" }),
     ).toEqual({ kind: "locked", feature: "correlation" });
+  });
+
+  it.each([
+    [
+      "PromQL without correlation",
+      { queryType: "promql", streamType: "metrics", correlationEnabled: false },
+    ],
+    ["a logs chart with no group-by values", { streamType: "logs", hasGroupValues: false }],
+    ["a build without correlation", { streamType: "logs", correlationEnabled: false }],
+    ["an enrichment table chart", { streamType: "enrichment_tables" }],
+  ])("shows no lock on %s, which could not open traces even with the licence", (_name, input) => {
+    expect(tracesAvailability({ ...base, ...input, isLocked: () => true })).toEqual({
+      kind: "blocked",
+    });
   });
 });
 

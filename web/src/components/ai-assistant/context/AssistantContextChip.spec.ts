@@ -97,14 +97,19 @@ describe("AssistantContextChip", () => {
     expect(mountChip().find('[data-test="assistant-context-chip-withheld"]').exists()).toBe(false);
   });
 
-  it("shows an image chip's thumbnail in place of the kind icon", () => {
+  it("draws an image chip as the picture itself, named by its label, with a remove button", async () => {
     const wrapper = mountChip({
       chip: { ...ROW, kind: "image", label: raw("shot.png") },
       imageSrc: "data:image/png;base64,AAAA",
     });
     const thumb = wrapper.get('[data-test="assistant-context-chip-thumb"]');
     expect(thumb.attributes("src")).toBe("data:image/png;base64,AAAA");
-    expect(thumb.classes()).toContain("size-5");
+    expect(thumb.classes()).toEqual(expect.arrayContaining(["size-10", "rounded-default"]));
+    const button = wrapper.get('[data-test="assistant-context-chip-button"]');
+    expect(button.text()).toBe("");
+    expect(button.attributes("aria-label")).toContain("shot.png");
+    await wrapper.get('[data-test="assistant-context-chip-remove"]').trigger("click");
+    expect(wrapper.emitted("remove")).toHaveLength(1);
   });
 
   it("removes on Delete and Backspace and moves on the arrows (CT-01 AC 11, CT-08 AC 4)", async () => {

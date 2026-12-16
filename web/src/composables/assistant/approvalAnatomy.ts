@@ -65,11 +65,11 @@ const MUTE_TOOL = /(mutealert|createdowntime)$/;
 
 // Entity types with an in-app editor that opens one object by id.
 const EDITOR_ROUTES: Readonly<
-  Record<string, (id: string, name: string, org: string) => RouteLocationRaw>
+  Record<string, (id: string, name: string, org: string, folder: string | null) => RouteLocationRaw>
 > = {
-  alert: (id, name, org) => ({
+  alert: (id, name, org, folder) => ({
     name: "alertList",
-    query: { action: "update", alert_id: id, name, org_identifier: org },
+    query: { action: "update", alert_id: id, name, org_identifier: org, ...(folder && { folder }) },
   }),
 };
 
@@ -157,7 +157,7 @@ export function approvalEditor(
   const open = type ? EDITOR_ROUTES[type] : undefined;
   const id = approvalObjectId(card);
   if (!type || !open || !id) return null;
-  return { type, route: open(id, approvalName(card) ?? "", org) };
+  return { type, route: open(id, approvalName(card) ?? "", org, approvalFolderId(card)) };
 }
 
 /** When a change ends, epoch ms: MuteAlert's `ends_at` or `minutes` counted from `from`; `null` when no time is named. */
@@ -182,6 +182,18 @@ export function approvalFolderId(card: Pick<Card, "args">): string | null {
       const value = source?.[key];
       if (typeof value === "string" && value.trim()) return value;
     }
+  return null;
+}
+
+export function approvalStream(
+  card: Card,
+): { name: string; type: "logs" | "metrics" | "traces" } | null {
+  for (const source of argSources(card)) {
+    const type = source?.stream_type ?? source?.type;
+    if (type !== "logs" && type !== "metrics" && type !== "traces") continue;
+    const name = source?.stream_name ?? approvalObjectId(card);
+    if (typeof name === "string" && name.trim()) return { name, type };
+  }
   return null;
 }
 

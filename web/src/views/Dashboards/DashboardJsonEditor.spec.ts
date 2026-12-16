@@ -35,13 +35,19 @@ vi.mock("vue-i18n", async () => {
   };
 });
 
-vi.mock("@/utils/zincutils", () => ({
+// Partial, since the dashboard utils reach @/stores, which reads zincutils on load.
+vi.mock("@/utils/zincutils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/zincutils")>()),
   getImageURL: vi.fn((path: string) => `mocked-${path}`),
 }));
 
-vi.mock("@/utils/dashboard/panelValidation", () => ({
-  validateDashboardJson: vi.fn(() => []),
-}));
+vi.mock("@/utils/dashboard/panelValidation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/dashboard/panelValidation")>();
+  return {
+    validateDashboardJson: vi.fn(() => []),
+    unsupportedChoiceEdits: vi.fn(actual.unsupportedChoiceEdits),
+  };
+});
 
 // Mock QueryEditor component - handle async component wrapper
 vi.mock("@/components/CodeQueryEditor.vue", async () => {
@@ -128,7 +134,8 @@ const mockStore = {
   },
 };
 
-vi.mock("vuex", () => ({
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => mockStore,
 }));
 
@@ -679,5 +686,43 @@ describe("DashboardJsonEditor", () => {
 
     const expectedJson = JSON.stringify(newDashboardData, null, 2);
     expect(wrapper.vm.jsonContent).toBe(expectedJson);
+  });
+
+  describe("unsupported choice values", () => {
+    beforeEach(async () => {
+      const validation = await import("@/utils/dashboard/panelValidation");
+      vi.mocked(validation.validateDashboardJson).mockReturnValue([]);
+    });
+
+    const gaugeDashboard = (style: string) => ({
+      ...mockDashboardData,
+      tabs: [
+        {
+          tabId: "tab1",
+          name: "Tab 1",
+          panels: [{ id: "p1", type: "gauge", title: "G", config: { gauge_style: style } }],
+        },
+      ],
+    });
+
+    it("refuses to save a value typed in that the app does not support", async () => {
+      wrapper = createWrapper({ dashboardData: gaugeDashboard("arc") });
+      const edited = JSON.stringify(gaugeDashboard("dial"));
+      wrapper.vm.handleEditorChange(edited);
+      expect(wrapper.vm.validationErrors).toHaveLength(1);
+
+      wrapper.vm.jsonContent = edited;
+      await wrapper.vm.saveChanges();
+      expect(mockSaveJsonDashboard.execute).not.toHaveBeenCalled();
+      expect(wrapper.vm.validationErrors).toEqual(["dashboard.utils.panelErrorPrefix"]);
+    });
+
+    it("saves an unsupported value the dashboard already held when the dialog opened", async () => {
+      wrapper = createWrapper({ dashboardData: gaugeDashboard("dial") });
+      wrapper.vm.handleEditorChange(JSON.stringify(gaugeDashboard("dial")));
+      expect(wrapper.vm.validationErrors).toEqual([]);
+      await wrapper.vm.saveChanges();
+      expect(mockSaveJsonDashboard.execute).toHaveBeenCalledWith(gaugeDashboard("dial"));
+    });
   });
 });

@@ -200,7 +200,7 @@ fn empty_partial_patterns(results: &[Response]) -> Option<json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::streaming::execution::apply_range_warning;
+    use crate::streaming::apply_range_warning;
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn test_empty_partial_patterns_keeps_warning_without_rows() {
         let mut r = Response::default();
-        apply_range_warning(&mut r, "clamped", 5, 9);
+        apply_range_warning(&mut r, "clamped", (5, 9));
         let body = empty_partial_patterns(&[r]).unwrap();
         assert_eq!(body["is_partial"], true);
         assert_eq!(body["function_error"][0], "clamped");

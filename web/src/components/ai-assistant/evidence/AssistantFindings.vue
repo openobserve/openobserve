@@ -55,12 +55,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <li v-for="(item, index) in verified" :key="index" class="break-words" :data-kind="item.kind">
         {{ raw(item.text)
-        }}<AssistantClaimChip
+        }}<AssistantClaimMark
           v-if="item.callId && numbers.get(item.callId)"
           :n="numbers.get(item.callId)!"
           :call-id="item.callId"
-          :available="!hidden && steps.some((step) => step.callId === item.callId)"
-          :label="citation(item.callId)"
         />
       </li>
     </ul>
@@ -79,7 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, inject, onMounted } from "vue";
 
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
-import { claimNumbers, stepsOf, type AssistantTurnView } from "@/composables/assistant/pure";
+import { claimNumbers, type AssistantTurnView } from "@/composables/assistant/pure";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OText from "@/lib/core/Typography/OText.vue";
@@ -88,8 +86,8 @@ import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import AssistantAnswerMeta from "./AssistantAnswerMeta.vue";
-import AssistantClaimChip from "./AssistantClaimChip.vue";
-import { citationName, claimNumbersKey } from "./evidenceText";
+import AssistantClaimMark from "./AssistantClaimMark.vue";
+import { claimNumbersKey } from "./evidenceText";
 
 // A block counts once per page load, so a re-render never repeats the event.
 const reported = new Set<string>();
@@ -110,8 +108,6 @@ const { t } = useI18nTyped();
 const injectedNumbers = inject(claimNumbersKey, null);
 
 const findings = computed(() => props.block?.findings ?? null);
-const hidden = computed(() => props.turn?.hiddenByOwner === true);
-const steps = computed(() => stepsOf(props.message, props.turn?.org ?? ""));
 const numbers = computed(
   () =>
     injectedNumbers?.value ??
@@ -147,13 +143,6 @@ const lines = computed<{ key: string; text: I18nText }[]>(() => {
     next.length && { key: "next-steps", text: t("assistant.findings.next", list(next)) },
   ].filter((line) => !!line);
 });
-
-function citation(callId: string): I18nText {
-  const step = steps.value.find((candidate) => candidate.callId === callId);
-  return step
-    ? citationName(numbers.value.get(callId) ?? step.n, step, t)
-    : t("assistant.claim.notAvailable");
-}
 
 onMounted(() => {
   if (findings.value || !props.blockId || reported.has(props.blockId)) return;

@@ -17,9 +17,10 @@ import { escapeSingleQuotes } from "@/utils/queryUtils";
 
 import { Parser as SqlParser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { addSpacesToOperators } from "@/utils/queryUtils";
-import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import { quoteSqlIdentifierIfNeeded, stripSqlIdentifierQuotes } from "@/utils/query/sqlIdentifiers";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { maskedSpanEnd, stripCommentLines } from "@/utils/query/sqlComments";
+import { skipLeadingBrackets, unwrapStatement } from "@/utils/query/sqlBrackets";
 
 export { stripCommentLines };
 
@@ -88,6 +89,9 @@ const MATCH_ALL_CALL = /^match_all\(\s*'(?:[^']|'')*'\s*\)$/i;
 const NUMERIC_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
 const NO_FIELDS: ReadonlySet<string> = new Set();
+
+const KEYWORD_PREFIX =
+  /^\s*(?:s|se|sel|sele|selec|w|wi|wit|e|ex|exp|expl|expla|explai|explain)(?![\w$])([\s\S]*)$/i;
 
 const PREDICATE_OPERATORS = new Set([
   "=",
@@ -165,7 +169,6 @@ export interface PatternAssociationRef {
 export interface StreamTextSettings {
   full_text_search_keys?: string[];
   defined_schema_fields?: string[];
-  index_original_data?: boolean;
   index_all_values?: boolean;
   pattern_associations?: PatternAssociationRef[];
 }
@@ -366,7 +369,6 @@ export function streamTextTarget(
   const ftsKeys = unique([
     ...asStringArray(settings.full_text_search_keys),
     ...asStringArray(defaultFtsKeys),
-    ...(settings.index_original_data ? ["_original"] : []),
     ...(settings.index_all_values ? ["_all_values"] : []),
   ]);
   const definedFields = asStringArray(settings.defined_schema_fields);
@@ -384,22 +386,38 @@ export function quoteFreeTextPhrase(raw: string): string {
 }
 
 export function isAuthoredStatement(raw: string): boolean {
-  const word = leadingWord(raw);
+  const text = unwrapStatement(raw);
+  const word = leadingWord(text);
   if (word === "select" || word === "with") return true;
   if (word !== "explain") return false;
   // A bare "explain" is a field name; only a plan keyword after it makes a statement.
-  const start = skipTrivia(raw, 0, false);
+  const start = skipTrivia(text, 0, false);
   return (
-    start !== null && /^explain\s+(?:analyze|verbose|format|select|with)\b/i.test(raw.slice(start))
+    start !== null && /^explain\s+(?:analyze|verbose|format|select|with)\b/i.test(text.slice(start))
   );
 }
 
 export function looksLikeSqlStatement(raw: string, lookup?: StreamLookup): boolean {
   if (!isAuthoredStatement(raw)) return false;
   if (!lookup) return true;
-  const stream = fromStreamName(raw);
+  const text = unwrapStatement(raw);
+  const stream = fromStreamName(text);
   if (stream === null || !lookup.hasStream(stream)) return false;
-  return !isSentenceShaped(raw, lookup.fieldsOf(stream));
+  return !isSentenceShaped(text, lookup.fieldsOf(stream));
+}
+
+// A bare keyword prefix, or one still followed by a FROM, is a keyword being typed; `w = 1` is a filter.
+export function isKeywordBeingTyped(text: string): boolean {
+  const rest = KEYWORD_PREFIX.exec(text)?.[1];
+  if (rest === undefined) return false;
+  return !rest.trim() || /\bfrom\b/i.test(rest.replace(/'(?:[^']|'')*'/g, "''"));
+}
+
+// While SQL Mode is on, a statement inside leading brackets keeps it on even before the `)` is typed.
+export function staysSqlStatement(text: string): boolean {
+  const body = skipLeadingBrackets(text);
+  if (!body.trim()) return /^\s*\(/.test(text);
+  return isAuthoredStatement(body) || isKeywordBeingTyped(body);
 }
 
 export function tokenLimitsFromConfig(
@@ -495,41 +513,52 @@ export function freeTextRanges(
     .map(({ start, end }) => ({ start, end }));
 }
 
+// Splits SQL text into names: whitespace, brackets, commas, operators and string literals end one; `-` and `.` stay in a name (`k8s-pod`, `a.b`).
+const SQL_NAME_DELIMITER = /[\s(),=!<>'~|:+*/%[\];]/;
+const CALL_OPEN = /\s*\(/y;
+const QUALIFIED_NAME = /^((?:"(?:[^"]|"")+"|[^".]+)\.)([^".]+)$/;
+
+// Quotes each known field that needs it wherever it stands as a name, never inside a literal or comment, nor a function call.
 function renderSqlFilter(filter: string, knownFields: ReadonlySet<string>): string {
   const body = stripCommentLines(filter.trim());
   if (body.trim() === "") return "";
 
   const spaced = addSpacesToOperators(body);
-  const parts = spaced.split(" ");
-  const protectedRanges = sqlLiteralAndCommentRanges(spaced);
-  let rangeIndex = 0;
-  let offset = 0;
-  for (const [index, token] of parts.entries()) {
-    while (protectedRanges[rangeIndex]?.end <= offset) rangeIndex++;
-    const range = protectedRanges[rangeIndex];
-    const isProtected = range !== undefined && range.start < offset + token.length;
-    const normalizedToken = token.replaceAll('"', "");
-    if (!isProtected && knownFields.has(normalizedToken)) {
-      parts[index] = quoteSqlIdentifierIfNeeded(normalizedToken);
-    }
-    offset += token.length + 1;
-  }
-  return parts.join(" ");
-}
-
-function sqlLiteralAndCommentRanges(raw: string): TextRange[] {
-  const ranges: TextRange[] = [];
+  let out = "";
   let i = 0;
-  while (i < raw.length) {
-    const end = maskedSpanEnd(raw, i);
-    if (end === null) {
-      i++;
-    } else {
-      if (raw[i] !== '"') ranges.push({ start: i, end });
-      i = end;
+  while (i < spaced.length) {
+    // A name is a run of bare characters and double-quoted parts: `level`, `"k8s-pod"`, `"s".level`.
+    const start = i;
+    while (i < spaced.length) {
+      const end = maskedSpanEnd(spaced, i);
+      if (end !== null && spaced[i] !== '"') break;
+      if (end !== null) i = end;
+      else if (SQL_NAME_DELIMITER.test(spaced[i])) break;
+      else i++;
     }
+    if (i > start) {
+      const token = spaced.slice(start, i);
+      // Only a name that is one whole quoted part is read unquoted; `"s".b` or `"a""b"c` stay as typed.
+      const wholeQuoted = token[0] === '"' && maskedSpanEnd(token, 0) === token.length;
+      const normalizedToken = wholeQuoted ? stripSqlIdentifierQuotes(token) : token;
+      CALL_OPEN.lastIndex = i;
+      const isCall = CALL_OPEN.test(spaced);
+      // A qualified name (`logs.order`, `"s".order`) quotes its last part when the whole is no known field.
+      const qualified = QUALIFIED_NAME.exec(token);
+      out += isCall
+        ? token
+        : knownFields.has(normalizedToken)
+          ? quoteSqlIdentifierIfNeeded(normalizedToken)
+          : qualified && knownFields.has(qualified[2])
+            ? `${qualified[1]}${quoteSqlIdentifierIfNeeded(qualified[2])}`
+            : token;
+      continue;
+    }
+    const stop = maskedSpanEnd(spaced, i) ?? i + 1;
+    out += spaced.slice(i, stop);
+    i = stop;
   }
-  return ranges;
+  return out;
 }
 
 function renderNode(node: PlanNode): string {

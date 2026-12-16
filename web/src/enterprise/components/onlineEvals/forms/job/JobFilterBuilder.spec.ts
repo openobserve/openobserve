@@ -36,18 +36,16 @@ describe("JobFilterBuilder", () => {
       "Filter condition",
     );
 
-    const hint = wrapper.get('[data-test="job-condition-builder-hint"]').text();
+    const hint = wrapper.get('[data-test="job-condition-builder-hint"]').attributes("aria-label");
     expect(hint).toContain("sampling and scoring");
     expect(hint).not.toContain("eligible");
   });
 
   it("shows End Signal copy when used by completion settings", () => {
     const wrapper = mountBuilder("endSignal");
-    expect(wrapper.get('[data-test="job-condition-builder-title"]').text()).toBe(
-      "End signal (optional)",
-    );
-    expect(wrapper.get('[data-test="job-condition-builder-hint"]').text()).toContain(
-      "closes the trace immediately",
-    );
+    expect(wrapper.get('[data-test="job-condition-builder-title"]').text()).toBe("End signal");
+    expect(
+      wrapper.get('[data-test="job-condition-builder-hint"]').attributes("aria-label"),
+    ).toContain("closes the trace immediately");
   });
 });

@@ -49,6 +49,11 @@ export interface FieldAlias {
   is_stable?: boolean;
 }
 
+/** A semantic group as chip readers see it; `chipFields` are the answer's raw chip fields it owns. */
+export interface ChipGroup extends FieldAlias {
+  chipFields?: string[];
+}
+
 export interface StreamInfo {
   stream_name: string;
   stream_type: string;
@@ -61,6 +66,25 @@ export interface StreamInfo {
   dropped_dimensions?: string[];
   /** Set only when the request asked `check_data`; absent means unknown, not empty. */
   has_data?: boolean;
+  /** The incident's alerts that watch this stream; only an incident's answer sets it. */
+  alerts?: AlertRef[];
+  /** Set by the incident page, never the server: the WHERE the stream's alerts count rows by. */
+  alert_condition?: string;
+}
+
+/** An incident alert as the correlate answer describes it. */
+export interface AlertRef {
+  id: string;
+  name: string;
+  /** `promql`, `sql` or `custom`. */
+  query_type: string;
+  /** The PromQL or SQL the alert runs; absent once the alert is deleted. */
+  query?: string;
+  threshold?: number;
+  operator?: string;
+  period_secs?: number;
+  /** Last edit, in microseconds. */
+  updated_at?: number;
 }
 
 export interface RelatedStreams {
@@ -83,6 +107,10 @@ export interface CorrelationRequest {
   end_time?: number;
   /** Ask for `has_data` per stream over start_time..end_time; older servers ignore it. */
   check_data?: boolean;
+  /** With `check_data`, only these metric streams are checked; every one when absent. */
+  check_streams?: string[];
+  /** The incident whose alerts' streams the answer lists first. */
+  incident_id?: string;
 }
 
 export interface CorrelationResponse extends ServiceDisplayFields {
@@ -96,37 +124,59 @@ export interface CorrelationResponse extends ServiceDisplayFields {
   source_stream?: string;
   /** Echo of the request's source stream type (F27). */
   source_type?: string;
+  /** The places, by semantic id, the streams cover when the record fits several of them. */
+  ambiguous_locations?: Record<string, string>[];
+  /** Log streams at the place left out because they belong to another named service. */
+  skipped_streams?: { stream_name: string; service_name: string }[];
+  /** True when the server cut `skipped_streams` at its per-type cap. */
+  skipped_streams_truncated?: boolean;
 }
 
-/**
- * Build chip dimensions from the actual per-stream filters returned by _correlate.
- *
- * Keys are raw field names (e.g. "k8s_namespace_name") so every chip maps
- * directly to a real SQL WHERE condition. When multiple raw fields belong to
- * the same semantic group (e.g. "k8s_namespace_name" and
- * "service_k8s_namespace_name" both map to "k8s-namespace"), only the first
- * field in the group's declaration order is kept — the same rule the backend
- * uses to resolve filter fields — deduplicating same-concept chips.
- *
- * Falls back to `matched_dimensions` (semantic IDs) only when no stream has
- * filters, preserving backward compatibility with older backends.
- *
- * @param correlationResponse  Response from the _correlate API
- * @param semanticGroups       Org's field alias groups for dedup (optional)
- */
+/** Chip dimensions from the per-stream filters of a _correlate answer: one raw field per semantic group, in declaration order. */
 export function buildChipDimensionsFromFilters(
   correlationResponse: CorrelationResponse,
   semanticGroups: FieldAlias[] = [],
 ): Record<string, string> {
+  return chipFields(correlationResponse, semanticGroups).dimensions;
+}
+
+/** Each chip field's semantic group: a field several groups list belongs to the one `matched_dimensions` gives its value. */
+export function chipDimensionGroups(
+  correlationResponse: CorrelationResponse,
+  semanticGroups: FieldAlias[] = [],
+): Record<string, string> {
+  return chipFields(correlationResponse, semanticGroups).groups;
+}
+
+/** `groups` with each chip field listed only under the group it belongs to, for the readers that label and check chips. */
+export function groupsForChips(
+  groups: FieldAlias[],
+  chipGroups: Record<string, string> = {},
+): ChipGroup[] {
+  const owned = Object.entries(chipGroups);
+  return groups.map((group) => ({
+    ...group,
+    fields: group.fields.filter((field) => (chipGroups[field] ?? group.id) === group.id),
+    chipFields: owned.filter(([, owner]) => owner === group.id).map(([field]) => field),
+  }));
+}
+
+function chipFields(
+  correlationResponse: CorrelationResponse,
+  semanticGroups: FieldAlias[],
+): { dimensions: Record<string, string>; groups: Record<string, string> } {
   const allStreams = [
     ...correlationResponse.related_streams.logs,
     ...correlationResponse.related_streams.traces,
     ...correlationResponse.related_streams.metrics,
     ...correlationResponse.related_streams.profiles,
-  ].filter((s) => s.filters && Object.keys(s.filters).length > 0);
+  ]
+    // An alert stream's filters are its alert's own scope, not what the record correlated by.
+    .filter((s) => !s.alerts?.length)
+    .filter((s) => s.filters && Object.keys(s.filters).length > 0);
 
   if (allStreams.length === 0) {
-    return { ...correlationResponse.matched_dimensions };
+    return { dimensions: { ...correlationResponse.matched_dimensions }, groups: {} };
   }
 
   // Collect all unique (field, value) pairs across all streams.
@@ -138,38 +188,30 @@ export function buildChipDimensionsFromFilters(
     }
   }
 
-  // Build reverse lookup: raw field name → semantic group ID
+  const matched = correlationResponse.matched_dimensions ?? {};
   const fieldToGroupId = new Map<string, string>();
-  for (const group of semanticGroups) {
-    for (const field of group.fields) {
-      if (!fieldToGroupId.has(field)) fieldToGroupId.set(field, group.id);
-    }
+  for (const [field, value] of valueMap) {
+    const listing = semanticGroups.filter((group) => group.fields.includes(field));
+    const owner = listing.find((group) => matched[group.id] === value) ?? listing[0];
+    if (owner) fieldToGroupId.set(field, owner.id);
   }
 
-  // For each semantic group, keep the first field in the group's declaration
-  // order that is present — the same rule the backend uses to pick filter
-  // fields (F30). Alphabetical picking could disagree with the backend and
-  // label a chip with a different alias than the one actually queried.
-  // Fields with no group are kept as-is (no dedup needed).
-  const groupWinner = new Map<string, string>(); // groupId → winning field name
+  // The backend picks a group's filter field in declaration order too (F30).
+  const groupWinner = new Map<string, string>();
   for (const group of semanticGroups) {
-    const winner = group.fields.find((field) => valueMap.has(field));
+    const winner = group.fields.find((field) => fieldToGroupId.get(field) === group.id);
     if (winner) groupWinner.set(group.id, winner);
   }
 
-  // First pass: per-group dedup — only keep the declaration-order winner per group.
-  const candidates: Array<[string, string]> = [];
-  for (const [key, value] of valueMap.entries()) {
+  const dimensions: Record<string, string> = {};
+  const groups: Record<string, string> = {};
+  for (const [key, value] of valueMap) {
     const groupId = fieldToGroupId.get(key);
     if (groupId && groupWinner.get(groupId) !== key) continue;
-    candidates.push([key, value]);
+    dimensions[key] = value;
+    if (groupId) groups[key] = groupId;
   }
-
-  const result: Record<string, string> = {};
-  for (const [key, value] of candidates) {
-    result[key] = value;
-  }
-  return result;
+  return { dimensions, groups };
 }
 
 export type CardinalityClass = "VeryLow" | "Low" | "Medium" | "High" | "VeryHigh";
@@ -255,8 +297,9 @@ export const updateSemanticGroups = (
 export const correlate = (
   org_identifier: string,
   request: CorrelationRequest,
+  signal?: AbortSignal,
 ): Promise<{ data: CorrelationResponse }> => {
-  return http().post(`/api/${org_identifier}/service_streams/_correlate`, request);
+  return http().post(`/api/${org_identifier}/service_streams/_correlate`, request, { signal });
 };
 
 /**

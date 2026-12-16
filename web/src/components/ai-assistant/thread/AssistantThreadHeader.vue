@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-if="toolbar"
         role="heading"
-        :aria-level="1"
+        :aria-level="titleLevel"
         :aria-labelledby="headingTitleId"
         class="min-w-0 flex-1"
         data-test="assistant-thread-heading"
@@ -81,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="container-actions" :narrow="narrow" />
       </div>
       <div
-        v-if="!toolbar || chatActions || hasExtra"
+        v-if="!toolbar || chatActions || hasExtra || !actionsOnly"
         :class="['relative flex items-center gap-1', toolbar ? 'shrink-0' : 'min-w-0 flex-1']"
       >
         <div
@@ -160,8 +160,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :data-state="mark.signal"
                   data-test="assistant-title-mark"
                 >
-                  <AssistantStatusDot :state="mark.signal" />
-                  <span>{{ mark.count }}</span>
+                  <AssistantStatusDot
+                    :state="mark.signal"
+                    :count="mark.signal === 'attention' ? mark.count : undefined"
+                  />
+                  <span v-if="mark.signal !== 'attention'">{{ mark.count }}</span>
                 </span>
                 <OSpinner v-if="renamePending" size="xs" />
               </OButton>
@@ -169,7 +172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AssistantTitleMenu
               :sid="sid"
               :new-chat="newInMenu && !readonly && !windowsFull"
-              :actions-only="toolbar || (placement === 'full' && chatActions)"
+              :actions-only="actionsOnly"
               @new="askNew"
               @open="openChat"
               @all="openChats"
@@ -244,7 +247,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :org="org"
       :sid="sid"
       :turn-id="lastTurnId"
-      @update:open="(open) => (handoffOpen = open)"
+      @update:open="setHandoffOpen"
     />
     <AssistantHistoryConfirm
       v-if="sid"
@@ -320,6 +323,11 @@ import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatus
 import type { AssistantSignal } from "@/components/ai-assistant/common/assistantUi";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantHistoryConfirm from "@/components/ai-assistant/history/AssistantHistoryConfirm.vue";
+import {
+  chatMenuActions,
+  type ChatActionId,
+  type DownloadFormat,
+} from "@/components/ai-assistant/history/chatActions";
 import { trayState } from "@/components/ai-assistant/shell/threadsBar";
 import {
   historyTargetAbove,
@@ -337,6 +345,7 @@ import {
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -370,6 +379,8 @@ const runs = useAssistantRuns();
 const capability = useAssistantCapability();
 const exporter = useChatExport();
 const host = inject(assistantThreadHostKey, null);
+const pageHeadingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const titleLevel = computed(() => (pageHeadingOwned?.value ? 2 : 1));
 const vuex = useStore();
 const root = ref<HTMLElement | null>(null);
 const heading = ref<ComponentPublicInstance | null>(null);
@@ -439,8 +450,12 @@ const newReady = computed(
 const newBlockedReason = computed<I18nText>(() =>
   windowsFull.value ? t("assistant.thread.windowsFull") : t("assistant.thread.alreadyNew"),
 );
-const { mdUp } = useBreakpoint();
+const { mdUp, lgUp } = useBreakpoint();
 const phoneFull = computed(() => props.placement === "full" && !mdUp.value);
+// The full view's rail lists the chats only from lg up; below it this menu is the way to them.
+const actionsOnly = computed(
+  () => lgUp.value && (props.toolbar || (props.placement === "full" && chatActions.value)),
+);
 // The Full page on a phone keeps the bar's room for the title; a window offers New chat in both places.
 const newInMenu = computed(
   () => !props.toolbar && (props.placement === "window" || phoneFull.value),
@@ -465,10 +480,25 @@ const foldedLayout = computed(
 const hasExtra = computed(() => !!slots["menu-extra"]);
 // Side, window and sheet keep the title menu for switching chats; the chat's actions get their own More.
 const moreSplit = computed(() => !props.toolbar && props.placement !== "full");
+// The chat list's row menu builds from the same list; the share item is the container's own slot.
+const menuActions = computed(() =>
+  chatActions.value
+    ? chatMenuActions(
+        {
+          editable: true,
+          deletable: true,
+          pinned: pinned.value,
+          localPins: !history.serverPins.value,
+          shareable: !!slots["menu-share"],
+        },
+        t,
+      )
+    : [],
+);
 const menuItems = computed(() => ({
   chatActions: chatActions.value,
+  actions: menuActions.value,
   running: running.value,
-  pinned: pinned.value,
   saveTag: saveTag.value,
   saveTagShown: narrow.value || !!props.toolbar,
   foldedLayout: foldedLayout.value,
@@ -477,9 +507,9 @@ const menuItems = computed(() => ({
   afterClose: afterMenuClose,
 }));
 const menuItemEvents = {
-  copyForAgent: () => (handoffOpen.value = true),
-  pin: () => togglePin(),
-  download: (format: "markdown" | "json") => download(format),
+  copyForAgent: () => afterMenuClose(() => (handoffOpen.value = true)),
+  action: (id: ChatActionId) => runAction(id),
+  download: (format: DownloadFormat) => download(format),
   remove: () => (deleteOpen.value = true),
 };
 const menuWidth = computed(() => {
@@ -590,8 +620,20 @@ function togglePin(): void {
   if (props.sid) void history.pin(props.sid, !pinned.value);
 }
 
-function download(format: "markdown" | "json"): void {
+// Rename waits for the menu to close, or its focus return would pull focus out of the title field.
+function runAction(id: ChatActionId): void {
+  if (id === "rename") afterMenuClose(startRename);
+  else if (id === "pin") togglePin();
+}
+
+function download(format: DownloadFormat): void {
   if (props.sid && !downloading.value) void exporter.exportChat(props.sid, format);
+}
+
+// The dialog opens after the menu has let go of focus, so on closing it focus goes back to the menu's button.
+function setHandoffOpen(open: boolean): void {
+  handoffOpen.value = open;
+  if (!open) void nextTick(focusActions);
 }
 
 // The full view's rail is the list there; All chats moves focus to it instead of opening a second one.
@@ -600,6 +642,8 @@ function openChats(): void {
     runHistoryTarget();
     return;
   }
+  // The list unmounts the title menu before the menu reports its close, which would reopen it on return.
+  menuOpen.value = false;
   host?.chats?.set(true);
 }
 

@@ -726,28 +726,20 @@ describe("OverviewTab", () => {
   });
 
   // Incidents/Services are gated behind the `incidents` FeatureKey (shared by
-  // both — Services is the service-graph half of the same bundle). On a build
-  // that doesn't unlock it, the real content is replaced by a locked
-  // placeholder card, not omitted outright — this pins that it's still
-  // discoverable from OSS rather than silently absent.
-  describe("locked sections on a build without the incidents license", () => {
+  // both — Services is the service-graph half of the same bundle). A build
+  // that doesn't offer it at all omits both sections, locked or not.
+  describe("sections on a build without the incidents feature", () => {
     const INCIDENTS_LOCKED = '[data-test="overview-incidents-locked"]';
     const SERVICES_LOCKED = '[data-test="overview-services-locked"]';
 
-    it("should show a locked placeholder for Incidents and Services instead of hiding them", async () => {
+    it("should omit Incidents and Services entirely, with no locked placeholder", async () => {
       wrapper = mountOverviewTab();
       await flushPromises();
 
       expect(wrapper.find(INCIDENTS).exists()).toBe(false);
       expect(wrapper.find(SERVICES).exists()).toBe(false);
-      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(true);
-      expect(wrapper.find(SERVICES_LOCKED).exists()).toBe(true);
-      expect(wrapper.find(INCIDENTS_LOCKED).text()).toContain(
-        i18n.global.t("enterpriseFeature.pitch.incidents"),
-      );
-      expect(wrapper.find(SERVICES_LOCKED).text()).toContain(
-        i18n.global.t("enterpriseFeature.pitch.incidents"),
-      );
+      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(false);
+      expect(wrapper.find(SERVICES_LOCKED).exists()).toBe(false);
     });
 
     it("should never fetch incidents/services data when the feature is locked", async () => {
@@ -1149,13 +1141,13 @@ describe("OverviewTab", () => {
       const finding = chips.slice(0, 3);
       expect(finding.map((c) => c.props("keyLabel"))).toEqual([
         "Finding",
-        "Stream Name",
-        "Stream Type",
+        "Stream name",
+        "Stream type",
       ]);
       expect(finding.map((c) => c.props("value"))).toEqual([
         "Stopped sending data",
         "checkout",
-        "logs",
+        "Logs",
       ]);
       expect(finding.map((c) => c.props("tooltip"))).toEqual([false, false, false]);
       expect(finding.map((c) => c.html()).join(" ")).not.toMatch(
@@ -1222,7 +1214,7 @@ describe("OverviewTab", () => {
         } as never);
         wrapper = mountOverviewTab();
         await flushPromises();
-        const buttons = wrapper.find(SERVICES).findAll('button[title="View Traces"]');
+        const buttons = wrapper.find(SERVICES).findAll('button[aria-label="View Traces"]');
         expect(buttons).toHaveLength(1);
         await buttons[0].trigger("click");
         expect(push).toHaveBeenCalledTimes(1);
@@ -1230,6 +1222,14 @@ describe("OverviewTab", () => {
         expect(query.stream).toBe("default");
         return b64DecodeUnicode(query.query);
       };
+
+      it("names the drill and draws the traces glyph instead of an info mark (#38)", async () => {
+        await drillFilterFor({ id: "checkout", label: "checkout", error_rate: 0 });
+        const drill = wrapper.get(`${SERVICES} [data-test="overview-service-view-traces"]`);
+        expect(drill.attributes("aria-label")).toBe("View Traces");
+        expect(drill.attributes("title")).toBeUndefined();
+        expect(drill.findComponent({ name: "OIcon" }).props("name")).toBe("account-tree");
+      });
 
       it("should filter an inferred node on infer_service_name", async () => {
         const filter = await drillFilterFor({
@@ -2412,15 +2412,6 @@ describe("OverviewTab", () => {
       ).toBeTruthy();
     });
 
-    it("places the incidents upsell below the alerts and data health grid on OSS", async () => {
-      wrapper = mountOverviewTab();
-      await flushPromises();
-
-      const locked = wrapper.get('[data-test="overview-incidents-locked"]').element;
-      const grid = wrapper.get('[data-test="overview-alerts-health-grid"]').element;
-      expect(grid.compareDocumentPosition(locked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-
     it("keeps the incidents box and empty message hidden until a late zoConfig load settles", async () => {
       config.isEnterprise = "true";
       store.commit("setConfig", { ...store.state.zoConfig, incidents_enabled: false });
@@ -2524,12 +2515,12 @@ describe("OverviewTab", () => {
       expect(wrapper.find(msg("anomalies")).exists()).toBe(true);
     });
 
-    it("shows the locked affordance, not an empty message, for incidents and services on OSS", async () => {
+    it("shows neither a locked affordance nor an empty message for incidents and services on OSS", async () => {
       wrapper = mountOverviewTab();
       await flushPromises();
 
-      expect(wrapper.find('[data-test="overview-incidents-locked"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="overview-services-locked"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="overview-incidents-locked"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="overview-services-locked"]').exists()).toBe(false);
       expect(wrapper.find(msg("incidents")).exists()).toBe(false);
       expect(wrapper.find(msg("services")).exists()).toBe(false);
     });

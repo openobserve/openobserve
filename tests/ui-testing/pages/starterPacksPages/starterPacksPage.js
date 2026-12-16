@@ -361,6 +361,12 @@ export class StarterPacksPage {
     return packStrings.startedBy.replace('{who}', who);
   }
 
+  /** The drawer status line, from the en-US locale, for a stopped setup this tab can finish; counts match any number. */
+  interruptedText() {
+    const escaped = packStrings.progress.interrupted.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+    return new RegExp(`^${escaped.replace(/\{(made|total)\}/g, '\\d+')}$`);
+  }
+
   async drawerText() {
     return (await this.drawer.innerText().catch(() => '')).replace(/\s+/g, ' ');
   }

@@ -134,14 +134,25 @@ pub async fn list_org_rca_runs(
     Headers(user_email): Headers<UserEmail>,
     Query(query): Query<OrgRcaRunsQuery>,
 ) -> Response {
-    if !can_list_incidents(&org_id, &user_email.user_id).await {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    let answer = can_list_incidents(&org_id, &user_email.user_id).await;
+    if let Err(res) =
+        openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
+    {
+        return res;
     }
     let (mut filter, refusal) = match filter_of(&query) {
         Ok(found) => found,
         Err(e) => return MetaHttpResponse::bad_request(e),
     };
-    filter.cases = security::visible_cases(&org_id, &user_email.user_id).await;
+    filter.cases = match security::visible_cases(&org_id, &user_email.user_id).await {
+        Ok(cases) => cases,
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    };
     let keep = |run: &runs_table::Model| match refusal {
         Refusal::Any => true,
         Refusal::Only => refused(run),
@@ -159,8 +170,11 @@ pub async fn list_org_rca_runs(
 
 /// The list reads incidents of the whole org, so it needs what listing incidents does.
 #[cfg(feature = "enterprise")]
-async fn can_list_incidents(org_id: &str, user_id: &str) -> bool {
-    crate::service::auth::check_permissions(
+async fn can_list_incidents(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    crate::service::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -175,8 +189,11 @@ async fn can_list_incidents(org_id: &str, user_id: &str) -> bool {
 }
 
 #[cfg(not(feature = "enterprise"))]
-async fn can_list_incidents(_org_id: &str, _user_id: &str) -> bool {
-    true
+async fn can_list_incidents(
+    _org_id: &str,
+    _user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 /// The SQL filter and the refusal split of `query`.

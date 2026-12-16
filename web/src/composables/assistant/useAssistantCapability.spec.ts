@@ -32,6 +32,7 @@ const CONFIG: AssistantServerConfig = {
   aiEnabled: true,
   rbacEnabled: true,
   persistence: true,
+  sharing: true,
   publicLinks: true,
   publicMaxExpiryDays: 30,
   rcaEnabled: false,
@@ -188,6 +189,16 @@ describe("gate order (10 §5)", () => {
     await flushPromises();
     expect(cap(local.handle)).toMatchObject({ gate: "available", reasonCode: "local_only" });
     expect(cap(noShare.handle)).toMatchObject({ canShare: "no", reasonCode: "no_share" });
+  });
+
+  it("keeps history but drops the no-share reason when the deployment turns sharing off", async () => {
+    const off = setup({ config: { ...CONFIG, sharing: false }, isOrgAdmin: false, role: "editor" });
+    await flushPromises();
+    expect(cap(off.handle)).toMatchObject({
+      persistence: true,
+      sharing: false,
+      reasonCode: "available",
+    });
   });
 
   it("allows the chord only on available and unhealthy", async () => {

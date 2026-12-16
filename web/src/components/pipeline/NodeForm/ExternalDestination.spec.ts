@@ -20,8 +20,8 @@
 // Destination node exercises through the same component. Here we only assert
 // this drawer's own responsibilities, driving the picker through a stub.
 
-import { mount } from "@vue/test-utils";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import ExternalDestination from "./ExternalDestination.vue";
@@ -72,7 +72,18 @@ const DestinationPickerStub = {
   },
 };
 
-function createWrapper(pipelineObjOverrides: Record<string, any> = {}) {
+// Real overlays portal into document.body, outside the wrapper: unmount them even when
+// an assertion fails, or they stay open over the next test.
+let attached: ReturnType<typeof mount> | null = null;
+afterEach(() => {
+  attached?.unmount();
+  attached = null;
+});
+
+function createWrapper(
+  pipelineObjOverrides: Record<string, any> = {},
+  { realOverlays = false } = {},
+) {
   const mockPipelineObj = {
     currentSelectedNodeData: { data: {}, type: "destination" },
     currentSelectedNodeID: "node-123",
@@ -89,18 +100,23 @@ function createWrapper(pipelineObjOverrides: Record<string, any> = {}) {
       }) as any,
   );
 
-  return mount(ExternalDestination, {
+  const wrapper = mount(ExternalDestination, {
     props: { open: true },
+    attachTo: realOverlays ? document.body : undefined,
     global: {
       plugins: [i18n, store],
       stubs: {
-        ConfirmDialog: true,
-        ODrawer: ODrawerStub,
+        ...(realOverlays ? {} : { ConfirmDialog: true, ODrawer: ODrawerStub }),
         DestinationPicker: DestinationPickerStub,
       },
     },
   });
+  if (realOverlays) attached = wrapper;
+  return wrapper;
 }
+
+const zIndexOf = (selector: string) =>
+  Number(document.querySelector<HTMLElement>(selector)?.style.zIndex);
 
 describe("ExternalDestination.vue (drawer chrome)", () => {
   beforeEach(() => {
@@ -183,6 +199,19 @@ describe("ExternalDestination.vue (drawer chrome)", () => {
     expect(dialog.show).toBe(true);
     expect(dialog.title).toBe("Delete Node");
     expect(typeof dialog.okCallback).toBe("function");
+  });
+
+  it("stacks the delete confirmation above the drawer without dimming the page a second time", async () => {
+    createWrapper({ isEditNode: true }, { realOverlays: true });
+    await flushPromises();
+    document.querySelector<HTMLElement>('[data-test="o-drawer-neutral-btn"]')!.click();
+    await flushPromises();
+    expect(zIndexOf('[data-test="o-dialog-overlay"]')).toBeGreaterThan(
+      zIndexOf("[data-o2-drawer]"),
+    );
+    expect(document.querySelector('[data-test="o-dialog-overlay"]')!.classList).not.toContain(
+      "bg-dialog-overlay",
+    );
   });
 
   it("deletes the node and closes when the deletion is confirmed", () => {

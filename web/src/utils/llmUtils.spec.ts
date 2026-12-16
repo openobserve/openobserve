@@ -30,6 +30,7 @@ import {
   extractLLMData,
   formatModelParameters,
   truncateSessionId,
+  shortUserId,
 } from "./llmUtils";
 import { gt } from "@/types/i18n";
 
@@ -275,9 +276,15 @@ describe("formatCost", () => {
     expect(formatCost(0.000099)).toBe("<0.0001");
   });
 
-  it("formats normal cost to 4 decimal places", () => {
+  it("keeps 4 decimal places below a cent", () => {
     expect(formatCost(0.0015)).toBe("0.0015");
-    expect(formatCost(1.2345)).toBe("1.2345");
+    expect(formatCost(0.0099)).toBe("0.0099");
+  });
+
+  it("formats a cent or more in cents", () => {
+    expect(formatCost(0.01)).toBe("0.01");
+    expect(formatCost(1.2345)).toBe("1.23");
+    expect(formatCost(18.978)).toBe("18.98");
   });
 
   it("formats exactly 0.0001", () => {
@@ -713,5 +720,17 @@ describe("truncateSessionId", () => {
     const result = truncateSessionId(id, 16);
     expect(result.startsWith("A")).toBe(true);
     expect(result.endsWith("B")).toBe(true);
+  });
+});
+
+describe("shortUserId", () => {
+  it("shortens an opaque id to its first 8 characters", () => {
+    expect(shortUserId("3f9a2c71-8b4e-4d2a-9c11-0e5f7a6b3d21")).toBe("3f9a2c71");
+  });
+
+  it("keeps emails, short ids and empty ids whole", () => {
+    expect(shortUserId("ada.lovelace@example.com")).toBeUndefined();
+    expect(shortUserId("user_1234567")).toBeUndefined();
+    expect(shortUserId("")).toBeUndefined();
   });
 });

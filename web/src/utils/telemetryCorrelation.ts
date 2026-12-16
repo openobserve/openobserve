@@ -53,6 +53,8 @@ export interface CorrelationResult {
   service: ServiceMetadata;
   queries: CorrelationQuery[];
   correlationData?: CorrelationResponse; // New: detailed correlation info from API
+  /** Nothing matched the record itself, so the answer is for its service's name alone. */
+  byName?: boolean;
 }
 
 /**
@@ -564,10 +566,11 @@ export function findMatchingService(
   return bestMatch;
 }
 
-/** The _correlate search range: 5 minutes either side of a record, never past now (microseconds). */
-export function correlationWindow(timestampUs: number): { start: number; end: number } {
-  return {
-    start: timestampUs - CORRELATION_WINDOW_US,
-    end: Math.min(timestampUs + CORRELATION_WINDOW_US, Date.now() * 1000),
-  };
+/** The _correlate search range of a span, in microseconds: 5 minutes before it starts to 5 after it ends. */
+export function correlationWindow(
+  startUs: number,
+  endUs = startUs,
+): { start: number; end: number } {
+  // Not cut at now: a window read off the clock differs per caller, so they could not share one answer.
+  return { start: startUs - CORRELATION_WINDOW_US, end: endUs + CORRELATION_WINDOW_US };
 }

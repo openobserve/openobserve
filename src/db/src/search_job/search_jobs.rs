@@ -382,6 +382,13 @@ pub async fn get(job_id: &str, org_id: &str) -> Result<Model, errors::Error> {
     infra::table::search_job::search_jobs::get(job_id, org_id).await
 }
 
+pub async fn get_run_state(
+    job_id: &str,
+    org_id: &str,
+) -> Result<Option<(i64, String)>, errors::Error> {
+    infra::table::search_job::search_jobs::get_run_state(job_id, org_id).await
+}
+
 pub async fn list_status_by_org_id(org_id: &str) -> Result<Vec<Model>, errors::Error> {
     infra::table::search_job::search_jobs::list_status_by_org_id(org_id).await
 }

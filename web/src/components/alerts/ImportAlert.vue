@@ -65,9 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- Output Section with Alert-specific Error Display -->
     <template #output-content>
-      <div
-        class="border-border-default flex h-full w-full min-w-100 flex-col border-s max-md:min-w-0"
-      >
+      <div class="border-border-default flex h-full w-full flex-col border-s">
         <div
           v-if="alertErrorsToDisplay.length > 0"
           class="text-text-heading shrink-0 py-3 text-center text-sm font-semibold"
@@ -446,7 +444,7 @@ export default defineComponent({
         props.folderId ||
         router.currentRoute.value.query?.folder ||
         router.currentRoute.value.query?.folderId;
-      getActiveFolderAlerts(activeFolderId.value as string);
+      getActiveFolderAlerts(selectedFolderId.value);
     });
 
     const importJson = async ({ jsonStr: jsonString }: any) => {
@@ -466,6 +464,9 @@ export default defineComponent({
         const parsedJson = JSON.parse(jsonString);
         // Convert single object to array if needed
         jsonArrayOfObj.value = Array.isArray(parsedJson) ? parsedJson : [parsedJson];
+        if (jsonArrayOfObj.value.length === 0) {
+          throw new Error(t("alerts.import.jsonStringEmpty"));
+        }
       } catch (e: any) {
         toast({
           variant: "error",
@@ -480,6 +481,8 @@ export default defineComponent({
 
       let allAlertsCreated = true;
       isAlertImporting.value = true;
+      // Fresh names for the target folder, so an import started before the mount fetch is still checked.
+      await getActiveFolderAlerts(selectedFolderId.value);
 
       // Process each object in the array
       for (const [index, jsonObj] of jsonArrayOfObj.value.entries()) {
@@ -562,7 +565,7 @@ export default defineComponent({
           success: true,
         });
         emit("update:alerts", store, selectedFolderId.value);
-        getActiveFolderAlerts(selectedFolderId.value);
+        rememberImportedName(jsonObj.name);
         return true;
       } catch (e: any) {
         alertCreators.value.push({
@@ -582,6 +585,12 @@ export default defineComponent({
         // Anomaly detection configs have anomaly_id — route to separate import path.
         // Regular alert flow is completely unchanged.
         if (jsonObj.anomaly_id !== undefined) {
+          // The alert list shows anomaly configs beside alerts, so they share the name check.
+          if (isNameTaken(jsonObj.name)) {
+            alertErrorsToDisplay.value.push([nameTakenError(jsonObj.name, index)]);
+            alertErrorItems.value.push(index - 1);
+            return false;
+          }
           return await importAnomalyConfig(jsonObj, index);
         }
 
@@ -603,6 +612,10 @@ export default defineComponent({
       return false;
     };
 
+    // Mirrors the server's TZ_OFFSET_RANGE_MINUTES.
+    const isValidTzOffset = (offset: unknown) =>
+      Number.isInteger(offset) && Math.abs(offset as number) <= 1439;
+
     const validateAlertInputs = async (input: any, index: number) => {
       let alertErrors: (string | ErrorMessage)[] = [];
 
@@ -612,6 +625,9 @@ export default defineComponent({
           message: t("alerts.import.nameRequired", { index }),
           field: "alert_name",
         });
+      } else if (isNameTaken(input.name)) {
+        // The server matches by id only, so a taken name would silently create a second alert.
+        alertErrors.push(nameTakenError(input.name, index));
       }
 
       // 3. Validate 'stream_type' field
@@ -652,7 +668,9 @@ export default defineComponent({
       }
 
       // 6. Validate 'query_condition' field
-      if (input.query_condition && input.query_condition.conditions) {
+      if (!input.query_condition || typeof input.query_condition !== "object") {
+        alertErrors.push(t("alerts.import.queryConditionRequired", { index }));
+      } else if (input.query_condition.conditions) {
         const validateV2Condition = (item: any): boolean => {
           if (item.filterType === "group") {
             // V2 group - validate it has conditions array
@@ -773,95 +791,89 @@ export default defineComponent({
           alertErrors.push(t("alerts.import.unrecognizedQueryConditionFormat", { index }));
         }
       }
+      const queryCondition = input.query_condition ?? {};
       // 7. Validate 'sql' and 'promql'
-      if (input.query_condition.type === "sql" && typeof input.query_condition.sql !== "string") {
+      if (queryCondition.type === "sql" && typeof queryCondition.sql !== "string") {
         alertErrors.push(t("alerts.import.sqlRequired", { index }));
       }
 
-      if (
-        input.query_condition.type === "promql" &&
-        typeof input.query_condition.promql !== "string"
-      ) {
+      if (queryCondition.type === "promql" && typeof queryCondition.promql !== "string") {
         alertErrors.push(t("alerts.import.promqlRequired", { index }));
       }
 
       // 8. Validate 'vrl_function'
-      if (
-        input.query_condition.vrl_function &&
-        typeof input.query_condition.vrl_function !== "string"
-      ) {
+      if (queryCondition.vrl_function && typeof queryCondition.vrl_function !== "string") {
         alertErrors.push(t("alerts.import.vrlFunctionString", { index }));
       }
 
       // 9. Validate 'multi_time_range'
       if (
-        input.query_condition.type === "custom" &&
-        input.query_condition.multi_time_range !== null &&
-        (!Array.isArray(input.query_condition.multi_time_range) ||
-          input.query_condition.multi_time_range.length > 0)
+        queryCondition.type === "custom" &&
+        queryCondition.multi_time_range !== null &&
+        (!Array.isArray(queryCondition.multi_time_range) ||
+          queryCondition.multi_time_range.length > 0)
       ) {
         alertErrors.push(t("alerts.import.multiTimeRangeEmpty", { index }));
       }
 
       // 10. Validate 'trigger_condition'
       const triggerCondition = input.trigger_condition;
-      if (!triggerCondition) {
+      if (!triggerCondition || typeof triggerCondition !== "object") {
         alertErrors.push(t("alerts.import.triggerConditionRequired", { index }));
-      }
-      if (
-        isNaN(Number(triggerCondition.period)) ||
-        triggerCondition.period < 1 ||
-        typeof triggerCondition.period !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.periodPositiveNumber", { index }));
-      }
+      } else {
+        if (
+          isNaN(Number(triggerCondition.period)) ||
+          triggerCondition.period < 1 ||
+          typeof triggerCondition.period !== "number"
+        ) {
+          alertErrors.push(t("alerts.import.periodPositiveNumber", { index }));
+        }
 
-      const validOperators = ["=", "!=", ">=", "<=", ">", "<", "Contains", "NotContains"];
-      if (!validOperators.includes(triggerCondition.operator)) {
-        alertErrors.push(t("alerts.import.triggerOperatorInvalid", { index }));
-      }
+        const validOperators = ["=", "!=", ">=", "<=", ">", "<", "Contains", "NotContains"];
+        if (!validOperators.includes(triggerCondition.operator)) {
+          alertErrors.push(t("alerts.import.triggerOperatorInvalid", { index }));
+        }
 
-      if (
-        isNaN(Number(triggerCondition.frequency)) ||
-        triggerCondition.frequency < 1 ||
-        typeof triggerCondition.frequency !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.frequencyPositiveNumber", { index }));
-      }
+        // The server checks frequency only for interval alerts; a cron schedule ignores it.
+        if (
+          triggerCondition.frequency_type !== "cron" &&
+          (isNaN(Number(triggerCondition.frequency)) ||
+            triggerCondition.frequency < 1 ||
+            typeof triggerCondition.frequency !== "number")
+        ) {
+          alertErrors.push(t("alerts.import.frequencyPositiveNumber", { index }));
+        }
 
-      if (triggerCondition.cron && typeof triggerCondition.cron !== "string") {
-        alertErrors.push(t("alerts.import.cronExpressionString", { index }));
-      }
+        if (triggerCondition.cron && typeof triggerCondition.cron !== "string") {
+          alertErrors.push(t("alerts.import.cronExpressionString", { index }));
+        }
 
-      if (
-        isNaN(Number(triggerCondition.threshold)) ||
-        triggerCondition.threshold < 1 ||
-        typeof triggerCondition.threshold !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.thresholdPositiveNumber", { index }));
-      }
+        if (!Number.isInteger(triggerCondition.threshold)) {
+          alertErrors.push(t("alerts.import.thresholdWholeNumber", { index }));
+        }
 
-      if (
-        isNaN(Number(triggerCondition.silence)) ||
-        triggerCondition.silence < 0 ||
-        typeof triggerCondition.silence !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.silenceNonNegativeNumber", { index }));
-      }
+        if (
+          isNaN(Number(triggerCondition.silence)) ||
+          triggerCondition.silence < 0 ||
+          typeof triggerCondition.silence !== "number"
+        ) {
+          alertErrors.push(t("alerts.import.silenceNonNegativeNumber", { index }));
+        }
 
-      if (
-        (triggerCondition.frequency_type !== "minutes" &&
-          triggerCondition.frequency_type !== "cron") ||
-        typeof triggerCondition.frequency_type !== "string"
-      ) {
-        alertErrors.push(t("alerts.import.frequencyTypeInvalid", { index }));
-      }
+        if (
+          (triggerCondition.frequency_type !== "minutes" &&
+            triggerCondition.frequency_type !== "cron") ||
+          typeof triggerCondition.frequency_type !== "string"
+        ) {
+          alertErrors.push(t("alerts.import.frequencyTypeInvalid", { index }));
+        }
 
-      if (
-        triggerCondition.frequency_type === "cron" &&
-        (triggerCondition.cron.trim() === "" || typeof triggerCondition.cron !== "string")
-      ) {
-        alertErrors.push(t("alerts.import.cronExpressionInvalid", { index }));
+        if (
+          triggerCondition.frequency_type === "cron" &&
+          (typeof triggerCondition.cron !== "string" || triggerCondition.cron.trim() === "")
+        ) {
+          alertErrors.push(t("alerts.import.cronExpressionInvalid", { index }));
+        }
       }
 
       // Absent, empty or null is valid; createAlert sends null as an empty list.
@@ -876,14 +888,15 @@ export default defineComponent({
         alertErrors.push(t("alerts.import.enabledBoolean", { index }));
       }
 
-      if (input.tz_offset && (typeof input.tz_offset !== "number" || input.tz_offset < 0)) {
+      if (input.tz_offset != null && !isValidTzOffset(input.tz_offset)) {
         alertErrors.push(t("alerts.import.tzOffsetNumber", { index }));
       }
 
       if (
-        (input.trigger_condition.frequency_type == "cron" &&
-          !Object.prototype.hasOwnProperty.call(input.trigger_condition, "timezone")) ||
-        input.trigger_condition.timezone === ""
+        triggerCondition &&
+        ((triggerCondition.frequency_type == "cron" &&
+          !Object.prototype.hasOwnProperty.call(triggerCondition, "timezone")) ||
+          triggerCondition.timezone === "")
       ) {
         alertErrors.push({
           message: t("alerts.import.timezoneRequiredForCron", { index }),
@@ -1015,7 +1028,7 @@ export default defineComponent({
         });
         // Emit update after each successful creation
         emit("update:alerts", store, selectedFolderId.value);
-        getActiveFolderAlerts(selectedFolderId.value);
+        rememberImportedName(input.name);
         return true;
       } catch (error: any) {
         // Failure
@@ -1100,8 +1113,13 @@ export default defineComponent({
       getActiveFolderAlerts(selectedFolderId.value);
     };
 
+    // Only the newest request may set the names, so a slow reply for a previous folder cannot win.
+    let folderNamesRequest = 0;
+    // Reads the first 1000 names; the server does not enforce unique names, so this check is the only guard.
     const getActiveFolderAlerts = async (folderId: string) => {
-      if (!store.state.organizationData.allAlertsListByNames[folderId]) {
+      const request = ++folderNamesRequest;
+      let names: string[] = [];
+      try {
         const response: any = await alertsService.listByFolderId(
           1,
           1000,
@@ -1112,13 +1130,28 @@ export default defineComponent({
           folderId,
           "",
         );
-
-        store.dispatch("setAllAlertsListByNames", {
-          ...store.state.organizationData.allAlertsListByNames,
-          [folderId]: response.data.list.map((alert: any) => alert.name),
-        });
+        names = (response?.data?.list ?? []).map((alert: any) => alert.name);
+      } catch (e) {
+        // An unreadable list leaves duplicates to the server rather than flag names from another folder.
+        console.error("Error while reading the folder's alerts", e);
       }
-      activeFolderAlerts.value = store.state.organizationData.allAlertsListByNames[folderId];
+      if (request === folderNamesRequest) activeFolderAlerts.value = names;
+    };
+
+    // The server trims names before it stores them, so compare trimmed.
+    const isNameTaken = (name: unknown) =>
+      typeof name === "string" &&
+      !!name.trim() &&
+      (activeFolderAlerts.value ?? []).some((n: string) => n?.trim() === name.trim());
+
+    const nameTakenError = (name: string, index: number) => ({
+      message: t("alerts.import.nameExists", { index, name: name.trim() }),
+      field: "alert_name",
+    });
+
+    // Local, so a later entry of the same file with this name is caught without another fetch.
+    const rememberImportedName = (name: string) => {
+      activeFolderAlerts.value = [...(activeFolderAlerts.value ?? []), name];
     };
 
     // Additional helper functions for testing

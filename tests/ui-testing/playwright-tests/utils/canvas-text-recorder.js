@@ -64,4 +64,16 @@ async function canvasDateTimeTexts(page) {
   );
 }
 
-module.exports = { recordCanvasText, canvasTextBoxes, canvasDateTimeTexts };
+/** Date-time texts drawn wholly inside `area`'s box; [] while `area` has no box. */
+async function canvasDateTimeTextsWithin(page, area) {
+  const boxes = await canvasTextBoxes(page);
+  const box = await area.boundingBox();
+  if (!box) return [];
+  const inside = ([x, y]) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+  return boxes
+    .flat()
+    .filter((t) => t.corners.every(inside) && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(t.text))
+    .map((t) => t.text);
+}
+
+module.exports = { recordCanvasText, canvasTextBoxes, canvasDateTimeTexts, canvasDateTimeTextsWithin };

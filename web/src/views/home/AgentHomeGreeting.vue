@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </i18n-t>
       <h2 v-else :class="HEADING_CLASS" data-test="agent-home-greeting-text">
-        {{ investigate ? t("autobotInvestigate.greeting") : greeting }}
+        {{ investigate ? t("autoInvestigate.greeting") : greeting }}
       </h2>
     </div>
   </div>
@@ -65,7 +65,8 @@ const props = defineProps<{
   investigate?: boolean;
 }>();
 
-const HEADING_CLASS = "text-text-heading text-3xl leading-tight font-semibold max-md:text-2xl";
+const HEADING_CLASS =
+  "text-text-heading text-3xl leading-tight font-semibold text-balance max-md:text-2xl";
 
 const { t } = useI18nTyped();
 const vuex = useStore();
@@ -75,8 +76,6 @@ const { greeting, displayName, period } = useGreeting(
 );
 // The name sits in the translated sentence as a slot, so the language still decides where it goes.
 const namedKey = computed<I18nKey>(() =>
-  props.investigate
-    ? "autobotInvestigate.greetingNamed"
-    : `aiAssistant.greetingNamed.${period.value}`,
+  props.investigate ? "autoInvestigate.greetingNamed" : `aiAssistant.greetingNamed.${period.value}`,
 );
 </script>

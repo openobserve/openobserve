@@ -85,11 +85,19 @@ export function buildPanelPrompt(input: PanelInput, t: TranslateFn = gt): Prompt
     `Explain the dashboard panel in the attached Panel block${type ? ` (${type})` : ""}.`,
     `Time range ${promptRange(input.range, input.timeZone)}.`,
     `The block holds its title, its dashboard, ${count(queries.length)} ${queries.length === 1 ? "query" : "queries"}${variables.length ? ` and ${count(variables.length)} applied ${variables.length === 1 ? "variable" : "variables"}` : ""}.`,
-    "What does it show, what changed in this window, and what is the likely cause?",
+    // A bare question lets the agent answer from the block without running the queries.
+    ...(queries.length
+      ? [
+          "Run its queries over this window and over the previous window of the same length, then compare the two.",
+          "What changed, and what is the likely cause?",
+        ]
+      : ["What does it show?"]),
   ]);
-  const thread = t("assistant.context.chip.dashboard", {
-    name: raw(inline(input.dashboardTitle ?? input.panelTitle, 60)),
-  });
+  const dashboard = raw(inline(input.dashboardTitle ?? "", 60));
+  // Two panels of one dashboard must not share a chat title.
+  let thread = chip.label;
+  if (!title) thread = t("assistant.context.chip.dashboard", { name: dashboard });
+  else if (dashboard) thread = t("assistant.entry.title.panel", { panel: raw(title), dashboard });
   return { text, chips: [chip], title: thread };
 }
 

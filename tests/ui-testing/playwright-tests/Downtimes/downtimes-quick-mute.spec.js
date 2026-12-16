@@ -149,13 +149,29 @@ test.describe('Downtimes quick mute', { tag: ['@downtimes', '@enterprise', '@all
   test('DT-Q-05 the 30m, 4h and 24h presets set the matching end', { tag: ['@P1'] }, async ({ page }) => {
     const { folder, alerts } = await fx.alertsInFolder(page, reg, shared, ['p30m', 'p4h', 'p24h']);
     await pm.alertsPage.gotoAlertListFolder(folder);
+    const sentAt = {};
     for (const preset of ['30m', '4h', '24h']) {
-      await pm.alertsPage.muteAlertPreset(alerts[`p${preset}`].name, preset);
+      const { id, name } = alerts[`p${preset}`];
+      const muted = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/alerts/${id}/mute`));
+      const sent = Date.now();
+      await pm.alertsPage.muteAlertPreset(name, preset);
+      const res = await muted;
+      sentAt[preset] = { sent, answered: Date.now() };
+      expect(res.ok(), `the ${preset} mute request`).toBe(true);
+      // Each mute reloads the list, which makes row actions inert partway through; a press on the next
+      // row menu as that lands is released on the row, and the row click opens the alert instead.
+      await pm.alertsPage.expectMutedChip(name, true);
     }
     for (const preset of ['30m', '4h', '24h']) {
       const [mute] = await dt.waitForActiveMutes(page, alerts[`p${preset}`].id);
       expect(mute, `the ${preset} mute must exist`).toBeTruthy();
-      expect(Math.abs(dt.secsLeft(mute) - PRESET_SECS[preset]), `${preset} end`).toBeLessThanOrEqual(90);
+      // The server stamps starts_at while handling this mute's request; the margin absorbs clock skew to a remote server.
+      const startMs = mute.schedule.starts_at / 1e3;
+      expect(startMs, `${preset} start`).toBeGreaterThanOrEqual(sentAt[preset].sent - 5000);
+      expect(startMs, `${preset} start`).toBeLessThanOrEqual(sentAt[preset].answered + 5000);
+      // From the mute's own start, so the chip waits above cannot use up the tolerance.
+      const secs = (mute.schedule.ends_at - mute.schedule.starts_at) / 1e6;
+      expect(Math.abs(secs - PRESET_SECS[preset]), `${preset} end`).toBeLessThanOrEqual(90);
     }
   });
 

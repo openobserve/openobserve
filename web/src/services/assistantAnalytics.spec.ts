@@ -167,6 +167,7 @@ const SAMPLES: { [N in AiEventName]: AiEventProps[N] } = {
   },
   ai_fork: { result: "ok" },
   ai_answer_link: { result: "copied" },
+  ai_answer_feedback: { vote: "down", reason: "wrong_data" },
   ai_branch: { result: "failed", status: 409 },
   ai_local_import: { result: "done", count: 4 },
   ai_consent: { step: "shown", surface: "chat", org_match: true, plan_type: "direct" },
@@ -270,6 +271,7 @@ const CATALOGUE: Record<AiEventName, string[]> = {
   ai_shared_view: ["visibility", "mode", "state", "redacted", "truncated"],
   ai_fork: ["result"],
   ai_answer_link: ["result"],
+  ai_answer_feedback: ["vote", "reason"],
   ai_branch: ["result", "status"],
   ai_local_import: ["result", "count"],
   ai_consent: ["step", "surface", "org_match", "plan_type"],
@@ -326,7 +328,7 @@ afterEach(() => {
 describe("event catalogue", () => {
   it("pins every event name of 99 §3.3", () => {
     expect([...AI_EVENT_NAMES].sort()).toEqual(Object.keys(CATALOGUE).sort());
-    expect(AI_EVENT_NAMES).toHaveLength(66);
+    expect(AI_EVENT_NAMES).toHaveLength(67);
   });
 
   it.each(AI_EVENT_NAMES)("%s carries exactly its catalogue properties", (name) => {

@@ -25,7 +25,10 @@ use futures_util::StreamExt;
 use openobserve_api_common::auth::delegation::DelegatedCaller;
 #[cfg(feature = "enterprise")]
 use openobserve_core::mcp_oauth::o2_oauth_on;
-use openobserve_core::mcp_oauth::{ACCESS_READ, McpCaller, ServiceAccountCaller, may_write_tools};
+use openobserve_core::{
+    authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
+    mcp_oauth::{ACCESS_READ, McpCaller, ServiceAccountCaller, try_may_write_tools},
+};
 use openobserve_mcp::{
     MCP_PROTOCOL_VERSION_MODERN, MCP_SUPPORTED_PROTOCOL_VERSIONS, MCPRequest, ToolAccess,
     decode_mcp_header_value, handle_mcp_request, handle_mcp_request_stream,
@@ -60,12 +63,13 @@ enum Caller {
 }
 
 /// The tools `/mcp` lets this request reach; only a person's permission is read, once.
+/// An OpenFGA outage is a 503, never a read-only tool list.
 async fn tool_access(
     org_id: &str,
     headers: &HeaderMap,
     grant: Option<&Extension<McpCaller>>,
     run: Option<&Extension<DelegatedCaller>>,
-) -> ToolAccess {
+) -> Result<ToolAccess, Response> {
     let caller = match (grant, run) {
         (Some(Extension(grant)), _) if grant.access == ACCESS_READ => Caller::ReadOnlyGrant,
         (Some(_), _) => Caller::Grant,
@@ -75,11 +79,13 @@ async fn tool_access(
     let may_write = match caller {
         Caller::Member | Caller::Grant => {
             let user_id = headers.get("user_id").and_then(|v| v.to_str().ok());
-            may_write_tools(org_id, user_id.unwrap_or_default()).await
+            try_may_write_tools(org_id, user_id.unwrap_or_default())
+                .await
+                .map_err(|err| unavailable_response(SITE_PERMISSION_CHECK, err))?
         }
         Caller::Run | Caller::ReadOnlyGrant => None,
     };
-    access_for(caller, may_write)
+    Ok(access_for(caller, may_write))
 }
 
 /// A run token reads only, whatever the agent in front lets through; a person writes only with
@@ -349,7 +355,10 @@ pub async fn handle_mcp_post(
     >,
     Json(mcp_request): Json<MCPRequest>,
 ) -> Response {
-    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
+    let access = match tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await {
+        Ok(access) => access,
+        Err(outage) => return outage,
+    };
     #[cfg(feature = "enterprise")]
     let audited = called_tool(&mcp_request).and_then(|tool| {
         use openobserve_core::mcp_oauth::audit;
@@ -510,6 +519,7 @@ fn called_tool(request: &MCPRequest) -> Option<String> {
         (status = 204, description = "Session terminated"),
     ),
     extensions(
+        ("x-o2-ratelimit" = json!({"module": "mcp", "operation": "delete"})),
         ("x-o2-mcp" = json!({"enabled": false}))
     ),
 )]
@@ -523,7 +533,7 @@ pub async fn handle_mcp_delete(Path(_org_id): Path<String>) -> Response {
 
 /// Handler for MCP GET requests (streaming)
 #[utoipa::path(
-    post,
+    get,
     path = "/{org_id}/mcp",
     context_path = "/api",
     tag = "MCP",
@@ -551,7 +561,10 @@ pub async fn handle_mcp_get(
     run: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
-    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
+    let access = match tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await {
+        Ok(access) => access,
+        Err(outage) => return outage,
+    };
     // Extract auth token from Authorization header
     let auth_token = headers
         .get(header::AUTHORIZATION)
@@ -634,21 +647,6 @@ pub async fn handle_mcp_get(
 /// RFC 8414: https://datatracker.ietf.org/doc/html/rfc8414
 /// Public (no auth) — describes the Dex authorization server, 404 when Dex is off.
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/.well-known/oauth-authorization-server",
-    context_path = "",
-    tag = "MCP",
-    operation_id = "OAuthServerMetadata",
-    responses(
-        (status = 200, description = "Success", content_type = "application/json"),
-        (status = 404, description = "Not Found - OAuth discovery requires Dex to be enabled", content_type = "application/json"),
-    ),
-    security(),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn oauth_authorization_server_metadata() -> Response {
     if !oauth_discovery_available().await {
         return oauth_discovery_unavailable();
@@ -673,20 +671,6 @@ pub async fn oauth_authorization_server_metadata() -> Response {
 /// RFC 8414: https://datatracker.ietf.org/doc/html/rfc8414
 /// This endpoint provides discovery information for OAuth clients
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/.well-known/oauth-authorization-server",
-    context_path = "",
-    tag = "MCP",
-    operation_id = "OAuthServerMetadata",
-    responses(
-        (status = 404, description = "Not Found - OAuth discovery is only available in enterprise edition", content_type = "application/json"),
-    ),
-    security(),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn oauth_authorization_server_metadata() -> Response {
     Response::builder()
         .status(StatusCode::NOT_FOUND)
@@ -1168,14 +1152,6 @@ mod tests {
                     "{name} cannot express {param}"
                 );
             }
-        }
-        // superseded by GetDbMonitoringQueryInsights, or a UI-only aggregate
-        for name in [
-            "GetDbMonitoringQueryPlans",
-            "GetDbMonitoringQueryServerMetrics",
-            "GetDbMonitoringBadges",
-        ] {
-            assert!(tools.iter().all(|tool| tool.name != name), "{name}");
         }
         // User changes are opted out of MCP in every edition.
         assert!(tools.iter().all(|tool| tool.name != "UserUpdate"));

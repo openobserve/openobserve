@@ -271,7 +271,7 @@ import { useRouter, useRoute } from "vue-router";
 import dashboardService from "../../services/dashboards.js";
 import axios from "axios";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
-import { validateDashboardJson } from "@/utils/dashboard/panelValidation";
+import { validateImportedDashboardJson } from "@/utils/dashboard/panelValidation";
 import SelectFolderDropdown from "@/components/dashboards/SelectFolderDropdown.vue";
 import useNotifications from "@/composables/useNotifications";
 import AppTabs from "@/components/common/AppTabs.vue";
@@ -567,7 +567,7 @@ export default defineComponent({
                   const convertedSchema = migrateSchema(dashboard);
 
                   // Validate the converted schema before importing
-                  const validationErrors = validateDashboardJson(t, convertedSchema);
+                  const validationErrors = validateImportedDashboardJson(t, convertedSchema);
                   if (validationErrors.length > 0) {
                     const errorMessage = validationErrors.join("; ");
                     results.push({
@@ -688,7 +688,7 @@ export default defineComponent({
             const converted = migrateSchema(dashboard);
 
             // Validate the converted schema before importing
-            const validationErrors = validateDashboardJson(t, converted);
+            const validationErrors = validateImportedDashboardJson(t, converted);
             if (validationErrors.length > 0) {
               const errorMessage = validationErrors.join("; ");
               return Promise.reject({ index, error: errorMessage });
@@ -746,7 +746,7 @@ export default defineComponent({
         const convertedSchema = migrateSchema(oldImportedSchema);
 
         // Validate the converted schema before importing
-        const validationErrors = validateDashboardJson(t, convertedSchema);
+        const validationErrors = validateImportedDashboardJson(t, convertedSchema);
         if (validationErrors.length > 0) {
           const errorMessage = validationErrors.join("; ");
           showErrorNotification(
@@ -846,8 +846,7 @@ export default defineComponent({
         });
       }
 
-      // Comprehensive dashboard validation using validateDashboardJson
-      const validationErrors = validateDashboardJson(t, input);
+      const validationErrors = validateImportedDashboardJson(t, input);
       if (validationErrors.length > 0) {
         validationErrors.forEach((error) => {
           dashboardErrorsToDisplay.value.push({

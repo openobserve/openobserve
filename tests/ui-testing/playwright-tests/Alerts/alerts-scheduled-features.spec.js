@@ -280,7 +280,7 @@ test.describe("Scheduled Alert Features", () => {
         // Navigate to alerts page
         const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
         const org = getOrgIdentifier();
-        await page.goto(`${baseUrl}/web/alerts?org_identifier=${org}`);
+        await page.goto(`${baseUrl}/web/alerts?org_identifier=${org}&state=all`);
         await page.waitForLoadState('domcontentloaded', { timeout: 30000 }).catch(() => {});
         await pm.alertsPage.waitForLoadingOverlayToDisappear();
         testLogger.info('Navigated to alerts page');
@@ -316,30 +316,18 @@ test.describe("Scheduled Alert Features", () => {
 
         testLogger.info('=== PHASE 4: Test refresh button ===');
 
-        const refreshBtn = pm.alertsPage.getAlertDetailsRefreshButtonLocator();
-        const refreshBtnVisible = await refreshBtn.isVisible({ timeout: 3000 }).catch(() => false);
-        if (refreshBtnVisible) {
-            await pm.alertsPage.clickAlertDetailsRefreshButton();
-            await pm.alertsPage.expectAlertDetailsHistorySectionVisible();
-            testLogger.info('Refresh worked, history section still visible');
-        } else {
-            testLogger.info('Refresh button not present on this deployment — skipping refresh test');
-        }
+        await expect(pm.alertsPage.getAlertDetailsRefreshButtonLocator()).toBeVisible({ timeout: 10000 });
+        await pm.alertsPage.clickAlertDetailsRefreshButton();
+        await pm.alertsPage.expectAlertDetailsHistorySectionVisible();
+        testLogger.info('Refresh worked, history section still visible');
 
         testLogger.info('=== PHASE 5: Test copy conditions button ===');
 
-        const copyBtn = pm.alertsPage.getAlertDetailsCopyConditionsButtonLocator();
-        const copyBtnVisible = await copyBtn.isVisible({ timeout: 3000 }).catch(() => false);
-        if (copyBtnVisible) {
-            await pm.alertsPage.clickAlertDetailsCopyButton();
-            const notification = pm.alertsPage.getNotification();
-            const hasNotification = await notification.isVisible({ timeout: 3000 }).catch(() => false);
-            if (hasNotification) {
-                testLogger.info('Copy notification appeared');
-            }
-        } else {
-            testLogger.info('Copy conditions button not visible (alert may not have conditions)');
-        }
+        await expect(pm.alertsPage.getAlertDetailsCopyConditionsButtonLocator()).toBeVisible({ timeout: 10000 });
+        await pm.alertsPage.clickAlertDetailsCopyButton();
+        // common.itemCopiedSuccessfully with alerts.alertDetails.sqlQuery: the API alert is a SQL alert.
+        await expect(pm.alertsPage.getCopySuccessConfirmation('SQL Query Copied Successfully!')).toBeVisible({ timeout: 5000 });
+        testLogger.info('Copy confirmation appeared');
 
         testLogger.info('=== PHASE 6: Close dialog and verify ===');
 
@@ -425,18 +413,14 @@ test.describe("Scheduled Alert Features", () => {
 
         testLogger.info('=== PHASE 3: Verify preview chart is visible ===');
 
-        // The preview chart should now render for SQL mode (PR #10470 change)
-        // Verify the old "not available" message is gone regardless
-        const notAvailableMsg = pm.alertsPage.getPreviewNotAvailableMessage();
-        const msgVisible = await notAvailableMsg.isVisible({ timeout: 3000 });
-        expect(msgVisible).toBe(false);
-        testLogger.info('SQL "not available" message is gone');
-
         // Verify preview chart rendered (PR #10470 enables SQL mode chart preview)
-        const previewChart = pm.alertsPage.getAlertPreviewChartLocator();
-        const chartVisible = await previewChart.isVisible({ timeout: 10000 }).catch(() => false);
-        expect(chartVisible).toBe(true);
+        await expect(pm.alertsPage.getAlertPreviewChartLocator()).toBeVisible({ timeout: 10000 });
         testLogger.info('SQL preview chart is visible');
+
+        // Checked once the chart is up, so a message rendered with it would already be there.
+        await expect(pm.alertsPage.getPreviewNotAvailableMessage()).toHaveCount(0);
+        await expect(pm.alertsPage.getPreviewAwaitingQueryPlaceholder()).toHaveCount(0);
+        testLogger.info('SQL "not available" message is gone');
 
         testLogger.info('=== PHASE 4: Clean up - go back ===');
         await pm.alertsPage.clickBackButton();
@@ -484,21 +468,11 @@ test.describe("Scheduled Alert Features", () => {
         // Set trigger_condition BEFORE running any query so that when chart data
         // arrives, handleChartDataUpdate can evaluate instead of returning early.
         // The "Alert if" row is auto-rendered in v3 for scheduled alerts.
-        const alertIfRow = pm.alertsPage.getAlertIfRowLogsLocator();
-        const rowVisible = await alertIfRow.isVisible({ timeout: 5000 }).catch(() => false);
-
-        if (rowVisible) {
-            // Set threshold operator — QueryConfig.vue uses an OSelect with auto-derived
-            // -trigger / -popover / -option data-tests (post-OSelect-migration).
-            await pm.alertsPage.setAlertIfOperator('>=');
-            testLogger.info('Set threshold operator to >=');
-
-            // Set threshold value — OInput exposes data-test=alert-trigger-threshold-input-field
-            await pm.alertsPage.setAlertIfThreshold(1);
-            testLogger.info('Set threshold value to 1');
-        } else {
-            testLogger.info('Alert if row not found — skipping threshold setup; preview may not evaluate');
-        }
+        await expect(pm.alertsPage.getAlertIfRowLogsLocator()).toBeVisible({ timeout: 10000 });
+        await pm.alertsPage.setAlertIfOperator('>=');
+        testLogger.info('Set threshold operator to >=');
+        await pm.alertsPage.setAlertIfThreshold(1);
+        testLogger.info('Set threshold value to 1');
 
         testLogger.info('=== PHASE 3: Switch to SQL tab, enter query, and run ===');
 
@@ -516,9 +490,8 @@ test.describe("Scheduled Alert Features", () => {
         const statusText = await pm.alertsPage.getEvaluationStatusText();
         testLogger.info('Evaluation status indicator visible', { text: statusText });
 
-        // Should contain either "Would Trigger" or "Would Not Trigger" (case-insensitive)
-        const hasExpectedText = /would trigger/i.test(statusText) || /would not trigger/i.test(statusText);
-        expect(hasExpectedText).toBe(true);
+        // COUNT(*) returns one row, which meets ">= 1", so alerts.verdict.fires (48e220f385) is the only right verdict.
+        expect(statusText).toMatch(/^Would alert now: /);
         testLogger.info('Status indicator has expected text');
 
         testLogger.info('=== PHASE 5: Clean up - go back ===');
@@ -547,34 +520,31 @@ test.describe("Scheduled Alert Features", () => {
         // The "Alert if" condition row is auto-created in v3, so no "Add Condition" click needed.
         await pm.alertsPage.enableAggregation();
 
-        // Verify group-by section appeared (v-if="selectedFunction !== 'total_events'")
+        // The "Per" row is always offered since #17703 (a total picked per group becomes a count), so it shows here.
         const groupByLabel = pm.alertsPage.getGroupByLabel().first();
         await expect(groupByLabel).toBeVisible({ timeout: 5000 });
-        testLogger.info('Aggregation ON: Group By section visible');
+        testLogger.info('Aggregation ON: Per (group by) row visible');
 
-        // Add a group-by field so that "Having groups" section appears
-        // (v-if="selectedFunction !== 'total_events' && hasLogGroupByFields")
-        // QueryConfig.vue uses OSelect post-migration with a per-index data-test.
-        await pm.alertsPage.addFirstGroupByField();
-        testLogger.info('Added group-by field');
-
-        // Verify aggregation threshold section appeared (i18n: "alerts.queryConfig.havingGroups" = "Having groups")
+        // A measure swaps the plain count threshold for the measure's own threshold.
         const aggThresholdLabel = pm.alertsPage.getAggregationThresholdLabel().first();
+        const countThreshold = pm.alertsPage.getCountThresholdOperatorLocator();
         await expect(aggThresholdLabel).toBeVisible({ timeout: 5000 });
-        testLogger.info('Aggregation ON: Threshold section visible');
+        await expect(countThreshold).toBeHidden();
+        testLogger.info('Aggregation ON: measure threshold visible');
+
+        // A group-by brings the "how many alerts the groups send" question (formerly "Having groups").
+        await pm.alertsPage.addFirstGroupByField();
+        await expect(pm.alertsPage.getGroupQuestionRowLocator()).toBeVisible({ timeout: 5000 });
+        testLogger.info('Added group-by field; the per-group question shows');
 
         testLogger.info('=== PHASE 3: Disable aggregation via function dropdown ===');
 
-        // Select "total events" from the function dropdown to disable aggregation
         await pm.alertsPage.disableAggregation();
 
-        // Verify group-by section disappeared (hidden when function === 'total_events')
-        await expect(groupByLabel).not.toBeVisible({ timeout: 5000 });
-        testLogger.info('Aggregation OFF: Group By section hidden');
-
-        // Verify aggregation threshold section disappeared
-        await expect(aggThresholdLabel).not.toBeVisible({ timeout: 5000 });
-        testLogger.info('Aggregation OFF: Threshold section hidden');
+        // Total events goes back to the plain count threshold.
+        await expect(aggThresholdLabel).toBeHidden({ timeout: 5000 });
+        await expect(countThreshold).toBeVisible({ timeout: 5000 });
+        testLogger.info('Aggregation OFF: measure threshold replaced by the count threshold');
 
         testLogger.info('=== PHASE 4: Clean up - go back ===');
         await pm.alertsPage.clickBackButton();

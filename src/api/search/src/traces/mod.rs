@@ -42,7 +42,7 @@ pub use openobserve_core::traces::{
     agent_signals::{compare_agent_versions, get_agent_signals},
     service_graph,
 };
-use openobserve_core::{auth::UserEmail, traces};
+use openobserve_core::{auth::UserEmail, authz::unavailable::AuthzUnavailable, traces};
 use tracing::{Instrument, Span};
 
 use crate::{
@@ -88,6 +88,31 @@ pub(crate) async fn check_stream_permissions(
     {
         let _ = (org_id, stream_name, user_id);
         None
+    }
+}
+
+/// [`check_stream_permissions`] as a typed answer, for callers that filter instead of respond.
+pub(crate) async fn try_stream_permitted(
+    org_id: &str,
+    stream_name: &str,
+    user_id: &str,
+) -> Result<bool, AuthzUnavailable> {
+    #[cfg(feature = "enterprise")]
+    {
+        return openobserve_core::authz::try_check_stream_permissions(
+            stream_name,
+            org_id,
+            user_id,
+            &StreamType::Traces,
+            openobserve_core::authz::StreamPermissionResourceType::Search,
+        )
+        .await;
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, stream_name, user_id);
+        Ok(true)
     }
 }
 
@@ -262,25 +287,24 @@ pub async fn get_latest_traces(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/latest",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = check_stream_permissions(&org_id, &stream_name, user_id).await {
@@ -305,6 +329,7 @@ pub async fn get_latest_traces(
         stream_name,
         user_id.to_string(),
         trace_id.clone(),
+        plan.options.cache,
     );
     let result = match list::run(&context, &plan).instrument(http_span).await {
         Ok(result) => result,
@@ -379,24 +404,24 @@ pub async fn get_latest_traces_stream(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/latest_stream",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = check_stream_permissions(&org_id, &stream_name, user_id).await {
@@ -416,7 +441,13 @@ pub async fn get_latest_traces_stream(
         Ok(plan) => plan,
         Err(response) => return response,
     };
-    let context = list::TraceSearchContext::new(org_id, stream_name, user_id.to_string(), trace_id);
+    let context = list::TraceSearchContext::new(
+        org_id,
+        stream_name,
+        user_id.to_string(),
+        trace_id,
+        plan.options.cache,
+    );
     list::stream_response(context, plan, http_span)
 }
 
@@ -485,7 +516,7 @@ mod tests {
                 call.contains(sql),
                 "{handler} must authorize the SQL it runs"
             );
-            if let Some(search) = body.find("cache::search(") {
+            if let Some(search) = body.find("search_service::search(") {
                 assert!(check < search, "{handler} must authorize before searching");
             }
         }

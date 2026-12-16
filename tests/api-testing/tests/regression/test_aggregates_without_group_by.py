@@ -78,6 +78,7 @@ NUMERIC_AGGREGATES = [
     pytest.param("regr_slope(y, x)", 2.0, id="regr_slope"),
     pytest.param("bit_or(bits)", 15, id="bit_or"),
     pytest.param("bit_and(bits)", 0, id="bit_and"),
+    pytest.param("percentile_cont(0.5) WITHIN GROUP (ORDER BY x)", 4.5, id="percentile_cont_within_group"),
 ]
 
 

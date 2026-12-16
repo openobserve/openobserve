@@ -15,7 +15,8 @@
 
 const NO_ENTRANCE = { animationDuration: 0, animationDurationUpdate: 0 };
 
-/** Zeroes the entrance and update durations at the root and on every series, leaving hover state animation alone. */
+/** Zeroes the entrance and update durations at the root and on each series, leaving hover state animation alone.
+ * Trees keep a 1 ms update and treemaps switch animation off, as noted below. */
 export const withoutEntrance = (options: Record<string, unknown>): Record<string, unknown> => {
   const { series } = options;
   // A series' own duration overrides the root one, so each series is zeroed too.
@@ -24,6 +25,10 @@ export const withoutEntrance = (options: Record<string, unknown>): Record<string
     // A treemap stuck at a 0 update duration never lands a zoom; switched off, it draws every render and zoom at once.
     if ((entry as { type?: unknown }).type === "treemap") {
       return { ...entry, ...NO_ENTRANCE, animation: false };
+    }
+    // ECharts' tree throws when a removed parent leaves at 0 ms, before its child edges, and stops the redraw.
+    if ((entry as { type?: unknown }).type === "tree") {
+      return { ...entry, ...NO_ENTRANCE, animationDurationUpdate: 1 };
     }
     return { ...entry, ...NO_ENTRANCE };
   };

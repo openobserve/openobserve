@@ -15,23 +15,8 @@
 
 import { orgKey } from "@/composables/query/keys";
 
-/** `all` is the invalidation scope; the rest are entries beneath it. */
 export const secretKeys = {
   all: (org: string) => orgKey(org, "settings", "secrets"),
-  list: (org: string, kind: string, deleted = false) =>
-    orgKey(org, "settings", "secrets", "list", kind, deleted ? "deleted" : "active"),
-  picker: (org: string, usableBy: string, consumerId: string, q = "", locations = "") =>
-    orgKey(org, "settings", "secrets", "picker", usableBy, consumerId, q, locations),
-  consumers: (org: string, type: string) => orgKey(org, "settings", "secrets", "consumers", type),
-  status: (org: string) => orgKey(org, "settings", "secrets", "status"),
-  prescan: (org: string) => orgKey(org, "settings", "secrets", "prescan"),
-  detail: (org: string, id: string) => orgKey(org, "settings", "secrets", "detail", id),
-  usage: (org: string, id: string) => orgKey(org, "settings", "secrets", "usage", id),
-  grants: (org: string, id: string) => orgKey(org, "settings", "secrets", "grants", id),
-  createGrants: (org: string) => orgKey(org, "settings", "secrets", "createGrants"),
-  metaStatus: () => orgKey("_meta", "settings", "secrets", "metaStatus"),
+  list: (org: string) => orgKey(org, "settings", "secrets", "list"),
   backends: (org: string) => orgKey(org, "settings", "secrets", "backends"),
-  environments: (org: string) => orgKey(org, "settings", "secrets", "environments"),
-  backendIdentity: (org: string, id: string) =>
-    orgKey(org, "settings", "secrets", "backends", id, "identity"),
 };

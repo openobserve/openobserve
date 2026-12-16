@@ -20,45 +20,70 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section v-if="loading || report" class="flex flex-col gap-2" data-test="oncall-report-card">
-    <div class="flex flex-wrap items-baseline gap-x-2">
-      <OText variant="card-title">{{ t("oncall.reportTitle") }}</OText>
-      <span v-if="report" class="text-text-secondary text-xs">
-        <template v-if="report.model">{{ raw(report.model) }} · </template>
-        <OTimeCell :value="report.generated_at" unit="us" />
-      </span>
-    </div>
-
-    <div>
-      <div v-if="loading" class="flex flex-col gap-2" data-test="oncall-report-loading">
-        <OSkeleton type="text" class="h-4 w-1/2" />
-        <OSkeleton type="text" class="h-4 w-5/6" />
-        <OSkeleton type="text" class="h-4 w-2/3" />
+  <section v-if="loading || report" class="flex flex-col gap-4" data-test="oncall-report-card">
+    <div class="flex items-center gap-2">
+      <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <OText variant="card-title">{{ t("oncall.reportTitle") }}</OText>
+        <span v-if="report" class="text-text-secondary text-xs">
+          <template v-if="report.model">{{ raw(report.model) }} · </template>
+          <span data-test="oncall-report-snapshot"
+            >{{ t("oncall.reportAtTime") }}{{ raw(" · ")
+            }}<OTimeCell :value="report.generated_at" unit="us"
+          /></span>
+        </span>
       </div>
-
-      <!-- eslint-disable-next-line vue/no-v-html -- sanitized by renderRcaReport -->
-      <div v-else class="report-body text-text-body text-sm" v-html="rendered"></div>
+      <OButton
+        v-if="report"
+        variant="ghost"
+        size="icon-xs"
+        icon-left="content-copy"
+        :aria-label="t('common.copyToClipboard')"
+        data-test="oncall-report-copy"
+        @click="copyReport"
+      />
     </div>
+
+    <div v-if="loading" class="flex flex-col gap-2" data-test="oncall-report-loading">
+      <OSkeleton type="text" class="h-4 w-1/2" />
+      <OSkeleton type="text" class="h-4 w-5/6" />
+      <OSkeleton type="text" class="h-4 w-2/3" />
+    </div>
+
+    <OnCallReportView v-else-if="parsed" :report="parsed" />
+
+    <!-- eslint-disable-next-line vue/no-v-html -- sanitized by renderRcaReport -->
+    <div v-else class="report-body text-text-body text-sm" v-html="rendered"></div>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 
+import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import OnCallReportView from "@/components/oncall/report/OnCallReportView.vue";
 import type { OnCallResponseReport } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { copyToClipboard } from "@/utils/clipboard";
 import { renderRcaReport } from "@/utils/incidents/rcaReportMarkdown";
+import { parseReport } from "@/utils/oncall/reportSections";
 
 const props = defineProps<{ report: OnCallResponseReport | null; loading?: boolean }>();
 
 const { t } = useI18nTyped();
 
+// A report outside the agent's usual shape renders as plain markdown rather than half-parsed.
+const parsed = computed(() => (props.report?.report ? parseReport(props.report.report) : null));
+
 // The incident drawer's renderer, so one report reads the same whichever subject
 // carried it, with the same code escaping, link policy and verdict-fence removal.
 const rendered = computed(() => (props.report?.report ? renderRcaReport(props.report.report) : ""));
+
+const copyReport = async () => {
+  if (props.report?.report) await copyToClipboard(props.report.report, t);
+};
 </script>
 
 <style scoped>

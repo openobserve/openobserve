@@ -323,6 +323,57 @@ describe("OTableBodyCell focusToolbar", () => {
 
 describe("OTableBodyCell hover toolbar lifecycle", () => {
   const toolbar = () => document.body.querySelector<HTMLElement>(".o2-table-cell-hover-actions");
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 150));
+    await flushPromises();
+  };
+  const hover = async (td: Element) => {
+    td.dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    await flushPromises();
+  };
+  // The action closes the toolbar through the slot's `close`, as the Logs Add to chat does.
+  const renderClosing = (props: Record<string, unknown> = {}) => {
+    wrapper = mount(OTable, {
+      props: { columns, data: rows, rowKey: "id", pagination: "none", sorting: "none", ...props },
+      slots: {
+        "cell-hover-actions": ({ close }: { close: () => void }) =>
+          h("button", { type: "button", "data-test": "act", onClick: close }, "act"),
+      },
+      attachTo: document.body,
+    });
+  };
+
+  it("closes on the slot's close() once an action ran", async () => {
+    renderClosing();
+    await flushPromises();
+    await hover(document.querySelector("tbody td")!);
+    toolbar()!.querySelector<HTMLElement>('[data-test="act"]')!.click();
+    await settle();
+    expect(toolbar()).toBeNull();
+  });
+
+  it("hands focus back to the cell without reopening when close() runs from inside the toolbar", async () => {
+    renderClosing({ focusToolbar: true });
+    await flushPromises();
+    const cell = document.querySelector<HTMLElement>("td[data-o2-focus-cell]")!;
+    cell.focus();
+    await flushPromises();
+    const action = toolbar()!.querySelector<HTMLElement>('[data-test="act"]')!;
+    action.focus();
+    action.click();
+    await settle();
+    expect(document.activeElement).toBe(cell);
+    expect(toolbar()).toBeNull();
+  });
+
+  it("stays open after an action that does not call close()", async () => {
+    render();
+    await flushPromises();
+    await hover(document.querySelector("tbody td")!);
+    toolbar()!.querySelector<HTMLElement>('[data-test="act-1"]')!.click();
+    await settle();
+    expect(toolbar()).not.toBeNull();
+  });
 
   it("drops the teleported toolbar when a kept-alive page is left", async () => {
     const shown = ref(true);
@@ -360,5 +411,53 @@ describe("OTableBodyCell hover toolbar lifecycle", () => {
     await nextTick();
     await flushPromises();
     expect(toolbar()).toBeNull();
+  });
+});
+
+describe("OTableBodyCell hover toolbar under the sticky header", () => {
+  const toolbar = () => document.body.querySelector<HTMLElement>(".o2-table-cell-hover-actions");
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+
+  // Row 1 sits right under a header ending at y=100, so the bar has no room above it.
+  const placeOnFirstRow = async (props: Record<string, unknown>) => {
+    const spy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.classList.contains("o2-table-cell-hover-actions")) return rect(0, 0, 60, 30);
+      if (this.tagName === "THEAD") return rect(0, 60, 400, 40);
+      if (this.tagName === "TD") return rect(200, 100, 100, 30);
+      return rect(0, 0, 0, 0);
+    });
+    const width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+    try {
+      render(props);
+      await flushPromises();
+      document
+        .querySelector("tbody td")!
+        .dispatchEvent(new MouseEvent("mouseenter", { clientX: 250, clientY: 110 }));
+      await flushPromises();
+      return toolbar()!;
+    } finally {
+      spy.mockRestore();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    }
+  };
+
+  it("flips below the cell by default, as every other table keeps doing", async () => {
+    const bar = await placeOnFirstRow({});
+    expect(bar.style.transform).toBe("translate(-50%, 0)");
+    expect(parseFloat(bar.style.top)).toBe(130);
+  });
+
+  it("sits beside the cell on its own row with cellActionsInRow, never over the next row", async () => {
+    const bar = await placeOnFirstRow({ cellActionsInRow: true });
+    expect(bar.style.transform).toBe("translate(0, -50%)");
+    expect(parseFloat(bar.style.top)).toBe(115);
+    expect(parseFloat(bar.style.left)).toBe(300);
+    expect(bar.querySelector('[data-test^="o2-table-cell-hover-arrow-"]')?.className).toContain(
+      "hidden",
+    );
   });
 });

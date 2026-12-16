@@ -174,9 +174,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <div class="px-2 pt-1 pb-1.5" role="presentation">
           <div class="text-text-secondary text-2xs">{{ t("profiles.function") }}</div>
-          <OTruncatedText class="text-text-body max-w-64 font-mono text-xs font-medium">{{
-            menu.block.name
-          }}</OTruncatedText>
+          <OTruncatedText
+            as="div"
+            class="text-text-body max-w-64 font-mono text-xs leading-5 font-medium"
+            :tooltip="menuNameTooltip"
+            >{{ menu.block.name }}</OTruncatedText
+          >
         </div>
         <FlameFunctionMenuItems
           :name="menu.block.name"
@@ -252,7 +255,7 @@ import { cssToken } from "@/utils/theme";
 import { paletteIndexFor } from "./flameGraphPackage";
 import { useFlameZoomHint } from "./useFlameZoomHint";
 import { parseColor } from "@/lib/styles/tokens/colorMath";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useThemeRevision } from "@/composables/useTheme";
 import useBreakpoint from "@/composables/useBreakpoint";
 
@@ -378,6 +381,9 @@ const BLOCK_PADDING = 2;
 const MAX_DRAWN_ROWS = 250;
 // Bounds the dimmed caller rows so the drawn rows per view stay bounded at any focus depth.
 const MAX_ANCESTOR_ROWS = 25;
+// OTooltip has no height cap, so a generated name of thousands of characters would run off screen;
+// Copy function name still copies the whole name.
+const MAX_MENU_TOOLTIP_CHARS = 500;
 const tokenColor = (token: string, fallbackToken: string) =>
   cssToken(token, cssToken(fallbackToken, ""));
 
@@ -664,6 +670,12 @@ const measureFillable = () => {
   fillableHeight.value = Math.max(0, root.clientHeight - (options?.offsetHeight ?? 0));
 };
 
+const menuNameTooltip = computed(() => {
+  const name = menu.value?.block.name ?? "";
+  return raw(
+    name.length > MAX_MENU_TOOLTIP_CHARS ? `${name.slice(0, MAX_MENU_TOOLTIP_CHARS)}…` : name,
+  );
+});
 const menuStyle = computed(() => {
   if (!menu.value) return undefined;
   return { left: `${menu.value.x}px`, top: `${menu.value.y}px` };

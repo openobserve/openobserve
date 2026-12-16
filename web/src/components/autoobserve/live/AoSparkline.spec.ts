@@ -96,8 +96,18 @@ describe("AoSparkline", () => {
     expect(w.find(sel("expected")).exists()).toBe(true);
     expect(w.get(sel("band")).attributes("d")?.match(/Z/g)).toHaveLength(2);
     expect(w.findAll(sel("highlight"))).toHaveLength(1);
+    // The band is masked out under the shaded span, so the two never stack.
+    expect(w.get(sel("band")).attributes("mask")).toMatch(/^url\(#/);
     const sparse = draw({ band: [0, 2].map((t) => ({ t, lower: 8, upper: 16 })) });
     expect(sparse.get(sel("band")).attributes("d")?.match(/Z/g)).toHaveLength(2);
+    expect(sparse.get(sel("band")).attributes("mask")).toBeUndefined();
+  });
+
+  it("fits the scale to the data, clipping a band that reaches above it", () => {
+    const w = draw({ band: [0, 4].map((t) => ({ t, lower: 0, upper: 300 })) });
+    // The peak (30) sits at the top edge (y 12), and the band's top is clipped there too.
+    expect(w.findAll("path[stroke='currentColor']")[0].attributes("d")).toContain(",12.00");
+    expect(w.get(sel("band")).attributes("d")).toMatch(/^M2\.00,12\.00 /);
   });
 });
 

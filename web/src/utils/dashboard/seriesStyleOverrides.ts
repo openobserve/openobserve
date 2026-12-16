@@ -219,7 +219,7 @@ const moveToHiddenAxis = (options: any, series: any[]) => {
 export const applySeriesStyleOverrides = (options: any, panelSchema: any): void => {
   const panelType = panelSchema?.type;
   if (!SERIES_STYLE_CHART_TYPES.has(panelType) || !Array.isArray(options?.series)) return;
-  const lookup = createSeriesOverrideLookup(panelSchema?.config);
+  const lookup = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
   if (!lookup.active) return;
   const showSymbolDefault = panelSchema?.config?.show_symbol ?? false;
   const panelLineWidth = lineThicknessOf(panelSchema?.config);

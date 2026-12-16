@@ -47,10 +47,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
         <span
           v-if="row.stream"
-          class="text-text-secondary max-w-[16rem] truncate text-sm"
+          class="text-text-secondary inline-flex max-w-[16rem] min-w-0 items-center gap-1 text-sm"
           data-test="autoobserve2-paged-stream"
-          >· {{ row.stream }}</span
         >
+          <OIcon name="database" size="xs" class="shrink-0" />
+          <span class="min-w-0 truncate">{{ row.stream }}</span>
+        </span>
         <OTag
           type="severity"
           :value="row.severity"

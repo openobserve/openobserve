@@ -632,6 +632,24 @@ describe("AddToDashboard — error handling in addPanelToDashboard", () => {
     expect(mockShowErrorNotification).toHaveBeenCalled();
   });
 
+  it("shows the error, not success, and stays put when the tab is no longer in the dashboard", async () => {
+    const message = "This tab no longer exists on the dashboard. Pick another tab and try again.";
+    mockAddPanel.mockRejectedValue(new Error(message));
+    const wrapper = createWrapper();
+    await flushPromises();
+
+    wrapper.vm.selectedDashboard = "dash-1";
+    wrapper.vm.activeTabId = "discarded-tab";
+
+    await wrapper.vm.onSubmit({ panelTitle: "Panel" });
+    await flushPromises();
+
+    expect(mockShowErrorNotification).toHaveBeenCalledWith(message);
+    expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(wrapper.emitted("update:open")).toBeFalsy();
+  });
+
   it("calls showConfictErrorNotificationWithRefreshBtn on 409 conflict", async () => {
     mockAddPanel.mockRejectedValue({
       response: { status: 409, data: { message: "Conflict detected" } },

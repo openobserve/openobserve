@@ -64,7 +64,7 @@ pub enum Reads {
 }
 
 /// On NATS the meta KV lives apart from the SQL tables, so no SQL transaction can include it.
-pub(crate) fn kv_outside_orm() -> bool {
+pub fn kv_outside_orm() -> bool {
     MetaStore::from(get_config().common.meta_store.as_str()) == MetaStore::Nats
 }
 

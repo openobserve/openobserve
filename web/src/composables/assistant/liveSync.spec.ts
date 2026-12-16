@@ -291,6 +291,31 @@ describe("live sync", () => {
     expect(a.live.applied("o1")).toBe(9);
   });
 
+  it("keeps one read in flight while newer chat-list versions arrive", async () => {
+    const a = new Tab(browser, {});
+    await flush();
+    let finish: () => void = () => undefined;
+    a.read.mockImplementationOnce(
+      (org) =>
+        new Promise<void>((resolve) => {
+          finish = () => {
+            a.applied.set(org, 1);
+            resolve();
+          };
+        }),
+    );
+    browser.last.send({ v: 1, k: "hello", versions: { o1: 1 }, refused: [], degraded: false });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS);
+    browser.last.send({ v: 1, k: "version", org: "o1", version: 2 });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS);
+    expect(a.read).toHaveBeenCalledTimes(1);
+
+    finish();
+    await flush();
+    expect(a.read).toHaveBeenCalledTimes(2);
+    expect(a.live.applied("o1")).toBe(2);
+  });
+
   it("keeps reading on a timer when every reread came back behind", async () => {
     const a = new Tab(browser, {});
     await flush();

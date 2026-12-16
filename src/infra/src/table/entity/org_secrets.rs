@@ -13,44 +13,34 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! `SeaORM` Entity for the `org_secrets` table.
+//! `SeaORM` Entity for org_secrets: one org secret's metadata, never its value.
+
+use std::fmt;
 
 use sea_orm::entity::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "org_secrets")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
     pub org_id: String,
     pub name: String,
-    pub kind: String,
-    #[sea_orm(column_type = "Text")]
     pub description: String,
-    #[sea_orm(column_type = "Text")]
+    /// `local` or `pointer`.
+    pub source: String,
+    /// Org-DEK ciphertext of a local value; `''` for a pointer.
+    pub ciphertext: Ciphertext,
+    pub backend_id: String,
+    pub locator: String,
+    pub version: String,
+    pub json_key: String,
+    /// JSON array of allowlist entries, parsed in Rust.
     pub allowed_hosts: String,
-    pub pin_mode: PinMode,
-    #[sea_orm(column_type = "Text")]
-    pub pin_override_reason: String,
-    pub pin_override_by: String,
-    pub pin_override_at: i64,
-    pub private_locations: PrivateLocations,
-    #[sea_orm(column_type = "Text")]
-    pub private_locations_reason: String,
-    pub private_locations_by: String,
-    pub private_locations_at: i64,
-    pub state: String,
-    pub policy_rev: String,
-    pub policy_version: i64,
-    pub policy_stamp: i64,
-    pub origin_region: String,
     pub created_by: String,
     pub updated_by: String,
     pub created_at: i64,
     pub updated_at: i64,
-    pub deleted_at: i64,
-    pub purge_after: i64,
-    pub purged_at: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -58,26 +48,29 @@ pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumIter, DeriveActiveEnum)]
-#[sea_orm(rs_type = "String", db_type = "String(StringLen::N(16))")]
-pub enum PinMode {
-    #[sea_orm(string_value = "none")]
-    None,
-    #[sea_orm(string_value = "hosts")]
-    Hosts,
-    #[sea_orm(string_value = "any")]
-    Any,
-    #[sea_orm(string_value = "legacy")]
-    Legacy,
+/// A sealed value or credential column; its `Debug` never prints the text.
+#[derive(Clone, Default, PartialEq, Eq, DeriveValueType)]
+#[sea_orm(column_type = "Text")]
+pub struct Ciphertext(pub String);
+
+impl Ciphertext {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumIter, DeriveActiveEnum)]
-#[sea_orm(rs_type = "String", db_type = "String(StringLen::N(16))")]
-pub enum PrivateLocations {
-    #[sea_orm(string_value = "off")]
-    Off,
-    #[sea_orm(string_value = "on")]
-    On,
-    #[sea_orm(string_value = "legacy")]
-    Legacy,
+impl fmt::Debug for Ciphertext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Ciphertext(..)")
+    }
+}
+
+impl From<String> for Ciphertext {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
 }

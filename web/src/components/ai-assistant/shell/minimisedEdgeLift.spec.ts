@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { liftOverBottomBar } from "./minimisedEdgeLift";
+import { liftOverBottomBar, placeTab, type WindowSpan } from "./minimisedEdgeLift";
 
 const VIEWPORT = 800;
 
@@ -74,5 +74,45 @@ describe("liftOverBottomBar", () => {
     const content = node("div", rect(0, 0, 1280, VIEWPORT));
     const pager = node("button", rect(1100, 770, 32, 24), content);
     expect(liftOverBottomBar(FOOTPRINT, VIEWPORT, hitTest([content, pager]), null)).toBe(30);
+  });
+
+  it("rises above a table footer that ends in the page card's gutter, not just its pager button", () => {
+    const table = node("div", rect(0, 300, 1280, 492));
+    const footer = node("div", rect(0, 750, 1280, 42), table);
+    const next = node("button", rect(1100, 758, 28, 28), footer);
+    expect(liftOverBottomBar(FOOTPRINT, VIEWPORT, hitTest([table, footer, next]), null)).toBe(50);
+  });
+
+  it("clears only the control when its card ends above the page card's gutter", () => {
+    const card = node("div", rect(900, 560, 380, 222));
+    const action = node("button", rect(1100, 748, 28, 28), card);
+    expect(liftOverBottomBar(FOOTPRINT, VIEWPORT, hitTest([card, action]), null)).toBe(52);
+  });
+});
+
+describe("placeTab", () => {
+  const TAB = { end: 96, width: 56, height: 24, inset: 8 };
+  const SCREEN = { width: 1280, height: 800 };
+  // A window in the bottom-end corner, 28 rem wide and inset 0.5 rem.
+  const CORNER: WindowSpan = { near: 8, far: 456, top: 216, bottom: 792 };
+
+  it("rests where it is when no window covers its spot", () => {
+    const placed = placeTab(TAB, SCREEN, [{ ...CORNER, bottom: 400 }], () => 0);
+    expect(placed).toEqual({ shift: 0, lift: 0 });
+  });
+
+  it("steps toward the start past a window over its spot, lifting over the bar there", () => {
+    const liftAt = (end: number) => (end === 96 ? 0 : 12);
+    expect(placeTab(TAB, SCREEN, [CORNER], liftAt)).toEqual({ shift: 368, lift: 12 });
+  });
+
+  it("steps past a second window that sits beside the first", () => {
+    const beside: WindowSpan = { near: 470, far: 900, top: 400, bottom: 792 };
+    expect(placeTab(TAB, SCREEN, [beside, CORNER], () => 0)).toEqual({ shift: 812, lift: 0 });
+  });
+
+  it("stays put when no spot on screen is clear", () => {
+    const wide: WindowSpan = { near: 8, far: 1240, top: 216, bottom: 792 };
+    expect(placeTab(TAB, SCREEN, [wide], () => 4)).toEqual({ shift: 0, lift: 4 });
   });
 });

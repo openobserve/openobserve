@@ -18,7 +18,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import type { InlineNoticeEmits, InlineNoticeProps } from "./OInlineNotice.types";
+import type {
+  InlineNoticeEmits,
+  InlineNoticeProps,
+  InlineNoticeSlots,
+} from "./OInlineNotice.types";
 
 const props = withDefaults(defineProps<InlineNoticeProps>(), {
   variant: "warning",
@@ -29,6 +33,10 @@ const props = withDefaults(defineProps<InlineNoticeProps>(), {
 });
 
 const emit = defineEmits<InlineNoticeEmits>();
+defineSlots<InlineNoticeSlots>();
+
+const BUTTON_CLASS =
+  "focus-visible:outline-focus-ring-accent rounded-default shrink-0 cursor-pointer font-medium whitespace-nowrap underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid";
 
 const isError = computed(() => props.variant === "error");
 </script>
@@ -54,14 +62,16 @@ const isError = computed(() => props.variant === "error");
     />
     <span v-if="wrap" class="min-w-0 wrap-anywhere">{{ text }}</span>
     <OTruncatedText v-else class="min-w-0">{{ text }}</OTruncatedText>
-    <button
-      v-if="actionLabel"
-      type="button"
-      class="focus-visible:outline-focus-ring-accent rounded-default shrink-0 cursor-pointer font-medium whitespace-nowrap underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
-      :data-test="actionDataTest"
-      @click="emit('action', $event)"
-    >
-      {{ actionLabel }}
-    </button>
+    <slot name="action" :button-class="BUTTON_CLASS">
+      <button
+        v-if="actionLabel"
+        type="button"
+        :class="BUTTON_CLASS"
+        :data-test="actionDataTest"
+        @click="emit('action', $event)"
+      >
+        {{ actionLabel }}
+      </button>
+    </slot>
   </span>
 </template>

@@ -967,6 +967,30 @@ describe("handleSearchClose", () => {
     expect(state.loading).toBe(false);
     expect(saveCurrentStateToCache).toHaveBeenCalled();
   });
+
+  it("keeps a stream cut before [[DONE]] partial and out of the cache", () => {
+    const { state, handlers, saveCurrentStateToCache, removeTraceId } = makeHandlers();
+    state.loading = true;
+
+    handlers.handleSearchClose({ traceId: "t1" }, { type: "end", traceId: "t1", partial: true });
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(true);
+    expect(removeTraceId).toHaveBeenCalledWith("t1");
+    expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+
+  it("marks a stream that reached [[DONE]] complete and caches it", () => {
+    const { state, handlers, saveCurrentStateToCache } = makeHandlers();
+    state.loading = true;
+    state.isPartialData = true;
+
+    handlers.handleSearchClose({ traceId: "t1" }, { type: "end", traceId: "t1", partial: false });
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(false);
+    expect(saveCurrentStateToCache).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ─── handleSearchError ────────────────────────────────────────────────────────

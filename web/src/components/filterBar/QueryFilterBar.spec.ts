@@ -16,6 +16,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { nextTick, ref } from "vue";
+import { createStore } from "vuex";
 import QueryFilterBar from "./QueryFilterBar.vue";
 import { isNumberOrVariable, useFilterBarEditor } from "./useFilterBarEditor";
 import { FILTER_PROFILES } from "./filterProfiles";
@@ -139,6 +140,18 @@ describe("QueryFilterBar", () => {
     expect(segment("level", "operator").text()).toBe("=");
     expect(segment("level", "value").text()).toBe("error");
     expect(rowKeys()).toContain("status");
+  });
+
+  it("leaves the field list closed after a chip when the profile does not chain conditions", async () => {
+    const state = mountBar({ profile: "alert" });
+    await openBar();
+    await type("lev");
+    await press("Enter");
+    await press("Enter");
+    await vi.waitFor(() => expect(rowKeys()).toContain("error"));
+    await press("Enter");
+    expect(sql(state)).toBe("level = 'error'");
+    expect(rowKeys()).toEqual([]);
   });
 
   it("opens the picker when the user types at the caret", async () => {
@@ -296,6 +309,19 @@ describe("QueryFilterBar", () => {
     expect(sql(state)).toBe("level IN ('error', 'warn')");
   });
 
+  it.each([
+    ["Counts cover the last day", "Counts cover the last day"],
+    [undefined, null],
+  ])("a value note %s shows above the value footer as %s", async (valueNote, shown) => {
+    mountBar({ valueNote });
+    await openBar();
+    await clickRow("level");
+    await clickRow("in");
+    await vi.waitFor(() => expect(rowKeys()).toContain("warn"));
+    const note = document.body.querySelector('[data-test="query-filter-bar-value-note"]');
+    expect(note?.textContent?.trim() ?? null).toBe(shown);
+  });
+
   it("ticks several values for is any of and applies them from the footer", async () => {
     const state = mountBar();
     await openBar();
@@ -432,6 +458,19 @@ describe("QueryFilterBar", () => {
       await press("Escape");
       expect(document.body.querySelector('[data-test="query-filter-bar-search"]')).toBeNull();
       expect(sql(state)).toBe("level = 'error' AND status = 1");
+    });
+
+    it.each([
+      ["drops", undefined, false],
+      ["keeps", "alert", true],
+    ])("%s a half-built condition on Escape (profile %s)", async (_, profile, kept) => {
+      mountBar({ profile });
+      await openBar();
+      await clickRow("level");
+      await clickRow("eq");
+      await press("Escape");
+      expect(rows()).toHaveLength(0);
+      expect(wrapper!.find('[data-test="query-filter-bar-draft"]').exists()).toBe(kept);
     });
 
     it("marks the part being edited", async () => {
@@ -692,6 +731,17 @@ describe("QueryFilterBar", () => {
     expect(onChange).not.toHaveBeenCalled();
     await wrapper!.setProps({ layout: "horizontal" });
     expect(wrapper!.find('[data-test^="query-filter-bar-summary-"]').exists()).toBe(false);
+  });
+
+  it("gives the vertical caret its own line for a new chip, never while a chip is edited", async () => {
+    mountBar({ modelValue: parseSqlFilter("level = 'error'")!, layout: "vertical" });
+    const draftRow = () => wrapper!.find('[data-test="query-filter-bar-draft-row"]').exists();
+    await editPart("level", "value");
+    expect(draftRow()).toBe(false);
+    await press("Escape");
+    await wrapper!.find('[data-test="query-filter-bar-add-condition"]').trigger("click");
+    await flushPromises();
+    expect(draftRow()).toBe(true);
   });
 
   it("moves focus to the redrawn fold toggle even when the group id holds a quote", async () => {
@@ -1251,6 +1301,40 @@ describe("a half-built filter when focus leaves the bar (e.g. the Run query butt
     expect(sql(state)).toBe("level IN ('error', 'custom')");
   });
 
+  describe("when the press lands outside while the value list is open", () => {
+    const pressLandsOutside = async () => {
+      wrapper!.findComponent({ name: "OChipInput" }).vm.$emit("close");
+      await flushPromises();
+    };
+
+    it("applies ticked is-any-of values", async () => {
+      const state = mountBar();
+      await openBar();
+      await clickRow("level");
+      await clickRow("in");
+      await vi.waitFor(() => expect(rowKeys()).toContain("warn"));
+      await clickRow("error");
+      await clickRow("warn");
+
+      await pressLandsOutside();
+
+      expect(sql(state)).toBe("level IN ('error', 'warn')");
+    });
+
+    it("applies a typed value that was not confirmed with Enter", async () => {
+      const state = mountBar();
+      await openBar();
+      await type("level");
+      await press("Enter");
+      await press("Enter");
+      await type("error");
+
+      await pressLandsOutside();
+
+      expect(sql(state)).toBe("level = 'error'");
+    });
+  });
+
   it("reverts a half-typed edit of an existing chip when focus leaves", async () => {
     const state = mountBar({ modelValue: parseSqlFilter("level = 'error' AND status = 1")! });
     await editPart("level", "value");
@@ -1285,5 +1369,57 @@ describe("a half-built filter when focus leaves the bar (e.g. the Run query butt
     await press("Escape");
 
     expect(sql(state)).toBe("");
+  });
+});
+
+describe("QueryFilterBar: the time column is not suggested as a field", () => {
+  const timeFields: FilterField[] = [
+    { name: "_timestamp", type: "number" },
+    { name: "event_time", type: "number" },
+    { name: "timestamp_ms", type: "number" },
+    { name: "error_id", type: "string" },
+  ];
+  const mountWithStore = (zoConfig: Record<string, unknown> | undefined, props = {}) => {
+    const state = { tree: emptyFilterGroup() };
+    wrapper = mount(QueryFilterBar, {
+      attachTo: document.body,
+      props: { modelValue: state.tree, fields: timeFields, loadValues: vi.fn(), ...props },
+      global: { plugins: [createStore({ state: { zoConfig } })] },
+    });
+  };
+
+  it("lists every field but _timestamp with no store config at all", async () => {
+    mountBar({ fields: timeFields });
+    await openBar();
+    expect(rowKeys()).toEqual(["event_time", "timestamp_ms", "error_id", "\u0000group"]);
+  });
+
+  it("also drops the configured time column", async () => {
+    mountWithStore({ timestamp_column: "event_time" });
+    await openBar();
+    expect(rowKeys()).toEqual(["timestamp_ms", "error_id", "\u0000group"]);
+  });
+
+  it("keeps timestamp_ms for a matching prefix", async () => {
+    mountWithStore({ timestamp_column: "_timestamp" });
+    await openBar();
+    await type("ti");
+    expect(rowKeys()).toContain("timestamp_ms");
+    expect(rowKeys()).not.toContain("_timestamp");
+  });
+
+  it("still lets the user reach the column by typing its full name", async () => {
+    mountWithStore({ timestamp_column: "_timestamp" });
+    await openBar();
+    await type("_timestamp");
+    expect(rowKeys()).toContain("_timestamp");
+  });
+
+  it("keeps an existing _timestamp chip readable", async () => {
+    const state = { tree: parseSqlFilter("_timestamp > 5")! };
+    mountBar({ fields: timeFields, modelValue: state.tree });
+    expect(wrapper!.find('[data-test="query-filter-bar-chip-_timestamp-field"]').exists()).toBe(
+      true,
+    );
   });
 });

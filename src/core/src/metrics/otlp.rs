@@ -246,7 +246,7 @@ pub async fn handle_otlp_request(
     let mut stream_pipeline_inputs: PipelineInputs<()> = HashMap::new();
 
     // realtime alerts
-    let mut stream_alerts_map: HashMap<String, Vec<alert::Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<std::sync::Arc<alert::Alert>>> = HashMap::new();
     let mut stream_trigger_map: HashMap<String, Option<ingest::StreamTriggers>> = HashMap::new();
 
     let mut partial_success = ExportMetricsPartialSuccess::default();

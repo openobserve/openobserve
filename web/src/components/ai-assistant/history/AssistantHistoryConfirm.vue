@@ -114,7 +114,9 @@ const typed = ref("");
 const server = computed(() => props.mode === "server");
 const capability = useAssistantCapability();
 // A role that cannot read links has none to lose, and its reads would only be refused.
-const linksRead = computed(() => capability.value.canShareRead !== "no");
+const linksRead = computed(
+  () => capability.value.sharing && capability.value.canShareRead !== "no",
+);
 // The links line resolves inline; the dialog never waits on it.
 const chatLinks = useQuery(
   computed(() => ({

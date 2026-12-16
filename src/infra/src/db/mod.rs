@@ -221,6 +221,14 @@ where
     ))
 }
 
+/// Deletes the locks and gate state the removed secret store left in the coordinator.
+pub async fn remove_old_secret_store_keys() -> Result<()> {
+    get_coordinator()
+        .await
+        .delete_if_exists("/secret_store/", true, false)
+        .await
+}
+
 async fn init_super_cluster() -> Box<dyn Db> {
     if get_config().common.local_mode {
         panic!("super cluster is not supported in local mode");

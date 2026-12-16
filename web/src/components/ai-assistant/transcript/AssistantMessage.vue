@@ -23,11 +23,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <p
       v-if="userText"
-      class="bg-assistant-user-bg text-text-body rounded-surface max-w-[80%] min-w-0 px-3.5 py-2 text-sm break-words whitespace-pre-wrap"
+      :id="userTextId"
+      ref="userBubble"
+      :class="[
+        'bg-assistant-user-bg text-text-body rounded-surface max-w-[80%] min-w-0 px-3.5 py-2 text-sm break-words whitespace-pre-wrap',
+        inlineIds.size > 0 ? 'leading-6.5' : '',
+        !userOpen && 'line-clamp-12',
+      ]"
       data-test="assistant-message-text"
     >
-      {{ userText }}
+      <AssistantMentionText :text="userText" :chips="message.chips ?? []" />
     </p>
+    <OButton
+      v-if="userText && (userOpen || userClamped)"
+      variant="ghost-primary"
+      size="xs"
+      :aria-expanded="userOpen ? 'true' : 'false'"
+      :aria-controls="userTextId"
+      data-test="assistant-message-text-toggle"
+      @click="toggleUserText"
+    >
+      {{ userOpen ? t("assistant.message.showLess") : t("assistant.message.showMore") }}
+    </OButton>
     <div v-if="attachments.length" class="flex w-full min-w-0 flex-col gap-1.5">
       <AssistantAttachmentBlock
         v-for="(block, index) in attachments"
@@ -131,11 +148,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AssistantAgentIdentity v-if="agent !== DEFAULT_AGENT" size="meta" :agent="agent" />
       <slot name="versions" />
     </div>
+    <!-- What the answer checked leads it, so the reader weighs the answer knowing its work -->
+    <AssistantQueriesGroup
+      v-if="!live"
+      :message="message"
+      :readonly="readonly"
+      :turn="turn"
+      :in-pane="inPane"
+    />
     <template v-for="item in rendered" :key="item.key">
+      <!-- Until the worker renders a block its text is raw Markdown, so a screen reader hears that it is loading instead -->
+      <span
+        v-if="item.kind === 'markdown' && item.pending"
+        class="sr-only"
+        data-test="assistant-block-pending"
+      >
+        {{ t("assistant.message.loadingAnswer") }}
+      </span>
       <!-- Inline-size containment keeps a 20k-character line from setting the transcript's width; layout and paint containment keep a filling part's repaint inside its block (Q1) -->
       <div
         v-if="item.kind === 'markdown'"
         class="flex min-w-0 flex-col gap-2 contain-inline-size contain-layout contain-paint [overflow-clip-margin:0.25rem]"
+        :aria-busy="item.pending ? 'true' : undefined"
+        :aria-hidden="item.pending ? 'true' : undefined"
         :data-block-id="item.key"
         data-test="assistant-block-text"
       >
@@ -153,18 +188,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :range="turnRange"
           />
           <AssistantMarkdownCode
-            v-else-if="fenceBlock(item.key, part)"
+            v-else-if="fenceBlocks(item.key, part).length"
             :code="part.code"
             :weight="part.code.length"
             :live="item.live"
           >
             <AssistantQueryBlock
-              :block="fenceBlock(item.key, part)!"
-              :is-last="fenceBlock(item.key, part)!.blockId === lastQueryId"
+              v-for="fence in fenceBlocks(item.key, part)"
+              :key="fence.blockId"
+              :block="fence"
+              :is-last="fence.blockId === lastQueryId"
               :readonly="readonly"
               :permissions="permissions"
               :sid="turn?.sid ?? null"
-              :source-step="sourceStepOf(fenceBlock(item.key, part)!)"
+              :source-step="sourceStepOf(fence)"
               :turn-id="turn?.turnId"
               :openable="turn?.openable ?? true"
             />
@@ -197,8 +234,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="item.claims.length && !item.live"
           :claims="item.claims"
           :numbers="claimMap"
-          :available="claimAvailable"
-          :label="claimLabel"
         />
       </div>
       <AssistantPolicyNotice
@@ -264,6 +299,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :turn-id="turn?.turnId"
       :readonly="readonly"
     />
+    <AssistantSources
+      v-if="!live && sources.length"
+      v-model:open="sourcesOpen"
+      :sources="sources"
+      :readonly="readonly"
+      :turn="turn"
+    />
     <OText
       v-if="liveNarration"
       variant="meta"
@@ -274,53 +316,59 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText as="p" :tooltip="false">{{ liveNarration }}</OTruncatedText>
     </OText>
     <slot name="after" />
-    <AssistantQueriesGroup
-      v-if="!live"
-      :message="message"
-      :readonly="readonly"
-      :turn="turn"
-      :unavailable="unavailableClaims"
-      :in-pane="inPane"
-    >
-      <template #line-end>
-        <div
-          :class="[
-            'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
-            $slots.actions &&
-              'md:pointer-fine:[&>[data-test=assistant-msg-actions]:first-child]:-ms-1.5',
-          ]"
-          data-test="assistant-answer-line"
+    <AssistantAnswerEnd v-if="!live" :message="message" :readonly="readonly" :turn="turn">
+      <div
+        :class="[
+          'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
+          $slots.actions &&
+            'md:pointer-fine:[&>[data-test=assistant-msg-actions]:first-child]:-ms-1.5',
+        ]"
+        data-test="assistant-answer-line"
+      >
+        <!-- The facts lead and the hover actions follow, so revealing them never moves the facts -->
+        <AssistantAnswerMeta
+          v-if="!hasFindings"
+          :message="message"
+          :turn="turn"
+          :readonly="readonly"
+        />
+        <component
+          :is="footerRenderer"
+          v-if="footerRenderer && turn"
+          :block="FOOTER_BLOCK"
+          :block-id="`${turnId}:footer`"
+          :message="message"
+          :readonly="readonly"
+          :density="density"
+          :turn="turn"
+        />
+        <time
+          v-if="endedAt"
+          :datetime="endedAt.iso"
+          class="text-text-secondary text-xs leading-5 tabular-nums"
+          data-test="assistant-answer-time"
         >
-          <!-- The facts lead and the hover actions follow, so revealing them never moves the facts -->
-          <AssistantAnswerMeta
-            v-if="!hasFindings"
-            :message="message"
-            :turn="turn"
-            :readonly="readonly"
-          />
-          <component
-            :is="footerRenderer"
-            v-if="footerRenderer && turn"
-            :block="FOOTER_BLOCK"
-            :block-id="`${turnId}:footer`"
-            :message="message"
-            :readonly="readonly"
-            :density="density"
-            :turn="turn"
-          />
-          <time
-            v-if="endedAt"
-            :datetime="endedAt.iso"
-            class="text-text-secondary text-xs leading-5 tabular-nums"
-            data-test="assistant-answer-time"
-          >
-            {{ endedAt.short }}
-            <OTooltip :content="endedAt.full" />
-          </time>
-          <slot name="actions" />
-        </div>
-      </template>
-    </AssistantQueriesGroup>
+          {{ endedAt.short }}
+          <OTooltip :content="endedAt.full" />
+        </time>
+        <slot name="actions" />
+        <AssistantTurnCredits
+          v-if="turn"
+          :message="message"
+          :readonly="readonly"
+          :turn="turn"
+          :separated="!!$slots.actions"
+        />
+      </div>
+    </AssistantAnswerEnd>
+    <OText
+      v-if="!live && unavailableClaims"
+      as="p"
+      variant="meta"
+      data-test="assistant-citations-unavailable"
+    >
+      {{ t("assistant.evidence.noAccessPlain", { n: unavailableClaims }, unavailableClaims) }}
+    </OText>
   </div>
 </template>
 
@@ -430,12 +478,15 @@ export function resetBlockRenderersForTests(): void {
 </script>
 
 <script setup lang="ts">
-import { computed, inject, provide } from "vue";
+import { computed, inject, nextTick, provide, ref, useId } from "vue";
 import { useRouter } from "vue-router";
 
 import AssistantAgentIdentity from "@/components/ai-assistant/agents/AssistantAgentIdentity.vue";
 import { chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
+import AssistantMentionText from "@/components/ai-assistant/context/AssistantMentionText.vue";
+import { inlineMentionIds } from "@/components/ai-assistant/context/mentionTokens";
+import AssistantAnswerEnd from "@/components/ai-assistant/evidence/AssistantAnswerEnd.vue";
 import AssistantAnswerMeta from "@/components/ai-assistant/evidence/AssistantAnswerMeta.vue";
 import AssistantChartCard from "@/components/ai-assistant/evidence/AssistantChartCard.vue";
 import { chartOf } from "@/components/ai-assistant/evidence/chartSeries";
@@ -445,7 +496,15 @@ import AssistantQueriesGroup from "@/components/ai-assistant/evidence/AssistantQ
 import AssistantQueryBlock, {
   type QueryBlock,
 } from "@/components/ai-assistant/evidence/AssistantQueryBlock.vue";
-import { citationName, claimNumbersKey } from "@/components/ai-assistant/evidence/evidenceText";
+import AssistantSources from "@/components/ai-assistant/evidence/AssistantSources.vue";
+import AssistantTurnCredits from "@/components/ai-assistant/evidence/AssistantTurnCredits.vue";
+import {
+  claimNumbersKey,
+  claimSourcesKey,
+  openSourcesKey,
+  sourceTitle,
+  type ClaimSource,
+} from "@/components/ai-assistant/evidence/evidenceText";
 import {
   DEFAULT_AGENT,
   agentName,
@@ -456,8 +515,7 @@ import {
   footerOf,
   rebuildMarkdownTarget,
   buildNavigationRoute,
-  approvalOutcomeOf,
-  approvalTotal,
+  navigationObjectKey,
   parseAttachmentBlocks,
   promptRange,
   windowsOf,
@@ -473,12 +531,16 @@ import OText from "@/lib/core/Typography/OText.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { useIsTruncated } from "@/lib/overlay/Tooltip/useIsTruncated";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ImageAttachment } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { sqlStatements } from "@/utils/assistant/explorerRoutes";
 import { formatElapsed, formatOrgRange, formatOrgTime } from "@/utils/formatters";
 
 import { decisionsAfterProposal } from "@/components/ai-assistant/approvals/approvalText";
+import { approvalOpenKeys } from "@/components/ai-assistant/approvals/approvalOpens";
+import { assistantApprovalsHostKey } from "@/components/ai-assistant/approvals/approvals.types";
 import { narrationLine, narrationOf } from "@/composables/assistant/pure";
 
 import AssistantAttachmentBlock from "./AssistantAttachmentBlock.vue";
@@ -494,7 +556,14 @@ import {
 import { steersAtParagraphEnd } from "./transcriptTurns";
 
 type Rendered =
-  | { kind: "markdown"; key: string; parts: MarkdownPart[]; live: boolean; claims: string[] }
+  | {
+      kind: "markdown";
+      key: string;
+      parts: MarkdownPart[];
+      live: boolean;
+      claims: string[];
+      pending: boolean;
+    }
   | { kind: "policy"; key: string; text: I18nText; policy: PolicyBlockData | null }
   | { kind: "attachment"; key: string; name: string; body: string; hidden?: boolean }
   | { kind: "query"; key: string; block: QueryBlock }
@@ -505,6 +574,8 @@ type Rendered =
       source: "navigation" | "tool" | "markdown";
       copyText: string | null;
       redacted?: boolean;
+      /** The `type:id` the link opens, read from its action. */
+      object?: string;
     }
   | { kind: "registered"; key: string; component: Component; block: ContentBlock };
 type LinkItem = Extract<Rendered, { kind: "link" }>;
@@ -522,6 +593,7 @@ const { t } = useI18nTyped();
 const router = useRouter();
 
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
+const approvals = props.readonly ? null : inject(assistantApprovalsHostKey, null);
 // The full page lists the steps in its walkthrough pane; side and floating keep the line (D5).
 const inPane = !props.readonly && !!inject(assistantWalkthroughKey, null);
 
@@ -574,6 +646,19 @@ const legacyUser = computed(() =>
 
 const userText = computed(() => legacyUser.value?.text ?? String(props.message.content ?? ""));
 
+const userBubble = ref<HTMLElement | null>(null);
+const userTextId = useId();
+const userOpen = ref(false);
+// The cut depends on the transcript's width, so it is measured, not guessed from the text.
+const { isTruncated: userClamped } = useIsTruncated(userBubble, { clamp: true });
+
+function toggleUserText(): void {
+  userOpen.value = !userOpen.value;
+  // Folding a message read far down would leave the reader below it.
+  if (!userOpen.value)
+    void nextTick(() => userBubble.value?.scrollIntoView?.({ block: "nearest" }));
+}
+
 const attachments = computed<{ name: string; body: string; hidden?: boolean }[]>(() => [
   ...blocks.value
     .filter((block) => block.type === "attachment" && block.attachment)
@@ -581,9 +666,12 @@ const attachments = computed<{ name: string; body: string; hidden?: boolean }[]>
   ...(legacyUser.value?.blocks ?? []).map((block) => ({ name: block.name, body: block.body })),
 ]);
 
-// The page's own context is the default, so only what the reader added is worth a line.
+const inlineIds = computed(() => inlineMentionIds(userText.value, props.message.chips ?? []));
+// The page's own context is the default, so only what the reader added and the text does not show is worth a line.
 const sentChips = computed(() =>
-  (props.message.chips ?? []).filter((chip) => chip.kind !== "time" && chip.provenance !== "page"),
+  (props.message.chips ?? []).filter(
+    (chip) => chip.kind !== "time" && chip.provenance !== "page" && !inlineIds.value.has(chip.id),
+  ),
 );
 const sentContext = computed(() => raw(sentChips.value.map((chip) => chip.label).join(" · ")));
 const images = computed<ImageAttachment[]>(() => props.message.images ?? []);
@@ -703,12 +791,14 @@ const rendered = computed<Rendered[]>(() => {
   });
   toolLinksOf(props.message).forEach((action, index) => {
     const link = buildNavigationRoute(action, org.value);
+    const object = navigationObjectKey(action);
     pushLink(out, links, {
       kind: "link",
       key: `${props.turnId}:tool${index}`,
       link,
       source: "tool",
       copyText: null,
+      ...(object && { object }),
     });
   });
   return withoutApprovedLinks(withoutCardedLinks(withoutRepeatedQueries(out)));
@@ -719,8 +809,12 @@ function withoutRepeatedQueries(items: Rendered[]): Rendered[] {
   const shown = new Set<string>();
   for (const item of items)
     if (item.kind === "markdown")
-      for (const part of item.parts)
-        if (part.kind === "code" && fenceBlock(item.key, part)) shown.add(queryKey(part.code));
+      for (const part of item.parts) {
+        const blocks = fenceBlocks(item.key, part);
+        for (const fence of blocks) shown.add(queryKey(fence.query.text));
+        // A frame of the whole fence would run every statement at once, past its per-statement cards.
+        if (blocks.length && part.kind === "code") shown.add(queryKey(part.code));
+      }
   return items.filter((item) => {
     if (item.kind !== "query") return true;
     const key = queryKey(item.block.query.text);
@@ -730,38 +824,33 @@ function withoutRepeatedQueries(items: Rendered[]): Rendered[] {
   });
 }
 
-// The objects an approved write in this turn already offers Open for, as `type:id`.
-const approvedOpens = computed(() => {
-  const keys = new Set<string>();
+// The approval result's Open sits in the approval's turn and the link in the turn it resumed, so both read the chat.
+const approvedKeys = computed(() => {
   const sid = props.turn?.sid;
-  if (props.readonly || !sid) return keys;
-  const session = evidence?.session(sid);
-  for (const block of blocks.value) {
-    const card = block.approval;
-    if (!card || card.kind === "delete") continue;
-    const resolved = blocks.value.find((other) => other.resolved?.id === card.id)?.resolved;
-    const result = approvalOutcomeOf(session, card.id).result;
-    // Only this browser's own whole success shows an Open; another tab's or a partial one does not.
-    const own = result
-      ? result.status === "done"
-      : !!resolved?.recorded && resolved.approved && resolved.outcome !== "partial";
-    // A batch's result opens only the list, so its objects keep their own links.
-    if (!own || approvalTotal(card) > 1) continue;
-    const done = (result?.items ?? resolved?.items ?? []).filter((item) => item.status === "done");
-    if (done.length === 1 && done[0].id) keys.add(`${done[0].type.toLowerCase()}:${done[0].id}`);
-  }
-  return keys;
+  const session = approvals && sid ? evidence?.session(sid) : null;
+  return session ? approvalOpenKeys(session, router) : "";
 });
+const approvedOpens = computed(() => new Set(approvedKeys.value.split("\n").filter(Boolean)));
 
-// A link to an object the approval result already opens would be a second Open for it.
+// A link to an object, or to the list, the approval result already opens would be a second Open for it.
 function withoutApprovedLinks(items: Rendered[]): Rendered[] {
   if (!approvedOpens.value.size) return items;
-  return items.filter(
-    (item) =>
-      item.kind !== "link" ||
-      !item.link?.id ||
-      !approvedOpens.value.has(`${item.link.kind}:${item.link.id}`),
-  );
+  return items.filter((item) => item.kind !== "link" || !opensApproved(item));
+}
+
+function opensApproved(item: LinkItem): boolean {
+  const link = item.link;
+  if (!link) return false;
+  const object =
+    item.object ??
+    (link.id
+      ? navigationObjectKey({ resource_type: link.kind, target: { [`${link.kind}_id`]: link.id } })
+      : null);
+  if (object) return approvedOpens.value.has(object);
+  // Only a link to the whole list repeats Check list; a folder or filter narrows it to another view.
+  const narrowed =
+    Object.keys(link.route.params ?? {}).length + Object.keys(link.route.query ?? {}).length;
+  return !link.id && !narrowed && approvedOpens.value.has(`list:${link.route.name}`);
 }
 
 // A navigation link to a query the answer also shows as a card would be a second Open for the same query.
@@ -769,9 +858,13 @@ function withoutCardedLinks(items: Rendered[]): Rendered[] {
   const carded = new Set<string>();
   for (const item of items) {
     if (item.kind === "query") carded.add(queryKey(item.block.query.text));
-    if (item.kind === "markdown")
-      for (const part of item.parts)
-        if (part.kind === "code" && part.query && !part.open) carded.add(queryKey(part.code));
+    if (item.kind !== "markdown") continue;
+    for (const part of item.parts) {
+      const blocks = fenceBlocks(item.key, part);
+      for (const fence of blocks) carded.add(queryKey(fence.query.text));
+      // A link to the whole fence would Open every statement at once, past its per-statement cards.
+      if (blocks.length && part.kind === "code") carded.add(queryKey(part.code));
+    }
   }
   if (!carded.size) return items;
   return items.filter(
@@ -816,14 +909,13 @@ function renderBlock(block: ContentBlock, index: number, links: LinkSeen): Rende
       { kind: "link", key, link: null, source: "navigation", copyText: null, redacted: true },
     ];
   if (block.type === "link" && block.link) {
-    const link = buildNavigationRoute(
-      {
-        resource_type: block.link.resourceType,
-        action: block.link.action,
-        target: block.link.target,
-      },
-      org.value,
-    );
+    const action = {
+      resource_type: block.link.resourceType,
+      action: block.link.action,
+      target: block.link.target,
+    };
+    const link = buildNavigationRoute(action, org.value);
+    const object = navigationObjectKey(action);
     const query = block.link.target.query;
     const out: Rendered[] = [];
     pushLink(out, links, {
@@ -832,6 +924,7 @@ function renderBlock(block: ContentBlock, index: number, links: LinkSeen): Rende
       link,
       source: "navigation",
       copyText: typeof query === "string" ? query : null,
+      ...(object && { object }),
     });
     return out;
   }
@@ -843,7 +936,14 @@ function renderBlock(block: ContentBlock, index: number, links: LinkSeen): Rende
     const cut = !props.live && index === lastTextIndex.value && cutShort.value;
     const result = renderMarkdown(key, block.text, open ? "open" : cut ? "cut" : "closed");
     const out: Rendered[] = [
-      { kind: "markdown", key, parts: result.parts, live: open, claims: result.claims },
+      {
+        kind: "markdown",
+        key,
+        parts: result.parts,
+        live: open,
+        claims: result.claims,
+        pending: !!result.pending,
+      },
     ];
     // Links in the answer become cards only for allowlisted routes, after the text that names them.
     if (!open)
@@ -917,52 +1017,76 @@ const leadKey = computed(() => {
   return base.slice(text + 1).some((block) => block.type === "tool_call") ? null : first.key;
 });
 
-// A citation's number is its row in the queries list; a claim on a step this view lacks comes after them.
+// Citations number in the order the reader meets them, the findings first as they lead the answer.
 const claimMap = computed(() =>
   claimNumbers([
-    ...steps.value.map((step) => step.callId),
-    ...rendered.value.flatMap((item) => (item.kind === "markdown" ? item.claims : [])),
     ...blocks.value.flatMap((block) =>
-      (block.findings?.evidence ?? []).flatMap((item) => (item.callId ? [item.callId] : [])),
+      (block.findings?.evidence ?? []).flatMap((item) =>
+        item.kind === "verified" && item.callId ? [item.callId] : [],
+      ),
     ),
+    ...rendered.value.flatMap((item) => (item.kind === "markdown" ? item.claims : [])),
   ]),
 );
 
+const sourcesId = useId();
+// Only a step this view shows can be a source; any other citation keeps a plain number.
+const claimSources = computed(() => {
+  const out = new Map<string, ClaimSource>();
+  for (const [callId, n] of claimMap.value) {
+    const step = claimAvailable(callId)
+      ? steps.value.find((candidate) => candidate.callId === callId)
+      : undefined;
+    if (step) out.set(callId, { n, id: `${sourcesId}-${n}`, step, title: sourceTitle(step, t) });
+  }
+  return out;
+});
+const sources = computed(() => [...claimSources.value.values()]);
+
 provide(claimNumbersKey, claimMap);
+provide(claimSourcesKey, claimSources);
+const sourcesOpen = ref(false);
+provide(openSourcesKey, async () => {
+  sourcesOpen.value = true;
+  await nextTick();
+});
 
 const lastQueryId = computed(() => {
   let last: string | null = null;
   for (const item of rendered.value) {
     if (item.kind === "query") last = item.block.blockId;
     if (item.kind === "markdown")
-      for (const part of item.parts) {
-        const fence = part.kind === "code" ? fenceBlock(item.key, part) : null;
-        if (fence) last = fence.blockId;
-      }
+      for (const part of item.parts)
+        for (const fence of fenceBlocks(item.key, part)) last = fence.blockId;
   }
   return last;
 });
 
-const fences = new Map<string, QueryBlock | null>();
+const fences = new Map<string, QueryBlock[]>();
 
-// A closed SQL, PromQL or VRL fence is a runnable block; an open one streams as code.
-function fenceBlock(key: string, part: MarkdownPart): QueryBlock | null {
+// A closed SQL, PromQL or VRL fence is runnable, one block per SQL statement so Run and Open carry one query; an open one streams as code.
+function fenceBlocks(key: string, part: MarkdownPart): QueryBlock[] {
   if (part.kind !== "code" || part.open || !part.query || props.message.role !== "assistant")
-    return null;
+    return [];
   const blockId = `${key}:${part.key}`;
   const memo = `${blockId}\u0000${part.code.length}\u0000${steps.value.length}\u0000${org.value}`;
-  if (fences.has(memo)) return fences.get(memo)!;
-  const fence = fenceQuery(part.code, part.lang, steps.value, org.value, turnRange.value);
-  const block: QueryBlock | null = fence
-    ? {
-        blockId,
+  const known = fences.get(memo);
+  if (known) return known;
+  const texts = part.lang === "sql" ? sqlStatements(part.code) : [part.code];
+  const blocks = texts.flatMap((text, n): QueryBlock[] => {
+    const fence = fenceQuery(text, part.lang, steps.value, org.value, turnRange.value);
+    if (!fence) return [];
+    return [
+      {
+        blockId: n ? `${blockId}:${n}` : blockId,
         query: fence.query,
         rangeSource: fence.rangeSource,
         ...(fence.sourceStep && { sourceCallId: fence.sourceStep.callId }),
-      }
-    : null;
-  fences.set(memo, block);
-  return block;
+      },
+    ];
+  });
+  fences.set(memo, blocks);
+  return blocks;
 }
 
 // The stored query frame names no window or stream type, so it takes the ones its fence would: the step that ran it, else the turn's.
@@ -1005,13 +1129,6 @@ function heldWithoutStep(callId: string): boolean {
         block.approval?.id === callId,
     )
   );
-}
-
-function claimLabel(callId: string): I18nText {
-  const step = steps.value.find((candidate) => candidate.callId === callId);
-  return step
-    ? citationName(claimMap.value.get(callId) ?? step.n, step, t)
-    : t("assistant.claim.notAvailable");
 }
 
 const unavailableClaims = computed(() => {

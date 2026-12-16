@@ -172,7 +172,7 @@ describe("useAssistantStarters", () => {
     ]);
   });
 
-  it("offers to continue the last chat of this user and org instead of learn", async () => {
+  it("never offers to continue a past chat; the generic starters fill the set", async () => {
     seedStreams("logs", ["default"]);
     const { starters, store } = setup("logs");
     const sid = store.createSession({
@@ -182,11 +182,8 @@ describe("useAssistantStarters", () => {
     store.state.sessions[sid].messages.push({ role: "user", content: raw("q") });
     store.setActive(null);
     await flushPromises();
-    const recent = starters.value[2];
-    expect(recent.kind).toBe("recent");
-    expect(recent.label).toBe('Continue "PromQL for p95"');
-    expect(recent.chatId).toBe(store.state.sessions[sid].chatId);
-    expect(recent.sid).toBe(sid);
+    expect(starters.value).toHaveLength(3);
+    expect(labels(starters).some((label) => label.includes("PromQL for p95"))).toBe(false);
   });
 
   it("gives a fresh org the ingestion set and nothing about alerts or dashboards", async () => {
@@ -321,17 +318,6 @@ describe("useAssistantStarters", () => {
     await flushPromises();
     const stream = starters.value[0].chips.find((chip) => chip.kind === "stream");
     expect(stream?.provenance).toBe("page");
-  });
-
-  it("never offers a Continue starter on Home, where Your chats lists them", async () => {
-    const { starters, store } = setup("home", null);
-    const sid = store.createSession({
-      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
-    });
-    store.state.sessions[sid].messages.push({ role: "user", content: raw("q") });
-    store.setActive(null);
-    await flushPromises();
-    expect(starters.value.some((s) => s.kind === "recent")).toBe(false);
   });
 
   it("names the org by its display name, not its identifier", async () => {

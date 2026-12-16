@@ -246,9 +246,14 @@ import {
   lookupValueMappingFull,
 } from "@/utils/dashboard/tableConfigUtils";
 import { copyToClipboard } from "@/utils/clipboard";
+import { guardFormula } from "@/utils/csvFormulaGuard";
 import { calculateWidthText } from "@/utils/dashboard/chartDimensionUtils";
 import { useStore } from "vuex";
-import type { TableExport, TableExportColumn } from "@/composables/dashboard/usePanelActions";
+import {
+  wrapCsvValue,
+  type TableExport,
+  type TableExportColumn,
+} from "@/composables/dashboard/usePanelActions";
 
 type TableRow = Record<string, unknown>;
 
@@ -762,7 +767,7 @@ export default defineComponent({
     const toCsv = (cols: TableExportColumn[], rows: TableRow[]): string => {
       const headers = cols.map((c) => c.label ?? c.name);
       const lines = [
-        headers.join(","),
+        headers.map(wrapCsvValue).join(","),
         ...rows.map((row) =>
           cols
             .map((c) => {
@@ -771,7 +776,7 @@ export default defineComponent({
               // Missing cells take the displayed column's text so NULL and "" export as they display.
               const format = isMissingCell(raw) ? displayFormat(key) : undefined;
               const val = format ? format(raw, row) : raw;
-              return `"${String(val ?? "").replace(/"/g, '""')}"`;
+              return `"${guardFormula(val ?? "").replace(/"/g, '""')}"`;
             })
             .join(","),
         ),

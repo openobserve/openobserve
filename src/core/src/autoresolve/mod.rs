@@ -16,6 +16,9 @@
 //! AutoResolve: the deployment and licence gate, starting a run, and the one function every run
 //! state change goes through.
 
+pub(crate) mod alert_edit;
+pub mod alert_reader;
+pub(crate) mod analysis_wait;
 pub mod approve;
 pub mod consume;
 pub mod corrections;
@@ -47,7 +50,7 @@ use infra::{
     errors::{DbError, Error as InfraError},
     table::{
         autoresolve_runs::{self, NewRun, RunPatch},
-        autoresolve_steps, cipher,
+        autoresolve_steps,
         entity::{
             autoresolve::Model as AutoResolveRow, autoresolve_runs::Model as RunRow,
             autoresolve_steps::Model as StepRow,
@@ -56,10 +59,7 @@ use infra::{
     },
 };
 use o2_enterprise::enterprise::{
-    ai::toolsets::{
-        AutoResolveConnection, AutoResolveWrite, ToolsetKind, autoresolve_connection,
-        autoresolve_write_headers,
-    },
+    ai::toolsets::{AutoResolveConnection, ToolsetKind, autoresolve_connection},
     common::config::get_config as get_o2_config,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -145,6 +145,13 @@ pub enum ConnectionRefusal {
     Db(anyhow::Error),
 }
 
+impl ConnectionRefusal {
+    /// A name for the refusal that outlives a reworded sentence; `None` for a failed read.
+    pub fn reason(&self) -> Option<&'static str> {
+        (!matches!(self, Self::Db(_))).then_some("invalid_mcps")
+    }
+}
+
 /// Looks up a connection by id or connection key; tests pass a fixture that needs no
 /// encryption keys.
 #[async_trait::async_trait]
@@ -155,29 +162,10 @@ pub(crate) trait ConnectionSource: Send + Sync {
         name_or_id: &str,
     ) -> anyhow::Result<Option<AutoResolveConnection>>;
 
-    async fn write_headers(
-        &self,
-        _org: &str,
-        _run_id: &str,
-        connection: &AutoResolveConnection,
-    ) -> anyhow::Result<AutoResolveWrite> {
-        Ok(AutoResolveWrite {
-            headers: connection.write_headers.clone(),
-            allowed_hosts: Vec::new(),
-            follow_redirects: None,
-            ref_values: Vec::new(),
-        })
-    }
-
     /// The toolset with this id of any kind, as its name and whether it is an MCP connection.
     async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
         let found = self.get(org, id).await?.filter(|c| c.id == id);
         Ok(found.map(|c| (c.name, true)))
-    }
-
-    /// The org key a step's sent values are sealed under; without one no call is sent.
-    async fn sent_key(&self, _org: &str) -> anyhow::Result<Vec<u8>> {
-        anyhow::bail!("no key to seal sent values")
     }
 }
 
@@ -194,25 +182,12 @@ impl ConnectionSource for LiveConnections {
         autoresolve_connection(org, name_or_id).await
     }
 
-    async fn write_headers(
-        &self,
-        org: &str,
-        run_id: &str,
-        connection: &AutoResolveConnection,
-    ) -> anyhow::Result<AutoResolveWrite> {
-        Ok(autoresolve_write_headers(org, &connection.id, run_id, &connection.fingerprint).await?)
-    }
-
     async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
         let found = org_ai_toolsets::get(org, id).await?.filter(|t| t.id == id);
         Ok(found.map(|t| {
             let mcp = t.kind.parse::<ToolsetKind>() == Ok(ToolsetKind::Mcp);
             (t.name, mcp)
         }))
-    }
-
-    async fn sent_key(&self, org: &str) -> anyhow::Result<Vec<u8>> {
-        Ok(cipher::get_dek(org).await?)
     }
 }
 
@@ -240,37 +215,36 @@ impl ConnectionSource for Listable<'_> {
         Ok(found.filter(|c| self.permits(org, &c.id)))
     }
 
-    async fn write_headers(
-        &self,
-        org: &str,
-        run_id: &str,
-        connection: &AutoResolveConnection,
-    ) -> anyhow::Result<AutoResolveWrite> {
-        if !self.permits(org, &connection.id) {
-            anyhow::bail!("connection is not permitted");
-        }
-        self.source.write_headers(org, run_id, connection).await
-    }
-
     async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
         let found = self.source.toolset(org, id).await?;
         Ok(found.filter(|_| self.permits(org, id)))
     }
+}
 
-    async fn sent_key(&self, org: &str) -> anyhow::Result<Vec<u8>> {
-        self.source.sent_key(org).await
-    }
+/// Whether AutoResolve runs here and, when it does not, whether an operator chose that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gate {
+    Open,
+    /// The config flag is off.
+    TurnedOff,
+    /// The flag is on, but the licence, the signing keys or the internal secret is missing.
+    NotReady,
 }
 
 /// The one definition of the gate: `/config`, the router and every handler call this.
 pub fn autoresolve_on() -> bool {
+    autoresolve_gate() == Gate::Open
+}
+
+pub(crate) fn autoresolve_gate() -> Gate {
     let cfg = o2_enterprise::enterprise::common::config::get_config();
     if !cfg.autoresolve.enabled {
-        return false;
+        return Gate::TurnedOff;
     }
-    gate_open(
+    gate(
         cfg.autoresolve.enabled,
         o2_enterprise::enterprise::license::check_features(&[Feature::Autoresolve]),
+        // These sign every run's token; they sit under `slack::token` but need no Slack.
         o2_enterprise::enterprise::slack::token::configured_keys().is_ok(),
         !cfg.ai.internal_secret.is_empty(),
     )
@@ -305,6 +279,7 @@ pub async fn start_person_run(
         autoresolve_runs::new_run_id(),
         None,
         incident_id,
+        None,
     )
     .await?;
     started.ok_or_else(|| AutoResolveError::Db(anyhow::anyhow!("a new run id was already taken")))
@@ -325,17 +300,12 @@ pub async fn start_run_for(
     idempotency_key: String,
     autoresolve_id: Option<String>,
     incident_id: Option<String>,
+    alert_id: Option<String>,
 ) -> Result<Option<String>, AutoResolveError> {
     if !autoresolve_on() {
         return Err(AutoResolveError::NotEnabled);
     }
-    let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
-    match turn::check_tools(org, &ids).await {
-        Err(AutoResolveError::NoConnections) if autoresolve_id.is_some() => {
-            return Err(AutoResolveError::ConnectionsGone);
-        }
-        checked => checked?,
-    };
+    require_connections(org, connections, autoresolve_id.is_some()).await?;
     let new = launch_row(
         org,
         goal,
@@ -348,6 +318,7 @@ pub async fn start_run_for(
         idempotency_key,
         autoresolve_id,
         incident_id.clone(),
+        alert_id,
     )?;
     let db = infra::db::get_orm_client_rw().await;
     let Some(run) = record_run_with(db, new).await? else {
@@ -377,6 +348,7 @@ pub(crate) fn launch_row(
     idempotency_key: String,
     autoresolve_id: Option<String>,
     incident_id: Option<String>,
+    alert_id: Option<String>,
 ) -> Result<NewRun, AutoResolveError> {
     let ids: Vec<&str> = connections.iter().map(|c| c.id.as_str()).collect();
     let now = now_micros();
@@ -397,13 +369,15 @@ pub(crate) fn launch_row(
         turn_deadline_us: Some(turn_deadline_us(now)),
         idempotency_key,
         incident_id,
+        analysis_run_id: None,
+        alert_id,
         now_us: now,
     })
 }
 
 /// A refused insert of a run on an incident: the incident's live run names the refusal, else
 /// the other unique keys refused it.
-async fn incident_refusal(
+pub(crate) async fn incident_refusal(
     db: &sea_orm::DatabaseConnection,
     org: &str,
     incident_id: &str,
@@ -431,7 +405,8 @@ pub(crate) async fn transition(
 }
 
 /// Moves the run while in one of `from`; on `true` the caller runs [after_transition] post-commit.
-/// [AutoResolveError::RunInProgress] when it would make a second live run of its AutoResolve.
+/// [AutoResolveError::RunInProgress] when it would make a second live run of its AutoResolve for
+/// the same alert, or a second one no alert started.
 pub(crate) async fn transition_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -468,8 +443,8 @@ pub(crate) async fn notify_run_changed(org: &str, run_id: &str, to: RunState) {
     slack::run_changed(org, run_id, to).await;
 }
 
-/// Inserts the run; `None` when its idempotency key started one or its AutoResolve has a live run,
-/// on any node.
+/// Inserts the run; `None` when its idempotency key started one, or a run the same alert started
+/// for its AutoResolve has not ended, on any node.
 pub(crate) async fn record_run_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     new: NewRun,
@@ -651,6 +626,19 @@ pub(crate) async fn mark_not_run<C: ConnectionTrait>(
     Ok(autoresolve_steps::set_many(conn, org, &ids, &from, to).await?)
 }
 
+/// Refuses a run none of whose connections is left; a saved AutoResolve says its MCPs are gone.
+pub(crate) async fn require_connections(
+    org: &str,
+    connections: &[AutoResolveConnectionRef],
+    saved: bool,
+) -> Result<(), AutoResolveError> {
+    let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
+    match turn::load_tools(org, &ids).await {
+        Err(AutoResolveError::NoConnections) if saved => Err(AutoResolveError::ConnectionsGone),
+        loaded => loaded.map(|_| ()),
+    }
+}
+
 /// Each id once, in first-seen order.
 pub(crate) fn distinct_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     distinct_within(ids, usize::MAX).unwrap_or_default()
@@ -696,8 +684,35 @@ pub(crate) fn trigger_by(run: &RunRow) -> String {
     }
 }
 
-fn gate_open(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> bool {
-    flag && licensed && keys_ok && secret_set
+pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
+    log::error!("[autoresolve] run {} could not start: {e}", run.id);
+    let shown = match e {
+        AutoResolveError::Db(_) => "The run could not start.".to_string(),
+        e => e.to_string(),
+    };
+    let patch = RunPatch {
+        error: Some(Some(shown)),
+        ..Default::default()
+    };
+    let moved = transition(
+        &run.org,
+        &run.id,
+        &[RunState::Investigating],
+        RunState::Failed,
+        patch,
+    )
+    .await;
+    if let Err(e) = moved {
+        log::error!("[autoresolve] run {} could not be failed: {e}", run.id);
+    }
+}
+
+fn gate(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> Gate {
+    match (flag, licensed && keys_ok && secret_set) {
+        (false, _) => Gate::TurnedOff,
+        (true, true) => Gate::Open,
+        (true, false) => Gate::NotReady,
+    }
 }
 
 /// Each id once, in first-seen order; `None` as soon as more than `cap` distinct ids appear,
@@ -727,29 +742,6 @@ fn removed_text(connections: &[AutoResolveConnectionRef]) -> String {
         "{} {verb} removed. Take {them} out of this AutoResolve or add {them} again.",
         capitalized(&named_mcps(&names))
     )
-}
-
-async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
-    log::error!("[autoresolve] run {} could not start: {e}", run.id);
-    let shown = match e {
-        AutoResolveError::Db(_) => "The run could not start.".to_string(),
-        e => e.to_string(),
-    };
-    let patch = RunPatch {
-        error: Some(Some(shown)),
-        ..Default::default()
-    };
-    let moved = transition(
-        &run.org,
-        &run.id,
-        &[RunState::Investigating],
-        RunState::Failed,
-        patch,
-    )
-    .await;
-    if let Err(e) = moved {
-        log::error!("[autoresolve] run {} could not be failed: {e}", run.id);
-    }
 }
 
 #[cfg(test)]
@@ -877,18 +869,19 @@ mod tests {
     }
 
     #[test]
-    fn autoresolve_gate_needs_all_five() {
+    fn only_the_flag_turns_autoresolve_off_and_a_missing_part_leaves_it_not_ready() {
         let cases = [
-            (true, true, true, true, true),
-            (false, true, true, true, false),
-            (true, false, true, true, false),
-            (true, true, false, true, false),
-            (true, true, true, false, false),
+            (true, true, true, true, Gate::Open),
+            (false, true, true, true, Gate::TurnedOff),
+            (false, false, false, false, Gate::TurnedOff),
+            (true, false, true, true, Gate::NotReady),
+            (true, true, false, true, Gate::NotReady),
+            (true, true, true, false, Gate::NotReady),
         ];
-        for (flag, licensed, keys_ok, secret_set, open) in cases {
+        for (flag, licensed, keys_ok, secret_set, expected) in cases {
             assert_eq!(
-                gate_open(flag, licensed, keys_ok, secret_set),
-                open,
+                gate(flag, licensed, keys_ok, secret_set),
+                expected,
                 "flag={flag} licensed={licensed} keys_ok={keys_ok} secret_set={secret_set}"
             );
         }

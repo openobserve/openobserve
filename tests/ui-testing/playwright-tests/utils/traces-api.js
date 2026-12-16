@@ -21,6 +21,50 @@ async function ingestOtlpTraces(request, stream, payload, { message = 'Precondit
   expect(response.status(), message).toBe(200);
 }
 
+/** OTLP/JSON payload of one 5 ms server span of `service` that ends at `endUs`. */
+function oneSpanTracePayload({ traceId, spanId, name, endUs, service }) {
+  const endNs = BigInt(endUs) * 1000n;
+  return {
+    resourceSpans: [{
+      resource: { attributes: [stringAttr('service.name', service)] },
+      scopeSpans: [{
+        scope: { name: 'e2e' },
+        spans: [{
+          traceId,
+          spanId,
+          name,
+          kind: 2,
+          startTimeUnixNano: String(endNs - 5_000_000n),
+          endTimeUnixNano: String(endNs),
+          attributes: [],
+          status: {},
+        }],
+      }],
+    }],
+  };
+}
+
+/** OTLP/JSON payload of one 5 ms span per entry of `kinds`, all of `service`, ending a minute ago; ids start with `idPrefix`. */
+function spanKindsTracePayload({ idPrefix, kinds, service }) {
+  const endNs = BigInt(Date.now() - 60000) * 1000000n;
+  const spans = kinds.map((kind, i) => ({
+    traceId: `${idPrefix}${String(i).padStart(32 - idPrefix.length, '0')}`,
+    spanId: `${idPrefix}${String(i).padStart(16 - idPrefix.length, '0')}`,
+    name: `kind ${kind} span ${i}`,
+    kind,
+    startTimeUnixNano: String(endNs - 5000000n),
+    endTimeUnixNano: String(endNs),
+    attributes: [],
+    status: {},
+  }));
+  return {
+    resourceSpans: [{
+      resource: { attributes: [stringAttr('service.name', service)] },
+      scopeSpans: [{ scope: { name: 'e2e' }, spans }],
+    }],
+  };
+}
+
 /** Ingest RUM rows into `_rumdata` and assert it returned 200. */
 async function ingestRumData(request, rows, { message = 'Precondition: RUM rows must ingest', org = orgId() } = {}) {
   const response = await request.post(`${ingestionBaseUrl()}/api/${org}/_rumdata/_json`, {
@@ -111,6 +155,8 @@ module.exports = {
   stringAttr,
   intAttr,
   ingestOtlpTraces,
+  oneSpanTracePayload,
+  spanKindsTracePayload,
   ingestRumData,
   searchStream,
   waitForSearch,

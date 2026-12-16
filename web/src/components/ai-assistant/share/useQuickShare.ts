@@ -32,7 +32,7 @@ import {
   shareLinkOf,
   statusOfError,
 } from "./chatShare";
-import { shareCreateRefusal } from "./shareRefusal";
+import { orgPolicyRefused, shareCreateRefusal } from "./shareRefusal";
 
 export interface QuickShareOptions {
   /** Named in the toast when the share starts outside the chat's own thread. */
@@ -140,7 +140,7 @@ export function useQuickShare(): QuickShare {
   // Never the server's text: a 403 reads one sentence and flips Share to the G3 state.
   function refuse(err: unknown, org: string, retry: () => void): AssistantError {
     const error = toAssistantError(err, { phase: "mutation" });
-    if (statusOfError(err) === 403) {
+    if (statusOfError(err) === 403 && !orgPolicyRefused(err)) {
       denyShare(org);
       toast({ variant: "error", message: t("assistant.share.forbidden") });
     } else {

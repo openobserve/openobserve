@@ -421,6 +421,65 @@ describe("useTraces", () => {
       }
     });
 
+    describe("Drill down in the share link", () => {
+      const drillDownQuery = {
+        drilldown: "true",
+        drilldown_sel: "1000-2000",
+        drilldown_dur: "500-",
+        drilldown_baseline: "before",
+        drilldown_preset: "errors",
+        drilldown_dims: "service_name",
+      };
+      const withRoute = (
+        route: { name?: string; query: Record<string, unknown> },
+        run: () => void,
+      ) => {
+        const saved = mockCurrentRoute.value;
+        mockCurrentRoute.value = route;
+        try {
+          run();
+        } finally {
+          mockCurrentRoute.value = saved;
+        }
+      };
+
+      it("carries the open Drill down's keys so the link reopens it", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).toMatchObject(drillDownQuery);
+        }));
+
+      it("leaves stray keys out when the link does not open Drill down", () =>
+        withRoute({ name: "traces", query: { drilldown_sel: "1000-2000" } }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown_sel");
+        }));
+
+      it("leaves them out of the page's own URL writes", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(false)).not.toHaveProperty("drilldown");
+        }));
+
+      it("leaves them out in SQL mode, where Drill down is unavailable", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          searchObj.meta.sqlMode = true;
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown");
+        }));
+
+      it("leaves them out of a link from another route, like trace details", () =>
+        withRoute({ name: "traceDetails", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown_sel");
+        }));
+    });
+
     it("includes stream from selectedStream.value", () => {
       const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
       resetSearchObj();

@@ -13,7 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, inject, ref, watch, type Ref } from "vue";
+import { storeKey } from "vuex";
+import { isTimestampColumn } from "@/utils/query/sqlCompletion";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { ChipInputSuggestion } from "@/lib/forms/ChipInput/OChipInput.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
@@ -90,6 +92,8 @@ export interface FilterBarEditorOptions {
   /** Values offered before the loaded ones for every field, e.g. dashboard `$variables`. */
   extraValues?: Ref<((field: string) => string[]) | undefined>;
   valueLabel?: Ref<((field: string, value: string) => FilterValueLabel | undefined) | undefined>;
+  /** Replaces a field row's type word, e.g. to say the field had no values lately. */
+  fieldDetail?: Ref<((field: string) => I18nText | undefined) | undefined>;
   /** Host rows listed above the fields while the bar is empty and nothing is typed. */
   extraSuggestions?: Ref<FilterBarExtraSection | undefined>;
   selectExtra?: (key: string, event: MouseEvent | KeyboardEvent) => void;
@@ -177,6 +181,11 @@ export const isNumberOrVariable = (value: string, variables: boolean): boolean =
 export function useFilterBarEditor(options: FilterBarEditorOptions) {
   const { tree, fields, config, t } = options;
   const dialect = computed<FilterDialect>(() => config.value.dialect);
+  // Absent in a bare mount, where only the literal `_timestamp` is known.
+  const store = inject<{ state: { zoConfig?: { timestamp_column?: string } } } | null>(
+    storeKey,
+    null,
+  );
 
   const text = ref("");
   const open = ref(false);
@@ -337,6 +346,13 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
       fields.value
         .map((field) => field.name)
         .filter((name) => !taken(name))
+        // Suggested never, but a name typed in full or being edited stays reachable.
+        .filter(
+          (name) =>
+            name === editedField ||
+            name === needle ||
+            !isTimestampColumn(name, store?.state?.zoConfig?.timestamp_column),
+        )
         // A label typed in full stays reachable, for matchers like job!="a", job!="b".
         .filter((name) => name === editedField || name === needle || !usedInGroup.value.has(name)),
       needle,
@@ -347,7 +363,7 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
       rows.push({
         key: name,
         label: raw(fieldMap.value.get(name)!.label ?? name),
-        detail: t(`filterBar.types.${type}`),
+        detail: options.fieldDetail?.value?.(name) ?? t(`filterBar.types.${type}`),
         icon: TYPE_ICONS[type],
         selected: editPart.value === "field" && editedNode.value?.field === name,
       });
@@ -595,7 +611,10 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     pendingConnector.value = "AND";
     reset();
     options.commit(next);
-    open.value = !wasEditing;
+    const chain = config.value.chainNext !== false;
+    open.value = !wasEditing && chain;
+    // Not chaining, a line opened between chips is done once its condition lands; an open group stays open.
+    if (!wasEditing && !chain && caretBeforeId.value) moveCaretTo(openGroupId.value, null);
   }
 
   // A new condition keeps the chip's value when it still takes one.

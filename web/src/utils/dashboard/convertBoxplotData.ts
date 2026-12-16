@@ -54,6 +54,14 @@ export interface BoxStats {
   outliers: number[];
 }
 
+/** Raw rows a box plot summarised in the browser, and the result they came from. */
+export interface BoxplotNotice {
+  rawRows: number;
+  resultIndex: number;
+  /** The drawn query stopped at the server's row limit; set by the renderer from that query's diagnostics. */
+  capped?: boolean;
+}
+
 const toNumber = (value: unknown): number | null => {
   if (value === null || value === undefined || value === "" || typeof value === "boolean") {
     return null;
@@ -230,7 +238,10 @@ export const convertBoxplotData = (
   const stats = groups.map((group) =>
     group.summary ? summaryBoxStats(group.summary, whisker) : boxStats(group.values, whisker)!,
   );
-  if (!stats.length) return { options: { series: [] }, extras: { panelId: panelSchema?.id } };
+  const rawRows = groups.some((group) => !group.summary) ? data[0].length : 0;
+  const boxplotNotice: BoxplotNotice | null = rawRows ? { rawRows, resultIndex: 0 } : null;
+  const extras = { panelId: panelSchema?.id, boxplotNotice };
+  if (!stats.length) return { options: { series: [] }, extras };
 
   const theme = store?.state?.theme;
   const name = seriesName(panelSchema);
@@ -342,7 +353,7 @@ export const convertBoxplotData = (
     },
     series,
   };
-  return { options, extras: { panelId: panelSchema?.id } };
+  return { options, extras };
 };
 
 /** Drilldown series variables of a box (its category and median) or an outlier point (its category and value). */

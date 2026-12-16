@@ -134,8 +134,6 @@ export interface SelectProps {
    * this text in the trigger instead of listing every selected label as chips.
    */
   allSelectedLabel?: I18nText;
-  /** Multi-select only: chips follow the options' order instead of the order they were picked. */
-  chipsInOptionOrder?: boolean;
   /** Allows creating new values by typing — emits @create event */
   creatable?: boolean;
   /** Optional dropdown content style passthrough */
@@ -201,6 +199,20 @@ export interface SelectProps {
    * Kept only so existing call sites don't break; has no effect.
    */
   optionTooltip?: boolean;
+  /**
+   * Height in px of each dropdown row, as a number for every row or a function
+   * of the row's option (headers included). Rows get the size and centre their
+   * content in it. Unset, rows size from their content: 28px plain, 56px with
+   * a `subLabel`, 32px for a header with a count or action (keep those ≥ 32).
+   * @example :option-size="(o) => (o.header ? 28 : 48)"
+   */
+  optionSize?: number | ((_option: SelectOption) => number);
+  /**
+   * Extra classes for group header rows (`header: true`), appended after the
+   * built-in ones. Built-in colour and font utilities win a tie, so override
+   * them with Tailwind's `!` suffix, e.g. `"bg-surface-subtle! font-semibold!"`.
+   */
+  groupHeaderClass?: string;
 }
 
 export interface SelectEmits {
@@ -208,6 +220,8 @@ export interface SelectEmits {
   (_e: "clear"): void;
   /** Fired when the user types into the search input */
   (_e: "search", _value: string): void;
+  /** Listbox mode: the option list was scrolled to its end, so a paged consumer can append more options. */
+  (_e: "reach-end"): void;
   /** Fired when a new value is created (requires creatable) */
   (_e: "create", _value: string): void;
   /** Fired when the dropdown opens */

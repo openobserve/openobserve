@@ -355,6 +355,31 @@ describe("alerts service", () => {
     });
   });
 
+  describe("evaluate", () => {
+    it("posts the unsaved alert to the dry run in its folder", async () => {
+      const body = { alert: { stream_name: "app" } } as any;
+      const signal = new AbortController().signal;
+      mockHttpInstance.post.mockResolvedValue({ data: {} });
+
+      await alerts.evaluate("org 1", body, "f1", signal);
+
+      expect(mockHttpInstance.post).toHaveBeenCalledWith("/api/v2/org%201/alerts/evaluate", body, {
+        params: { folder: "f1" },
+        signal,
+        silentForbidden: true,
+      });
+    });
+
+    it.each([
+      ["a user-pressed test", undefined, 1],
+      ["a dry run the UI starts itself", { track: false }, 0],
+    ])("tracks %s", async (_name, options, calls) => {
+      mockHttpInstance.post.mockResolvedValue({ data: {} });
+      await alerts.evaluate("org", { alert: {} } as any, undefined, undefined, options);
+      expect(analytics.track).toHaveBeenCalledTimes(calls);
+    });
+  });
+
   describe("create_by_alert_id", () => {
     it("should make POST request with folder_id when provided", async () => {
       const params = {
@@ -421,6 +446,31 @@ describe("alerts service", () => {
       expect(mockHttpInstance.put).toHaveBeenCalledWith(
         `/api/v2/${params.org_identifier}/alerts/${params.data.id}`,
         params.data,
+      );
+    });
+
+    it("sends the editor's version as If-Match so a stale save fails", async () => {
+      const data = { id: "alert123", name: "test-alert" };
+      mockHttpInstance.put.mockResolvedValue({ data: {} });
+
+      await alerts.update_by_alert_id("org123", data, "f1", '"1765000000123456"');
+
+      expect(mockHttpInstance.put).toHaveBeenCalledWith(
+        "/api/v2/org123/alerts/alert123?folder=f1",
+        data,
+        { headers: { "If-Match": '"1765000000123456"' } },
+      );
+    });
+
+    it("sends no If-Match without a version, so the save stays unconditional", async () => {
+      const data = { id: "alert123", name: "test-alert" };
+      mockHttpInstance.put.mockResolvedValue({ data: {} });
+
+      await alerts.update_by_alert_id("org123", data, "f1", null);
+
+      expect(mockHttpInstance.put).toHaveBeenCalledWith(
+        "/api/v2/org123/alerts/alert123?folder=f1",
+        data,
       );
     });
   });

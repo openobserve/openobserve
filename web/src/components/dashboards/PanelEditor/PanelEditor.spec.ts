@@ -101,6 +101,7 @@ const mockShowLegendsDialog = ref(false);
 const mockNoticeProps = ref<Record<string, unknown>>({});
 const mockRunQuery = vi.fn();
 const mockHandleChartApiError = vi.fn();
+const mockHandleFlameGraphNoticeUpdate = vi.fn();
 
 // Mock usePanelEditor composable
 vi.mock("./composables/usePanelEditor", () => ({
@@ -118,6 +119,7 @@ vi.mock("./composables/usePanelEditor", () => ({
     noticeProps: mockNoticeProps,
     handlePanelDiagnosticsUpdate: vi.fn(),
     handleSeriesLimitUpdate: vi.fn(),
+    handleFlameGraphNoticeUpdate: mockHandleFlameGraphNoticeUpdate,
     limitNumberOfSeriesWarningMessage: ref(""),
     errorMessage: ref(""),
     isPartialData: ref(false),
@@ -316,7 +318,14 @@ const mountGlobal = {
     // makes findComponent({ name: 'PanelSchemaRenderer' }) work.
     PanelSchemaRenderer: {
       name: "PanelSchemaRenderer",
-      props: ["searchType", "panelSchema", "selectedTimeObj", "width", "height"],
+      props: [
+        "searchType",
+        "panelSchema",
+        "selectedTimeObj",
+        "width",
+        "height",
+        "autoTooltipTimeFormat",
+      ],
       template: '<div class="panel-renderer-mock">PanelSchemaRenderer</div>',
     },
   },
@@ -381,6 +390,15 @@ describe("PanelEditor.vue", () => {
       buttons.vm.$emit("edit-panel", "use-top-n");
       expect(pendingFocus.value).toBe("top-n");
       expect(mockDashboardPanelData.layout.isConfigPanelOpen).toBe(true);
+    });
+
+    it("hands the renderer's flame graph notice to the notice state", () => {
+      wrapper = mountWithNotices();
+      const notice = { skippedRows: 2, stackField: "stack", valueField: null };
+      wrapper
+        .findComponent({ name: "PanelSchemaRenderer" })
+        .vm.$emit("flame-graph-notice-update", notice);
+      expect(mockHandleFlameGraphNoticeUpdate).toHaveBeenCalledWith(notice);
     });
 
     it("re-runs its own preview on Refresh when the host does not take Apply", () => {
@@ -825,6 +843,23 @@ describe("PanelEditor.vue", () => {
 
       const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
       expect(renderer.props("searchType")).toBe("dashboards");
+    });
+  });
+
+  describe("tooltip time format default", () => {
+    beforeEach(() => {
+      mockChartData.value = {};
+    });
+
+    it.each([
+      ["dashboard", true],
+      ["metrics", false],
+      ["logs", false],
+      ["build", false],
+    ] as const)("on the %s page names unset tooltip times by bucket: %s", (pageType, expected) => {
+      wrapper = shallowMount(PanelEditor, { props: { pageType }, global: mountGlobal });
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      expect(renderer.props("autoTooltipTimeFormat")).toBe(expected);
     });
   });
 

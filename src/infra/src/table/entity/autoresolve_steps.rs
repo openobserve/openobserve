@@ -52,8 +52,6 @@ pub struct Model {
     pub consumed_at_us: Option<i64>,
     pub finished_at_us: Option<i64>,
     pub created_at_us: i64,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub sent_values: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -78,15 +78,17 @@ pub async fn save_enrichment_table(
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
     #[cfg(feature = "enterprise")]
-    if !openobserve_core::security::intel_list_write_allowed(
-        &org_id,
-        &user_email.user_id,
-        &table_name,
-        "POST",
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden(openobserve_core::security::INTEL_LIST_REFUSED);
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(
+            &org_id,
+            &user_email.user_id,
+            &table_name,
+            "POST",
+        )
+        .await,
+        openobserve_core::security::INTEL_LIST_REFUSED,
+    ) {
+        return res;
     }
     #[cfg(feature = "enterprise")]
     {
@@ -312,15 +314,17 @@ pub async fn save_enrichment_table_from_url(
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
     #[cfg(feature = "enterprise")]
-    if !openobserve_core::security::intel_list_write_allowed(
-        &org_id,
-        &user_email.user_id,
-        &table_name,
-        "POST",
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden(openobserve_core::security::INTEL_LIST_REFUSED);
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(
+            &org_id,
+            &user_email.user_id,
+            &table_name,
+            "POST",
+        )
+        .await,
+        openobserve_core::security::INTEL_LIST_REFUSED,
+    ) {
+        return res;
     }
     if let Some(violation) = infra::file_list::stream_key_violation(
         &org_id,
@@ -654,32 +658,6 @@ pub async fn save_enrichment_table_from_url(
     }))
 }
 
-/// GetAllEnrichmentTableStatuses
-#[utoipa::path(
-    get,
-    path = "/{org_id}/enrichment_tables/status",
-    context_path = "/api",
-    tag = "Functions",
-    operation_id = "GetAllEnrichmentTableStatuses",
-    summary = "Get all enrichment table statuses for an organization",
-    description = "Get the status of all enrichment tables (both file and URL-based) for an organization in a single request",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = StatusCode::OK, description = "Statuses retrieved", body = HashMap<String, Vec<config::meta::enrichment_table::EnrichmentTableUrlJob>>),
-        (status = StatusCode::BAD_REQUEST, description = "Bad Request", body = String),
-        (status = StatusCode::FORBIDDEN, description = "Forbidden", body = String),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Internal Server Error", body = String),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Enrichment Table", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_all_enrichment_table_statuses(
     Path(org_id): Path<String>,
     openobserve_api_common::extractors::Headers(_user_email): openobserve_api_common::extractors::Headers<
@@ -712,7 +690,7 @@ pub async fn get_all_enrichment_table_statuses(
         {
             Ok(table_list) => table_list,
             Err(e) => {
-                return MetaHttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
     };
@@ -802,11 +780,11 @@ async fn upload_refusal(
     } else {
         (Target::All, "POST")
     };
-    if allowed(org_id, user_id, "enrichment_tables", target, method).await {
-        None
-    } else {
-        Some(MetaHttpResponse::forbidden("Unauthorized Access"))
-    }
+    openobserve_core::authz::unavailable::require_permission(
+        allowed(org_id, user_id, "enrichment_tables", target, method).await,
+        "Unauthorized Access",
+    )
+    .err()
 }
 
 #[cfg(test)]

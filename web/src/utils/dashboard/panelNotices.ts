@@ -20,15 +20,21 @@ import type { RegionJoinInfo } from "./convertMapsData";
 import type { SankeyNotice } from "./convertSankeyData";
 import type { TreemapNotice } from "./convertTreemapData";
 import type { FunnelNotice } from "./convertFunnelData";
+import type { FlameGraphNotice } from "./convertFlameGraphPanelData";
+import type { BoxplotNotice } from "./convertBoxplotData";
+import type { HostmapNotice } from "./convertHostmapData";
 import type { PanelDiagnostics, SeriesLimitInfo } from "./panelDiagnostics";
 
 export type PanelNoticeId =
   | "function-error"
   | "series-cap"
   | "unmatched-regions"
+  | "unmapped-text"
   | "ignored-queries"
   | "return-links"
   | "skipped-rows"
+  | "capped-stacks"
+  | "boxplot-capped"
   | "partial"
   | "interrupted";
 
@@ -55,6 +61,9 @@ export interface PanelNoticeInput {
   sankeyNotice?: SankeyNotice | null;
   treemapNotice?: TreemapNotice | null;
   funnelNotice?: FunnelNotice | null;
+  flameGraphNotice?: FlameGraphNotice | null;
+  boxplotNotice?: BoxplotNotice | null;
+  hostmapNotice?: HostmapNotice | null;
   serverPartial?: boolean;
   partialReasons?: string[];
   interrupted?: boolean;
@@ -196,6 +205,40 @@ const skippedRowsNotice = (count: number, body: I18nText, t: TranslateFn): Panel
   details: [],
 });
 
+const flameGraphSkippedBody = (notice: FlameGraphNotice, t: TranslateFn): I18nText => {
+  const count = notice.skippedRows;
+  const params = {
+    count: addCommasToNumber(count),
+    stackField: notice.stackField ?? "",
+    valueField: notice.valueField ?? "",
+  };
+  if (!notice.stackField) {
+    return t("dashboard.panelErrorButtons.flameGraphNoStackBody", params, count);
+  }
+  return notice.valueField
+    ? t("dashboard.panelErrorButtons.flameGraphSkippedRowsBody", params, count)
+    : t("dashboard.panelErrorButtons.flameGraphSkippedRowsCountBody", params, count);
+};
+
+// The row limit keeps the first rows, so they are the top stacks only when sorted by value, largest first.
+const cappedStacksNotice = (notice: FlameGraphNotice, t: TranslateFn): PanelNotice => {
+  const count = notice.drawnRows;
+  const params = { count: addCommasToNumber(count) };
+  return {
+    id: "capped-stacks",
+    tone: "warning",
+    icon: "filter-list",
+    chipLabel: notice.largestFirst
+      ? t("dashboard.panelErrorButtons.flameGraphTopStacksChip", params, count)
+      : t("dashboard.panelErrorButtons.flameGraphQueryOrderStacksChip", params, count),
+    title: t("dashboard.panelErrorButtons.flameGraphCappedTitle"),
+    body: notice.largestFirst
+      ? t("dashboard.panelErrorButtons.flameGraphTopStacksBody", params, count)
+      : t("dashboard.panelErrorButtons.flameGraphQueryOrderStacksBody", params, count),
+    details: [],
+  };
+};
+
 /** The header notices in severity order: errors first, then what was hidden, then what was cut short. */
 export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): PanelNotice[] => {
   const notices: PanelNotice[] = [];
@@ -223,8 +266,24 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
 
   if (input.regionJoin) notices.push(unmatchedRegionsNotice(input.regionJoin, t));
 
+  const unmappedText = input.hostmapNotice?.unmappedText ?? 0;
+  if (unmappedText) {
+    const count = addCommasToNumber(unmappedText);
+    notices.push({
+      id: "unmapped-text",
+      tone: "warning",
+      icon: "text-fields",
+      chipLabel: t("dashboard.panelErrorButtons.unmappedTextChip", { count }, unmappedText),
+      title: t("dashboard.panelErrorButtons.unmappedTextTitle"),
+      body: t("dashboard.panelErrorButtons.unmappedTextBody", { count }, unmappedText),
+      details: [],
+    });
+  }
+
   const ignoredQueries =
-    (input.funnelNotice?.ignoredQueries ?? 0) + (input.treemapNotice?.ignoredQueries ?? 0);
+    (input.funnelNotice?.ignoredQueries ?? 0) +
+    (input.treemapNotice?.ignoredQueries ?? 0) +
+    (input.flameGraphNotice?.ignoredQueries ?? 0);
   if (ignoredQueries) {
     const count = addCommasToNumber(ignoredQueries);
     notices.push({
@@ -289,6 +348,26 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
         t,
       ),
     );
+  }
+
+  const flame = input.flameGraphNotice;
+  if (flame?.skippedRows) {
+    notices.push(skippedRowsNotice(flame.skippedRows, flameGraphSkippedBody(flame, t), t));
+  }
+  if (flame?.capped && flame.drawnRows > 0) notices.push(cappedStacksNotice(flame, t));
+
+  const boxplotRows = input.boxplotNotice?.capped ? input.boxplotNotice.rawRows : 0;
+  if (boxplotRows) {
+    const count = addCommasToNumber(boxplotRows);
+    notices.push({
+      id: "boxplot-capped",
+      tone: "warning",
+      icon: "query-stats",
+      chipLabel: t("dashboard.panelErrorButtons.boxplotCappedChip"),
+      title: t("dashboard.panelErrorButtons.boxplotCappedTitle"),
+      body: t("dashboard.panelErrorButtons.boxplotCappedBody", { count }, boxplotRows),
+      details: [],
+    });
   }
 
   if (input.serverPartial) {

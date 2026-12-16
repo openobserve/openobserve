@@ -292,11 +292,17 @@ describe("usePackCatalog", () => {
   });
 
   describe("dashboard loading", () => {
-    it("reads the gallery copy with a timeout", async () => {
+    it("reads the gallery copy with a timeout once per page, a copy to each caller, and again after a failed read", async () => {
+      const load = packById("traces")!.dashboards[0].load;
+      vi.stubGlobal("fetch", answer({}, false));
+      await expect(load()).rejects.toThrow();
       const fetch = answer({ title: "From gallery", tabs: [] });
       vi.stubGlobal("fetch", fetch);
-      const doc = await packById("traces")!.dashboards[0].load();
+      const doc = await load();
       expect(doc.title).toBe("From gallery");
+      doc.title = "edited by one caller";
+      expect((await load()).title).toBe("From gallery");
+      expect(fetch).toHaveBeenCalledTimes(1);
       expect(fetch).toHaveBeenCalledWith(
         `${S3_BASE}/${S3_PREFIX}Traces_APM/Traces APM.dashboard.json`,
         expect.objectContaining({ signal: expect.anything() }),
@@ -309,11 +315,8 @@ describe("usePackCatalog", () => {
       expect(Array.isArray((await load()).tabs)).toBe(true);
       vi.stubGlobal("fetch", answer({ title: "broken" }));
       expect((await load()).title).not.toBe("broken");
-    });
-
-    it("fails a dashboard with no bundled copy when the gallery is out of reach", async () => {
-      vi.stubGlobal("fetch", answer({}, false));
-      await expect(packById("traces")!.dashboards[0].load()).rejects.toThrow();
+      vi.stubGlobal("fetch", answer({ title: "Gallery is back", tabs: [] }));
+      expect((await load()).title).toBe("Gallery is back");
     });
 
     it("reads a bundled-only dashboard without the gallery", async () => {

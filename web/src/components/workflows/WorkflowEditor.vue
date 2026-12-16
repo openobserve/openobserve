@@ -343,6 +343,7 @@ import OPageLockedBody from "@/lib/core/PageLayout/OPageLockedBody.vue";
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useRouter, onBeforeRouteLeave, type RouteLocationRaw } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { useStore } from "vuex";
 
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -409,6 +410,7 @@ const store = useStore();
 // edit it is the workflow's own folder and only steers the trip back to the list,
 // which would otherwise land on `default` whatever folder was being browsed.
 const activeFolderId = ref<string>((router.currentRoute.value.query.folder as string) || "default");
+useActiveFolderContext("workflows", () => activeFolderId.value);
 
 const activeFolderName = computed(() => {
   const folders = store.state.organizationData.foldersByType?.workflows ?? [];

@@ -23,7 +23,7 @@ export const ENTERPRISE_FEATURES = [
   // sre_agent: o2.ws redirect resolves to /docs/administration/deployment/sre-agent-setup-guide/
   // but that page issues a client-side redirect to /docs/enterprise-setup/sre-agent/ — assert
   // the final user-visible URL.
-  { name: 'SRE Agent', slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
+  { name: `${BRAND.autoInvestigate} (${BRAND.aiSre})`, slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
   { name: BRAND.autobot, slug: 'ai_assistant', beta: true, ha: true, expectedPath: '/docs/' },
   { name: 'Anomaly Detection', slug: 'anomaly_detect', beta: true, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/anomaly-detection/' },
   { name: 'Metrics Auto Downsampling', slug: 'metrics_downsample', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/metrics/downsampling-metrics/' },
@@ -50,7 +50,12 @@ export const CLOUD_FEATURES = [
   { name: 'Multitenancy', slug: 'multitenancy', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/organizations/' },
   { name: 'Dynamic Schema', slug: 'dynamic_schema', beta: false, ha: false, expectedPath: '/docs/' },
   { name: 'Multilingual GUI', slug: 'multilang_gui', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/profile/language/' },
-  ...ENTERPRISE_FEATURES.map((feature) => ({ ...feature, ha: false })),
+  // With the assistant available (as on Cloud) its card routes to Home's AI tab instead of the docs.
+  ...ENTERPRISE_FEATURES.map((feature) =>
+    feature.slug === 'ai_assistant'
+      ? { ...feature, ha: false, expectedPath: undefined, opensInApp: true }
+      : { ...feature, ha: false },
+  ),
   CLOUD_ONLY_FEATURE,
 ];
 
@@ -81,24 +86,21 @@ export class EditionFeaturesPage {
     this.featureItems = this.dialog.locator('[data-test="enterprise-upgrade-feature-item"]');
 
     this.aiButton = page.locator('[data-test="menu-link-ai-item"]');
-    this.tooltip = page.locator('[role="tooltip"]');
+    this.homeAiPanel = page.locator('[data-test="home-ai-panel"]');
   }
 
-  /** The header AI button names its lock in its accessible name and explains it in its hover tooltip. */
-  async expectAiButtonExplains(name, tooltip) {
-    await expect(this.aiButton).toHaveAttribute('aria-label', name, { timeout: 15000 });
-    await this.aiButton.hover();
-    await expect(this.tooltip.filter({ hasText: tooltip })).toBeVisible({ timeout: 10000 });
+  /** An OSS build has no AI button at all, locked or not. */
+  async expectAiButtonAbsent() {
+    await expect(this.editionButton).toBeVisible({ timeout: 15000 });
+    await expect(this.aiButton).toHaveCount(0);
   }
 
-  /** An edition-locked left-nav row carries its lock reason for screen readers and on hover. */
-  async expectLockedNavRowExplains(group, item, text) {
+  /** An OSS build renders no left-nav row for an Enterprise-only item, neither live nor locked. */
+  async expectNavRowAbsent(group, item, siblingItem) {
     await this.page.locator(`[data-test="nav-group-${group}"]`).hover();
-    const row = this.page.locator(`[data-test="nav-group-item-${item}-locked"]`).first();
-    await expect(row).toBeVisible({ timeout: 10000 });
-    await expect(row).toHaveAccessibleName(new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    await row.hover();
-    await expect(this.tooltip.filter({ hasText: text })).toBeVisible({ timeout: 10000 });
+    // The open flyout proves the absence below is real, not a flyout that never rendered.
+    await expect(this.page.locator(`[data-test="nav-group-item-${siblingItem}"]`)).toBeVisible();
+    await expect(this.page.locator(`[data-test^="nav-group-item-${item}"]`)).toHaveCount(0);
   }
 
   getFeatureItem(name, cloudLayout = false) {
@@ -250,6 +252,21 @@ export class EditionFeaturesPage {
     return this.clickAndCapturePopupUrl(this.getFeatureItem(name, cloudLayout));
   }
 
+  // The card navigates inside the app and closes the dialog, so reopen it for the cards after it.
+  async expectFeatureOpensInApp({ name }, cloudLayout = false) {
+    const item = this.getFeatureItem(name, cloudLayout);
+    await item.scrollIntoViewIfNeeded();
+    await item.click();
+    await expect(
+      this.dialog,
+      `"${name}" should close the dialog and open Home's AI tab; it routes in-app only when ${BRAND.autobot} is available for the org`,
+    ).toBeHidden({ timeout: 10000 });
+    // Home drops its home_tab query on mount, so the open panel is the stable proof, not the URL.
+    await expect(this.homeAiPanel, `"${name}" should open Home's AI tab`).toBeVisible({ timeout: 15000 });
+    testLogger.info('Feature opened in app', { feature: name, url: this.page.url() });
+    await this.openDialog();
+  }
+
   // Soft link assertions, so one broken link reports alongside the rest.
   async validateEditionDialog({ buttonLabel, features, cloudLayout = false, featuresTitle, hero, heroLinkButtons }) {
     testLogger.step(`Verifying header button label: ${buttonLabel}`);
@@ -272,6 +289,10 @@ export class EditionFeaturesPage {
 
     testLogger.step('Verifying documentation link navigation for every feature');
     for (const feature of features) {
+      if (feature.opensInApp) {
+        await this.expectFeatureOpensInApp(feature, cloudLayout);
+        continue;
+      }
       const finalUrl = await this.captureFeatureLinkUrl(feature.name, cloudLayout);
       testLogger.info(`Feature link resolved`, { feature: feature.name, slug: feature.slug, finalUrl });
       expect

@@ -85,8 +85,20 @@ vi.mock("@/components/ingestion/devops/Jenkins.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/devops/Ansible.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/devops/Terraform.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/devops/GithubActions.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/GitLab.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/CircleCI.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/Buildkite.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/AzureDevOps.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/ArgoCD.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/ArgoRollouts.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/ArgoWorkflows.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/FluxCD.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/devops/Tekton.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/Networking.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/networking/Netflow.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/networking/Snmp.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/networking/Gnmi.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/networking/Redfish.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/Server.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/servers/Nginx.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/servers/Apache.vue", () => ({ default: {} }));
@@ -345,9 +357,25 @@ describe("useIngestionRoutes", () => {
       expect(recommendedRouteNames).toContain("AzureConfig");
       expect(recommendedRouteNames).toContain("ingestFromTraces");
       expect(recommendedRouteNames).toContain("frontendMonitoring");
+      expect(recommendedRouteNames).toContain("ingestFromVmware");
       // The aws-exports mock above is an OSS build; MCP is served by every
       // edition, so the cross-link must be registered here too.
       expect(recommendedRouteNames).toContain("recommendedMcp");
+    });
+
+    it("should have the vmware route under recommended", () => {
+      const routes = useIngestionRoutes();
+      const recommendedRoute = routes[0].children.find(
+        (child: any) => child.name === "recommended",
+      );
+      const vmwareRoute = recommendedRoute.children.find(
+        (child: any) => child.name === "ingestFromVmware",
+      );
+
+      expect(vmwareRoute).toBeDefined();
+      expect(vmwareRoute.path).toBe("vmware");
+      expect(vmwareRoute.component).toBeDefined();
+      expect(typeof vmwareRoute.beforeEnter).toBe("function");
     });
 
     it("should have proper kubernetes route configuration", () => {
@@ -491,6 +519,29 @@ describe("useIngestionRoutes", () => {
       expect(devopsRouteNames).toContain("github-actions");
     });
 
+    it("should have the CI/CD data source routes", () => {
+      const routes = useIngestionRoutes();
+      const devopsRoute = routes[0].children.find((child: any) => child.name === "devops");
+      const byName = new Map(devopsRoute.children.map((child: any) => [child.name, child]));
+
+      [
+        "gitlab",
+        "circleci",
+        "buildkite",
+        "azure-devops",
+        "argocd",
+        "argo-rollouts",
+        "argo-workflows",
+        "fluxcd",
+        "tekton",
+      ].forEach((name) => {
+        const route: any = byName.get(name);
+        expect(route, name).toBeDefined();
+        expect(route.path).toBe(name);
+        expect(typeof route.beforeEnter).toBe("function");
+      });
+    });
+
     it("should have proper devops tool routes", () => {
       const routes = useIngestionRoutes();
       const devopsRoute = routes[0].children.find((child: any) => child.name === "devops");
@@ -524,6 +575,39 @@ describe("useIngestionRoutes", () => {
       expect(netflowRoute.path).toBe("netflow");
       expect(netflowRoute.component).toBeDefined();
       expect(typeof netflowRoute.beforeEnter).toBe("function");
+    });
+
+    it("should have snmp route", () => {
+      const routes = useIngestionRoutes();
+      const networkingRoute = routes[0].children.find((child: any) => child.name === "networking");
+      const snmpRoute = networkingRoute.children.find((child: any) => child.name === "snmp");
+
+      expect(snmpRoute).toBeDefined();
+      expect(snmpRoute.path).toBe("snmp");
+      expect(snmpRoute.component).toBeDefined();
+      expect(typeof snmpRoute.beforeEnter).toBe("function");
+    });
+
+    it("should have gnmi route", () => {
+      const routes = useIngestionRoutes();
+      const networkingRoute = routes[0].children.find((child: any) => child.name === "networking");
+      const gnmiRoute = networkingRoute.children.find((child: any) => child.name === "gnmi");
+
+      expect(gnmiRoute).toBeDefined();
+      expect(gnmiRoute.path).toBe("gnmi");
+      expect(gnmiRoute.component).toBeDefined();
+      expect(typeof gnmiRoute.beforeEnter).toBe("function");
+    });
+
+    it("should have redfish route", () => {
+      const routes = useIngestionRoutes();
+      const networkingRoute = routes[0].children.find((child: any) => child.name === "networking");
+      const redfishRoute = networkingRoute.children.find((child: any) => child.name === "redfish");
+
+      expect(redfishRoute).toBeDefined();
+      expect(redfishRoute.path).toBe("redfish");
+      expect(redfishRoute.component).toBeDefined();
+      expect(typeof redfishRoute.beforeEnter).toBe("function");
     });
   });
 

@@ -77,13 +77,13 @@ async function setup(props: Record<string, unknown> = {}) {
     attachTo: document.body,
   });
   await flushPromises();
+  // An image chip shows its picture, so its accessible name carries its label.
   const labels = () =>
-    wrapper.findAll('[data-test="assistant-context-chip-button"]').map((b) =>
-      b
-        .text()
-        .replace(/\s*·\s*/g, " · ")
-        .trim(),
-    );
+    wrapper
+      .findAll('[data-test="assistant-context-chip-button"]')
+      .map((b) =>
+        (b.text().trim() || b.attributes("aria-label") || "").replace(/\s*·\s*/g, " · ").trim(),
+      );
   return { wrapper, store, sid, labels };
 }
 
@@ -198,11 +198,117 @@ describe("AssistantContextTray", () => {
     expect(document.body.textContent).not.toContain("Fewer chips");
   });
 
+  it("leaves out a mention shown as a token in the text, from the row and from +N", async () => {
+    const { store, sid, labels, wrapper } = await setup();
+    const mention = (id: string, label: string, tokenAt?: number): ContextChip => ({
+      id,
+      kind: "panel",
+      label: raw(label),
+      sizeBytes: label.length,
+      provenance: "mention",
+      sent: "whitelist",
+      ...(tokenAt !== undefined && { tokenAt }),
+    });
+    store.addChip(sid, mention("m1", "Checkout", 11));
+    store.addChip(sid, mention("m2", "Payments"));
+    store.addImage(sid, { data: "aGk=", mimeType: "image/png", filename: "shot.png", size: 2 });
+    store.setDraft(sid, { text: "what is on @Checkout?" });
+    await flushPromises();
+    // Two chips fit before +N, so a counted mention would push the image behind it.
+    expect(labels()).toEqual(["Payments", "shot.png, 2 B"]);
+    expect(wrapper.find('[data-test="assistant-context-more"]').exists()).toBe(false);
+  });
+
+  it("keeps a pill for a mention whose label is typed but that no pick placed there", async () => {
+    const { store, sid, wrapper } = await setup();
+    const mention = (id: string, kind: ContextChip["kind"], tokenAt?: number): ContextChip => ({
+      id,
+      kind,
+      label: raw("default"),
+      sizeBytes: 7,
+      provenance: "mention",
+      sent: "whitelist",
+      ...(tokenAt !== undefined && { tokenAt }),
+    });
+    // A Home starter's stream chip has no token, so the same `@default` never hides its pill.
+    store.addChip(sid, mention("starter-stream-default", "stream"));
+    store.addChip(sid, mention("board", "panel", 11));
+    store.setDraft(sid, { text: "what is on @default?" });
+    await flushPromises();
+    const kinds = () =>
+      wrapper.findAll("[data-assistant-chip]").map((chip) => chip.attributes("data-test"));
+    expect(kinds()).toEqual(["assistant-context-chip-stream"]);
+    store.setDraft(sid, { text: "@default vs @default" });
+    await flushPromises();
+    expect(kinds()).toEqual(["assistant-context-chip-stream", "assistant-context-chip-panel"]);
+  });
+
+  it("draws an inline mention's card on its token without taking focus, and removes it from there", async () => {
+    const { store, sid } = await setup();
+    store.addChip(sid, {
+      id: "m1",
+      kind: "panel",
+      label: raw("Checkout"),
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt: 3,
+    });
+    store.setDraft(sid, { text: "on @Checkout now" });
+    const anchor = document.createElement("span");
+    document.body.appendChild(anchor);
+    const field = document.createElement("textarea");
+    document.body.appendChild(field);
+    field.focus();
+    composerUi(sid).tokenCard = { chipId: "m1", anchor };
+    await flushPromises();
+    const card = document.querySelector<HTMLElement>('[data-test="assistant-chip-popover"]');
+    expect(card?.dataset.passive).toBe("");
+    expect(document.activeElement).toBe(field);
+    document.querySelector<HTMLElement>('[data-test="assistant-chip-remove"]')?.click();
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    anchor.remove();
+    field.remove();
+  });
+
+  it("opens a mentioned dashboard's own page from its card, in its folder", async () => {
+    const { store, sid } = await setup();
+    store.addChip(sid, {
+      id: "m1",
+      kind: "panel",
+      label: raw("Checkout health"),
+      ref: { type: "dashboard", id: "d1", org: "default", folder: "f9" },
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt: 3,
+    });
+    store.setDraft(sid, { text: "on @Checkout health now" });
+    const anchor = document.createElement("span");
+    document.body.appendChild(anchor);
+    composerUi(sid).tokenCard = { chipId: "m1", anchor };
+    await flushPromises();
+    const dispatch = vi.spyOn(store, "dispatch").mockResolvedValue({ ok: true });
+    const open = document.querySelector<HTMLElement>('[data-test="assistant-chip-open-source"]');
+    expect(open?.textContent?.trim()).toBe("Open dashboard");
+    open?.click();
+    await flushPromises();
+    const action = dispatch.mock.calls[0]?.[1] as {
+      kind: string;
+      target: { query?: Record<string, string> };
+    };
+    expect(action.kind).toBe("navigate");
+    expect(action.target.query).toMatchObject({ dashboard: "d1", folder: "f9" });
+    expect(composerUi(sid).tokenCard).toBeNull();
+    anchor.remove();
+  });
+
   it("carries images as chips, removed like any other (U1)", async () => {
     const { store, sid, labels, wrapper } = await setup();
     store.addImage(sid, { data: "aGk=", mimeType: "image/png", filename: "shot.png", size: 2 });
     await flushPromises();
-    expect(labels()).toEqual(["shot.png"]);
+    expect(labels()).toEqual(["shot.png, 2 B"]);
     await wrapper.get('[data-test="assistant-context-chip-remove"]').trigger("click");
     await flushPromises();
     expect(store.state.sessions[sid].composer.images).toEqual([]);
@@ -254,6 +360,86 @@ describe("AssistantContextTray", () => {
     );
     await flushPromises();
     expect(document.activeElement).toBe(rowChip().element);
+  });
+
+  describe("Open on a mentioned alert's chip (#39)", () => {
+    const alertChip = (org: string): ContextChip => ({
+      id: "mention:alert:a2",
+      kind: "alert",
+      label: raw("default_alert"),
+      secondary: raw("Payments"),
+      ref: {
+        type: "alert",
+        id: "a2",
+        org,
+        route: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
+      },
+      sizeBytes: 13,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    const openPopover = async (wrapper: Awaited<ReturnType<typeof setup>>["wrapper"]) => {
+      await wrapper
+        .get(
+          '[data-test="assistant-context-chip-alert"] [data-test="assistant-context-chip-button"]',
+        )
+        .trigger("click");
+      await flushPromises();
+      return document.body.querySelector<HTMLElement>('[data-test="assistant-chip-open-source"]');
+    };
+
+    it("names the alert's folder in the popover and opens the alert in it", async () => {
+      const { wrapper, store, sid } = await setup();
+      const dispatch = vi.spyOn(store, "dispatch").mockResolvedValue({ ok: true });
+      store.addChip(sid, alertChip("default"));
+      await flushPromises();
+      const action = await openPopover(wrapper);
+      expect(
+        document.body.querySelector('[data-test="assistant-chip-provenance"]')?.textContent,
+      ).toContain("Payments");
+      expect(action?.textContent).toContain("Open alert");
+      action!.click();
+      await flushPromises();
+      expect(dispatch).toHaveBeenCalledWith(sid, {
+        kind: "navigate",
+        target: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
+        label: "Open alert",
+      });
+    });
+
+    it("offers no Open alert on that alert's own page", async () => {
+      fake.current = fakeAssistant();
+      const store = fake.current.store;
+      const sid = store.createSession({
+        origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      });
+      const router = fakeRouter([
+        {
+          path: "/alerts/detail/:alert_id",
+          name: "alertDetail",
+          component: { render: () => null },
+        },
+      ]);
+      await router.push("/alerts/detail/a2");
+      const wrapper = mount(AssistantContextTray, {
+        props: { sid },
+        global: { plugins: [router, fakeVuex()] },
+        attachTo: document.body,
+      });
+      store.addChip(sid, alertChip("default"));
+      await flushPromises();
+      expect(await openPopover(wrapper)).toBeNull();
+    });
+
+    it("refuses an alert from another org instead of opening it under this one", async () => {
+      const { wrapper, store, sid } = await setup();
+      const dispatch = vi.spyOn(store, "dispatch").mockResolvedValue({ ok: true });
+      store.addChip(sid, alertChip("other-org"));
+      await flushPromises();
+      (await openPopover(wrapper))!.click();
+      await flushPromises();
+      expect(dispatch).not.toHaveBeenCalled();
+    });
   });
 
   describe("Run analysis on an incident chip", () => {

@@ -16,7 +16,7 @@
 //! Connected apps and the MCP OAuth admin APIs: who may list, revoke and set policy, and the
 //! audit target each action names. Lists and single revokes act on this region only.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ::db::sso_lock::LockKey;
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -35,7 +35,7 @@ use super::{
 
 pub const PAGE_SIZE: usize = 50;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct GrantRow {
     pub id: String,
     pub user_id: String,
@@ -95,7 +95,7 @@ impl GrantRow {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct GrantPage {
     pub grants: Vec<GrantRow>,
     pub next_cursor: Option<String>,
@@ -103,14 +103,14 @@ pub struct GrantPage {
     pub region: Option<RegionNote>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RegionNote {
     pub name: String,
     /// Every other region of the super cluster, sorted by name.
     pub others: Vec<OtherRegion>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OtherRegion {
     pub name: String,
     /// That region's `{web_url}{base_uri}`, `null` when it has not published one.
@@ -118,7 +118,7 @@ pub struct OtherRegion {
 }
 
 /// The org switches as the policy API reads and writes them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switches {
     pub mcp: bool,
     pub local_apps: bool,
@@ -151,7 +151,7 @@ impl Switches {
 
 /// A policy PUT body; an absent switch stays as stored, so admins editing different switches,
 /// here or in another region, each keep their own change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct SwitchChanges {
     pub mcp: Option<bool>,
@@ -357,12 +357,18 @@ pub async fn put_blocked_domains(domains: &[String], now: i64) -> anyhow::Result
     if !valid_blocked_list(domains) {
         return Ok(None);
     }
-    let before = policy::blocked_domains().await?.len();
+    let before = policy::blocked_domains().await?;
     ::db::mcp_policy::put_blocked_domains(domains, now).await?;
-    Ok(Some(audit::policy_changed(
-        &format!("blocked_domains={before}"),
-        &format!("blocked_domains={}", domains.len()),
-    )))
+    Ok(Some(blocked_change(&before, domains)))
+}
+
+/// The audit target of a blocked-list PUT: the domains it added and the ones it removed.
+fn blocked_change(before: &[String], after: &[String]) -> String {
+    let before: BTreeSet<&str> = before.iter().map(String::as_str).collect();
+    let after: BTreeSet<&str> = after.iter().map(String::as_str).collect();
+    let added: Vec<&str> = after.difference(&before).copied().collect();
+    let removed: Vec<&str> = before.difference(&after).copied().collect();
+    audit::blocked_domains_changed(&added, &removed)
 }
 
 /// The next page of `grants` after `after` that are live, by the org's cut-offs and each person's
@@ -545,6 +551,25 @@ mod tests {
 
     fn ids(page: &GrantPage) -> Vec<&str> {
         page.grants.iter().map(|row| row.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_blocked_list_change_names_the_domains_added_and_removed() {
+        let list = |raw: &str| {
+            raw.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        for (before, after, want) in [
+            ("", "b.org a.org", "added=a.org,b.org removed=none"),
+            ("a.org b.org", "b.org", "added=none removed=a.org"),
+            ("a.org", "c.org", "added=c.org removed=a.org"),
+            ("a.org", "a.org", "added=none removed=none"),
+        ] {
+            let got = blocked_change(&list(before), &list(after));
+            let want = format!("mcp_policy_changed blocked_domains {want}");
+            assert_eq!(got, want, "{before} -> {after}");
+        }
     }
 
     #[tokio::test]

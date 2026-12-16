@@ -92,6 +92,19 @@ describe("toolset form schema and payload", () => {
     expect(issuesOf(values, { ...NONE, mergeSecrets: false })).toEqual([]);
   });
 
+  it("flags an MCP URL that is not http(s) on the URL field, before the server sees it", () => {
+    const defaults = toolsetFormDefaults();
+    const withUrl = (url: string) => ({
+      ...defaults,
+      name: "my-tool",
+      mcp: { ...defaults.mcp, url },
+    });
+    for (const url of ["notaurl", "ftp://host/mcp", "mcp.example.com/mcp"])
+      expect(issuesOf(withUrl(url))).toEqual(["mcp.url=aiToolset.mcpUrlInvalid"]);
+    for (const url of ["http://localhost:8080/mcp", "https://mcp.example.com/mcp"])
+      expect(issuesOf(withUrl(url))).toEqual([]);
+  });
+
   it("loads and saves skill content", () => {
     const values = toolsetFormOf(
       { name: "triage", kind: "skill", data: { content: "## When to use" } },
@@ -104,7 +117,11 @@ describe("toolset form schema and payload", () => {
 
   it("rejects a name another toolset already reaches the agent under", () => {
     const defaults = toolsetFormDefaults();
-    const values = { ...defaults, name: "my-tool", mcp: { ...defaults.mcp, url: "u" } };
+    const values = {
+      ...defaults,
+      name: "my-tool",
+      mcp: { ...defaults.mcp, url: "https://mcp.example.com/mcp" },
+    };
     expect(issuesOf(values, { ...NONE, isTaken: (agent) => agent === "my-tool" })).toEqual([
       'name=assistant.toolsets.form.nameClash:{"agent":"my-tool"}',
     ]);

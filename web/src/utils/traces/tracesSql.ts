@@ -14,8 +14,16 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { maskedSpanEnd, stripCommentLines, stripSqlComments } from "@/utils/query/sqlComments";
-import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
+import { lexicalParenDepth, maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import type { ParsedSQLResult } from "@/ts/interfaces";
+import { unwrapStatement } from "@/utils/query/sqlBrackets";
+import {
+  cellKeyValue,
+  collapseBlankRow,
+  isNullValue,
+  isNumericType,
+} from "@/utils/query/fieldValueKeys";
+import { mayHoldEmptyString } from "@/utils/logs/breakdownFilter";
 
 export type TracesSqlShape = "spans" | "traces" | "rows";
 
@@ -46,6 +54,8 @@ export interface TracesSqlInfo {
   selectNames: string[];
   /** Computed select names that read no duration or span time column, so a time name on them is not shown as time. */
   notDurationNames: string[];
+  /** Select names whose item is a time bucket function, whose zoneless text is UTC. */
+  timeBucketNames: string[];
   /** Every select item has a name and none is a star, so the result has exactly `selectNames`. */
   selectExplicit: boolean;
 }
@@ -62,6 +72,7 @@ export type RedDroppedClause =
   | "qualify"
   | "outerWhere"
   | "bothSidesWhere"
+  | "rightWhere"
   | "join";
 
 /** Which spans the RED charts describe, as the caption says it. */
@@ -186,6 +197,7 @@ const DROPPED_ORDER: RedDroppedClause[] = [
   "qualify",
   "outerWhere",
   "bothSidesWhere",
+  "rightWhere",
   "join",
 ];
 
@@ -205,6 +217,8 @@ const NOT_ALIAS_WORDS = new Set([
 
 const SET_OPERATORS = new Set(["union", "intersect", "except"]);
 
+const NUMBER_LITERAL = /^-?\d+(\.\d+)?$/;
+
 // Results, the count and the RED strip read the same run's text, so they share its parse.
 let lastParse: { text: string; parser: any; ast: ParsedSQLResult & Record<string, any> } | null =
   null;
@@ -216,6 +230,7 @@ const FIELD_UNITS: Record<string, string> = { duration: "µs", start_time: "ns",
 
 // A plain column may carry a duration up from a subquery or CTE, so only computed items read none of these.
 const TIME_SOURCE_COLUMNS = new Set(["duration", "start_time", "end_time"]);
+const TIME_BUCKET_FUNCTIONS = new Set(["histogram", "date_trunc", "date_bin"]);
 
 // Exact-ns copies the client adds and the server's _timestamp; shown only when the query names them.
 const SHADOW_RESULT_KEYS = new Set(["_start_time_ns", "_end_time_ns", "_timestamp"]);
@@ -235,7 +250,7 @@ export function parseTracesSql(sql: string, parser: any): ParsedSQLResult & Reco
 
 /** Reads the parts of typed SQL the Traces page needs; the WHERE is sliced from the text, never rebuilt. */
 export function analyzeTracesSql(sql: string, parser: any): TracesSqlInfo {
-  const text = sql ?? "";
+  const text = unwrapStatement(sql ?? "");
   const tokens = tokenize(text);
   const top = tokens.filter((tok) => tok.depth === 0);
   const first = top[0];
@@ -323,6 +338,15 @@ export function analyzeTracesSql(sql: string, parser: any): TracesSqlInfo {
                 col?.expr?.type !== "column_ref" && !readsAnyColumn(col?.expr, TIME_SOURCE_COLUMNS),
             ),
           ),
+    timeBucketNames:
+      fromSubquery || fromCte
+        ? []
+        : selectNamesOf(
+            columns.filter(
+              (col) =>
+                col?.expr?.type === "function" && TIME_BUCKET_FUNCTIONS.has(functionName(col.expr)),
+            ),
+          ),
     selectExplicit: !selectAll && columns.length > 0 && selectNames.length === columns.length,
   };
 }
@@ -357,7 +381,7 @@ export function deriveSpanSet(
   parser: any,
   options: { isTracesStream?: (name: string) => boolean } = {},
 ): SpanSetResult {
-  const text = statementText(sql ?? "");
+  const text = statementText(unwrapStatement(sql ?? ""));
   const first = tokenize(text)[0];
   if (!isKeyword(first, "select") && !isKeyword(first, "with")) return noSpanSet("unreadable");
   if (parseTracesSql(withoutQualify(text), parser).type !== "select") {
@@ -420,7 +444,11 @@ export function canAddTraceId(info: TracesSqlInfo): boolean {
 
 /** Puts trace_id first in the top-level select list, or returns null for text that is not a SELECT. */
 export function insertTraceIdColumn(sql: string): string | null {
-  const top = tokenize(sql).filter((tok) => tok.depth === 0);
+  const tokens = tokenize(sql);
+  // Brackets around the whole statement put its SELECT one level deeper per pair.
+  const depth =
+    unwrapStatement(sql) === sql ? 0 : (tokens.find((tok) => tok.kind === "word")?.depth ?? 0);
+  const top = tokens.filter((tok) => tok.depth === depth);
   const selectIdx = top.findIndex(
     (tok) => tok.kind === "word" && tok.text.toLowerCase() === "select",
   );
@@ -527,18 +555,38 @@ export function fieldValuesSource(info: TracesSqlInfo): { from: string; where: s
   return { from, where };
 }
 
-/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL for the null value. */
-export function fieldValuesCondition(ref: string, values: string[], exclude: boolean): string {
-  const listed = values.filter((v) => v !== "null").map((v) => `'${v.replaceAll("'", "''")}'`);
+/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL (and '' unless the type rules out empty text) for the blank row, IS NULL alone for a null cell. */
+export function fieldValuesCondition(
+  ref: string,
+  values: string[],
+  exclude: boolean,
+  fieldType?: string,
+): string {
+  const numeric = isNumericType(fieldType);
+  const literal = (v: string) =>
+    numeric && NUMBER_LITERAL.test(v) ? v : `'${v.replaceAll("'", "''")}'`;
+  // A cell's key is its exact value; '' on a field that holds no empty text is a null cell.
+  const exact = collapseBlankRow(values)
+    .filter((v) => !isNullValue(v))
+    .map(cellKeyValue)
+    .map((v) => (v === "" && !mayHoldEmptyString(fieldType) ? null : v));
+  const listed = exact.filter((v): v is string => v !== null).map(literal);
   const list =
     listed.length === 1
       ? `${ref} ${exclude ? "!=" : "="} ${listed[0]}`
       : listed.length > 1
         ? `${ref} ${exclude ? "NOT IN" : "IN"} (${listed.join(",")})`
         : "";
-  const nulls = values.includes("null") ? `${ref} IS ${exclude ? "NOT " : ""}NULL` : "";
-  if (!list || !nulls) return list || nulls;
-  return `(${list} ${exclude ? "AND" : "OR"} ${nulls})`;
+  const blank = values.some(isNullValue)
+    ? [
+        `${ref} IS ${exclude ? "NOT " : ""}NULL`,
+        ...(mayHoldEmptyString(fieldType) ? [`${ref} ${exclude ? "!=" : "="} ''`] : []),
+      ]
+    : exact.includes(null)
+      ? [`${ref} IS ${exclude ? "NOT " : ""}NULL`]
+      : [];
+  const parts = [list, ...blank].filter(Boolean);
+  return parts.length > 1 ? `(${parts.join(exclude ? " AND " : " OR ")})` : (parts[0] ?? "");
 }
 
 /** True when `own` is a whole top-level AND part of the WHERE, with exactly that text. */
@@ -589,6 +637,25 @@ export function fieldHasOtherCondition(
   );
 }
 
+export function exactTraceId(filter: string, parser: unknown): string | null {
+  if (!filter || lexicalParenDepth(filter) > SQL_PARSE_MAX_DEPTH || hasMultipleStatements(filter))
+    return null;
+  const { where } = parseTracesSql(`SELECT * FROM "t" WHERE (${stripSqlComments(filter)})`, parser);
+  if (where?.type !== "binary_expr" || where.operator !== "=") return null;
+  const { left, right } = where;
+  if (
+    left?.type !== "column_ref" ||
+    left.table ||
+    left.array_index?.length ||
+    left.column?.expr?.value !== "trace_id"
+  )
+    return null;
+  if (right?.type !== "single_quote_string" || typeof right.value !== "string") return null;
+  const id = right.value.replaceAll("''", "'");
+  // The lookup API splits commas and trims IDs, so those literals would search for different keys.
+  return id && id === id.trim() && !id.includes(",") ? id : null;
+}
+
 /** A filter holding a subquery, found with the parser so a SELECT inside a string never counts. */
 export function filterHasSubquery(filter: string, parser: any): boolean {
   if (!filter.trim()) return false;
@@ -612,9 +679,11 @@ export function groupsByTraceIdOnly(sql: string): boolean {
 /** Names fields stored in the _all column by their json_get expression; strings and other names keep their text. */
 export function withAllFieldRefs(condition: string, refs: Map<string, string>): string {
   if (refs.size === 0) return condition;
-  const hits = tokenize(condition).filter((tok) => tok.kind === "word" && refs.has(tok.text));
+  const hits = tokenize(condition).filter(
+    (tok) => (tok.kind === "word" || tok.kind === "quoted") && refs.has(nameOf(tok) ?? ""),
+  );
   return hits.reduceRight(
-    (out, tok) => out.slice(0, tok.start) + refs.get(tok.text) + out.slice(tok.end),
+    (out, tok) => out.slice(0, tok.start) + refs.get(nameOf(tok) ?? "") + out.slice(tok.end),
     condition,
   );
 }
@@ -677,11 +746,6 @@ export function hasMultipleStatements(sql: string): boolean {
   const tokens = tokenize(sql ?? "");
   const end = tokens.findIndex((tok) => tok.depth === 0 && isPunct(tok, ";"));
   return end >= 0 && tokens.slice(end + 1).some((tok) => !isPunct(tok, ";"));
-}
-
-export function sqlJoinKeyword(sql: string): { start: number; end: number } | null {
-  const tok = tokenize(sql).find((t) => t.kind === "word" && t.text.toLowerCase() === "join");
-  return tok ? { start: tok.start, end: tok.end } : null;
 }
 
 // The alias of a single FROM target, lower-cased: `t a`, `t AS a` or `t "a"`.
@@ -1083,6 +1147,7 @@ function droppedClauses(top: Token[], selectIdx: number, fromIdx: number): RedDr
     qualify: after("qualify"),
     outerWhere: false,
     bothSidesWhere: false,
+    rightWhere: false,
     join: false,
   };
   return DROPPED_ORDER.filter((clause) => found[clause]);
@@ -1298,10 +1363,16 @@ function joinSpanSet(
       : joinsOnTraceId(onText));
   const sides = splitAnd(where).map((cond) => ({ cond, side: conditionSide(cond, left, right) }));
   const leftConds = sides.filter((s) => s.side === "left").map((s) => s.cond);
+  // Only the left WHERE survives here, so each right-side or two-sided condition is named as not applied.
+  const leftOnlyDropped = mergeDropped(
+    dropped,
+    sides.some((s) => s.side === "both") ? ["bothSidesWhere"] : [],
+    sides.some((s) => s.side === "right") ? ["rightWhere"] : [],
+    ["join"],
+  );
   // A CTE read keeps only the left CTE's span set, so the right side counts as a dropped join.
   if (cte) {
-    const joinDropped = mergeDropped(dropped, ["join"]);
-    return cteReadSpanSet(left.name, cte, left.text, leftConds.join(" AND "), joinDropped, ctx);
+    return cteReadSpanSet(left.name, cte, left.text, leftConds.join(" AND "), leftOnlyDropped, ctx);
   }
   if (!(single && inner && keyed && right)) {
     return {
@@ -1310,7 +1381,7 @@ function joinSpanSet(
       with: "",
       from: left.text,
       where: leftConds.join(" AND "),
-      dropped: mergeDropped(dropped, ["join"]),
+      dropped: leftOnlyDropped,
       keepsSubquery: hasSubquery(leftConds.join(" ")),
     };
   }

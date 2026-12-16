@@ -6,6 +6,9 @@ let activeBuffers = {};
 // fields need exact string copies injected before JSON.parse rounds them.
 let patchNsMap = {};
 
+// Per-traceId flag: true once the server's `[[DONE]]` sentinel arrived; a body that ends without it was cut short.
+let doneMap = {};
+
 // Regex targets only 19+ digit integers — nanosecond epoch timestamps.
 // µs (16-digit) and ms (13-digit) values are safely representable and untouched.
 // (?<!\\) skips escaped-quote sequences inside JSON string values.
@@ -57,6 +60,7 @@ self.onmessage = async (event) => {
       // For Safari compatibility, we receive chunks instead of streams
       activeBuffers[traceId] = "";
       patchNsMap[traceId] = !!event.data.patchNsFields;
+      doneMap[traceId] = false;
       break;
 
     case "processChunk":
@@ -71,20 +75,24 @@ self.onmessage = async (event) => {
       self.postMessage({
         type: "end",
         traceId,
+        data: { partial: doneMap[traceId] !== true },
       });
 
       delete activeBuffers[traceId];
       delete patchNsMap[traceId];
+      delete doneMap[traceId];
       break;
 
     case "cancelStream":
       delete activeBuffers[traceId];
       delete patchNsMap[traceId];
+      delete doneMap[traceId];
       break;
 
     case "closeAll":
       activeBuffers = {};
       patchNsMap = {};
+      doneMap = {};
       break;
   }
 };
@@ -146,6 +154,7 @@ function processChunk(traceId, chunk) {
 
         if (msgLines[0]?.startsWith("data:") || msgLines[0]?.startsWith("data: ")) {
           const data = extractData(msgLines[0]);
+          if (data.trim() === "[[DONE]]") doneMap[traceId] = true;
           try {
             // Try to parse as JSON
             const json = safeParseJson(data, patchNsMap[traceId]);

@@ -996,13 +996,13 @@ describe("AlertCalibrationFindingCard", () => {
     expect(buttons[buttons.length - 1].attributes("data-test")).toBe(
       "alert-calibration-finding-dismiss",
     );
-    expect(buttons[buttons.length - 1].text()).toBe("Dismiss…");
+    expect(buttons[buttons.length - 1].text()).toBe("Dismiss");
     expect(open.find('[data-test="alert-calibration-finding-dismissed"]').exists()).toBe(false);
     open.unmount();
 
     const alone = mountCard({ ...record, insight_actions: JSON.stringify([]) });
     const lonePanel = alone.find('[data-test="alert-calibration-finding-actions"]');
-    expect(lonePanel.findAll("button").map((b) => b.text())).toEqual(["Dismiss…"]);
+    expect(lonePanel.findAll("button").map((b) => b.text())).toEqual(["Dismiss"]);
     alone.unmount();
 
     const folded = mount(AlertCalibrationFindingCard, {

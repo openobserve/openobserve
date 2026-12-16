@@ -16,7 +16,7 @@
 //! Port of o2-ai's `project_events`; model names are not redacted (unknown here).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -28,6 +28,7 @@ use config::{
     utils::{
         json::{Map, Value, json},
         redact::{REDACTED, redact_internal_details, redact_preview_secrets, redact_secrets},
+        time::parse_str_to_timestamp_micros,
     },
 };
 use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
@@ -63,6 +64,7 @@ const HANDOFF_FENCE: &str = "```handoff";
 const FOLLOW_UPS_FENCE: &str = "```follow_ups";
 const FENCE_CLOSE: &str = "\n```";
 const CODE_FENCE: &str = "```";
+const AUTOBOT_AGENT: &str = "o2-ai";
 const FINDINGS_FRAME: &str = "findings";
 const FOLLOW_UPS_MAX: usize = 3;
 const FOLLOW_UP_CHARS_MAX: usize = 200;
@@ -72,6 +74,8 @@ const QUERY_AGENT: &str = "generate-query";
 const STEER_UNREAD_RECORD: &str = "o2.steer.unread";
 /// o2-ai's record of the steer ids that reached the session; no frames, only the turn's span.
 const STEER_DELIVERED_RECORD: &str = "o2.steer.delivered";
+/// o2-ai's record of the Open links it showed for an approved write's objects.
+const NAVIGATION_RECORD: &str = "o2.navigation";
 // A model's `[^N]` step reference is its position among the turn's calls.
 const CALL_POSITION_MAX_DIGITS: usize = 3;
 
@@ -84,6 +88,8 @@ const O2_DELETE_TOOL: &str = "o2_delete";
 pub const DELETE_CONFIRMATION_TTL_MS: i64 = 10 * 60_000;
 const MCP_SERVER_PREFIXES: [&str; 1] = ["o2"];
 const SEARCH_SQL_MAX_HITS: usize = 10;
+const CHART_SERIES_LIMIT: usize = 10;
+const CHART_POINTS_LIMIT: usize = 120;
 const TEST_FUNCTION_MAX_INPUT_EVENTS: usize = 5;
 const TEST_FUNCTION_MAX_OUTPUT_RESULTS: usize = 5;
 // o2-ai's `RESULT_PREVIEW_*`: a non-query tool result as the walkthrough shows it.
@@ -313,6 +319,20 @@ const PERMISSION_REJECTION_MARKERS: [&str; 5] = [
     "not allowed to access",
 ];
 
+static WORKING_NOTE_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:(?:let me|i['’]ll|i need to) ",
+        r"(?:think|check|look|inspect|list|read|query|search|verify|try|run|find|see)",
+        r"|now (?:checking|inspecting|looking|querying|searching|verifying|trying|running|reading|reviewing)",
+        r"|the user (?:is asking|wants)",
+        r"|the shell (?:can['’]t|cannot) (?:see the file|access this workspace)",
+        r"|the sandbox (?:can['’]t|cannot) access my workspace)\b"
+    ))
+    .expect("valid working-note prefix")
+});
+static WORKING_NOTE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?]\s|\n").expect("valid working-note ending"));
+
 static MODEL_NAME: LazyLock<(Regex, String)> = LazyLock::new(|| {
     let terms: Value = config::utils::json::from_str(SCRUB_TERMS_JSON).expect("valid scrub terms");
     let patterns: Vec<&str> = terms["patterns"]
@@ -460,6 +480,8 @@ struct StreamState {
     memory_calls: HashMap<String, Map<String, Value>>,
     /// A fixable memory refusal's frames: the next write drops them, anything else shows them.
     memory_retry: Option<(String, Vec<Value>)>,
+    /// `resource_type:id` of each object the turn already linked, as o2-ai's `_links_shown`.
+    links_shown: HashSet<String>,
 }
 
 impl StreamState {
@@ -475,6 +497,26 @@ impl StreamState {
             && !self.said.ends_with('\n')
             && !splits_open_block(&self.said);
         if owed { "\n\n" } else { "" }
+    }
+
+    /// o2-ai's `_first_showing`: false for a navigation to an object the turn already linked.
+    fn first_showing(&mut self, frame: &Map<String, Value>) -> bool {
+        let kind = frame
+            .get("resource_type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let target = obj(frame.get("target"));
+        let id = target.and_then(|t| {
+            t.get(&format!("{kind}_id"))
+                .filter(|v| truthy(v))
+                .or_else(|| t.get("id").filter(|v| truthy(v)))
+        });
+        match id {
+            Some(id) if !kind.is_empty() => {
+                self.links_shown.insert(format!("{kind}:{}", py_str(id)))
+            }
+            _ => true,
+        }
     }
 
     /// o2-ai's `_close_text_block`: the text after a card starts a line, so a fence opening it
@@ -929,7 +971,9 @@ impl StreamState {
         if let Some(navigation) = navigation_frame(&result, tool_name) {
             self.last_tools_call_info = None;
             self.close_text_block();
-            frames.push(navigation);
+            if obj(Some(&navigation)).is_none_or(|n| self.first_showing(n)) {
+                frames.push(navigation);
+            }
             return;
         }
         self.push_result(call_id, tool_name, &result, false, matched.as_ref(), frames);
@@ -1119,14 +1163,15 @@ impl Turn {
 
     /// Run one assistant message's final parts through the live mapper.
     fn project_assistant_message(&mut self, info: &Map<String, Value>, parts: &Map<String, Value>) {
-        self.query_mode |= info.get("agent").and_then(Value::as_str) == Some(QUERY_AGENT);
+        let agent = info.get("agent").and_then(Value::as_str);
+        self.query_mode |= agent == Some(QUERY_AGENT);
         for part in parts.values().filter_map(Value::as_object) {
             match part.get("type").and_then(Value::as_str) {
                 Some("text") => {
                     let text = part.get("text").and_then(Value::as_str).unwrap_or_default();
                     let hidden = part.get("synthetic").is_some_and(truthy)
                         || part.get("ignored").is_some_and(truthy);
-                    let text = strip_block_markers(text);
+                    let text = strip_block_markers(without_working_notes(text, agent));
                     if !text.is_empty() && !hidden {
                         let text = format!("{}{text}", self.state.hidden_break_before(&text));
                         let shown = self.state.shape_text(&text);
@@ -1250,6 +1295,18 @@ impl Turn {
         }
     }
 
+    /// The `navigation_action` frames of a [NAVIGATION_RECORD], each object linked once.
+    fn fold_record_links(&mut self, data: &Map<String, Value>) {
+        let links = data.get("links").and_then(Value::as_array);
+        for link in links.into_iter().flatten().filter_map(Value::as_object) {
+            let navigates = link.get("type").and_then(Value::as_str) == Some(NAVIGATION_ACTION)
+                && link.get("action").is_some_and(truthy);
+            if navigates && self.state.first_showing(link) {
+                self.frames.push(Value::Object(link.clone()));
+            }
+        }
+    }
+
     /// Run one settled 2.x message through the live mapper, as o2-ai's `messages_to_events`.
     fn project_v2_message(&mut self, message: &Map<String, Value>) {
         let kind = message.get("type").and_then(Value::as_str);
@@ -1262,7 +1319,8 @@ impl Turn {
             }
         }
         if kind == Some("assistant") {
-            self.query_mode |= message.get("agent").and_then(Value::as_str) == Some(QUERY_AGENT);
+            let agent = message.get("agent").and_then(Value::as_str);
+            self.query_mode |= agent == Some(QUERY_AGENT);
             let content = message.get("content").and_then(Value::as_array);
             for item in content.into_iter().flatten().filter_map(Value::as_object) {
                 match item.get("type").and_then(Value::as_str) {
@@ -1273,7 +1331,7 @@ impl Turn {
                             _ => Some(""),
                         };
                         if let Some(text) = text {
-                            let text = strip_block_markers(text);
+                            let text = strip_block_markers(without_working_notes(text, agent));
                             let text = format!("{}{text}", self.state.hidden_break_before(&text));
                             let shown = self.state.shape_text(&text);
                             self.state.emit_text_delta(&shown, &mut self.frames);
@@ -1685,6 +1743,29 @@ pub fn drop_list_previews(turns: &mut [Value]) {
     }
 }
 
+/// [`keep_usage_credits`] on every frame of `turns`; a recorded chat may hold o2-ai's counters.
+pub fn drop_usage_counts(turns: &mut [Value]) {
+    let frames = turns
+        .iter_mut()
+        .filter_map(|turn| turn.get_mut("frames").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(Value::as_object_mut);
+    for frame in frames {
+        keep_usage_credits(frame);
+    }
+}
+
+/// Keeps only `credits` in a `usage` or `complete` frame's `usage`; token counts stay server-side.
+pub fn keep_usage_credits(frame: &mut Map<String, Value>) {
+    let kind = frame.get("type").and_then(Value::as_str);
+    if !matches!(kind, Some("usage" | "complete")) {
+        return;
+    }
+    if let Some(Value::Object(usage)) = frame.get_mut("usage") {
+        usage.retain(|key, _| key == "credits");
+    }
+}
+
 /// `text` with model ids replaced the way viewer transcripts read them.
 pub fn scrub_model_names(text: &str) -> String {
     let (pattern, replacement) = &*MODEL_NAME;
@@ -1759,6 +1840,24 @@ pub fn step_streams(turns: &[Value]) -> Vec<(String, Option<(String, String)>)> 
         steps.extend(places.into_iter().map(|p| (call_id.to_string(), Some(p))));
     }
     steps
+}
+
+/// What a chat search finds of projected turns: each turn's steers, then its answer.
+pub fn search_text(turns: &[Value]) -> String {
+    let mut parts = Vec::new();
+    for frames in turns
+        .iter()
+        .filter_map(|t| t.get("frames").and_then(Value::as_array))
+    {
+        let steers = frames
+            .iter()
+            .filter(|f| frame_type(f) == "steer")
+            .filter_map(|f| f.get("text").and_then(Value::as_str));
+        parts.extend(steers.map(str::to_string));
+        parts.push(answer_text(frames));
+    }
+    parts.retain(|part| !part.trim().is_empty());
+    parts.join("\n")
 }
 
 /// Inserts a `confirmation_resolved` frame after the request each recorded decision answers.
@@ -1915,6 +2014,7 @@ fn project_v2(
     let mut spans: HashMap<String, (i64, i64)> = HashMap::new();
     // Each record o2-ai wrote, after the messages logged before it.
     let mut withdrawn: Vec<(usize, i64, &Map<String, Value>)> = Vec::new();
+    let mut after_user = 0;
     for event in events {
         let Value::Object(data) = &event.data else {
             continue;
@@ -1922,6 +2022,11 @@ fn project_v2(
         let kind = event.event_type.as_str();
         if kind == STEER_UNREAD_RECORD || kind == STEER_DELIVERED_RECORD {
             withdrawn.push((messages.len(), event.seq, data));
+            continue;
+        }
+        if kind == NAVIGATION_RECORD {
+            // Written at the prompt's admission, so a reply captured with it still follows it.
+            withdrawn.push((after_user, event.seq, data));
             continue;
         }
         if let (SESSION_CREATED | SESSION_UPDATED, Some(info)) = (kind, obj(data.get("info"))) {
@@ -1946,12 +2051,16 @@ fn project_v2(
         match slots.get(&msg_id) {
             Some(&slot) => messages[slot].1 = message,
             None => {
+                if message.get("type").and_then(Value::as_str) == Some("user") {
+                    after_user = messages.len() + 1;
+                }
                 slots.insert(msg_id.clone(), messages.len());
                 messages.push((msg_id, message));
             }
         }
     }
 
+    withdrawn.sort_by_key(|(at, ..)| *at);
     let mut turns: Vec<Turn> = Vec::new();
     let mut withdrawn = withdrawn.into_iter().peekable();
     for (index, (msg_id, message)) in messages.into_iter().enumerate() {
@@ -1993,7 +2102,7 @@ fn project_v2(
 }
 
 /// Folds each record o2-ai wrote before message `index` into the turn it closed; only an
-/// [STEER_UNREAD_RECORD] adds frames.
+/// [STEER_UNREAD_RECORD] or a [NAVIGATION_RECORD] adds frames.
 fn fold_records_before<'a>(
     turns: &mut [Turn],
     records: &mut std::iter::Peekable<impl Iterator<Item = (usize, i64, &'a Map<String, Value>)>>,
@@ -2002,6 +2111,7 @@ fn fold_records_before<'a>(
     while let Some((_, seq, data)) = records.next_if(|(at, ..)| *at <= index) {
         if let Some(turn) = turns.last_mut() {
             turn.fold_withdrawn_steers(data);
+            turn.fold_record_links(data);
             turn.cover(Some(&(seq, seq)));
         }
     }
@@ -2135,13 +2245,18 @@ fn resolved_frame(decision: &Map<String, Value>, asked: Option<&mut Value>, n: u
     Value::Object(frame)
 }
 
-/// The answer's last fenced query, validated only by a successful run of that same text.
-fn query_frame(frames: &[Value]) -> Option<Value> {
-    let answer: String = frames
+/// The answer a turn's frames show: its `message_delta` text, in order.
+fn answer_text(frames: &[Value]) -> String {
+    frames
         .iter()
         .filter(|f| frame_type(f) == "message_delta")
         .filter_map(|f| f.get("content").and_then(Value::as_str))
-        .collect();
+        .collect()
+}
+
+/// The answer's last fenced query, validated only by a successful run of that same text.
+fn query_frame(frames: &[Value]) -> Option<Value> {
+    let answer = answer_text(frames);
     let (language, text) = QUERY_BLOCK
         .captures_iter(&answer)
         .filter_map(|block| {
@@ -2684,6 +2799,20 @@ fn format_tool_call_event(
 
 /// A text part without the toolset data markers the model copied into its answer; a marker
 /// alone on its line goes with its line break.
+fn without_working_notes<'a>(mut text: &'a str, agent: Option<&str>) -> &'a str {
+    if agent != Some(AUTOBOT_AGENT) {
+        return text;
+    }
+    // OpenCode keeps the original text; match the live stream's leading-note filter on reread.
+    while WORKING_NOTE_PREFIX.is_match(text.trim_start()) {
+        let visible = text.trim_start();
+        text = WORKING_NOTE_END
+            .find(visible)
+            .map_or("", |ending| visible[ending.end()..].trim_start());
+    }
+    text
+}
+
 fn strip_block_markers(text: &str) -> String {
     if !text.contains('[') {
         return text.to_string();
@@ -2964,6 +3093,9 @@ fn add_search_sql_details(event: &mut Map<String, Value>, body: &Value, is_error
     let Some(body) = body.as_object().filter(|_| !is_error) else {
         return;
     };
+    if let Some(chart) = body.get("hits").and_then(search_sql_chart) {
+        event.insert("chart_series".into(), chart);
+    }
     let mut summary = Map::new();
     if let Some(total) = body.get("total") {
         summary.insert("count".into(), total.clone());
@@ -2986,6 +3118,155 @@ fn add_search_sql_details(event: &mut Map<String, Value>, body: &Value, is_error
         );
     }
     event.insert("summary".into(), Value::Object(summary));
+}
+
+fn chart_timestamp(value: &Value) -> Option<i64> {
+    if let Some(number) = value.as_i64() {
+        return (10_i64.pow(15)..10_i64.pow(17))
+            .contains(&number)
+            .then_some(number);
+    }
+    let text = value.as_str()?;
+    text.as_bytes().get(4).filter(|&&byte| byte == b'-')?;
+    parse_str_to_timestamp_micros(text).ok()
+}
+
+fn search_sql_chart(hits: &Value) -> Option<Value> {
+    let rows: Vec<_> = hits
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_object)
+        .collect();
+    let mut columns = BTreeMap::<&str, Vec<&Value>>::new();
+    for row in &rows {
+        for (key, value) in row.iter().filter(|(_, val)| !val.is_null()) {
+            columns.entry(key).or_default().push(value);
+        }
+    }
+    let mut times = Vec::new();
+    let mut numbers = Vec::new();
+    let mut labels = Vec::new();
+    for (column, values) in columns {
+        if values.iter().all(|value| chart_timestamp(value).is_some()) {
+            times.push((column, values));
+        } else if values.iter().all(|value| value.is_number()) {
+            numbers.push(column);
+        } else {
+            labels.push(column);
+        }
+    }
+    let time = chart_time_column(&times)?;
+    numbers.extend(times.iter().filter_map(|(column, values)| {
+        (*column != time && values.iter().all(|value| value.is_number())).then_some(*column)
+    }));
+    collect_chart_series(&rows, time, &numbers, &labels)
+}
+
+fn chart_time_column<'a>(candidates: &[(&'a str, Vec<&Value>)]) -> Option<&'a str> {
+    if let [(only, _)] = candidates {
+        return Some(only);
+    }
+    if candidates.iter().any(|(name, _)| *name == "_timestamp") {
+        return Some("_timestamp");
+    }
+    let unique = |mut names: std::vec::IntoIter<&'a str>| {
+        let first = names.next()?;
+        names.next().is_none().then_some(first)
+    };
+    let hinted = candidates
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| {
+            name.to_ascii_lowercase()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|part| {
+                    part == "ts"
+                        || ["time", "histogram", "bucket"]
+                            .iter()
+                            .any(|h| part.contains(h))
+                })
+        })
+        .collect::<Vec<_>>();
+    unique(hinted.into_iter()).or_else(|| {
+        unique(
+            candidates
+                .iter()
+                .filter_map(|(name, values)| {
+                    values.iter().any(|val| val.is_string()).then_some(*name)
+                })
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )
+    })
+}
+
+fn collect_chart_series(
+    rows: &[&Map<String, Value>],
+    time: &str,
+    numbers: &[&str],
+    labels: &[&str],
+) -> Option<Value> {
+    let mut series = BTreeMap::new();
+    for row in rows {
+        let Some(timestamp) = row
+            .get(time)
+            .and_then(|value| chart_timestamp(&kept_cell(time, value)))
+        else {
+            continue;
+        };
+        let label = labels
+            .iter()
+            .map(|column| {
+                row.get(*column)
+                    .filter(|value| !value.is_null())
+                    .map_or_else(String::new, |value| py_str(&kept_cell(column, value)))
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let group: Vec<_> = labels.iter().map(|column| row.get(*column)).collect();
+        for &column in numbers {
+            let Some(value) = row
+                .get(column)
+                .map(|value| kept_cell(column, value))
+                .filter(Value::is_number)
+            else {
+                continue;
+            };
+            let name = if labels.is_empty() {
+                column.into()
+            } else if numbers.len() == 1 {
+                label.clone()
+            } else {
+                format!("{label} / {column}")
+            };
+            let (series_group, points) = series
+                .entry(name)
+                .or_insert_with(|| (group.clone(), Vec::new()));
+            if *series_group != group {
+                return None;
+            }
+            points.push((timestamp, value));
+            if series.len() > CHART_SERIES_LIMIT {
+                return None;
+            }
+        }
+    }
+    if series.values().all(|(_, points)| points.len() < 2) {
+        return None;
+    }
+    let series: Vec<_> = series
+        .into_iter()
+        .map(|(name, (_, mut points))| {
+            points.sort_by_key(|(timestamp, _)| *timestamp);
+            let start = points.len().saturating_sub(CHART_POINTS_LIMIT);
+            let name: String = redact_preview_secrets(&name)
+                .chars()
+                .take(HIT_MAX_CHARS)
+                .collect();
+            json!({"name": name, "points": &points[start..]})
+        })
+        .collect();
+    Some(json!({"x_unit": "us", "series": series}))
 }
 
 fn add_test_function_details(
@@ -5387,6 +5668,33 @@ mod tests {
     }
 
     #[test]
+    fn reopened_search_sql_keeps_chart_series_outside_its_row_preview() {
+        let hits: Vec<_> = (0..125)
+            .rev()
+            .map(|index| json!({"bucket": 1_796_000_000_000_000_i64 + index, "events": index}))
+            .collect();
+        let body = json!({"hits": hits, "total": 125});
+        let result =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(result["response"]["hits"].as_array().unwrap().len(), 10);
+        let chart = &result["chart_series"];
+        assert_eq!(chart["x_unit"], "us");
+        assert_eq!(chart["series"][0]["name"], "events");
+        let points = chart["series"][0]["points"].as_array().unwrap();
+        assert_eq!(points.len(), 120);
+        assert_eq!(points[0], json!([1_796_000_000_000_005_i64, 5]));
+        assert_eq!(points[119], json!([1_796_000_000_000_124_i64, 124]));
+        let mut redacted = Value::Object(result);
+        redact_frame(&mut redacted);
+        assert!(redacted.get("chart_series").is_none());
+        let colliding_groups = json!([
+            {"bucket": 1_796_000_000_000_000_i64, "api_key": "fixture-a", "events": 1},
+            {"bucket": 1_796_000_000_000_005_i64, "api_key": "fixture-b", "events": 2},
+        ]);
+        assert!(search_sql_chart(&colliding_groups).is_none());
+    }
+
+    #[test]
     fn search_sql_hits_leave_the_server_cut_and_redacted() {
         let body = json!({"hits": [{
             "headers": {"Authorization": "Bearer abcdef123456"},
@@ -5534,6 +5842,64 @@ mod tests {
         }
     }
 
+    /// An approved write's Open link reloads in its turn, ahead of the reply even when o2-ai
+    /// captured the reply first, and a model link to it is not repeated.
+    #[test]
+    fn a_recorded_open_link_reloads_once_in_its_turn() {
+        // o2-ai's NAVIGATION_RECORD_SAMPLE in tests/test_approval_resume.py, as its store writes
+        // it.
+        const RECORD: &str = r#"{"links":[{"type":"navigation_action","resource_type":"dashboard","action":"navigate_direct","label":"Open dashboard","target":{"dashboard_id":"d1","name":"Errors","folder":"f1"}}]}"#;
+        let record: Value = serde_json::from_str(RECORD).unwrap();
+        let link = record["links"][0].clone();
+        let event = |seq: i64, event_type: &str, data: Value| DurableEvent {
+            id: format!("evt_{seq}"),
+            aggregate_id: "ses_L".into(),
+            seq,
+            event_type: event_type.into(),
+            data,
+        };
+        let navigate = |id: &str| {
+            let output = json!({"type": "navigation_action", "resource_type": "dashboard",
+                "action": "navigate_direct", "target": {"dashboard_id": id}});
+            json!({"type": "tool", "id": format!("call_{id}"), "name": NAVIGATION_TOOL,
+                "state": {"status": "completed", "input": {},
+                    "content": [{"type": "text", "text": output.to_string()}]}})
+        };
+        let user = event(
+            0,
+            MESSAGE_UPDATED,
+            json!({"message": {"id": "msg_u", "type": "user", "text": "[o2-approval-result apr_1]",
+                "time": {"created": 1_000}}}),
+        );
+        let reply = event(
+            2,
+            MESSAGE_UPDATED,
+            json!({"message": {"id": "msg_a", "type": "assistant", "time": {"created": 2_000},
+                "content": [navigate("d1"), navigate("d2")]}}),
+        );
+        for record_seq in [1, 3] {
+            let mut events = vec![user.clone(), reply.clone()];
+            let logged = event(record_seq, NAVIGATION_RECORD, record.clone());
+            if record_seq < reply.seq {
+                events.insert(1, logged);
+            } else {
+                events.push(logged);
+            }
+            let projected = project(&events, "", &ToolsetNames::default());
+            let turns = projected["turns"].as_array().unwrap();
+            assert_eq!(turns.len(), 1, "{projected}");
+            let links: Vec<&Value> = turns[0]["frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|f| f["type"] == NAVIGATION_ACTION)
+                .collect();
+            assert_eq!(links.len(), 2, "{projected}");
+            assert_eq!(links[0], &link);
+            assert_eq!(links[1]["target"]["dashboard_id"], "d2");
+        }
+    }
+
     /// S2: one chat turn with two injected messages reloads as one turn, each steer in place.
     #[test]
     fn injected_chat_messages_stay_inside_their_turn() {
@@ -5614,6 +5980,57 @@ mod tests {
             .rposition(|f| f["type"] == "message_delta")
             .unwrap();
         assert!(at("message_delta") < at("steer") && at("steer_read") < text_after);
+    }
+
+    /// #8: what a finished turn adds to chat search is its steers, then the answer it shows.
+    #[test]
+    fn search_text_holds_each_turn_s_steers_then_its_answer() {
+        use config::meta::alerts::rca_steering::render_chat_steer_message;
+        let record = |seq: i64, message: Value| DurableEvent {
+            id: format!("evt_{seq}"),
+            aggregate_id: "ses_S".into(),
+            seq,
+            event_type: MESSAGE_UPDATED.into(),
+            data: json!({"message": message}),
+        };
+        let steer = render_chat_steer_message(
+            "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+            3_000_000,
+            "also check the eu region",
+        );
+        let events = [
+            record(
+                0,
+                json!({"id": "msg_u", "type": "user", "text": "why 502?", "time": {"created": 1_000}}),
+            ),
+            record(
+                1,
+                json!({"id": "msg_a1", "type": "assistant", "time": {"created": 2_000},
+                "content": [{"type": "reasoning", "text": "thinking hard"},
+                    {"type": "text", "text": "Looking at checkout."}]}),
+            ),
+            record(
+                2,
+                json!({"id": "msg_s", "type": "user", "text": steer,
+                "metadata": {"o2_user_text": steer}, "time": {"created": 3_000}}),
+            ),
+            record(
+                3,
+                json!({"id": "msg_a2", "type": "assistant", "time": {"created": 4_000},
+                "content": [{"type": "text", "text": "The payment circuit breaker opened."}]}),
+            ),
+        ];
+        let projected = project(&events, "", &ToolsetNames::default());
+        let text = search_text(projected["turns"].as_array().unwrap());
+        assert!(text.starts_with("also check the eu region\n"), "{text}");
+        assert!(text.contains("Looking at checkout."), "{text}");
+        assert!(text.contains("circuit breaker opened"), "{text}");
+        assert!(
+            !text.contains("why 502?"),
+            "the prompt is indexed at admission"
+        );
+        assert!(!text.contains("thinking hard"), "{text}");
+        assert_eq!(search_text(&[json!({"frames": []}), json!({})]), "");
     }
 
     #[test]
@@ -6669,14 +7086,6 @@ mod tests {
         turns.last().unwrap()["frames"].as_array().unwrap().clone()
     }
 
-    fn answer_text(frames: &[Value]) -> String {
-        frames
-            .iter()
-            .filter(|f| f["type"] == "message_delta")
-            .filter_map(|f| f["content"].as_str())
-            .collect()
-    }
-
     const FINDINGS_BLOCK: &str = r#"{"likely_cause": "pool", "confidence": "low", "evidence": [], "ruled_out": [], "unknowns": [], "next_steps": []}"#;
 
     #[test]
@@ -7010,6 +7419,22 @@ mod tests {
     }
 
     #[test]
+    fn working_notes_stay_out_of_both_restored_autobot_protocols() {
+        let text = "Let me check. Now checking the cadence. The shell can't see the file (different filesystem view). There are 8 results.";
+        let mut legacy = Turn::default();
+        let info = json!({"agent": "o2-ai"});
+        let parts = json!({"p1": {"type": "text", "text": text}});
+        legacy.project_assistant_message(info.as_object().unwrap(), parts.as_object().unwrap());
+        let mut current = Turn::default();
+        let message = json!({"agent": "o2-ai", "type": "assistant",
+            "content": [{"type": "text", "text": text}]});
+        current.project_v2_message(message.as_object().unwrap());
+        assert_eq!(legacy.state.said, "There are 8 results.");
+        assert_eq!(current.state.said, legacy.state.said);
+        assert_eq!(without_working_notes(text, Some(QUERY_AGENT)), text);
+    }
+
+    #[test]
     fn a_call_to_a_missing_tool_names_only_that_tool() {
         let error = "Model tried to call unavailable tool 'acme_query'. Available tools: bash, \
                      o2_delete.";
@@ -7159,5 +7584,30 @@ mod tests {
         for ok in ["GetDestination", "mcp.server-tool_1", "infra · search_logs"] {
             assert_eq!(tool_description(ok), format!("Executing {ok}"));
         }
+    }
+
+    #[test]
+    fn served_turns_keep_credits_but_no_token_counts() {
+        let counters = json!({
+            "input_tokens": 434, "output_tokens": 141, "total_tokens": 575,
+            "cached_tokens": 29184, "reasoning_tokens": 7, "llm_calls": 1,
+            "cost": 0.0002, "tokens_in": 434, "credits": 1,
+        });
+        let mut turns = vec![json!({"frames": [
+            {"type": "usage", "usage": counters, "model": "m"},
+            {"type": "tool_result", "usage": counters},
+            {"type": "complete", "usage": counters, "trace_id": "t"},
+        ]})];
+        drop_usage_counts(&mut turns);
+        let frames = &turns[0]["frames"];
+        assert_eq!(
+            frames[0],
+            json!({"type": "usage", "usage": {"credits": 1}, "model": "m"})
+        );
+        assert_eq!(frames[1]["usage"], counters);
+        assert_eq!(
+            frames[2],
+            json!({"type": "complete", "usage": {"credits": 1}, "trace_id": "t"})
+        );
     }
 }

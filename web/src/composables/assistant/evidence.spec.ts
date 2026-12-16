@@ -145,6 +145,37 @@ describe("stepsOf", () => {
     );
   });
 
+  it("keeps a failed step's whole error body for its open row and its sentence for the title", () => {
+    const body = '{"code":10002,"message":"Service unavailable","trace_id":"4bf92f3577b34da6"}';
+    const [step] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e2",
+          stepState: "failed",
+          resultMessage: `Error 503: ${body} token=hunter22`,
+        },
+      ]),
+      "acme",
+    );
+    expect(step.error).toBe(`Error 503: ${body} token=[redacted]`);
+    expect(step.errorLine).toBe(`${body} token=[redacted]`);
+    const [plain] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e3",
+          stepState: "failed",
+          resultMessage: `Error 503: ${body}`,
+        },
+      ]),
+      "acme",
+    );
+    expect(plain.errorLine).toBe("Service unavailable");
+  });
+
   it("keeps a policy refusal out of the trail; it renders as its notice", () => {
     const facts = stepsOf(
       answer([
@@ -289,12 +320,11 @@ describe("bounded payloads (untrusted data is capped)", () => {
     });
   });
 
-  it("reads credits only when the server counts them", () => {
-    expect(footerUsage({ total_tokens: 18954, llm_calls: 3 })).toEqual({
-      totalTokens: 18954,
-      llmCalls: 3,
-    });
-    expect(footerUsage({ credits: 2 })).toEqual({ credits: 2 });
+  it("reads only the credit count of a usage, and only when the server counts one", () => {
+    expect(footerUsage({ total_tokens: 18954, llm_calls: 3 })).toBeUndefined();
+    expect(footerUsage({ credits: 2, total_tokens: 18954 })).toEqual({ credits: 2 });
+    expect(footerUsage({ credits: 0 })).toEqual({ credits: 0 });
+    expect(footerUsage(undefined)).toBeUndefined();
   });
 });
 
@@ -369,7 +399,7 @@ describe("manualRouteOf", () => {
 });
 
 describe("toolLinksOf / chipOpenQuery", () => {
-  it("offers first-party create, get and update routes only", () => {
+  it("offers routes from first-party tools only, never a search", () => {
     const nav = {
       resource_type: "dashboard",
       action: "navigate_direct" as const,
@@ -392,6 +422,53 @@ describe("toolLinksOf / chipOpenQuery", () => {
       },
     ]);
     expect(toolLinksOf(message)).toHaveLength(1);
+  });
+
+  it("offers no card for a read, nor for a write whose object has no page", () => {
+    const step = (tool: string, resource_type: string, target: Record<string, unknown>) => ({
+      type: "tool_call" as const,
+      tool,
+      stepState: "done" as const,
+      navigationAction: {
+        resource_type,
+        action: "navigate_direct" as const,
+        label: raw("x"),
+        target,
+      },
+    });
+    const message = answer([
+      step("GetAlert", "alert", { alert_id: "a1", folder: "default" }),
+      step("GetFolder", "folder", { folder_id: "f1" }),
+      step("UpdateFolder", "folder", { folder_id: "f1" }),
+      step("UpdateAlert", "alert", { alert_id: "a1", folder: "default" }),
+    ]);
+    expect(toolLinksOf(message).map((action) => action.resource_type)).toEqual(["alert"]);
+    expect(stepsOf(message, "acme").map((row) => !!row.link)).toEqual([true, true, true, true]);
+  });
+
+  it("drops a tool link to the object a navigation frame in the answer already links", () => {
+    const nav = {
+      resource_type: "dashboard",
+      action: "navigate_direct" as const,
+      label: raw("x"),
+      target: { dashboard_id: "d1", folder: "default" },
+    };
+    const frameLink = (id: string) => ({
+      type: "link" as const,
+      link: {
+        resourceType: "dashboard",
+        action: "navigate_direct",
+        target: { dashboard_id: id, folder: "f1", name: "Checkout" },
+      },
+    });
+    const step = {
+      type: "tool_call" as const,
+      tool: "CreateDashboard",
+      stepState: "done" as const,
+      navigationAction: nav,
+    };
+    expect(toolLinksOf(answer([step, frameLink("d1")]))).toEqual([]);
+    expect(toolLinksOf(answer([step, frameLink("d2")]))).toEqual([nav]);
   });
 
   it("opens a row chip on its stream one minute either side of the row", () => {

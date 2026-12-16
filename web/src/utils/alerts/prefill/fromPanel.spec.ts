@@ -5,7 +5,13 @@ import {
   panelQueryChoices,
   type PanelPrefillInput,
 } from "./fromPanel";
-import { normalizePrefill, isPrefillBlocked, needsConfirmation } from "../alertPrefill";
+import {
+  normalizePrefill,
+  isPrefillBlocked,
+  needsConfirmation,
+  prefillWarningText,
+} from "../alertPrefill";
+import { gt } from "@/types/i18n";
 
 let idCounter = 0;
 const makeId = () => `id-${idCounter++}`;
@@ -45,6 +51,90 @@ describe("buildPrefillFromPanel", () => {
     expect(p.sql).toBe("SELECT * FROM \"k8s_logs\" WHERE ns = 'prod'");
   });
 
+  it("names the dashboard variables the executed query fixed to their current values", () => {
+    const raw =
+      "SELECT count(*) FROM \"k8s_logs\" WHERE ns = '$namespace' AND pod = '${pod:csv}' AND ns2 = '$namespace'";
+    const p = buildPrefillFromPanel(
+      sqlPanel({
+        queries: [{ ...sqlPanel().queries[0], query: raw }],
+        executedQuery:
+          "SELECT count(*) FROM \"k8s_logs\" WHERE ns = 'prod' AND pod = 'a' AND ns2 = 'prod'",
+      }),
+      makeId,
+    );
+    const notice = p.warnings.find((w) => w.key === "panelVariablesFixed");
+    expect(notice).toEqual({
+      key: "panelVariablesFixed",
+      level: "info",
+      params: { variables: "$namespace, $pod" },
+    });
+  });
+
+  // Every placeholder spelling dashboard substitution accepts, and its name characters.
+  it.each([
+    ["mustache", "svc = '{{svc}}'", "$svc"],
+    ["mustache with spaces and a format", "svc IN ({{ svc : singlequote }})", "$svc"],
+    ["braces with spaces", "svc = '${ svc }'", "$svc"],
+    ["a hyphenated name", "svc = '${service-name}'", "$service-name"],
+    ["a name starting with a digit", "svc = '${1st_tier}'", "$1st_tier"],
+    ["a bare hyphenated name", "svc = '$service-name'", "$service-name"],
+    ["a braced name ending in a hyphen", "svc = '${svc-}'", "$svc-"],
+    ["a mustache name ending in a hyphen", "svc = '{{ svc- }}'", "$svc-"],
+  ])("names a variable written as %s", (_, where, variable) => {
+    const p = buildPrefillFromPanel(
+      sqlPanel({
+        queries: [
+          { ...sqlPanel().queries[0], query: `SELECT count(*) FROM "k8s_logs" WHERE ${where}` },
+        ],
+        executedQuery: `SELECT count(*) FROM "k8s_logs" WHERE svc = 'api'`,
+      }),
+      makeId,
+    );
+    expect(p.warnings.find((w) => w.key === "panelVariablesFixed")?.params).toEqual({
+      variables: variable,
+    });
+  });
+
+  it("blocks a never-run query that still holds a name ending in a hyphen", () => {
+    const p = buildPrefillFromPanel(
+      sqlPanel({
+        queries: [
+          {
+            ...sqlPanel().queries[0],
+            query: `SELECT count(*) FROM "k8s_logs" WHERE svc = '\${svc-}'`,
+          },
+        ],
+        executedQuery: undefined,
+      }),
+      makeId,
+    );
+    expect(p.warnings.map((w) => w.key)).toContain("unresolvedQuery");
+  });
+
+  it("blocks a never-run query that still holds a mustache variable", () => {
+    const p = buildPrefillFromPanel(
+      sqlPanel({
+        queries: [
+          {
+            ...sqlPanel().queries[0],
+            query: `SELECT count(*) FROM "k8s_logs" WHERE svc = '{{svc}}'`,
+          },
+        ],
+        executedQuery: undefined,
+      }),
+      makeId,
+    );
+    expect(p.warnings.map((w) => w.key)).toContain("unresolvedQuery");
+  });
+
+  it("adds no variable notice when the executed query equals the raw one", () => {
+    const p = buildPrefillFromPanel(
+      sqlPanel({ executedQuery: 'SELECT count(*) as cnt FROM "k8s_logs"' }),
+      makeId,
+    );
+    expect(p.warnings.map((w) => w.key)).not.toContain("panelVariablesFixed");
+  });
+
   it("maps relative period units", () => {
     expect(
       buildPrefillFromPanel(
@@ -77,6 +167,22 @@ describe("buildPrefillFromPanel", () => {
   it("warns on a flame graph, which has no row count to alert on", () => {
     const p = buildPrefillFromPanel(sqlPanel({ panelType: "flame-graph" }), makeId);
     expect(p.warnings.map((w) => w.key)).toContain("unsupportedPanelType");
+  });
+
+  it("stores the raw panel type, and the warning text names it by its chart label", () => {
+    const warningFor = (panelType: string) => {
+      const warning = buildPrefillFromPanel(sqlPanel({ panelType }), makeId).warnings.find(
+        (w) => w.key === "unsupportedPanelType",
+      );
+      if (!warning) throw new Error(`no warning for ${panelType}`);
+      return warning;
+    };
+    expect(warningFor("flame-graph").params).toEqual({ type: "flame-graph" });
+    expect(prefillWarningText(warningFor("flame-graph"), gt)).toBe(
+      "Flame graph panels have no row count to alert on; check the query before saving.",
+    );
+    expect(prefillWarningText(warningFor("node-graph"), gt)).toMatch(/^Node graph panels /);
+    expect(prefillWarningText(warningFor("geomap"), gt)).not.toContain("geomap");
   });
 
   it("blocks a panel with no queries", () => {
@@ -762,6 +868,36 @@ describe("buildPrefillFromPanel — a formula query", () => {
     panel.queries![1].query = "sum(rate($requests[$__rate_interval]))";
     const p = buildPrefillFromPanel(panel, makeId);
     expect(p.streamCandidates?.map((c) => c.name)).toEqual(["errors_v2", "requests_v2"]);
+    expect(p.warnings.find((w) => w.key === "panelVariablesFixed")?.params).toEqual({
+      variables: "$errors, $__rate_interval, $requests",
+    });
+  });
+
+  it("names the variables of a nested formula's inputs", () => {
+    const panel = formulaPanel("C * 100", {
+      queryIndex: 3,
+      metadataQueries: [
+        { query: "sum(rate(errors_v2[1m]))", panelQueryIndex: 0 },
+        { query: "sum(rate(requests_v2[1m]))", panelQueryIndex: 1 },
+      ],
+    });
+    panel.queries![0].query = "sum(rate($errors[1m]))";
+    panel.queries![1].query = "sum(rate($requests[1m]))";
+    panel.queries![2].config = { ref: "C", formula: "A / B", hide: true };
+    panel.queries!.push({
+      query: "",
+      fields: { stream: "", stream_type: "metrics" },
+      config: { formula: "C * 100" },
+    });
+    const p = buildPrefillFromPanel(panel, makeId);
+    expect(p.warnings.find((w) => w.key === "panelVariablesFixed")?.params).toEqual({
+      variables: "$errors, $requests",
+    });
+  });
+
+  it("adds no variable notice for a formula whose inputs hold no variables", () => {
+    const p = buildPrefillFromPanel(formulaPanel("A / B"), makeId);
+    expect(p.warnings.map((w) => w.key)).not.toContain("panelVariablesFixed");
   });
 
   it("ignores metric names inside an input's comment, but not a '#' in a label value", () => {

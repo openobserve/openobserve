@@ -20,6 +20,7 @@ use std::{str::FromStr, sync::Arc};
 use async_trait::async_trait;
 use config::{
     meta::{
+        audit::{ChangeAction, ObjectType},
         destinations::{DestinationType, Module},
         downtimes::{
             AlertMuteConflict, AlertMuteRequest, Downtime, DowntimeSchedule, DowntimeStatus,
@@ -45,12 +46,15 @@ use o2_enterprise::enterprise::{
     },
     downtimes::schedule,
 };
-use openobserve_core::alerts::{
-    ack::{self, AckError, Act},
-    alert::{self, AlertError},
-    alert_calibration::applied::{self, LiveAlerts},
-    destinations,
-    mute::{self, MuteError},
+use openobserve_core::{
+    alerts::{
+        ack::{self, AckError, Act},
+        alert::{self, AlertError},
+        alert_calibration::applied::{self, LiveAlerts},
+        destinations,
+        mute::{self, MuteError},
+    },
+    authz::list::AuthzLatch,
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -115,13 +119,16 @@ impl FixPort for LiveFixPort {
             ..Default::default()
         };
         match mute::mute(&target, &req, actor, mute_source(via)).await {
-            Ok(done) => Ok(MuteAnswer::Done(MuteRow {
-                downtime_id: done.downtime_id,
-                version: done.version,
-                created_by: actor.to_string(),
-                created_at: now_micros(),
-                ends_at: done.ends_at,
-            })),
+            Ok(done) => {
+                record_mute_change(org, alert_id, ChangeAction::Create, "AutoObserve snooze");
+                Ok(MuteAnswer::Done(MuteRow {
+                    downtime_id: done.downtime_id,
+                    version: done.version,
+                    created_by: actor.to_string(),
+                    created_at: now_micros(),
+                    ends_at: done.ends_at,
+                }))
+            }
             Err(MuteError::Conflict(AlertMuteConflict::AlreadyMuted {
                 downtime_id,
                 version,
@@ -163,7 +170,14 @@ impl FixPort for LiveFixPort {
             margin_us: UNMUTE_MARGIN_US,
         });
         match mute::unmute(&target, downtime_id, Some(version), actor, idle).await {
-            Ok(row) => Ok(MuteAnswer::Done(mute_row(&row))),
+            Ok(row) => {
+                // An already-ended mute comes back at the seen version; only this cancel bumps it.
+                if row.version != version {
+                    let reason = "AutoObserve snooze ended";
+                    record_mute_change(org, alert_id, ChangeAction::Update, reason);
+                }
+                Ok(MuteAnswer::Done(mute_row(&row)))
+            }
             Err(e) => mute_answer(e),
         }
     }
@@ -286,21 +300,47 @@ impl FixPort for LiveFixPort {
 }
 
 /// Snoozing is the mute route's own rule; a security detection also needs Security (D-C3).
-pub async fn may_snooze(org_id: &str, user_id: &str, alert_id: &str) -> Permission {
+/// An OpenFGA outage is latched for the route's 503 and answered as a refusal meanwhile.
+pub async fn may_snooze(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    latch: &AuthzLatch,
+) -> Permission {
     let Ok(target) = ack::resolve_target(org_id, alert_id).await else {
         return Permission::Denied(RefusalReason::Folder);
     };
-    if ack::authorize(&target, user_id, Act::Mute).await.is_err() {
-        return Permission::Denied(RefusalReason::Folder);
+    match ack::authorize(&target, user_id, Act::Mute).await {
+        Ok(_) => {}
+        Err(AckError::Unavailable(err)) => {
+            latch.record(err);
+            return Permission::Denied(RefusalReason::Folder);
+        }
+        Err(_) => return Permission::Denied(RefusalReason::Folder),
     }
-    security_permission(org_id, user_id, alert_id).await
+    security_permission(org_id, user_id, alert_id, latch).await
 }
 
-pub async fn security_permission(org_id: &str, user_id: &str, alert_id: &str) -> Permission {
-    let detection = security::is_siem_alert(org_id, alert_id).await;
-    match security::guard_siem(org_id, user_id, "POST", detection).await {
-        Ok(()) => Permission::Allowed,
-        Err(_) => Permission::Denied(RefusalReason::Security),
+/// `security::guard_siem` for a detection, with an OpenFGA outage latched instead of refused.
+pub async fn security_permission(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    latch: &AuthzLatch,
+) -> Permission {
+    if !security::is_siem_alert(org_id, alert_id).await {
+        return Permission::Allowed;
+    }
+    match security::try_security_allowed(org_id, user_id, "POST").await {
+        Ok(true) => {
+            o2_enterprise::enterprise::security::audit::mark();
+            Permission::Allowed
+        }
+        Ok(false) => Permission::Denied(RefusalReason::Security),
+        Err(err) => {
+            latch.record(err);
+            Permission::Denied(RefusalReason::Security)
+        }
     }
 }
 
@@ -425,6 +465,14 @@ fn still_mutes(s: &DowntimeSchedule, cancelled_at: Option<i64>, now: i64) -> boo
             schedule::status(s, None, now),
             DowntimeStatus::Active | DowntimeStatus::Scheduled
         )
+}
+
+/// The HTTP mute routes are audited by the middleware; an executor's mute is recorded here.
+fn record_mute_change(org: &str, alert_id: &str, action: ChangeAction, reason: &str) {
+    audit::record_change(audit::Change {
+        reason: Some(reason.to_string()),
+        ..audit::Change::new(org, ObjectType::Alert, alert_id, action)
+    });
 }
 
 fn mute_row(row: &Downtime) -> MuteRow {

@@ -103,6 +103,32 @@ describe("AssistantStatusDot", () => {
     }
   });
 
+  it("puts a count inside a filled pill from md up, the dot standing in for it below md", () => {
+    const wrapper = mountDot("attention", { count: 12 });
+    const pill = wrapper.get(".tabular-nums");
+    expect(pill.text()).toBe("12");
+    expect(pill.classes()).toEqual(
+      expect.arrayContaining([
+        "bg-assistant-signal-attention",
+        "text-surface-base",
+        "rounded-full",
+        "h-4",
+        "min-w-4",
+      ]),
+    );
+    expect(wrapper.get('[aria-hidden="true"]').classes()).toContain("md:hidden");
+    expect(mountDot("attention").get('[aria-hidden="true"]').classes()).not.toContain("md:hidden");
+  });
+
+  it("rings the pill on request, so it parts from the button it overlaps", () => {
+    expect(
+      mountDot("attention", { count: 2, ring: true }).get(".tabular-nums").classes(),
+    ).toContain("ring-surface-base");
+    expect(mountDot("attention", { count: 2 }).get(".tabular-nums").classes()).not.toContain(
+      "ring-surface-base",
+    );
+  });
+
   it("keeps the count outside every aria-hidden subtree so it is read below md", () => {
     const count = mountDot("attention", { count: 3 }).get(".tabular-nums");
     expect(count.element.closest('[aria-hidden="true"]')).toBeNull();

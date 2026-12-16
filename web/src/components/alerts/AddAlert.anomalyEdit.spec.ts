@@ -98,10 +98,8 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PreviewAlert: true,
-  AlertSummary: true,
   AnomalyDetectionConfig: true,
   AnomalyAlerting: true,
-  AnomalySummary: true,
   QueryEditor: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -198,7 +196,7 @@ describe("AddAlert — editing an anomaly seeds its stream", () => {
   it("offers the anomaly's stream as a selectable option", async () => {
     wrapper = await mountAnomalyEdit();
 
-    expect(wrapper.vm.indexOptions).toContain("k8s_logs");
+    expect(wrapper.vm.streamPickerOptions.map((o: any) => o.value)).toContain("k8s_logs");
   });
 
   it("loads the columns of the anomaly's stream", async () => {
@@ -246,7 +244,7 @@ describe("AddAlert — editing an anomaly seeds its stream", () => {
       wrapper = await mountAnomalyEdit();
 
       expect(wrapper.vm.form.state.values.stream_name).toBe("k8s_logs");
-      expect(wrapper.vm.indexOptions).toEqual([]);
+      expect(wrapper.vm.streamPickerOptions.map((o: any) => o.value)).toEqual([]);
     });
 
     it("survives a stream fetch that rejects", async () => {
@@ -303,7 +301,23 @@ describe("AddAlert — editing an anomaly seeds its stream", () => {
 
       expect(mockGetStreams).toHaveBeenCalledWith("metrics", false);
       expect(mockGetStream).toHaveBeenCalledWith("cpu_usage", "metrics", true);
-      expect(wrapper.vm.indexOptions).toContain("cpu_usage");
+      expect(wrapper.vm.streamPickerOptions.map((o: any) => o.value)).toContain("cpu_usage");
     });
+  });
+});
+
+describe("AddAlert — anomaly save gates", () => {
+  it("opens the Advanced tab, where the Alert Window lives, when a window share is out of range", async () => {
+    wrapper = await mountAnomalyEdit();
+    wrapper.vm.anomalyStep2Ref = { validate: async () => true };
+    wrapper.vm.anomalyConfig.alert_window_fire_pct = 150;
+    const scrollToSection = vi.fn();
+    wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
+
+    await wrapper.vm.saveAnomalyDetection();
+
+    expect(wrapper.vm.formTab).toBe("advanced");
+    expect(scrollToSection).not.toHaveBeenCalled();
+    expect(anomalyService.update).not.toHaveBeenCalled();
   });
 });

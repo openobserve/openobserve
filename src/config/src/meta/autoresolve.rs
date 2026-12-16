@@ -77,6 +77,8 @@ const WEBHOOK_HOSTS: [&str; 9] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
+    /// Recorded, with no turn yet: the run starts when its incident's analysis ends.
+    WaitingAnalysis,
     Investigating,
     WaitingApproval,
     Proceeding,
@@ -94,6 +96,7 @@ pub enum RunState {
 impl RunState {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::WaitingAnalysis => "waiting_analysis",
             Self::Investigating => "investigating",
             Self::WaitingApproval => "waiting_approval",
             Self::Proceeding => "proceeding",
@@ -111,6 +114,7 @@ impl RunState {
 
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
+            "waiting_analysis" => Self::WaitingAnalysis,
             "investigating" => Self::Investigating,
             "waiting_approval" => Self::WaitingApproval,
             "proceeding" => Self::Proceeding,
@@ -152,6 +156,7 @@ impl RunState {
     pub fn can_move_to(self, next: RunState) -> bool {
         use RunState::*;
         match self {
+            WaitingAnalysis => matches!(next, Investigating | Failed | Declined),
             Investigating => matches!(next, WaitingApproval | NoChange | Failed),
             WaitingApproval => matches!(next, Proceeding | Declined | Lapsed | Investigating),
             Proceeding => matches!(
@@ -498,10 +503,6 @@ pub enum ConsumeResponse {
         step_id: String,
         arguments: Value,
         headers: HashMap<String, String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        allowed_hosts: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        follow_redirects: Option<bool>,
     },
     Refuse {
         message: String,
@@ -518,8 +519,6 @@ impl std::fmt::Debug for ConsumeResponse {
                 step_id,
                 arguments,
                 headers,
-                allowed_hosts,
-                follow_redirects,
             } => {
                 let mut names: Vec<&String> = headers.keys().collect();
                 names.sort();
@@ -527,8 +526,6 @@ impl std::fmt::Debug for ConsumeResponse {
                     .field("step_id", step_id)
                     .field("arguments", arguments)
                     .field("header_names", &names)
-                    .field("allowed_hosts", allowed_hosts)
-                    .field("follow_redirects", follow_redirects)
                     .finish()
             }
             Self::Refuse { message } => f.debug_struct("Refuse").field("message", message).finish(),
@@ -1107,7 +1104,6 @@ mod tests {
 
         let wire = [
             json!({"decision":"run","step_id":"s1","arguments":{"sha":"abc"},"headers":{"Authorization":"W"}}),
-            json!({"decision":"run","step_id":"s1","arguments":{"sha":"abc"},"headers":{"Authorization":"W"},"allowed_hosts":["https://github.example:443"],"follow_redirects":false}),
             json!({"decision":"refuse","message":"Run step 1 first."}),
             json!({"decision":"hold","message":"Waiting for review."}),
         ];
@@ -1118,22 +1114,6 @@ mod tests {
         let result = json!({"ok":true,"unknown":false,"result":{"n":1},"error":null});
         let parsed: StepResultInput = serde_json::from_value(result.clone()).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), result);
-    }
-
-    #[test]
-    fn consume_response_debug_hides_header_values_and_shows_pins() {
-        let response = ConsumeResponse::Run {
-            step_id: "s1".into(),
-            arguments: json!({}),
-            headers: HashMap::from([("Authorization".into(), "write-secret".into())]),
-            allowed_hosts: vec!["https://github.example:443".into()],
-            follow_redirects: Some(false),
-        };
-        let debug = format!("{response:?}");
-        assert!(debug.contains("Authorization"));
-        assert!(!debug.contains("write-secret"));
-        assert!(debug.contains("https://github.example:443"));
-        assert!(debug.contains("follow_redirects: Some(false)"));
     }
 
     #[test]
@@ -1160,6 +1140,8 @@ mod tests {
             (Worked, Proceeding, false),
             (Lapsed, Proceeding, false),
             (Declined, Investigating, false),
+            (WaitingAnalysis, Declined, true),
+            (WaitingAnalysis, WaitingApproval, false),
         ];
         for (from, to, ok) in cases {
             assert_eq!(from.can_move_to(to), ok, "{from:?} -> {to:?}");

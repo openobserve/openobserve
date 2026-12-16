@@ -16,19 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div class="flex h-full flex-col p-0">
-    <!-- Embedded as an assistant settings tab, the tab strip is the header. -->
-    <component
-      :is="embedded ? 'div' : OPageLayout"
-      v-bind="
-        embedded
-          ? { class: 'flex min-h-0 flex-1 flex-col' }
-          : {
-              title: t('aiMemory.header'),
-              icon: 'psychology',
-              subtitle: t('aiMemory.subtitle'),
-              bleed: true,
-            }
-      "
+    <OPageLayout
+      :title="t('aiMemory.header')"
+      icon="psychology"
+      :subtitle="t('aiMemory.subtitle')"
+      bleed
       data-test="ai-memory-page"
     >
       <template #actions>
@@ -67,6 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           row-key="id"
           :loading="memoriesLoading"
           :error="memoriesError"
+          :forbidden="!memoryRows.length && hiddenCount > 0"
           :default-columns="false"
           :show-global-filter="false"
           table-id="settings-ai-memory-notes"
@@ -83,65 +76,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </template>
           <template #toolbar-trailing>
+            <OPopover
+              v-model:open="aboutOpen"
+              side="bottom"
+              align="end"
+              :aria-label="t('aiMemory.about')"
+            >
+              <template #trigger>
+                <OButton
+                  variant="ghost"
+                  size="xs"
+                  icon-left="info-outline"
+                  data-test="ai-memory-about-trigger"
+                >
+                  <span class="max-md:sr-only">{{ t("aiMemory.about") }}</span>
+                </OButton>
+              </template>
+              <p
+                class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
+                data-test="ai-memory-notes-hint"
+              >
+                <OText variant="meta">{{ t("aiMemory.notesHint") }}</OText>
+              </p>
+            </OPopover>
             <ORefreshButton
               layout="inline"
               variant="outline"
               :last-run-at="memoriesUpdatedAt"
               :loading="memoriesLoading"
+              shortcut-id="aiMemoryRefresh"
               data-test="ai-memory-refresh"
               @click="refresh"
             />
-            <OButton
-              v-if="embedded && (groups.length || pendingLoading || pendingError)"
-              variant="outline"
-              size="sm"
-              data-test="ai-memory-review-pending-btn"
-              @click="openPending()"
-            >
-              <span class="inline-flex items-center gap-2">
-                {{ t("aiMemory.reviewPending") }}
-                <OBadge
-                  v-if="groups.length"
-                  variant="warning-soft"
-                  size="sm"
-                  data-test="ai-memory-pending-count"
-                >
-                  {{ groups.length }}
-                </OBadge>
-              </span>
-            </OButton>
           </template>
           <template #empty>
             <OEmptyState
-              v-if="hiddenCount && !memoryRows.length"
               size="hero"
               illustration="box"
-              :title="t('aiMemory.noAccess')"
-              :description="
-                pendingError ? t('aiMemory.noAccessHint') : t('aiMemory.noAccessPendingHint')
-              "
-              data-test="ai-memory-no-access"
-            />
-            <OEmptyState
-              v-else
-              size="hero"
-              illustration="box"
-              :title="t('aiMemory.noMemories')"
-              :description="t('aiMemory.noMemoriesHint')"
+              :title="notesFilter ? undefined : t('aiMemory.noMemories')"
+              :description="notesFilter ? undefined : t('aiMemory.noMemoriesHint')"
+              :filtered="!!notesFilter"
+              :hide-action="!notesFilter"
+              data-test="ai-memory-empty"
+              @action="notesFilter = ''"
             />
           </template>
           <template #cell-name="{ row }">
             <ONameLinkCell :to="() => openMemory(row)" data-test="ai-memory-name-link">{{
               row.name
             }}</ONameLinkCell>
-          </template>
-          <template #subheader>
-            <p class="text-text-secondary px-3 py-2 text-xs" data-test="ai-memory-notes-hint">
-              {{ t("aiMemory.notesHint") }}
-              <span v-if="hiddenCount && memoryRows.length" data-test="ai-memory-some-hidden">{{
-                t("aiMemory.someHidden")
-              }}</span>
-            </p>
           </template>
           <template #cell-rev="{ row }">
             <span :class="row.rev ? '' : 'text-text-secondary'">{{
@@ -158,7 +141,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </OTable>
       </div>
-    </component>
+    </OPageLayout>
   </div>
 
   <ODrawer
@@ -315,7 +298,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
           <div class="text-text-secondary flex min-w-0 items-center gap-1 text-xs">
-            <OTruncatedText>{{ authorLabel(selected.updated_by) }}</OTruncatedText>
+            <OTruncatedText>{{ authorLabel(selected.updated_by, t) }}</OTruncatedText>
             <span>·</span>
             <OTimeCell :value="selected.created_at" unit="us" class="shrink-0" />
           </div>
@@ -395,7 +378,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTimeCell :value="r.created_at" unit="us" class="text-text-secondary text-xs" />
               </span>
               <OTruncatedText class="text-text-secondary text-xs">{{
-                authorLabel(r.updated_by)
+                authorLabel(r.updated_by, t)
               }}</OTruncatedText>
             </span>
           </ODropdownItem>
@@ -408,7 +391,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :open="!!editing"
     :title="raw(editing?.name)"
     :primary-button-label="drawerEditable ? editorRef?.saveLabel || t('common.save') : undefined"
-    :primary-button-disabled="!!editorRef?.overLimit"
+    :primary-button-disabled="!!editorRef?.overLimit || !editorRef?.dirty"
     :secondary-button-label="drawerEditable ? t('common.cancel') : t('common.close')"
     :form-id="EDITOR_FORM_ID"
     data-test="ai-memory-drawer"
@@ -487,6 +470,10 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { COL, type OTableColumnDef, type OTableRowAction } from "@/lib/core/Table/OTable.types";
@@ -510,8 +497,6 @@ import {
   groupPending,
   type PendingGroup,
 } from "@/components/ai_memory/memory";
-
-const { embedded = false } = defineProps<{ embedded?: boolean }>();
 
 // The editor puts this id on its form, so the drawer's primary button submits it.
 const EDITOR_FORM_ID = "ai-memory-drawer-form";
@@ -547,6 +532,7 @@ const errorText = (err: any) =>
   err?.response?.data?.message || err?.message || t("aiMemory.loadFailed");
 
 const pendingOpen = ref(false);
+const aboutOpen = ref(false);
 const toolsets = ref<{ id: string; name: string; kind: string }[]>([]);
 const memories = ref<Record<string, Memory>>({});
 const memoriesLoading = ref(true);
@@ -662,7 +648,7 @@ const pendingRows = computed<PendingRow[]>(() =>
       id: g.key,
       name: memoryName(g.scope === "org" ? "org" : g.scope_key),
       change: changeSummary(g),
-      proposedBy: [...new Set(g.items.map((i) => authorLabel(i.updated_by)))].join(", "),
+      proposedBy: [...new Set(g.items.map((i) => authorLabel(i.updated_by, t)))].join(", "),
       when: Math.max(...g.items.map((i) => i.created_at)),
       flags: g.flags,
       reason: g.items.find((i) => i.reason)?.reason ?? "",
@@ -891,6 +877,7 @@ const loadRevisions = async () => {
 const refresh = async () => {
   await Promise.all([loadMemories(), loadPending()]);
 };
+useShortcuts([{ id: "aiMemoryRefresh", handler: () => !isInputFocused() && void refresh() }]);
 
 const onEditorSaved = () => {
   editing.value = null;

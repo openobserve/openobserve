@@ -43,7 +43,6 @@ pub struct Model {
     /// NULL for an attempt claimed by a runner that predates lease tokens.
     pub lease_token_sha256: Option<String>,
     pub lease_issuer: Option<String>,
-    pub env_incarnation: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -84,7 +83,6 @@ mod tests {
             completed_at: None,
             lease_token_sha256: None,
             lease_issuer: None,
-            env_incarnation: None,
         };
         assert_eq!(m.id, "2MNfNTxePfZ1pnY5gKVLkwsVRXv");
         assert_eq!(m.synthetics_id, "mon-1");

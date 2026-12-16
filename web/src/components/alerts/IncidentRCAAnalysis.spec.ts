@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 
 const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn() }));
@@ -166,6 +167,8 @@ const pickedProps = () => ({
   threadRunId: "run-1",
 });
 
+beforeEach(() => markFullConfigLoaded("default"));
+
 describe("IncidentRCAAnalysis", () => {
   let wrapper: VueWrapper;
   // The test setup installs a writable navigator.clipboard with a vi.fn writeText.
@@ -255,7 +258,7 @@ describe("IncidentRCAAnalysis", () => {
       wrapper = mountPanel({ rca: null });
 
       expect(byTest(wrapper, "trigger-rca-btn").attributes("disabled")).toBeDefined();
-      expect(reasonOf("trigger-rca-btn")).toBe(`${en.brand.autobotInvestigate} disabled`);
+      expect(reasonOf("trigger-rca-btn")).toBe(`${en.brand.autoInvestigate} disabled`);
     });
 
     it("a past run stays readable while Re-analyze locks", async () => {
@@ -1329,11 +1332,18 @@ describe("IncidentRCAAnalysis", () => {
 
     it("D blocked: 'Needs: Change history' and the blind spot's button", async () => {
       answers.runSummary = rcaRunSummaryBlocked();
-      await showPanel(completedProps());
+      store.state.zoConfig.is_org_admin = true;
+      try {
+        await showPanel(completedProps());
 
-      expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Blocked");
-      expect(byTest(wrapper, "rca-verdict-below").text()).toBe("Needs: Change history");
-      expect(byTest(wrapper, "rca-blind-spot-action").text()).toBe("Connect AI Toolset");
+        expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Blocked");
+        expect(byTest(wrapper, "rca-verdict-below").text()).toBe("Needs: Change history");
+        expect(byTest(wrapper, "rca-blind-spot-action").text()).toBe(
+          `Connect ${en.brand.autobot} Toolset`,
+        );
+      } finally {
+        delete store.state.zoConfig.is_org_admin;
+      }
     });
 
     it("E cancelled with a partial record: no timeline, hypotheses, the run_end blind spot with no button", async () => {
@@ -1706,15 +1716,20 @@ describe("IncidentRCAAnalysis", () => {
         expect(events).toHaveLength(1);
         const [payload] = events[0];
         expect(Object.keys(payload).sort()).toEqual(
-          ["autoSend", "chipName", "context", "newChat", "query"].sort(),
+          ["agent", "autoSend", "chipName", "context", "newChat", "query"].sort(),
         );
         expect(payload.newChat).toBe(true);
         expect(payload.autoSend).toBe(false);
         // The chip names the run as the selector does.
         const runLabel = byTest(wrapper, "rca-run-selector-label").text();
         expect(payload.chipName).toBe(`Analysis · ${runLabel}`);
-        // No incident or run keys: they would route the chat to the RCA agent.
-        expect(payload.context).toEqual({ currentPage: "incidents", org_id: "default" });
+        // An Investigator chat on the incident; no run keys.
+        expect(payload.agent).toBe("sre");
+        expect(payload.context).toEqual({
+          currentPage: "incidents",
+          org_id: "default",
+          incident_id: "inc-1",
+        });
         expect(payload.query).toContain("inc-1 (checkout 5xx)");
         expect(payload.query).toContain("run-1");
         expect(payload.query.endsWith("Memory leak in the payment service.")).toBe(true);

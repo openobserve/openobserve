@@ -427,12 +427,15 @@ vi.mock("@/utils/traces/constants", async (importOriginal) => {
   };
 });
 
+const mockTimeRanges = vi.hoisted(() => vi.fn());
+
 // Mock services
 vi.mock("@/services/search", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
     default: {
       get_traces: vi.fn(() => Promise.resolve({ data: mockTracesResponse })),
+      get_trace_time_ranges: mockTimeRanges,
     },
   });
 });
@@ -962,6 +965,103 @@ describe("Index.vue (Main Traces Page)", () => {
       await flushPromises();
 
       expect(mockSearchObj.data.editorValue).toBe("service_name='x'");
+    });
+  });
+
+  describe("search bar while the org has no trace stream", () => {
+    const mountIndex = () =>
+      mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+    // SearchBar is an async component, so its stub declares no props and the values land as attributes.
+    const noStreams = () =>
+      wrapper.findComponent({ name: "search-bar" }).attributes("no-streams-in-org");
+    // This suite's searchObj is a plain object, so the slot that renders the bar is re-run by hand.
+    const rerender = async () => {
+      wrapper.findComponent({ name: "search-bar" }).vm.$parent?.$forceUpdate();
+      await flushPromises();
+    };
+
+    it("tells the search bar once the stream list has loaded empty", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(false);
+      expect(noStreams()).toBe("true");
+    });
+
+    it("leaves the search bar enabled while the stream list is still loading", async () => {
+      mockGetStreams.mockReturnValue(new Promise(() => {}));
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(true);
+      expect(noStreams()).toBe("false");
+    });
+
+    it("leaves the search bar enabled when the stream list fails to load", async () => {
+      mockGetStreams.mockRejectedValue(new Error("stream list unavailable"));
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(false);
+      expect(mockSearchObj.data.stream.streamLists).toEqual([]);
+      expect(noStreams()).toBe("false");
+    });
+
+    it("enables the search bar again as soon as a trace stream appears", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+      expect(noStreams()).toBe("true");
+
+      mockSearchObj.data.stream.streamLists = [{ label: "default", value: "default" }];
+      await rerender();
+
+      expect(noStreams()).toBe("false");
+    });
+
+    // Traces picks a stream whenever one exists, so the field panel's card has nothing to offer as a pick.
+    it("shows the Logs stream card, without quick picks, in the field panel of an org with no trace stream", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: { template: "<div><slot name='no-stream' /></div>" },
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await flushPromises();
+
+      const card = wrapper.find('[data-test="traces-search-no-stream-selected"]');
+      expect(card.exists()).toBe(true);
+      expect(card.text()).toContain("Select a stream to get started");
+      expect(wrapper.find('[data-test="logs-search-stream-quick-pick"]').exists()).toBe(false);
     });
   });
 
@@ -1540,36 +1640,6 @@ describe("Index.vue (Main Traces Page)", () => {
       expect([...filters.keys()]).toEqual(["heatmap"]);
       expect(mockClearOriginalTimeRange).not.toHaveBeenCalled();
     });
-
-    it.each([
-      ["Errors", "(service_name = 'a') and span_status = 'ERROR'"],
-      ["Rate", "service_name = 'a'"],
-    ])("keeps a current %s entry across the search it triggers", async (panelTitle, editor) => {
-      await mountPage();
-      mockSearchObj.data.editorValue = editor;
-      filters.set("brush", heatmapEntry({ panelTitle, start: null, end: null }));
-
-      wrapper.vm.searchData();
-      await flushPromises();
-
-      expect([...filters.keys()]).toEqual(["brush"]);
-      expect(mockClearOriginalTimeRange).not.toHaveBeenCalled();
-    });
-
-    it.each(["Errors", "Rate"])(
-      "drops a stale %s entry and its original range",
-      async (panelTitle) => {
-        await mountPage();
-        mockSearchObj.data.editorValue = "service_name = 'b'";
-        filters.set("brush", heatmapEntry({ panelTitle, start: null, end: null }));
-
-        wrapper.vm.searchData();
-        await flushPromises();
-
-        expect(filters.size).toBe(0);
-        expect(mockClearOriginalTimeRange).toHaveBeenCalled();
-      },
-    );
 
     it.each([
       ["applied range", { appliedEnd: APPLIED.endTime - 1_000_000 }],
@@ -2623,6 +2693,7 @@ describe("Index.vue (Main Traces Page)", () => {
     // Spies for SearchBar ref methods exposed via stub
     const mockApplyFilters = vi.fn();
     const mockSetEditorValue = vi.fn();
+    const mockSetSqlMode = vi.fn();
 
     function mountWithSearchBarStub() {
       return mount(Index, {
@@ -2637,6 +2708,7 @@ describe("Index.vue (Main Traces Page)", () => {
                 return {
                   applyFilters: mockApplyFilters,
                   setEditorValue: mockSetEditorValue,
+                  setSqlMode: mockSetSqlMode,
                 };
               },
             },
@@ -2711,13 +2783,336 @@ describe("Index.vue (Main Traces Page)", () => {
     it("should open the analysis dashboard on SearchResult when SearchBar emits drill-down", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();
-      const openComparison = vi.fn();
-      wrapper.vm.searchResultRef = { openComparison };
+      const openDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { openDrillDown };
 
       wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("drill-down");
       await flushPromises();
 
-      expect(openComparison).toHaveBeenCalledTimes(1);
+      expect(openDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens the Drill down tab over the Spans or Traces search", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      const openDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { openDrillDown };
+
+      await wrapper.vm.onDrillDownTab();
+
+      expect(openDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    // The spied route is one shared object; a test swaps its query and puts it back.
+    const withRouteQuery = (query: Record<string, string>) => {
+      const route = router.currentRoute.value;
+      const saved = route.query;
+      route.query = query;
+      return () => {
+        route.query = saved;
+      };
+    };
+    const drillDownKeysIn = (call: unknown[] | undefined) =>
+      Object.keys((call?.[0] as { query: Record<string, unknown> }).query).filter((key) =>
+        key.startsWith("drilldown"),
+      );
+
+    it("runs the Spans search first when Drill down is picked from Service Graph, writing no URL itself", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      routerReplaceSpy.mockClear();
+
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownPending).toBe(true);
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+      for (const call of routerReplaceSpy.mock.calls) expect(drillDownKeysIn(call)).toEqual([]);
+      wrapper.vm.drillDownActive = true;
+      await flushPromises();
+      expect(wrapper.vm.drillDownPending).toBe(false);
+    });
+
+    it("lays Drill down on the same base surface as the Logs Drill down tab", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+
+      const overlay = wrapper.find("#traces-drill-down-page");
+      expect(overlay.classes()).toContain("bg-surface-base");
+      expect(overlay.classes()).not.toContain("bg-surface-panel");
+    });
+
+    it("forgets a pending Drill down when the user then picks another view", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
+      expect(wrapper.vm.drillDownPending).toBe(true);
+
+      wrapper.vm.onSearchModeChange("traces");
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownPending).toBe(false);
+    });
+
+    it("forgets a pending Drill down when its search is cancelled", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
+
+      wrapper.vm.cancelSearch();
+
+      expect(wrapper.vm.drillDownPending).toBe(false);
+    });
+
+    it("drops the drilldown keys when Drill down → Traces rewrites the tab", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      await flushPromises();
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      const restore = withRouteQuery({ tab: "spans", drilldown: "true", drilldown_preset: "slow" });
+      routerReplaceSpy.mockClear();
+
+      wrapper.vm.onSearchModeChange("traces");
+      await flushPromises();
+      restore();
+
+      const call = routerReplaceSpy.mock.calls.find(
+        (c) => (c[0] as { query: Record<string, unknown> }).query.tab === "traces",
+      );
+      expect(call).toBeDefined();
+      expect(drillDownKeysIn(call)).toEqual([]);
+    });
+
+    it("drops the drilldown keys on Drill down → Service Graph, and comes back through Spans without them", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      await flushPromises();
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      const restore = withRouteQuery({ tab: "spans", drilldown: "true" });
+      routerReplaceSpy.mockClear();
+
+      wrapper.vm.onSearchModeChange("service-graph");
+      await flushPromises();
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
+      restore();
+
+      expect(routerReplaceSpy.mock.calls.length).toBeGreaterThan(0);
+      for (const call of routerReplaceSpy.mock.calls) expect(drillDownKeysIn(call)).toEqual([]);
+      expect(wrapper.vm.drillDownPending).toBe(true);
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+    });
+
+    it("leaves the Drill down tab for the view under it without a new search", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      const closeDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { closeDrillDown };
+      wrapper.vm.drillDownActive = true;
+      const results = mockSearchObj.data.queryResults;
+
+      wrapper.vm.onSearchModeChange("spans");
+      await flushPromises();
+
+      expect(closeDrillDown).toHaveBeenCalledTimes(1);
+      expect(wrapper.vm.drillDownActive).toBe(false);
+      expect(mockSearchObj.data.queryResults).toBe(results);
+    });
+
+    it("keeps the Drill down tab in SQL mode with the Logs unavailable state, and reopens it when SQL turns off", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      const closeDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { closeDrillDown };
+      wrapper.vm.drillDownActive = true;
+
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+      expect(closeDrillDown).toHaveBeenCalledTimes(1);
+      expect(
+        wrapper.findComponent('[data-test="logs-search-bar"]').attributes("drill-down-active"),
+      ).toBe("true");
+      expect(wrapper.find('[data-test="traces-drill-down-sql-mode-text"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(true);
+
+      mockSearchObj.meta.sqlMode = false;
+      wrapper.vm.onSqlModeChange(false);
+      await flushPromises();
+      expect(wrapper.find('[data-test="traces-drill-down-sql-mode-text"]').exists()).toBe(false);
+      expect(wrapper.vm.drillDownPending).toBe(true);
+    });
+
+    it("hands SearchBar the Drill down tab state and keeps the results out of reach under it", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      wrapper.vm.drillDownActive = true;
+      await flushPromises();
+
+      expect(
+        wrapper.findComponent('[data-test="logs-search-bar"]').attributes("drill-down-active"),
+      ).toBe("true");
+      const covered = wrapper.find("#tracesThirdLevel > [inert]");
+      expect(covered.exists()).toBe(true);
+      expect(covered.classes()).toContain("invisible");
+    });
+
+    it("turns SQL mode off through the search bar from the Drill down unavailable state", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSetSqlMode.mockReset();
+      mockSearchObj.meta.searchMode = "spans";
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+
+      expect(wrapper.find("#tracesThirdLevel > .invisible").exists()).toBe(true);
+      await wrapper.find('[data-test="o2-empty-state-action-turn-off-sql-mode"]').trigger("click");
+
+      expect(mockSetSqlMode).toHaveBeenCalledWith(false);
+      mockSearchObj.meta.sqlMode = false;
+    });
+
+    it("leaves the SQL-held Drill down tab for the view under it without clearing its results", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+      const results = mockSearchObj.data.queryResults;
+
+      wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("update:searchMode", "spans");
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownHeldBySql).toBe(false);
+      expect(wrapper.find('[data-test="traces-drill-down-sql-mode-text"]').exists()).toBe(false);
+      expect(mockSearchObj.data.queryResults).toBe(results);
+      mockSearchObj.meta.sqlMode = false;
+    });
+
+    it("leaves the SQL-held Drill down tab for another view with that view's fresh results", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+      const results = mockSearchObj.data.queryResults;
+
+      wrapper
+        .findComponent('[data-test="logs-search-bar"]')
+        .vm.$emit("update:searchMode", "traces");
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownHeldBySql).toBe(false);
+      expect(mockSearchObj.data.queryResults).not.toBe(results);
+      mockSearchObj.meta.sqlMode = false;
+    });
+
+    it("cancels Drill down's analysis when SearchBar asks", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      const cancelDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { cancelDrillDown };
+
+      wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("cancel-drill-down");
+      await flushPromises();
+
+      expect(cancelDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("writes Show spans' filter into the editor and moves to the Spans view", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "traces";
+
+      wrapper.vm.onDrillDownShowSpans("a = '1'");
+      await flushPromises();
+
+      expect(mockSearchObj.data.editorValue).toBe("a = '1'");
+      expect(mockSetEditorValue).toHaveBeenCalledWith("a = '1'");
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+    });
+
+    it("opens Group by in the Spans view", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "traces";
+
+      wrapper.vm.onDrillDownGroupBy("service_name");
+      await flushPromises();
+
+      expect(mockSearchObj.meta.groupBy).toBe("service_name");
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+    });
+
+    it("never carries the drilldown keys through a search's URL rewrite; the dashboard writes them", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      const restore = withRouteQuery({ drilldown: "true", drilldown_preset: "slow", from: "1" });
+      const carried = wrapper.vm.carriedQuery();
+      restore();
+
+      expect(carried).toEqual({});
+    });
+
+    it("keeps a loaded link's drilldown keys through the first search until the dashboard restores them", async () => {
+      const link = {
+        tab: "spans",
+        drilldown: "true",
+        drilldown_sel: "1000-2000",
+        drilldown_dims: "service_name",
+      };
+      const restore = withRouteQuery(link);
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      const held = wrapper.vm.carriedQuery();
+      const rewritten = wrapper.vm.withoutClosedDrillDown({ tab: "spans" });
+      wrapper.vm.drillDownActive = true;
+      await flushPromises();
+      wrapper.vm.drillDownActive = false;
+      await flushPromises();
+      const afterRestore = wrapper.vm.carriedQuery();
+      restore();
+
+      expect(held).toEqual({
+        drilldown: "true",
+        drilldown_sel: "1000-2000",
+        drilldown_dims: "service_name",
+      });
+      expect(rewritten).toEqual(link);
+      expect(afterRestore).toEqual({});
+    });
+
+    it("drops a loaded link's drilldown keys once the page moves to a view without Drill down", async () => {
+      const restore = withRouteQuery({ tab: "spans", drilldown: "true" });
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      await flushPromises();
+      const carried = wrapper.vm.carriedQuery();
+      restore();
+
+      expect(carried).toEqual({});
     });
 
     it("has no filters-updated handler: brushes write the editor through editor-filter-set", async () => {
@@ -5936,6 +6331,45 @@ describe("Index.vue (Main Traces Page)", () => {
       localStorage.removeItem("oo_toggle_auto_run");
     });
 
+    it("leaves SQL mode for a stream picked in Command K, whose link brings no SQL", async () => {
+      const appRouter = makeRouter();
+      await mountOn(appRouter);
+      await appRouter.replace({ path: "/traces", query: { tab: "spans", stream: "default" } });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      mockSearchObj.meta.sqlMode = true;
+      mockSearchObj.data.editorValue = `SELECT * FROM "default"`;
+      await flushPromises();
+
+      await appRouter.push({ name: "traces", query: { stream: "test-stream" } });
+      await flushPromises();
+
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("test-stream");
+      expect(mockSearchObj.meta.sqlMode).toBe(false);
+      expect(mockSearchObj.data.editorValue).toBe("");
+    });
+
+    it.each([
+      ["runs the new stream's search when auto-run applies", undefined, true],
+      ["leaves the new stream for Run when auto-run is off", "false", false],
+    ])("a Command K stream pick %s", async (_case, autoRun, runs) => {
+      store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: true };
+      if (autoRun) localStorage.setItem("oo_toggle_auto_run", autoRun);
+      const appRouter = makeRouter();
+      await mountOn(appRouter);
+      await appRouter.replace({ path: "/traces", query: { tab: "spans", stream: "default" } });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      mockFetchQueryDataWithHttpStream.mockClear();
+
+      await appRouter.push({ name: "traces", query: { stream: "test-stream" } });
+      await flushPromises();
+
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("test-stream");
+      expect(mockFetchQueryDataWithHttpStream.mock.calls.length > 0).toBe(runs);
+      delete store.state.zoConfig.auto_query_enabled;
+      localStorage.removeItem("oo_toggle_auto_run");
+    });
+
     it("does not strip run-query over a pending navigation", async () => {
       const appRouter = makeRouter();
       mockGetStreams.mockClear();
@@ -6167,7 +6601,7 @@ describe("Index.vue (Main Traces Page)", () => {
     });
   });
 
-  describe("SQL mode", () => {
+  describe("Traces and Spans queries", () => {
     const PARTIAL_NOTICE = "Please be aware that the response is based on partial data";
     const CAP_NOTE = "Warn: results are capped to meet default limit";
     const DIVIDE_ERROR = `code: 'Internal error', message: "External error: Arrow error: Divide by zero error"`;
@@ -6292,7 +6726,7 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(mockSearchObj.data.queryResults.total).toBe(2);
       });
 
-      it("replaces with each later chunk of one partition, and counts its rows", async () => {
+      it("joins the hits chunks of one partition, and counts their rows", async () => {
         await mountSql();
         const { handlers } = await runSql(grouped);
         handlers.data({}, meta());
@@ -6300,8 +6734,11 @@ describe("Index.vue (Main Traces Page)", () => {
         handlers.data({}, hits([{ service_name: "db", n: 1 }]));
         handlers.complete({});
         await flushPromises();
-        expect(mockSearchObj.data.queryResults.hits).toEqual([{ service_name: "db", n: 1 }]);
-        expect(mockSearchObj.data.queryResults.total).toBe(1);
+        expect(mockSearchObj.data.queryResults.hits).toEqual([
+          { service_name: "api", n: 3 },
+          { service_name: "db", n: 1 },
+        ]);
+        expect(mockSearchObj.data.queryResults.total).toBe(2);
       });
     });
 
@@ -6507,6 +6944,58 @@ describe("Index.vue (Main Traces Page)", () => {
       return tracesRequest;
     };
 
+    describe("a time change still waiting to search", () => {
+      const cancelPendingDateRun = vi.fn();
+
+      const mountWaiting = async () => {
+        await mountSql();
+        await useRealParser();
+        mockSearchObj.data.editorValue = "service_name = 'api'";
+        wrapper.vm.searchBarRef = { cancelPendingDateRun };
+        cancelPendingDateRun.mockClear();
+      };
+
+      it.each([
+        ["Run", () => wrapper.vm.searchData()],
+        ["an automatic run", () => wrapper.vm.searchData("auto")],
+        ["a sort", () => wrapper.vm.runQueryOnSort()],
+        [
+          "a blocked Run",
+          () => {
+            mockSearchObj.meta.sqlMode = true;
+            mockSearchObj.data.editorValue = "";
+            wrapper.vm.searchData();
+          },
+        ],
+      ])("is dropped by %s", async (_name, act) => {
+        await mountWaiting();
+        act();
+        await flushPromises();
+        expect(cancelPendingDateRun).toHaveBeenCalledTimes(1);
+      });
+
+      it("is dropped by Cancel, so nothing searches after it", async () => {
+        await mountWaiting();
+        wrapper.vm.searchData();
+        await flushPromises();
+        cancelPendingDateRun.mockClear();
+        wrapper.vm.cancelSearch();
+        expect(cancelPendingDateRun).toHaveBeenCalledTimes(1);
+      });
+
+      it("is kept by a page change, which reads page 1's range", async () => {
+        await mountWaiting();
+        wrapper.vm.searchData();
+        await flushPromises();
+        cancelPendingDateRun.mockClear();
+        mockFetchQueryDataWithHttpStream.mockClear();
+        wrapper.vm.getMoreData();
+        await flushPromises();
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled();
+        expect(cancelPendingDateRun).not.toHaveBeenCalled();
+      });
+    });
+
     it("cancels the run still streaming when the next SQL run is blocked", async () => {
       await mountSql();
       await useRealParser();
@@ -6615,6 +7104,28 @@ describe("Index.vue (Main Traces Page)", () => {
           expect.objectContaining({ trace_id: tracesRequest.traceId }),
         );
         expect(mockSearchObj.loading).toBe(false);
+      });
+
+      it.each([
+        ["Open in Spans view", () => wrapper.vm.onOpenStatementInSpans()],
+        ["a Spans click", () => wrapper.vm.onSearchModeChange("spans")],
+      ])("%s hands the stored SQL a typed SELECT replaced to the Undo offer", async (_n, open) => {
+        await leaveForTraces(grouped);
+        const owned = { service_name: { text: "service_name = 'api'", values: ["api"] } };
+        mockSearchObj.data.stream.sqlFieldConditions = owned;
+        const typed = `SELECT * FROM "default" WHERE service_name = 'frontend'`;
+        mockSearchObj.data.editorValue = typed;
+        const offerSqlBack = vi.fn();
+        wrapper.vm.searchBarRef = { offerSqlBack, setEditorValue: vi.fn() };
+        open();
+        await redraw();
+        expect(mockSearchObj.meta.sqlMode).toBe(true);
+        expect(mockSearchObj.data.editorValue).toBe(typed);
+        expect(offerSqlBack).toHaveBeenCalledWith(
+          expect.objectContaining({ sql: grouped, conditions: owned }),
+        );
+        expect(mockSearchObj.data.stream.sqlFieldConditions).toEqual({});
+        expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
       });
 
       it("the SQL switch opens Spans with SQL on and the stored text, and runs nothing until Run", async () => {
@@ -7368,7 +7879,7 @@ describe("Index.vue (Main Traces Page)", () => {
       });
     });
 
-    describe("a range over the Max Query Range", () => {
+    describe("Traces and Spans search windows", () => {
       const HOUR_US = 3_600_000_000;
       const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
       const CLAMP_NOTE = "Query duration is modified due to query range restriction of 1 hours";
@@ -7449,6 +7960,259 @@ describe("Index.vue (Main Traces Page)", () => {
         });
       });
 
+      describe("exact trace ID lookup", () => {
+        const filter = `"trace_id" = 'abc'`;
+        const end = NOW * 1000;
+        const original = { startTime: end - HOUR_US, endTime: end };
+        const second = 1_000_000;
+        const start = end - 2 * second;
+        const roundedEnd = start + second;
+        const hit = {
+          trace_id: "abc",
+          stream: "default",
+          status: "found",
+          range: { start_time: start + 123_456, end_time: start + 123_498 },
+        };
+        const response = (result = {}, partial_coverage = false) => ({
+          data: { results: [{ ...hit, ...result }], partial_coverage },
+        });
+
+        beforeEach(async () => {
+          await mountWithPicker();
+          await useRealParser();
+          mockSearchObj.meta.searchMode = "traces";
+          mockSearchObj.meta.sqlMode = false;
+          mockSearchObj.data.editorValue = filter;
+          pick({ type: "absolute", ...original }, 0);
+          await flushPromises();
+          mockTimeRanges.mockReset();
+          mockFetchQueryDataWithHttpStream.mockClear();
+        });
+
+        it("narrows even an enclosing picker and reuses the same range across the page", async () => {
+          mockTimeRanges.mockResolvedValue(response());
+          const record = vi.spyOn(queryHistory, "record").mockResolvedValue({ data: {} } as never);
+          wrapper.vm.getUrlQueryParams.mockImplementationOnce(() => ({
+            from: mockSearchObj.data.datetime.startTime,
+            to: mockSearchObj.data.datetime.endTime,
+          }));
+          wrapper.findComponent(PickerBar).vm.$emit("searchdata", "run");
+          await flushPromises();
+          const [request, handlers] = mockFetchQueryDataWithHttpStream.mock.calls[0];
+          expect(mockTimeRanges).toHaveBeenCalledExactlyOnceWith({
+            org_identifier: "default",
+            streams: ["default"],
+            trace_ids: ["abc"],
+            hint_ts: end - HOUR_US / 2,
+            signal: expect.any(AbortSignal),
+          });
+          const window = { start_time: start, end_time: roundedEnd };
+          expect(request.queryReq).toMatchObject({ ...window, filter });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(start, roundedEnd);
+          expect(routerPushSpy.mock.calls.at(-1)?.[0].query).toMatchObject({
+            from: start,
+            to: roundedEnd,
+          });
+          expect(shownWindow()).toEqual({ startTime: start, endTime: roundedEnd });
+          expect(mockToast).toHaveBeenCalledWith(
+            expect.objectContaining({
+              variant: "info",
+              message: "Time range adjusted to match the trace.",
+            }),
+          );
+          expect(dashboardLoads).toHaveBeenCalledOnce();
+          await finish(handlers, [{ trace_id: "abc" }]);
+          expect(record.mock.calls.at(-1)?.[1]).toMatchObject({
+            query: filter,
+            context: { time: { type: "absolute", ...window } },
+          });
+          record.mockRestore();
+          expect(
+            mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq.query,
+          ).toMatchObject(window);
+          wrapper.vm.runQueryOnSort();
+          await flushPromises();
+          await wrapper.vm.getMoreData();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
+          for (const [req] of mockFetchQueryDataWithHttpStream.mock.calls.slice(-2)) {
+            expect(req.queryReq).toMatchObject({ ...window, filter });
+          }
+        });
+
+        it("cancels a queued date run on a keyboard Run even while already loading", async () => {
+          const cancelPendingDateRun = vi.fn();
+          wrapper.vm.searchBarRef = { cancelPendingDateRun };
+          mockTimeRanges.mockResolvedValue(response());
+          mockSearchObj.loading = true;
+          wrapper.vm.tracesShortcuts.find((s: any) => s.id === "tracesSearch").handler();
+          expect(cancelPendingDateRun).toHaveBeenCalledOnce();
+          await flushPromises();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
+        });
+
+        it("reuses the absolute window from history without another lookup", async () => {
+          mockTimeRanges.mockResolvedValue(response());
+          await runFilter(filter);
+          await runFilter("service_name='api'");
+          routerCurrentRouteSpy.mockReturnValue({
+            value: {
+              name: "traces",
+              path: "/traces",
+              query: {
+                tab: "traces",
+                stream: "default",
+                query: b64EncodeUnicode(filter),
+                from: String(start),
+                to: String(roundedEnd),
+              },
+            },
+          } as any);
+          mockFetchQueryDataWithHttpStream.mockClear();
+          historyRestore.onRestore!();
+          await flushPromises();
+          expect(mockTimeRanges).toHaveBeenCalledOnce();
+          expect(mockFetchQueryDataWithHttpStream.mock.calls.at(-1)?.[0].queryReq).toMatchObject({
+            start_time: start,
+            end_time: roundedEnd,
+            filter,
+          });
+        });
+
+        it.each(["found", "not_found"])(
+          "sends the original trace ID and filter to the lookup and list on %s",
+          async (status) => {
+            const trace_id = "a;b--c";
+            const filter = "trace_id='a;b--c'";
+            mockTimeRanges.mockResolvedValue(response({ trace_id, status }));
+            const { request } = await runFilter(filter);
+            expect(mockTimeRanges).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({ trace_ids: [trace_id] }),
+            );
+            expect(request.queryReq).toMatchObject({
+              filter,
+              start_time: status === "found" ? start : original.startTime,
+              end_time: status === "found" ? roundedEnd : original.endTime,
+            });
+          },
+        );
+
+        it("keeps the server range limit when the trace spans a longer window", async () => {
+          pick({ type: "absolute", ...original }, 1);
+          mockTimeRanges.mockResolvedValue(
+            response({ range: { start_time: end - 3 * HOUR_US, end_time: roundedEnd - 100 } }),
+          );
+          const { request } = await runFilter(filter);
+          expect(request.queryReq).toMatchObject({
+            start_time: roundedEnd - HOUR_US,
+            end_time: roundedEnd,
+          });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(roundedEnd - HOUR_US, roundedEnd);
+          expect(clampToast()).toHaveLength(1);
+        });
+
+        it("leaves an already matching absolute picker alone", async () => {
+          pick({ type: "absolute", startTime: start, endTime: roundedEnd }, 0);
+          mockTimeRanges.mockResolvedValue(response());
+          await runFilter(filter);
+          expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
+          expect(mockToast).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["crosses a second boundary", second - 1, second + 1, 2 * second],
+          ["ends on a second boundary", 0, second, second],
+          ["is instantaneous on a second boundary", 0, 0, second],
+          ["is instantaneous within a second", 100, 100, second],
+        ] as const)("rounds outward when a trace %s", async (_name, from, to, roundedTo) => {
+          pick({ type: "relative", relativeTimePeriod: "30m" }, 0);
+          const at = end - 2 * HOUR_US;
+          mockTimeRanges.mockResolvedValue(
+            response({ range: { start_time: at + from, end_time: at + to } }),
+          );
+          const { request } = await runFilter(filter);
+          expect(mockTimeRanges.mock.calls[0][0].hint_ts).toBe(end - HOUR_US / 4);
+          expect(request.queryReq).toMatchObject({ start_time: at, end_time: at + roundedTo });
+          expect(picker.setAbsoluteTime).toHaveBeenCalledWith(at, at + roundedTo);
+          expect(mockSearchObj.data.datetime.type).toBe("absolute");
+        });
+
+        it.each([
+          response({ status: "timeout" }),
+          response({ status: "not_found" }),
+          response({ partial: true }),
+          response({}, true),
+          response({ trace_id: "other" }),
+          response({ stream: "other" }),
+          response({ range: { start_time: 9, end_time: 2 } }),
+          response({ range: { start_time: 100, end_time: 100 } }),
+          response({ range: { start_time: start, end_time: Number.MAX_SAFE_INTEGER - 1 } }),
+          response({ range: null }),
+        ])("keeps the requested window on an unusable answer %#", async (answer) => {
+          mockTimeRanges.mockResolvedValue(answer);
+          const { request } = await runFilter(filter);
+          expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
+          expect(request.queryReq).toMatchObject({
+            start_time: original.startTime,
+            end_time: end,
+          });
+          expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
+        });
+
+        it("keeps even a fractional original window unchanged when the index request fails", async () => {
+          const from = original.startTime + 123;
+          const to = original.endTime - 456;
+          pick({ type: "absolute", startTime: from, endTime: to }, 0);
+          mockTimeRanges.mockRejectedValue(new Error("offline"));
+          const { request } = await runFilter(filter);
+          expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
+          expect(request.queryReq).toMatchObject({ start_time: from, end_time: to });
+          expect(picker.setAbsoluteTime).not.toHaveBeenCalled();
+        });
+
+        it("stops waiting for the index and ignores its late result", async () => {
+          vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+          const pending = Promise.withResolvers<any>();
+          mockTimeRanges.mockReturnValue(pending.promise);
+          wrapper.vm.searchData();
+          expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(mockTimeRanges.mock.calls[0][0].signal.aborted).toBe(true);
+          expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledOnce();
+          pending.resolve(response());
+          await flushPromises();
+          expect(shownWindow()).toEqual(original);
+        });
+
+        it.each(["cancel", "new query", "stream change", "navigation"])(
+          "discards stale results after %s",
+          async (action) => {
+            const pending = Promise.withResolvers<any>();
+            mockTimeRanges.mockReturnValue(pending.promise);
+            wrapper.vm.searchData();
+            expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+            if (action === "cancel") wrapper.vm.cancelSearch();
+            if (action === "new query") await runFilter("service_name='api'");
+            if (action === "stream change")
+              mockSearchObj.data.stream.selectedStream = { label: "other", value: "other" };
+            if (action === "navigation") wrapper.unmount();
+            pending.resolve(response());
+            await flushPromises();
+            expect(shownWindow()).toEqual(original);
+            expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(
+              action === "new query" ? 1 : 0,
+            );
+          },
+        );
+
+        it("skips page landings and the spans view", async () => {
+          wrapper.vm.searchData("auto");
+          wrapper.vm.searchData("landing");
+          mockSearchObj.meta.searchMode = "spans";
+          await runFilter(filter);
+          expect(mockTimeRanges).not.toHaveBeenCalled();
+        });
+      });
+
       it.each([
         ["SQL", () => runSql(rowSql)],
         ["filter", () => runFilter("service_name = 'a'")],
@@ -7515,7 +8279,7 @@ describe("Index.vue (Main Traces Page)", () => {
             s.name === "default" ? { ...s, settings: { ...s.settings, max_query_range: 1 } } : s,
           ),
         });
-        // The real picker fits its period to a new limit on its own, without a notice.
+        // The picker may fit its period to the new limit first; the page still notes the cut.
         mockGetStream.mockImplementation(() => {
           mockSearchObj.data.datetime.relativeTimePeriod = "1h";
           return new Promise(() => {});

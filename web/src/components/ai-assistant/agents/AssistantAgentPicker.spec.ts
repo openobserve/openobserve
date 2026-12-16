@@ -162,7 +162,6 @@ describe("AssistantAgentPicker", () => {
     expect(wrapper.find('[data-test="assistant-composer-auto-navigation"]').exists()).toBe(false);
     expect(trigger(wrapper).classes()).not.toContain("opacity-60");
     expect(wrapper.text()).toContain("Agent");
-    expect(wrapper.find('[data-test="assistant-agent-option-clause"]').exists()).toBe(false);
     expect(wrapper.findAll('[role="menuitemradio"]')).toHaveLength(3);
     expect(option(wrapper, "o2-ai").attributes("aria-checked")).toBe("true");
     expect(option(wrapper, "sre").attributes("aria-checked")).toBe("false");
@@ -174,11 +173,21 @@ describe("AssistantAgentPicker", () => {
     ).toBe(false);
   });
 
+  it("says what each agent is for under its name, and nothing under the default agent", () => {
+    const { wrapper } = setup();
+    const clause = (id: string) =>
+      option(wrapper, id).find('[data-test="assistant-agent-option-clause"]');
+    expect(clause("o2-ai").exists()).toBe(false);
+    expect(clause("sre").text()).toBe("Finds causes · Read-only");
+    expect(clause("generate-query").text()).toBe("Writes queries");
+  });
+
   it("says a policy every agent shares once in the header, and no row repeats it", () => {
     const shared = ROSTER.map((agent) => ({ ...agent, readOnly: true }));
     const { wrapper } = setup(shared);
     expect(wrapper.get('[data-test="assistant-agent-shared-policy"]').text()).toBe("Read-only");
     expect(option(wrapper, "generate-query").text()).not.toContain("Read-only");
+    expect(option(wrapper, "generate-query").text()).toContain("Writes queries");
     expect(setup().wrapper.find('[data-test="assistant-agent-shared-policy"]').exists()).toBe(
       false,
     );
@@ -192,7 +201,7 @@ describe("AssistantAgentPicker", () => {
     expect(send).not.toHaveBeenCalled();
     expect(option(wrapper, "sre").attributes("aria-checked")).toBe("true");
     expect(trigger(wrapper).attributes("data-pending")).toBeUndefined();
-    expect(composerUi(sid).status?.text).toBe(`${brandNames.autobotInvestigate} will answer.`);
+    expect(composerUi(sid).status?.text).toBe(`${brandNames.autoInvestigate} will answer.`);
   });
 
   it("marks a pending switch on a chat with turns, and the current agent takes it away", async () => {

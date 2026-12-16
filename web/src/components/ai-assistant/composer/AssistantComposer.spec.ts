@@ -14,24 +14,24 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { h, nextTick } from "vue";
 
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 
 import type { ContextChip, PendingApproval } from "@/composables/assistant";
-import { MAX_PROMPT_CHARS } from "@/composables/assistant";
+import { MAX_PROMPT_CHARS, readRecentMentions } from "@/composables/assistant";
+import { contextRegistry } from "@/composables/contextProviders/registry";
 import { registerAssistantFocusTarget, runEscapeLadder } from "@/composables/assistant/shortcuts";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import assistantService from "@/services/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
+import AssistantContextTray from "../context/AssistantContextTray.vue";
 import { queryClient } from "@/composables/query/queryClient";
-import { alertKeys } from "@/services/alerts.querykeys";
-import { dashboardKeys } from "@/services/dashboards.querykeys";
-import { pipelineKeys } from "@/services/pipelines.querykeys";
-import { streamKeys } from "@/services/stream.querykeys";
+import type { ResourceSearchParams } from "@/ts/interfaces/resources";
 import AssistantComposer, {
   ESC_STOP_WINDOW_MS,
   PREFILL_CHOICE_CHARS,
@@ -48,9 +48,10 @@ import brandLocale from "@/locales/languages/en-US.json";
 
 const brandNames = brandLocale.brand;
 
-const { fake, breakpoint } = vi.hoisted(() => ({
+const { fake, breakpoint, mentionCatalog } = vi.hoisted(() => ({
   fake: { current: null as any, member: false },
   breakpoint: { md: true },
+  mentionCatalog: { streams: [] as string[], pending: false },
 }));
 
 vi.mock("@/composables/assistant", async (importOriginal) => ({
@@ -63,6 +64,30 @@ vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
   const real = (await importOriginal<typeof import("@/composables/useBreakpoint")>()).default;
   return { default: () => ({ ...real(), mdUp: computed(() => breakpoint.md) }) };
 });
+// The `@` menu searches resources; the catalog holds log streams only.
+vi.mock("@/services/resources", () => ({
+  default: {
+    search: vi.fn(async (_org: string, params: ResourceSearchParams) => {
+      if (mentionCatalog.pending) return new Promise(() => {});
+      const words = params.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const names = mentionCatalog.streams.filter((name) => words.every((w) => name.includes(w)));
+      return {
+        hits: names.map((name) => ({
+          type: "stream",
+          id: `logs/${name}`,
+          name,
+          route_ref: { stream_type: "logs", stream_name: name },
+        })),
+        sources: (params.types ?? []).map((type) => ({
+          type,
+          status: "complete",
+          has_more: false,
+        })),
+        took_ms: 1,
+      };
+    }),
+  },
+}));
 vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
@@ -84,7 +109,11 @@ const NOTICE = '[data-test="assistant-composer-notice"]';
 
 const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
 
-function setup(props: Partial<AssistantComposerProps> = {}, withSession = true) {
+function setup(
+  props: Partial<AssistantComposerProps> = {},
+  withSession = true,
+  slots: Record<string, string> = {},
+) {
   fake.current = fakeAssistant();
   if (fake.member)
     fake.current.capability.value = { ...fake.current.capability.value, isAdmin: false };
@@ -102,6 +131,7 @@ function setup(props: Partial<AssistantComposerProps> = {}, withSession = true) 
   document.body.appendChild(host);
   const wrapper = mount(AssistantComposer, {
     props: { sid, ...props },
+    slots,
     global: { plugins: [fakeRouter(), fakeVuex()] },
     attachTo: host.lastElementChild as HTMLElement,
   });
@@ -116,14 +146,16 @@ async function answered(store: ReturnType<typeof setup>["store"], sid: string): 
   await flushPromises();
 }
 
-function seedMentionGroups(): void {
+function seedMentionGroups(streams = ["checkout"]): void {
   queryClient.clear();
-  queryClient.setQueryData(streamKeys.nameList("default", "logs"), [{ name: "checkout" }]);
-  queryClient.setQueryData(streamKeys.nameList("default", "metrics"), []);
-  queryClient.setQueryData(streamKeys.nameList("default", "traces"), []);
-  queryClient.setQueryData(alertKeys.list("default", "", undefined, undefined), []);
-  queryClient.setQueryData(pipelineKeys.list("default"), []);
-  queryClient.setQueryData(dashboardKeys.search("default", ""), []);
+  mentionCatalog.streams = streams;
+  mentionCatalog.pending = false;
+}
+
+// The `@` menu's search waits out a 200 ms debounce before it answers.
+async function settleMention(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 210));
+  await flushPromises();
 }
 
 const dictationChord = () =>
@@ -148,6 +180,8 @@ function plus(wrapper: VueWrapper, action: ComposerPlusAction): void {
 beforeEach(() => {
   breakpoint.md = true;
   fake.member = false;
+  mentionCatalog.streams = [];
+  mentionCatalog.pending = false;
   sessionStorage.clear();
   localStorage.clear();
   resetComposerUiForTests();
@@ -190,14 +224,46 @@ describe("names and regions (CT-08)", () => {
 
   it("holds the server's prompt limit and says so quietly once it is reached", async () => {
     const { wrapper, store, sid, textarea } = setup();
+    const send = () => wrapper.get('[data-test="assistant-send"]');
     expect(textarea().attributes("maxlength")).toBe(String(MAX_PROMPT_CHARS));
     store.setDraft(sid, { text: "x".repeat(4_200) });
     await flushPromises();
     expect(wrapper.find('[data-notice="cap"]').exists()).toBe(false);
-    store.setDraft(sid, { text: "x".repeat(MAX_PROMPT_CHARS + 1) });
+    store.setDraft(sid, { text: "x".repeat(MAX_PROMPT_CHARS) });
     await flushPromises();
     expect(wrapper.get('[data-notice="cap"]').text()).toContain("Message limit reached");
-    expect(wrapper.get('[data-test="assistant-send"]').attributes("aria-disabled")).toBe("true");
+    expect(send().attributes("aria-disabled")).toBeUndefined();
+  });
+
+  it("counts a draft near the limit and holds Send past it, saying why (#3955)", async () => {
+    const { wrapper, store, sid } = setup();
+    const send = () => wrapper.get('[data-test="assistant-send"]');
+    store.setDraft(sid, { text: "x".repeat(33_000) });
+    await flushPromises();
+    expect(wrapper.find('[data-notice="count"]').exists()).toBe(false);
+    store.setDraft(sid, { text: "x".repeat(185_000) });
+    await flushPromises();
+    expect(wrapper.get('[data-notice="count"]').text()).toContain("185,000 of 200,000 characters");
+    expect(send().attributes("aria-disabled")).toBeUndefined();
+    // A paste into a full draft is written by script, past the textarea's maxlength.
+    store.setDraft(sid, { text: "x".repeat(MAX_PROMPT_CHARS + 12) });
+    await flushPromises();
+    expect(wrapper.get('[data-notice="cap"]').text()).toContain("12 characters too long.");
+    expect(send().attributes("aria-disabled")).toBe("true");
+    const reason = wrapper.get(`[id="${send().attributes("aria-describedby")}"]`);
+    expect(reason.text()).toBe("12 characters too long. Shorten it to send.");
+  });
+
+  it("keeps a draft past the limit on Enter, saying why, and sends nothing (#3955)", async () => {
+    const { textarea, store, sid, send, status } = setup();
+    const long = "x".repeat(MAX_PROMPT_CHARS + 12);
+    store.setDraft(sid, { text: long });
+    await flushPromises();
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).not.toHaveBeenCalled();
+    expect(store.state.sessions[sid].composer.text).toBe(long);
+    expect(status()).toContain("12 characters too long. Shorten it to send.");
   });
 
   it("asks anything and teaches @ in an empty chat, with no count (K4)", () => {
@@ -216,11 +282,11 @@ describe("names and regions (CT-08)", () => {
     store.state.sessions[sid].nextAgentId = "sre";
     await flushPromises();
     expect(textarea().attributes("placeholder")).toBe(
-      `Ask ${brandNames.autobotInvestigate} · @ to add context`,
+      `Ask ${brandNames.autoInvestigate} · @ to add context`,
     );
-    expect(textarea().attributes("aria-label")).toBe(`Message ${brandNames.autobotInvestigate}`);
+    expect(textarea().attributes("aria-label")).toBe(`Message ${brandNames.autoInvestigate}`);
     expect(wrapper.get(NOTICE).attributes("title")).toBe(
-      `${brandNames.autobotInvestigate} answers from now on. Earlier answers stay.`,
+      `${brandNames.autoInvestigate} answers from now on. Earlier answers stay.`,
     );
   });
 });
@@ -253,7 +319,7 @@ describe("rows (§1, S1)", () => {
     expect(wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
     store.addChip(sid, ROW);
     await flushPromises();
-    const frame = textarea().element.parentElement!;
+    const frame = textarea().element.closest(".border")!;
     const strip = wrapper.get('[data-test="assistant-composer-strip"]').element;
     const bar = wrapper.get('[data-test="assistant-composer-bar"]').element;
     expect(frame.contains(bar)).toBe(true);
@@ -385,6 +451,12 @@ describe("refused sends (§1)", () => {
     session.turn = { state: "refused", error } as never;
     session.turnMeta.endedAt = Date.now();
   };
+  // An `offline` refusal is only ever made while the browser says it is offline.
+  const goOffline = () => {
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onTestFinished(() => onLine.mockRestore());
+    return onLine;
+  };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -472,6 +544,7 @@ describe("refused sends (§1)", () => {
   });
 
   it("puts offline and an unsent message above the low-credit warning", async () => {
+    goOffline();
     const usage = { mode: "free" as const, credits_used: 95, credits_limit: 100 };
     const { wrapper, store, sid } = setup({ lowCredits: { threshold: 90, usage } });
     store.setDraft(sid, { text: "why?" });
@@ -484,11 +557,35 @@ describe("refused sends (§1)", () => {
   });
 
   it("says the browser is offline, not that the agent is unreachable, when an offline send bounced", async () => {
+    goOffline();
     const { wrapper, store, sid } = setup();
     store.setDraft(sid, { text: "why?" });
     refuse(store, sid, { code: "offline" });
     await flushPromises();
     expect(wrapper.get(NOTICE).attributes("title")).toBe("You're offline. Draft kept.");
+  });
+
+  it("drops the offline strip once the browser is back online, keeping the draft (#3955)", async () => {
+    const onLine = goOffline();
+    const { wrapper, store, sid } = setup();
+    store.setDraft(sid, { text: "why?" });
+    refuse(store, sid, { code: "offline" });
+    await flushPromises();
+    expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("offline");
+    onLine.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await flushPromises();
+    expect(wrapper.find(NOTICE).exists()).toBe(false);
+    expect(store.state.sessions[sid].composer.text).toBe("why?");
+    expect(wrapper.get('[data-test="assistant-send"]').attributes("aria-disabled")).toBeUndefined();
+  });
+
+  it("opens with no offline strip when the connection came back while it was closed", async () => {
+    const { wrapper, store, sid } = setup();
+    store.setDraft(sid, { text: "why?" });
+    refuse(store, sid, { code: "offline" });
+    await flushPromises();
+    expect(wrapper.find(NOTICE).exists()).toBe(false);
   });
 
   it("keeps the first chip in the strip with no saved-with-chat note (B-composer-6)", async () => {
@@ -968,16 +1065,89 @@ describe("keys (`40` §1.4, CT-09)", () => {
     expect(textarea().element.value).toBe("look at @che");
   });
 
-  it("moves to the first and last option on Home and End, keeping the menu open", async () => {
-    seedMentionGroups();
-    queryClient.setQueryData(streamKeys.nameList("default", "logs"), [
-      { name: "checkout" },
-      { name: "payments" },
-      { name: "search" },
+  it("keeps the menu open across a space while the words match, and a pick replaces every word", async () => {
+    seedMentionGroups(["checkout-api"]);
+    const { wrapper, textarea, store, sid } = setup();
+    textarea().element.focus();
+    await type(textarea(), "why @checkout ap");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    expect(wrapper.findComponent({ name: "AssistantMentionMenu" }).props("query")).toBe(
+      "checkout ap",
+    );
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("why @checkout-api ");
+    expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.label)).toEqual([
+      "checkout-api",
     ]);
+  });
+
+  it("closes once the words match nothing, stays shut as they grow, and Enter sends them", async () => {
+    seedMentionGroups();
+    const { textarea, send } = setup();
+    textarea().element.focus();
+    await type(textarea(), "why @checkout is");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+    await type(textarea(), "why @checkout is down");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+    await type(textarea(), "why @checkout ");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    await type(textarea(), "why @checkout is down");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a sentence typed after an @ while its search still answers, instead of swallowing Enter", async () => {
+    seedMentionGroups();
+    mentionCatalog.pending = true;
+    const { textarea, send } = setup();
+    textarea().element.focus();
+    await type(textarea(), "@checkout why is it slow");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the menu shut after Escape while the words after the @ grow", async () => {
+    seedMentionGroups();
+    const { textarea } = setup();
+    textarea().element.focus();
+    await type(textarea(), "@foo");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    await textarea().trigger("keydown", { key: "Escape" });
+    await type(textarea(), "@foo bar baz");
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+  });
+
+  it("forgets words that matched nothing once they are sent, so the same words later open the menu", async () => {
+    seedMentionGroups();
+    const { textarea, store, sid } = setup();
+    textarea().element.focus();
+    await type(textarea(), "why @checkout is");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+    store.state.sessions[sid].composer.text = "";
+    await type(textarea(), "");
+    seedMentionGroups(["checkout-issues"]);
+    await type(textarea(), "why @checkout is");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+  });
+
+  it("moves to the first and last option on Home and End, keeping the menu open", async () => {
+    seedMentionGroups(["checkout", "payments", "search"]);
     const { textarea } = setup();
     textarea().element.focus();
     await type(textarea(), "@");
+    await settleMention();
     const first = textarea().attributes("aria-activedescendant");
     expect(first).toBeTruthy();
     await textarea().trigger("keydown", { key: "End" });
@@ -1002,6 +1172,587 @@ describe("keys (`40` §1.4, CT-09)", () => {
     await wrapper.get('[data-test="assistant-send"]').trigger("click");
     await flushPromises();
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("inline mention tokens", () => {
+  const field = (textarea: ReturnType<ReturnType<typeof setup>["textarea"]>) =>
+    textarea.element as HTMLTextAreaElement;
+
+  async function picked(text = "what is on @che") {
+    seedMentionGroups();
+    const ctx = setup();
+    field(ctx.textarea()).focus();
+    await type(ctx.textarea(), text);
+    await settleMention();
+    await ctx.textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    return ctx;
+  }
+
+  // jsdom runs no default key action, so the browser's delete of the selection is done here.
+  async function nativeDelete(textarea: ReturnType<ReturnType<typeof setup>["textarea"]>) {
+    field(textarea).setRangeText("");
+    await textarea.trigger("input");
+    await flushPromises();
+  }
+
+  it("puts `@label ` where the query was, stages the chip and lands the caret after the space", async () => {
+    const { textarea, store, sid, wrapper } = await picked();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @checkout ");
+    expect(field(textarea()).selectionStart).toBe(21);
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.kind, c.label, c.provenance])).toEqual([
+      ["stream", "checkout", "mention"],
+    ]);
+    expect(vi.mocked(trackAssistant)).toHaveBeenCalledWith("ai_context_changed", {
+      action: "mention",
+      kind: "stream",
+      count: 1,
+      bytes: 8,
+    });
+    expect(wrapper.find('[data-test="assistant-mention-menu"]').exists()).toBe(false);
+  });
+
+  it("lists this page's stream first, and keeps the pick for the Recent group of every chat", async () => {
+    seedMentionGroups();
+    contextRegistry.register("logs", {
+      getContext: () => ({
+        currentPage: "logs",
+        selectedStreams: ["checkout"],
+        streamType: "logs",
+      }),
+    });
+    contextRegistry.setActive("logs");
+    try {
+      const { textarea, store, sid } = setup();
+      await flushPromises();
+      field(textarea()).focus();
+      await type(textarea(), "why @");
+      const first = document.body.querySelector('[role="group"]');
+      expect(first?.getAttribute("data-test")).toBe("assistant-mention-group-page");
+      await textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("why @checkout ");
+      expect(readRecentMentions("k1").map((chip) => chip.id)).toEqual([
+        "mention:stream:logs:checkout",
+      ]);
+    } finally {
+      contextRegistry.cleanup();
+      await flushPromises();
+    }
+  });
+
+  it("draws the token behind its text and no strip for a mention alone", async () => {
+    const { wrapper } = await picked();
+    const tokens = wrapper.findAll('[data-test="assistant-mention-token"]');
+    expect(tokens.map((token) => token.text())).toEqual(["@checkout"]);
+    const underlay = wrapper.get('[data-test="assistant-composer-token-layer"]');
+    expect(underlay.attributes("aria-hidden")).toBe("true");
+    expect(underlay.text()).toBe("what is on @checkout");
+    expect(wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
+  });
+
+  it("draws the text itself once a token is in it, with the kind's icon over the @", async () => {
+    const { wrapper, textarea } = await picked();
+    const layer = wrapper.get('[data-test="assistant-composer-token-layer"]');
+    expect(layer.attributes("data-draws-text")).toBe("");
+    expect(layer.classes()).toContain("text-input-text");
+    expect(field(textarea()).className).toContain("text-transparent!");
+    const icon = wrapper
+      .findAllComponents(OIcon)
+      .find((c) => c.attributes("data-test") === "assistant-mention-token-icon");
+    expect(icon?.props("name")).toBe("storage");
+    await type(textarea(), "what is on ");
+    expect(layer.attributes("data-draws-text")).toBeUndefined();
+    expect(field(textarea()).className).not.toContain("text-transparent!");
+  });
+
+  describe("the card of a token", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("keeps the tray mounted but unseen while only tokens are staged, since it draws the card", async () => {
+      seedMentionGroups();
+      const ctx = setup({}, true, { chips: '<div data-test="tray-stub">tray</div>' });
+      expect(ctx.wrapper.find('[data-test="tray-stub"]').exists()).toBe(false);
+      field(ctx.textarea()).focus();
+      await type(ctx.textarea(), "what is on @che");
+      await settleMention();
+      await ctx.textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(ctx.wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
+      const tray = ctx.wrapper.get('[data-test="tray-stub"]');
+      expect(tray.element.closest(".hidden")).not.toBeNull();
+    });
+
+    it("still opens a token's card while a notice holds the strip and only tokens are staged", async () => {
+      fake.current = fakeAssistant();
+      const store = fake.current.store;
+      const sid = store.createSession({
+        origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      });
+      const wrapper = mount(AssistantComposer, {
+        props: { sid },
+        slots: { chips: () => h(AssistantContextTray, { sid }) },
+        global: { plugins: [fakeRouter(), fakeVuex()] },
+        attachTo: document.body,
+      });
+      mounted.push(wrapper);
+      store.state.sessions[sid].messages.push(
+        { role: "user", content: raw("why on @checkout?") },
+        { role: "assistant", content: raw("Because") },
+      );
+      const token: ContextChip = {
+        id: "mention-checkout",
+        kind: "stream",
+        label: raw("checkout"),
+        sizeBytes: 8,
+        provenance: "mention",
+        sent: "whitelist",
+        tokenAt: 7,
+      };
+      store.startEdit(sid, { text: "why on @checkout?", chips: [token], images: [], from: 1 });
+      await flushPromises();
+      expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("edit");
+      expect(wrapper.findAllComponents(AssistantContextTray)).toHaveLength(1);
+      const anchor = wrapper.get(
+        '[data-test="assistant-composer-token-layer"] [data-mention-chip]',
+      );
+      composerUi(sid).tokenCard = { chipId: token.id, anchor: anchor.element };
+      await flushPromises();
+      expect(document.body.querySelector('[data-test="assistant-chip-popover"]')).not.toBeNull();
+    });
+
+    it("opens while the pointer is on the token, and closes a moment after it leaves", async () => {
+      const { wrapper, textarea, store, sid } = await picked();
+      vi.useFakeTimers();
+      const token = wrapper.get('[data-test="assistant-composer-token-layer"] [data-mention-chip]');
+      vi.spyOn(token.element, "getClientRects").mockReturnValue([
+        { left: 10, right: 80, top: 0, bottom: 20 },
+      ] as unknown as DOMRectList);
+      field(textarea()).dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 10 }));
+      const chipId = store.state.sessions[sid].composer.chips[0].id;
+      expect(composerUi(sid).tokenCard).toEqual({ chipId, anchor: token.element });
+      field(textarea()).dispatchEvent(new MouseEvent("pointerleave"));
+      expect(composerUi(sid).tokenCard).not.toBeNull();
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).toBeNull();
+    });
+
+    it("stays open while the pointer is on the card itself, and closes a moment after it leaves", async () => {
+      const { wrapper, textarea, sid } = await picked();
+      vi.useFakeTimers();
+      const token = wrapper.get('[data-test="assistant-composer-token-layer"] [data-mention-chip]');
+      vi.spyOn(token.element, "getClientRects").mockReturnValue([
+        { left: 10, right: 80, top: 0, bottom: 20 },
+      ] as unknown as DOMRectList);
+      field(textarea()).dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 10 }));
+      composerUi(sid).tokenCardHovered = true;
+      await nextTick();
+      field(textarea()).dispatchEvent(new MouseEvent("pointerleave"));
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).not.toBeNull();
+      composerUi(sid).tokenCardHovered = false;
+      await nextTick();
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).toBeNull();
+    });
+
+    it("keeps the card on its token while text is typed before it", async () => {
+      const { wrapper, textarea, sid } = await picked();
+      const token = () =>
+        wrapper.get('[data-test="assistant-composer-token-layer"] [data-mention-chip]').element;
+      vi.spyOn(token(), "getClientRects").mockReturnValue([
+        { left: 10, right: 80, top: 0, bottom: 20 },
+      ] as unknown as DOMRectList);
+      field(textarea()).dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 10 }));
+      expect(composerUi(sid).tokenCard?.anchor).toBe(token());
+      field(textarea()).setRangeText("so ", 0, 0, "end");
+      await textarea().trigger("input");
+      await flushPromises();
+      expect(field(textarea()).value).toBe("so what is on @checkout ");
+      expect(composerUi(sid).tokenCard?.anchor).toBe(token());
+      expect(composerUi(sid).tokenCard?.anchor.isConnected).toBe(true);
+    });
+
+    it("opens with the caret on the token, and closes when the caret moves off it", async () => {
+      const { textarea, store, sid } = await picked();
+      vi.useFakeTimers();
+      field(textarea()).setSelectionRange(15, 15);
+      document.dispatchEvent(new Event("selectionchange"));
+      expect(composerUi(sid).tokenCard?.chipId).toBe(
+        store.state.sessions[sid].composer.chips[0].id,
+      );
+      field(textarea()).setSelectionRange(21, 21);
+      document.dispatchEvent(new Event("selectionchange"));
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).toBeNull();
+    });
+  });
+
+  it("keeps the next token and its chip when Remove on a token's card takes the one before it", async () => {
+    fake.current = fakeAssistant();
+    const store = fake.current.store;
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    const wrapper = mount(AssistantComposer, {
+      props: { sid },
+      slots: { chips: () => h(AssistantContextTray, { sid }) },
+      global: { plugins: [fakeRouter(), fakeVuex()] },
+      attachTo: document.body,
+    });
+    mounted.push(wrapper);
+    const named = (id: string, tokenAt: number): ContextChip => ({
+      id,
+      kind: "panel",
+      label: raw(id),
+      sizeBytes: id.length,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt,
+    });
+    store.addChip(sid, named("alpha", 0));
+    store.addChip(sid, named("beta", 7));
+    store.setDraft(sid, { text: "@alpha @beta now" });
+    await flushPromises();
+    const alpha = wrapper.get(
+      '[data-test="assistant-composer-token-layer"] [data-mention-chip="alpha"]',
+    );
+    composerUi(sid).tokenCard = { chipId: "alpha", anchor: alpha.element };
+    await flushPromises();
+    document.body.querySelector<HTMLElement>('[data-test="assistant-chip-remove"]')!.click();
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("@beta now");
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.id, c.tokenAt])).toEqual([["beta", 0]]);
+    const tokens = wrapper.findAll('[data-test="assistant-mention-token"]');
+    expect(tokens.map((token) => token.text())).toEqual(["@beta"]);
+  });
+
+  it("keeps an edited message's token when Edit swaps in the same mention at the same place", async () => {
+    const { store, sid } = await picked();
+    store.state.sessions[sid].messages.push(
+      { role: "user", content: raw("what is on @checkout?") },
+      { role: "assistant", content: raw("Because") },
+    );
+    const owned: ContextChip = {
+      id: "mention-owned",
+      kind: "stream",
+      label: raw("checkout"),
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt: 11,
+    };
+    store.startEdit(sid, { text: "what is on @checkout?", chips: [owned], images: [], from: 1 });
+    await flushPromises();
+    const composer = store.state.sessions[sid].composer;
+    expect(composer.text).toBe("what is on @checkout?");
+    expect(composer.chips.map((chip: ContextChip) => chip.id)).toEqual(["mention-owned"]);
+  });
+
+  it("takes a token out of the text when its chip is removed outside the text", async () => {
+    const { store, sid, textarea } = await picked();
+    await type(textarea(), "what is on @checkout now");
+    store.removeChip(sid, store.state.sessions[sid].composer.chips[0].id);
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on now");
+  });
+
+  it("scrolls the token layer with the field past the row cap", async () => {
+    const { wrapper, textarea } = await picked();
+    const layer = wrapper.get('[data-test="assistant-composer-token-layer"]').element;
+    let layerTop = 0;
+    Object.defineProperty(layer, "scrollTop", {
+      get: () => layerTop,
+      set: (value: number) => {
+        layerTop = value;
+      },
+    });
+    Object.defineProperty(field(textarea()), "scrollTop", { get: () => 48 });
+    field(textarea()).dispatchEvent(new Event("scroll"));
+    expect(layerTop).toBe(48);
+  });
+
+  it("removes the whole token, the space the pick put after it and its chip on Backspace", async () => {
+    const { textarea, store, sid, status } = await picked();
+    field(textarea()).setSelectionRange(20, 20);
+    await textarea().trigger("keydown", { key: "Backspace" });
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([11, 21]);
+    await nativeDelete(textarea());
+    expect(store.state.sessions[sid].composer.text).toBe("what is on ");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    expect(status()).toBe("checkout removed from context");
+  });
+
+  it("removes the whole token on Delete right before it", async () => {
+    const { textarea, store, sid } = await picked("@che");
+    field(textarea()).setSelectionRange(0, 0);
+    await textarea().trigger("keydown", { key: "Delete" });
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([0, 10]);
+    await nativeDelete(textarea());
+    expect(store.state.sessions[sid].composer.text).toBe("");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  // jsdom has no undo stack, so the browser's own edit is played as the input event it fires.
+  async function nativeEdit(
+    textarea: ReturnType<ReturnType<typeof setup>["textarea"]>,
+    value: string,
+    inputType: "historyUndo" | "insertText",
+  ) {
+    field(textarea).value = value;
+    field(textarea).setSelectionRange(value.length, value.length);
+    field(textarea).dispatchEvent(new InputEvent("input", { inputType, bubbles: true }));
+    await flushPromises();
+  }
+
+  async function deletedToken() {
+    const ctx = await picked();
+    field(ctx.textarea()).setSelectionRange(20, 20);
+    await ctx.textarea().trigger("keydown", { key: "Backspace" });
+    await nativeDelete(ctx.textarea());
+    expect(ctx.store.state.sessions[ctx.sid].composer.chips).toEqual([]);
+    return ctx;
+  }
+
+  it("stages the chip again when an undo brings its deleted token back", async () => {
+    const { textarea, store, sid, status, wrapper } = await deletedToken();
+    await nativeEdit(textarea(), "what is on @checkout ", "historyUndo");
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.label, c.tokenAt])).toEqual([["checkout", 11]]);
+    expect(status()).toBe("checkout added to context");
+    expect(wrapper.findAll('[data-test="assistant-mention-token"]')).toHaveLength(1);
+  });
+
+  it("never stages a deleted token's chip again when the same text is typed back", async () => {
+    const { textarea, store, sid, status } = await deletedToken();
+    await nativeEdit(textarea(), "what is on @checkout ", "insertText");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    expect(status()).toBe("checkout removed from context");
+  });
+
+  it("forgets a deleted token once the field takes its text from elsewhere, as a send does", async () => {
+    const { textarea, store, sid } = await deletedToken();
+    store.setDraft(sid, { text: "" });
+    await flushPromises();
+    await nativeEdit(textarea(), "what is on @checkout ", "historyUndo");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  it("deletes one character of an open query that spells a staged label", async () => {
+    const { textarea } = await picked();
+    await type(textarea(), "what is on @checkout and @checkout");
+    field(textarea()).setSelectionRange(34, 34);
+    await textarea().trigger("keydown", { key: "Backspace" });
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([34, 34]);
+  });
+
+  it("removes the chip whose token was deleted when two chips share a label", async () => {
+    const { textarea, store, sid } = setup();
+    const named = (id: string, kind: ContextChip["kind"], tokenAt: number): ContextChip => ({
+      id,
+      kind,
+      label: raw("default"),
+      sizeBytes: 7,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt,
+    });
+    store.addChip(sid, named("logs", "stream", 0));
+    store.addChip(sid, named("board", "panel", 13));
+    store.setDraft(sid, { text: "@default and @default " });
+    await flushPromises();
+    field(textarea()).focus();
+    field(textarea()).setSelectionRange(21, 21);
+    await textarea().trigger("keydown", { key: "Backspace" });
+    await nativeDelete(textarea());
+    expect(store.state.sessions[sid].composer.text).toBe("@default and ");
+    expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.id)).toEqual([
+      "logs",
+    ]);
+  });
+
+  it("leaves no token for a pick of an item a door already put in context", async () => {
+    seedMentionGroups();
+    const { textarea, store, sid, wrapper } = setup();
+    const door: ContextChip = {
+      id: "door-stream",
+      kind: "stream",
+      label: raw("checkout"),
+      ref: {
+        type: "stream",
+        id: "checkout",
+        org: "default",
+        stream: "checkout",
+        streamType: "logs",
+      },
+      sizeBytes: 8,
+      provenance: "door",
+      sent: "whitelist",
+    };
+    store.addChip(sid, door);
+    field(textarea()).focus();
+    await type(textarea(), "what is on @che");
+    await settleMention();
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on ");
+    expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.id)).toEqual([
+      "door-stream",
+    ]);
+    expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+  });
+
+  it("puts Add to context's @ after a token the caret sits inside, keeping the token whole", async () => {
+    const { textarea, store, sid, wrapper } = await picked();
+    field(textarea()).setSelectionRange(15, 15);
+    plus(wrapper, "context");
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @checkout @ ");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    expect(field(textarea()).selectionStart).toBe(22);
+  });
+
+  it("unstages the chip when typing inside the token, keeping the characters as text", async () => {
+    const { textarea, store, sid, wrapper } = await picked();
+    await type(textarea(), "what is on @chexckout ");
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @chexckout ");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+  });
+
+  it("keeps the menu shut while the caret sits on a picked token", async () => {
+    const { textarea } = await picked();
+    field(textarea()).setSelectionRange(20, 20);
+    await textarea().trigger("click");
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+  });
+
+  it("keeps a typed query open when it spells a staged label, so a namesake can be picked", async () => {
+    const { textarea, wrapper } = await picked();
+    await type(textarea(), "what is on @checkout and @");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    await type(textarea(), "what is on @checkout and @checkout");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    expect(wrapper.findComponent({ name: "AssistantMentionMenu" }).props("query")).toBe("checkout");
+  });
+
+  it("never unstages a starter's chip when its label is typed and then edited", async () => {
+    const { textarea, store, sid, wrapper, status } = setup();
+    store.addChip(sid, {
+      id: "starter-stream-checkout",
+      kind: "stream",
+      label: raw("checkout"),
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    field(textarea()).focus();
+    await type(textarea(), "look at @checkout");
+    expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+    await type(textarea(), "look at @checkout_");
+    await type(textarea(), "look at @check");
+    expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.id)).toEqual([
+      "starter-stream-checkout",
+    ]);
+    expect(status()).not.toBe("checkout removed from context");
+  });
+
+  describe("a pick over a query that spells a staged label", () => {
+    // A chip staged without a token of its own, as a Home starter's stream is.
+    const tokenless = (label: string): ContextChip => ({
+      id: `starter-${label}`,
+      kind: "panel",
+      label: raw(label),
+      sizeBytes: label.length,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    const labels = (chips: ContextChip[]) => chips.map((chip) => String(chip.label));
+
+    it("keeps that chip when the picked label only shares the query's prefix", async () => {
+      seedMentionGroups(["checkout_v2"]);
+      const { textarea, store, sid, status } = setup();
+      store.addChip(sid, tokenless("checkout"));
+      field(textarea()).focus();
+      await type(textarea(), "look at @");
+      await type(textarea(), "look at @checkout");
+      await settleMention();
+      await textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("look at @checkout_v2 ");
+      expect(labels(store.state.sessions[sid].composer.chips)).toEqual(["checkout", "checkout_v2"]);
+      expect(status()).toBe("checkout_v2 added to context");
+    });
+
+    it("keeps that chip when an agent pick takes the query out", async () => {
+      seedMentionGroups();
+      fake.current = fakeAssistant("available", {
+        agents: [
+          { id: "o2-ai", pickable: true, available: true },
+          { id: "sre", pickable: true, available: true },
+        ],
+      });
+      const store = fake.current.store;
+      const sid = store.createSession({
+        origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      });
+      store.addChip(sid, tokenless("sre"));
+      const wrapper = mount(AssistantComposer, {
+        props: { sid },
+        global: { plugins: [fakeRouter(), fakeVuex()] },
+        attachTo: document.body,
+      });
+      mounted.push(wrapper);
+      const textarea = wrapper.get<HTMLTextAreaElement>('[data-test="assistant-composer-field"]');
+      textarea.element.focus();
+      await type(textarea, "why @");
+      await type(textarea, "why @sre");
+      await textarea.trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(store.state.sessions[sid].agentId).toBe("sre");
+      expect(store.state.sessions[sid].composer.text).toBe("why ");
+      expect(labels(store.state.sessions[sid].composer.chips)).toEqual(["sre"]);
+    });
+  });
+
+  it("judges an IME composition only at its end, never on an interim string", async () => {
+    const { textarea, store, sid } = await picked();
+    await textarea().trigger("compositionstart");
+    await type(textarea(), "what is on @che");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    await type(textarea(), "what is on @checkout ");
+    await textarea().trigger("compositionend");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    await textarea().trigger("compositionstart");
+    await type(textarea(), "what is on 結帳 ");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    await textarea().trigger("compositionend");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  it("keeps the chip when an IME composition started inside its token is cancelled", async () => {
+    const { textarea, store, sid } = await picked();
+    field(textarea()).setSelectionRange(15, 15);
+    await textarea().trigger("compositionstart");
+    await type(textarea(), "what is on @che結ckout ");
+    await type(textarea(), "what is on @checkout ");
+    field(textarea()).setSelectionRange(15, 15);
+    await textarea().trigger("compositionend");
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.label, c.tokenAt])).toEqual([["checkout", 11]]);
+  });
+
+  it("sends the text with its token as typed, and the chip as context", async () => {
+    const { textarea, store, sid, send } = await picked();
+    await type(textarea(), "what is on @checkout now?");
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @checkout now?");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
   });
 });
 
@@ -1322,9 +2073,9 @@ describe("boards 04–06: inert field, error row, Stop and Send (S3, S4, S6, S7)
     expect(send().classes()).not.toContain("rounded-full");
     store.state.sessions[sid].nextAgentId = "sre";
     await flushPromises();
-    expect(send().attributes("aria-label")).toBe(`Send to ${brandNames.autobotInvestigate}`);
+    expect(send().attributes("aria-label")).toBe(`Send to ${brandNames.autoInvestigate}`);
     expect(wrapper.get('[data-test="assistant-agent-picker"]').text()).toBe(
-      `${brandNames.autobotInvestigate}`,
+      `${brandNames.autoInvestigate}`,
     );
     store.state.sessions[sid].nextAgentId = null as never;
     store.state.sessions[sid].pendingApproval = { id: "c1" } as PendingApproval;
@@ -1344,7 +2095,7 @@ describe("one frame, the + menu and long pastes (D4 §3.1, §3.6, §3.9)", () =>
 
   it("holds the text and the controls inside the one bordered frame", () => {
     const { wrapper, textarea } = setup();
-    const frame = textarea().element.parentElement!;
+    const frame = textarea().element.closest(".border")!;
     expect(frame.className).toContain("border");
     expect(frame.querySelector('[data-test="assistant-composer-bar"]')).not.toBeNull();
     expect(frame.querySelector('[data-test="assistant-composer-plus"]')).not.toBeNull();
@@ -1947,7 +2698,9 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     const { textarea, status } = setup();
     textarea().element.focus();
     await type(textarea(), "@");
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(status()).toBe("");
+    await vi.advanceTimersByTimeAsync(400);
     expect(status()).toMatch(/^\d+ suggestions?\. Up and Down to choose, Enter to add\.$/);
     vi.useRealTimers();
   });
@@ -2023,11 +2776,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
 
   it("waits for loading groups before it speaks the count (V3)", async () => {
     seedMentionGroups();
-    queryClient.removeQueries({ queryKey: streamKeys.nameList("default", "logs") });
-    void queryClient.prefetchQuery({
-      queryKey: streamKeys.nameList("default", "logs"),
-      queryFn: () => new Promise(() => {}),
-    });
+    mentionCatalog.pending = true;
     vi.useFakeTimers();
     const { textarea, status } = setup();
     textarea().element.focus();
@@ -2091,10 +2840,10 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     await type(textarea(), "look @che more");
     textarea().element.setSelectionRange(8, 8);
     await textarea().trigger("click");
-    await flushPromises();
+    await settleMention();
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
-    expect(store.state.sessions[sid].composer.text).toBe("look  more");
+    expect(store.state.sessions[sid].composer.text).toBe("look @checkout more");
     expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.kind)).toEqual([
       "stream",
     ]);
@@ -2377,6 +3126,21 @@ describe("dictation (WP-48)", () => {
     expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("false");
   });
 
+  it("keeps the draft when the words Send settles take it past the limit", async () => {
+    const ctx = voiceSetup();
+    ctx.store.setDraft(ctx.sid, { text: "x".repeat(MAX_PROMPT_CHARS - 4) });
+    await listen(ctx);
+    engine.handlers!.onResults([{ index: 0, text: "two words", final: false }]);
+    await flushPromises();
+    await ctx.wrapper.get('[data-test="assistant-send"]').trigger("click");
+    await flushPromises();
+    expect(ctx.send).not.toHaveBeenCalled();
+    expect(ctx.store.state.sessions[ctx.sid].composer.text.length).toBeGreaterThan(
+      MAX_PROMPT_CHARS,
+    );
+    expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("false");
+  });
+
   it("makes Shift+Enter a new line, never a send", async () => {
     const ctx = voiceSetup();
     await type(ctx.textarea(), "one");
@@ -2598,5 +3362,159 @@ describe("dictation (WP-48)", () => {
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     await flushPromises();
     expect(document.activeElement).toBe(ctx.textarea().element);
+  });
+});
+
+describe("issue 17506: hidden chips, edit and resend, queue by mouse", () => {
+  const TIME: ContextChip = {
+    id: "time-1",
+    kind: "time",
+    label: raw("Last 15 minutes"),
+    sizeBytes: 0,
+    provenance: "mention",
+    sent: "whitelist",
+  };
+
+  function withTray() {
+    fake.current = fakeAssistant();
+    const store = fake.current.store;
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    const wrapper = mount(AssistantComposer, {
+      props: { sid },
+      slots: { chips: () => h(AssistantContextTray, { sid }) },
+      global: { plugins: [fakeRouter(), fakeVuex()] },
+      attachTo: document.body,
+    });
+    mounted.push(wrapper);
+    return { wrapper, store, sid };
+  }
+
+  it("#1: keeps a door's chip visible and removable under the In: chat notice, and a second click adds nothing", async () => {
+    const { wrapper, store, sid } = withTray();
+    const session = store.state.sessions[sid];
+    session.title = raw("Checkout errors");
+    session.messages.push(
+      { role: "user", content: raw("why?") },
+      { role: "assistant", content: raw("Because") },
+    );
+    session.turnMeta.startedAt = Date.now();
+    store.stage(sid, { chips: [ROW], mode: "append" });
+    store.stage(sid, { chips: [ROW], mode: "append" });
+    await flushPromises();
+    expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("thread");
+    const chips = wrapper.get('[data-test="assistant-composer-strip-chips"]');
+    expect(chips.findAll('[data-test="assistant-context-chip-log_row"]')).toHaveLength(1);
+    expect(
+      wrapper.get(NOTICE).element.compareDocumentPosition(chips.element) & FOLLOWING,
+    ).toBeTruthy();
+    await chips.get('[data-test="assistant-context-chip-remove"]').trigger("click");
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  it("#18: keeps Send off on an empty box whose only staged chip is the hidden time", async () => {
+    const { wrapper, store, sid } = setup();
+    store.addChip(sid, TIME);
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-send"]').attributes("aria-disabled")).toBe("true");
+    expect(wrapper.get('[data-test="assistant-composer"]').attributes("data-state")).toBe("empty");
+  });
+
+  describe("#2: Edit and resend", () => {
+    async function editing() {
+      const ctx = setup();
+      const { store, sid, textarea } = ctx;
+      store.state.sessions[sid].messages.push(
+        { role: "user", content: raw("why 5xx?") },
+        { role: "assistant", content: raw("Because") },
+      );
+      await type(textarea(), "my draft");
+      store.addChip(sid, ROW);
+      store.startEdit(sid, { text: "why 5xx?", chips: [], images: [], from: 1 });
+      await flushPromises();
+      return ctx;
+    }
+
+    it("says which message is being edited, with a Cancel that brings the draft back", async () => {
+      const { wrapper, store, sid } = await editing();
+      expect(store.state.sessions[sid].composer.text).toBe("why 5xx?");
+      expect(store.state.sessions[sid].composer.chips).toEqual([]);
+      expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("edit");
+      expect(wrapper.get('[data-test="assistant-composer-notice-title"]').text()).toBe(
+        "Editing message 1",
+      );
+      await wrapper.get('[data-test="assistant-composer-notice-editCancel"]').trigger("click");
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("my draft");
+      expect(store.state.sessions[sid].composer.chips.map((chip) => chip.id)).toEqual(["row-1"]);
+      expect(store.state.sessions[sid].composer.editing).toBeUndefined();
+      expect(wrapper.find(NOTICE).exists()).toBe(false);
+    });
+
+    it("sends through editResend with its source, then brings the draft back", async () => {
+      const { wrapper, store, sid, textarea, send } = await editing();
+      const editResend = vi.spyOn(store, "editResend");
+      await type(textarea(), "why 5xx on checkout?");
+      await wrapper.get('[data-test="assistant-send"]').trigger("click");
+      await flushPromises();
+      expect(send).not.toHaveBeenCalled();
+      expect(editResend).toHaveBeenCalledWith(sid, {
+        text: "why 5xx on checkout?",
+        chips: [],
+        images: [],
+        editedFrom: 1,
+      });
+      expect(store.state.sessions[sid].composer.text).toBe("my draft");
+      expect(store.state.sessions[sid].composer.editing).toBeUndefined();
+    });
+
+    it("leaves edit mode on Escape, as Cancel does", async () => {
+      const { store, sid, textarea } = await editing();
+      const escape = new KeyboardEvent("keydown", { key: "Escape" });
+      Object.defineProperty(escape, "target", { value: textarea().element });
+      expect(runEscapeLadder(escape)).toBe(true);
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("my draft");
+    });
+  });
+
+  describe("#6: queue by mouse while an answer runs", () => {
+    const running = (store: ReturnType<typeof setup>["store"], sid: string) => {
+      store.state.sessions[sid].turn = { state: "responding" } as never;
+      store.state.sessions[sid].turnMeta.serverTurnId = "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718";
+    };
+
+    it("puts a Queue button beside Stop once the box holds text, and it queues", async () => {
+      const { wrapper, store, sid, textarea, send } = setup();
+      running(store, sid);
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-queue"]').exists()).toBe(false);
+      await type(textarea(), "next");
+      const queue = wrapper.get('[data-test="assistant-queue"]');
+      expect(queue.attributes("aria-label")).toBe("Queue message");
+      expect(
+        queue.element.compareDocumentPosition(wrapper.get('[data-test="assistant-stop"]').element) &
+          FOLLOWING,
+      ).toBeTruthy();
+      await queue.trigger("click");
+      await flushPromises();
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["next"]);
+      expect(send).not.toHaveBeenCalled();
+      expect(wrapper.find('[data-test="assistant-queue"]').exists()).toBe(false);
+      expect(document.activeElement).toBe(textarea().element);
+    });
+
+    it("queues a message with an attachment too, which waits for the answer to end", async () => {
+      const { wrapper, store, sid, textarea } = setup();
+      running(store, sid);
+      store.addChip(sid, ROW);
+      await type(textarea(), "look at this");
+      await wrapper.get('[data-test="assistant-queue"]').trigger("click");
+      await flushPromises();
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["look at this"]);
+    });
   });
 });

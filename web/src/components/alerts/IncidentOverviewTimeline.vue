@@ -96,7 +96,7 @@ import {
 const props = defineProps<{
   incident: Pick<
     IncidentWithAlerts,
-    "id" | "status" | "first_alert_at" | "last_alert_at" | "updated_at" | "key_type"
+    "id" | "status" | "first_alert_at" | "last_alert_at" | "resolved_at" | "updated_at" | "key_type"
   >;
   triggers: IncidentAlert[];
   zone: string;
@@ -154,9 +154,12 @@ const steps = computed(() => {
 const facts = computed(() => {
   const { first_alert_at: first, last_alert_at: last, updated_at: updated } = props.incident;
   const span = first && last ? last - first : 0;
+  // An open incident stays active until it resolves, however long ago it last fired.
+  const end =
+    props.incident.status === "resolved" ? (props.incident.resolved_at ?? last) : props.now;
   const { firings } = incidentFiringCounts(props.triggers);
   const rate = firingRate(t, firings, span, getIntlLocale());
-  const duration = unfoldDuration(t, span);
+  const duration = unfoldDuration(t, first && end ? end - first : 0);
   return [
     {
       key: "active",

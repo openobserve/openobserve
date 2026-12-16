@@ -422,6 +422,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -447,6 +448,7 @@ import {
 } from "@/utils/incidents/rcaSummary";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { rcaBlindSpotRoute } from "@/utils/incidents/rcaEvidenceLinks";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import type { RcaCardState } from "@/utils/incidents/rcaThread";
 import type { RcaUnblockedLine } from "@/utils/incidents/rcaSteering";
@@ -579,10 +581,11 @@ const headlineClass = computed(() => {
   return `text-text-heading m-0 text-sm leading-normal font-semibold [text-wrap:pretty] ${box}`;
 });
 
+const store = useStore();
 /** "Connect AI Toolset" when a blind spot of the run asks for one. */
 const connectToolsetRoute = computed(() =>
   props.summary?.blind_spots.some((spot) => spot.fix === "connect_toolset")
-    ? rcaBlindSpotRoute("connect_toolset", props.org)
+    ? rcaBlindSpotRoute("connect_toolset", props.org, isOrgAdmin(store?.state))
     : null,
 );
 const { locked: toolsetsLocked, lockedReason: toolsetsLockedReason } =

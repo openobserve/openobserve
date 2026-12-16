@@ -14,7 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { firstTopLevelOrderByKey, hasTopLevelOrderBy } from "./sqlOrderBy";
+import {
+  firstTopLevelOrderBy,
+  firstTopLevelOrderByKey,
+  hasTopLevelOffset,
+  hasTopLevelOrderBy,
+} from "./sqlOrderBy";
 
 describe("hasTopLevelOrderBy", () => {
   it("ignores ORDER BY inside literals, quoted identifiers, comments and parentheses", () => {
@@ -27,12 +32,39 @@ describe("hasTopLevelOrderBy", () => {
   });
 });
 
+describe("hasTopLevelOffset", () => {
+  it.each([
+    ["SELECT * FROM t ORDER BY v DESC OFFSET 10", true],
+    ["SELECT * FROM t ORDER BY v DESC LIMIT 5 OFFSET 2", true],
+    ["SELECT * FROM t ORDER BY v DESC", false],
+    ["SELECT * FROM (SELECT * FROM t OFFSET 3) ORDER BY v", false],
+    ["SELECT 'offset 3' AS s, \"offset\" FROM t", false],
+    ["SELECT * FROM t ORDER BY v DESC LIMIT 5 OFFSET $1", true],
+    ["SELECT * FROM t ORDER BY v DESC OFFSET 0", false],
+    ["SELECT * FROM t WHERE offset > 100 ORDER BY v DESC", false],
+    ["SELECT stack, offset, sum(v) AS v FROM t GROUP BY stack, offset ORDER BY v DESC", false],
+    ["SELECT k.offset FROM t AS k ORDER BY v DESC", false],
+  ])("finds a top-level OFFSET in %s", (sql, expected) => {
+    expect(hasTopLevelOffset(sql)).toBe(expected);
+  });
+});
+
 describe("firstTopLevelOrderByKey", () => {
   it("returns the first sort key when it is a plain or quoted column", () => {
     expect(firstTopLevelOrderByKey(`SELECT * FROM t ORDER BY cat DESC LIMIT 5`)).toBe("cat");
     expect(firstTopLevelOrderByKey(`SELECT * FROM t ORDER BY "c""at" desc, v`)).toBe('c"at');
     expect(firstTopLevelOrderByKey(`SELECT * FROM t order by cat -- newest`)).toBe("cat");
     expect(firstTopLevelOrderByKey(`SELECT * FROM t ORDER BY cat NULLS LAST`)).toBe("cat");
+  });
+
+  it.each([
+    ["ORDER BY value DESC", { key: "value", descending: true }],
+    ['ORDER BY "value" desc, stack', { key: "value", descending: true }],
+    ["ORDER BY value ASC", { key: "value", descending: false }],
+    ["ORDER BY value LIMIT 10", { key: "value", descending: false }],
+    ["ORDER BY value DESC NULLS LAST", { key: "value", descending: true }],
+  ])("reads the direction of the first sort key: %s", (orderBy, expected) => {
+    expect(firstTopLevelOrderBy(`SELECT * FROM t ${orderBy}`)).toEqual(expected);
   });
 
   it("returns null without a top-level ORDER BY or with an expression key", () => {

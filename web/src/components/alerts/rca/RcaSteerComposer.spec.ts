@@ -53,7 +53,7 @@ describe("RcaSteerComposer (04 SG37, §3 frames F and D)", () => {
     expect(textarea(wrapper).attributes("placeholder")).toBe("Steer this run");
     expect(textarea(wrapper).attributes("aria-label")).toBe("Steer this run");
     expect(byTest(wrapper, "assistant-agent-pill").attributes("data-agent")).toBe("sre");
-    expect(byTest(wrapper, "assistant-agent-pill").text()).toBe(en.brand.autobotInvestigate);
+    expect(byTest(wrapper, "assistant-agent-pill").text()).toBe(en.brand.autoInvestigate);
     const right = byTest(wrapper, "assistant-composer-bar-right");
     expect(right.findAll("button").map((b) => b.attributes("data-test"))).toEqual([
       "rca-steer-send-btn",

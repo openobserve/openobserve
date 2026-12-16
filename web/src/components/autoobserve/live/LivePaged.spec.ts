@@ -518,7 +518,7 @@ describe("LivePaged", () => {
     await flushPromises();
     expect(rows(rest)).toHaveLength(3);
     expect(rest.text()).not.toMatch(RAW);
-    expect(rest.text()).toContain(`${en.brand.autobotInvestigate} off`);
+    expect(rest.text()).toContain(`${en.brand.autoInvestigate} off`);
     expect(rest.text()).toContain("Not analyzed");
 
     queryClient.clear();

@@ -165,6 +165,13 @@ describe("createHintChannel over BroadcastChannel", () => {
   it("carries how an approve ended and a short reason, and still takes a hint without them", () => {
     const resolved = { v: 1, type: "approval_resolved", sid: "s1", approved: true, at };
     expect(toHint(resolved)).toEqual(resolved);
+    expect(
+      toHint({
+        ...resolved,
+        outcome: "approved",
+        items: [{ key: "dash-id", status: "done", name: "Private name" }],
+      }),
+    ).toEqual({ ...resolved, outcome: "approved", items: [{ key: "dash-id", status: "done" }] });
     expect(toHint({ ...resolved, outcome: "failed", detail: "Alert not found" })).toEqual({
       ...resolved,
       outcome: "failed",

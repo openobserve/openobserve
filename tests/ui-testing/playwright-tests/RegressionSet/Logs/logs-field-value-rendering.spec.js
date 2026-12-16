@@ -31,6 +31,16 @@ test.describe("Logs Field Value Rendering Regression", () => {
   test("multiline field values keep their newlines in the values panel @bug-13354 @P2 @regression @logsRegression", async () => {
     await pm.logsPage.clickFieldExpandButton(MULTILINE_FIELD);
 
+    // The row shows only the first line plus "…"; collapsing the newlines would pull the second line onto it.
+    const firstLine = MULTILINE_VALUE.split('\n')[0];
+    const shown = await pm.logsPage.getFirstFieldValueRowShownText(MULTILINE_FIELD);
+    testLogger.info(`row shows: ${shown}`);
+    expect(shown.startsWith(firstLine.slice(0, 9)), `the row must start with the first line, got: ${shown}`).toBe(true);
+    expect(shown.endsWith('…'), `the row must mark the hidden lines with "…", got: ${shown}`).toBe(true);
+    for (const part of shown.split('…').filter(Boolean)) {
+      expect(firstLine, `the row may only show first-line text, got: ${shown}`).toContain(part);
+    }
+
     const rendering = await pm.logsPage.getFirstFieldValueRendering(MULTILINE_FIELD);
     testLogger.info(`white-space=${rendering.whiteSpace} newlines=${rendering.newlineCount}`);
 

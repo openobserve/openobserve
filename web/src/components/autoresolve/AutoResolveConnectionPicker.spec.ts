@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, beforeEach } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import router from "@/test/unit/helpers/router";
@@ -26,13 +27,19 @@ const SelectStub = { template: '<div><slot name="trigger" /><slot name="after-op
 
 let wrapper: VueWrapper | undefined;
 
-afterEach(() => wrapper?.unmount());
+afterEach(() => {
+  wrapper?.unmount();
+  delete store.state.zoConfig.is_org_admin;
+});
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("AutoResolveConnectionPicker", () => {
   it.each([
     ["the plain select", {}],
     ["the form field", { name: "connection_ids" }],
   ])("%s says what an MCP is and links to adding a toolset and to the docs", (_case, extra) => {
+    store.state.zoConfig.is_org_admin = true;
     wrapper = mount(AutoResolveConnectionPicker, {
       props: {
         modelValue: [],
@@ -58,5 +65,23 @@ describe("AutoResolveConnectionPicker", () => {
     expect(wrapper.get('[data-test="p-connections-docs"]').attributes("href")).toBe(
       "https://openobserve.ai/docs/integration/ai/custom-toolsets/",
     );
+  });
+
+  it("links a member to the docs only, since AI Toolsets is admin only", () => {
+    store.state.zoConfig.is_org_admin = false;
+    wrapper = mount(AutoResolveConnectionPicker, {
+      props: {
+        modelValue: [],
+        connections: [{ id: "c1", name: "Cluster" }],
+        label: raw("MCPs"),
+        testPrefix: "p",
+      },
+      global: {
+        plugins: [i18n, store, router],
+        stubs: { OSelect: SelectStub, OFormSelect: SelectStub },
+      },
+    });
+    expect(wrapper.find('[data-test="p-connections-add-toolset"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="p-connections-docs"]').exists()).toBe(true);
   });
 });

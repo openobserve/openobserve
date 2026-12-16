@@ -59,7 +59,7 @@ use o2_openfga::{
 };
 
 #[cfg(feature = "enterprise")]
-use crate::auth::{check_folder_write_permissions, check_permissions};
+use crate::auth::{try_check_folder_write_permissions, try_check_permissions};
 
 /// Org-setting key holding the "pin dashboard to Home" snapshot
 /// (`{ dashboardId, folderId, label }`). Kept in sync when the pinned
@@ -124,6 +124,9 @@ pub enum DashboardError {
     #[error("missing source or destination folder for dashboard move")]
     MoveMissingFolderParam,
 
+    #[error("dashboard is no longer in the requested source folder")]
+    MoveSourceFolderChanged,
+
     /// Error that occurs when trying to move a dashboard but either the source
     /// or destination folder is not specified.
     #[error("error deleting the dashboard {0} from old folder {1} : {2}")]
@@ -155,6 +158,10 @@ pub enum DashboardError {
 
     #[error("Permission denied")]
     PermissionDenied,
+
+    /// OpenFGA could not answer a permission check; a 503, never a refusal.
+    #[error("{0}")]
+    AuthzUnavailable(crate::authz::unavailable::AuthzUnavailable),
 
     #[error("panel operations are only supported for v8 dashboards")]
     PanelUnsupportedVersion,
@@ -727,6 +734,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), DashboardError> {
 pub async fn move_dashboard(
     org_id: &str,
     dashboard_id: &str,
+    from_folder: Option<&str>,
     to_folder: &str,
     _user_id: &str,
     _check_openfga: bool,
@@ -739,10 +747,14 @@ pub async fn move_dashboard(
         .await?
         .ok_or(DashboardError::DashboardNotFound)?;
 
+    if from_folder.is_some_and(|from| from != curr_folder.folder_id) {
+        return Err(DashboardError::MoveSourceFolderChanged);
+    }
+
     #[cfg(feature = "enterprise")]
     if _check_openfga && get_openfga_config().enabled {
         // TODO: Try to make a single call for all alerts
-        if !check_permissions(
+        if !try_check_permissions(
             dashboard_id,
             org_id,
             _user_id,
@@ -754,6 +766,7 @@ pub async fn move_dashboard(
             false,
         )
         .await
+        .map_err(DashboardError::AuthzUnavailable)?
         {
             return Err(DashboardError::PermissionDenied);
         }
@@ -764,7 +777,9 @@ pub async fn move_dashboard(
     // anywhere else, so this must run for every caller.
     #[cfg(feature = "enterprise")]
     if get_openfga_config().enabled
-        && !check_folder_write_permissions(org_id, _user_id, "folders", to_folder).await
+        && !try_check_folder_write_permissions(org_id, _user_id, "folders", to_folder)
+            .await
+            .map_err(DashboardError::AuthzUnavailable)?
     {
         return Err(DashboardError::PermissionDenied);
     }
@@ -831,7 +846,7 @@ pub async fn move_dashboards(
 
     let futs = distinct_ids(dashboard_ids)
         .into_iter()
-        .map(|d_id| move_dashboard(org_id, d_id, to_folder, user_id, check_openfga));
+        .map(|d_id| move_dashboard(org_id, d_id, None, to_folder, user_id, check_openfga));
     let _ = join_all(futs)
         .await
         .into_iter()
@@ -1559,7 +1574,7 @@ async fn filter_permitted_dashboards(
             Ok(Some(user)) => user.role,
             _ => return Err(DashboardError::UserNotFound),
         };
-        let permitted = crate::authz::check_permissions(
+        let permitted = crate::authz::try_check_permissions(
             user_id,
             AuthExtractor {
                 org_id: org_id.to_string(),
@@ -1576,7 +1591,8 @@ async fn filter_permitted_dashboards(
             user_role,
             false,
         )
-        .await;
+        .await
+        .map_err(DashboardError::AuthzUnavailable)?;
         if permitted {
             // The user has `GET` permission on the folder.
             // So, they will be able to see all the dashboards inside the folder.
@@ -1596,7 +1612,10 @@ async fn filter_permitted_dashboards(
         "dashboard",
     )
     .await
-    .map_err(|e| DashboardError::ListPermittedDashboardsError(anyhow::anyhow!(e)))?;
+    .map_err(|e| match crate::authz::unavailable::list_unavailable(&e) {
+        Some(outage) => DashboardError::AuthzUnavailable(outage),
+        None => DashboardError::ListPermittedDashboardsError(e),
+    })?;
 
     let permitted_dashboards = dashboards
         .into_iter()

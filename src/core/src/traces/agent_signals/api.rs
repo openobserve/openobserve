@@ -23,6 +23,10 @@
 
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
+#[cfg(feature = "enterprise")]
+use config::meta::search::Request;
+#[cfg(feature = "enterprise")]
+use search_service::input::SearchInput;
 use serde::Deserialize;
 
 /// Query params for the agent-signals read endpoint.
@@ -37,29 +41,6 @@ pub struct AgentSignalsQuery {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/traces/agent_signals",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "GetAgentSignals",
-    summary = "Get agent trace signals",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start_time" = Option<i64>, Query, description = "Start time in microseconds"),
-        ("end_time" = Option<i64>, Query, description = "End time in microseconds"),
-        ("signal_type" = Option<String>, Query, description = "Signal type: failure, loop or cost"),
-        ("source_stream" = Option<String>, Query, description = "Source trace stream"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_agent_signals(
     axum::extract::Path(org_id): axum::extract::Path<String>,
     axum::extract::Query(query): axum::extract::Query<AgentSignalsQuery>,
@@ -98,30 +79,13 @@ pub async fn get_agent_signals(
         return MetaHttpResponse::json(serde_json::json!({ "signals": [] }));
     };
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size: 10000,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 30,
-        search_type: None,
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, start_time, end_time)
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
-    match crate::search::search(&trace_id, &org_id, StreamType::Logs, None, &req).await {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, req);
+    match search_service::search(input).await {
         Ok(resp) => MetaHttpResponse::json(serde_json::json!({ "signals": resp.hits })),
         Err(e) => {
             log::error!("[AgentSignals] read query failed for org '{org_id}': {e}");
@@ -131,29 +95,6 @@ pub async fn get_agent_signals(
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/traces/agent_signals",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "GetAgentSignals",
-    summary = "Get agent trace signals",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start_time" = Option<i64>, Query, description = "Start time in microseconds"),
-        ("end_time" = Option<i64>, Query, description = "End time in microseconds"),
-        ("signal_type" = Option<String>, Query, description = "Signal type: failure, loop or cost"),
-        ("source_stream" = Option<String>, Query, description = "Source trace stream"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_agent_signals(
     axum::extract::Path(_org_id): axum::extract::Path<String>,
     axum::extract::Query(_query): axum::extract::Query<AgentSignalsQuery>,
@@ -236,7 +177,7 @@ fn signals_rollup_sql(
 const COMPARE_ROLLUP_LOOKBACK_MICROS: i64 = 30 * 24 * 60 * 60 * 1_000_000;
 
 /// One arm (A or B) of a version-compare request.
-#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CompareArm {
     pub agent_name: String,
     /// `None` = any env; `""` = the env-less variant (spans without an env).
@@ -249,7 +190,7 @@ pub struct CompareArm {
 }
 
 /// Request body for the version-compare sketch-merge endpoint.
-#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CompareRequest {
     pub a: CompareArm,
     pub b: CompareArm,
@@ -396,30 +337,13 @@ async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm) -> ArmAggregate {
          LIMIT 10000"
     );
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size: 10000,
-            start_time: read_start,
-            end_time: read_end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 30,
-        search_type: None,
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, read_start, read_end)
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
-    match crate::search::search(&trace_id, org_id, StreamType::Logs, None, &req).await {
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    match search_service::search(input).await {
         Ok(resp) => aggregate_cost_hits(&resp.hits),
         Err(e) => {
             log::error!("[AgentSignals] compare read query failed for org '{org_id}': {e}");
@@ -462,30 +386,13 @@ async fn fetch_arm_failures(
          LIMIT 10000"
     );
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size: 10000,
-            start_time: read_start,
-            end_time: read_end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 30,
-        search_type: None,
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, read_start, read_end)
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
-    match crate::search::search(&trace_id, org_id, StreamType::Logs, None, &req).await {
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    match search_service::search(input).await {
         Ok(resp) => aggregate_failure_hits(&resp.hits),
         Err(e) => {
             log::error!("[AgentSignals] compare failure query failed for org '{org_id}': {e}");
@@ -495,26 +402,6 @@ async fn fetch_arm_failures(
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/traces/agent_signals/compare",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "CompareAgentVersions",
-    summary = "Compare agent versions",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(CompareRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn compare_agent_versions(
     axum::extract::Path(org_id): axum::extract::Path<String>,
     axum::Json(req): axum::Json<CompareRequest>,
@@ -574,26 +461,6 @@ pub async fn compare_agent_versions(
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/traces/agent_signals/compare",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "CompareAgentVersions",
-    summary = "Compare agent versions",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(CompareRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn compare_agent_versions(
     axum::extract::Path(_org_id): axum::extract::Path<String>,
     axum::Json(_req): axum::Json<CompareRequest>,

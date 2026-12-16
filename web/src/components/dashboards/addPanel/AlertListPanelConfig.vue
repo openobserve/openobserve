@@ -24,6 +24,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :loading="folders.isPending.value"
       data-test="dashboard-config-alert_list_folder"
     />
+    <OInlineNotice
+      v-if="folderMissing && isOptionVisible('alert-list-folder')"
+      :text="t('dashboard.alertListFolderUnavailableHint')"
+      wrap
+      data-test="dashboard-config-alert_list_folder-missing"
+    />
     <OSelect
       v-show="isOptionVisible('alert-list-state')"
       :model-value="stateModel"
@@ -50,6 +56,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :max="ALERT_LIST_MAX_LIMIT"
       :label="t('dashboard.alertListMax')"
       :placeholder="defaultPlaceholder(t, ALERT_LIST_DEFAULT_MAX)"
+      :error="!!maxError"
+      :error-message="maxError"
       data-test="dashboard-config-alert_list_max"
       @update:model-value="(value: any) => setNumberConfig('alert_list_max', value)"
     />
@@ -59,12 +67,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import { useStore } from "vuex";
-import { useQuery } from "@tanstack/vue-query";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { DEFAULT_CHOICE, useHtmlPanelConfig } from "@/composables/dashboard/useHtmlPanelConfig";
-import { optionalFoldersQuery } from "@/services/common.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   ALERT_LIST_DEFAULT_MAX,
@@ -73,6 +80,8 @@ import {
   DEFAULT_ALERT_LIST_SORT,
   type AlertListSort,
 } from "@/utils/dashboard/alertListPanel";
+import { useAlertListFolders } from "@/composables/dashboard/useAlertListFolders";
+import { panelConfigRangeError } from "@/utils/dashboard/panelValidation";
 import {
   defaultHint,
   defaultPlaceholder,
@@ -94,8 +103,10 @@ const { config, setTextConfig, setNumberConfig, setListConfig, listModel, choice
   useHtmlPanelConfig(dashboardPanelData);
 
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
-const folders = useQuery(() =>
-  Object.assign(optionalFoldersQuery(org.value, "alerts"), { enabled: !!org.value }),
+const { folders, unavailable: folderMissing } = useAlertListFolders(
+  org,
+  computed(() => config.value.alert_list_folder),
+  computed(() => !!org.value),
 );
 const folderOptions = computed<{ label: I18nText; value: string }[]>(() => [
   { label: defaultHint(t, t("dashboard.alertListAllFolders")), value: ALL_FOLDERS },
@@ -103,6 +114,14 @@ const folderOptions = computed<{ label: I18nText; value: string }[]>(() => [
     label: raw(folder.name),
     value: folder.folderId,
   })),
+  ...(folderMissing.value
+    ? [
+        {
+          label: t("dashboard.alertListFolderUnavailable", { id: config.value.alert_list_folder }),
+          value: config.value.alert_list_folder,
+        },
+      ]
+    : []),
 ]);
 const folderModel = computed({
   get: () => config.value.alert_list_folder || ALL_FOLDERS,
@@ -125,8 +144,12 @@ const sortOptions = withDefaultChoice(
   [
     { label: t("dashboard.alertListSortState"), value: "state" },
     { label: t("dashboard.alertListSortName"), value: "name" },
-    { label: t("dashboard.alertListSortTime"), value: "time" },
+    { label: t("dashboard.alertListSortLastSatisfied"), value: "time" },
   ],
   DEFAULT_ALERT_LIST_SORT,
+);
+
+const maxError = computed(() =>
+  panelConfigRangeError(t, dashboardPanelData.data, "alert_list_max"),
 );
 </script>

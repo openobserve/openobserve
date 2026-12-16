@@ -85,7 +85,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ item.label }}
             <template v-if="view === item.id" #icon-right>
-              <OIcon :name="assistantGlyph.copied" size="xs" />
+              <OIcon
+                :name="assistantGlyph.copied"
+                size="xs"
+                class="ms-auto"
+                data-test="assistant-history-view-menu-checked"
+              />
             </template>
           </ODropdownItem>
         </ODropdown>
@@ -346,7 +351,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="inline"
           :backdrop="false"
           :title="t('assistant.history.filterEmpty')"
-          :action-label="investigationsOnly ? undefined : t('assistant.history.filter.all')"
+          :action-label="investigationsOnly ? undefined : t('assistant.history.filter.clear')"
           data-test="assistant-history-filter-empty"
           @action="clearFilters"
         />
@@ -402,7 +407,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @pin="(sid, pinned) => history.pin(sid, pinned)"
                 @stop="stopRow"
                 @share="shareRow"
-                @export="(sid) => exporter.exportChat(sid, 'markdown')"
+                @download="(sid, format) => exporter.exportChat(sid, format)"
                 @delete="askDelete"
                 @delete-draft="deleteDraft"
               />
@@ -453,7 +458,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @pin="(sid, pinned) => history.pin(sid, pinned)"
                   @stop="stopRow"
                   @share="shareRow"
-                  @export="(sid) => exporter.exportChat(sid, 'markdown')"
+                  @download="(sid, format) => exporter.exportChat(sid, format)"
                   @delete="askDelete"
                   @delete-draft="deleteDraft"
                 />
@@ -702,7 +707,10 @@ const shares = useQuery(
   computed(() => ({
     ...mySharesQuery(org.value),
     enabled:
-      history.mode.value === "server" && !!org.value && capability.value.canShareRead !== "no",
+      history.mode.value === "server" &&
+      !!org.value &&
+      capability.value.sharing &&
+      capability.value.canShareRead !== "no",
   })),
   queryClient,
 );
@@ -738,11 +746,10 @@ const searchLabel = computed(() =>
     ? t("assistant.history.searchInvestigations")
     : t("assistant.history.search"),
 );
-const sharesOffered = computed(
-  () => capability.value.persistence && capability.value.canShare !== "no",
-);
+const sharingOn = computed(() => capability.value.persistence && capability.value.sharing);
+const sharesOffered = computed(() => sharingOn.value && capability.value.canShare !== "no");
 const shareReason = computed(() =>
-  capability.value.persistence && capability.value.canShare === "no"
+  sharingOn.value && capability.value.canShare === "no"
     ? t("assistant.gate.noShare.tooltip")
     : null,
 );

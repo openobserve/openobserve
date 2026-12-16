@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="relative flex h-full w-full flex-col" dir="ltr" v-bind="$attrs">
     <div
       data-test="query-editor"
-      class="logs-query-editor bg-card-glass-bg focus-within:ring-focus-ring-accent min-h-0 flex-1 focus-within:ring-2 focus-within:ring-inset"
+      class="logs-query-editor bg-card-glass-bg focus-within:ring-focus-ring-accent min-h-0 flex-1 focus-within:ring-[0.0625rem] focus-within:ring-inset"
       :class="{
         'promql-mode': language === 'promql',
         [queryEditorClass]: language === 'sql' || language === 'promql',
@@ -294,6 +294,7 @@ import {
   resolveKeywords,
   resolveSuggestions,
   buildCompletionItems,
+  withoutTimestampColumn,
   SORT_LANE,
 } from "@/utils/query/sqlCompletion";
 import {
@@ -419,6 +420,11 @@ export default defineComponent({
     readOnly: {
       type: Boolean,
       default: false,
+    },
+    /** Replaces Monaco's generic "Cannot edit in read-only editor" bubble. */
+    readOnlyMessage: {
+      type: String as unknown as PropType<I18nText>,
+      default: undefined,
     },
     textPreview: {
       type: Boolean,
@@ -611,11 +617,18 @@ export default defineComponent({
     const suggestions = computed(() =>
       resolveSuggestions(props.language, props.suggestions as any[] | null),
     );
+    // Every editor ends here, so a caller that builds its own field list cannot leak the time column.
+    const withoutTimeColumn = (list: any[]) =>
+      withoutTimestampColumn(list, store.state.zoConfig?.timestamp_column);
     const offeredKeywords = computed(() =>
-      props.fullTextSearch ? keywords.value : withoutFullTextFunctions(keywords.value),
+      withoutTimeColumn(
+        props.fullTextSearch ? keywords.value : withoutFullTextFunctions(keywords.value),
+      ),
     );
     const offeredSuggestions = computed(() =>
-      props.fullTextSearch ? suggestions.value : withoutFullTextFunctions(suggestions.value),
+      withoutTimeColumn(
+        props.fullTextSearch ? suggestions.value : withoutFullTextFunctions(suggestions.value),
+      ),
     );
 
     /**
@@ -999,6 +1012,7 @@ export default defineComponent({
         },
         minimap: { enabled: false },
         readOnly: props.readOnly,
+        readOnlyMessage: props.readOnlyMessage ? { value: props.readOnlyMessage } : undefined,
         renderValidationDecorations: "on",
         // Monaco defaults strings to 'off', which is why field-VALUE completion
         // used to need a forced hide/re-trigger to appear at all.
@@ -2280,10 +2294,7 @@ export default defineComponent({
         const lineContent = model?.getLineContent?.(endLine) ?? "";
         const endCol = range.endColumn ?? (lineContent.length + 1 || startCol + 1);
         return {
-          severity:
-            range.severity === "warning"
-              ? monaco.MarkerSeverity.Warning
-              : monaco.MarkerSeverity.Error,
+          severity: monaco.MarkerSeverity.Error,
           startLineNumber: startLine,
           startColumn: startCol,
           endLineNumber: endLine,

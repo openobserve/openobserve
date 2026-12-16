@@ -120,7 +120,15 @@ const ODrawerStub = {
   </div>`,
 };
 
-function createWrapper(pipelineObjOverrides = {}) {
+// Real overlays portal into document.body, outside the wrapper: unmount them even when
+// an assertion fails, or they stay open over the next test.
+let attached = null;
+afterEach(() => {
+  attached?.unmount();
+  attached = null;
+});
+
+function createWrapper(pipelineObjOverrides = {}, { realOverlays = false } = {}) {
   mockPipelineObj = makePipelineObj(pipelineObjOverrides);
 
   vi.mocked(useDnD).mockImplementation(() => ({
@@ -130,18 +138,22 @@ function createWrapper(pipelineObjOverrides = {}) {
     checkIfDefaultDestinationNode: mockCheckIfDefaultDestinationNode,
   }));
 
-  return mount(Stream, {
+  const wrapper = mount(Stream, {
     props: { open: true },
+    attachTo: realOverlays ? document.body : undefined,
     global: {
       plugins: [i18n, store],
       stubs: {
         AddStream: true,
-        ConfirmDialog: true,
-        ODrawer: ODrawerStub,
+        ...(realOverlays ? {} : { ConfirmDialog: true, ODrawer: ODrawerStub }),
       },
     },
   });
+  if (realOverlays) attached = wrapper;
+  return wrapper;
 }
+
+const zIndexOf = (selector) => Number(document.querySelector(selector)?.style.zIndex);
 
 // Form helpers — drive/read the real OForm now that stream_type/stream_name/
 // appendData are form-owned.
@@ -561,6 +573,26 @@ describe("Stream Component", () => {
       expect(streamNameOptions(wrapper)).toEqual(["traces_stream_a", "traces_stream_b"]);
     });
 
+    it("says the list is loading, not that it has no options, until the request resolves", async () => {
+      let resolveEmpty;
+      mockGetStreams.mockImplementation(
+        () => new Promise((resolve) => (resolveEmpty = () => resolve({ list: [] }))),
+      );
+      const wrapper = createWrapper();
+      attached = wrapper;
+      await flushPromises();
+      await wrapper.find('[data-test="input-node-stream-name-select-trigger"]').trigger("click");
+      await flushPromises();
+      const popover = () =>
+        document.querySelector('[data-test="input-node-stream-name-select-popover"]')?.textContent;
+      expect(popover()).toContain("Loading...");
+      expect(popover()).not.toContain("No options found");
+
+      resolveEmpty();
+      await flushPromises();
+      expect(popover()).toContain("No options found");
+    });
+
     it("stores the list under the requested type, not the node's saved type", async () => {
       const pending = deferStreamRequests();
       const wrapper = createWrapper();
@@ -729,6 +761,19 @@ describe("Stream Component", () => {
       wrapper.vm.dialog.okCallback();
       await nextTick();
       expect(wrapper.emitted("cancel:hideform")).toBeTruthy();
+    });
+
+    it("stacks the dialog above the drawer without dimming the page a second time", async () => {
+      createWrapper({}, { realOverlays: true });
+      await flushPromises();
+      document.querySelector('[data-test="o-drawer-secondary-btn"]').click();
+      await flushPromises();
+      expect(zIndexOf('[data-test="o-dialog-overlay"]')).toBeGreaterThan(
+        zIndexOf("[data-o2-drawer]"),
+      );
+      expect(document.querySelector('[data-test="o-dialog-overlay"]').classList).not.toContain(
+        "bg-dialog-overlay",
+      );
     });
   });
 

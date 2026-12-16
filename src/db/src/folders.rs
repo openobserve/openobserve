@@ -109,6 +109,10 @@ pub enum FolderError {
     /// enterprise mode using the validator.
     #[error("PermittedFoldersValidator# {0}")]
     PermittedFoldersValidator(String),
+
+    /// OpenFGA could not answer the ListObjects call; the error downcasts to the outage, a 503.
+    #[error("{0}")]
+    AuthzUnavailable(anyhow::Error),
 }
 
 #[tracing::instrument(skip(folder))]
@@ -135,11 +139,8 @@ pub async fn save_folder(
         folder.folder_id = ider::generate();
     }
 
-    // Check if there is already a folder with the same name in the organization
-    if get_folder_by_name(org_id, &folder.name, folder_type)
-        .await
-        .is_ok()
-    {
+    // A name another folder already has, in any letter case, is taken (o2-enterprise#3566).
+    if table::folders::name_taken(org_id, &folder.name, folder_type, None).await? {
         return Err(FolderError::FolderNameAlreadyExists);
     }
 
@@ -225,8 +226,13 @@ pub async fn update_folder(
     }
 
     folder.folder_id = folder_id.to_string();
-    if let Ok(existing_folder) = get_folder_by_name(org_id, &folder.name, folder_type).await
-        && existing_folder.folder_id != folder_id
+    // Only a new name is checked, so an edit that keeps the name still saves when an older
+    // folder differs from it only in letter case.
+    let keeps_name = table::folders::get(org_id, folder_id, folder_type)
+        .await?
+        .is_some_and(|current| current.name == folder.name);
+    if !keeps_name
+        && table::folders::name_taken(org_id, &folder.name, folder_type, Some(folder_id)).await?
     {
         return Err(FolderError::FolderNameAlreadyExists);
     }
@@ -578,7 +584,7 @@ async fn permitted_folders(
     // Get the list of folders that the user has `GET` permission on.
     let mut folder_list = list_objects_for_user(org_id, user_id, "GET", folder_ofga_model)
         .await
-        .map_err(|err| FolderError::PermittedFoldersValidator(err.to_string()))?;
+        .map_err(permitted_folders_error)?;
 
     if child_ofga_model.is_empty() {
         return Ok(folder_list);
@@ -595,7 +601,7 @@ async fn permitted_folders(
         child_ofga_model,
     )
     .await
-    .map_err(|err| FolderError::PermittedFoldersValidator(err.to_string()))?;
+    .map_err(permitted_folders_error)?;
 
     log::debug!("permitted_dashboards: {permitted_dashboards:?}");
     if let Some(permitted_dashboards) = permitted_dashboards {
@@ -619,6 +625,16 @@ async fn permitted_folders(
         }
     }
     Ok(folder_list)
+}
+
+/// A ListObjects error: an OpenFGA outage stays apart from a refusal.
+#[cfg(feature = "enterprise")]
+fn permitted_folders_error(err: anyhow::Error) -> FolderError {
+    if crate::authz::outage_of(&err).is_some() {
+        FolderError::AuthzUnavailable(err)
+    } else {
+        FolderError::PermittedFoldersValidator(err.to_string())
+    }
 }
 
 /// Whether a non-built-in folder would take the built-in one's name, blocking its creation. [pure]
@@ -1069,5 +1085,16 @@ mod tests {
             err.to_string().contains("UNIQUE constraint failed"),
             "{err}"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_list_outage_stays_apart_from_a_refusal() {
+        use o2_openfga::authorizer::decision::Unavailable;
+
+        let outage = permitted_folders_error(anyhow::Error::new(Unavailable::Timeout));
+        assert!(matches!(outage, FolderError::AuthzUnavailable(_)));
+        let refused = permitted_folders_error(anyhow::anyhow!("Unauthorized Access"));
+        assert!(matches!(refused, FolderError::PermittedFoldersValidator(_)));
     }
 }

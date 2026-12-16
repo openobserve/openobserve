@@ -22,6 +22,7 @@ import {
   rcaBandLabel,
   rcaBandLevel,
   rcaEvidenceNumbers,
+  rcaEvidenceStep,
   rcaEvidenceTitle,
   rcaHypothesisGroupTitle,
   rcaHypothesisStatusLabel,
@@ -217,6 +218,15 @@ describe("rcaSummary helpers", () => {
         rcaEvidenceEntry({ target: "change", link: { signal: "change", streams: [] } }),
       ),
     ).toBe("Change");
+    // A trail step leads with its claim and names the source under it; with no claim, the source leads.
+    expect(rcaEvidenceStep(rcaEvidenceEntry())).toEqual({
+      title: "Errors begin 116 s after the rollout.",
+      detail: "Logs · checkout_api",
+    });
+    expect(rcaEvidenceStep(rcaEvidenceEntry({ citations: [] }))).toEqual({
+      title: "Logs · checkout_api",
+      detail: "2 rows · took 41 ms",
+    });
     expect(rcaUtcRange(RCA_T0, RCA_T0 + sec(60))).toBe("08:53:20–08:54:20 UTC");
     expect(rcaUtcRange(RCA_T0, undefined)).toBe("");
   });

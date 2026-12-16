@@ -34,6 +34,10 @@ vi.mock("reka-ui", async (importOriginal) => {
   return { ...actual, DialogPortal: actual.DialogContent };
 });
 
+vi.mock("@/aws-exports", () => ({
+  default: { isEnterprise: "true", isCloud: "false" },
+}));
+
 vi.mock("@/services/passwordPolicy", () => ({
   default: { getComplexity: vi.fn(), getPolicy: vi.fn(), updatePolicy: vi.fn() },
 }));

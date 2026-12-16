@@ -28,6 +28,10 @@ use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{
+    AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable_response,
+};
+#[cfg(feature = "enterprise")]
 use {
     super::models::RangeQuery,
     axum::extract::Query,
@@ -54,8 +58,12 @@ fn licensed() -> bool {
 
 /// Whether the caller holds `incidents` `method` (LIST or GET); everyone does when OpenFGA is off.
 #[cfg(feature = "enterprise")]
-async fn incidents_allowed(org_id: &str, user_id: &str, method: &str) -> bool {
-    openobserve_core::auth::check_permissions(
+async fn incidents_allowed(
+    org_id: &str,
+    user_id: &str,
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
+    openobserve_core::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -96,32 +104,6 @@ fn service_query(q: &RangeQuery) -> ServiceQuery {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/overview",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryOverview",
-    summary = "AI Factory: overview",
-    description = "Training and generated tokens per MWh, stranded and recoverable power, idle and throttled GPU share, PUE, the rack grid and the open incidents on factory racks.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_overview(
     Path(org_id): Path<String>,
     Query(q): Query<RangeQuery>,
@@ -131,7 +113,10 @@ pub async fn get_overview(
         return unauthorized_response();
     }
     let mut q = service_query(&q);
-    q.hide_incidents = !incidents_allowed(&org_id, &user.user_id, "LIST").await;
+    q.hide_incidents = match incidents_allowed(&org_id, &user.user_id, "LIST").await {
+        Ok(allowed) => !allowed,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     respond(overview(&CorePort, &org_id, &q).await)
 }
 
@@ -141,32 +126,6 @@ pub async fn get_overview(Path(_): Path<String>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/attribution",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryAttribution",
-    summary = "AI Factory: power attribution",
-    description = "Where the site's energy went: cooling, other facility overhead, non-GPU IT and GPU energy by state, with the consistency checks.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_attribution(
     Path(org_id): Path<String>,
     Query(q): Query<RangeQuery>,
@@ -184,32 +143,6 @@ pub async fn get_attribution(Path(_): Path<String>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/racks",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryRacks",
-    summary = "AI Factory: racks",
-    description = "Every rack with its GPU states, power, stranded power, temperature and the workloads and tenants on it.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_racks(Path(org_id): Path<String>, Query(q): Query<RangeQuery>) -> HttpResponse {
     if !licensed() {
         return unauthorized_response();
@@ -224,33 +157,6 @@ pub async fn get_racks(Path(_): Path<String>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/racks/{rack}",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryRack",
-    summary = "AI Factory: rack detail",
-    description = "One rack: hosts, state timeseries, cooling and fabric leaf.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("rack" = String, Path, description = "Rack id"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_rack(
     Path((org_id, rack)): Path<(String, String)>,
     Query(q): Query<RangeQuery>,
@@ -268,33 +174,6 @@ pub async fn get_rack(Path(_): Path<(String, String)>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/hosts/{hostname}",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryHost",
-    summary = "AI Factory: host detail",
-    description = "One host's GPUs from raw series, over at most the last six hours.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("hostname" = String, Path, description = "Host name"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_host(
     Path((org_id, hostname)): Path<(String, String)>,
     Query(q): Query<RangeQuery>,
@@ -312,33 +191,6 @@ pub async fn get_host(Path(_): Path<(String, String)>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/gpus/{uuid}",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryGpu",
-    summary = "AI Factory: GPU detail",
-    description = "One GPU from raw series, over at most the last six hours.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("uuid" = String, Path, description = "GPU uuid"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_gpu(
     Path((org_id, uuid)): Path<(String, String)>,
     Query(q): Query<RangeQuery>,
@@ -356,33 +208,6 @@ pub async fn get_gpu(Path(_): Path<(String, String)>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/workloads",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryWorkloads",
-    summary = "AI Factory: workloads",
-    description = "Training and inference workloads with their efficiency and the Job Efficiency diagnosis.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-        ("kind" = Option<String>, Query, description = "training or inference"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_workloads(
     Path(org_id): Path<String>,
     Query(q): Query<RangeQuery>,
@@ -401,33 +226,6 @@ pub async fn get_workloads(Path(_): Path<String>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/workloads/{workload_id}",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryWorkload",
-    summary = "AI Factory: workload detail",
-    description = "One workload: timeseries, where its GPU time went, racks and hosts.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("workload_id" = String, Path, description = "Workload id"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_workload(
     Path((org_id, workload_id)): Path<(String, String)>,
     Query(q): Query<RangeQuery>,
@@ -445,32 +243,6 @@ pub async fn get_workload(Path(_): Path<(String, String)>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/tenants",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryTenants",
-    summary = "AI Factory: tenants",
-    description = "GPU-hours, energy, tokens, energy cost, revenue and SLA exposure per tenant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_tenants(
     Path(org_id): Path<String>,
     Query(q): Query<RangeQuery>,
@@ -480,7 +252,10 @@ pub async fn get_tenants(
         return unauthorized_response();
     }
     let mut q = service_query(&q);
-    q.hide_incidents = !incidents_allowed(&org_id, &user.user_id, "LIST").await;
+    q.hide_incidents = match incidents_allowed(&org_id, &user.user_id, "LIST").await {
+        Ok(allowed) => !allowed,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     respond(tenants(&CorePort, &org_id, &q).await)
 }
 
@@ -490,33 +265,6 @@ pub async fn get_tenants(Path(_): Path<String>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/tenants/{tenant_id}",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryTenant",
-    summary = "AI Factory: tenant detail",
-    description = "One tenant's row with its workloads, incidents and timeseries.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("tenant_id" = String, Path, description = "Tenant id"),
-        ("start" = i64, Query, description = "Start time (microseconds)"),
-        ("end" = i64, Query, description = "End time (microseconds)"),
-        ("tenant" = Option<String>, Query, description = "Tenant id filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_tenant(
     Path((org_id, tenant_id)): Path<(String, String)>,
     Query(q): Query<RangeQuery>,
@@ -526,7 +274,10 @@ pub async fn get_tenant(
         return unauthorized_response();
     }
     let mut q = service_query(&q);
-    q.hide_incidents = !incidents_allowed(&org_id, &user.user_id, "LIST").await;
+    q.hide_incidents = match incidents_allowed(&org_id, &user.user_id, "LIST").await {
+        Ok(allowed) => !allowed,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     respond(tenant_detail(&CorePort, &org_id, &q, &tenant_id).await)
 }
 
@@ -536,36 +287,16 @@ pub async fn get_tenant(Path(_): Path<(String, String)>) -> HttpResponse {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai_factory/incidents/{incident_id}/impact",
-    context_path = "/api",
-    tag = "AI Factory",
-    operation_id = "GetAiFactoryIncidentImpact",
-    summary = "AI Factory: incident impact",
-    description = "The racks, GPUs, workloads and tenants an incident touches, with observed throughput and energy.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "AI Factory", "operation": "list"}))
-    )
-)]
 pub async fn get_incident_impact(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
 ) -> HttpResponse {
-    if !licensed() || !incidents_allowed(&org_id, &user.user_id, "GET").await {
+    if !licensed() {
         return unauthorized_response();
+    }
+    let answer = incidents_allowed(&org_id, &user.user_id, "GET").await;
+    if let Err(res) = require_permission(answer, "Unauthorized Access") {
+        return res;
     }
     respond(incident_impact(&CorePort, &org_id, &incident_id).await)
 }

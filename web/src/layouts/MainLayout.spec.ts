@@ -2391,6 +2391,17 @@ describe("MainLayout — assistant page gates", () => {
       expect(boundary.find('[data-test="assistant-gates-page"]').exists()).toBe(true);
     });
 
+    it("locks a page whose second license key is locked", async () => {
+      store.state.zoConfig = { ...savedConfig, features: { ai_assistant: "locked" } };
+      wrapper = await mountLayout({
+        licenseFeature: "ai_toolsets",
+        alsoLicenseFeature: "ai_assistant",
+      });
+      await flushPromises();
+      const boundary = wrapper.find('[data-test="feature-lock-boundary"]');
+      expect(boundary.attributes("data-locked-feature")).toBe("ai_assistant");
+    });
+
     it("holds the page behind the skeleton until the full config lands", async () => {
       store.state.zoConfig = { commit_hash: "abc" };
       let land: (v: unknown) => void = () => {};

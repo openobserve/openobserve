@@ -409,6 +409,7 @@ describe("useMetricDrilldown", () => {
       expect(drilldown.menu.value).toEqual({
         kind: "streams",
         service: "checkout",
+        places: [],
         logs: [
           expect.objectContaining({ name: "checkout_logs", openable: true }),
           expect.objectContaining({ name: "all_logs", openable: false }),
@@ -430,6 +431,14 @@ describe("useMetricDrilldown", () => {
         display_source: row.display_source,
         display_qualifier: row.display_qualifier,
       });
+    });
+
+    it("carries the places of an answer that fits the service in several, for the note", async () => {
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      const answer = correlated([], []);
+      Object.assign(answer.data, { ambiguous_locations: places });
+      const { drilldown } = await opened(answer);
+      expect(drilldown.menu.value).toMatchObject({ kind: "streams", places });
     });
 
     it("leaves a signal with no streams empty, for its disabled line", async () => {

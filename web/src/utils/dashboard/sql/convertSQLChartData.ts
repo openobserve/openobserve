@@ -13,7 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { applyAutoSQLTimeSeries, applyCustomSQLTimeSeries } from "../sqlTimeSeriesConverter";
+import {
+  applyAutoSQLTimeSeries,
+  applyCustomSQLTimeSeries,
+  type BucketLabel,
+} from "../sqlTimeSeriesConverter";
 import { isGivenFieldInOrderBy } from "../../query/sqlUtils";
 import { applyLegendConfiguration } from "../legendConfiguration";
 import { applySeriesColorMappings } from "../chartColorUtils";
@@ -46,6 +50,7 @@ export const convertSQLChartData = async (
   loading?: any,
   // Metric sparkline: histogram hits for this query, injected onto the context.
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   // Build the full shared context (all pre-switch logic lives here)
   const ctx = buildSQLContext(
@@ -130,15 +135,37 @@ export const convertSQLChartData = async (
   // POST-PROCESSING (verbatim from original convertSQLData)
 
   let isTimeSeriesFlag = false;
+  const timeLabel: { bucketLabel?: BucketLabel } = {};
+  const keepBucketLabel = (bucketLabel: BucketLabel) => (timeLabel.bucketLabel = bucketLabel);
 
   // auto SQL: if x axis has time series
-  if (applyAutoSQLTimeSeries(options, panelSchema, store, metadata, hoveredSeriesState)) {
+  if (
+    applyAutoSQLTimeSeries(
+      options,
+      panelSchema,
+      store,
+      metadata,
+      hoveredSeriesState,
+      keepBucketLabel,
+      autoTooltipTimeFormat,
+    )
+  ) {
     // set timeseries flag as a true
     isTimeSeriesFlag = true;
   }
 
   //custom SQL: check if it is timeseries or not
-  if (applyCustomSQLTimeSeries(options, panelSchema, store, metadata, hoveredSeriesState)) {
+  if (
+    applyCustomSQLTimeSeries(
+      options,
+      panelSchema,
+      store,
+      metadata,
+      hoveredSeriesState,
+      keepBucketLabel,
+      autoTooltipTimeFormat,
+    )
+  ) {
     // set timeseries flag as a true
     isTimeSeriesFlag = true;
   }
@@ -266,6 +293,7 @@ export const convertSQLChartData = async (
       ...extras,
       panelId: panelSchema?.id,
       isTimeSeries: isTimeSeriesFlag || heatmapTimeX,
+      ...timeLabel,
     },
   };
 };

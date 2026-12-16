@@ -75,10 +75,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               row.name
             }}</span>
             <span
-              v-if="row.askAdmin || row.reason"
+              v-if="row.askAdmin || row.reason || row.clause"
               class="text-text-secondary min-w-0 text-xs"
               data-test="assistant-launcher-agent-option-clause"
-              >{{ row.askAdmin ? t("assistant.agent.unavailable.short") : row.reason }}</span
+              >{{
+                row.askAdmin ? t("assistant.agent.unavailable.short") : (row.reason ?? row.clause)
+              }}</span
             >
           </span>
           <template v-if="row.id === current" #icon-right>
@@ -112,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, nextTick, ref, watch } from "vue";
 import { useStore } from "vuex";
 
-import { sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
+import { agentRowClause, sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
 import { agentGlyph, assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantAgentPill, {
   AGENT_SHORT_CLASS,
@@ -148,6 +150,8 @@ interface Row {
   id: AgentId;
   name: I18nText;
   reason: I18nText | null;
+  /** What the agent is for; an unavailable row shows its reason instead. */
+  clause: I18nText | null;
   askAdmin: boolean;
 }
 
@@ -191,6 +195,7 @@ const rows = computed<Row[]>(() =>
         id: row.id,
         name: agentName(row.id, t),
         reason: agentReason(row, refusal, t),
+        clause: agentRowClause(row, !!sharedPolicy.value, t),
         askAdmin: refusal ? refusal === "agent_not_permitted" : isRoleLocked(row),
       };
     }),

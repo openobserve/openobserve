@@ -46,32 +46,6 @@ async fn authorize(org_id: &str, user_id: &str) -> Result<(), Response> {
 }
 
 /// Get domain management configuration
-#[utoipa::path(
-    get,
-    path = "/{org_id}/domain_management",
-    context_path = "/api",
-    tag = "Domain Management",
-    operation_id = "GetDomainManagementConfig",
-    summary = "Get domain management configuration",
-    description = "Retrieves the current domain management configuration for custom domain settings and SSL certificate \
-                   management. Only accessible to the root user or an administrator of the meta organization. Returns \
-                   domain configuration including DNS settings, certificate status, and routing configurations for \
-                   enterprise domain management.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name (must be meta org)"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = o2_enterprise::enterprise::domain_management::meta::DomainManagementResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_domain_management_config(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -99,33 +73,6 @@ pub async fn get_domain_management_config(
 }
 
 /// Set domain management configuration
-#[utoipa::path(
-    put,
-    path = "/{org_id}/domain_management",
-    context_path = "/api",
-    tag = "Domain Management",
-    operation_id = "SetDomainManagementConfig",
-    summary = "Configure domain management settings",
-    description = "Updates the domain management configuration for custom domain settings, SSL certificates, and DNS \
-                   routing. Only accessible to the root user or an administrator of the meta organization. Allows \
-                   configuration of custom domains, certificate management, and traffic routing for enterprise \
-                   deployments with custom branding and domain requirements.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name (must be meta org)"),
-    ),
-    request_body(content = inline(DomainManagementRequest), description = "Domain management configuration", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = o2_enterprise::enterprise::domain_management::meta::DomainOperationResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn set_domain_management_config(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

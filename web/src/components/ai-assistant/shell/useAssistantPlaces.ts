@@ -37,6 +37,7 @@ import {
 import {
   approvalCardOf,
   fullThreadLocation,
+  homeAskLocation,
   homeQueryFrom,
   isFullThreadRoute,
   leaveFullTabHandoff,
@@ -291,9 +292,10 @@ export function useAssistantPlaces(input: () => AssistantPlacesInput): {
     void router.push(fullThreadLocation(sid, homeQueryFrom(route))).catch(() => undefined);
   }
 
+  // A new chat starts on Home's Ask box, the one new-chat screen, not on an empty chat.
   function toFreshFull(): void {
     trackMove("full");
-    openFullTab(null);
+    openTabWithoutOpener(router.resolve(homeAskLocation(homeQueryFrom(route))).href);
   }
 
   function toDock(): void {

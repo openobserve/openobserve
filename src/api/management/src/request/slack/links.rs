@@ -28,7 +28,6 @@ use o2_enterprise::enterprise::slack as ent;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
-use utoipa::IntoParams;
 
 #[cfg(not(feature = "enterprise"))]
 use super::not_supported;
@@ -36,8 +35,7 @@ use super::not_supported;
 use super::{caller, parse, parse_query, respond};
 
 /// Query of the admin link list.
-#[derive(Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct LinksQuery {
     /// Only this installation; all installations connected to the organization when absent.
     pub installation_id: Option<String>,
@@ -45,34 +43,6 @@ pub struct LinksQuery {
     pub cursor: Option<String>,
 }
 
-/// SlackLinkRequestStart
-#[utoipa::path(
-    post,
-    path = "/{org_id}/slack/link-requests/{request_id}/start",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackLinkRequestStart",
-    summary = "Start linking a Slack account",
-    description = "Checks the signed link the bot sent and returns the Sign in with Slack URL for the signed-in user. Any member of a connected organization may call it.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Any organization the caller belongs to"),
-        ("request_id" = String, Path, description = "Link request id from `?r=<id>.<sig>`"),
-    ),
-    request_body(content = Object, description = "`{\"sig\"}`", content_type = "application/json"),
-    responses(
-        (status = 200, description = "`{\"url\", \"request\": {\"question_preview\", \"channel_name\", \"team_name\"}, \"help_contact\"}`", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad signature", content_type = "application/json", body = ()),
-        (status = 403, description = "No O2 account in a connected organization (`error_detail` `no_access`, `hint` the help contact), or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown request", content_type = "application/json", body = ()),
-        (status = 410, description = "Expired, redeemed or discarded", content_type = "application/json", body = ()),
-        (status = 429, description = "More than 10 start or confirm calls in a minute", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn start(
     Path((org_id, request_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -93,31 +63,6 @@ pub async fn start(
     }
 }
 
-/// SlackLinkRequestConfirm
-#[utoipa::path(
-    post,
-    path = "/{org_id}/slack/link-requests/confirm",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackLinkRequestConfirm",
-    summary = "Finish linking a Slack account",
-    description = "Redeems the Sign in with Slack code; the link request comes from the signed state. Checks that the Slack user is the one the link was sent to, links, and returns where to go back in Slack.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Any organization the caller belongs to")),
-    request_body(content = Object, description = "`{\"oidc_code\", \"oidc_state\"}`", content_type = "application/json"),
-    responses(
-        (status = 200, description = "`{\"linked_as\", \"org_id\", \"orgs\", \"return_url\"}`", content_type = "application/json", body = Object),
-        (status = 400, description = "Bad or reused state, nonce mismatch", content_type = "application/json", body = ()),
-        (status = 403, description = "Another Slack account, team or Grid org (`error_detail` `wrong_account`), no O2 account in a connected organization (`no_access`), or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown request", content_type = "application/json", body = ()),
-        (status = 410, description = "Expired, redeemed or discarded", content_type = "application/json", body = ()),
-        (status = 429, description = "More than 10 start or confirm calls in a minute", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn confirm(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -138,33 +83,6 @@ pub async fn confirm(
     }
 }
 
-/// SlackLinkRequestResend
-#[utoipa::path(
-    post,
-    path = "/{org_id}/slack/link-requests/{request_id}/resend",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackLinkRequestResend",
-    summary = "Send a new link",
-    description = "Sends the Slack user of an expired link a new one by DM, keeping the held question.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Any organization the caller belongs to"),
-        ("request_id" = String, Path, description = "Link request id from `?r=<id>.<sig>`"),
-    ),
-    request_body(content = Object, description = "`{\"sig\"}`", content_type = "application/json"),
-    responses(
-        (status = 202, description = "A new link was sent"),
-        (status = 400, description = "Bad signature", content_type = "application/json", body = ()),
-        (status = 403, description = "The OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or unknown request", content_type = "application/json", body = ()),
-        (status = 429, description = "Five link requests in 10 minutes for this Slack user", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn resend(
     Path((org_id, request_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -191,27 +109,6 @@ pub async fn resend(
     }
 }
 
-/// SlackMyLinks
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/links/me",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackMyLinks",
-    summary = "List my linked Slack accounts",
-    description = "The caller's active links, with the workspace, the Slack display name and the default organization.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Any organization the caller belongs to")),
-    responses(
-        (status = 200, description = "`{\"links\": [{\"id\", \"team_name\", \"slack_display_name\", \"default_org_id\", \"link_method\", \"created_at\", \"last_used_at\"}]}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not a member of this organization, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn links_me(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -227,30 +124,6 @@ pub async fn links_me(
     }
 }
 
-/// SlackDeleteLink
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/slack/links/{link_id}",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackDeleteLink",
-    summary = "Unlink a Slack account",
-    description = "The owner unlinks their own link; an admin of this organization may unlink a member of it. The Slack user is not linked automatically again in that workspace.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("link_id" = String, Path, description = "Link id"),
-    ),
-    responses(
-        (status = 204, description = "Unlinked"),
-        (status = 403, description = "Not the owner and not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or no such link for this organization's members", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete_link(
     Path((org_id, link_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -272,27 +145,6 @@ pub async fn delete_link(
     }
 }
 
-/// SlackListLinks
-#[utoipa::path(
-    get,
-    path = "/{org_id}/slack/links",
-    context_path = "/api",
-    tag = "Slack",
-    operation_id = "SlackListLinks",
-    summary = "List linked Slack accounts",
-    description = "Active links of this organization's members only, 100 a page.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), LinksQuery),
-    responses(
-        (status = 200, description = "`{\"links\": [{\"id\", \"slack_user_id\", \"user_email\", \"link_method\", \"created_at\", \"last_used_at\", \"default_org_is_this_org\"}], \"next_cursor\"}`", content_type = "application/json", body = Object),
-        (status = 403, description = "Not an admin, or the OSS build", content_type = "application/json", body = ()),
-        (status = 404, description = "Slack is not enabled for this organization, or the installation is not connected", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Slack", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn list_links(
     Path(org_id): Path<String>,
     query: Result<Query<LinksQuery>, QueryRejection>,

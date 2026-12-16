@@ -551,6 +551,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </div>
 
                         <div
+                          v-if="showIndexAllValuesToggle"
+                          class="text-compact flex items-center justify-between px-3 py-2.5"
+                        >
+                          <span class="flex items-center gap-2">
+                            {{ t("logStream.indexAllValues") }}
+                            <span class="flex items-center">
+                              <OIcon
+                                name="info"
+                                size="sm"
+                                class="text-text-secondary cursor-pointer"
+                              />
+                              <OTooltip
+                                side="right"
+                                :content="t('logStream.indexAllValuesTooltip')"
+                              />
+                            </span>
+                          </span>
+                          <OSwitch
+                            data-test="log-stream-index-all-values-toggle-btn"
+                            v-model="indexAllValues"
+                            @update:model-value="formDirtyFlag = true"
+                          />
+                        </div>
+
+                        <div
                           v-if="showDynamicPartitionSettings"
                           class="text-compact flex items-center justify-between px-3 py-2.5"
                         >
@@ -912,6 +937,7 @@ import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { isCrossLinkingEnabledForStream } from "@/utils/crossLinking";
 import { inheritedRetentionDays } from "@/utils/dataRetention";
 import type { AcceptableValue } from "reka-ui";
+import { useRoute } from "vue-router";
 
 const defaultValue: any = () => {
   return {
@@ -996,8 +1022,7 @@ export default defineComponent({
     const store = useStore();
     const { isDark } = useTheme();
     // The "SDR" (Sensitive Data Redaction) column is the same capability as
-    // Settings → Regex Patterns, surfaced per-field here — shown locked (not
-    // hidden) in builds that don't unlock it.
+    // Settings → Regex Patterns, surfaced per-field here.
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
@@ -1013,6 +1038,8 @@ export default defineComponent({
     // Empty means the stream inherits; a default must never be saved as the stream's own value.
     const dataRetentionDays = ref<number | "">("");
     const storeOriginalData = ref(false);
+    const indexAllValues = ref(false);
+    const savedIndexAllValues = ref(false);
     const enableDistinctFields = ref(false);
     const maxQueryRange = ref(0);
     const flattenLevel = ref<number | undefined>(undefined);
@@ -1056,7 +1083,10 @@ export default defineComponent({
     const newSchemaFields = newSchemaFieldsForm.useStore(
       (s: any) => s.values.newSchemaFields ?? [],
     );
-    const activeMainTab = ref("schemaSettings");
+    const route = useRoute();
+    const activeMainTab = ref(
+      route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings",
+    );
     let previousSchemaVersion: any = null;
     const approxPartition = ref(false);
     const dynamicPartition = ref(false);
@@ -1296,6 +1326,9 @@ export default defineComponent({
     const showStoreOriginalDataToggle = computed(() => {
       return modelValue.stream_type === "logs";
     });
+
+    // only the logs ingest path builds the _all_values column
+    const showIndexAllValuesToggle = computed(() => modelValue.stream_type === "logs");
     //here we added a watcher to
     //1. if user defined schema is enabled then we need to show the schema fields tab and also need to make sure that it would be the active tab
     //2. if user defined schema is disabled then we need to show the all fields tab and also need to make sure that it would be the active tab
@@ -1501,6 +1534,8 @@ export default defineComponent({
       maxQueryRange.value = streamResponse.settings.max_query_range || 0;
       flattenLevel.value = streamResponse.settings.flatten_level || undefined;
       storeOriginalData.value = streamResponse.settings.store_original_data || false;
+      savedIndexAllValues.value = streamResponse.settings.index_all_values || false;
+      indexAllValues.value = savedIndexAllValues.value;
       enableDistinctFields.value = streamResponse.settings.enable_distinct_fields || false;
       approxPartition.value = streamResponse.settings.approx_partition || false;
       const partitionLevelSettings = streamResponse.settings.partition_time_level;
@@ -1595,6 +1630,7 @@ export default defineComponent({
         max_query_range?: number;
         data_retention?: number;
         store_original_data?: boolean;
+        index_all_values?: boolean;
         enable_distinct_fields?: boolean;
         approx_partition?: boolean;
         dynamic_partition?: boolean;
@@ -1631,6 +1667,9 @@ export default defineComponent({
       }
 
       settings["store_original_data"] = storeOriginalData.value;
+      if (showIndexAllValuesToggle.value && indexAllValues.value !== savedIndexAllValues.value) {
+        settings["index_all_values"] = indexAllValues.value;
+      }
       settings["enable_distinct_fields"] = enableDistinctFields.value;
       settings["approx_partition"] = approxPartition.value;
       if (showDynamicPartitionSettings.value) {
@@ -1983,19 +2022,21 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      // SDR column — shown locked (not hidden) in builds that don't unlock
-      // the regex-pattern association feature; see sdrAccess.
-      {
-        id: "patterns",
-        header: raw("SDR"),
-        accessorKey: "patterns",
-        sortable: false,
-        size: COL.template,
-        meta: {
-          align: "left",
-          headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
-        },
-      },
+      ...(sdrAccess.value.visible
+        ? [
+            {
+              id: "patterns",
+              header: raw("SDR"),
+              accessorKey: "patterns",
+              sortable: false,
+              size: COL.template,
+              meta: {
+                align: "left" as const,
+                headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
+              },
+            },
+          ]
+        : []),
     ];
 
     const redBtnColumns: OTableColumnDef<any>[] = [
@@ -2598,6 +2639,8 @@ export default defineComponent({
       inheritedRetention,
       serverInheritedRetention,
       storeOriginalData,
+      indexAllValues,
+      showIndexAllValuesToggle,
       enableDistinctFields,
       approxPartition,
       dynamicPartition,

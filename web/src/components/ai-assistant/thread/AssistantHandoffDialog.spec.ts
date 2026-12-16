@@ -104,6 +104,36 @@ describe("AssistantHandoffDialog", () => {
     expect(wrapper.get('[data-test="primary"]').attributes("disabled")).toBeUndefined();
   });
 
+  it("names what it prepares: the conversation while the full text builds, not a summary (#21)", async () => {
+    let resolve!: (value: string) => void;
+    fullMarkdown.mockReturnValue(new Promise((r) => (resolve = r)));
+    const wrapper = mountDialog();
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-handoff-loading"]').text()).toBe(
+      "Preparing the conversation…",
+    );
+    resolve(FULL);
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-handoff-loading"]').exists()).toBe(false);
+  });
+
+  it("keeps the preview the same height as the loading box, so the dialog never jumps (#21)", async () => {
+    let resolve!: (value: string) => void;
+    fullMarkdown.mockReturnValue(new Promise((r) => (resolve = r)));
+    const wrapper = mountDialog();
+    await flushPromises();
+    // Capped by the viewport too, so a short landscape phone still fits the dialog's buttons.
+    const height = "h-[min(22.5rem,60vh)]";
+    expect(wrapper.get('[data-test="assistant-handoff-loading"]').classes()).toContain(height);
+    resolve(FULL);
+    await flushPromises();
+    const box = wrapper.get('[data-test="assistant-handoff-ready"]');
+    expect(box.classes()).toEqual(expect.arrayContaining([height, "flex-col"]));
+    const scroller = box.get('[data-test="assistant-handoff-scroll"]');
+    expect(scroller.classes()).toEqual(expect.arrayContaining(["min-h-0", "overflow-y-auto"]));
+    expect(scroller.find('[data-test="assistant-handoff-preview"]').exists()).toBe(true);
+  });
+
   it("keeps a generated summary across mode switches and reopening, and regenerates only on request", async () => {
     summary.mockResolvedValue({ text: SUMMARY, turnsUsed: 1, turnsTotal: 1 });
     const wrapper = await generated();

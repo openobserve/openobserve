@@ -836,16 +836,23 @@ describe("TracesLatencyHeatmap", () => {
         copy.querySelector("kbd")!.remove();
         return copy.textContent!.trim();
       };
-      expect(items.map(label)).toEqual(["Filter to selection", "Drill down", "Clear selection"]);
-      expect(items.map(hint)).toEqual(["F", "D", "Esc"]);
+      expect(items.map(label)).toEqual([
+        "Filter to selection",
+        "Compare selection",
+        "Clear selection",
+      ]);
+      expect(items.map(hint)).toEqual(["F", "C", "Esc"]);
       for (const item of items) expect(item.querySelector("svg")).not.toBeNull();
+      // The key hint is announced as a shortcut, so each item's accessible name is its label alone.
+      expect(items.map((i) => i.getAttribute("aria-label"))).toEqual(items.map(label));
+      expect(items.map((i) => i.getAttribute("aria-keyshortcuts"))).toEqual(["F", "C", "Escape"]);
     });
 
     it("offers no filter or drill down for typed SQL, by click or key", async () => {
       wrapper = await mountAttached({ sqlMode: true });
       await drawBox();
       await press("f");
-      await press("d");
+      await press("c");
       await choose("filter");
       expect(wrapper.emitted("filter")).toBeUndefined();
       expect(wrapper.emitted("drill-down")).toBeUndefined();
@@ -916,7 +923,7 @@ describe("TracesLatencyHeatmap", () => {
 
     it.each([
       ["f", "filter", true],
-      ["d", "drill-down", false],
+      ["c", "drill-down", false],
     ])("runs the action whose hint is %s", async (key, event, boxStays) => {
       wrapper = await mountAttached();
       await drawBox();

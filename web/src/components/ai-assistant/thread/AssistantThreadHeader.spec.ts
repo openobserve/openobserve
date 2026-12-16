@@ -15,7 +15,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 
 import type { AssistantCapability } from "@/composables/assistant";
 import { projectRecord } from "@/composables/assistant/record";
@@ -30,6 +30,10 @@ import {
   fakeRuns,
   runRow,
 } from "../__tests__/fakeAssistant";
+import { CHAT_ACTION_ORDER } from "@/components/ai-assistant/history/chatActions";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+
 import AssistantThreadHeader, {
   assistantThreadHostKey,
   type AssistantThreadHeaderProps,
@@ -83,6 +87,8 @@ async function setup(
     messages = true,
     title = "Checkout 5xx spike",
     slots = {} as Record<string, string>,
+    pageHeadingOwned = false,
+    stubs = historyStubs as Record<string, unknown>,
   } = {},
 ) {
   fake.current = fakeAssistant("available", { persistence: false, ...over }, {}, 80, true);
@@ -107,13 +113,25 @@ async function setup(
     },
     global: {
       plugins: [fakeRouter(), fakeVuex()],
-      stubs: historyStubs,
-      provide: { [assistantThreadHostKey as symbol]: { newChat, chats } },
+      stubs,
+      provide: {
+        [assistantThreadHostKey as symbol]: { newChat, chats },
+        ...(pageHeadingOwned ? { [PAGE_HEADING_OWNED_KEY as symbol]: computed(() => true) } : {}),
+      },
     },
     attachTo: document.body,
   });
   await flushPromises();
   return { wrapper, sid, newChat, chats, runs: fake.runs, ...fake.current };
+}
+
+// An item that opens another surface waits for the menu to close and let go of focus.
+async function pickAfterClose(wrapper: Awaited<ReturnType<typeof setup>>["wrapper"], test: string) {
+  await wrapper.get(`[data-test="${test}"]`).trigger("click");
+  const closed = new Event("focus", { cancelable: true });
+  wrapper.findComponent(ODropdown).vm.$emit("close-auto-focus", closed);
+  await flushPromises();
+  return closed;
 }
 
 beforeEach(() => {
@@ -186,7 +204,6 @@ describe("AssistantThreadHeader", () => {
     const heading = wrapper.get('[data-test="assistant-thread-title"]');
     expect(heading.get(editTrigger).text()).toBe("Checkout 5xx spike");
     expect(wrapper.get(title).text()).not.toContain("Checkout 5xx spike");
-    expect(wrapper.find('[data-test="assistant-thread-menu-rename"]').exists()).toBe(false);
   });
 
   it("keeps the menu button a 2.75 rem target below md and on coarse pointers", async () => {
@@ -316,6 +333,22 @@ describe("AssistantThreadHeader", () => {
     expect(document.activeElement).toBe(wrapper.get(title).element);
   });
 
+  it("leaves the title menu closed when All chats hands the bar back", async () => {
+    const { ODropdown: _menu, ODropdownItem: _item, ...stubs } = historyStubs;
+    const { wrapper, chats, runs } = await setup({}, { stubs });
+    runs.rows.value = [runRow("a")];
+    await wrapper.get(title).trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    const all = document.body.querySelector<HTMLElement>('[data-test="assistant-title-menu-all"]');
+    all!.click();
+    await flushPromises();
+    expect(chats.open.value).toBe(true);
+    await wrapper.get('[data-test="assistant-chats-back"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(title).attributes("aria-expanded")).toBe("false");
+    expect(document.body.querySelector('[data-test="assistant-title-menu-all"]')).toBeNull();
+  });
+
   it("hands All chats to the full view's rail instead of opening a second list", async () => {
     const rail = document.createElement("div");
     document.body.append(rail);
@@ -392,6 +425,15 @@ describe("AssistantThreadHeader", () => {
     expect(wrapper.find(editTrigger).exists()).toBe(true);
   });
 
+  it("lists the chats in the full view's title menu below lg, where the rail is gone (#12)", async () => {
+    lg.value = false;
+    const { wrapper, runs } = await setup({ placement: "full" });
+    runs.rows.value = [runRow("a")];
+    await nextTick();
+    expect(wrapper.find('[data-test="assistant-title-menu-all"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="assistant-thread-menu-pin"]').exists()).toBe(true);
+  });
+
   it("keeps Layout on the bar below 24 rem, and the tag under the chat's name", async () => {
     const { wrapper, store, sid } = await setup({ narrow: true });
     store.state.sessions[sid].turn = { state: "done", saved: "not_saved" };
@@ -452,8 +494,7 @@ describe("AssistantThreadHeader", () => {
     await flushPromises();
     const item = wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]');
     expect(item.text()).toContain("Copy for coding agent");
-    await item.trigger("click");
-    await flushPromises();
+    await pickAfterClose(wrapper, "assistant-thread-menu-copy-for-agent");
     const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
     expect(dialog.exists()).toBe(true);
     expect(dialog.props()).toMatchObject({ open: true, sid, turnId: "srv-1" });
@@ -463,8 +504,7 @@ describe("AssistantThreadHeader", () => {
     const { wrapper, store, sid } = await setup();
     store.state.sessions[sid].messages.push({ role: "assistant", content: raw("a"), turnId: "t1" });
     await flushPromises();
-    await wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]').trigger("click");
-    await flushPromises();
+    await pickAfterClose(wrapper, "assistant-thread-menu-copy-for-agent");
     const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
     expect(dialog.props()).toMatchObject({ open: true, sid, turnId: null });
   });
@@ -491,10 +531,51 @@ describe("AssistantThreadHeader", () => {
       ...projectRecord(stored as never, "owner", { timezone: "UTC", scrubModels: false }),
     );
     await flushPromises();
-    await wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]').trigger("click");
-    await flushPromises();
+    await pickAfterClose(wrapper, "assistant-thread-menu-copy-for-agent");
     const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
     expect(dialog.props()).toMatchObject({ open: true, sid, turnId: "srv-2" });
+  });
+
+  it("opens Copy for coding agent once the menu lets go of focus, and hands focus back to the menu's button (#21)", async () => {
+    const { wrapper } = await setup();
+    await wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AssistantHandoffDialog" }).exists()).toBe(false);
+    const closed = new Event("focus", { cancelable: true });
+    wrapper.findComponent(ODropdown).vm.$emit("close-auto-focus", closed);
+    await flushPromises();
+    expect(closed.defaultPrevented).toBe(true);
+    const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
+    expect(dialog.props("open")).toBe(true);
+    dialog.vm.$emit("update:open", false);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AssistantHandoffDialog" }).exists()).toBe(false);
+    expect(document.activeElement).toBe(wrapper.get('[data-test="assistant-thread-more"]').element);
+  });
+
+  it("offers the chat list's actions in the same order, Rename included (#36)", async () => {
+    const { wrapper } = await setup(
+      {},
+      {
+        slots: { "menu-share": '<div role="menuitem" data-test="assistant-thread-menu-share" />' },
+      },
+    );
+    const ids = wrapper
+      .findAll('[role="menu"] [data-test^="assistant-thread-menu-"]')
+      .map((el) => el.attributes("data-test")!.replace("assistant-thread-menu-", ""))
+      .filter((id) => (CHAT_ACTION_ORDER as readonly string[]).includes(id));
+    expect(ids).toEqual(CHAT_ACTION_ORDER);
+    expect(wrapper.get('[data-test="assistant-thread-menu-rename"]').text()).toBe("Rename");
+    expect(wrapper.get('[data-test="assistant-thread-menu-download"]').text()).toContain(
+      "Download",
+    );
+  });
+
+  it("renames from the menu: the title field takes focus once the menu closes (#36)", async () => {
+    const { wrapper } = await setup();
+    const closed = await pickAfterClose(wrapper, "assistant-thread-menu-rename");
+    expect(closed.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(wrapper.get(editInput).element);
   });
 
   it("keeps Copy for coding agent unavailable while an answer runs", async () => {
@@ -530,6 +611,13 @@ describe("AssistantThreadHeader", () => {
       expect(wrapper.find('[data-test="layout-stub"]').exists()).toBe(false);
     });
 
+    it("ranks the chat title as h2 under a page that already owns the h1 (#34)", async () => {
+      const { wrapper } = await setup(toolbar, { pageHeadingOwned: true });
+      expect(wrapper.get('[data-test="assistant-thread-heading"]').attributes("aria-level")).toBe(
+        "2",
+      );
+    });
+
     it("puts New Chat first below lg too", async () => {
       lg.value = false;
       const { wrapper, newChat } = await setup(toolbar);
@@ -548,7 +636,28 @@ describe("AssistantThreadHeader", () => {
       lg.value = true;
     });
 
-    it("runs the title menu's own actions from More: download, pin and delete, with no Rename", async () => {
+    it("lists recent chats and All chats in More below lg, where no rail lists them (#12)", async () => {
+      lg.value = false;
+      const { wrapper, chats, runs } = await setup(toolbar);
+      runs.rows.value = [runRow("a")];
+      await nextTick();
+      expect(wrapper.findAll('[data-test="assistant-title-menu-row"]')).toHaveLength(1);
+      expect(wrapper.find('[data-test="assistant-thread-menu-pin"]').exists()).toBe(true);
+      await wrapper.get('[data-test="assistant-title-menu-all"]').trigger("click");
+      expect(chats.set).toHaveBeenCalledWith(true);
+    });
+
+    it("offers More with the chats below lg even before the chat has actions (#12)", async () => {
+      lg.value = false;
+      const { wrapper, runs } = await setup(toolbar, { messages: false });
+      runs.rows.value = [runRow("a")];
+      await nextTick();
+      expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="assistant-title-menu-all"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="assistant-thread-menu-pin"]').exists()).toBe(false);
+    });
+
+    it("runs the title menu's own actions from More: rename, download, pin and delete", async () => {
       const { wrapper, sid, history } = await setup(toolbar);
       await wrapper.get('[data-test="assistant-thread-menu-download-markdown"]').trigger("click");
       expect(exporter.exportChat).toHaveBeenLastCalledWith(sid, "markdown");
@@ -558,7 +667,7 @@ describe("AssistantThreadHeader", () => {
       await wrapper.get('[data-test="assistant-thread-menu-pin"]').trigger("click");
       expect(pin).toHaveBeenCalledWith(sid, true);
       expect(wrapper.find('[data-test="assistant-thread-menu-delete"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="assistant-thread-menu-rename"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-thread-menu-rename"]').exists()).toBe(true);
     });
 
     it("renames the chat by clicking its heading, as the incident detail's title does", async () => {
@@ -704,6 +813,7 @@ describe("AssistantThreadHeader", () => {
     await nextTick();
     expect(mark().attributes("data-state")).toBe("attention");
     expect(mark().text()).toBe("1");
+    expect(mark().get(".bg-assistant-signal-attention.rounded-full.tabular-nums").text()).toBe("1");
     expect(wrapper.get(title).attributes("aria-label")).toBe(
       "Checkout 5xx spike, chats, 1 other chat needs you",
     );

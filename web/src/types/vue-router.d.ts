@@ -20,6 +20,8 @@ import type { RouteLocationNormalizedLoaded } from "vue-router";
 declare module "vue-router" {
   interface RouteMeta {
     allowOnEmptyData?: boolean;
+    /** Chunks the page loads lazily inside itself; hover prefetch fetches them with the page. */
+    prefetch?: Array<() => Promise<unknown>>;
     /** The assistant opens floating here when the user stored no mode; a predicate serves one tab of a route. */
     assistantPrefersFloating?: boolean | ((route: RouteLocationNormalizedLoaded) => boolean);
     /** Resource key of this route's main list; a 403 on it replaces the page with the no-access state. */
@@ -32,6 +34,8 @@ declare module "vue-router" {
     requiresOnlineEvals?: boolean;
     /** License feature key the page needs; a `locked` key renders the page with every control disabled. */
     licenseFeature?: string;
+    /** A second license key the page needs; its `locked` state locks the page the same way. */
+    alsoLicenseFeature?: string;
     /** The license key comes from `query.stream_type` instead, via `streamTypeFeature`. */
     licenseFeatureFromStreamType?: boolean;
     /** Tab-title key per `?tab=` value, for a route several rail items share; wins over `titleKey`. */

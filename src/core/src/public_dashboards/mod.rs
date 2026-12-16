@@ -48,7 +48,7 @@ use config::{
             PublicVariable, TimeRange, TimeRangePolicy, Window, public_dashboard_identity,
         },
         search,
-        sql::{TableReferenceExt, resolve_stream_names, resolve_stream_names_with_type},
+        sql::{TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
     },
     utils::{
@@ -72,6 +72,7 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use search_service::input::{CacheMode, SearchInput};
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -91,6 +92,8 @@ const HEATMAP_MAX_COLUMNS: f64 = 120.0;
 const HEATMAP_MIN_STEP_SECS: f64 = 15.0;
 /// A lost compare-and-set re-reads and re-applies the edit at most this many times.
 const EDIT_ATTEMPTS: usize = 5;
+/// Every SQL panel and variable search reads through the cache, as the live panel does.
+const SQL_CACHE: CacheMode = CacheMode::Use;
 /// Refusal for a dashboard the build can't render; the admin API maps it to 400.
 pub const OLDER_FORMAT_ERROR: &str =
     "This dashboard uses an older format. Open it and save it once, then publish.";
@@ -200,7 +203,7 @@ trait PanelSearch: Send + Sync {
         tables: &[(String, String)],
         probe: &AuthorizerProbe,
     ) -> Result<(), NotAvailableReason>;
-    #[allow(clippy::too_many_arguments)]
+    /// Cuts the window to the streams' max query range; the response reports the cut.
     async fn sql(
         &self,
         trace_id: &str,
@@ -208,7 +211,6 @@ trait PanelSearch: Send + Sync {
         stream_type: StreamType,
         user: &str,
         req: &search::Request,
-        range_error: String,
         info: Option<DashboardInfo>,
     ) -> Result<search::Response, String>;
     /// The chart's `{resultType, result}` and whether the response carried warnings.
@@ -253,24 +255,15 @@ impl PanelSearch for SearchEngine {
         stream_type: StreamType,
         user: &str,
         req: &search::Request,
-        range_error: String,
         info: Option<DashboardInfo>,
     ) -> Result<search::Response, String> {
         // Anonymous viewers run as the publisher, so they never get the publisher's raw reads.
-        let req = search::Request {
-            raw_streams: Some(search::RawStreams::default()),
-            ..req.clone()
-        };
-        search_service::cache::search(
-            trace_id,
-            org,
-            stream_type,
-            Some(user.to_string()),
-            &req,
-            range_error,
-            false,
-            info,
-            false,
+        search_service::search(
+            SearchInput::new(trace_id, org, stream_type, req.clone())
+                .with_cache(SQL_CACHE)
+                .with_user_id(Some(user))
+                .with_dashboard_info(info)
+                .with_raw_streams(search::RawStreams::default()),
         )
         .await
         .map_err(|e| e.to_string())
@@ -479,9 +472,24 @@ impl Ctx<'_> {
     ) -> PanelRun {
         if reason == NotAvailableReason::BuildError {
             let error = "the authorizer did not answer".to_string();
-            return self.panel_failed(panel, manifest, error);
+            return self.panel_unavailable(panel, manifest, error);
         }
         PanelRun::not_available(&panel.id, Class::Denied, reason, manifest, cause)
+    }
+
+    fn panel_unavailable(&self, panel: &Panel, manifest: ManifestPanel, error: String) -> PanelRun {
+        log::warn!(
+            "public dashboard {} panel {} authorization unavailable: {error}",
+            self.link.id,
+            panel.id
+        );
+        PanelRun::not_available(
+            &panel.id,
+            Class::Unavailable,
+            NotAvailableReason::BuildError,
+            manifest,
+            Some(error),
+        )
     }
 
     fn panel_failed(&self, panel: &Panel, manifest: ManifestPanel, error: String) -> PanelRun {
@@ -540,6 +548,8 @@ struct Values {
     values: BTreeMap<String, serde_json::Value>,
     denied: BTreeSet<String>,
     failed: BTreeSet<String>,
+    /// Failed keys whose values query, or an upstream one, got no answer from the authorizer.
+    outage: BTreeSet<String>,
     deps: BTreeMap<String, ValuesDependency>,
 }
 
@@ -1204,6 +1214,8 @@ async fn run_panels(
             variable_keys,
             values_dependencies,
             panels: vec![],
+            values_outage: !values.outage.is_empty(),
+            retention_outage: BTreeSet::new(),
         };
     };
     // Collected up front: an iterator adapter held across the awaits below isn't Send.
@@ -1241,6 +1253,8 @@ async fn run_panels(
         variable_keys,
         values_dependencies,
         panels: runs,
+        values_outage: !values.outage.is_empty(),
+        retention_outage: BTreeSet::new(),
     }
 }
 
@@ -1256,19 +1270,26 @@ pub async fn authorize_query(
 ) -> Result<Vec<(StreamType, String)>, NotAvailableReason> {
     #[cfg(feature = "enterprise")]
     {
-        use crate::authz::check_cipher_key_permissions;
         // An unreadable query can't be proven safe, so it is withheld rather than run.
         let streams = query_streams(query_type, text, target.0)
             .map_err(|_| NotAvailableReason::Unauthorized)?;
         let typed: Vec<(StreamType, String)> = streams.into_iter().map(|(s, t)| (t, s)).collect();
-        let cipher_denied = query_type != "promql"
-            && check_cipher_key_permissions(org, user_id, text)
-                .await
-                .is_some();
-        if cipher_denied || !streams_allowed(org, user_id, typed.iter()).await {
-            return Err(probe.refusal(org, user_id).await);
+        let answer = match cipher_keys_allowed(org, user_id, query_type, text).await {
+            Ok(true) => streams_allowed(org, user_id, typed.iter()).await,
+            other => other,
+        };
+        match answer {
+            Ok(true) => Ok(typed),
+            Ok(false) => Err(probe.refusal(org, user_id).await),
+            // An outage fails this build; it never withholds the panel as denied.
+            Err(err) => {
+                crate::authz::unavailable::unavailable(
+                    crate::authz::unavailable::SITE_STREAM_CHECK,
+                    err,
+                );
+                Err(NotAvailableReason::BuildError)
+            }
         }
-        Ok(typed)
     }
     #[cfg(not(feature = "enterprise"))]
     Ok(typed_sources(query_type, text, target))
@@ -1283,8 +1304,17 @@ pub async fn authorize_tables(
     probe: &AuthorizerProbe,
 ) -> Result<(), NotAvailableReason> {
     #[cfg(feature = "enterprise")]
-    if !tables_allowed(org, user_id, tables).await {
-        return Err(probe.refusal(org, user_id).await);
+    match tables_allowed(org, user_id, tables).await {
+        Ok(true) => {}
+        Ok(false) => return Err(probe.refusal(org, user_id).await),
+        // An outage fails this build; it never withholds the panel as denied.
+        Err(err) => {
+            crate::authz::unavailable::unavailable(
+                crate::authz::unavailable::SITE_STREAM_CHECK,
+                err,
+            );
+            return Err(NotAvailableReason::BuildError);
+        }
     }
     Ok(())
 }
@@ -1305,10 +1335,10 @@ pub async fn authorize_manifest(
                 .iter()
                 .flat_map(|d| d.sources.iter()),
         );
-        let denied = !streams_allowed(org, user_id, streams).await
-            || !tables_allowed(org, user_id, &panel.enrichment_tables).await
-            || !crate::authz::denied_named_cipher_keys(org, user_id, &panel.cipher_keys)
-                .await
+        let denied = !streams_allowed(org, user_id, streams).await?
+            || !tables_allowed(org, user_id, &panel.enrichment_tables).await?
+            || !crate::authz::try_denied_named_cipher_keys(org, user_id, &panel.cipher_keys)
+                .await?
                 .is_empty();
         if denied {
             probe.answers(org, user_id).await?;
@@ -1558,8 +1588,9 @@ async fn authorize_variable_edit(
     }
     crate::authz::authorize_query_sources(user_id, &sources)
         .await
-        .map_err(|denied| {
-            Forbidden(crate::authz::stream_access_message(&link.org_id, &denied)).into()
+        .map_err(|denied| match denied.outage() {
+            Some(err) => anyhow::Error::new(err),
+            None => Forbidden(crate::authz::stream_access_message(&link.org_id, &denied)).into(),
         })
 }
 
@@ -1828,6 +1859,9 @@ async fn run_panel(
     }
     if used.iter().any(|k| values.failed.contains(k)) {
         let error = "a variable's values query failed".to_string();
+        if used.iter().any(|k| values.outage.contains(k)) {
+            return ctx.panel_unavailable(panel, manifest, error);
+        }
         return ctx.panel_failed(panel, manifest, error);
     }
     let has_query = panel
@@ -1966,15 +2000,6 @@ async fn run_sql_panel(
             let gap = shift.map_or(0, |s| s.gap_ms * 1000);
             let (start, end) = (ctx.start - gap, ctx.end - gap);
             let sql = vars.substitute(tmpl, "sql", start, end);
-            let (start, range_error) = clamp_start(
-                &ctx.link.org_id,
-                &ctx.identity,
-                &sql,
-                q.fields.stream_type,
-                start,
-                end,
-            )
-            .await;
             let req = sql_request(
                 ctx,
                 &panel.id,
@@ -1984,7 +2009,6 @@ async fn run_sql_panel(
                 q.vrl_function_query.as_deref(),
             );
             let trace_id = ctx.family.child();
-            let clamped = !range_error.is_empty();
             let resp = match ctx
                 .search
                 .sql(
@@ -1993,7 +2017,6 @@ async fn run_sql_panel(
                     q.fields.stream_type,
                     &ctx.identity,
                     &req,
-                    range_error,
                     Some(ctx.dashboard_info(tab, panel)),
                 )
                 .await
@@ -2013,6 +2036,8 @@ async fn run_sql_panel(
                     None,
                 );
             }
+            let clamped = resp.new_start_time.is_some();
+            let start = resp.new_start_time.unwrap_or(start);
             let hits = resp.hits.len();
             // The wrapper also flags a clamped window as partial; only a real gap is retried.
             let partial = resp.is_partial
@@ -2200,10 +2225,11 @@ fn promql_request(
     }
 }
 
-/// Whether the search runs `vrl` only over its final result, decoded as `cache::search` decodes it.
+/// Whether the search runs `vrl` only over its final result, decoded as `ResolvedSearch::resolve`
+/// decodes it.
 fn skips_vrl_in_search(vrl: &str) -> bool {
     let decoded = config::utils::base64::decode_url(vrl).unwrap_or_else(|_| vrl.to_string());
-    search_service::cache::is_result_array_skip_vrl(&decoded)
+    search_service::streaming::is_result_array_skip_vrl(&decoded)
 }
 
 /// A VRL compile error as the search reports it: a diagnostic that opens with a newline.
@@ -2222,27 +2248,19 @@ fn sql_request(
     end: i64,
     vrl: Option<&str>,
 ) -> search::Request {
-    search::Request {
-        query: search::Query {
-            sql,
-            start_time: start,
-            end_time: end,
-            // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
-            size: -1,
-            track_total_hits: false,
-            // Stored as plain text; search() expects it decoded, unlike the HTTP API.
-            query_fn: vrl
-                .map(str::trim)
-                .filter(|f| !f.is_empty())
-                .map(str::to_string),
-            ..Default::default()
-        },
-        use_cache: true,
-        timeout: ctx.timeout(),
-        search_type: Some(search::SearchEventType::PublicDashboard),
-        search_event_context: Some(ctx.event_context(Some(panel_id))),
-        ..Default::default()
-    }
+    // Stored as plain text; search() expects it decoded, unlike the HTTP API.
+    let query_fn = vrl
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(str::to_string);
+
+    search::Request::new(sql, start, end)
+        // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
+        .with_size(-1)
+        .with_timeout(ctx.timeout())
+        .with_search_type(search::SearchEventType::PublicDashboard)
+        .with_search_event_context(Some(ctx.event_context(Some(panel_id))))
+        .with_query_fn(query_fn)
 }
 
 /// Fills each missing variable as the live picker would, through the panels' path and identity.
@@ -2264,6 +2282,9 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
         }
         // A failed upstream leaves an empty value that the live picker never substitutes.
         if pending.depends_on.iter().any(|k| out.failed.contains(k)) {
+            if pending.depends_on.iter().any(|k| out.outage.contains(k)) {
+                out.outage.insert(key.clone());
+            }
             out.failed.insert(key);
             defaults.settle(pending, None);
             continue;
@@ -2294,6 +2315,7 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
             .await
         {
             Err(NotAvailableReason::BuildError) => {
+                out.outage.insert(key.clone());
                 out.failed.insert(key);
                 None
             }
@@ -2317,21 +2339,11 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
 }
 
 async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, String> {
-    let req = search::Request {
-        query: search::Query {
-            sql: q.sql.clone(),
-            start_time: ctx.start,
-            end_time: ctx.end,
-            size: q.size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        use_cache: true,
-        timeout: ctx.timeout(),
-        search_type: Some(search::SearchEventType::PublicDashboard),
-        search_event_context: Some(ctx.event_context(None)),
-        ..Default::default()
-    };
+    let req = search::Request::new(q.sql.clone(), ctx.start, ctx.end)
+        .with_size(q.size)
+        .with_timeout(ctx.timeout())
+        .with_search_type(search::SearchEventType::PublicDashboard)
+        .with_search_event_context(Some(ctx.event_context(None)));
     let resp = ctx
         .search
         .sql(
@@ -2340,7 +2352,6 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
             q.stream_type,
             &ctx.identity,
             &req,
-            String::new(),
             None,
         )
         .await?;
@@ -2357,7 +2368,7 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
         .collect())
 }
 
-/// Publishes the build's estimate from the search partition call before any panel runs.
+/// Publishes the build's estimate from the panels' scan sizes before any panel runs.
 async fn publish_estimate(
     ctx: &Ctx<'_>,
     vars: &QueryVars,
@@ -2375,77 +2386,22 @@ async fn publish_estimate(
             if ctx.family.is_cancelled() {
                 return;
             }
-            let req = search::SearchPartitionRequest {
-                sql: panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end),
-                start_time: ctx.start,
-                end_time: ctx.end,
-                encoding: Default::default(),
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-                search_type: Some(search::SearchEventType::PublicDashboard),
-                timezone: None,
-                raw_streams: Some(search::RawStreams::default()),
-            };
-            if let Ok(resp) = search_service::search_partition(
+            let sql = panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end);
+            if let Ok(bytes) = search_service::estimate_scan_size(
                 &ctx.family.child(),
                 &ctx.link.org_id,
-                Some(&ctx.identity),
                 q.fields.stream_type,
-                &req,
-                false,
-                true,
+                &sql,
+                (ctx.start, ctx.end),
             )
             .await
             {
-                size += resp.original_size;
+                size += bytes;
             }
         }
     }
     let speed = cfg.limit.query_group_base_speed.max(1) * cfg.limit.cpu_num.max(1);
     flight.set_estimate(u64::try_from(size.div_ceil(speed)).unwrap_or(u64::MAX));
-}
-
-/// The window start after each stream's max_query_range, as the HTTP search handler clamps it.
-async fn clamp_start(
-    org: &str,
-    identity: &str,
-    sql: &str,
-    stream_type: StreamType,
-    start: i64,
-    end: i64,
-) -> (i64, String) {
-    let Ok(names) = resolve_stream_names(sql) else {
-        return (start, String::new());
-    };
-    let (mut start, mut range_error) = (start, String::new());
-    for name in names {
-        let Some(settings) = infra::schema::get_settings(org, &name, stream_type).await else {
-            continue;
-        };
-        let max_hours = search_service::query_range::get_settings_max_query_range(
-            settings.max_query_range,
-            org,
-            Some(identity),
-        )
-        .await;
-        if let Some(clamped) = clamped_start(stream_type, start, end, max_hours) {
-            start = clamped;
-            range_error = format!(
-                "Query duration is modified due to query range restriction of {max_hours} hours"
-            );
-        }
-    }
-    (start, range_error)
-}
-
-fn clamped_start(stream_type: StreamType, start: i64, end: i64, max_hours: i64) -> Option<i64> {
-    if stream_type == StreamType::EnrichmentTables {
-        return None;
-    }
-    config::utils::query_range::clamp_start_time(start, end, max_hours)
 }
 
 /// The shifts the live renderer runs; PromQL takes fixed units only and none when instant.
@@ -2673,34 +2629,61 @@ fn parse_frozen_vars(json: Option<&str>) -> BTreeMap<String, serde_json::Value> 
         .unwrap_or_default()
 }
 
-/// Whether `user` may search every one of `streams`.
+/// Whether `user` may search every one of `streams`; an OpenFGA outage is `Err`.
 #[cfg(feature = "enterprise")]
 async fn streams_allowed<'a>(
     org: &str,
     user_id: &str,
     streams: impl Iterator<Item = &'a (StreamType, String)>,
-) -> bool {
-    use crate::authz::{StreamPermissionResourceType, check_stream_permissions};
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    use crate::authz::{StreamPermissionResourceType, try_check_stream_permissions};
     for (stream_type, stream) in streams {
-        let denied = check_stream_permissions(
+        let allowed = try_check_stream_permissions(
             stream,
             org,
             user_id,
             stream_type,
             StreamPermissionResourceType::Search,
         )
-        .await
-        .is_some();
-        if denied {
-            return false;
+        .await?;
+        if !allowed {
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
-/// Whether `user` may read every enrichment table of the link's `org` that a VRL reads.
+/// Whether `user` may read every cipher key a SQL query names; one that does not parse is denied.
 #[cfg(feature = "enterprise")]
-async fn tables_allowed(org: &str, user_id: &str, tables: &[(String, String)]) -> bool {
+async fn cipher_keys_allowed(
+    org: &str,
+    user_id: &str,
+    query_type: &str,
+    text: &str,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    if query_type == "promql" {
+        return Ok(true);
+    }
+    let Ok(mut keys) = ::search::sql::visitor::cipher_key::get_cipher_key_names(text) else {
+        return Ok(false);
+    };
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(
+        crate::authz::try_denied_named_cipher_keys(org, user_id, &keys)
+            .await?
+            .is_empty(),
+    )
+}
+
+/// Whether `user` may read every enrichment table of the link's `org` that a VRL reads; an
+/// OpenFGA outage with no refusal is `Err`.
+#[cfg(feature = "enterprise")]
+async fn tables_allowed(
+    org: &str,
+    user_id: &str,
+    tables: &[(String, String)],
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
     use crate::authz::QuerySource;
     // Another org's table is the default-org fallback, which the live search reads unchecked too.
     let sources: Vec<QuerySource> = tables
@@ -2712,10 +2695,13 @@ async fn tables_allowed(org: &str, user_id: &str, tables: &[(String, String)]) -
             name: name.clone(),
         })
         .collect();
-    sources.is_empty()
-        || crate::authz::authorize_query_sources(user_id, &sources)
-            .await
-            .is_ok()
+    if sources.is_empty() {
+        return Ok(true);
+    }
+    match crate::authz::authorize_query_sources(user_id, &sources).await {
+        Ok(()) => Ok(true),
+        Err(denied) => denied.outage().map_or(Ok(false), Err),
+    }
 }
 
 /// Confirms a denial through calls that return errors, which the permission check folds into false.
@@ -3294,7 +3280,7 @@ mod tests {
         assert_eq!(req.query.query_fn.as_deref(), Some("del(.email)"));
         assert_eq!((req.query.start_time, req.query.end_time), (10, 20));
         assert_eq!(req.query.size, -1);
-        assert!(req.use_cache);
+        assert_eq!(SQL_CACHE, CacheMode::Use);
         assert_eq!(req.timeout, 60);
         assert_eq!(
             req.search_type,
@@ -3449,24 +3435,6 @@ mod tests {
             .map(|s| s["metric"]["pod"].clone())
             .collect();
         assert_eq!(pods, [json!("b"), json!("a")]);
-    }
-
-    #[test]
-    fn gate16_a_window_is_clamped_per_stream_as_the_search_handler_clamps_it() {
-        let hour = 3_600_000_000;
-        assert_eq!(
-            clamped_start(StreamType::Logs, 0, 48 * hour, 24),
-            Some(24 * hour)
-        );
-        assert_eq!(
-            clamped_start(StreamType::Logs, 30 * hour, 48 * hour, 24),
-            None
-        );
-        assert_eq!(clamped_start(StreamType::Logs, 0, 48 * hour, 0), None);
-        assert_eq!(
-            clamped_start(StreamType::EnrichmentTables, 0, 48 * hour, 24),
-            None
-        );
     }
 
     #[test]
@@ -4164,7 +4132,7 @@ mod tests {
     {
         let (db, link) = leavers_link().await;
         let (engine, dash) = two_stream_engine(&link);
-        engine.delay_ms.store(400, Ordering::SeqCst);
+        engine.hold_builds();
         let flights = materialize::tests::flights(8, 1);
         let range = materialize::tests::rel(3600);
         let now = now_micros();
@@ -4174,13 +4142,21 @@ mod tests {
                 materialize::tests::read_at(engine, flights, &link, &dash, range, now).await
             })
         };
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        engine.build_started().await;
         let taken = take_over(&db, &link, HEIR).await.unwrap();
         *engine.link.lock().unwrap() = taken.clone();
 
         // A read after the takeover joins the leaver's build and gets none of it.
-        let joined =
-            materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 1).await;
+        let joined = {
+            let (taken, dash) = (taken.clone(), dash.clone());
+            tokio::spawn(async move {
+                materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 1).await
+            })
+        };
+        let key = store::key(&link.org_id, &link.id, &range.key());
+        materialize::tests::wait_for_follower(flights, &key).await;
+        engine.release_builds();
+        let joined = joined.await.unwrap();
         assert!(
             matches!(joined, materialize::Served::Building(_)),
             "{joined:?}"
@@ -4189,11 +4165,9 @@ mod tests {
         let early = early.await.unwrap();
         assert_eq!(built_by(materialize::tests::data(&early), "p2"), LEAVER);
         materialize::tests::settle(flights).await;
-        let key = store::key(&link.org_id, &link.id, &range.key());
         assert_eq!(store::read_header(&key).await.unwrap().published_by, LEAVER);
         assert_eq!(range_state(&taken).await, RangeState::NotCached);
 
-        engine.delay_ms.store(0, Ordering::SeqCst);
         let next =
             materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 2).await;
         assert_rebuilt_by_the_heir(&next);
@@ -4644,7 +4618,6 @@ mod tests {
             _stream_type: StreamType,
             _user: &str,
             req: &search::Request,
-            _range_error: String,
             _info: Option<DashboardInfo>,
         ) -> Result<search::Response, String> {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -5024,7 +4997,7 @@ mod tests {
     #[tokio::test]
     async fn gate02_an_unanswered_authorizer_fails_the_build_and_a_denial_withholds() {
         let cases = [
-            (NotAvailableReason::BuildError, Class::Transient),
+            (NotAvailableReason::BuildError, Class::Unavailable),
             (NotAvailableReason::Unauthorized, Class::Denied),
         ];
         for (reason, class) in cases {
@@ -5055,7 +5028,7 @@ mod tests {
     #[tokio::test]
     async fn gate02_a_values_query_the_authorizer_did_not_answer_fails_its_panels_not_withholds() {
         let cases = [
-            (NotAvailableReason::BuildError, Class::Transient),
+            (NotAvailableReason::BuildError, Class::Unavailable),
             (NotAvailableReason::Unauthorized, Class::Denied),
         ];
         for (reason, class) in cases {
@@ -5709,7 +5682,7 @@ mod tests {
         let run = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
         assert_eq!(
             run.class,
-            Class::Transient,
+            Class::Unavailable,
             "a failed upstream values query must fail b's panel; failed={:?}, calls={}",
             values.failed,
             search.calls.load(Ordering::SeqCst)
@@ -5724,10 +5697,11 @@ mod tests {
                 Some((NotAvailableReason::BuildError, "secret_source")),
                 None,
                 0,
+                Class::Unavailable,
             ),
-            (None, Some("secret_source"), 1),
+            (None, Some("secret_source"), 1, Class::Transient),
         ];
-        for (refuse, fail_sql, calls) in cases {
+        for (refuse, fail_sql, calls, class) in cases {
             let (link, _, family) = ctx_parts();
             let dash = review_chained_dashboard();
             let search = FakeSearch {
@@ -5747,13 +5721,58 @@ mod tests {
             let vars = QueryVars::new(&dash, values.values.clone(), None);
             let tab = &dash.v8.as_ref().unwrap().tabs[0];
             let run = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
-            assert_eq!(run.class, Class::Transient, "{fail_sql:?}");
+            assert_eq!(run.class, class, "{fail_sql:?}");
             assert_eq!(
                 run.error.as_deref(),
                 Some("a variable's values query failed")
             );
             assert_eq!(search.calls.load(Ordering::SeqCst), calls, "{fail_sql:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_one_variable_leaves_a_runtime_failed_variables_panel_transient() {
+        let (link, mut dash, family) = ctx_parts();
+        let v8 = dash.v8.as_mut().unwrap();
+        v8.tabs[0].panels = vec![
+            typed_panel(
+                "po",
+                "table",
+                "sql",
+                "SELECT * FROM output WHERE t = '$o'",
+                None,
+            ),
+            typed_panel(
+                "pr",
+                "table",
+                "sql",
+                "SELECT * FROM output WHERE t = '$r'",
+                None,
+            ),
+        ];
+        v8.variables = Some(serde_json::from_value(json!({"list":[
+            {"type":"query_values", "name":"o", "label":"O", "query_data":{"stream_type":"logs", "stream":"secret_source", "field":"tenant"}},
+            {"type":"query_values", "name":"r", "label":"R", "query_data":{"stream_type":"logs", "stream":"flaky_source", "field":"region"}}
+        ]})).unwrap());
+        let search = FakeSearch {
+            hits: 1,
+            refuse: Some((NotAvailableReason::BuildError, "secret_source")),
+            fail_sql: Some("flaky_source"),
+            ..Default::default()
+        };
+        let ctx = ctx_with(&search, &link, &dash, &family);
+        let values = fill_defaults(&ctx, BTreeMap::new()).await;
+        assert_eq!(
+            values.failed,
+            BTreeSet::from(["o".to_string(), "r".to_string()])
+        );
+        assert_eq!(values.outage, BTreeSet::from(["o".to_string()]));
+        let vars = QueryVars::new(&dash, values.values.clone(), None);
+        let tab = &dash.v8.as_ref().unwrap().tabs[0];
+        let po = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
+        assert_eq!(po.class, Class::Unavailable);
+        let pr = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[1]).await;
+        assert_eq!(pr.class, Class::Transient);
     }
 
     #[tokio::test]

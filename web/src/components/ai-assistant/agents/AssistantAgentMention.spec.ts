@@ -93,7 +93,7 @@ describe("@agent through the real composer (MULTI-AGENT-02)", () => {
     expect(session.composer.text.trim()).toBe("why");
     expect(session.composer.chips).toHaveLength(0);
     expect(session.agentId).toBe("sre");
-    expect(status()).toBe(`${brandNames.autobotInvestigate} will answer.`);
+    expect(status()).toBe(`${brandNames.autoInvestigate} will answer.`);
   });
 
   it("lets a second mention replace the first", async () => {

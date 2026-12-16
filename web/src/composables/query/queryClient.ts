@@ -152,8 +152,17 @@ const clearFieldValueReadCache = (): void => {
   void import("@/composables/fieldValueStore").then((m) => m.clearReadCache()).catch(() => {});
 };
 
+const purgeListeners = new Set<() => void>();
+
+/** Runs `listener` at every org switch and sign-out purge, before the stored entries go. */
+export const onQueryPurge = (listener: () => void): void => {
+  purgeListeners.add(listener);
+};
+
 export const purgeOrgQueries = (org: string, nextOrg?: string): void => {
   if (!org) return;
+  // Synchronous, so no cache that writes the query store later can put the left org back.
+  for (const listener of purgeListeners) listener();
   void purgePersistedOrg(org);
   // Sweep orgs left behind by OLDER sessions too — without this they sit on
   // disk until the 24 h max age.
@@ -164,6 +173,7 @@ export const purgeOrgQueries = (org: string, nextOrg?: string): void => {
 
 /** Called on logout: nothing from the previous session may survive. */
 export const purgeAllQueries = (): void => {
+  for (const listener of purgeListeners) listener();
   queryClient.clear();
   void purgeAllPersisted();
   clearFieldValueReadCache();

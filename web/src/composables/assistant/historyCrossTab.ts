@@ -15,8 +15,9 @@
 
 import { watch } from "vue";
 
-import assistant, { type ChatDetail } from "@/services/assistant";
+import assistant, { type ChatDetail, type ChatsPage } from "@/services/assistant";
 import { assistantChatQuery } from "@/services/assistant.queries";
+import { assistantKeys } from "@/services/assistant.querykeys";
 import { raw } from "@/types/i18n";
 
 import { toAssistantError } from "./assistantErrors";
@@ -29,6 +30,7 @@ import {
   ownerOptions,
   placeCard,
   shownTurns,
+  withSentChips,
   type ElsewhereMark,
   type HistoryRecords,
 } from "./historyRecords";
@@ -48,6 +50,17 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
   // Cards a reload lost that this tab holds again, by chat, until the turn they belong to ends.
   const restored = new Map<Sid, { turnId: string; card: ApprovalBlockData }>();
   const cardLocks = new Set<() => void>();
+  // Only the `state=active` list names the client that runs a turn; a chat read never does.
+  const listedOwner = (sid: Sid, turnId: string | null | undefined): string | null => {
+    const org = deps.org();
+    const page = org
+      ? deps.queryClient.getQueryData<ChatsPage>(assistantKeys.activeChats(org))
+      : undefined;
+    const chat = page?.chats.find((candidate) => candidate.session_id === sid);
+    if (!chat?.active_turn || (turnId && chat.active_turn_id !== turnId)) return null;
+    return chat.active_turn_client_id ?? null;
+  };
+
   const elsewhere: Elsewhere = createElsewhere({
     now: deps.now,
     hidden: deps.hidden,
@@ -68,10 +81,13 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
       }
       const session = ctx.session(sid);
       if (session && !session.turnMeta.ownedByThisTab) {
-        const messages = projectRecord(shownTurns(detail), "owner", {
-          ...ownerOptions(ctx),
-          ...(detail.approvals && { approvals: detail.approvals }),
-        });
+        const messages = withSentChips(
+          projectRecord(shownTurns(detail), "owner", {
+            ...ownerOptions(ctx),
+            ...(detail.approvals && { approvals: detail.approvals }),
+          }),
+          session.messages,
+        );
         // A turn paused on a card commits nothing of its answer, so a reload's live save of that same running turn wins until the server catches up.
         const live = ctx.liveAhead.get(sid);
         const behind =
@@ -91,7 +107,7 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
         running: !!detail.active_turn,
         approval: detail.pending_approval === true,
         turnId: detail.active_turn_id ?? null,
-        ownerClientId: detail.active_turn_client_id ?? null,
+        ownerClientId: detail.active_turn_client_id ?? listedOwner(sid, detail.active_turn_id),
       };
     },
     ended: (sid) => void endElsewhere(sid),
@@ -120,7 +136,7 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
     const view = {
       turnId: active.turnId,
       approval: active.approval,
-      ownerClientId: active.ownerClientId ?? null,
+      ownerClientId: active.ownerClientId ?? listedOwner(sid, active.turnId),
     };
     elsewhere.start(sid, view, { polls: ctx.serverMode() });
     if (!ctx.serverMode()) void waitForLocalOwner(sid, true);
@@ -336,7 +352,19 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
 
   return {
     elsewhere: (sid: Sid | null) => (sid ? (elsewhere.views[sid] ?? null) : null),
-    refreshElsewhere: (sid: Sid) => elsewhere.refresh(sid),
+    refreshElsewhere(sid: Sid) {
+      if (elsewhere.views[sid]) return elsewhere.refresh(sid);
+      const session = ctx.session(sid);
+      // A queued approval can outlive its turn and have no follow watcher.
+      if (
+        ctx.serverMode() &&
+        session?.record.serverBacked &&
+        session.pendingApproval &&
+        session.userOrgKey === ctx.key() &&
+        session.org === deps.org()
+      )
+        void deps.approvals?.()?.reconcile(sid);
+    },
     takeHandedCard,
     dispose() {
       stopLocks();

@@ -18,9 +18,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { nextTick } from "vue";
 
 import type { HistoryRow } from "@/composables/assistant";
+import { raw } from "@/types/i18n";
 
 import { historyRow, historyStubs } from "../__tests__/fakeAssistant";
 import AssistantHistoryRow, { type AssistantHistoryRowProps } from "./AssistantHistoryRow.vue";
+import { CHAT_ACTION_ORDER } from "./chatActions";
 
 function setup(row: Partial<HistoryRow> = {}, props: Partial<AssistantHistoryRowProps> = {}) {
   return mount(AssistantHistoryRow, {
@@ -302,7 +304,9 @@ describe("AssistantHistoryRow", () => {
       "assistant-history-row-rename",
       "assistant-history-row-pin",
       "assistant-history-row-share",
-      "assistant-history-row-export",
+      "assistant-history-row-download",
+      "assistant-history-row-download-markdown",
+      "assistant-history-row-download-json",
       "assistant-history-row-delete",
     ]);
     document.body.innerHTML = "";
@@ -313,11 +317,17 @@ describe("AssistantHistoryRow", () => {
     );
     document.body.innerHTML = "";
     expect(menuIds(await armed({ local: true }))).toEqual([
-      "assistant-history-row-export",
+      "assistant-history-row-download",
+      "assistant-history-row-download-markdown",
+      "assistant-history-row-download-json",
       "assistant-history-row-delete",
     ]);
     document.body.innerHTML = "";
-    expect(menuIds(await armed({}, { readonly: true }))).toEqual(["assistant-history-row-export"]);
+    expect(menuIds(await armed({}, { readonly: true }))).toEqual([
+      "assistant-history-row-download",
+      "assistant-history-row-download-markdown",
+      "assistant-history-row-download-json",
+    ]);
   });
 
   it("keeps Share in the menu, unavailable with its reason, when the role cannot share", async () => {
@@ -327,10 +337,60 @@ describe("AssistantHistoryRow", () => {
     expect(item?.textContent).toContain("Only admins can share chats");
   });
 
-  it("exports the row's chat as Markdown from its menu", async () => {
+  it("offers the chat's own menu actions, in its order, with Download › Markdown / JSON (#36)", async () => {
     const wrapper = await armed();
-    await wrapper.get('[data-test="assistant-history-row-export"]').trigger("click");
-    expect(wrapper.emitted("export")).toEqual([[historyRow().sid]]);
+    const shared = menuIds(wrapper)
+      .map((id) => id?.replace("assistant-history-row-", ""))
+      .filter((id) => !id?.startsWith("download-"));
+    expect(shared).toEqual(CHAT_ACTION_ORDER);
+    expect(wrapper.get('[data-test="assistant-history-row-download"]').text()).toContain(
+      "Download",
+    );
+    await wrapper.get('[data-test="assistant-history-row-download-markdown"]').trigger("click");
+    await wrapper.get('[data-test="assistant-history-row-download-json"]').trigger("click");
+    expect(wrapper.emitted("download")).toEqual([
+      [historyRow().sid, "markdown"],
+      [historyRow().sid, "json"],
+    ]);
+    expect(wrapper.get('[data-test="assistant-history-row-download-markdown"]').text()).toBe(
+      "Markdown",
+    );
+  });
+
+  it("names the context menu's Download items as the row menu does (#36)", async () => {
+    const wrapper = mount(AssistantHistoryRow, {
+      props: {
+        row: historyRow(),
+        current: false,
+        mode: "popover",
+        pending: null,
+        tabbable: true,
+        serverMode: true,
+        serverPins: true,
+        timezone: "UTC",
+      },
+      global: {
+        stubs: {
+          ...historyStubs,
+          OContextMenu: {
+            template:
+              '<div><slot name="trigger" /><div data-test="context-menu"><slot /></div></div>',
+          },
+          OContextMenuItem: {
+            emits: ["select"],
+            template: '<div role="menuitem" @click="$emit(\'select\')"><slot /></div>',
+          },
+        },
+      },
+      attachTo: document.body,
+    });
+    const menu = wrapper.get('[data-test="context-menu"]');
+    await menu.get('[data-test="assistant-history-row-download-markdown"]').trigger("click");
+    await menu.get('[data-test="assistant-history-row-download-json"]').trigger("click");
+    expect(wrapper.emitted("download")).toEqual([
+      [historyRow().sid, "markdown"],
+      [historyRow().sid, "json"],
+    ]);
   });
 
   it("names the browser pin when the server does not keep pins", async () => {
@@ -356,6 +416,18 @@ describe("AssistantHistoryRow", () => {
     await blank.setValue("   ");
     await blank.trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("rename")).toHaveLength(1);
+  });
+
+  it("shows a cut title's ellipsis and starts a rename from the title without it", async () => {
+    const wrapper = await armed({ title: raw("Why are there so many 5xx errors in the…") });
+    expect(
+      wrapper.get('[data-test="assistant-history-row"] [data-test="o-truncated-text"]').text(),
+    ).toBe("Why are there so many 5xx errors in the…");
+    await rename(wrapper);
+    const input = wrapper.get('[data-test="assistant-history-rename"] input');
+    expect((input.element as HTMLInputElement).value).toBe(
+      "Why are there so many 5xx errors in the",
+    );
   });
 
   it("does not pull focus back to the row when the rename field blurs", async () => {

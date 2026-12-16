@@ -35,7 +35,7 @@ use config::{
     utils::time::now_micros,
 };
 
-use crate::alerts::lifecycle;
+use crate::{alerts::lifecycle, authz::unavailable::AuthzUnavailable};
 
 const CAN_ACT_SHOWN: usize = 2;
 const ON_CALL_SHOWN: usize = 3;
@@ -112,6 +112,8 @@ pub enum AckError {
     Refused(ActRefusal),
     Conflict(AckConflict),
     Internal(String),
+    /// OpenFGA could not answer and nothing else admitted the actor; never a refusal.
+    Unavailable(AuthzUnavailable),
 }
 
 impl From<infra::errors::Error> for AckError {
@@ -288,6 +290,8 @@ pub struct AuthorizeFacts {
     pub fga_allows: bool,
     pub role: Option<UserRole>,
     pub responders: Vec<ResponderTeam>,
+    /// The OpenFGA outage behind a false `fga_allows`; a refusal then becomes `Unavailable`.
+    pub fga_unavailable: Option<AuthzUnavailable>,
 }
 
 /// Δ2: root; alert PUT (OpenFGA on) or Admin/Editor/service account; or a member of a paged team.
@@ -509,6 +513,9 @@ pub async fn authorize_problem(p: &Problem, actor: &str, act: Act) -> Result<Via
     if let Some(via) = decide(actor, &facts) {
         return Ok(via);
     }
+    if let Some(err) = facts.fga_unavailable {
+        return Err(AckError::Unavailable(err));
+    }
     let editors = org_editors(p.org_id()).await;
     Err(AckError::Refused(refusal(act, &facts, &editors)))
 }
@@ -535,6 +542,7 @@ pub async fn authorize_orphan_page(
             .await
             .map(|u| u.role),
         responders: responders_of(&page.org_id, std::slice::from_ref(page)).await,
+        fga_unavailable: None,
     };
     if let Some(via) = decide(actor, &facts) {
         return Ok(via);
@@ -549,6 +557,24 @@ pub async fn may_edit_any_alert_with<F, Fut>(p: &Problem, may_edit: F) -> bool
 where
     F: Fn(AckTarget) -> Fut,
     Fut: std::future::Future<Output = bool>,
+{
+    let answer = try_may_edit_any_alert_with(p, |target| {
+        let allowed = may_edit(target);
+        async move { Ok(allowed.await) }
+    })
+    .await;
+    matches!(answer, Ok(true))
+}
+
+/// [`may_edit_any_alert_with`] where an outage is `Err` unless another alert admits the actor.
+#[cfg(feature = "enterprise")]
+pub async fn try_may_edit_any_alert_with<F, Fut>(
+    p: &Problem,
+    may_edit: F,
+) -> Result<bool, AuthzUnavailable>
+where
+    F: Fn(AckTarget) -> Fut,
+    Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let targets = match p {
         Problem::Firing { target, .. } => vec![target.clone()],
@@ -572,12 +598,17 @@ where
             targets
         }
     };
+    let mut outage = None;
     for target in targets {
-        if may_edit(target).await {
-            return true;
+        match may_edit(target).await {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(err) => {
+                outage.get_or_insert(err);
+            }
         }
     }
-    false
+    outage.map_or(Ok(false), Err)
 }
 
 /// Acknowledges the problem as `actor` and stops its pages.
@@ -639,9 +670,10 @@ pub fn page_cover(subject: &config::meta::oncall::SubjectRef, closed_at: i64) ->
     }
 }
 
-/// Clears, as the engine, what the leaver holds. [weak: cleared stays cleared; a retry ends it]
+/// Clears, as the engine, what the leaver holds; true when it cleared something.
+/// [weak: cleared stays cleared; a retry ends it]
 #[cfg(feature = "enterprise")]
-pub async fn release_leaver(p: &Problem, leaver: &str) -> Result<(), AckError> {
+pub async fn release_leaver(p: &Problem, leaver: &str) -> Result<bool, AckError> {
     use o2_enterprise::enterprise::oncall::escalation::ENGINE_ACTOR;
 
     // A release verb, so a named group is read even when it no longer fires.
@@ -649,19 +681,31 @@ pub async fn release_leaver(p: &Problem, leaver: &str) -> Result<(), AckError> {
     let plan = plan_leaver_release(&g.facts);
     carry_out(p, &g, &plan, ENGINE_ACTOR, AckSource::Oncall)
         .await
-        .map(|_| ())
+        .map(|out| out.changed)
 }
 
-/// [`release_leaver`] on each released page's problem; a failure is logged. [no-fail]
+/// [`release_leaver`] on each released page's problem; `why` ends the change row's reason.
+/// [no-fail: a failure is logged]
 #[cfg(feature = "enterprise")]
-pub async fn release_leaver_pages(org_id: &str, response_ids: &[String], leaver: &str) {
+pub async fn release_leaver_pages(org_id: &str, response_ids: &[String], leaver: &str, why: &str) {
+    use config::meta::audit::{ChangeAction, ObjectType};
+
     for response_id in response_ids {
         let released = match problem_of_page(org_id, response_id).await {
             Ok(p) => release_leaver(&p, leaver).await,
             Err(e) => Err(e),
         };
         match released {
-            Ok(()) => {}
+            Ok(true) => audit::record_change(audit::Change {
+                reason: Some(format!("page released: {leaver} {why}")),
+                ..audit::Change::new(
+                    org_id,
+                    ObjectType::OncallResponse,
+                    response_id,
+                    ChangeAction::Update,
+                )
+            }),
+            Ok(false) => {}
             Err(AckError::NotFound) => {
                 log::info!(
                     "[ALERT_ACK] page {response_id} has no alert or incident left to release"
@@ -1085,7 +1129,15 @@ async fn gather_facts(
 ) -> AuthorizeFacts {
     let root = db::user::is_root_user(actor);
     let fga_enabled = o2_openfga::config::get_config().enabled;
-    let fga_allows = !root && fga_enabled && may_edit_any_alert(p, actor).await;
+    let fga = if !root && fga_enabled {
+        may_edit_any_alert(p, actor).await
+    } else {
+        Ok(false)
+    };
+    let (fga_allows, fga_unavailable) = match fga {
+        Ok(allowed) => (allowed, None),
+        Err(err) => (false, Some(err)),
+    };
     let role = crate::users::get_user(Some(p.org_id()), actor)
         .await
         .map(|u| u.role);
@@ -1100,6 +1152,7 @@ async fn gather_facts(
         fga_allows,
         role,
         responders,
+        fga_unavailable,
     }
 }
 
@@ -1122,7 +1175,7 @@ async fn gather_facts(
 
 /// Edit on the alert or any of the incident's (D24); Security triage stands in for detections.
 #[cfg(feature = "enterprise")]
-async fn may_edit_any_alert(p: &Problem, actor: &str) -> bool {
+async fn may_edit_any_alert(p: &Problem, actor: &str) -> Result<bool, AuthzUnavailable> {
     if let Problem::Incident {
         org_id,
         incident_id,
@@ -1134,14 +1187,19 @@ async fn may_edit_any_alert(p: &Problem, actor: &str) -> bool {
         return may_update_alertless_incident(org_id, incident_id, actor).await;
     }
     let siem = db::alerts::alert::resolve_siem_alert_ids(p.org_id()).await;
-    let triage =
-        !siem.is_empty() && crate::security::security_allowed(p.org_id(), actor, "PUT").await;
+    let triage = if siem.is_empty() {
+        Ok(false)
+    } else {
+        crate::security::try_security_allowed(p.org_id(), actor, "PUT").await
+    };
+    let triage_outage = triage.err();
+    let triage = matches!(triage, Ok(true));
     let siem = &siem;
-    may_edit_any_alert_with(p, |target: AckTarget| async move {
+    try_may_edit_any_alert_with(p, |target: AckTarget| async move {
         if triage_admits(triage, siem, &target.alert_id) {
-            return true;
+            return Ok(true);
         }
-        crate::auth::check_permissions(
+        let allowed = crate::auth::try_check_permissions(
             &target.alert_id,
             &target.org_id,
             actor,
@@ -1152,22 +1210,31 @@ async fn may_edit_any_alert(p: &Problem, actor: &str) -> bool {
             true,
             false,
         )
-        .await
+        .await?;
+        // Triage could still admit a detection the alert check refused, so its outage decides.
+        match triage_outage {
+            Some(err) if !allowed && triage_admits(true, siem, &target.alert_id) => Err(err),
+            _ => Ok(allowed),
+        }
     })
     .await
 }
 
 /// An incident opened by hand has no alert to hold edit rights on, so updating it is the test.
 #[cfg(feature = "enterprise")]
-async fn may_update_alertless_incident(org_id: &str, incident_id: &str, actor: &str) -> bool {
+async fn may_update_alertless_incident(
+    org_id: &str,
+    incident_id: &str,
+    actor: &str,
+) -> Result<bool, AuthzUnavailable> {
     let is_case = matches!(
         infra::table::alert_incidents::security_case_of(org_id, incident_id).await,
         Ok(Some(true))
     );
     if is_case {
-        return crate::security::security_allowed(org_id, actor, "PUT").await;
+        return crate::security::try_security_allowed(org_id, actor, "PUT").await;
     }
-    crate::auth::check_permissions(
+    crate::auth::try_check_permissions(
         org_id,
         org_id,
         actor,
@@ -2177,6 +2244,23 @@ mod tests {
         let mut responder = editor_without_put.clone();
         responder.responders = vec![team(&["e@acme.com"])];
         assert_eq!(decide("e@acme.com", &responder), Some(Via::Responder));
+    }
+
+    #[test]
+    fn an_outage_admits_only_a_stored_responder_and_never_through_the_check() {
+        let outage = AuthorizeFacts {
+            fga_enabled: true,
+            fga_allows: false,
+            role: Some(UserRole::Admin),
+            fga_unavailable: Some(AuthzUnavailable {
+                reason: crate::authz::unavailable::UnavailableReason::Timeout,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(decide("a@acme.com", &outage), None);
+        let mut responder = outage.clone();
+        responder.responders = vec![team(&["a@acme.com"])];
+        assert_eq!(decide("a@acme.com", &responder), Some(Via::Responder));
     }
 
     #[test]

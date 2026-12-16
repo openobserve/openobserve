@@ -18,16 +18,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <AiPageShell
     data-test="ai-llm-insights"
     :title="t('aiObservability.nav.llmInsights')"
-    :subtitle="t('aiObservability.subtitle.llmInsights')"
     icon="dashboard"
     :date-state="dateState"
     :last-run-at="dashboardLastRunAt"
     :is-loading="isLoading"
+    cancellable
     :date-disabled="compareDateDisabled"
     :date-disabled-tooltip="t('aiObservability.versionCompare.datePickerDisabled')"
+    :back="
+      compareMode
+        ? {
+            label: t('aiObservability.nav.llmInsights'),
+            onClick: exitCompare,
+            dataTest: 'llm-insights-compare-back',
+          }
+        : undefined
+    "
     @date-change="onDateChange"
     @refresh="refresh"
+    @cancel="cancel"
   >
+    <template v-if="compareMode" #title>
+      <span class="truncate" data-test="llm-insights-compare-title">{{
+        comparePair
+          ? t("aiObservability.versionCompare.pageTitle", comparePair)
+          : t("traces.lLMInsightsDashboard.compareEntry")
+      }}</span>
+    </template>
     <LLMInsightsDashboard
       ref="dashboardRef"
       :stream-name="streamName"
@@ -61,7 +78,7 @@ const {
 } = useAiDateController();
 
 const streamName = ref("");
-const dashboardRef = ref<any>(null);
+const dashboardRef = ref<InstanceType<typeof LLMInsightsDashboard> | null>(null);
 
 // Compare mode makes windows per-version (sinceRollout/manual align), so the
 // page date-picker is disabled while those modes are active. sameWallClock
@@ -70,16 +87,22 @@ const dashboardRef = ref<any>(null);
 // defineExpose); read it reactively via a computed since template refs aren't
 // reactive to their exposed refs' inner value changes across re-renders.
 const compareDateDisabled = computed(() => !!dashboardRef.value?.compareDateDisabled);
+const compareMode = computed(() => !!dashboardRef.value?.compareMode);
+const comparePair = computed<{ a: string; b: string } | null>(
+  () => dashboardRef.value?.comparePair ?? null,
+);
+const exitCompare = () => dashboardRef.value?.exitCompareMode?.();
 
 // Whole-page "last refresh" indicator (logs-style). The dashboard stamps
 // `lastRunAt` when its KPI fetch settles and exposes its own `loading`; the
-// composable ORs in a page-level `isRefreshing` so the button spins from the
-// moment of click (covering the relative-window re-anchor before the dashboard
-// load starts).
+// composable ORs in a page-level `isRefreshing` so the button reads as loading
+// from the moment of click (covering the relative-window re-anchor before the
+// dashboard load starts), and as Cancel since the dashboard exposes `cancel`.
 const {
   lastRunAt: dashboardLastRunAt,
   isLoading,
   refresh,
+  cancel,
 } = useChildRefresh(dashboardRef, {
   // Manual refresh: re-anchor a relative window to "now" so the data is
   // genuinely fresh (the absolute case keeps its explicit start/end), and mirror
@@ -100,11 +123,7 @@ const {
 });
 
 async function onDateChange(value: any) {
-  // Date state + URL sync is owned by useAiDateController; the page then re-fetches
-  // the dashboard with the resolved window. Only a user's own date pick forces and
-  // re-decides an auto mode for the new window; the window replay DateTime fires on
-  // mount must not bypass the caches (or the agents list would be fetched again on
-  // every entry).
+  // Only a user's own date pick forces and re-decides an auto mode; DateTime's replay on mount must not bypass the caches.
   onDateStateChange(value);
   await nextTick();
   const userPicked = value?.userChangedValue === true;

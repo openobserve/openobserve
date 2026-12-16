@@ -27,6 +27,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import type { AlertBuildOptions, AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import { isPrefillBlocked, normalizePrefill } from "@/utils/alerts/alertPrefill";
+import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
 import { writeAlertPrefill } from "@/utils/alerts/alertPrefillStorage";
 import { featureState } from "@/utils/featureGate";
 
@@ -92,6 +93,20 @@ export const closeAlertCreationDialog = (): void => {
   dialogState.value = null;
 };
 
+/** Bumped when a prefill lands on the add-alert route already open, whose form does not remount on its own. */
+export const formPrefillRevision = ref(0);
+
+let draftKeptOnArrival = false;
+
+/** True once after Keep draft on the list-hosted form, so the fresh add-alert view skips the restore dialog. */
+export const consumeDraftKeptOnArrival = (): boolean => {
+  const kept = draftKeptOnArrival;
+  draftKeptOnArrival = false;
+  return kept;
+};
+
+const FORM_ROUTES = ["addAlert", "editAlert", "addAnomalyDetection", "editAnomalyDetection"];
+
 export interface UseAlertCreationDeps {
   /** Supplied by callers outside a setup() context, which cannot call useRouter/useStore. */
   router?: any;
@@ -119,9 +134,19 @@ export const useAlertCreation = (deps: UseAlertCreationDeps = {}) => {
 
     if (isPrefillBlocked(normalized)) return false;
 
-    writeAlertPrefill(normalized);
+    const returnTo: unknown = router.currentRoute?.value?.fullPath;
+    writeAlertPrefill(
+      getAlertSource(normalized.source).returnsToSource && typeof returnTo === "string"
+        ? { ...normalized, returnTo }
+        : normalized,
+    );
 
-    router.push({
+    // Every one of these renders AddAlertView, so the form is reused rather than remounted.
+    const onOpenForm = FORM_ROUTES.includes(router.currentRoute?.value?.name);
+    const current = router.currentRoute?.value;
+    const onListForm = current?.name === "alertList" && current?.query?.action === "add";
+    draftKeptOnArrival = onListForm;
+    const navigation = router.push({
       name: "addAlert",
       query: {
         org_identifier: store.state.selectedOrganization.identifier,
@@ -130,6 +155,18 @@ export const useAlertCreation = (deps: UseAlertCreationDeps = {}) => {
         prefill: normalized.source,
       },
     });
+    // Stay resolves with a failure (or rejects), and the form stays where it is.
+    if (onListForm) {
+      void Promise.resolve(navigation).then(
+        (failure) => {
+          if (failure) draftKeptOnArrival = false;
+        },
+        () => {
+          draftKeptOnArrival = false;
+        },
+      );
+    }
+    if (onOpenForm) void Promise.resolve(navigation).then(() => (formPrefillRevision.value += 1));
 
     return true;
   };

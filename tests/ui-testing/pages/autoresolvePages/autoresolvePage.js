@@ -12,6 +12,8 @@ const SAVED_URL = /\/autoresolve\/saved\/(?!new(?:[/?#]|$))([^/?#]+)/;
 const api = () => `${process.env.ZO_BASE_URL}/api`;
 const savedBase = () => `${api()}/v2/${getOrgIdentifier()}/autoresolve/saved`;
 const savedApi = (id) => `${savedBase()}/${id}`;
+const runsBase = () => `${api()}/v2/${getOrgIdentifier()}/autoresolve/runs`;
+const homeUrl = () => `${process.env.ZO_BASE_URL}/web/autoresolve?org_identifier=${getOrgIdentifier()}`;
 // The e2e / AutoResolve shard starts tests/api-testing/helpers/autoresolve_agent_mock.py on this port.
 const AGENT_MOCK = () => process.env.AUTORESOLVE_AGENT_MOCK_URL || 'http://127.0.0.1:5098';
 
@@ -40,6 +42,9 @@ class AutoResolvePage {
     this.outcome = page.locator('[data-test="autoresolve-outcome"]');
     this.runsTab = page.locator('[data-test="autoresolve-home-tab-runs"]');
     this.runsTable = page.locator('[data-test="autoresolve-runs-table"]');
+    this.savedTab = page.locator('[data-test="autoresolve-home-tab-saved"]');
+    this.savedTable = page.locator('[data-test="autoresolve-saved-table"]');
+    this.savedSearch = page.locator('[data-test="autoresolve-saved-search-field"]');
     this.saveAsButton = page.locator('[data-test="autoresolve-run-save-as"]');
     this.savedForm = page.locator('[data-test="autoresolve-saved-form"]');
     this.savedFormAlert = page.locator('[data-test="autoresolve-saved-form-alert"]');
@@ -131,11 +136,32 @@ class AutoResolvePage {
     await expect(this.connectionChip).toHaveCount(1);
   }
 
+  // Save and run: the goal is saved as an AutoResolve first, and the run page that opens is a run of that one.
   async startRun(goal) {
     await this.goalInput.fill(goal);
     await this.startButton.click();
     await expect(this.runPage).toBeVisible();
     await expect(this.approvalRequest).toBeVisible({ timeout: RUN_TIMEOUT_MS });
+  }
+
+  // The home page always saves the goal, so a run of no saved AutoResolve is started through the API.
+  async startAdHocRun(request, { goal, connectionIds }) {
+    const res = await request.post(runsBase(), {
+      headers: getAuthHeaders(),
+      data: { goal, connection_ids: connectionIds },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+    const runId = (await res.json()).run_id;
+    await this.page.goto(`${process.env.ZO_BASE_URL}/web/autoresolve/runs/${runId}?org_identifier=${getOrgIdentifier()}`);
+    await expect(this.runPage).toBeVisible();
+    await expect(this.approvalRequest).toBeVisible({ timeout: RUN_TIMEOUT_MS });
+    return runId;
+  }
+
+  async getRun(request, id) {
+    const res = await request.get(`${runsBase()}/${id}`, { headers: getAuthHeaders() });
+    expect(res.status(), await res.text()).toBe(200);
+    return res.json();
   }
 
   option(id) {
@@ -173,10 +199,23 @@ class AutoResolvePage {
   }
 
   async openRunsTab() {
-    await this.page.goto(`${process.env.ZO_BASE_URL}/web/autoresolve?org_identifier=${getOrgIdentifier()}`);
+    await this.page.goto(homeUrl());
     await expect(this.homePage).toBeVisible();
     await this.runsTab.click();
     await expect(this.runsTable).toBeVisible();
+  }
+
+  // The org may hold more saved AutoResolves than one page lists, so the list is narrowed to the goal looked for.
+  async openSavedTab(goal) {
+    await this.page.goto(homeUrl());
+    await expect(this.homePage).toBeVisible();
+    await this.savedTab.click();
+    await expect(this.savedTable).toBeVisible();
+    await this.savedSearch.fill(goal);
+  }
+
+  savedRow(name) {
+    return this.savedTable.locator('tr', { hasText: name });
   }
 
   runRow(goal) {
@@ -227,8 +266,6 @@ class AutoResolvePage {
         name,
         goal,
         connection_ids: connectionIds,
-        trigger_kind: 'person',
-        trigger_alert_id: null,
         from_run_id: null,
       },
     });

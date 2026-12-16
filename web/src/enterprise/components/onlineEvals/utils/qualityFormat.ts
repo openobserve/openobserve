@@ -94,11 +94,37 @@ const isTiny = (value: number) => value !== 0 && Math.abs(value) < 0.01;
 const formatTiny = (value: number) =>
   value.toLocaleString("en-US", { maximumSignificantDigits: 2 });
 
+const tinyNotation = (value: number) => (Math.abs(value) < 1e-20 ? "scientific" : "standard");
+
 /** A score or an average: 2 to 4 decimals, so 0.50 keeps its look and 0.019 never reads as a 0.02 rule; tiny values kept distinct. */
 export const formatScore = (value: number): string =>
   isTiny(value)
     ? formatTiny(value)
     : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+/** A score that fails `rule`: 2 decimals (tiny values 2 significant digits), more only where rounding would meet the rule, so 0.69999 under "≥ 0.7" never reads "0.70". */
+export function formatFailingScore(
+  value: number,
+  rule: { value: number; direction: "gte" | "lte" },
+): string {
+  const fails = (shown: number) =>
+    rule.direction === "gte" ? shown < rule.value : shown > rule.value;
+  const tiny = isTiny(value);
+  const format = (digits: number) =>
+    value.toLocaleString(
+      "en-US",
+      tiny
+        ? { maximumSignificantDigits: digits, notation: tinyNotation(value) }
+        : { minimumFractionDigits: 2, maximumFractionDigits: digits },
+    );
+  let shown = format(2);
+  // The rule is the live one, so a score it no longer fails keeps the plain look.
+  if (!fails(value)) return shown;
+  for (let digits = 3; digits <= 20 && !fails(Number(shown.replace(/,/g, ""))); digits++) {
+    shown = format(digits);
+  }
+  return shown;
+}
 
 /** An axis tick: up to 4 decimals, thousands grouped, so float noise like 0.0499999999999996 reads "0.05"; smaller ticks keep 2 significant digits. */
 export const formatAxis = (value: number): string =>
@@ -111,8 +137,15 @@ export const formatNumber = (value: number): string =>
   isTiny(value) ? formatTiny(value) : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 /** A configured value as entered: thousands grouped, never rounded, so a 0.333 threshold reads "0.333". */
-export const formatExact = (value: number): string =>
-  value.toLocaleString("en-US", { maximumFractionDigits: 20 });
+export function formatExact(value: number): string {
+  if (isTiny(value)) {
+    return value.toLocaleString("en-US", {
+      maximumSignificantDigits: 21,
+      notation: tinyNotation(value),
+    });
+  }
+  return value.toLocaleString("en-US", { maximumFractionDigits: 20 });
+}
 
 /** A bucket edge with one more decimal than the bucket width needs, so neighbours never share a label: "0.045" for 0.005-wide buckets. */
 export function formatEdge(value: number, width: number): string {
@@ -400,14 +433,6 @@ export function trendPoints(
   ]);
 }
 
-/** Quality's own default range; LLM Insights and Sessions keep the shared AI range and its default. */
-export const DEFAULT_QUALITY_RANGE: AiDateState = {
-  valueType: "relative",
-  startTime: null,
-  endTime: null,
-  relativeTimePeriod: "24h",
-};
-
 /** The range in the URL: `period` when relative, `from` and `to` (µs) when absolute; null when absent or malformed. */
 export function qualityRangeFromQuery(query: LocationQuery): AiDateState | null {
   const { period, from, to } = query;
@@ -421,19 +446,15 @@ export function qualityRangeFromQuery(query: LocationQuery): AiDateState | null 
   return { valueType: "absolute", startTime: start, endTime: end, relativeTimePeriod: null };
 }
 
-/** URL params for a range; the default range and the keys a range does not use come back undefined, for the caller to drop. */
+/** URL params for a range; the keys a range does not use come back undefined, for the caller to drop. */
 export function qualityRangeQuery(
   range: AiDateState,
 ): Record<"period" | "from" | "to", string | undefined> {
   if (range.valueType === "absolute" && range.startTime != null && range.endTime != null) {
     return { period: undefined, from: String(range.startTime), to: String(range.endTime) };
   }
-  const period = range.relativeTimePeriod ?? DEFAULT_QUALITY_RANGE.relativeTimePeriod;
-  return {
-    period: period === DEFAULT_QUALITY_RANGE.relativeTimePeriod ? undefined : (period ?? undefined),
-    from: undefined,
-    to: undefined,
-  };
+  // Every period is written: without one, Quality reopens on the shared AI range instead.
+  return { period: range.relativeTimePeriod || undefined, from: undefined, to: undefined };
 }
 
 /** The window in microseconds that the target links search: an hour either side of the target time. */
@@ -472,7 +493,10 @@ export function targetLink(score: QualityScore, org: string): RouteLocationRaw |
 }
 
 /** Opens the judge's own trace on `_evaluator`, around the score write time. */
-export function evaluatorTraceLink(score: QualityScore, org: string): RouteLocationRaw | null {
+export function evaluatorTraceLink(
+  score: Pick<QualityScore, "evaluatorTraceId" | "timestamp">,
+  org: string,
+): RouteLocationRaw | null {
   if (!score.evaluatorTraceId) return null;
   return {
     name: "traceDetails",
@@ -496,14 +520,18 @@ export function targetDrawerTrace(score: QualityScore): AiDrawerTrace | null {
   return { traceId, stream: score.sourceStream, startTime, endTime, spanId };
 }
 
-/** The judge's trace on `_evaluator`, for the drawer's Evaluator trace toggle. */
-export function evaluatorDrawerTrace(score: QualityScore): AiDrawerTrace | null {
+/** The judge's trace on `_evaluator`, for the drawer's Evaluator trace toggle; `judgeSpanId` selects this score's judge call. */
+export function evaluatorDrawerTrace(
+  score: Pick<QualityScore, "evaluatorTraceId" | "timestamp">,
+  judgeSpanId?: string | null,
+): AiDrawerTrace | null {
   if (!score.evaluatorTraceId) return null;
   return {
     traceId: score.evaluatorTraceId,
     stream: "_evaluator",
     startTime: score.timestamp - LINK_WINDOW_US,
     endTime: score.timestamp + LINK_WINDOW_US,
+    ...(judgeSpanId ? { spanId: judgeSpanId } : {}),
   };
 }
 

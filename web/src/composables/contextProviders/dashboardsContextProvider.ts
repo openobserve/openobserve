@@ -19,6 +19,8 @@
  * ```
  */
 
+import { dashboardFolderIdOf } from "@/utils/dashboard/pseudoFolders";
+
 import type { ContextProvider, PageContext, PageTimeRange } from "./types";
 
 /** The dashboard's applied range, as `pickerValueToTimeObj` resolves it. */
@@ -53,9 +55,11 @@ export const createDashboardsContextProvider = (
 ): ContextProvider => {
   return {
     getContext(): PageContext {
+      const dashboardFolderId = dashboardFolderIdOf(route?.query?.folder);
       const context: PageContext = {
         currentPage: "Dashboards",
         dashboardId: route?.query?.dashboard || "",
+        ...(dashboardFolderId && { dashboardFolderId }),
         organization_identifier: store?.state?.selectedOrganization?.identifier || "",
         // Current timestamp when request is fired (microseconds) for AI agent time calculations
         request_timestamp: Date.now() * 1000,
@@ -72,7 +76,8 @@ export const createDashboardsContextProvider = (
       if (timeRange) context.timeRange = timeRange;
 
       // Determine user intent based on route and context
-      if (route?.query?.panelId) {
+      // Only the panel editor passes dashboardPanelData; on the view, panelId is a linked View Panel.
+      if (dashboardPanelData && route?.query?.panelId) {
         // Editing specific panel
         context.panelId = route.query.panelId;
         context.user_intent = "edit existing panel";

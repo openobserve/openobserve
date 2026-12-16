@@ -49,12 +49,17 @@ vi.mock("@/components/common/O2AIContextAddBtn.vue", async (importOriginal) => {
   return {
     default: defineComponent({
       inheritAttrs: false,
+      props: { label: { type: String, default: undefined } },
       emits: ["sendToAiChat"],
-      setup(_, { attrs, emit }) {
+      setup(props, { attrs, emit }) {
         return () =>
           env.on
-            ? h("button", { "data-test": "ai-sparkle-stub", onClick: () => emit("sendToAiChat") })
-            : h(actual, attrs);
+            ? h("button", {
+                "data-test": "ai-sparkle-stub",
+                "aria-label": props.label,
+                onClick: () => emit("sendToAiChat"),
+              })
+            : h(actual, { ...attrs, label: props.label });
       },
     }),
   };
@@ -349,9 +354,53 @@ describe("CellActions in-place copy", () => {
     await wrapper.find(COPY_BTN).trigger("click");
     await flushPromises();
 
-    expect(clipboardMock).toHaveBeenCalledWith('"200"', expect.any(Function));
+    expect(clipboardMock).toHaveBeenCalledWith("200", expect.any(Function));
     expect(wrapper.emitted("copy")).toBeUndefined();
     expect(wrapper.find(COPY_BTN).attributes("aria-label")).not.toBe(copiedLabel());
+  });
+
+  it("copies text values without surrounding quotes", async () => {
+    clipboardMock.mockResolvedValue(true);
+    const wrapper = mountComponent({
+      copyInPlace: true,
+      column: { id: "qh" },
+      row: { qh: "slackb.com" },
+    });
+
+    await wrapper.find(COPY_BTN).trigger("click");
+    await flushPromises();
+
+    expect(clipboardMock).toHaveBeenCalledWith("slackb.com", expect.any(Function));
+  });
+
+  it("copies the source column's JSON text as is, not escaped again", async () => {
+    clipboardMock.mockResolvedValue(true);
+    const wrapper = mountComponent({
+      copyInPlace: true,
+      column: { id: "source" },
+      row: { status: "200" },
+      value: '{"status":"200"}',
+      selectedStreamFields: [],
+    });
+
+    await wrapper.find(COPY_BTN).trigger("click");
+    await flushPromises();
+
+    expect(clipboardMock).toHaveBeenCalledWith('{"status":"200"}', expect.any(Function));
+  });
+
+  it("copies non-text values as JSON", async () => {
+    clipboardMock.mockResolvedValue(true);
+    const wrapper = mountComponent({
+      copyInPlace: true,
+      column: { id: "tags" },
+      row: { tags: { env: "prod" } },
+    });
+
+    await wrapper.find(COPY_BTN).trigger("click");
+    await flushPromises();
+
+    expect(clipboardMock).toHaveBeenCalledWith('{"env":"prod"}', expect.any(Function));
   });
 
   it("keeps the copy label when the clipboard refuses", async () => {
@@ -435,6 +484,25 @@ describe("CellActions AI button (main's sparkle)", () => {
     expect(bar.find('[data-test="log-details-include-field-200"]').exists()).toBe(true);
     expect(bar.find('[data-test="log-details-exclude-field-200"]').exists()).toBe(true);
     expect(bar.findAll('[data-test="ai-sparkle-stub"]')).toHaveLength(1);
+  });
+
+  it("tells the host once the field was added, so its toolbar can close", async () => {
+    const w = mountActions();
+    await w.get('[data-test="ai-sparkle-stub"]').trigger("click");
+    expect(env.add).toHaveBeenCalledTimes(1);
+    expect(w.emitted("addToChat")).toHaveLength(1);
+  });
+
+  it("does not ask its host to close for copy, whose Copied confirmation sits on the button", async () => {
+    const w = mountActions();
+    await w.get('[data-test="logs-cell-actions-copy-btn"]').trigger("click");
+    expect(w.emitted("addToChat")).toBeUndefined();
+  });
+
+  it("names the AI button for what it adds, like every other Add to chat entry point", () => {
+    expect(mountActions().get('[data-test="ai-sparkle-stub"]').attributes("aria-label")).toBe(
+      "Add field to chat",
+    );
   });
 
   it("hides the AI button while the assistant is not configured", () => {

@@ -49,16 +49,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </ORadioGroup>
       <div
         v-if="state === 'loading'"
-        class="border-border-default bg-surface-subtle text-text-secondary rounded-default flex h-90 items-start gap-2 border p-3 text-sm"
+        class="border-border-default bg-surface-subtle text-text-secondary rounded-default flex h-[min(22.5rem,60vh)] items-start gap-2 border p-3 text-sm"
         role="status"
         data-test="assistant-handoff-loading"
       >
         <OSpinner size="xs" />
-        <span>{{ t("assistant.codingAgent.generating") }}</span>
+        <span>{{ loadingText }}</span>
       </div>
       <div
         v-else-if="state === 'error'"
-        class="border-border-default bg-surface-subtle rounded-default flex h-90 flex-col items-start gap-2 border p-3"
+        class="border-border-default bg-surface-subtle rounded-default flex h-[min(22.5rem,60vh)] flex-col items-start gap-2 border p-3"
         role="alert"
         data-test="assistant-handoff-error"
       >
@@ -69,7 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <div
         v-else-if="state === 'idle'"
-        class="border-border-default rounded-default flex h-90 flex-col items-start gap-3 border p-3"
+        class="border-border-default rounded-default flex h-[min(22.5rem,60vh)] flex-col items-start gap-3 border p-3"
         data-test="assistant-handoff-idle"
       >
         <OText as="p" class="text-text-secondary text-sm">{{
@@ -83,10 +83,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >{{ t("assistant.codingAgent.generate") }}</OButton
         >
       </div>
-      <div v-else ref="previewEl" class="flex flex-col gap-1">
+      <div
+        v-else
+        ref="previewEl"
+        class="flex h-[min(22.5rem,60vh)] flex-col gap-1"
+        data-test="assistant-handoff-ready"
+      >
         <div
           v-if="mode === 'summary'"
-          class="flex min-h-7 items-center justify-between gap-2"
+          class="flex min-h-7 shrink-0 items-center justify-between gap-2"
           data-test="assistant-handoff-summary-bar"
         >
           <OText as="p" variant="meta" data-test="assistant-handoff-partial">{{ partial }}</OText>
@@ -99,17 +104,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >{{ t("assistant.codingAgent.regenerate") }}</OButton
           >
         </div>
-        <OCodeBlock
-          :code="text"
-          lang="markdown"
-          :highlight="false"
-          :toolbar="false"
-          :copyable="false"
-          wrap
-          padded
-          :max-lines="18"
-          data-test="assistant-handoff-preview"
-        />
+        <div class="min-h-0 flex-1 overflow-y-auto" data-test="assistant-handoff-scroll">
+          <OCodeBlock
+            :code="text"
+            lang="markdown"
+            :highlight="false"
+            :toolbar="false"
+            :copyable="false"
+            wrap
+            padded
+            class="my-0!"
+            data-test="assistant-handoff-preview"
+          />
+        </div>
       </div>
       <OText as="p" variant="meta" data-test="assistant-handoff-note">{{ note }}</OText>
     </div>
@@ -176,6 +183,11 @@ const state = computed(() => {
   return mode.value === "summary" && !summary.value ? "idle" : "ready";
 });
 const cacheKey = computed(() => `${props.org}:${props.sid}:${props.turnId}`);
+const loadingText = computed<I18nText>(() =>
+  mode.value === "summary"
+    ? t("assistant.codingAgent.generating")
+    : t("assistant.codingAgent.preparing"),
+);
 const errorText = computed(() => error.value ?? "");
 const partial = computed<I18nText | null>(() => {
   const s = summary.value;

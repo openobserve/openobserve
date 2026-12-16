@@ -138,11 +138,14 @@
       </template>
 
       <template #loading>
-        <div :data-test="skeletonTestId" class="flex w-full flex-col" aria-busy="true">
+        <div :data-test="skeletonTestId" class="flex w-full flex-col">
+          <!-- One status for the list; each placeholder would otherwise say Loading on its own -->
+          <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
           <template v-for="(group, groupIndex) in SKELETON_GROUPS" :key="groupIndex">
             <div
               class="flex h-7 items-center justify-between px-2"
               :class="groupIndex > 0 ? 'mt-2' : ''"
+              aria-hidden="true"
             >
               <OSkeleton type="rect" class="rounded-default h-3" :class="group.header" />
               <OSkeleton type="rect" class="rounded-default h-3 w-3" />
@@ -151,6 +154,7 @@
               v-for="(width, rowIndex) in group.rows"
               :key="rowIndex"
               class="flex items-center gap-2 px-3 py-1.5"
+              aria-hidden="true"
             >
               <OSkeleton type="rect" class="rounded-default h-3.5 w-3.5 shrink-0" />
               <OSkeleton type="text" :class="width" />

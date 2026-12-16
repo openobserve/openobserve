@@ -89,7 +89,6 @@ pub mod sample_data;
 pub mod score_configs;
 #[cfg(feature = "enterprise")]
 pub mod scorers;
-pub mod secrets;
 pub mod security;
 pub mod service_accounts;
 pub mod service_identity;
@@ -106,6 +105,7 @@ pub mod status;
 pub mod status_pages;
 pub mod stream;
 pub mod synthetics;
+pub mod telemetry_advisor;
 pub mod users;
 #[cfg(feature = "enterprise")]
 pub mod workflows;
@@ -141,7 +141,7 @@ pub struct OutboundTarget {
 impl OutboundTarget {
     pub fn new(url: &str, outcome: OutboundOutcome) -> Self {
         Self {
-            origin: url_origin_or_redacted(url),
+            origin: config::utils::audit_redact::url_origin_or_redacted(url),
             outcome,
         }
     }
@@ -233,16 +233,6 @@ impl LoginFailure {
             Self::SsoIdentityRefused(refusal) => refusal.named_page(),
             _ => None,
         }
-    }
-}
-
-/// The origin, or `[REDACTED]` when the URL does not parse or its host carries the key.
-pub fn url_origin_or_redacted(raw: &str) -> String {
-    let origin = config::utils::str::url_origin(raw);
-    if origin.is_empty() {
-        "[REDACTED]".to_string()
-    } else {
-        origin
     }
 }
 

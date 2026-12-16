@@ -85,21 +85,21 @@ vi.mock("@/composables/useLogs/usePatterns", () => ({
   patternsState: { value: { patterns: null, loading: false, error: null, lastQuery: null } },
 }));
 
-vi.mock("@/plugins/traces/metrics/TracesAnalysisDashboard.vue", () => ({
+vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
   __esModule: true,
   default: {
-    name: "TracesAnalysisDashboard",
+    name: "LogsDrillDown",
     props: {
-      embedded: Boolean,
       streamName: null,
       streamType: null,
-      timeRange: null,
-      rateFilter: null,
+      range: null,
       baseFilter: null,
-      streamFields: null,
-      logSamples: null,
-      analysisType: null,
-      availableAnalysisTypes: null,
+      fields: null,
+      samples: null,
+      pinned: null,
+      selection: null,
+      preset: null,
+      runKey: Number,
     },
     template: '<div data-test="drill-down-dashboard-stub" />',
   },
@@ -156,6 +156,13 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
     await router.replace({ path: router.currentRoute.value.path, query: {} });
   });
 
+  it("the stream-list skeleton clears once the first load ends, even when no list arrived", async () => {
+    await land({}, { auto_query_enabled: true, query_on_stream_selection: true });
+    wrapper.vm.searchObj.data.streamResults = {};
+    await nextTick();
+    expect(wrapper.vm.streamListPending).toBe(false);
+  });
+
   it("#14759: Auto Run off restores the last stream and runs nothing", async () => {
     localStorage.setItem("oo_toggle_auto_run", "false");
     localStorage.setItem(`oo_logs_selected_stream_logs_${org}`, '["k8s_json"]');
@@ -193,6 +200,16 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
     saveLogsStreamType(org, "traces");
     await land({}, { auto_query_enabled: true, query_on_stream_selection: true, features });
     expect(wrapper.vm.searchObj.data.stream.streamType).toBe(type);
+  });
+
+  it("#17289: a stream_type in the URL applies to that visit only and is not remembered", async () => {
+    const aqe = { auto_query_enabled: true, query_on_stream_selection: true };
+    await land({ stream_type: "traces" }, aqe);
+    expect(wrapper.vm.searchObj.data.stream.streamType).toBe("traces");
+    expect(localStorage.getItem(`oo_logs_stream_type_${org}`)).toBeNull();
+    wrapper.unmount();
+    await land({}, aqe);
+    expect(wrapper.vm.searchObj.data.stream.streamType).toBe("logs");
   });
 
   it("AQE=false: no restore and no preselect, as today", async () => {

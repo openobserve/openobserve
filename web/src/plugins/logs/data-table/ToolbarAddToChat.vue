@@ -15,14 +15,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <O2AIContextAddBtn @send-to-ai-chat="addDoorToChat(door(), userOrgKey, toolbarCell())" />
+  <O2AIContextAddBtn :label="label" @send-to-ai-chat="add" />
 </template>
 
 <script setup lang="ts">
 import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
+import type { I18nText } from "@/types/i18n";
 import { addDoorToChat, useToolbarInvoker, type ChatDoor } from "@/plugins/logs/logsDoors";
 
-defineProps<{ door: () => ChatDoor; userOrgKey?: string | null }>();
+const props = defineProps<{ door: () => ChatDoor; label: I18nText; userOrgKey?: string | null }>();
+const emit = defineEmits<{ addToChat: [] }>();
 
 const toolbarCell = useToolbarInvoker();
+
+// Emitted after the add, which reads the focused control first; the host may then close its toolbar.
+function add() {
+  void addDoorToChat(props.door(), props.userOrgKey, toolbarCell());
+  emit("addToChat");
+}
 </script>

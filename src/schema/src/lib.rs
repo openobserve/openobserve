@@ -66,6 +66,8 @@ const SCHEMA_CONFORMANCE_FAILED: &str = "schema_conformance_failed";
 const STREAM_NAME_TOO_LONG: &str = "stream_name_too_long";
 /// Shared by both ingestion-window discard messages and the test for them.
 const WINDOW_DISCARD_MARKER: &str = " data can be ingested. Data discarded.";
+#[cfg(feature = "enterprise")]
+const INGESTION_ACTOR: &str = "ingestion";
 
 /// True when this error is an ingestion-window POLICY drop rather than a record
 /// that could not be prepared.
@@ -214,7 +216,7 @@ async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type
     }
     let cache_key = format!("{org_id}/{stream_type}/{stream_name}");
     let settings = unwrap_stream_settings(&schema).unwrap_or_default();
-    if (settings.store_original_data || settings.index_original_data)
+    if settings.store_original_data
         && let dashmap::Entry::Vacant(entry) = STREAM_RECORD_ID_GENERATOR.entry(cache_key.clone())
     {
         entry.insert(SnowflakeIdGenerator::new(
@@ -267,18 +269,21 @@ fn validate_stream_settings(
         ));
     }
 
+    let default_days = get_config().compact.data_retention.for_type(stream_type);
+    if config::meta::telemetry_advisor::retention_too_short(
+        stream_name,
+        settings.data_retention,
+        default_days,
+    ) {
+        return Err(StreamSettingsError::BadRequest(format!(
+            "data_retention of {stream_name} must be at least {} days, the longest Telemetry Advisor window plus a margin",
+            config::meta::telemetry_advisor::RETENTION_DAYS
+        )));
+    }
+
     #[cfg(feature = "enterprise")]
     if org_id == META_ORG_ID && stream_name == USAGE_STREAM && settings.data_retention < 32 {
         settings.data_retention = 0;
-    }
-
-    if settings.index_original_data {
-        settings.store_original_data = true;
-    }
-    if settings.index_original_data && settings.index_all_values {
-        return Err(StreamSettingsError::BadRequest(
-            "index_original_data & index_all_values cannot be true at the same time".to_string(),
-        ));
     }
 
     Ok(())
@@ -340,32 +345,7 @@ async fn persist_stream_settings(
         .map(|partition| partition.field.clone())
         .collect::<HashSet<_>>();
 
-    let strict_reserved = [TIMESTAMP_COL_NAME, cfg.common.column_all.as_str()];
-    let no_search_reserved = [ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME];
-    for &reserved in strict_reserved.iter().chain(no_search_reserved.iter()) {
-        if index_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for secondary index"
-            )));
-        }
-        if bloom_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for bloom filter"
-            )));
-        }
-        if pk_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used as partition key"
-            )));
-        }
-    }
-    for &reserved in &strict_reserved {
-        if fts_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for full text search"
-            )));
-        }
-    }
+    refuse_reserved_fields(&settings)?;
 
     if let Some(name) = fts_set.intersection(&index_set).next() {
         return Err(StreamSettingsError::BadRequest(format!(
@@ -464,6 +444,55 @@ fn uds_fields_to_save(
     fields
 }
 
+/// `None` when user-defined schema stays as it was: under the limit, already on, or not saved.
+async fn auto_enable_uds(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    settings: &StreamSettings,
+    current: Option<&Schema>,
+    limit: usize,
+) -> Option<StreamSettings> {
+    if limit == 0
+        || !stream_type.support_uds()
+        || !settings.defined_schema_fields.is_empty()
+        || schema.fields().len() <= limit
+    {
+        return None;
+    }
+    let mut candidate = settings.clone();
+    candidate.defined_schema_fields =
+        auto_uds_fields(stream_type, settings, schema, current, limit)
+            .into_iter()
+            .collect();
+    match save_stream_settings_with_schema(org_id, stream_name, stream_type, schema, candidate)
+        .await
+    {
+        Ok(saved) => {
+            // The server switches it on past the limit, so the ingesting caller is not its actor.
+            #[cfg(feature = "enterprise")]
+            record_as_ingestion(audit::Change {
+                reason: Some(format!(
+                    "user-defined schema switched on: {} fields > {limit}",
+                    schema.fields().len()
+                )),
+                ..audit::Change::new(
+                    org_id,
+                    config::meta::audit::ObjectType::StreamSettings,
+                    &format!("{stream_type}/{stream_name}"),
+                    config::meta::audit::ChangeAction::Update,
+                )
+            });
+            Some(saved.settings)
+        }
+        Err(e) => {
+            log::warn!("skip auto UDS settings [{org_id}/{stream_type}/{stream_name}]: {e}");
+            None
+        }
+    }
+}
+
 fn auto_uds_fields(
     stream_type: StreamType,
     settings: &StreamSettings,
@@ -553,11 +582,9 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
     }
 
     if !settings.index_fields_updated_at.is_empty() {
-        let indexed = settings
-            .full_text_search_keys
-            .iter()
-            .chain(settings.index_fields.iter())
-            .cloned()
+        let indexed = get_stream_setting_fts_fields(&Some(&*settings))
+            .into_iter()
+            .chain(settings.index_fields.iter().cloned())
             .collect::<HashSet<_>>();
         settings
             .index_fields_updated_at
@@ -565,9 +592,111 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
     }
 }
 
+fn refuse_reserved_fields(
+    settings: &StreamSettings,
+) -> std::result::Result<(), StreamSettingsError> {
+    let cfg = get_config();
+    let reserved_fields = [
+        TIMESTAMP_COL_NAME,
+        cfg.common.column_all.as_str(),
+        ALL_VALUES_COL_NAME,
+        ORIGINAL_DATA_COL_NAME,
+    ];
+    for reserved in reserved_fields {
+        let lists = |fields: &[String]| fields.iter().any(|field| field == reserved);
+        let usage = if lists(&settings.index_fields) {
+            "be used for secondary index"
+        } else if lists(&settings.bloom_filter_fields) {
+            "be used for bloom filter"
+        } else if settings.partition_keys.iter().any(|p| p.field == reserved) {
+            "be used as partition key"
+        } else if lists(&settings.full_text_search_keys) {
+            // `_all_values` is searched through `index_all_values` alone, and `_original` never is.
+            "be used for full text search"
+        } else {
+            continue;
+        };
+        return Err(StreamSettingsError::BadRequest(format!(
+            "field [{reserved}] is reserved and cannot {usage}"
+        )));
+    }
+    Ok(())
+}
+
 fn dedup_preserve_order(values: &mut Vec<String>) {
     let mut seen = HashSet::new();
     values.retain(|value| seen.insert(value.clone()));
+}
+
+/// The change row of an ingestion merge that created a stream or retyped one of its fields.
+#[cfg(feature = "enterprise")]
+fn record_schema_change(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    change: infra::schema::MergeChange,
+    delta: &[Field],
+    before: Option<&Schema>,
+) {
+    use config::meta::audit::{ChangeAction, ObjectType};
+    use infra::schema::MergeChange;
+
+    let (action, reason) = match change {
+        MergeChange::Unchanged => return,
+        MergeChange::Created => (ChangeAction::Create, "created by ingestion".to_string()),
+        // Routine ingestion adds fields all the time; only a retyped field is a change.
+        MergeChange::Updated => match schema_change_reason(before, delta) {
+            Some(reason) => (ChangeAction::Update, reason),
+            None => return,
+        },
+    };
+    record_as_ingestion(audit::Change {
+        reason: Some(reason),
+        ..audit::Change::new(
+            org_id,
+            ObjectType::Stream,
+            &format!("{stream_type}/{stream_name}"),
+            action,
+        )
+    });
+}
+
+/// Keeps the scope's trace as `caused_by`; a replay scope still records nothing.
+#[cfg(feature = "enterprise")]
+fn record_as_ingestion(change: audit::Change<'_>) {
+    use config::meta::audit::{AUDIT_CTX, AuditCtx, audit_ctx};
+
+    let trace_id = match audit_ctx::current() {
+        Some(ctx) if ctx.replay => return audit::record_change(change),
+        ctx => ctx.map(|ctx| ctx.trace_id).unwrap_or_default(),
+    };
+    AUDIT_CTX.sync_scope(
+        std::cell::RefCell::new(AuditCtx::job(INGESTION_ACTOR, trace_id)),
+        || audit::record_change(change),
+    );
+}
+
+/// "N type changes (x: Utf8→Int64, ...)" naming at most five; None when no field changed type.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn schema_change_reason(before: Option<&Schema>, delta: &[Field]) -> Option<String> {
+    const NAMED: usize = 5;
+    // A `zo_cast` field keeps its stored type; only the incoming values are cast.
+    let retyped: Vec<String> = delta
+        .iter()
+        .filter(|f| !f.metadata().contains_key("zo_cast"))
+        .map(
+            |f| match before.and_then(|b| b.field_with_name(f.name()).ok()) {
+                Some(old) => format!("{}: {}→{}", f.name(), old.data_type(), f.data_type()),
+                None => format!("{}: →{}", f.name(), f.data_type()),
+            },
+        )
+        .collect();
+    if retyped.is_empty() {
+        return None;
+    }
+    let more = if retyped.len() > NAMED { ", ..." } else { "" };
+    let named = retyped[..retyped.len().min(NAMED)].join(", ");
+    Some(format!("{} type changes ({named}{more})", retyped.len()))
 }
 
 pub async fn check_for_schema(
@@ -615,23 +744,20 @@ pub async fn check_for_schema(
         if !is_schema_changed {
             // check defined_schema_fields
             let stream_setting = unwrap_stream_settings(schema.schema());
-            let (defined_schema_fields, need_original, index_original_data, index_all_values) =
-                match stream_setting {
-                    Some(s) => (
-                        s.defined_schema_fields,
-                        s.store_original_data,
-                        s.index_original_data,
-                        s.index_all_values,
-                    ),
-                    None => (Vec::new(), false, false, false),
-                };
+            let (defined_schema_fields, need_original, index_all_values) = match stream_setting {
+                Some(s) => (
+                    s.defined_schema_fields,
+                    s.store_original_data,
+                    s.index_all_values,
+                ),
+                None => (Vec::new(), false, false),
+            };
             if !defined_schema_fields.is_empty() {
                 let schema = generate_schema_for_defined_schema_fields(
                     stream_type,
                     schema,
                     &defined_schema_fields,
                     need_original,
-                    index_original_data,
                     index_all_values,
                 );
                 stream_schema_map.insert(stream_name.to_string(), schema);
@@ -756,7 +882,7 @@ pub async fn handle_diff_schema(
         } else {
             inferred_schema
         };
-        match db::schema::merge(
+        match db::schema::merge_with_change(
             org_id,
             stream_name,
             stream_type,
@@ -788,9 +914,22 @@ pub async fn handle_diff_schema(
         );
         return Err(e);
     }
-    let Some((mut final_schema, field_datatype_delta)) = ret else {
+    let Some((mut final_schema, field_datatype_delta, change)) = ret else {
         return Ok(None);
     };
+    #[cfg(feature = "enterprise")]
+    record_schema_change(
+        org_id,
+        stream_type,
+        stream_name,
+        change,
+        &field_datatype_delta,
+        stream_schema_map
+            .get(stream_name)
+            .map(|s| s.schema().as_ref()),
+    );
+    #[cfg(not(feature = "enterprise"))]
+    let _ = change;
 
     if is_new {
         db::authz::set_ownership(org_id, stream_type.as_str(), Authz::new(stream_name)).await;
@@ -801,44 +940,25 @@ pub async fn handle_diff_schema(
     let mut defined_schema_fields = stream_setting.defined_schema_fields.clone();
 
     if cfg.common.allow_user_defined_schemas
-        && cfg.limit.schema_max_fields_to_enable_uds > 0
-        && stream_type.support_uds()
-        && defined_schema_fields.is_empty()
-        && final_schema.fields().len() > cfg.limit.schema_max_fields_to_enable_uds
-    {
-        let uds_fields = auto_uds_fields(
-            stream_type,
-            &stream_setting,
-            &final_schema,
-            stream_schema_map
-                .get(stream_name)
-                .map(|schema| schema.schema().as_ref()),
-            cfg.limit.schema_max_fields_to_enable_uds,
-        );
-
-        let mut candidate_settings = stream_setting.clone();
-        candidate_settings.defined_schema_fields = uds_fields.into_iter().collect();
-        match save_stream_settings_with_schema(
+        && let Some(saved) = auto_enable_uds(
             org_id,
             stream_name,
             stream_type,
             &final_schema,
-            candidate_settings,
+            &stream_setting,
+            stream_schema_map
+                .get(stream_name)
+                .map(|schema| schema.schema().as_ref()),
+            cfg.limit.schema_max_fields_to_enable_uds,
         )
         .await
-        {
-            Ok(saved) => {
-                stream_setting = saved.settings;
-                defined_schema_fields = stream_setting.defined_schema_fields.clone();
-                final_schema.metadata.insert(
-                    "settings".to_string(),
-                    json::to_string(&stream_setting).unwrap(),
-                );
-            }
-            Err(e) => {
-                log::warn!("skip auto UDS settings [{org_id}/{stream_type}/{stream_name}]: {e}");
-            }
-        }
+    {
+        stream_setting = saved;
+        defined_schema_fields = stream_setting.defined_schema_fields.clone();
+        final_schema.metadata.insert(
+            "settings".to_string(),
+            json::to_string(&stream_setting).unwrap(),
+        );
     }
 
     // update node cache
@@ -847,9 +967,8 @@ pub async fn handle_diff_schema(
     infra::schema::insert_latest(&mut w, cache_key.clone(), final_schema.clone());
     drop(w);
     let need_original = stream_setting.store_original_data;
-    let index_original_data = stream_setting.index_original_data;
     let index_all_values = stream_setting.index_all_values;
-    if (need_original || index_original_data)
+    if need_original
         && let dashmap::Entry::Vacant(entry) = STREAM_RECORD_ID_GENERATOR.entry(cache_key.clone())
     {
         entry.insert(SnowflakeIdGenerator::new(
@@ -864,7 +983,6 @@ pub async fn handle_diff_schema(
         &final_schema,
         &defined_schema_fields,
         need_original,
-        index_original_data,
         index_all_values,
     );
     stream_schema_map.insert(stream_name.to_string(), final_schema);
@@ -888,7 +1006,6 @@ pub fn generate_schema_for_defined_schema_fields(
     schema: &SchemaCache,
     fields: &[String],
     need_original: bool,
-    index_original_data: bool,
     index_all_values: bool,
 ) -> SchemaCache {
     if fields.is_empty() || schema.fields_map().len() < fields.len() + 10 {
@@ -904,7 +1021,7 @@ pub fn generate_schema_for_defined_schema_fields(
         fields.insert(O2_INGEST_TS_COL_NAME.to_string());
     }
     fields.insert(cfg.common.column_all.to_string());
-    if need_original || index_original_data {
+    if need_original {
         fields.insert(ID_COL_NAME.to_string());
         fields.insert(ORIGINAL_DATA_COL_NAME.to_string());
     }
@@ -1088,6 +1205,41 @@ mod tests {
     use arrow_schema::DataType;
     use config::meta::stream::StreamPartition;
 
+    #[test]
+    fn advisor_streams_refuse_a_retention_below_the_seeded_floor() {
+        use config::meta::telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS};
+        let validate = |stream: &str, days: i64| {
+            let mut settings = StreamSettings {
+                data_retention: days,
+                ..Default::default()
+            };
+            validate_stream_settings("acme", stream, StreamType::Logs, &mut settings)
+        };
+        let refused = validate(FACTS_STREAM, RETENTION_DAYS - 1).unwrap_err();
+        assert!(matches!(refused, StreamSettingsError::BadRequest(_)));
+        assert!(validate(FACTS_STREAM, RETENTION_DAYS).is_ok());
+        assert!(validate("default", 1).is_ok());
+    }
+
+    #[test]
+    fn test_reserved_fields_are_refused_as_full_text_search_keys() {
+        for reserved in [
+            ORIGINAL_DATA_COL_NAME,
+            ALL_VALUES_COL_NAME,
+            TIMESTAMP_COL_NAME,
+        ] {
+            let settings = StreamSettings {
+                full_text_search_keys: vec![reserved.to_string()],
+                ..Default::default()
+            };
+            let refused = refuse_reserved_fields(&settings);
+            assert!(
+                matches!(refused, Err(StreamSettingsError::BadRequest(ref m)) if m.contains("full text search")),
+                "{reserved}: {refused:?}"
+            );
+        }
+    }
+
     use super::*;
 
     /// The predicate that lets a caller keep reporting success for the rest of a
@@ -1120,6 +1272,33 @@ mod tests {
             assert!(err.to_string().ends_with("Data discarded."), "{err}");
         }
         assert!(check_stream_key_len("org", StreamType::Logs, "s").is_ok());
+    }
+
+    #[test]
+    fn all_values_is_a_derived_fts_field() {
+        let mut settings = StreamSettings {
+            full_text_search_keys: vec!["custom".into()],
+            index_all_values: true,
+            index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), 100)].into_iter().collect(),
+            ..Default::default()
+        };
+        normalize_stream_settings(&mut settings);
+        assert_eq!(settings.full_text_search_keys, ["custom"]);
+        assert_eq!(
+            settings.index_fields_updated_at.get(ALL_VALUES_COL_NAME),
+            Some(&100)
+        );
+        assert!(refuse_reserved_fields(&settings).is_ok());
+
+        let mut illegal = settings.clone();
+        illegal
+            .full_text_search_keys
+            .push(ALL_VALUES_COL_NAME.into());
+        assert!(refuse_reserved_fields(&illegal).is_err());
+
+        settings.index_all_values = false;
+        normalize_stream_settings(&mut settings);
+        assert!(settings.index_fields_updated_at.is_empty());
     }
 
     #[test]
@@ -1278,7 +1457,6 @@ mod tests {
             &schema,
             &defined_fields,
             true,
-            false,
             true,
         );
         let names: Vec<_> = result
@@ -1333,7 +1511,6 @@ mod tests {
                 &defined_fields,
                 false,
                 false,
-                false,
             )
             .schema()
             .fields()
@@ -1382,7 +1559,6 @@ mod tests {
             &defined_fields,
             false,
             false,
-            false,
         );
         assert!(
             non_llm_result
@@ -1395,7 +1571,6 @@ mod tests {
             StreamType::Traces,
             &schema_for(true),
             &defined_fields,
-            false,
             false,
             false,
         );
@@ -1558,6 +1733,8 @@ mod tests {
         let mut map: HashMap<String, SchemaCache> = HashMap::new();
 
         map.insert(stream_name.to_string(), SchemaCache::new(schema));
+        #[cfg(feature = "enterprise")]
+        let capture = audit::capture_changes();
         let (result, _) = check_for_schema(
             org_name,
             stream_name,
@@ -1570,6 +1747,56 @@ mod tests {
         .await
         .unwrap();
         assert!(!result.is_schema_changed);
+        #[cfg(feature = "enterprise")]
+        assert!(
+            capture.take().is_empty(),
+            "an unchanged schema records nothing"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn ingestion_records_only_a_created_stream_or_a_retyped_field_as_itself() {
+        use config::meta::audit::{AUDIT_CTX, AuditCtx, ChangeAction, Channel};
+        use infra::schema::MergeChange::{Created, Updated};
+
+        let before = Schema::new(vec![Field::new("x", DataType::Int32, true)]);
+        let widened = [Field::new("x", DataType::Int64, true)];
+        let cast = HashMap::from([("zo_cast".to_string(), "true".to_string())]);
+        let cast = [Field::new("x", DataType::Int32, true).with_metadata(cast)];
+        let update = (ChangeAction::Update, "1 type changes (x: Int32→Int64)");
+        let create = (ChangeAction::Create, "created by ingestion");
+        let cases: [(&str, _, &[Field], _); 4] = [
+            ("new fields or metadata only", Updated, &[], None),
+            ("cast to the stored type", Updated, &cast, None),
+            ("retyped field", Updated, &widened, Some(update)),
+            ("created", Created, &[], Some(create)),
+        ];
+        let capture = audit::capture_changes();
+        for (name, change, delta, want) in cases {
+            let user = AuditCtx::user("alice@acme.io", Channel::Api, "req-1");
+            AUDIT_CTX.sync_scope(std::cell::RefCell::new(user), || {
+                record_schema_change("acme", StreamType::Logs, "s", change, delta, Some(&before))
+            });
+            let got: Vec<_> = capture
+                .take()
+                .into_iter()
+                .map(|row| {
+                    let (who, v2) = (row.user_email, row.v2);
+                    (v2.action, v2.reason, who, v2.caused_by)
+                })
+                .collect();
+            let want = want.map(|(action, reason)| {
+                let who = "job:ingestion".to_string();
+                (
+                    Some(action),
+                    Some(reason.to_string()),
+                    who,
+                    Some("req-1".to_string()),
+                )
+            });
+            assert_eq!(got, Vec::from_iter(want), "{name}");
+        }
     }
 
     /// The loser of a create race must adopt the winner's schema, not keep its empty one.
@@ -1688,6 +1915,68 @@ mod tests {
 
         assert!(changed);
         assert_eq!(delta.len(), 1);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn user_defined_schema_switches_on_once_past_the_limit_with_its_change_row() {
+        use config::meta::audit::{ActorKind, AuditCtx, ChangeAction, Channel, audit_ctx};
+
+        infra::db::create_table().await.unwrap();
+        let (org, name) = ("uds_org", format!("uds_{}", now_micros()));
+        let schema = Schema::new(
+            ["_timestamp", "a", "b"]
+                .map(|name| Field::new(name, DataType::Utf8, true))
+                .to_vec(),
+        );
+        db::schema::merge(org, &name, StreamType::Logs, &schema, None)
+            .await
+            .unwrap();
+        let switch = |settings, limit| {
+            auto_enable_uds(org, &name, StreamType::Logs, &schema, settings, None, limit)
+        };
+
+        let capture = audit::capture_changes();
+        let off = StreamSettings::default();
+        let principal = AuditCtx::user("alice@acme.io", Channel::Api, "req-1");
+        let on = audit_ctx::scope(principal, switch(&off, 2))
+            .await
+            .expect("3 fields > 2");
+        assert!(!on.defined_schema_fields.is_empty());
+        let rows = capture.take();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.v2.object_type.as_deref(),
+                    r.v2.object_id.as_deref(),
+                    r.v2.action,
+                )
+            })
+            .collect();
+        let id = format!("logs/{name}");
+        let update = Some(ChangeAction::Update);
+        assert_eq!(got, [(Some("stream_settings"), Some(id.as_str()), update)]);
+        let row = &rows[0];
+        let reason = "user-defined schema switched on: 3 fields > 2";
+        assert_eq!(row.v2.reason.as_deref(), Some(reason));
+        assert_eq!(
+            (row.v2.actor_kind, row.user_email.as_str(), row.v2.channel),
+            (
+                Some(ActorKind::Job),
+                "job:ingestion",
+                Some(Channel::Internal)
+            ),
+            "an HTTP ingest's switch-on is still the server's"
+        );
+        assert_eq!(row.v2.caused_by.as_deref(), Some("req-1"));
+        for (settings, limit) in [(&off, 3), (&on, 2)] {
+            assert!(switch(settings, limit).await.is_none(), "{limit}");
+        }
+        assert!(
+            capture.take().is_empty(),
+            "a stream that stays as it was records nothing"
+        );
     }
 
     #[tokio::test]

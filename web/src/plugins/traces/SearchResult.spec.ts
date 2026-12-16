@@ -605,18 +605,33 @@ describe("SearchResult", () => {
     });
   });
 
-  describe("comparison relays", () => {
-    it("should relay the comparison's editor-filter-run as metrics:editor-filter-run", async () => {
+  describe("Drill down relays", () => {
+    it("should relay Drill down's editor-filter-run as metrics:editor-filter-run", async () => {
       const dashboard = wrapper.findComponent('[data-test="traces-metrics-dashboard"]');
       await dashboard.vm.$emit("editor-filter-run", "(a = '1') and b = '2'");
       expect(wrapper.emitted("metrics:editor-filter-run")).toEqual([["(a = '1') and b = '2'"]]);
     });
 
-    it("should open the comparison through the metrics dashboard", () => {
-      const openComparison = vi.fn();
-      wrapper.vm.metricsDashboardRef = { openComparison };
-      wrapper.vm.openComparison();
-      expect(openComparison).toHaveBeenCalledTimes(1);
+    it("should relay Show spans, Group by, the stream pick and the analysis state", async () => {
+      const dashboard = wrapper.findComponent('[data-test="traces-metrics-dashboard"]');
+      await dashboard.vm.$emit("show-spans", "a = '1'");
+      await dashboard.vm.$emit("group-by", "service_name");
+      await dashboard.vm.$emit("request:stream-change", "other");
+      await dashboard.vm.$emit("drill-down-analyzing", true);
+      expect(wrapper.emitted("metrics:show-spans")).toEqual([["a = '1'"]]);
+      expect(wrapper.emitted("metrics:group-by")).toEqual([["service_name"]]);
+      expect(wrapper.emitted("request:stream-change")).toEqual([["other"]]);
+      expect(wrapper.emitted("drill-down-analyzing")).toEqual([[true]]);
+    });
+
+    it("should open and cancel Drill down through the metrics dashboard", () => {
+      const openDrillDown = vi.fn();
+      const cancelDrillDown = vi.fn();
+      wrapper.vm.metricsDashboardRef = { openDrillDown, cancelDrillDown };
+      wrapper.vm.openDrillDown();
+      wrapper.vm.cancelDrillDown();
+      expect(openDrillDown).toHaveBeenCalledTimes(1);
+      expect(cancelDrillDown).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -822,6 +837,11 @@ describe("SearchResult", () => {
         "open-group",
         "update:scope",
         "update:groupBy",
+        "drill-down-analyzing",
+        "drill-down-active",
+        "metrics:show-spans",
+        "metrics:group-by",
+        "request:stream-change",
       ];
 
       expect(wrapper.vm.$options.emits).toEqual(expectedEmits);
@@ -1099,6 +1119,37 @@ describe("SearchResult in a kept-alive page", () => {
       (mockSearchObj.meta as any).sqlMode = false;
       (mockSearchObj.meta as any).searchMode = undefined;
       (mockSearchObj.data as any).queryResults = original;
+    });
+
+    it("shows the skeleton, not the GROUP BY's row count, while a SELECT * loads", async () => {
+      await showResults(
+        `SELECT service_name, count(*) AS n FROM "default" GROUP BY service_name`,
+        [1, 2, 3, 4, 5].map((n) => ({ service_name: `s${n}`, n })),
+      );
+      mockSearchObj.loading = true;
+      (mockSearchObj.data as any).queryResults = { hits: [], sql: `SELECT * FROM "default"` };
+      await flushPromises();
+      const badge = wrapper.find('[data-test="traces-count-badge"]');
+      expect(badge.find('[data-test="traces-count-skeleton"]').exists()).toBe(true);
+      expect(badge.text()).not.toContain("5");
+      mockSearchObj.loading = false;
+    });
+
+    it("shows the skeleton, not the last GROUP BY's row count, while another GROUP BY loads", async () => {
+      await showResults(
+        `SELECT service_name, count(*) AS n FROM "default" GROUP BY service_name`,
+        [1, 2, 3, 4, 5].map((n) => ({ service_name: `s${n}`, n })),
+      );
+      mockSearchObj.loading = true;
+      (mockSearchObj.data as any).queryResults = {
+        hits: [],
+        sql: `SELECT operation_name, count(*) AS n FROM "default" GROUP BY operation_name`,
+      };
+      await flushPromises();
+      const chip = wrapper.find('[data-test="traces-sql-rows-count"]');
+      expect(chip.find('[data-test="traces-sql-rows-count-skeleton"]').exists()).toBe(true);
+      expect(chip.text()).not.toContain("5");
+      mockSearchObj.loading = false;
     });
 
     it("offers no Columns button over a SQL result table", async () => {
@@ -1422,6 +1473,14 @@ describe("SearchResult in a kept-alive page", () => {
       expect(sqlTable().props("capNote")).toBe("First 1 row");
     });
 
+    it("states no cap for EXPLAIN, whose plan rows are not the LIMIT's rows", async () => {
+      await showResults(`EXPLAIN SELECT service_name FROM "default" LIMIT 1`, [
+        { plan_type: "logical_plan", plan: "Limit: fetch=1" },
+        { plan_type: "physical_plan", plan: "GlobalLimitExec: fetch=1" },
+      ]);
+      expect(sqlTable().props("capNote")).toBe("");
+    });
+
     it("states no cap below the LIMIT, without one, or while loading", async () => {
       await showResults(BIG_TRACES, [{ trace_id: "a", first_seen: 1, spans: 2 }]);
       expect(sqlTable().props("capNote")).toBe("");
@@ -1458,6 +1517,9 @@ describe("SearchResult in a kept-alive page", () => {
     });
 
     it("offers str_match after a match_all query returns no rows, and runs the rewrite", async () => {
+      (mockSearchObj.data as any).editorValue =
+        `SELECT * FROM "default"\nWHERE match_all('PlaceOrder')`;
+      await wrapper.setProps({ hasFullTextFields: false });
       await showResults(`SELECT * FROM "default"\nWHERE match_all('PlaceOrder')`, []);
       const empty = wrapper.find('[data-test="traces-sql-match-all-empty"]');
       expect(empty.exists()).toBe(true);
@@ -1468,6 +1530,33 @@ describe("SearchResult in a kept-alive page", () => {
       expect(wrapper.emitted("run-sql")?.[0]).toEqual([
         `SELECT * FROM "default"\nWHERE str_match(operation_name, 'PlaceOrder')`,
       ]);
+    });
+
+    it("rewrites the editor text, so text typed after the match_all run is kept", async () => {
+      const ran = `SELECT * FROM "default" WHERE match_all('zzz')`;
+      (mockSearchObj.data as any).editorValue = `${ran} LIMIT 3`;
+      await showResults(ran, []);
+      await wrapper.find('[data-test="traces-sql-match-all-fix-card"]').trigger("click");
+      expect(wrapper.emitted("run-sql")?.[0]?.[0]).toBe(
+        `SELECT * FROM "default" WHERE str_match(operation_name, 'zzz') LIMIT 3`,
+      );
+    });
+
+    it("does not blame full-text fields when the stream has some", async () => {
+      (mockSearchObj.data as any).editorValue = `SELECT * FROM "default" WHERE match_all('zzz')`;
+      await wrapper.setProps({ hasFullTextFields: true });
+      await showResults(`SELECT * FROM "default" WHERE match_all('zzz')`, []);
+      const empty = wrapper.find('[data-test="traces-sql-match-all-empty"]');
+      expect(empty.text()).not.toContain("no populated full-text fields");
+      expect(empty.text()).toContain("Nothing matched this query in the selected window.");
+    });
+
+    it("names no cause while the stream's full-text fields are unknown", async () => {
+      (mockSearchObj.data as any).editorValue = `SELECT * FROM "default" WHERE match_all('zzz')`;
+      await wrapper.setProps({ hasFullTextFields: null });
+      await showResults(`SELECT * FROM "default" WHERE match_all('zzz')`, []);
+      const empty = wrapper.find('[data-test="traces-sql-match-all-empty"]');
+      expect(empty.text()).not.toContain("no populated full-text fields");
     });
 
     it("keeps the usual empty state for a query without match_all", async () => {

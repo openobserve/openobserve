@@ -19,11 +19,15 @@
 // macOS ld cannot encode compact-unwind offsets for a binary this size; harmless here.
 #![allow(linker_messages)]
 
-use std::sync::{Arc, Mutex};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Router,
     body::Body,
+    extract::ConnectInfo,
     http::{Request, StatusCode},
     middleware,
     routing::get,
@@ -64,10 +68,13 @@ fn app() -> Router {
 async fn drain() -> Vec<Value> {
     let rows = Arc::new(Mutex::new(vec![]));
     let sink = rows.clone();
-    auditor::publish_existing_audits("_meta", move |req| async move {
-        let batch: Vec<Value> = serde_json::from_slice(&req.data.expect("audit rows").data)?;
-        sink.lock().unwrap().extend(batch);
-        Ok(Default::default())
+    auditor::publish_existing_audits("_meta", |req, _| {
+        let sink = sink.clone();
+        async move {
+            let batch: Vec<Value> = serde_json::from_slice(&req.data.expect("audit rows").data)?;
+            sink.lock().unwrap().extend(batch);
+            Ok(Default::default())
+        }
     })
     .await;
     std::mem::take(&mut *rows.lock().unwrap())
@@ -90,6 +97,7 @@ async fn the_audit_middleware_records_client_metadata_and_403s_but_not_401s() {
         Request::get("/default/things")
             .header("x-real-ip", "198.51.100.7")
             .header("user-agent", "AuditTest/1.0")
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4000))))
             .body(Body::empty())
             .unwrap(),
     )

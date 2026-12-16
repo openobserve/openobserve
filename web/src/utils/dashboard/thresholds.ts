@@ -522,8 +522,12 @@ export const applyLineAreaThresholds = (options: any, panelSchema: any): void =>
       });
     }
   });
+  const overrides = createSeriesOverrideLookup(config, () => options.series);
+  // Per-series steps resolve like every override, so a query-numbered series keeps its saved steps.
+  const thresholdsOf = (name: string) =>
+    normalizeThresholds(overrides.get(name)?.thresholds) ?? normalizeThresholds(config?.thresholds);
   const withSteps = targets
-    .map((target) => ({ ...target, thresholds: getSeriesThresholds(config, target.name) }))
+    .map((target) => ({ ...target, thresholds: thresholdsOf(target.name) }))
     .filter((target): target is typeof target & { thresholds: Thresholds } => !!target.thresholds);
   if (withSteps.length === 0) return;
 
@@ -539,7 +543,6 @@ export const applyLineAreaThresholds = (options: any, panelSchema: any): void =>
     }
     return percentRange;
   };
-  const overrides = createSeriesOverrideLookup(config);
   const areaFillOpacity =
     getAreaFillOpacity(panelSchema.type, config) ??
     chartNumber("--chart-area-fill-bottom-opacity", 0.4);
@@ -581,7 +584,7 @@ export const applyLineAreaThresholds = (options: any, panelSchema: any): void =>
       formatUnitValue(getUnitValue(value, unit.unit, unit.unitCustom, unit.decimals));
     // Series sharing the same steps and unit on one grid get one set of lines, not one each.
     const setKey = `${gridKey}|${JSON.stringify(resolved)}|${JSON.stringify(unit)}`;
-    const ownLimits = !!normalizeThresholds(resolveSeriesOverride(config, name)?.thresholds);
+    const ownLimits = !!normalizeThresholds(overrides.get(name)?.thresholds);
     if (drawnSets.has(setKey)) {
       ownerLines.get(setKey)?.names.add(String(overrides.displayName(name)));
       continue;

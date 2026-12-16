@@ -47,8 +47,7 @@ use {
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
-#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
     /// One of observed, seeded, bound, pending_remap, retired.
     pub state: Option<String>,
@@ -56,7 +55,7 @@ pub struct ListQuery {
 }
 
 /// One binding as an admin reviews it, without its account and sign-up bookkeeping.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BindingItem {
     /// The id `PUT /sso_bindings/{id}` takes; empty for a pending remap.
     pub id: String,
@@ -93,7 +92,7 @@ impl From<Binding> for BindingItem {
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct SeedRequest {
     /// Microseconds; identities Dex last saw before it (the sweep) are skipped.
     pub cutoff: i64,
@@ -103,7 +102,7 @@ pub struct SeedRequest {
     pub password_accounts: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct AllowRequest {
     pub email: String,
     pub connector_id: String,
@@ -111,13 +110,13 @@ pub struct AllowRequest {
     pub subject: String,
 }
 
-#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct SeedResponse {
     pub seeded: usize,
     pub skipped: std::collections::BTreeMap<String, usize>,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct RemapRequest {
     pub to_connector: String,
     /// Without it, every SSO user that holds no binding gets a pending remap to `to_connector`.
@@ -135,7 +134,7 @@ pub struct RemapRequest {
     pub keep_subject: bool,
 }
 
-#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct RemapResponse {
     pub pending: usize,
     pub moved: usize,
@@ -145,7 +144,7 @@ pub struct RemapResponse {
     pub account_changed: usize,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct UpdateRequest {
     /// Moves the binding to this email.
     #[serde(default)]
@@ -155,26 +154,6 @@ pub struct UpdateRequest {
     pub reinstate: bool,
 }
 
-/// ListSsoBindings
-#[utoipa::path(
-    get,
-    path = "/{org_id}/sso_bindings",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "ListSsoBindings",
-    summary = "List SSO identity bindings",
-    description = "Lists which connector and upstream account each SSO email is bound to. Instance admins only, in `_meta`.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Must be _meta"), ListQuery),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Vec<BindingItem>),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn list(
     Headers(user_email): Headers<UserEmail>,
@@ -209,29 +188,6 @@ pub async fn list(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// SeedSsoBindings
-#[utoipa::path(
-    post,
-    path = "/{org_id}/sso_bindings/seed",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "SeedSsoBindings",
-    summary = "Seed SSO identity bindings from Dex storage",
-    description = "Imports identities Dex saw since the sweep cutoff, and last saw before this build first checked SSO bindings, as seeded bindings, so no other identity can bind first. Instance admins only.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Must be _meta")),
-    request_body(content = SeedRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SeedResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 500, description = "The time this build first checked SSO bindings is not recorded or could not be read; nothing was seeded", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn seed(
     Headers(user_email): Headers<UserEmail>,
@@ -283,28 +239,6 @@ pub async fn seed(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// RemapSsoBindings
-#[utoipa::path(
-    post,
-    path = "/{org_id}/sso_bindings/remap",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "RemapSsoBindings",
-    summary = "Move SSO users to another connector",
-    description = "Adds pending bindings to `to_connector`; each user's first sign-in through it confirms the binding and retires the old one, so nobody is locked out mid-move. Instance admins only.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Must be _meta")),
-    request_body(content = RemapRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = RemapResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn remap(
     Headers(user_email): Headers<UserEmail>,
@@ -343,33 +277,6 @@ pub async fn remap(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// UpdateSsoBinding
-#[utoipa::path(
-    put,
-    path = "/{org_id}/sso_bindings/{id}",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "UpdateSsoBinding",
-    summary = "Rename or reinstate one SSO identity binding",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Must be _meta"),
-        ("id" = String, Path, description = "Binding id from the list"),
-    ),
-    request_body(content = UpdateRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "No user account has the email", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "Not found", content_type = "application/json", body = Object),
-        (status = 409, description = "The user account changed during the update", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn update(
     Headers(user_email): Headers<UserEmail>,
@@ -425,31 +332,6 @@ pub async fn update(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// AllowSsoIdentity
-#[utoipa::path(
-    post,
-    path = "/{org_id}/sso_bindings/allow",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "AllowSsoIdentity",
-    summary = "Let one SSO identity sign in as an existing account",
-    description = "Binds a connector's identity to the account with this email, such as a password account when no emailed link can be sent. The account keeps its password. Never root. Instance admins only.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Must be _meta")),
-    request_body(content = AllowRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Bad request", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "No account has this email", content_type = "application/json", body = Object),
-        (status = 409, description = "The account or the identity changed or is held elsewhere", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn allow(
     Headers(user_email): Headers<UserEmail>,
@@ -509,28 +391,6 @@ pub async fn allow(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// RepublishSsoBindings
-#[utoipa::path(
-    post,
-    path = "/{org_id}/sso_bindings/republish",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "RepublishSsoBindings",
-    summary = "Resend this region's SSO bindings to the other regions",
-    description = "Sends this region's SSO bindings, email records, tombstones and domain owners to the other regions of the super cluster. Each region applies them by version, so running it again changes nothing. Run it in each region once every region is upgraded. Instance admins only.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Must be _meta")),
-    responses(
-        (status = 200, description = "What was sent", content_type = "application/json", body = db::sso_resync::Republished),
-        (status = 400, description = "The super cluster is not enabled", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Users", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn republish(
     Headers(user_email): Headers<UserEmail>,
@@ -869,6 +729,7 @@ async fn audit_action(
         delegated: None,
         fleet_id: None,
         target,
+        v2: Default::default(),
     })
     .await;
 }

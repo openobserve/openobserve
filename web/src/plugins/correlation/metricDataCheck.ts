@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { isEqual } from "lodash-es";
 import type { StreamInfo } from "@/services/service_streams";
 import {
   metricWhereConditions,
@@ -22,7 +23,7 @@ import {
 export interface MetricDataCheckInput {
   streams: StreamInfo[];
   /** Resolves true when the stream has at least one row in scope; rejects when the probe fails. */
-  probe: (stream: StreamInfo) => Promise<boolean>;
+  probe: (stream: StreamInfo, signal: AbortSignal) => Promise<boolean>;
   concurrency?: number;
   signal?: AbortSignal;
 }
@@ -34,26 +35,34 @@ export interface MetricProbeTarget {
 
 type WhereScope = Pick<
   MetricsCorrelationConfig,
-  "matchedDimensions" | "semanticGroups" | "metricSchemas"
->;
+  "userEdits" | "semanticGroups" | "metricSchemas"
+> & {
+  /** The host trusts the served answer while the scope is the served one. */
+  trustServed?: boolean;
+};
 
 const DEFAULT_CONCURRENCY = 4;
+/** The server's own data-check budget (`has_data.rs` BUDGET); the client re-check waits no longer. */
+export const DATA_CHECK_BUDGET_MS = 2500;
 
-/** Pairs each served stream with its chart's WHERE; the server judged `has_data` on served filters only, so others are probed. */
-export function metricProbeTargets(
-  served: StreamInfo[],
-  charted: (stream: StreamInfo) => StreamInfo,
-  scope: WhereScope,
-): MetricProbeTarget[] {
-  return served.map((original) => {
-    const stream = charted(original);
+/** Pairs each stream with its chart's WHERE; the server judged `has_data` on its own filters, so an edited one is probed. */
+export function metricProbeTargets(streams: StreamInfo[], scope: WhereScope): MetricProbeTarget[] {
+  return streams.map((stream) => {
     const where = metricWhereConditions(stream, scope);
-    const servedWhere = metricWhereConditions(original, {
-      matchedDimensions: {},
-      semanticGroups: scope.semanticGroups,
-    });
-    const has_data = where === servedWhere ? original.has_data : undefined;
+    const servedWhere = metricWhereConditions(stream, { semanticGroups: scope.semanticGroups });
+    const has_data = scope.trustServed || where === servedWhere ? stream.has_data : undefined;
     return { stream: { ...stream, has_data }, where };
+  });
+}
+
+/** The streams with the server's `has_data`, kept only where it judged the same filters. */
+export function withServerDataCheck(streams: StreamInfo[], checked: StreamInfo[]): StreamInfo[] {
+  const byName = new Map(checked.map((s) => [s.stream_name, s]));
+  return streams.map((stream) => {
+    const answer = byName.get(stream.stream_name);
+    return answer && isEqual(answer.filters ?? {}, stream.filters ?? {})
+      ? { ...stream, has_data: answer.has_data }
+      : stream;
   });
 }
 
@@ -76,21 +85,33 @@ export async function findNoDataMetricStreams(
   }
   if (toProbe.length === 0) return noData;
 
+  // One deadline for every probe; one still running when it passes is cancelled and stays unknown.
+  const stop = new AbortController();
+  const end = () => stop.abort();
+  const stopped = new Promise<void>((resolve) =>
+    stop.signal.addEventListener("abort", () => resolve()),
+  );
+  input.signal?.addEventListener("abort", end);
+  const deadline = setTimeout(end, DATA_CHECK_BUDGET_MS);
+
   let failed = 0;
   let next = 0;
   const worker = async () => {
-    while (next < toProbe.length) {
-      if (input.signal?.aborted) return;
+    while (next < toProbe.length && !stop.signal.aborted && !input.signal?.aborted) {
       const stream = toProbe[next++];
       try {
-        if (!(await input.probe(stream))) noData.add(stream.stream_name);
+        const hasData = await input.probe(stream, stop.signal);
+        if (!hasData && !stop.signal.aborted) noData.add(stream.stream_name);
       } catch {
         failed++;
       }
     }
   };
   const lanes = Math.max(1, Math.min(input.concurrency ?? DEFAULT_CONCURRENCY, toProbe.length));
-  await Promise.all(Array.from({ length: lanes }, worker));
+  await Promise.race([Promise.all(Array.from({ length: lanes }, worker)), stopped]);
+  clearTimeout(deadline);
+  input.signal?.removeEventListener("abort", end);
+  end();
   if (input.signal?.aborted) return null;
   return failed === toProbe.length && noData.size === 0 ? null : noData;
 }

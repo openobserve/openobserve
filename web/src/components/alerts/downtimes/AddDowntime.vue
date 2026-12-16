@@ -404,6 +404,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useOrgId } from "@/composables/query";
@@ -709,6 +710,7 @@ watch(
   { immediate: true },
 );
 const folderId = computed(() => values.value.folder_id);
+useActiveFolderContext("downtimes", () => folderId.value);
 const setFolder = (value: string) => form.setFieldValue("folder_id", value || "default");
 
 // The folder list can answer after mount; follow it until the user or a loaded row sets one.

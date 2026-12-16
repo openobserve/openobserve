@@ -23,7 +23,7 @@ use db::dashboards as dashboards_db;
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::auth::try_check_permissions;
 use openobserve_core::{auth::UserEmail, dashboards};
 
 use crate::{
@@ -101,8 +101,19 @@ pub async fn create_dashboard(
         Ok(saved) => saved,
         Err(err) => return err.into(),
     };
+    let id = saved
+        .dashboard_id()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
     let resp_body: DashboardResponseBody = saved.into();
-    MetaHttpResponse::json(resp_body)
+    let response = MetaHttpResponse::json(resp_body);
+    match id {
+        Some(id) => {
+            let object_type = config::meta::audit::ObjectType::Dashboard;
+            config::meta::audit::AuditChange::created(object_type, id).attach(response)
+        }
+        None => response,
+    }
 }
 
 /// UpdateDashboard
@@ -200,9 +211,9 @@ pub async fn update_dashboard(
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "List all dashboards in organization",
+            "description": "List dashboards in a folder, or search by title across folders. Without a folder or title, lists the Default folder. Use each result's dashboard_id and folder_id for follow-up operations.",
             "category": "dashboards",
-            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_name"]
+            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_id", "folder_name"]
         }))
     )
 )]
@@ -346,7 +357,7 @@ pub async fn delete_dashboard_bulk(
 
     #[cfg(feature = "enterprise")]
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -357,9 +368,11 @@ pub async fn delete_dashboard_bulk(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -413,6 +426,7 @@ pub async fn delete_dashboard_bulk(
         (status = StatusCode::OK, description = "Dashboard Moved", body = MetaHttpResponse),
         (status = StatusCode::FORBIDDEN, description = "Forbidden", body = ()),
         (status = StatusCode::NOT_FOUND, description = "Dashboard not found", body = ()),
+        (status = StatusCode::CONFLICT, description = "Dashboard source folder has changed", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
@@ -432,6 +446,7 @@ pub async fn move_dashboard(
     match dashboards::move_dashboard(
         &org_id,
         &dashboard_id,
+        Some(&req_body.from),
         &req_body.to,
         &user_email.user_id,
         false,
@@ -896,6 +911,14 @@ mod tests {
     fn test_update_conflicting_hash_is_conflict() {
         assert_eq!(
             status(DashboardError::UpdateConflictingHash),
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[test]
+    fn test_move_from_stale_source_is_conflict() {
+        assert_eq!(
+            status(DashboardError::MoveSourceFolderChanged),
             StatusCode::CONFLICT
         );
     }

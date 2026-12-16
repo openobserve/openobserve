@@ -41,6 +41,8 @@ import FlameGraphView from "@/components/common/FlameGraphView.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
 import type { FlameGraphPanelData } from "@/utils/dashboard/convertFlameGraphPanelData";
+import { localeFromUnit } from "@/locales/numberFormat";
+import { DEFAULT_PANEL_DECIMALS } from "@/composables/dashboard/useDashboardPanelDefaults";
 
 const props = defineProps<{
   data: FlameGraphPanelData | null | undefined;
@@ -53,9 +55,22 @@ const highlight = ref("");
 const unitLabel = computed(() =>
   props.data?.valueField ? raw(props.data.valueField) : t("dashboard.flameGraphRows"),
 );
+// No existing helper says which units show the value as it is; the rest rescale it (bytes, durations, K/M).
+const keepsValue = (unit: string | null | undefined) =>
+  !unit ||
+  unit === "default" ||
+  unit === "custom" ||
+  unit === "locale" ||
+  localeFromUnit(unit) !== null;
+// Each row counts once without a value field; the stored default is not a choice the user made.
+const decimals = computed(() => {
+  const chosen = props.config?.decimals;
+  const rowCounts = !props.data?.valueField && keepsValue(props.config?.unit);
+  return rowCounts && (chosen == null || chosen === DEFAULT_PANEL_DECIMALS) ? 0 : chosen;
+});
 const formatValue = (value: number) =>
   formatUnitValue(
-    getUnitValue(value, props.config?.unit, props.config?.unit_custom, props.config?.decimals),
+    getUnitValue(value, props.config?.unit, props.config?.unit_custom, decimals.value),
   );
 watch(
   () => props.data?.root,

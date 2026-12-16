@@ -8,6 +8,7 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useStreamFields } from "@/composables/useLogs/useStreamFields";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { useHideInternalStreams } from "@/composables/useHideInternalStreams";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 import { LOGS_FIELD_VALUES_PARITY } from "@/test/unit/mockData/logsFieldValuesParity";
@@ -18,6 +19,7 @@ import useLogsFieldSource, {
 } from "./useLogsFieldSource";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import { MISSING_VALUE_KEY } from "./valueFilterExpression";
+import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 import type { PanelField } from "./fieldPanel.types";
 
 const sent = vi.hoisted(() => [] as Record<string, unknown>[]);
@@ -29,8 +31,11 @@ const inFlight = vi.hoisted(
     }[],
 );
 const onStreamChangeMock = vi.hoisted(() => vi.fn());
+const toastMock = vi.hoisted(() => vi.fn(() => () => undefined));
 const getStreamsMock = vi.hoisted(() => vi.fn(async () => ({ list: [] as unknown[] })));
 const keyFields = vi.hoisted(() => ({ logs: { fields: ["host"], groups: [] as string[] } }));
+
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: toastMock }));
 
 vi.mock("@/stores", async () => ({
   default: (await import("@/test/unit/helpers/store")).default,
@@ -197,6 +202,7 @@ describe("useLogsFieldSource", () => {
     searchObj.data.streamResults = { list: [] };
     store.state.zoConfig = zoConfig;
     vi.restoreAllMocks();
+    toastMock.mockClear();
   });
 
   // ─── Stream picker ───────────────────────────────────────────────
@@ -478,6 +484,15 @@ describe("useLogsFieldSource", () => {
       expect(onStreamChangeMock).toHaveBeenCalledWith("", { origin: "selector" });
     });
 
+    it("remembers the type the user picks, per org", async () => {
+      store.state.zoConfig = { ...zoConfig, query_on_stream_selection: false };
+      source.changeStreamType("traces");
+      await flushPromises();
+      expect(
+        localStorage.getItem(`oo_logs_stream_type_${store.state.selectedOrganization.identifier}`),
+      ).toBe("traces");
+    });
+
     it("drops a delayed list that lands after a newer type switch", async () => {
       store.state.zoConfig = { ...zoConfig, query_on_stream_selection: false };
       let releaseMetrics: (value: unknown) => void = () => undefined;
@@ -729,6 +744,101 @@ describe("useLogsFieldSource", () => {
       source.toggleColumn(field("level"));
       expect(searchObj.data.stream.selectedFields).toEqual([]);
       expect(source.tableColumns!.value).toEqual([]);
+    });
+
+    describe("in quick mode", () => {
+      const seedQuickRows = () => {
+        seed([stream("app")]);
+        searchObj.data.stream.selectedStreamFields = [
+          { name: "String", label: true, group: "type_string" },
+          {
+            name: "host",
+            group: "type_string",
+            isInterestingField: false,
+            isSchemaField: true,
+            streams: ["app"],
+          },
+          {
+            name: "level",
+            group: "type_string",
+            isInterestingField: true,
+            isSchemaField: true,
+            streams: ["app"],
+          },
+        ];
+        searchObj.data.stream.interestingFieldList = ["level"];
+        streamSchemaFieldsIndexMapping.value = { String: 0, host: 1, level: 2 };
+        searchObj.meta.quickMode = true;
+      };
+      const host = () => field("host", { streams: ["app"], isInterestingField: false });
+
+      it("adds a column that quick mode would leave out to the interesting fields and asks for a run", () => {
+        seedQuickRows();
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.selectedFields).toEqual(["host"]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level", "host"]);
+        expect(request).toHaveBeenCalledWith("filter");
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone for a column they already hold", () => {
+        seedQuickRows();
+        source.toggleColumn(field("level", { streams: ["app"], isInterestingField: true }));
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("does not warn for the timestamp column", () => {
+        seedQuickRows();
+        source.toggleColumn(field("_timestamp", { streams: ["app"], isInterestingField: false }));
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone when the column is removed", () => {
+        seedQuickRows();
+        searchObj.data.stream.selectedFields = ["host"];
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.selectedFields).toEqual([]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone with quick mode off", () => {
+        seedQuickRows();
+        searchObj.meta.quickMode = false;
+        searchObj.meta.sqlMode = true;
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("warns once, and neither stars nor runs, for a hand-written SQL query", () => {
+        seedQuickRows();
+        searchObj.meta.sqlMode = true;
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(onInterestingFieldChange).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
+        expect(toastMock).toHaveBeenCalledTimes(1);
+        expect(toastMock).toHaveBeenCalledWith({
+          variant: "warning",
+          message: i18n.global.t("search.quickModeColumnBlank"),
+        });
+      });
+
+      it("warns once, and neither stars nor runs, for a field that is not backed by the schema", () => {
+        seedQuickRows();
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(
+          field("vrl_out", { streams: ["app"], isInterestingField: false, isSchemaField: false }),
+        );
+        expect(searchObj.data.stream.selectedFields).toEqual(["vrl_out"]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(request).not.toHaveBeenCalled();
+        expect(toastMock).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("resets every column and persists the empty selection", () => {
@@ -1402,9 +1512,54 @@ describe("useLogsFieldSource", () => {
       },
     );
 
+    it.each([
+      { include: ["true"], exclude: [], written: "is_filtered is true" },
+      { include: ["false"], exclude: [], written: "is_filtered is false" },
+      { include: [], exclude: ["true"], written: "is_filtered is not true" },
+      { include: [], exclude: ["false"], written: "is_filtered is not false" },
+    ])(
+      "reads back $written as the boolean value it wrote, not the missing-value row",
+      async ({ include, exclude, written }) => {
+        seed([stream("s1", { schema: [{ name: "is_filtered", type: "Boolean" }] })]);
+        searchObj.data.stream.selectedStreamFields = [
+          field("is_filtered", { dataType: "Boolean" }),
+        ];
+        source.addValueFilters("is_filtered", include, exclude);
+        expect(searchObj.data.stream.addToFilter).toBe(written);
+        searchObj.data.query = searchObj.data.stream.addToFilter;
+        await nextTick();
+        expect(source.activeIncludeValues.value).toEqual(
+          include.length ? { is_filtered: include } : {},
+        );
+        expect(source.activeExcludeValues.value).toEqual(
+          exclude.length ? { is_filtered: exclude } : {},
+        );
+      },
+    );
+
     it("asks the search bar to drop a field's filter when its last value is unticked", () => {
       source.removeFieldFilter("level");
       expect(searchObj.data.stream.removeFilterField).toBe("level");
+    });
+
+    it("keeps a cell's exact '' or null pick apart from the blank row", async () => {
+      seed([stream("s1")]);
+      searchObj.data.query = "level = ''";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [EMPTY_TEXT_KEY] });
+      source.addValueFilters("level", [EMPTY_TEXT_KEY, "info"], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level = '' OR level = 'info')");
+      searchObj.data.query = "level is null";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [NULL_CELL_KEY] });
+      source.addValueFilters("level", [NULL_CELL_KEY, "info"], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level is null OR level = 'info')");
+      // Ticking the blank row over an exact pick writes the blank row once.
+      source.addValueFilters("level", [NULL_CELL_KEY, MISSING_VALUE_KEY], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level is null OR level = '')");
+      searchObj.data.query = "(level is null OR level = '')";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [MISSING_VALUE_KEY] });
     });
 
     it("pre-checks the values the query holds, with embedded quotes undoubled", async () => {
@@ -1417,11 +1572,14 @@ describe("useLogsFieldSource", () => {
       expect(source.activeExcludeValues.value).toEqual({ level: ["it's"] });
       searchObj.data.query = "level='' AND code IS NULL";
       await nextTick();
-      expect(source.activeIncludeValues.value).toEqual({ code: [MISSING_VALUE_KEY] });
+      expect(source.activeIncludeValues.value).toEqual({
+        level: [EMPTY_TEXT_KEY],
+        code: [NULL_CELL_KEY],
+      });
       expect(source.activeExcludeValues.value).toEqual({});
       searchObj.data.query = "(level is null AND (level != 'c' OR level is null))";
       await nextTick();
-      expect(source.activeIncludeValues.value).toEqual({ level: [MISSING_VALUE_KEY] });
+      expect(source.activeIncludeValues.value).toEqual({ level: [NULL_CELL_KEY] });
       expect(source.activeExcludeValues.value).toEqual({ level: ["c"] });
       searchObj.data.query = "level = 'null' AND ok is not true";
       await nextTick();

@@ -122,8 +122,6 @@ export interface DestinationMetadata {
 }
 
 export interface Destination {
-  /** Server-assigned consumer id that secret allowlists key on; read-only. */
-  id?: string;
   name: string;
   url?: string;
   url_endpoint?: string; // Frontend only - used for display/editing
@@ -142,8 +140,6 @@ export interface Destination {
 }
 
 export interface DestinationPayload {
-  /** Server-assigned consumer id that secret allowlists key on; read-only. */
-  id?: string;
   name: string;
   url?: string; // Full URL (merged with endpoint before sending)
   method?: string;
@@ -513,4 +509,18 @@ export interface CompositeTimelineResponse {
   to: number;
   children: CompositeTimelineLane[];
   result: CompositeTimelineLane;
+}
+
+/** `EnableAlertResponseBody` in src/api/management/src/models/alerts/responses.rs. */
+export interface EnableAlertResponseBody {
+  enabled: boolean;
+}
+
+/** Reply of `PATCH /api/v2/{org}/alerts/{id}/trigger`; the flags come only from an anomaly run. */
+export interface TriggerAlertResponseBody {
+  message?: string;
+  claim_lost?: boolean;
+  ineligible?: boolean;
+  /** The alert ran but a delivery failed; the reason to show. */
+  warning?: string;
 }

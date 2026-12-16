@@ -36,8 +36,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <div class="flex h-full min-h-0 flex-col" data-test="assistant-view" :data-view="view">
-      <!-- The chat bar is the page's only header, so the page name is said, not drawn -->
-      <h1 v-if="view === 'shell'" class="sr-only" data-test="assistant-view-title">
+      <!-- The chat bar is the page's only header, so the page name is said, not drawn; a host page names itself -->
+      <h1 v-if="view === 'shell' && !bare" class="sr-only" data-test="assistant-view-title">
         {{ t("assistant.name") }}
       </h1>
       <div
@@ -45,10 +45,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4"
         data-test="assistant-view-loading"
       >
-        <OSkeleton type="text" class="w-40" />
-        <OSkeleton type="rect" class="h-6 w-3/4" />
-        <OSkeleton type="rect" class="h-16 w-full" />
-        <OSkeleton type="rect" class="h-10 w-2/3" />
+        <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+        <OSkeleton type="text" class="w-40" aria-hidden="true" />
+        <OSkeleton type="rect" class="h-6 w-3/4" aria-hidden="true" />
+        <OSkeleton type="rect" class="h-16 w-full" aria-hidden="true" />
+        <OSkeleton type="rect" class="h-10 w-2/3" aria-hidden="true" />
       </div>
       <AssistantGateState
         v-else-if="view === 'gate'"
@@ -161,6 +162,8 @@ import {
 import {
   fullTabPending,
   fullThreadLocation,
+  homeAskLocation,
+  newChatHandoffWaiting,
   startingOver,
   startOverOnHost,
   withoutThread,
@@ -282,6 +285,10 @@ async function enter(): Promise<void> {
     // A chat that floated out of this view comes back into it, so it never shows in both.
     if (opened && store.windowOf(opened))
       store.open({ kind: "full" }, { sid: opened, focus: "none" });
+  } else if (props.bare && nothingToShow()) {
+    settle(asked);
+    void router.replace(homeAskLocation(route.query)).catch(() => undefined);
+    return;
   } else if (!store.state.shell.activeSid && !deletedElsewhere()) {
     createSession();
   }
@@ -327,6 +334,19 @@ function restoreRouted(opened: string | null): void {
   }
   if (settledSid && settledSid !== opened && store.state.sessions[settledSid])
     store.setActive(settledSid);
+}
+
+// Home's landing is the one new-chat screen; a draft, a hand-off on its way or a deleted chat still shows here.
+function nothingToShow(): boolean {
+  const sid = store.state.shell.activeSid;
+  const chat = sid ? store.state.sessions[sid] : undefined;
+  const key = store.state.userOrgKey;
+  if (deletedElsewhere() || (key && newChatHandoffWaiting(key))) return false;
+  if (!chat) return true;
+  const { text, chips, images } = chat.composer;
+  const drafted =
+    !!text.trim() || chips.some((chip) => chip.provenance !== "page") || !!images.length;
+  return !chat.messages.length && chat.turn.state === "idle" && !drafted;
 }
 
 // A chat deleted elsewhere keeps its deleted state on screen until New chat clears the notice or another chat shows.

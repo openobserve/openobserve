@@ -55,6 +55,7 @@ const OTableStub = defineComponent({
     "selectedIds",
     "rowActions",
     "rowKey",
+    "forbidden",
   ],
   inheritAttrs: false,
   emits: ["row-click", "update:selectedIds", "retry"],
@@ -66,6 +67,8 @@ const OTableStub = defineComponent({
           props.error,
           h("button", { "data-test": "table-retry", onClick: () => emit("retry") }),
         ]);
+      if (!props.data.length && props.forbidden)
+        return h("div", { "data-test": "table-forbidden" });
       if (!props.data.length) return h("div", { "data-test": "table-empty" }, slots.empty?.());
       return h("div", [
         slots["toolbar"]?.(),
@@ -310,6 +313,18 @@ describe("AiMemory page", () => {
     expect(w.find('[data-test="ai-memory-pending-drawer"]').exists()).toBe(false);
   });
 
+  it("says No matches under a search and clears it from the empty state", async () => {
+    setup();
+    const w = await mountPage();
+    await w.get('[data-test="ai-memory-notes-search"] input').setValue("no-such-memory");
+    await flushPromises();
+    const empty = w.getComponent(OEmptyState);
+    expect(empty.props("filtered")).toBe(true);
+    empty.vm.$emit("action", "clear-filters");
+    await flushPromises();
+    expect(w.findAll('[data-test="row"]')).toHaveLength(2);
+  });
+
   it("hides the header button when nothing is pending", async () => {
     setup();
     vi.mocked(aiMemory.pending).mockResolvedValue({ data: { pending: [] } } as any);
@@ -526,9 +541,6 @@ describe("AiMemory page", () => {
     const rows = w.findAll('[data-test="row"]');
     expect(rows).toHaveLength(1);
     expect(rows[0].text()).toContain("acme-mcp");
-    expect(w.find('[data-test="ai-memory-some-hidden"]').text()).toBe(
-      i18n.global.t("aiMemory.someHidden"),
-    );
     await openPending(w);
     expect(pendingRowEls(w)).toHaveLength(2);
     expect(w.find('[data-test^="ai-memory-accept-"]').exists()).toBe(true);
@@ -540,33 +552,33 @@ describe("AiMemory page", () => {
     vi.mocked(aiToolsets.list).mockRejectedValueOnce({ response: { status: 403 } });
     const w = await mountPage();
     expect(w.find('[data-test="table-error"]').exists()).toBe(false);
-    const empty = w.findComponent('[data-test="ai-memory-no-access"]');
-    expect(empty.props()).toMatchObject({
-      title: i18n.global.t("aiMemory.noAccess"),
-      description: i18n.global.t("aiMemory.noAccessPendingHint"),
-    });
+    expect(w.find('[data-test="table-forbidden"]').exists()).toBe(true);
     expect(w.text()).not.toContain(i18n.global.t("aiMemory.noMemories"));
     await openPending(w);
     expect(pendingRowEls(w)).toHaveLength(2);
     expect(w.find('[data-test^="ai-memory-accept-"]').exists()).toBe(false);
   });
 
-  it("says pending is unreachable too when neither memories nor pending load", async () => {
+  it("shows the table's no-access state when neither memories nor pending load", async () => {
     setup();
     vi.mocked(aiMemory.get).mockRejectedValue({ response: { status: 403 } });
     vi.mocked(aiMemory.pending).mockRejectedValueOnce({ response: { status: 403 } });
     const w = await mountPage();
-    expect(w.findComponent('[data-test="ai-memory-no-access"]').props("description")).toBe(
-      i18n.global.t("aiMemory.noAccessHint"),
-    );
+    expect(w.find('[data-test="table-forbidden"]').exists()).toBe(true);
   });
 
-  it("adds no hidden-memories note when every memory was readable", async () => {
+  it("lists every memory with no no-access state when each was readable", async () => {
     setup();
     const w = await mountPage();
     expect(w.findAll('[data-test="row"]')).toHaveLength(2);
-    expect(w.find('[data-test="ai-memory-no-access"]').exists()).toBe(false);
-    expect(w.find('[data-test="ai-memory-some-hidden"]').exists()).toBe(false);
+    expect(w.find('[data-test="table-forbidden"]').exists()).toBe(false);
+  });
+
+  it("explains what the AI reads from an About popover, not a paragraph above the table", async () => {
+    setup();
+    const w = await mountPage();
+    expect(w.find('[data-test="ai-memory-about-trigger"]').exists()).toBe(true);
+    expect(w.text()).not.toContain(i18n.global.t("aiMemory.notesHint"));
   });
 
   it("still shows the error when a memory read fails for another reason", async () => {

@@ -20,8 +20,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use config::{
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
-        self_reporting::usage::TRIGGERS_STREAM,
+        search::Request as SearchRequest, self_reporting::usage::TRIGGERS_STREAM,
         stream::StreamType,
     },
     utils::time::now_micros,
@@ -29,14 +28,14 @@ use config::{
 use o2_enterprise::enterprise::security::history_summary as summary;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
 
 use super::history::{
-    alert_ids_predicate, parse_alert_ids, restrict_to_permitted, validate_history_range,
+    alert_ids_predicate, parse_alert_ids, readable_alert_ids, restrict_to_permitted,
+    validate_history_range,
 };
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse, utils::http::get_or_create_trace_id,
@@ -129,7 +128,7 @@ pub async fn get_alert_history_summary(
         })
     };
 
-    let permitted = match permitted_alert_ids(&org_id, &user_email.user_id).await {
+    let permitted = match readable_alert_ids(&org_id, &user_email.user_id).await {
         Ok(permitted) => permitted,
         Err(resp) => return resp,
     };
@@ -153,10 +152,19 @@ pub async fn get_alert_history_summary(
         };
         predicates.push(siem_rows.to_string());
     }
-    if let Some(siem_rows) = siem_rows.as_deref()
-        && !crate::request::security::security_allowed(&org_id, &user_email.user_id, "GET").await
-    {
-        predicates.push(format!("NOT {siem_rows}"));
+    if let Some(siem_rows) = siem_rows.as_deref() {
+        match crate::request::security::try_security_allowed(&org_id, &user_email.user_id, "GET")
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => predicates.push(format!("NOT {siem_rows}")),
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        }
     }
 
     let id_predicate = ids.as_deref().map(alert_ids_predicate);
@@ -168,32 +176,13 @@ pub async fn get_alert_history_summary(
         id_predicate.as_deref(),
         &predicates,
     );
-    let search_req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: MAX_ROWS,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let search_req = SearchRequest::new(sql, start_time, end_time).with_size(MAX_ROWS);
     let trace_id = get_or_create_trace_id(req.headers(), &Span::current());
-    let result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &search_req,
-    )
-    .instrument(Span::current())
-    .await
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, search_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
         Ok(result) => result,
         Err(e) => {
@@ -260,43 +249,6 @@ fn validate_interval(interval: Option<i64>) -> Result<(), &'static str> {
         }
         _ => Ok(()),
     }
-}
-
-/// Alert ids the user may read; `None` means all of them.
-async fn permitted_alert_ids(org_id: &str, user_id: &str) -> Result<Option<Vec<String>>, Response> {
-    if db::user::is_root_user(user_id) || !o2_openfga::config::get_config().enabled {
-        return Ok(None);
-    }
-    if openobserve_core::users::get_user(Some(org_id), user_id)
-        .await
-        .is_none()
-    {
-        return Err(MetaHttpResponse::forbidden("User not found"));
-    }
-    let object_type = o2_openfga::meta::mapping::OFGA_MODELS
-        .get("alerts")
-        .map_or("alerts", |model| model.key);
-    let permitted = openobserve_api_common::auth::validator::list_objects_for_user(
-        org_id,
-        user_id,
-        "GET",
-        object_type,
-    )
-    .await
-    .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
-    let Some(permitted) = permitted else {
-        return Ok(None);
-    };
-    if permitted.contains(&format!("{object_type}:_all_{org_id}")) {
-        return Ok(None);
-    }
-    Ok(Some(
-        permitted
-            .iter()
-            .filter(|perm| !perm.contains("_all_"))
-            .filter_map(|perm| perm.split(':').nth(1).map(str::to_string))
-            .collect(),
-    ))
 }
 
 #[cfg(test)]

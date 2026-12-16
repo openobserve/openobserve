@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="text-text-secondary rounded-default focus-visible:ring-border-strong outline-none focus-visible:ring-2"
     :data-test="`${testId}-restored-${entry.id}`"
   >
-    {{ t("assistant.actions.restored") }}
+    {{ removed ? t("assistant.actions.undoneMark") : t("assistant.actions.restored") }}
   </span>
   <span v-if="entry.undoFailed" class="text-status-error-text">
     {{ t("assistant.actions.undoFailed") }}
@@ -76,14 +76,19 @@ const offered = computed(
     !props.entry.undoUnconfirmed &&
     (props.entry.status === "done" || !!props.entry.undoing),
 );
+// Undoing a create deletes what it made, so nothing was restored.
+const removed = computed(() => props.entry.op === "create");
 
 async function undo(): Promise<void> {
   if (!host) return;
   const result = await host.undo(props.sid, props.entry.id);
   if (!result.ok && result.reason === "gated") return;
   await nextTick();
+  const name = raw(props.entry.resource.name);
   const line = result.ok
-    ? t("assistant.actions.undone", { name: raw(props.entry.resource.name) })
+    ? removed.value
+      ? t("assistant.actions.undoneCreate", { name })
+      : t("assistant.actions.undone", { name })
     : props.entry.undoUnconfirmed
       ? t("assistant.actions.undoUnconfirmed")
       : t("assistant.actions.undoFailed");

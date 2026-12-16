@@ -18,6 +18,7 @@ import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { AxiosError, AxiosHeaders } from "axios";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
+import config from "@/aws-exports";
 import { AGG_LOGICAL_PLAN, AGG_PHYSICAL_PLAN } from "@/utils/__fixtures__/queryProfile.fixture";
 
 const mockGetSearchQueryPayload = vi.fn();
@@ -235,10 +236,13 @@ async function openAndRun(response: string | Promise<unknown>) {
 }
 
 describe("QueryPlanDialog", () => {
+  const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
   let wrapper: VueWrapper;
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    // Only enterprise and cloud builds have the server-side cancel these cases exercise.
+    Object.assign(config, { isEnterprise: "true", isCloud: "false" });
     mockGetSearchQueryPayload.mockReset();
     mockStreamingSearch.mockReset();
     mockCancelStream.mockReset();
@@ -249,6 +253,7 @@ describe("QueryPlanDialog", () => {
 
   afterEach(() => {
     wrapper?.unmount();
+    Object.assign(config, edition);
     vi.clearAllMocks();
     vi.useRealTimers();
   });
@@ -391,6 +396,23 @@ describe("QueryPlanDialog", () => {
       expect(find(wrapper, "query-plan-analyze-start").exists()).toBe(true);
     });
 
+    it("disables Cancel on OSS, which has no query manager route", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+      wrapper = await openAndRun(deferred().promise);
+      expect(find(wrapper, "query-plan-analyze-cancel").attributes("disabled")).toBeDefined();
+      expect(find(wrapper, "query-plan-analyze-running").text()).not.toContain(
+        "Closing this dialog cancels it.",
+      );
+    });
+
+    it("cancels on the server on a cloud-only build", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "true" });
+      wrapper = await openAndRun(deferred().promise);
+      const traceId = mockStreamingSearch.mock.calls[1][0].traceId;
+      await click(wrapper, "query-plan-analyze-cancel");
+      expect(mockCancelStream).toHaveBeenCalledWith(expect.objectContaining({ traceId }));
+    });
+
     it("leaves the elapsed time out of a cancel under a second", async () => {
       wrapper = await openAndRun(deferred().promise);
       await tick(wrapper, 200);
@@ -487,6 +509,14 @@ describe("QueryPlanDialog", () => {
       expect(find(wrapper, "query-profile-view").exists()).toBe(false);
     });
 
+    it("disables the re-run Cancel on OSS", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+      wrapper = await openAndRun(PROFILE_SSE);
+      mockStreamingSearch.mockReturnValue(deferred().promise);
+      await click(wrapper, "query-plan-analyze-rerun");
+      expect(find(wrapper, "query-plan-analyze-cancel").attributes("disabled")).toBeDefined();
+    });
+
     it("dims the previous results while re-running and keeps them when cancelled", async () => {
       wrapper = await openAndRun(PROFILE_SSE);
       const pending = deferred();
@@ -535,6 +565,15 @@ describe("QueryPlanDialog", () => {
       expect(find(wrapper, "query-plan-mode").attributes("data-value")).toBe("plan");
       await selectMode(wrapper, "analyze");
       expect(find(wrapper, "query-plan-analyze-start").exists()).toBe(true);
+    });
+
+    it("only aborts in the browser when closed on OSS", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+      wrapper = await openAndRun(deferred().promise);
+      const signal = mockStreamingSearch.mock.calls[1][0].signal as AbortSignal;
+      await wrapper.setProps({ modelValue: false });
+      expect(signal.aborted).toBe(true);
+      expect(mockCancelStream).not.toHaveBeenCalled();
     });
 
     it("does not call cancel when nothing is running", async () => {

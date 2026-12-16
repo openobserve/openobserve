@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex flex-wrap items-center gap-1" data-test="ai-toolset-status">
+  <div class="flex min-w-0 items-center gap-1" data-test="ai-toolset-status">
     <template v-if="!tagsOnly">
       <OSpinner v-if="testing" size="xs" :aria-label="t('assistant.toolsets.testing')" />
       <OTag
@@ -38,11 +38,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :label="t(HEALTH_KEY[health])"
         :data-test="`ai-toolset-${row.name}-status`"
       />
-      <span
+      <OTruncatedText
         v-if="!testing && !result && health === 'failing' && row.lastError"
-        class="text-text-secondary text-xs"
+        class="text-text-secondary min-w-0 text-xs"
         :data-test="`ai-toolset-${row.name}-last-error`"
-        >{{ row.lastError }}</span
+        >{{ row.lastError }}</OTruncatedText
       >
     </template>
     <OTooltip v-if="clash" :content="t('assistant.toolsets.clashTip', { agent: row.agentName })">
@@ -62,6 +62,7 @@ import { computed } from "vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";

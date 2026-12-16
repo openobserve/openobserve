@@ -20,20 +20,48 @@ pub mod internal;
 pub mod runs;
 pub mod saved;
 
+use std::collections::BTreeSet;
+
 use axum::{
     Json,
     body::Bytes,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use openobserve_core::autoresolve::{AutoResolveError, ConnectionRefusal, autoresolve_on};
+use openobserve_core::{
+    autoresolve::{AutoResolveError, ConnectionRefusal, alert_reader::AlertReader, autoresolve_on},
+    background_access::rbac_enforced,
+};
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+use crate::{
+    common::meta::http::HttpResponse as MetaHttpResponse,
+    request::{alert_calibration::dismissals::visible_alerts, alert_grants::VisibilityError},
+};
 
 const DISABLED_MESSAGE: &str = "AutoResolve is not enabled.";
 const FAILED_MESSAGE: &str = "The request could not be completed; try again.";
+
+/// The alerts the calling user may read, judged in one batch as alert calibration judges them.
+struct CallerAlerts<'a>(&'a str);
+
+#[async_trait::async_trait]
+impl AlertReader for CallerAlerts<'_> {
+    async fn readable(
+        &self,
+        org: &str,
+        alert_ids: Vec<String>,
+    ) -> Result<BTreeSet<String>, anyhow::Error> {
+        // Without RBAC every alert is readable, and the check would read each one for nothing.
+        if !rbac_enforced().await {
+            return Ok(alert_ids.into_iter().collect());
+        }
+        visible_alerts(org, self.0, alert_ids)
+            .await
+            .map_err(VisibilityError::into_anyhow)
+    }
+}
 
 /// Every route is a 404 while the gate is closed: flag, licence, signing keys or internal secret.
 fn disabled() -> Option<Response> {
@@ -44,6 +72,19 @@ fn refusal(status: StatusCode, message: impl ToString) -> Response {
     (status, Json(MetaHttpResponse::error(status, message))).into_response()
 }
 
+/// A refusal the page tells apart by `reason`, a word that outlives a reworded sentence; `more`
+/// adds the fields that refusal carries.
+fn reasoned(status: StatusCode, message: String, reason: Option<&str>, more: Value) -> Response {
+    let mut body = json!({ "code": status.as_u16(), "message": message });
+    if let Some(fields) = body.as_object_mut() {
+        fields.extend(reason.map(|reason| ("reason".to_string(), json!(reason))));
+        if let Value::Object(more) = more {
+            fields.extend(more);
+        }
+    }
+    (status, Json(body)).into_response()
+}
+
 fn status_of(code: u16) -> StatusCode {
     StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -52,6 +93,17 @@ fn status_of(code: u16) -> StatusCode {
 fn failed(context: &str, e: impl std::fmt::Display) -> Response {
     log::error!("[autoresolve] {context}: {e}");
     refusal(StatusCode::INTERNAL_SERVER_ERROR, FAILED_MESSAGE)
+}
+
+/// [`failed`], or a 503 when the error is an OpenFGA outage the caller can retry.
+fn db_failed(context: &str, e: &anyhow::Error) -> Response {
+    match openobserve_core::authz::unavailable::list_unavailable(e) {
+        Some(outage) => openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            outage,
+        ),
+        None => failed(context, e),
+    }
 }
 
 fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
@@ -67,7 +119,7 @@ fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
             StatusCode::SERVICE_UNAVAILABLE
         }
         AutoResolveError::Connections(_) => StatusCode::BAD_REQUEST,
-        AutoResolveError::Db(_) => return failed(context, e),
+        AutoResolveError::Db(err) => return db_failed(context, err),
     };
     match e {
         AutoResolveError::Connections(e) => connection_refusal(context, e),
@@ -77,18 +129,17 @@ fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
 
 /// A 400 for a chosen connection list; `connection` names the one to take out.
 fn connection_refusal(context: &str, e: ConnectionRefusal) -> Response {
-    let message = e.to_string();
-    let connection = match e {
-        ConnectionRefusal::Db(e) => return failed(context, e),
+    let (message, reason) = (e.to_string(), e.reason());
+    let more = match e {
+        ConnectionRefusal::Db(e) => return db_failed(context, &e),
         ConnectionRefusal::NotMcp { connection } => {
-            json!({ "id": connection.id, "name": connection.name })
+            json!({ "connection": { "id": connection.id, "name": connection.name } })
         }
         // `connection` keeps naming one MCP, as the API documents it; the message names them all.
-        ConnectionRefusal::Removed { connections } => json!(connections.first()),
-        _ => return refusal(StatusCode::BAD_REQUEST, message),
+        ConnectionRefusal::Removed { connections } => json!({ "connection": connections.first() }),
+        _ => Value::Null,
     };
-    let body = json!({ "code": 400, "message": message, "connection": connection });
-    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+    reasoned(StatusCode::BAD_REQUEST, message, reason, more)
 }
 
 /// A person's request: the parser's text names internal fields, so it is only logged.

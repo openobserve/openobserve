@@ -20,6 +20,11 @@ import type { SectionHubGroup } from "@/components/common/SectionHub.vue";
 import i18n from "@/locales";
 import { createRouter, createWebHistory } from "vue-router";
 import buildFlags from "@/aws-exports";
+import {
+  fullConfigLoad,
+  markFullConfigFailed,
+  markFullConfigLoaded,
+} from "@/composables/useFullConfigLoad";
 
 // Mock external dependencies
 vi.mock("@/aws-exports", () => ({
@@ -128,6 +133,8 @@ describe("SettingsIndex", () => {
     mockStore.state.zoConfig = { service_streams_enabled: true };
     mockIsMetaOrg.value = true;
     mockRouterPush.mockClear();
+    fullConfigLoad.failedOrg = "";
+    markFullConfigLoaded("test-org");
 
     // Set up router state
     await router.push("/");
@@ -279,6 +286,55 @@ describe("SettingsIndex", () => {
         expect(only("correlation_settings")?.licenseLocked).toBe(false);
         const both = byKeyUnder({ features: { correlation: "locked", alerts: "locked" } });
         expect(both("correlation_settings")?.licenseLocked).toBe(true);
+      });
+
+      it.each(["ai_toolsets", "ai_memory"])(
+        "places %s in the assistant group, locked or hidden with either AI license",
+        (key) => {
+          expect(byKeyUnder({ is_org_admin: true })(key)).toMatchObject({
+            visible: true,
+            locked: false,
+            licenseLocked: false,
+            group: "Assistant",
+          });
+          for (const feature of ["ai_toolsets", "ai_assistant"]) {
+            expect(
+              byKeyUnder({ is_org_admin: true, features: { [feature]: "locked" } })(key),
+            ).toMatchObject({
+              visible: true,
+              licenseLocked: true,
+            });
+            expect(
+              byKeyUnder({ is_org_admin: true, features: { [feature]: "hidden" } })(key)?.visible,
+            ).toBe(false);
+          }
+        },
+      );
+
+      it("lists only AI Toolsets and AI Memory in the Assistant group", () => {
+        mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: true } as any;
+        const keys = getAllItems(createWrapper())
+          .filter((i: any) => i.group === "Assistant")
+          .map((i: any) => i.key);
+        expect(keys).toEqual(["ai_toolsets", "ai_memory"]);
+      });
+
+      it.each(["ai_toolsets", "ai_memory"])(
+        "shows %s to members and admins whether RBAC is on or off",
+        (key) => {
+          for (const rbac_enabled of [true, false, undefined])
+            for (const is_org_admin of [true, false, undefined])
+              expect(byKeyUnder({ rbac_enabled, is_org_admin })(key)?.visible).toBe(true);
+          expect(
+            byKeyUnder({ is_org_admin: false, features: { ai_toolsets: "hidden" } })(key)?.visible,
+          ).toBe(false);
+        },
+      );
+
+      it("routes AI Toolsets and AI Memory to their own pages", () => {
+        const byKey = byKeyUnder({});
+        expect(byKey("ai_toolsets")?.to).toMatchObject({ name: "aiToolsets" });
+        expect(byKey("ai_memory")?.to).toMatchObject({ name: "aiMemory" });
       });
 
       it("keeps Telephony visible and locked under a locked oncall license", () => {
@@ -438,7 +494,7 @@ describe("SettingsIndex", () => {
       return groups.flatMap((g: any) => g.items ?? []);
     };
 
-    it("should mark enterprise-only items as locked (not hidden) in a true OSS build", async () => {
+    it("should hide enterprise-only items in a true OSS build", async () => {
       const config = await import("@/aws-exports");
       vi.mocked(config.default).isEnterprise = "false";
       // Not just "not enterprise" — this batch doesn't exist on Cloud at all
@@ -450,11 +506,8 @@ describe("SettingsIndex", () => {
       const pipelineItem = items.find((i: any) => i.dataTest === "pipeline-destinations-tab");
       const regexItem = items.find((i: any) => i.dataTest === "regex-patterns-tab");
 
-      // Present but locked — not hidden — in OSS, so the feature stays discoverable.
-      expect(pipelineItem?.visible).not.toBe(false);
-      expect(regexItem?.visible).not.toBe(false);
-      expect(pipelineItem?.locked).toBe(true);
-      expect(regexItem?.locked).toBe(true);
+      expect(pipelineItem?.visible).toBe(false);
+      expect(regexItem?.visible).toBe(false);
     });
 
     // Cloud never offers this batch at all — not even locked — because a
@@ -476,11 +529,21 @@ describe("SettingsIndex", () => {
       expect(pipelineItem?.visible).toBe(false);
     });
 
-    it("lists AI Toolsets and AI Memory only as assistant settings tabs, not as entries", () => {
+    it("lists AI Toolsets and AI Memory as entries, with no assistant settings page", () => {
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: true } as any;
       const keys = getAllItems(createWrapper()).map((i: any) => i.key);
-      expect(keys).not.toContain("ai_toolsets");
-      expect(keys).not.toContain("ai_memory");
-      expect(keys).toContain("assistant");
+      expect(keys).toContain("ai_toolsets");
+      expect(keys).toContain("ai_memory");
+      expect(keys).not.toContain("assistant");
+    });
+
+    it("hides AI Toolsets and AI Memory in a pure Cloud build", async () => {
+      const config = await import("@/aws-exports");
+      vi.mocked(config.default).isEnterprise = "false";
+      vi.mocked(config.default).isCloud = "true";
+      const items = getAllItems(createWrapper());
+      for (const key of ["ai_toolsets", "ai_memory"])
+        expect(items.find((i: any) => i.key === key)?.visible).toBe(false);
     });
 
     // Synthetics ships in OSS: the locations hub card stays visible on an OSS
@@ -570,6 +633,48 @@ describe("SettingsIndex", () => {
           }),
         );
       });
+    });
+
+    const onRoute = (name: string, run: () => void) => {
+      const originalRoute = router.currentRoute.value;
+      router.currentRoute.value = { ...router.currentRoute.value, name, path: `/${name}` } as any;
+      try {
+        run();
+      } finally {
+        router.currentRoute.value = originalRoute;
+      }
+    };
+
+    it.each([
+      ["an org admin without RBAC", { rbac_enabled: false, is_org_admin: true }],
+      ["an org admin with RBAC", { rbac_enabled: true, is_org_admin: true }],
+      ["a member without RBAC", { rbac_enabled: false, is_org_admin: false }],
+      ["a member with RBAC", { rbac_enabled: true, is_org_admin: false }],
+      ["a user whose role is not loaded yet", {}],
+    ])("keeps %s on the AI settings pages", async (_who, flag) => {
+      mockStore.state.zoConfig = { service_streams_enabled: true, ...flag } as any;
+      for (const name of ["aiToolsets", "aiMemory"]) {
+        onRoute(name, () => {
+          createWrapper();
+          expect(mockRouterPush).not.toHaveBeenCalledWith(
+            expect.objectContaining({ path: "/settings/general" }),
+          );
+        });
+      }
+    });
+
+    it("keeps a member on the AI settings pages when the org config failed to load", async () => {
+      fullConfigLoad.loadedOrg = "";
+      markFullConfigFailed("test-org");
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
+      for (const name of ["aiToolsets", "aiMemory"]) {
+        onRoute(name, () => {
+          createWrapper();
+          expect(mockRouterPush).not.toHaveBeenCalledWith(
+            expect.objectContaining({ path: "/settings/general" }),
+          );
+        });
+      }
     });
 
     const onQueryManagementRoute = (run: () => void) => {

@@ -286,6 +286,7 @@ describe("Recommended: Get started pick", () => {
     "ingestFromLinux",
     "ingestFromMacOS",
     "ingestFromGpu",
+    "ingestFromVmware",
     "AWSConfig",
     "GCPConfig",
     "AzureConfig",

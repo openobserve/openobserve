@@ -24,6 +24,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="autoobserve-issue-drawer"
     @update:open="(v) => emit('update:open', v)"
   >
+    <template v-if="liveItem" #header-left>
+      <OButton
+        variant="ghost-primary"
+        size="xs"
+        icon-left="content-copy"
+        data-test="autoobserve-issue-copy-id"
+        @click="copyToClipboard(liveItem.incident.id, t)"
+      >
+        {{ t("autoobserve.issueLive.copyId") }}
+        <OTooltip :content="t('alerts.incidents.overview.copyId')" />
+      </OButton>
+    </template>
     <template v-if="liveItem" #header-right>
       <OButton
         variant="outline"
@@ -46,10 +58,12 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
+import { copyToClipboard } from "@/utils/clipboard";
 import LiveIssueBody from "./live/LiveIssueBody.vue";
 import { findingSentence, incidentLink } from "./live/incidentsCopy";
-import { issueShortId, type LiveIssueTab } from "./live/issueModel";
+import { issueKindLabel, type LiveIssueTab } from "./live/issueModel";
 import { formatWhen } from "./live/liveCopy";
 import { useLiveZone } from "./live/liveModel";
 
@@ -78,7 +92,7 @@ const liveSubTitle = computed(() => {
     zone.value.locale,
     zone.value.timeZone,
   );
-  return raw(`${issueShortId(item.incident.id)} · ${started}`);
+  return raw(`${issueKindLabel(t, item.finding.kind)} · ${started}`);
 });
 
 // The incident page keeps on-call, acknowledge and comments, so the drawer always links to it.

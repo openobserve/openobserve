@@ -216,7 +216,6 @@ ent GetScoreConfigQualityTimeline
 ent GetScorer
 all GetSearchJobResult
 all GetSearchJobStatus
-ent GetSecret
 all GetSemanticGroups
 all GetServiceIdentityConfig
 all GetServiceStreamAnalytics
@@ -234,7 +233,6 @@ all GetTraceDetails
 all GetTraceTimeRange
 all GetUserGroups
 all GetUserRoles
-ent ImportDatasetItems
 all JiraDestinationSetup
 all KeepAlertLease
 all ListAlertAcks
@@ -290,7 +288,6 @@ ent ListScoreConfigs
 ent ListScorerVersions
 ent ListScorers
 all ListSearchJobs
-ent ListSecrets
 all ListServiceDeploys
 all ListServiceStreams
 all ListServiceVerdicts
@@ -378,7 +375,6 @@ all SaveServiceIdentityConfig
 ent ScorePlaygroundCell
 all SearchAround
 all SearchHistory
-all SearchPartition
 all SearchSQL
 all SearchValues
 all ServiceAccountsList

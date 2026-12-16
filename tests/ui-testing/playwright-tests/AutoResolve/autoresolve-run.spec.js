@@ -32,13 +32,24 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     await autoresolve.expectMenuEntry();
     await expect(autoresolve.menuItem.locator('[data-test="alpha-badge"]')).toBeVisible();
     const items = await autoresolve.flyoutItemIds();
-    expect(items.indexOf('nav-group-item-autoresolve'), items.join(', ')).toBe(
-      items.indexOf('nav-group-item-incidentList') + 1,
-    );
+    const incidents = items.indexOf('nav-group-item-incidentList');
+    expect(items.slice(incidents, incidents + 3), items.join(', ')).toEqual([
+      'nav-group-item-incidentList',
+      'nav-group-item-incidentMap',
+      'nav-group-item-autoresolve',
+    ]);
     await autoresolve.openFromMenu();
 
     await autoresolve.chooseConnection(connectionName);
     await autoresolve.startRun(goal);
+    // Save and run saves the goal as an AutoResolve before it runs it; teardown deletes that one.
+    const run = await autoresolve.getRun(request, await autoresolve.currentRunId());
+    expect(run.autoresolve, 'a run started from home belongs to a saved AutoResolve').toBeTruthy();
+    savedId = run.autoresolve.id;
+    const saved = await autoresolve.getSaved(request, savedId);
+    expect(saved.goal).toBe(goal);
+    expect(saved.triggers).toEqual([]);
+    expect(saved.connections.map((c) => c.id)).toEqual([connectionId]);
     await expect(autoresolve.options).toHaveCount(2);
     await expect(autoresolve.recommendedTag('A')).toBeVisible();
     await expect(autoresolve.recommendedTag('B')).toHaveCount(0);
@@ -46,6 +57,9 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
 
     await autoresolve.expectOutcome('worked');
     await autoresolve.expectStepsDone(1);
+
+    await autoresolve.openSavedTab(goal);
+    await expect(autoresolve.savedRow(saved.name)).toHaveCount(1);
 
     await autoresolve.openRunsTab();
     const row = autoresolve.runRow(goal);
@@ -63,22 +77,19 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     autoresolve = new AutoResolvePage(page);
     const id = uniq();
     const goal = `Checkout latency is above its threshold; bring it down (${id})`;
-    const connectionName = `pw-autoresolve-${id}`;
-    connectionId = await autoresolve.createConnection(request, connectionName);
+    connectionId = await autoresolve.createConnection(request, `pw-autoresolve-${id}`);
     await navigateToBase(page);
 
     await autoresolve.expectMenuEntry();
-    await autoresolve.openFromMenu();
-    await autoresolve.chooseConnection(connectionName);
-    await autoresolve.startRun(goal);
+    // Save as AutoResolve is offered only for a run that belongs to none, and a run started from home has one.
+    const sourceRunId = await autoresolve.startAdHocRun(request, { goal, connectionIds: [connectionId] });
     await autoresolve.approve('B');
     await autoresolve.expectOutcome('worked');
-    const sourceRunId = await autoresolve.currentRunId();
 
     savedId = await autoresolve.saveAsAutoResolve();
     const saved = await autoresolve.getSaved(request, savedId);
     expect(saved.goal).toBe(goal);
-    expect(saved.trigger.kind).toBe('person');
+    expect(saved.triggers).toEqual([]);
     expect(saved.from_run_id).toBe(sourceRunId);
     expect(saved.connections.map((c) => c.id)).toEqual([connectionId]);
 
@@ -99,13 +110,15 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     testLogger.testStart(testInfo.title, testInfo.file);
     autoresolve = new AutoResolvePage(page);
     const id = uniq();
+    // A closed gate answers the API with "Organization not found"; the menu check names the missing config instead.
+    await navigateToBase(page);
+    await autoresolve.expectMenuEntry();
     connectionId = await autoresolve.createConnection(request, `pw-autoresolve-${id}`);
     savedId = await autoresolve.createSaved(request, {
       name: `Orders are backing up ${id}`,
       goal: `Orders are backing up; find the cause and fix it (${id})`,
       connectionIds: [connectionId],
     });
-    await navigateToBase(page);
     await autoresolve.openSaved(savedId);
     const runId = await autoresolve.runNow();
     await expect(autoresolve.options).toHaveCount(2);
@@ -138,6 +151,9 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     const id = uniq();
     const onAutoResolve = `pw-autoresolve-${id}`;
     const needed = `pw-autoresolve-${id}-pg`;
+    // A closed gate answers the API with "Organization not found"; the menu check names the missing config instead.
+    await navigateToBase(page);
+    await autoresolve.expectMenuEntry();
     connectionId = await autoresolve.createConnection(request, onAutoResolve);
     otherConnectionId = await autoresolve.createConnection(request, needed);
     savedId = await autoresolve.createSaved(request, {
@@ -145,7 +161,6 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
       goal: `Checkout is slow; find the cause and fix it [af-needs:${needed}] (${id})`,
       connectionIds: [connectionId],
     });
-    await navigateToBase(page);
     await autoresolve.openSaved(savedId);
     const runId = await autoresolve.runNow();
 
@@ -175,16 +190,16 @@ test.describe('AutoResolve person run', { tag: ['@autoresolve', '@enterprise'] }
     testLogger.testStart(testInfo.title, testInfo.file);
     autoresolve = new AutoResolvePage(page);
     const id = uniq();
-    const connectionName = `pw-autoresolve-${id}`;
-    connectionId = await autoresolve.createConnection(request, connectionName);
+    connectionId = await autoresolve.createConnection(request, `pw-autoresolve-${id}`);
     await navigateToBase(page);
     await autoresolve.expectMenuEntry();
-    await autoresolve.openFromMenu();
-    await autoresolve.chooseConnection(connectionName);
-    await autoresolve.startRun(`Checkout errors are above their threshold; bring them down (${id})`);
+    // Remembering a verdict is offered only for a saved AutoResolve's run, so this run belongs to none.
+    const runId = await autoresolve.startAdHocRun(request, {
+      goal: `Checkout errors are above their threshold; bring them down (${id})`,
+      connectionIds: [connectionId],
+    });
     await autoresolve.approve('B');
     await autoresolve.expectOutcome('worked');
-    const runId = await autoresolve.currentRunId();
 
     await autoresolve.verdictNo.click();
     await expect(autoresolve.rememberCheckbox).toHaveCount(0);

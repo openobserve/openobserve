@@ -55,6 +55,8 @@ export interface ContextChip {
     org: string;
     stream?: string;
     streamType?: string;
+    /** A dashboard's folder; its view route needs it. */
+    folder?: string;
     from?: number;
     to?: number;
     route?: RouteTarget;
@@ -73,6 +75,10 @@ export interface ContextChip {
   truncated?: string[];
   /** "Hide internal fields" turned off: `_o2_id` and `_original` are sent too (CT-03 AC 2). */
   includeInternal?: boolean;
+  /** Where a picked mention's `@label` starts in the text; never sent, and a chip without one has no token. */
+  tokenAt?: number;
+  /** The route path of the page whose Ask staged it; leaving that page drops it unsent. */
+  page?: string;
 }
 
 /** The provider contract (`00` §6.1); one type for the providers, the tray and the wire. */

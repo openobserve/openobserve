@@ -112,7 +112,7 @@ describe("agents: the roster", () => {
   });
 
   it("matches the start of the name, of any word in it, or of the id, never the middle of a word", () => {
-    const investigate = enUS.brand.autobotInvestigate;
+    const investigate = enUS.brand.autoInvestigate;
     expect(agentMatches("sre", investigate, "inv")).toBe(true);
     expect(agentMatches("sre", investigate, "auto")).toBe(true);
     expect(agentMatches("sre", investigate, "sre")).toBe(true);

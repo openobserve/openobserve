@@ -62,6 +62,7 @@ const props = withDefaults(defineProps<DialogProps>(), {
   width: undefined,
   maxHeight: undefined,
   primaryButtonDataTest: "o-dialog-primary-btn",
+  secondaryButtonDataTest: "o-dialog-secondary-btn",
   primaryButtonVariant: "primary",
   secondaryButtonVariant: "outline",
   neutralButtonVariant: "ghost",
@@ -72,6 +73,7 @@ const props = withDefaults(defineProps<DialogProps>(), {
   secondaryButtonLoading: false,
   neutralButtonLoading: false,
   initialFocus: "primary",
+  nested: false,
 });
 
 const emit = defineEmits<DialogEmits>();
@@ -471,7 +473,7 @@ const overlayScope = useOverlayScope();
         :style="{ zIndex: overlayZIndex }"
         :class="[
           'fixed inset-0',
-          'bg-dialog-overlay',
+          nested ? 'bg-transparent' : 'bg-dialog-overlay',
           'data-[state=open]:animate-in data-[state=open]:fade-in-0',
           'data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
           'data-[state=closed]:duration-(--duration-dialog-out) data-[state=open]:duration-(--duration-dialog-in)',
@@ -676,7 +678,7 @@ const overlayScope = useOverlayScope();
               <OButton
                 v-if="secondaryButtonLabel"
                 ref="secondaryBtnRef"
-                data-test="o-dialog-secondary-btn"
+                :data-test="secondaryButtonDataTest"
                 :variant="secondaryButtonVariant"
                 size="sm-action"
                 :disabled="secondaryEffectivelyDisabled"

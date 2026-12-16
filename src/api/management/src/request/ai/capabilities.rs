@@ -46,10 +46,13 @@ use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{AuthExtractor, UserEmail, ai_caller, is_ofga_object_visible},
-    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections},
+    authz::unavailable::{
+        AuthzUnavailable, SITE_LIST_OBJECTS, SITE_PERMISSION_CHECK, list_unavailable,
+        unavailable_response,
+    },
+    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
 };
 use serde::Serialize;
-use utoipa::ToSchema;
 
 use super::error::{self, AiErrorCode, AiErrorEnvelope};
 
@@ -77,7 +80,7 @@ static REFRESHING: AtomicBool = AtomicBool::new(false);
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 
 /// `GET /api/{org_id}/ai/capabilities`; every field is optional to the client, absent is unknown.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Capabilities {
     pub health: Health,
     /// The configured model alias o2-ai reports, never a provider id under redaction.
@@ -156,8 +159,10 @@ impl Capabilities {
             can_chat: permissions.chat,
             can_write: permissions.write && permissions.tools,
             can_use_tools: permissions.tools,
-            can_share: permissions.share,
-            can_read_shares: permissions.read_shares,
+            // Share routes refuse while sharing is off, so the role's permission alone is not
+            // enough.
+            can_share: permissions.share && settings.sharing,
+            can_read_shares: permissions.read_shares && settings.sharing,
             can_read_history: permissions.history,
             persistence: settings.persistence,
             public_links: settings.public_links,
@@ -202,13 +207,13 @@ impl Capabilities {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gate {
     OffForOrg,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Health {
     pub status: HealthStatus,
     /// RFC 3339 time of the check this status comes from.
@@ -219,7 +224,7 @@ pub struct Health {
     pub approvals_enforced: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthStatus {
     Ok,
@@ -228,14 +233,14 @@ pub enum HealthStatus {
 }
 
 /// The latest failure; `message` is a fixed server sentence, never upstream text.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LastError {
     pub message: String,
     pub at: String,
 }
 
 /// One agent as this user sees it in the picker.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AgentRow {
     pub id: String,
     pub name: String,
@@ -248,7 +253,7 @@ pub struct AgentRow {
 }
 
 /// Why an agent is listed but cannot be sent to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentBlock {
     Role,
@@ -257,13 +262,13 @@ pub enum AgentBlock {
 }
 
 /// Extensions one approval card allows, per budget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ExtendBudgets {
     pub user: u32,
     pub background: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolsetSummary {
     pub id: String,
     pub name: String,
@@ -271,7 +276,7 @@ pub struct ToolsetSummary {
 }
 
 /// `POST /api/{org_id}/ai/capabilities/test`.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TestResult {
     pub ok: bool,
     pub duration_ms: u64,
@@ -279,7 +284,7 @@ pub struct TestResult {
     pub error: Option<TestError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TestError {
     pub code: String,
     pub message: String,
@@ -558,6 +563,8 @@ impl Probe {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Settings {
     persistence: bool,
+    /// In-org sharing; `ZO_AI_CHAT_SHARING_ENABLED` turns every kind of sharing off.
+    sharing: bool,
     public_links: bool,
     retention_days: Option<i64>,
     /// Incident analysis is on for this deployment, the first bar `POST …/rca` checks.
@@ -568,9 +575,22 @@ impl Settings {
     fn from_config() -> Self {
         let ai = &get_o2_config().ai;
         let persistence = ai.enabled && ai.has_agent_target() && ai.chat_persistence_enabled;
+        let cfg = config::get_config();
+        Self::with_sharing(
+            persistence,
+            cfg.ai_chat_sharing.enabled,
+            cfg.public_ai_chat.enabled,
+        )
+    }
+
+    /// Sharing needs stored chats; public links need in-org sharing as well.
+    fn with_sharing(persistence: bool, sharing_flag: bool, public_flag: bool) -> Self {
+        let ai = &get_o2_config().ai;
+        let sharing = persistence && sharing_flag;
         Self {
             persistence,
-            public_links: persistence && config::get_config().public_ai_chat.enabled,
+            sharing,
+            public_links: sharing && public_flag,
             // 0 means the org's stream default, which this server does not resolve here.
             retention_days: (ai.chat_retention_days > 0).then_some(ai.chat_retention_days),
             rca: get_o2_config().incidents.enabled && get_o2_config().incidents.rca_enabled,
@@ -578,27 +598,6 @@ impl Settings {
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/capabilities",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetAiCapabilities",
-    summary = "What the caller may do with Autobot",
-    description = "Every org member may read it. `can_*` are the caller's permissions on the \
-                   routes they describe (chat, approve an action, share, read a share), \
-                   evaluated by the same permission check those routes use. `health` comes \
-                   from a per-node cache; after 30 s it is refreshed in the background while \
-                   the previous result is served. `last_error.message` is a fixed sentence. \
-                   No internal URL or secret is returned.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Capabilities", body = Capabilities),
-        (status = 403, description = "Not a member of the organization", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn get_capabilities(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -608,7 +607,11 @@ pub async fn get_capabilities(
     if !is_member(&org_id, &user_id).await {
         return error::permission_denied("Unauthorized Access");
     }
-    let permissions = evaluate(&org_id, |route| route_allowed(&org_id, &user_id, route)).await;
+    let permissions = match evaluate(&org_id, |route| route_allowed(&org_id, &user_id, route)).await
+    {
+        Ok(permissions) => permissions,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     // Used only without an internal secret, and only for a member o2-ai should accept.
     let discover_auth = if permissions.chat {
         ai_caller(&org_id, &headers).await.ok()
@@ -623,7 +626,10 @@ pub async fn get_capabilities(
         HEALTH.lock().unwrap().snapshot(&org_id)
     };
     let toolsets = if permissions.toolsets {
-        toolset_summaries(&org_id, &user_id).await
+        match toolset_summaries(&org_id, &user_id).await {
+            Ok(toolsets) => toolsets,
+            Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
+        }
     } else {
         Vec::new()
     };
@@ -645,26 +651,6 @@ pub async fn get_capabilities(
     Json(capabilities).into_response()
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/capabilities/test",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "TestAiCapabilities",
-    summary = "Check that Autobot answers",
-    description = "Org admins and root only. Runs o2-ai's health check and one discovery round \
-                   trip, bypassing the health cache and refreshing it. Creates no chat and \
-                   spends no credit. At most one test per organization and one per user every \
-                   10 s on a node.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Test result", body = TestResult),
-        (status = 403, description = "Not an organization admin", body = Object),
-        (status = 429, description = "A test of this organization or by this user ran less than 10 s ago (`rate_limited`)", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn test_capabilities(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -742,7 +728,7 @@ pub(crate) fn agent_ready(org_id: &str, agent: &str) -> bool {
 /// Whether this deployment lets chats be shared `(in the org, publicly)`.
 pub(crate) fn deployment_sharing() -> (bool, bool) {
     let settings = Settings::from_config();
-    (settings.persistence, settings.public_links)
+    (settings.sharing, settings.public_links)
 }
 
 /// Whether o2-ai's discovery said it enforces the permission tier and data-sharing level.
@@ -751,13 +737,18 @@ pub(crate) fn policy_enforced(org_id: &str) -> bool {
 }
 
 /// Whether `user_id` passes the permission check of `method` on `{org_id}/{segments}`.
-pub(crate) async fn may(org_id: &str, user_id: &str, segments: &[&str], method: &str) -> bool {
+pub(crate) async fn try_may(
+    org_id: &str,
+    user_id: &str,
+    segments: &[&str],
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
     let path: Vec<&str> = std::iter::once(org_id)
         .chain(segments.iter().copied())
         .collect();
     match resolve_permission(&path, method, org_id, "", None) {
         Some(route) => route_allowed(org_id, user_id, route).await,
-        None => false,
+        None => Ok(false),
     }
 }
 
@@ -776,10 +767,22 @@ pub(crate) async fn is_org_admin(org_id: &str, user_id: &str) -> bool {
             .is_some_and(|user| matches!(user.role, UserRole::Admin | UserRole::Root))
 }
 
-async fn evaluate<F, Fut>(org_id: &str, allowed: F) -> Permissions
+/// Whether the caller may use the Autobot toolset and shared-memory APIs at all.
+pub(crate) async fn may_manage_autobot(org_id: &str, user_id: &str) -> bool {
+    let rbac = rbac_on();
+    may_manage(rbac, !rbac && is_org_admin(org_id, user_id).await)
+}
+
+/// With RBAC on, the route's own check is the gate; without it nothing else limits who reaches
+/// toolset credentials or shared memory, so only org admins and root may.
+pub(crate) fn may_manage(rbac_on: bool, is_org_admin: bool) -> bool {
+    rbac_on || is_org_admin
+}
+
+async fn evaluate<F, Fut>(org_id: &str, allowed: F) -> Result<Permissions, AuthzUnavailable>
 where
     F: Fn(ResolvedRoute) -> Fut,
-    Fut: Future<Output = bool>,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let can = |probe: Probe| {
         let route = probe.route(org_id);
@@ -787,28 +790,32 @@ where
         async move {
             match route {
                 Some(route) => allowed(route).await,
-                None => false,
+                None => Ok(false),
             }
         }
     };
-    Permissions {
-        chat: can(Probe::Chat).await,
-        write: can(Probe::Write).await,
-        share: can(Probe::Share).await,
-        read_shares: can(Probe::ReadShares).await,
-        toolsets: can(Probe::Toolsets).await,
-        history: can(Probe::History).await,
-        tools: can(Probe::Tools).await,
-    }
+    Ok(Permissions {
+        chat: can(Probe::Chat).await?,
+        write: can(Probe::Write).await?,
+        share: can(Probe::Share).await?,
+        read_shares: can(Probe::ReadShares).await?,
+        toolsets: can(Probe::Toolsets).await?,
+        history: can(Probe::History).await?,
+        tools: can(Probe::Tools).await?,
+    })
 }
 
 /// The auth middleware's decision for `route`: bypass, root, else `check_permissions`.
-async fn route_allowed(org_id: &str, user_id: &str, route: ResolvedRoute) -> bool {
+async fn route_allowed(
+    org_id: &str,
+    user_id: &str,
+    route: ResolvedRoute,
+) -> Result<bool, AuthzUnavailable> {
     if route.bypass_check || is_root_user(user_id) {
-        return true;
+        return Ok(true);
     }
     let Some(user) = openobserve_core::users::get_user(Some(org_id), user_id).await else {
-        return false;
+        return Ok(false);
     };
     let auth_info = AuthExtractor {
         auth: String::new(),
@@ -822,8 +829,13 @@ async fn route_allowed(org_id: &str, user_id: &str, route: ResolvedRoute) -> boo
         use_self_parent: route.use_self_parent,
         feature: route.feature,
     };
-    openobserve_core::authz::check_permissions(&user.email, auth_info, user.role, user.is_external)
-        .await
+    openobserve_core::authz::try_check_permissions(
+        &user.email,
+        auth_info,
+        user.role,
+        user.is_external,
+    )
+    .await
 }
 
 /// Never waits on o2-ai once a result exists: an expired one is served while a refresh runs.
@@ -994,28 +1006,34 @@ pub(crate) fn admit_test(
 }
 
 /// Ids and names only: listing never decrypts a toolset's secrets. Holds only the toolsets the
-/// caller may list, as the toolsets list does.
-async fn toolset_summaries(org_id: &str, user_id: &str) -> Vec<ToolsetSummary> {
+/// caller may list, as the toolsets list does; an OpenFGA outage is `Err`, never an empty list.
+async fn toolset_summaries(
+    org_id: &str,
+    user_id: &str,
+) -> Result<Vec<ToolsetSummary>, AuthzUnavailable> {
     let permitted = match permitted_connections(org_id, user_id, "LIST").await {
         Ok(permitted) => permitted,
         Err(e) => {
+            if let Some(outage) = list_unavailable(&e) {
+                return Err(outage);
+            }
             log::warn!(
                 "[org_id:{org_id}] capabilities could not read the AI toolsets the caller may list: {e}"
             );
-            return Vec::new();
+            return Ok(Vec::new());
         }
     };
     match infra::table::org_ai_toolsets::list_names(org_id).await {
-        Ok(toolsets) => toolsets
+        Ok(toolsets) => Ok(toolsets
             .into_iter()
             .filter(|(id, ..)| {
                 is_ofga_object_visible(org_id, APPROVE_OBJECT_TYPE, id, permitted.as_deref())
             })
             .map(|(id, name, enabled)| ToolsetSummary { id, name, enabled })
-            .collect(),
+            .collect()),
         Err(e) => {
             log::warn!("[org_id:{org_id}] capabilities could not list AI toolsets: {e}");
-            Vec::new()
+            Ok(Vec::new())
         }
     }
 }
@@ -1137,13 +1155,14 @@ mod tests {
         evaluate(ORG, |route: ResolvedRoute| async move {
             // As `route_allowed`: a bypassed route admits everyone, and its handler filters.
             if route.bypass_check {
-                return true;
+                return Ok(true);
             }
             let (object_type, object_id) = route.o2_type.split_once(':').unwrap();
             assert_eq!(object_id, ORG);
-            role.grants(object_type, &route.method)
+            Ok(role.grants(object_type, &route.method))
         })
         .await
+        .unwrap()
     }
 
     fn fact(id: &str, pickable: bool) -> AgentFact {
@@ -1198,6 +1217,7 @@ mod tests {
     fn sample_settings() -> Settings {
         Settings {
             persistence: true,
+            sharing: true,
             public_links: false,
             retention_days: Some(90),
             rca: true,
@@ -1314,9 +1334,10 @@ mod tests {
             seen.lock()
                 .unwrap()
                 .push((route.o2_type.clone(), route.method.clone()));
-            async { false }
+            async { Ok(false) }
         })
-        .await;
+        .await
+        .unwrap();
         let resolved = |path: &[&str], method: &str| {
             let route = resolve_permission(path, method, ORG, "", None).unwrap();
             (route.o2_type, route.method)
@@ -1338,6 +1359,22 @@ mod tests {
             resolved(&[ORG, "ai", "chats", "s1", "shares"], "POST").0,
             format!("ai_chat_share:{ORG}")
         );
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_any_probe_fails_the_whole_answer() {
+        let outage = openobserve_core::authz::unavailable::AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let got = evaluate(ORG, |route: ResolvedRoute| async move {
+            if route.method == "GET" {
+                Err(outage)
+            } else {
+                Ok(true)
+            }
+        })
+        .await;
+        assert_eq!(got, Err(outage));
     }
 
     #[tokio::test]
@@ -1397,6 +1434,45 @@ mod tests {
             let on = serde_json::to_value(caps).unwrap();
             assert_eq!(on["data_sharing_level"], "aggregates", "{name}");
         }
+    }
+
+    #[test]
+    fn sharing_needs_its_own_flag_and_public_links_need_sharing() {
+        let table = [
+            ((true, false, false), (false, false)),
+            ((true, false, true), (false, false)),
+            ((true, true, false), (true, false)),
+            ((true, true, true), (true, true)),
+            ((false, true, true), (false, false)),
+        ];
+        for ((persistence, sharing_flag, public_flag), (sharing, public_links)) in table {
+            let settings = Settings::with_sharing(persistence, sharing_flag, public_flag);
+            assert_eq!(settings.persistence, persistence);
+            assert_eq!(
+                (settings.sharing, settings.public_links),
+                (sharing, public_links),
+                "{persistence} {sharing_flag} {public_flag}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sharing_off_clears_the_share_flags_but_keeps_history() {
+        let settings = Settings {
+            sharing: false,
+            ..sample_settings()
+        };
+        let caps = Capabilities::new(
+            sample_health(),
+            permissions(Role::Admin).await,
+            settings,
+            Vec::new(),
+        );
+        assert!(!caps.can_share);
+        assert!(!caps.can_read_shares);
+        assert!(!caps.public_links);
+        assert!(caps.persistence);
+        assert!(caps.can_read_history);
     }
 
     #[test]

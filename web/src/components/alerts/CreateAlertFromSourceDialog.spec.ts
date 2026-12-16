@@ -159,6 +159,19 @@ describe("CreateAlertFromSourceDialog", () => {
     );
   });
 
+  it("names an unsupported panel type by its chart label in the banner", () => {
+    wrapper = mountDialog(
+      prefill({
+        warnings: [
+          { key: "unsupportedPanelType", level: "warning", params: { type: "flame-graph" } },
+        ],
+      }),
+    );
+    expect(wrapper.find('[data-test="create-alert-warning-unsupportedPanelType"]').text()).toBe(
+      "Flame graph panels have no row count to alert on; check the query before saving.",
+    );
+  });
+
   it("disables Continue when the prefill is blocked", () => {
     wrapper = mountDialog(prefill({ warnings: [{ key: "noStream", level: "blocking" }] }));
     expect(wrapper.findComponent(ODialogStub).props("primaryButtonDisabled")).toBe(true);
@@ -260,6 +273,48 @@ describe("CreateAlertFromSourceDialog", () => {
     const emitted = wrapper.emitted("confirm");
     expect(emitted).toHaveLength(1);
     expect((emitted![0][0] as AlertPrefill).thresholdShape).toBe("matching-rows");
+  });
+
+  it("confirms the picked stream with that stream's own query", async () => {
+    const group = (column: string) => ({
+      filterType: "group" as const,
+      logicalOperator: "AND",
+      groupId: "g",
+      conditions: [{ filterType: "condition", id: "c", column, operator: "=", value: "x" }],
+    });
+    wrapper = mountDialog(
+      prefill({
+        streamName: "a",
+        queryType: "custom",
+        sql: undefined,
+        conditions: group("level") as any,
+        streamCandidates: [
+          {
+            name: "a",
+            type: "logs",
+            query: { queryType: "custom", conditions: group("level") as any },
+          },
+          {
+            name: "b",
+            type: "logs",
+            query: {
+              queryType: "sql",
+              sql: 'SELECT count(*) AS matches FROM "b" HAVING count(*) >= 1',
+              triggerThreshold: 1,
+              triggerOperator: ">=",
+            },
+          },
+        ],
+      }),
+    );
+    await wrapper.findComponent({ name: "ORadioGroup" }).vm.$emit("update:modelValue", "b");
+    await wrapper.findComponent(ODialogStub).vm.$emit("click:primary");
+
+    const confirmed = wrapper.emitted("confirm")![0][0] as AlertPrefill;
+    expect(confirmed.streamName).toBe("b");
+    expect(confirmed.queryType).toBe("sql");
+    expect(confirmed.sql).toBe('SELECT count(*) AS matches FROM "b" HAVING count(*) >= 1');
+    expect(confirmed.conditions).toBeUndefined();
   });
 
   it("defaults the threshold shape from the source registry", async () => {

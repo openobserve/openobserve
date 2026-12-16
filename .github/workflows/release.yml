@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           curl -L -o protoc-21.12-win64.zip https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-win64.zip
-          unzip protoc-21.12-win64.zip -d protoc
+          7z x -y protoc-21.12-win64.zip -oprotoc
           cp protoc/bin/protoc.exe C:/windows/system32/protoc.exe
           cp -r protoc/include/google C:/windows/system32/
   
@@ -115,7 +115,7 @@ jobs:
           sudo apt-get -y install libssl-dev pkg-config gcc g++ g++-aarch64-linux-gnu gcc-aarch64-linux-gnu musl-dev musl-tools
 
       - name: Install rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ matrix.arch }}
@@ -227,7 +227,7 @@ jobs:
           mv "${workdir}/openapi.json" openapi.json
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::325553860333:role/github-actions-s3-uploader
           role-session-name: GithubActionsSession
@@ -278,7 +278,7 @@ jobs:
           echo "tag=${prev}" >> "$GITHUB_OUTPUT"
 
       - name: Publish release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           name: "Release ${{ github.ref_name }}"
@@ -287,61 +287,3 @@ jobs:
           body: ${{ steps.generate-body.outputs.body }}
           files: openapi.json
           fail_on_unmatched_files: false
-
-      - name: Send release notification to Strapi
-        uses: actions/github-script@v9
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            // Get release info from workflow dispatch inputs
-            const tag = context.ref.replace("refs/tags/", "");
-            const { data: release } = await github.rest.repos.getReleaseByTag({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag: tag
-            });      
-            function cleanChangelog(changelog) {
-                    if (!changelog) return '';
-                    const lines = changelog.split(/\r?\n/);
-                    const result = [];
-                    for (const line of lines) {
-                      if (line.toLowerCase().includes('new contributors')) break;
-                      if (line.toLowerCase().includes('full changelog')) continue;
-                      if (line.toLowerCase().includes('download binaries from')) continue;
-                      const cleanedLine = line.replace(/by\s+@[\w-]+.*$/i, '').replace(/@\w+/g, '').replace(/\bhttps?:\/\/\S+/gi, '').trim();
-                      if (cleanedLine.length > 0) result.push(cleanedLine);
-                    }
-                    return result.join('\n');
-                  }
-
-            const cleanedBody = cleanChangelog(release.body);
-            const payload = {
-              version: release.tag_name,
-              release_name: release.name,
-              release_url: release.html_url,
-              changelog: cleanedBody || 'No release notes provided',
-              type: 'PUBLIC',
-              date: release.published_at
-            };
-            try {
-              const response = await fetch(`${process.env.STRAPI_WEBHOOK_URL}/api/github-releases?status=published`, {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${process.env.STRAPI_API_TOKEN}`,
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({data: payload})
-              });
-
-              if (!response.ok) {
-                throw new Error(`Webhook request failed: ${response.status} ${response.statusText}`);
-              }
-
-              console.log('Response status:', response.status);
-            } catch (error) {
-              console.error('Failed to send webhook notification:', error);
-              core.setFailed(error.message);
-            }
-        env:
-          STRAPI_WEBHOOK_URL: ${{ secrets.STRAPI_WEBHOOK_URL }}
-          STRAPI_API_TOKEN: ${{ secrets.STRAPI_API_TOKEN }}

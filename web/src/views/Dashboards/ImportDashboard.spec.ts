@@ -38,10 +38,11 @@ vi.mock("@/composables/useNotifications", () => ({
 
 vi.mock("@/utils/dashboard/convertDashboardSchemaVersion", () => ({
   convertDashboardSchemaVersion: vi.fn((dashboard) => dashboard),
+  CURRENT_DASHBOARD_SCHEMA_VERSION: 8,
 }));
 
 vi.mock("@/utils/dashboard/panelValidation", () => ({
-  validateDashboardJson: vi.fn(() => []),
+  validateImportedDashboardJson: vi.fn(() => []),
 }));
 
 vi.mock("@/components/dashboards/SelectFolderDropdown.vue", () => ({
@@ -832,6 +833,59 @@ describe("ImportDashboard.vue", () => {
       await flushPromises();
       const { showErrorNotification } = vi.mocked(useNotifications).mock.results.at(-1)!.value;
       expect(showErrorNotification).toHaveBeenCalledWith(backendMessage);
+    });
+  });
+
+  describe("panel settings validation", () => {
+    afterEach(async () => {
+      const { validateImportedDashboardJson } = await import("@/utils/dashboard/panelValidation");
+      vi.mocked(validateImportedDashboardJson).mockImplementation(() => []);
+    });
+
+    it("refuses an alert list panel the panel editor would refuse, without creating it", async () => {
+      const panelValidation = await import("@/utils/dashboard/panelValidation");
+      const actual = await vi.importActual<typeof panelValidation>(
+        "@/utils/dashboard/panelValidation",
+      );
+      vi.mocked(panelValidation.validateImportedDashboardJson).mockImplementation(
+        actual.validateImportedDashboardJson,
+      );
+      const dashboardService = (await import("@/services/dashboards")).default;
+      const dashboard = {
+        dashboardId: "d1",
+        title: "Alerts",
+        version: 8,
+        tabs: [
+          {
+            tabId: "t1",
+            name: "Default",
+            panels: [
+              {
+                id: "p-alerts",
+                type: "alert-list",
+                title: "Alerts",
+                layout: { x: 0, y: 0, w: 12, h: 8, i: 1 },
+                queries: [{ query: "", customQuery: false, fields: {} }],
+                config: { alert_list_max: 5000, alert_list_state: ["silenced"] },
+              },
+            ],
+          },
+        ],
+      };
+      wrapper = mountComponent();
+      await nextTick();
+      wrapper.vm.form.setFieldValue("jsonFiles", [
+        new File([JSON.stringify(dashboard)], "a.json", { type: "application/json" }),
+      ]);
+      await flushPromises();
+      wrapper.vm.jsonStr = JSON.stringify([dashboard]);
+      await wrapper.vm.importFiles();
+      await flushPromises();
+
+      expect(dashboardService.create).not.toHaveBeenCalled();
+      const rejected = wrapper.find('[data-test="dashboard-import-file-rejected"]').text();
+      expect(rejected).toContain('Unsupported value "silenced"');
+      expect(rejected).toContain("Maximum alerts must be between 1 and 1000");
     });
   });
 });

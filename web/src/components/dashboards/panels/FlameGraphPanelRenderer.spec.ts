@@ -53,6 +53,70 @@ describe("FlameGraphPanelRenderer", () => {
     expect(view.props("hideProfileActions")).toBe(true);
   });
 
+  // The total and the hover text of the root frame, both formatted by the panel.
+  const summaryOf = async (rows: Record<string, unknown>[], config: Record<string, unknown>) => {
+    const converted = convertFlameGraphPanelData(schema, [rows]);
+    const wrapper = mountPanel({ data: converted, config });
+    await flushPromises();
+    const view = wrapper.findComponent(FlameGraphView);
+    const hover = view.props("valueFormatter")?.(converted.root?.total ?? 0);
+    return { total: view.props("summaryValue"), hover };
+  };
+
+  const rowCounts = Array.from({ length: 11 }, () => ({ stack: "a;b" }));
+
+  it.each([
+    ["the default unit", { unit: "default", decimals: 2 }, "11"],
+    ["no unit", { decimals: 2 }, "11"],
+    ["a custom unit", { unit: "custom", unit_custom: " rows", decimals: 2 }, "11 rows"],
+    ["a pinned locale", { unit: "locale:de-DE", decimals: 2 }, "11"],
+    ["the locale format", { unit: "locale", decimals: 2 }, "11"],
+  ])("shows row counts in %s without decimals", async (_case, config, total) => {
+    expect(await summaryOf(rowCounts, config)).toEqual({ total, hover: total });
+  });
+
+  it("groups a large row count in the locale format without decimals", async () => {
+    const many = Array.from({ length: 1600 }, () => ({ stack: "a;b" }));
+    expect((await summaryOf(many, { unit: "locale", decimals: 2 })).total).toBe("1,600");
+  });
+
+  it("keeps the configured decimals for row counts in a unit that rescales or a chosen setting", async () => {
+    expect((await summaryOf(rowCounts, { unit: "numbers", decimals: 2 })).total).toBe("11.00");
+    expect((await summaryOf(rowCounts, { unit: "default", decimals: 3 })).total).toBe("11.000");
+  });
+
+  it.each([
+    [
+      "a count(*) value column",
+      [
+        { stack: "a;b", value: 2 },
+        { stack: "a;c", value: 9 },
+      ],
+      "11.00",
+    ],
+    [
+      "integer samples",
+      [
+        { stack: "a;b", samples: 3 },
+        { stack: "a;c", samples: 1 },
+      ],
+      "4.00",
+    ],
+  ])(
+    "keeps the configured decimals for %s, as sunburst and funnel do",
+    async (_case, rows, total) => {
+      expect(await summaryOf(rows, { unit: "default", decimals: 2 })).toEqual({
+        total,
+        hover: total,
+      });
+    },
+  );
+
+  it("keeps the decimals of a unit that scales the value", async () => {
+    const bytes = [{ stack: "a;b", samples: 1536 }];
+    expect((await summaryOf(bytes, { unit: "bytes", decimals: 2 })).total).toBe("1.50KB");
+  });
+
   it("names the chart a flame graph instead of letting ECharts call it a custom chart", async () => {
     const wrapper = mountPanel({ data, config: {} });
     await flushPromises();
@@ -104,7 +168,7 @@ describe("FlameGraphPanelRenderer", () => {
 
   it("renders nothing of its own without a tree, leaving the panel's no-data state", async () => {
     const wrapper = mountPanel({
-      data: { root: null, stackField: null, valueField: null, skipped: 0 },
+      data: { root: null, stackField: null, valueField: null },
     });
     await flushPromises();
     expect(wrapper.findComponent(FlameGraphView).exists()).toBe(false);

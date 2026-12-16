@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { QueryClient } from "@tanstack/vue-query";
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,14 +23,16 @@ import {
   memoryHistoryDb,
 } from "@/components/ai-assistant/__tests__/fakeAssistant";
 import assistant, { parseChatDetail, type ChatSummaryWire } from "@/services/assistant";
+import { assistantKeys } from "@/services/assistant.querykeys";
 import { gt, raw } from "@/types/i18n";
 
 import { approvalAnnotationKey } from "./actions/appliers/approval";
 import type { AssistantCapability } from "./assistantStore.types";
+import type { ContextChip } from "./context/types";
 import { CACHED_TURNS_SCHEMA, LOCAL_CAP, SERVER_CACHE_CAP, type LocalRecord } from "./historyDb";
 import { writeAnnotation } from "./prefs";
 import { LIVE_SAVE_GRACE_MS } from "./historyDb";
-import { POLL_FAST_MS } from "./historyElsewhere";
+import { POLL_FAST_MS, assistantClientId } from "./historyElsewhere";
 import { patchCards, serverCardOf, waitingCardOf } from "./historyRecords";
 import { approvalOf } from "./reducer";
 import { runsList } from "./runs";
@@ -52,6 +55,31 @@ function record(id: number, over: Partial<LocalRecord> = {}): LocalRecord {
     ...over,
   };
 }
+
+// A prompt as this browser sent it: its mention chip and the turn the server stored for it.
+const MENTION: ContextChip = {
+  id: "mention:stream:logs:checkout",
+  kind: "stream",
+  label: raw("checkout"),
+  sizeBytes: 8,
+  provenance: "mention",
+  sent: "whitelist",
+  tokenAt: 4,
+};
+const SENT = {
+  messages: [
+    { role: "user" as const, content: raw("why @checkout 5xx?"), turnId: "t1", chips: [MENTION] },
+    { role: "assistant" as const, content: raw("Because"), turnId: "t1" },
+  ],
+  turns: [
+    {
+      turn_id: "t1",
+      user: { text: "why @checkout 5xx?" },
+      frames: [{ type: "message_delta", content: "Because" }, { type: "complete" }],
+      status: "completed" as const,
+    },
+  ],
+};
 
 function setup(over: Partial<AssistantCapability> = {}, seed: LocalRecord[] = []) {
   const fake = fakeAssistant("available", { persistence: false, ...over }, {}, 80, true);
@@ -269,6 +297,15 @@ describe("useAssistantHistory in local-only mode", () => {
     expect(String(session.title)).toBe("Payments p95");
     expect(session.titleSource).toBe("renamed");
     expect(session.messages.map((m) => String(m.content))).toEqual(["question 5", "answer 5"]);
+  });
+
+  it("gives a reopened prompt the mention chips this browser sent with it", async () => {
+    const fake = setup({}, [record(5, SENT)]);
+    await flushPromises();
+    const sid = record(5).sessionId!;
+    await fake.history.open({ sid });
+    const prompt = fake.store.state.sessions[sid].messages.find((m) => m.role === "user");
+    expect(prompt?.chips).toEqual([MENTION]);
   });
 
   it("follows the tab holding a browser chat's turn lock and re-reads the chat once it lets go", async () => {
@@ -1059,6 +1096,18 @@ describe("useAssistantHistory reload", () => {
     ]);
   });
 
+  it("gives a reopened prompt the mention chips this browser sent with it, which the server does not keep", async () => {
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    vi.spyOn(assistant, "getChat").mockResolvedValue(detail(SENT.turns) as never);
+    const fake = setup({ persistence: true }, [
+      record(1, { serverBacked: true, messages: SENT.messages }),
+    ]);
+    await flushPromises();
+    await fake.history.open({ sid });
+    const prompt = fake.store.state.sessions[sid].messages.find((m) => m.role === "user");
+    expect(prompt?.chips).toEqual([MENTION]);
+  });
+
   describe("B-conversation-21: carried turns survive a reload answered not_modified", () => {
     const carried = (n: number) => ({
       user_message_id: `msg_${n}`,
@@ -1379,6 +1428,8 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       dispatch: vi.fn(async () => ({ ok: true }) as never),
       extend: vi.fn(),
       extendable: () => false,
+      readCard: async (org, sid, turnId, card, kind, hold) =>
+        serverCardOf(await assistant.getChat(org, sid), turnId, card, kind, hold),
       hints: { on: () => () => undefined },
       now: () => Date.now(),
       lastKeydownAt: () => Number.NEGATIVE_INFINITY,
@@ -1627,6 +1678,30 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
     expect(cardBlock(fake)).toMatchObject({ id: "apr_1", question: frame.message });
   });
 
+  it("keeps a followed prompt's mention chips through each re-read of the running turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+      const frames = [{ type: "message_delta", content: "Looking" }];
+      const getChat = vi.spyOn(assistant, "getChat").mockResolvedValue(running(frames) as never);
+      const fake = open();
+      const prompt = { role: "user" as const, content: raw("mute it"), turnId: "t1" };
+      const sent = record(1, { serverBacked: true, messages: [{ ...prompt, chips: [MENTION] }] });
+      fake.db.rows.set(1, structuredClone(sent));
+      fake.history.ensureLoaded();
+      await flushPromises();
+      await fake.history.open({ sid });
+      const chips = () =>
+        fake.store.state.sessions[sid].messages.find((m) => m.role === "user")?.chips;
+      expect(chips()).toEqual([MENTION]);
+      await vi.advanceTimersByTimeAsync(POLL_FAST_MS);
+      expect(getChat).toHaveBeenCalledTimes(2);
+      expect(chips()).toEqual([MENTION]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the prose and question a live save holds after a reload until the server commits past them (TA3-01)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -1858,6 +1933,38 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       expect(cardBlock(fake)?.noDecision).toBeUndefined();
     });
 
+    it("reconciles a queued approval on a live update after its turn ended", async () => {
+      const expiresAt = Date.now() + 600_000;
+      const fake = await reopen(endedWaiting(expiresAt));
+      const session = fake.store.state.sessions[sid];
+      expect(session.pendingApproval?.id).toBe(id);
+      expect(fake.history.elsewhere(sid)).toBeNull();
+      vi.mocked(assistant.getChat).mockResolvedValue(
+        endedWaiting(expiresAt, {
+          pending_approval: false,
+          approvals: [
+            {
+              id,
+              status: "approved",
+              resolved: {
+                outcome: "failed",
+                items: [{ type: "alert", name: "payment_errors", status: "failed" }],
+              },
+            },
+          ],
+        }) as never,
+      );
+
+      fake.history.refreshElsewhere(sid);
+      await flushPromises();
+
+      expect(session.pendingApproval).toBeNull();
+      expect(session.annotations[approvalAnnotationKey(id)]).toMatchObject({
+        approvalOutcome: { state: "failed" },
+        approvalResult: { items: [{ name: "payment_errors", status: "failed" }] },
+      });
+    });
+
     it("keeps an ask_user question answered in this browser answered after a reload", async () => {
       // Chat 01a1af52 as stored: two denied writes; the question is never stored, only this browser's copy and record keep it.
       const turn = "01a1af52-0b3b-73b7-a053-4221c2d37ccb";
@@ -2002,7 +2109,10 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       expect(session.queuedApprovals?.map((card) => card.id)).toEqual([id]);
     });
 
-    it("leaves In progress once this tab denies the restored card, though the summary still says pending", async () => {
+    it.each([
+      { approved: true, scope: "once" } as const,
+      { approved: false, reason: "deny" } as const,
+    ])("leaves Needs you once this tab decides the restored card ($approved)", async (decision) => {
       // The active-chats summary read before the decision: the ended turn, its card still waiting.
       const summary = {
         session_id: sid,
@@ -2018,7 +2128,7 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       } as ChatSummaryWire;
       const fake = await reopen(endedWaiting(Date.now() + 600_000), [summary]);
       expect(fake.history.rows.value.find((row) => row.sid === sid)?.pendingApproval).toBe(true);
-      await fake.approvals!.decide(sid, { approved: false, reason: "deny" }, id);
+      await fake.approvals!.decide(sid, decision, id);
       await flushPromises();
       const session = fake.store.state.sessions[sid];
       expect(session.pendingApproval).toBeNull();
@@ -2117,6 +2227,82 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
     expect(
       waitingCardOf({ ...detail, active_turn: false }, "t1", messages, undefined, {}, Date.now()),
     ).toBeNull();
+  });
+});
+
+describe("useAssistantHistory: who runs a followed turn (#3955)", () => {
+  const sid = record(1).sessionId!;
+  // The chat read names no client; only the `state=active` list does.
+  const running = (turnId: string) => ({
+    session_id: sid,
+    title: "Chat 1",
+    created_at: 1,
+    updated_at: 1,
+    last_committed_seq: 1,
+    active_turn: true,
+    active_turn_id: turnId,
+    turns: [{ turn_id: turnId, user: { text: "why 5xx?" }, frames: [], status: "running" }],
+  });
+  const listed = (turnId: string, owner: string): ChatSummaryWire => ({
+    session_id: sid,
+    title: "Chat 1",
+    created_at: 1,
+    updated_at: 1,
+    active_turn: true,
+    active_turn_id: turnId,
+    active_turn_client_id: owner,
+  });
+
+  async function follow(chats: ChatSummaryWire[], turnId = "t9") {
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    const getChat = vi.spyOn(assistant, "getChat").mockResolvedValue(running(turnId) as never);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(assistantKeys.activeChats("default"), { chats });
+    const fake = fakeAssistant("available", { persistence: true }, {}, 80, true, { queryClient });
+    fake.history.ensureLoaded();
+    await flushPromises();
+    await fake.history.open({ sid });
+    await flushPromises();
+    return { ...fake, queryClient, getChat };
+  }
+
+  it("takes the active list's word that another login runs it, so it never reads as Reconnecting", async () => {
+    const fake = await follow([listed("t9", "other-login")]);
+    expect(fake.store.state.sessions[sid].turnMeta.ownedByThisTab).toBe(false);
+    expect(fake.history.elsewhere(sid)).toMatchObject({ evidence: true, ownedHere: false });
+    fake.history.dispose();
+  });
+
+  it("reads the list naming this tab's own client as its own run after a reload (B1)", async () => {
+    const fake = await follow([listed("t9", assistantClientId())]);
+    expect(fake.history.elsewhere(sid)).toMatchObject({ evidence: false, ownedHere: true });
+    fake.history.dispose();
+  });
+
+  it("trusts no owner the list names for another turn, and none it does not name", async () => {
+    const stale = await follow([listed("t8", "other-login")]);
+    expect(stale.history.elsewhere(sid)).toMatchObject({ evidence: false, ownedHere: false });
+    stale.history.dispose();
+    const unnamed = await follow([]);
+    expect(unnamed.history.elsewhere(sid)).toMatchObject({ evidence: false, ownedHere: false });
+    unnamed.history.dispose();
+  });
+
+  it("picks up an owner the list names later at the next poll", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const fake = await follow([]);
+      expect(fake.history.elsewhere(sid)?.evidence).toBe(false);
+      fake.queryClient.setQueryData(assistantKeys.activeChats("default"), {
+        chats: [listed("t9", "other-login")],
+      });
+      await vi.advanceTimersByTimeAsync(POLL_FAST_MS);
+      expect(fake.getChat).toHaveBeenCalledTimes(2);
+      expect(fake.history.elsewhere(sid)?.evidence).toBe(true);
+      fake.history.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

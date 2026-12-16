@@ -202,7 +202,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           description: t("iam.groupsDesc"),
           icon: "group",
           to: { name: "groups", query: orgQuery.value },
-          visible: rbacLicense !== "hidden",
+          visible: rbacAccess.visible && rbacLicense !== "hidden",
           locked: !rbacAccess.allowed,
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,
@@ -215,7 +215,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           description: t("iam.rolesDesc"),
           icon: "shield",
           to: { name: "roles", query: orgQuery.value },
-          visible: rbacLicense !== "hidden",
+          visible: rbacAccess.visible && rbacLicense !== "hidden",
           locked: !rbacAccess.allowed,
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,
@@ -230,7 +230,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           to: { name: "quota", query: orgQuery.value },
           // Meta-org is a cluster-topology restriction, not an edition
           // upsell — stays a hide, not a lock.
-          visible: meta && ratelimitLicense !== "hidden",
+          visible: meta && rbacAccess.visible && ratelimitLicense !== "hidden",
           locked: !rbacAccess.allowed,
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,
@@ -256,17 +256,11 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
   return groups;
 });
 
-// The rail is always shown, so the IAM root has no standalone landing — send it
-// to the first section (Users, always available). Also: non-meta users can't use
-// the quota section — bounce them to Users too.
+// Non-meta users can't use the quota section, so bounce them to Users.
 watch(
   () => route.name,
   (name) => {
-    if (name === "iam") {
-      // .catch: in unit tests the mounted router may not register child routes;
-      // a rejected navigation must not surface as an unhandled error.
-      Promise.resolve(router.replace({ name: "users", query: orgQuery.value })).catch(() => {});
-    } else if (name === "quota" && !isMetaOrg.value) {
+    if (name === "quota" && !isMetaOrg.value) {
       Promise.resolve(router.push({ name: "users", query: orgQuery.value })).catch(() => {});
     }
   },

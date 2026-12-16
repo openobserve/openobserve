@@ -103,7 +103,7 @@ describe("AssistantLauncherAgent", () => {
 
   it("lists one radio row per agent, checks the current one, and says why one is locked", () => {
     const wrapper = setup(ROSTER, "sre");
-    expect(chip(wrapper).text()).toBe(`${brandNames.autobotInvestigate}`);
+    expect(chip(wrapper).text()).toBe(`${brandNames.autoInvestigate}`);
     expect(wrapper.findAll('[role="menuitemradio"]')).toHaveLength(3);
     expect(option(wrapper, "sre").attributes("aria-checked")).toBe("true");
     expect(option(wrapper, "o2-ai").attributes("aria-checked")).toBe("false");
@@ -120,6 +120,15 @@ describe("AssistantLauncherAgent", () => {
     );
   });
 
+  it("says what each agent is for under its name, and why a locked one cannot be picked", () => {
+    const wrapper = setup();
+    const clause = (id: string) =>
+      option(wrapper, id).find('[data-test="assistant-launcher-agent-option-clause"]');
+    expect(clause("o2-ai").exists()).toBe(false);
+    expect(clause("sre").text()).toBe("Finds causes");
+    expect(clause("generate-query").text()).toBe("Not available");
+  });
+
   it("sets the picked agent, the default agent as null, and never a locked one", async () => {
     const wrapper = setup();
     await option(wrapper, "sre").trigger("click");
@@ -131,7 +140,7 @@ describe("AssistantLauncherAgent", () => {
 
   it("names a fixed agent with no menu or chevron while the org can reach it", () => {
     const wrapper = setup(ROSTER, null, "sre");
-    expect(chip(wrapper).text()).toBe(`${brandNames.autobotInvestigate}`);
+    expect(chip(wrapper).text()).toBe(`${brandNames.autoInvestigate}`);
     expect(chip(wrapper).attributes("data-agent")).toBe("sre");
     expect(chip(wrapper).element.tagName).not.toBe("BUTTON");
     expect(wrapper.findAll('[role="menuitemradio"]')).toHaveLength(0);

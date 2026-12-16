@@ -683,6 +683,7 @@ impl TurnAudit {
             delegated: self.delegated.clone(),
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         }
     }
 
@@ -727,11 +728,12 @@ struct StreamTurn {
     handoff_from: Option<String>,
     /// The caller named `agent_type`, so a different one is a hand-off.
     agent_chosen: bool,
+    /// The door's title, which a new chat takes instead of its prompt's first line.
+    title: Option<String>,
     forward_headers: Option<std::collections::HashMap<String, String>>,
     client: Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     span: Option<opentelemetry::Context>,
     audit: TurnAudit,
-    toolset_principal: infra::secret_store::toolset::AgentPrincipal,
 }
 
 /// What a turn's toolsets and memory are loaded for; an OAuth toolset can wait on its token.
@@ -741,13 +743,12 @@ struct TurnTools {
     memory_owner: Option<String>,
     delegated: bool,
     persisted: bool,
-    principal: infra::secret_store::toolset::AgentPrincipal,
 }
 
 #[cfg(feature = "enterprise")]
 impl TurnTools {
     async fn load_into(self, org_id: &str, query: &mut QueryRequest) {
-        let mut tools = load_agent_tools(org_id, &self.principal).await;
+        let mut tools = load_agent_tools(org_id).await;
         tools.mcps = turn_tools(self.mode, tools.mcps);
         tools.unavailable = turn_tools(self.mode, tools.unavailable);
         let memory = load_turn_memory(
@@ -867,6 +868,7 @@ impl TurnMeter {
         }
         match frame_type.as_str() {
             "error" => error::normalize_error_frame(&mut frame),
+            "usage" => openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame),
             "complete" => {
                 let usage = frame
                     .entry("usage")
@@ -874,6 +876,7 @@ impl TurnMeter {
                 if let Some(usage) = usage.as_object_mut() {
                     usage.insert("credits".into(), self.charge.credits.into());
                 }
+                openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame);
             }
             _ => return line,
         }
@@ -938,18 +941,19 @@ async fn turn_agent_and_context(
     session_id: Option<&str>,
     context: serde_json::Value,
     (mode, agent): (Option<ChatMode>, Option<TurnAgent>),
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     if let Some(agent) = agent {
         return named_agent_and_context(org_id, user_id, context, agent).await;
     }
     match mode {
         Some(ChatMode::GenerateQuery) => {
             let (_, context) = agent_for_mode(mode, context, None);
-            (GENERATE_QUERY_AGENT_TYPE, context)
+            Ok((GENERATE_QUERY_AGENT_TYPE, context))
         }
         Some(ChatMode::Chat) => {
-            let rca = incident_rca_context(org_id, user_id, &context).await;
-            agent_for_mode(mode, context, rca)
+            let rca = incident_rca_context(org_id, user_id, &context).await?;
+            Ok(agent_for_mode(mode, context, rca))
         }
         _ => session_agent_and_context(org_id, user_id, session_id, context).await,
     }
@@ -962,17 +966,18 @@ async fn named_agent_and_context(
     user_id: &str,
     context: serde_json::Value,
     agent: TurnAgent,
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     let rca = match agent {
-        TurnAgent::Sre => incident_rca_context(org_id, user_id, &context).await,
+        TurnAgent::Sre => incident_rca_context(org_id, user_id, &context).await?,
         _ => None,
     };
     let (default_agent, context) = select_chat_agent(context, rca);
-    match agent {
+    Ok(match agent {
         TurnAgent::Sre => (SRE_CHAT_AGENT_TYPE, context),
         TurnAgent::GenerateQuery => (GENERATE_QUERY_AGENT_TYPE, context),
         TurnAgent::O2Ai | TurnAgent::Unsupported => (default_agent, context),
-    }
+    })
 }
 
 /// The agent a turn runs, given the incident context the caller cleared the RCA bar for.
@@ -997,9 +1002,10 @@ async fn chat_agent_and_context(
     org_id: &str,
     user_id: &str,
     context: serde_json::Value,
-) -> (&'static str, serde_json::Value) {
-    let rca = incident_rca_context(org_id, user_id, &context).await;
-    select_chat_agent(context, rca)
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
+    let rca = incident_rca_context(org_id, user_id, &context).await?;
+    Ok(select_chat_agent(context, rca))
 }
 
 /// The incident's RCA context, only when the caller clears the RCA endpoint's own bar.
@@ -1008,12 +1014,14 @@ async fn incident_rca_context(
     org_id: &str,
     user_id: &str,
     context: &serde_json::Value,
-) -> Option<RcaContext> {
-    let incident_id = context.get("incident_id").and_then(|v| v.as_str())?;
-    if !can_run_incident_rca(org_id, user_id, incident_id).await {
-        return None;
+) -> Result<Option<RcaContext>, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    let Some(incident_id) = context.get("incident_id").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    if !try_can_run_incident_rca(org_id, user_id, incident_id).await? {
+        return Ok(None);
     }
-    Some(
+    Ok(Some(
         o2_enterprise::enterprise::alerts::rca_service::build_incident_context(
             org_id,
             incident_id,
@@ -1021,7 +1029,7 @@ async fn incident_rca_context(
             None,
         )
         .await,
-    )
+    ))
 }
 
 /// An existing chat keeps its stored agent, so an Ask chat reopened over an incident never becomes
@@ -1032,9 +1040,10 @@ async fn session_agent_and_context(
     user_id: &str,
     session_id: Option<&str>,
     context: serde_json::Value,
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     if keeps_default_agent(stored_agent(org_id, session_id).await.as_deref()) {
-        return select_chat_agent(context, None);
+        return Ok(select_chat_agent(context, None));
     }
     chat_agent_and_context(org_id, user_id, context).await
 }
@@ -1058,28 +1067,32 @@ fn keeps_default_agent(stored_agent_type: Option<&str>) -> bool {
 }
 
 /// Matches the RCA endpoint: RCA enabled, incident in this org, its route read and the handler's
-/// own grant.
+/// own grant. An OpenFGA outage on any of its checks is `Err`.
 #[cfg(feature = "enterprise")]
-pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_id: &str) -> bool {
+pub(crate) async fn try_can_run_incident_rca(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     let incidents = &get_o2_config().incidents;
     if !incidents.enabled || !incidents.rca_enabled {
-        return false;
+        return Ok(false);
     }
     match infra::table::alert_incidents::get(org_id, incident_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return false,
+        Ok(None) => return Ok(false),
         Err(e) => {
             log::error!("[org_id:{org_id}] failed to load incident for AI chat: {e}");
-            return false;
+            return Ok(false);
         }
     }
     let Some(route) = incident_rca_route(org_id, incident_id) else {
-        return false;
+        return Ok(false);
     };
     let Some((object_type, object_id)) = route.o2_type.split_once(':') else {
-        return false;
+        return Ok(false);
     };
-    let route_allowed = openobserve_core::auth::check_permissions(
+    let route_allowed = openobserve_core::auth::try_check_permissions(
         object_id,
         &route.org_id,
         user_id,
@@ -1090,18 +1103,22 @@ pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_i
         route.use_self_context,
         route.use_self_parent,
     )
-    .await;
-    // The route only checks a read; the RCA handler's own rule decides who may start a run.
-    route_allowed
-        && crate::request::security::guard_case_or_incidents(
-            org_id,
-            user_id,
-            incident_id,
-            "PUT",
-            "POST",
-        )
-        .await
-        .is_ok()
+    .await?;
+    if !route_allowed {
+        return Ok(false);
+    }
+    // The RCA handler's own rule (`guard_case_or_incidents` PUT/POST); an outage stays `Err`.
+    use crate::request::security::{
+        incident_touches_siem, try_incidents_allowed, try_security_allowed,
+    };
+    if !incident_touches_siem(org_id, incident_id).await {
+        return try_incidents_allowed(org_id, user_id, "POST").await;
+    }
+    let allowed = try_security_allowed(org_id, user_id, "PUT").await?;
+    if allowed {
+        o2_enterprise::enterprise::security::audit::mark();
+    }
+    Ok(allowed)
 }
 
 #[cfg(feature = "enterprise")]
@@ -1155,36 +1172,6 @@ fn agent_context(
         }
     }
     context
-}
-
-/// A delegated session never gets an export capability, even when its human holds manage.
-#[cfg(feature = "enterprise")]
-async fn toolset_principal(
-    org_id: &str,
-    user_id: &str,
-    caller: Option<&DelegatedCaller>,
-) -> infra::secret_store::toolset::AgentPrincipal {
-    use infra::secret_store::toolset::AgentPrincipal;
-    if let Some(caller) = caller {
-        return AgentPrincipal::Delegated {
-            user_id: user_id.to_string(),
-            link_id: caller.link_id.clone(),
-        };
-    }
-    // No org role leaves an empty role, which every strict check denies.
-    let role = match openobserve_core::alerts::destinations::SavePrincipal::for_user(
-        org_id, user_id,
-    )
-    .await
-    {
-        Ok(p) if p.role == config::meta::user::UserRole::Root => "root".to_string(),
-        Ok(p) => p.role.to_string(),
-        Err(_) => String::new(),
-    };
-    AgentPrincipal::User {
-        user_id: user_id.to_string(),
-        role,
-    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -3301,46 +3288,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
     }
 }
 
-/// ConfirmAction - Proxy confirmation response to o2-sre-agent
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/confirm/{session_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ConfirmAction",
-    summary = "Confirm or reject a destructive AI tool action",
-    description = "Forwards user confirmation or rejection to the o2-sre-agent service \
-                   for a pending destructive tool call.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(
-        content = Object,
-        description = "Decision on a card: `{id, approved, scope?, items?, reply?}`, where `id` \
-                       is the card's id (or its `call_id`), `scope` is `once`, `chat` or \
-                       `always` (only for a grantable card), `items` approves a subset of a \
-                       batch and `reply` declines with text. `{id, extend: true}` asks for more \
-                       time instead (at most three times) and answers the new `expires_at`. \
-                       `{request_id, answer}` answers an `ask_user` question.",
-        example = json!({"id": "apr_3f9c2e81a0b4d5c6e7f8", "approved": true, "scope": "once"}),
-    ),
-    responses(
-        (status = StatusCode::OK, description = "Decision applied: `{id, status, items[], resolved}` \
-            with per-item results and the `confirmation_resolved` frame (plus the legacy fields)", body = Object),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session ID, malformed body, or AI agent not configured", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "No such card, or it expired (`reason`: `approval_not_found` / `approval_expired`)", body = Object),
-        (status = StatusCode::CONFLICT, description = "Already decided (`reason` `approval_resolved` with `resolved_by`, `at`) or not the pending card (`approval_mismatch`)", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "The decision did not reach Autobot", body = Object),
-        (status = StatusCode::GATEWAY_TIMEOUT, description = "Autobot did not answer in time; the decision may still apply", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Proxy confirmation response to o2-sre-agent.
 pub async fn confirm_action(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3471,47 +3419,7 @@ pub async fn confirm_action(
     }
 }
 
-/// CancelChat - stop the turn running in a conversation
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/cancel",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "CancelChat",
-    summary = "Stop the AI turn running in a conversation",
-    description = "Stops generation for a chat session. With server-side chat persistence \
-                   enabled the browser no longer holds the connection to the agent, so \
-                   disconnecting does not stop the turn — this does, on whichever node runs it, \
-                   and what was generated up to that point stays saved. The JSON body may name \
-                   the turn (`{\"turn_id\": \"…\"}`); a turn that is not the one running is not \
-                   stopped. The answer is `{cancelled, owner_reached, turn_id}`: `owner_reached` \
-                   is false when nothing runs, or when neither the agent nor the node running \
-                   the turn answered in time. Without chat persistence only the user who started \
-                   the answer may stop it (403 `permission_denied`): a node streaming turns of \
-                   the chat refuses unless one is the caller's, and a node streaming none sends \
-                   it to the agent as the caller. Such a Stop ends the whole chat, so the answer \
-                   adds `chat_wide: true` and `stopped_turns`, the caller's own turns of it.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(content = Object, description = "Send {} or `{\"turn_id\": \"…\"}`; the handler requires a JSON content type", content_type = "application/json"),
-    responses(
-        (status = StatusCode::OK, description = "Cancellation forwarded", body = Object,
-            example = json!({"cancelled": true, "owner_reached": true, "turn_id": "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718"})),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session ID or AI agent not configured", body = Object),
-        (status = StatusCode::FORBIDDEN, description = "The conversation belongs to another user", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
-        (status = StatusCode::UNSUPPORTED_MEDIA_TYPE, description = "The body is not JSON (send {})", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Internal Server Error", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Stop the turn running in a conversation.
 pub async fn cancel(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3554,41 +3462,7 @@ pub async fn cancel(
     }
 }
 
-/// SteerChat - add a message to the turn running in a conversation
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/steer",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "SteerChat",
-    summary = "Add a message to the running AI turn",
-    description = "Posts the user's message into the turn running in the chat without restarting \
-                   it; the agent reads it at its next step. Only the chat's owner may steer, and \
-                   only the running turn named by `turn_id`. 409 `no_active_turn` when that turn \
-                   is not running (or is ending), `turn_finalizing` when it is wrapping up; 429 \
-                   `steer_limit` when the turn takes no more messages; 503 when the agent cannot \
-                   be reached.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(content = SteerChatRequest, description = "The running turn and the message", content_type = "application/json"),
-    responses(
-        (status = StatusCode::OK, description = "The running turn holds the message", body = SteerChatResponse),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session, turn or text", body = Object),
-        (status = StatusCode::FORBIDDEN, description = "Another user's answer", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
-        (status = StatusCode::CONFLICT, description = "No such turn is running", body = Object),
-        (status = StatusCode::TOO_MANY_REQUESTS, description = "Too many messages for this answer", body = Object),
-        (status = StatusCode::SERVICE_UNAVAILABLE, description = "The agent did not take the message", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Add a message to the turn running in a conversation.
 pub async fn steer(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3756,14 +3630,23 @@ async fn chat_turn(
         let context = agent_context(&prompt_body.context, org_id_str, delegated);
 
         // An existing chat keeps its stored agent; resolve before context moves into QueryRequest.
-        let (agent_type, context) = turn_agent_and_context(
+        let (agent_type, context) = match turn_agent_and_context(
             org_id_str,
             user_id,
             session_header,
             context,
             (prompt_body.mode, prompt_body.agent),
         )
-        .await;
+        .await
+        {
+            Ok(picked) => picked,
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
 
         // Convert images to agent format
         let images = prompt_body.images.map(|imgs| {
@@ -3776,13 +3659,7 @@ async fn chat_turn(
                 .collect()
         });
 
-        let principal = toolset_principal(
-            org_id_str,
-            user_id,
-            parts.extensions.get::<DelegatedCaller>(),
-        )
-        .await;
-        let mut tools = load_agent_tools(org_id_str, &principal).await;
+        let mut tools = load_agent_tools(org_id_str).await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
         let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
@@ -4185,7 +4062,7 @@ async fn stream_turn(
         let context = agent_context(&prompt_body.context, &org_id_str, delegated);
 
         // An existing chat keeps its stored agent; resolve before context moves into QueryRequest.
-        let (agent_type, context) = turn_agent_and_context(
+        let (agent_type, context) = match turn_agent_and_context(
             &org_id_str,
             &user_id,
             forward_headers
@@ -4194,7 +4071,22 @@ async fn stream_turn(
             context,
             (prompt_body.mode, prompt_body.agent),
         )
-        .await;
+        .await
+        {
+            Ok(picked) => picked,
+            Err(err) => {
+                audit
+                    .report(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Some("Permission service unavailable"),
+                    )
+                    .await;
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
 
         // Convert images to agent format
         let images = prompt_body.images.map(|imgs| {
@@ -4207,12 +4099,6 @@ async fn stream_turn(
                 .collect()
         });
 
-        let principal = toolset_principal(
-            &org_id_str,
-            &user_id,
-            parts.extensions.get::<DelegatedCaller>(),
-        )
-        .await;
         // Memory is writable only on a turn that is stored, as `persists_turn` decides below.
         let persisted = o2_enterprise::enterprise::ai::chat::is_enabled() && !prompt_body.ephemeral;
         let tools = TurnTools {
@@ -4220,7 +4106,6 @@ async fn stream_turn(
             memory_owner: memory_owner(&user_id, agent_type).await,
             delegated,
             persisted,
-            principal: principal.clone(),
         };
         let session = forward_headers
             .get(X_O2_ASSISTANT_SESSION_ID.as_str())
@@ -4263,6 +4148,7 @@ async fn stream_turn(
             client_id: turn_client_id(&parts.headers),
             handoff_from: prompt_body.handoff_from,
             agent_chosen: prompt_body.agent.is_some(),
+            title: prompt_body.title,
             forward_headers: if forward_headers.is_empty() {
                 None
             } else {
@@ -4271,7 +4157,6 @@ async fn stream_turn(
             client,
             span: otel_chat_span,
             audit,
-            toolset_principal: principal,
         };
         // With persistence on, a background task owns the turn; a closed tab drops only its feed.
         if persists_turn(
@@ -4314,11 +4199,11 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         client_id,
         handoff_from,
         agent_chosen,
+        title,
         forward_headers,
         client,
         span,
         mut audit,
-        toolset_principal,
     } = turn;
     let session_id = forward_headers
         .as_ref()
@@ -4358,6 +4243,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             client_id: client_id.as_deref(),
             handoff_from: handoff_from.as_deref(),
             agent_chosen,
+            title: title.as_deref(),
         },
         agent_type,
         &query_req.query,
@@ -4480,7 +4366,6 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
     );
     let rx = spawn_turn(
         TurnSpec {
-            toolset_principal: Some(toolset_principal),
             identity,
             request: query_req,
             caller,
@@ -5511,11 +5396,15 @@ mod tests {
     async fn complete_says_what_the_turn_cost() {
         let mut meter = test_meter(1);
         let out = meter
-            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
+            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"usage\",\"usage\":{\"input_tokens\":3,\"llm_calls\":1}}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
             .await;
         let frames = frames_of(&out);
-        assert_eq!(frames[1]["usage"]["credits"], 1);
-        assert_eq!(frames[1]["usage"]["total_tokens"], 5);
+        assert_eq!(
+            frames[1]["usage"],
+            serde_json::json!({}),
+            "no token counts reach the browser"
+        );
+        assert_eq!(frames[2]["usage"], serde_json::json!({"credits": 1}));
         assert_eq!(
             out[0],
             Bytes::from("data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n"),
@@ -6854,7 +6743,9 @@ mod tests {
             "incident_title": "Checkout errors",
         });
         let pick = async |session: Option<&str>, context: serde_json::Value| {
-            session_agent_and_context(&org, STICKY_ROOT, session, context).await
+            session_agent_and_context(&org, STICKY_ROOT, session, context)
+                .await
+                .unwrap()
         };
 
         for session in [ask_chat.clone(), ask_chat.to_uppercase()] {
@@ -6902,7 +6793,8 @@ mod tests {
                 context.clone(),
                 (Some(ChatMode::Chat), None),
             )
-            .await;
+            .await
+            .unwrap();
             assert_eq!(agent, SRE_CHAT_AGENT_TYPE, "{session:?}: {picked}");
             assert_eq!(picked["incident_id"], incident.as_str(), "{session:?}");
             assert_eq!(picked["incident_title"], "Checkout errors", "{session:?}");
@@ -6915,7 +6807,8 @@ mod tests {
             plain.clone(),
             (Some(ChatMode::Chat), None),
         )
-        .await;
+        .await
+        .unwrap();
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         assert_eq!(picked, plain);
     }
@@ -7315,7 +7208,9 @@ mod tests {
         let context =
             serde_json::json!({"incident_id": "inc-1", "severity": "P1", "locale": "de-DE"});
         let query = (Some(ChatMode::GenerateQuery), None);
-        let (agent, context) = turn_agent_and_context("org", "user", None, context, query).await;
+        let (agent, context) = turn_agent_and_context("org", "user", None, context, query)
+            .await
+            .unwrap();
         assert_eq!(
             agent, GENERATE_QUERY_AGENT_TYPE,
             "stored under its own label"
@@ -7337,12 +7232,12 @@ mod tests {
             let picked = (Some(agent.mode()), Some(agent));
             turn_agent_and_context("org", "user", None, context.clone(), picked)
         };
-        let (agent, picked) = turn(TurnAgent::O2Ai).await;
+        let (agent, picked) = turn(TurnAgent::O2Ai).await.unwrap();
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         assert!(picked.get("severity").is_none());
-        assert_eq!(turn(TurnAgent::Sre).await.0, SRE_CHAT_AGENT_TYPE);
+        assert_eq!(turn(TurnAgent::Sre).await.unwrap().0, SRE_CHAT_AGENT_TYPE);
         assert_eq!(
-            turn(TurnAgent::GenerateQuery).await.0,
+            turn(TurnAgent::GenerateQuery).await.unwrap().0,
             GENERATE_QUERY_AGENT_TYPE
         );
     }
@@ -7455,7 +7350,7 @@ mod tests {
         if caps.per_user == 0 {
             return;
         }
-        let user = format!("eph-{}", config::ider::ksuid());
+        let user = format!("eph-{}", config::ider::uuid());
         let mut held = Vec::new();
         for n in 0..caps.per_user {
             let turn_key = format!("t{n}");
@@ -7482,8 +7377,8 @@ mod tests {
             return;
         }
         let (email, owner) = (
-            format!("mix-{}@x", config::ider::ksuid()),
-            config::ider::ksuid(),
+            format!("mix-{}@x", config::ider::uuid()),
+            config::ider::uuid(),
         );
         let mut held = Vec::new();
         for n in 0..caps.per_user {
@@ -7537,7 +7432,7 @@ mod tests {
     #[tokio::test]
     async fn a_signed_out_login_starts_no_ephemeral_turn() {
         use o2_enterprise::enterprise::ai::chat::registry;
-        let login = format!("login-{}", config::ider::ksuid());
+        let login = format!("login-{}", config::ider::uuid());
         registry::cancel_for_auth_session(&login);
         let session = uuid::Uuid::now_v7().to_string();
         let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
@@ -7555,7 +7450,7 @@ mod tests {
         use std::time::Duration;
 
         use o2_enterprise::enterprise::ai::chat::{CancelReason, registry};
-        let login = format!("login-{}", config::ider::ksuid());
+        let login = format!("login-{}", config::ider::uuid());
         let session = uuid::Uuid::now_v7().to_string();
         let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
             .await

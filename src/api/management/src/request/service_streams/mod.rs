@@ -13,7 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Only the enterprise handler calls it; OSS builds compile it for its tests.
+// Only the enterprise handler calls these; OSS builds compile them for their tests.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+mod alert_streams;
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 mod has_data;
 
@@ -26,7 +28,7 @@ use axum::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::{auth::try_check_permissions, authz::unavailable::require_permission};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -85,20 +87,22 @@ pub async fn get_dimension_analytics(
 
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "GET",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "GET",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
         let semantic_groups = db::system_settings::get_semantic_field_groups(&org_id).await;
         match o2_enterprise::enterprise::service_streams::storage::ServiceStorage::calculate_dimension_analytics(&org_id, semantic_groups)
@@ -154,20 +158,22 @@ pub async fn list_services(
     {
         use tracing::Instrument;
 
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "GET",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "GET",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
         let load = tracing::info_span!("db.load");
         let records = match infra::table::service_streams::list(&org_id)
@@ -276,57 +282,34 @@ pub async fn list_services(
 /// - Which dimensions are available for additional filtering
 /// - The related streams (logs/traces/metrics/profiles) the caller can read, with their dimension
 ///   requirements; with RBAC enforced, a non-admin caller may get empty lists for a matched service
-#[utoipa::path(
-    post,
-    path = "/{org_id}/service_streams/_correlate",
-    context_path = "/api",
-    tag = "Service Streams",
-    operation_id = "CorrelateServiceStreams",
-    params(
-        ("org_id" = String, Path, description = "Organization ID")
-    ),
-    request_body(
-        content = CorrelationRequest,
-        description = "Correlation request parameters"
-    ),
-    responses(
-        (status = 200, description = "Correlation results", body = CorrelationResponse),
-        (status = 400, description = "Bad request"),
-        (status = 401, description = "Unauthorized - Authentication required"),
-        (status = 403, description = "Forbidden - Enterprise feature, or no service_streams permission"),
-        (status = 404, description = "No matching service found"),
-        (status = 500, description = "Internal server error")
-    ),
-    security(
-        ("Authorization" = [])
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "create"}))
-    )
-)]
 pub async fn correlate_streams(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>, // Require authentication
-    #[cfg(feature = "enterprise")] Json(req): Json<CorrelationRequest>,
+    #[cfg(feature = "enterprise")] Json(mut req): Json<CorrelationRequest>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "GET",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "GET",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
+        let cap = o2_enterprise::enterprise::common::config::get_config()
+            .service_streams
+            .max_streams_per_type;
+        has_data::keep_first_check_streams(&mut req, cap);
         let identity_config = db::system_settings::get_service_identity_config(&org_id).await;
         log::debug!(
             "[correlation] Loaded service_identity config for org {}: sets={}, tracked_alias_ids={:?}",
@@ -335,6 +318,16 @@ pub async fn correlate_streams(
             identity_config.tracked_alias_ids
         );
         let semantic_groups = db::system_settings::get_semantic_field_groups(&org_id).await;
+        let alert_entries = match req.incident_id.as_deref() {
+            Some(id) => {
+                let user = &user_email.user_id;
+                match alert_streams::incident_entries(&org_id, user, id, &semantic_groups).await {
+                    Ok(entries) => entries,
+                    Err(refused) => return refused,
+                }
+            }
+            None => Vec::new(),
+        };
 
         // Enhanced debug logging for correlation troubleshooting
         log::debug!(
@@ -362,8 +355,9 @@ pub async fn correlate_streams(
             &semantic_groups,
         )
         .await
+        .map(|found| alert_streams::with_alert_streams(found, alert_entries))
         {
-            Ok(Some(mut response)) => {
+            Ok(Some((mut response, places))) => {
                 log::debug!(
                     "[correlation] success: found match for org_id={}, source_stream={}",
                     org_id,
@@ -385,14 +379,11 @@ pub async fn correlate_streams(
                     )
                     .await
                 };
-                let probe = has_data::LiveProbe {
-                    org_id: org,
-                    user_id: user,
-                };
+                let probe = has_data::LiveProbe::new(org, user);
                 if let Err(e) = has_data::filter_then_annotate(
                     &req,
                     &mut response,
-                    &semantic_groups,
+                    &places,
                     readable,
                     &probe,
                     config::utils::time::now_micros(),
@@ -418,6 +409,9 @@ pub async fn correlate_streams(
                 (StatusCode::OK, Json(serde_json::json!(null))).into_response()
             }
             Err(e) => {
+                if let Some(err) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                    return openobserve_core::authz::list::authz_unavailable_response(err);
+                }
                 log::error!(
                     "[correlation] error: failed correlation for org_id={}, source_stream={}, error={}",
                     org_id,
@@ -443,7 +437,7 @@ pub async fn correlate_streams(
     }
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct CorrelationRequest {
     /// Source stream name
     pub source_stream: String,
@@ -466,6 +460,12 @@ pub struct CorrelationRequest {
     /// Answer `has_data` per returned metric stream over the window, or the last hour without one
     #[serde(default)]
     pub check_data: bool,
+    /// With `check_data`, only these metric streams are checked; every one when absent
+    #[serde(default)]
+    pub check_streams: Option<Vec<String>>,
+    /// The incident whose alerts' streams the answer lists first, each scoped like its alert
+    #[serde(default)]
+    pub incident_id: Option<String>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -501,20 +501,22 @@ pub async fn get_identity_config(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "service_streams",
-        "GET",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "service_streams",
+            "GET",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -552,20 +554,22 @@ pub async fn save_identity_config(
     use config::meta::system_settings::{SettingScope, SystemSetting};
 
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "service_streams",
-        "PUT",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "service_streams",
+            "PUT",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     if let Err(e) = body.validate() {
@@ -681,50 +685,28 @@ pub async fn save_identity_config(
 /// Services will be automatically re-discovered as new telemetry data arrives.
 /// This is useful after changing service identity configuration to force
 /// a clean re-discovery with the updated settings.
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/service_streams/_reset",
-    context_path = "/api",
-    tag = "Service Streams",
-    operation_id = "ResetServiceStreams",
-    summary = "Reset service stream discovery",
-    params(
-        ("org_id" = String, Path, description = "Organization ID")
-    ),
-    responses(
-        (status = 200, description = "Services reset successfully", content_type = "application/json", body = Object),
-        (status = 401, description = "Unauthorized - Authentication required"),
-        (status = 403, description = "Forbidden - Enterprise feature"),
-        (status = 500, description = "Internal server error")
-    ),
-    security(
-        ("Authorization" = [])
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn reset_services(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
-            &org_id,
-            &org_id,
-            &user_email.user_id,
-            "service_streams",
-            "DELETE",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                &org_id,
+                &org_id,
+                &user_email.user_id,
+                "service_streams",
+                "DELETE",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
         // Go through the enterprise storage layer so the local cache is cleared and the
         // reset is replicated to the super-cluster.
@@ -828,17 +810,36 @@ async fn correlate_record(
     req: &CorrelationRequest,
     identity_config: &config::meta::correlation::ServiceIdentityConfig,
     semantic_groups: &[config::meta::correlation::FieldAlias],
-) -> anyhow::Result<Option<config::meta::service_streams::CorrelationResponse>> {
-    use o2_enterprise::enterprise::service_streams::storage::correlate;
+) -> anyhow::Result<
+    Option<(
+        config::meta::service_streams::CorrelationResponse,
+        Vec<has_data::PlaceStreams>,
+    )>,
+> {
+    use config::meta::service_streams::CorrelationResponse;
+    use o2_enterprise::enterprise::service_streams::{
+        ServicePlace,
+        storage::{correlate_location, match_location},
+    };
     use openobserve_core::service_identity::signals::record_services::{
-        Reader, Spans, correlate_from_source, window,
+        Reader, Spans, correlate_with_places, window,
+    };
+    let streams_of = |(response, places): (CorrelationResponse, Vec<ServicePlace>)| {
+        let places = places.into_iter().map(|p| (p.location, p.streams));
+        (response, places.collect::<Vec<has_data::PlaceStreams>>())
     };
     let dims = &req.available_dimensions;
     if !req.resolve_from_source {
-        return correlate(org_id, dims, identity_config, semantic_groups, None).await;
+        let Some(found) =
+            match_location(org_id, dims, identity_config, semantic_groups, None).await?
+        else {
+            return Ok(None);
+        };
+        let answer = correlate_location(org_id, &found, identity_config, semantic_groups, None);
+        return Ok(answer.await.map(streams_of));
     }
     let now = config::utils::time::now_micros();
-    correlate_from_source(
+    let answer = correlate_with_places(
         org_id,
         Reader::User(user_id),
         dims,
@@ -847,7 +848,8 @@ async fn correlate_record(
         identity_config,
         semantic_groups,
     )
-    .await
+    .await?;
+    Ok(answer.map(streams_of))
 }
 
 #[cfg(test)]
@@ -945,6 +947,8 @@ pub(crate) mod tests {
             start_time: None,
             end_time: None,
             check_data: false,
+            check_streams: None,
+            incident_id: None,
         };
 
         let json = serde_json::to_string(&req).unwrap();

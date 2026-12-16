@@ -35,7 +35,7 @@
 
 const testLogger = require('./test-logger.js');
 const { getAuthHeaders } = require('./cloud-auth.js');
-const { baseUrl, orgId } = require('./oncall-seed.js');
+const { baseUrl, orgId, createTeam, createPagingAlert } = require('./oncall-seed.js');
 const sink = require('./mail-sink.js');
 
 /**
@@ -195,6 +195,19 @@ async function deleteOrgUser(page, email) {
   await call(page, 'delete', `/users/${encodeURIComponent(email)}`).catch(() => null);
 }
 
+/** A team with nobody on it: its only member leaves the org while a disabled alert on `stream` naming the team keeps it. */
+async function createUnstaffedTeam(page, { name, stream, timezone = 'UTC' }) {
+  const [leaver] = await createOrgUsers(page, name, 1);
+  const team = await createTeam(page, { name, timezone, members: [leaver] });
+  await createPagingAlert(page, { name: `${name}_pin`, stream, teamId: team.id, enabled: false });
+  const left = await call(page, 'delete', `/users/${encodeURIComponent(leaver)}`);
+  if (!left.ok) throw new Error(`removing ${leaver} from the org failed: HTTP ${left.status} — ${String(left.text).slice(0, 200)}`);
+  const members = await read(page, `/oncall/teams/${encodeURIComponent(team.id)}/members`);
+  if ((members ?? []).length) throw new Error(`team ${team.id} kept members after its only one left: ${JSON.stringify(members)}`);
+  testLogger.info('Unstaffed on-call team staged', { id: team.id, name });
+  return team;
+}
+
 /**
  * Sign a fresh context in as somebody who is not the global-setup root user.
  *
@@ -210,11 +223,16 @@ async function loginAs(browser, { email, password = SEED_USER_PASSWORD }) {
   // redirected to the sign-in screen from here; `/web/login` is not a route.
   await page.goto(`${baseUrl()}?org_identifier=${orgId()}`);
   await page.waitForLoadState('domcontentloaded');
-  const internal = page.locator('[data-test="login-as-internal-user"]');
-  if (await internal.count()) {
-    await internal.first().click().catch(() => {});
-  }
-  await page.locator('[data-test="login-user-id-field"]').waitFor({ state: 'visible', timeout: 30000 });
+  const internal = page.locator('[data-test="login-as-internal-user"]').first();
+  const userField = page.locator('[data-test="login-user-id-field"]');
+  await internal.or(userField).first().waitFor({ state: 'visible', timeout: 30000 });
+  // With SSO on, the chooser replaces the native form only once /config lands, so the choice waits for the page's requests to settle.
+  const chooser = await Promise.race([
+    internal.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false),
+    page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}).then(() => internal.isVisible()),
+  ]);
+  if (chooser) await internal.click();
+  await userField.waitFor({ state: 'visible', timeout: 30000 });
   await page.locator('[data-test="login-user-id-field"]').fill(email);
   await page.locator('[data-test="login-password-field"]').fill(password);
   await page.locator('[data-test="login-sign-in"]').click();
@@ -712,6 +730,7 @@ module.exports = {
   createOrgUser,
   createOrgUsers,
   deleteOrgUser,
+  createUnstaffedTeam,
   loginAs,
   acknowledgeResponse,
   snoozeResponse,

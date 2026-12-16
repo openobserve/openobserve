@@ -86,6 +86,27 @@ pub async fn get_by_id<C: ConnectionTrait>(
     Ok(model)
 }
 
+/// `(anomaly_id, folder primary key)` of the org's configs among `ids`; other ids are skipped.
+pub async fn folder_pks_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[&str],
+) -> Result<Vec<(String, String)>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    anomaly_detection_config::Entity::find()
+        .select_only()
+        .column(anomaly_detection_config::Column::AnomalyId)
+        .column(anomaly_detection_config::Column::FolderId)
+        .filter(anomaly_detection_config::Column::OrgId.eq(org_id))
+        .filter(anomaly_detection_config::Column::AnomalyId.is_in(ids.iter().copied()))
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await
+        .map_err(|e| Error::DbError(errors::DbError::SeaORMError(e.to_string())))
+}
+
 /// Lists all configs for an organisation, ordered by `created_at` descending.
 pub async fn list_by_org<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<Vec<Model>> {
     let models = anomaly_detection_config::Entity::find()

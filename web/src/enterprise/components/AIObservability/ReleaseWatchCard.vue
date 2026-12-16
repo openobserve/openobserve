@@ -44,18 +44,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           })
         }}
       </span>
-      <span class="flex-1" />
-      <OButton
-        variant="outline"
-        size="sm"
-        data-test="release-watch-open-compare"
-        @click="emit('open-compare', pair!)"
-      >
-        {{ t("releaseWatch.openCompare") }}
-      </OButton>
-      <OButton variant="ghost" size="sm" data-test="release-watch-mute" @click="mute">
-        {{ t("releaseWatch.mute") }}
-      </OButton>
+      <!-- One group, so the two actions wrap together and keep one style. -->
+      <div class="ms-auto flex shrink-0 items-center gap-2">
+        <OButton
+          variant="outline"
+          size="sm"
+          data-test="release-watch-open-compare"
+          @click="emit('open-compare', pair!)"
+        >
+          {{ t("releaseWatch.openCompare") }}
+        </OButton>
+        <OButton variant="outline" size="sm" data-test="release-watch-mute" @click="mute">
+          {{ t("releaseWatch.mute") }}
+        </OButton>
+      </div>
     </div>
     <span class="text-2xs text-text-secondary">
       {{
@@ -120,7 +122,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -155,7 +157,8 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 const { getStream } = useStreams(t);
-const { executeQuery } = useLLMStreamQuery();
+const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+onUnmounted(cancelAll);
 const timezone = computed(() => store.state.timezone || "UTC");
 
 const pair = computed(() => watchPair(props.variants));

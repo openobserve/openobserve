@@ -145,10 +145,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="dtVal && dtVal !== 'custom' && !isNewSlackDestination"
                 :destination-type="dtVal"
                 :hide-actions="true"
-                :servicenow-store-sign-in="servicenowStoreSignIn"
-                :consumer-id="destination?.name ?? ''"
                 data-test="prebuilt-form"
-                @pick-secret="pickServiceNowSecret"
               />
               <div v-else-if="isUpdatingDestination" class="p-3 text-center">
                 <OSpinner size="md" data-test="add-destination-loading-indicator" />
@@ -213,17 +210,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :placeholder="t('alert_destinations.api_header_value')"
                         :aria-label="t('alert_destinations.api_header_value')"
                         tabindex="0"
-                        spellcheck="false"
-                      >
-                        <template v-if="secretPickerShown" #append>
-                          <SecretPicker
-                            :consumer-type="secretConsumerType"
-                            :consumer-id="destination?.id ?? ''"
-                            :data-test="`add-destination-prebuilt-header-${index}-secret-picker`"
-                            @pick="(item: SecretPickerItem) => pickSecretIntoHeader(index, item)"
-                          />
-                        </template>
-                      </OFormInput>
+                      />
                     </div>
                     <div class="ms-0 w-1/6">
                       <OButton
@@ -373,7 +360,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="w-full py-2">
                 <div class="py-1 font-bold">{{ t("alert_destinations.headers") }}</div>
                 <div v-for="(header, index) in apiHeaders" :key="index" class="flex gap-2 pb-2">
-                  <div class="ms-0 w-5/12" :data-test="`add-destination-header-${index}-key`">
+                  <div class="ms-0 w-5/12">
                     <OFormInput
                       :data-test="`add-destination-header-${header['key']}-key-input`"
                       :name="`apiHeaders[${index}].key`"
@@ -382,28 +369,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       tabindex="0"
                     />
                   </div>
-                  <div
-                    class="ms-0 flex w-5/12 flex-nowrap items-start gap-1"
-                    :data-test="`add-destination-header-${index}-value`"
-                  >
+                  <div class="ms-0 w-5/12">
                     <OFormInput
-                      class="min-w-0 flex-1"
                       :data-test="`add-destination-header-${header['key']}-value-input`"
                       :name="`apiHeaders[${index}].value`"
                       :placeholder="t('alert_destinations.api_header_value')"
                       :aria-label="t('alert_destinations.api_header_value')"
                       tabindex="0"
-                      spellcheck="false"
-                    />
-                    <SecretPicker
-                      v-if="secretPickerShown"
-                      :consumer-type="secretConsumerType"
-                      :consumer-id="destination?.id ?? ''"
-                      :data-test="`add-destination-header-${index}-secret-picker`"
-                      @pick="(item: SecretPickerItem) => pickSecretIntoHeader(index, item)"
                     />
                   </div>
-                  <div class="ms-0 w-1/6" :data-test="`add-destination-header-${index}-actions`">
+                  <div class="ms-0 w-1/6">
                     <OButton
                       :data-test="`add-destination-header-${header['key']}-delete-btn`"
                       class="ms-1"
@@ -495,21 +470,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OFormSelect>
             </template>
           </OForm>
-          <div
-            v-if="secretConsumer.toBind.value.length || secretConsumer.refusal.value"
-            class="flex flex-col gap-3 px-3 pb-3"
-          >
-            <SecretBindBox
-              v-if="secretConsumer.toBind.value.length"
-              v-model:pins="secretConsumer.pins.value"
-              v-model:allow="secretConsumer.allow.value"
-              :items="secretConsumer.toBind.value"
-            />
-            <SecretSaveRefusal
-              v-if="secretConsumer.refusal.value"
-              :refusal="secretConsumer.refusal.value"
-            />
-          </div>
         </div>
         <div
           class="border-border-default flex w-full flex-col gap-3 border-t px-4 py-4 sm:flex-row sm:items-center sm:justify-between"
@@ -530,8 +490,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
             <OButton
               data-test="destination-test-button"
-              :loading="isTestInProgress || savedTestRunning"
-              :disabled="testNeedsSave"
+              :loading="isTestInProgress"
               variant="outline"
               size="sm"
               @click="handleTestDestination"
@@ -539,19 +498,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ t("alert_destinations.test") }}
             </OButton>
-            <span
-              v-if="testNeedsSave"
-              class="text-text-secondary text-xs"
-              data-test="destination-test-save-first"
-              >{{ t("secrets.consumer.saveThenTest") }}</span
-            >
-            <span
-              v-else-if="savedTestOutcome"
-              class="text-sm"
-              :class="savedTestOutcome.ok ? 'text-status-success-text' : 'text-status-error-text'"
-              data-test="destination-test-status-only"
-              >{{ formatTestOutcome(t, savedTestOutcome) }}</span
-            >
           </div>
           <div v-else></div>
 
@@ -608,19 +554,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts" setup>
 import { saveDestinationMutation } from "@/services/alert_destination.queries";
 import { useOrgId } from "@/composables/query/useOrgId";
-import { useMutation, useQuery } from "@tanstack/vue-query";
-import SecretPicker from "@/views/Secrets/SecretPicker.vue";
-import SecretBindBox from "@/views/Secrets/SecretBindBox.vue";
-import SecretSaveRefusal from "@/views/Secrets/SecretSaveRefusal.vue";
-import { refusalFrom, useSecretConsumer } from "@/views/Secrets/useSecretConsumer";
-import { formatTestOutcome, savedTestOutcomeOf } from "@/views/Secrets/secretRefs";
-import { serverMessage } from "@/views/Secrets/secretErrors";
-import secretsService, {
-  type SecretBind,
-  type SecretPickerItem,
-  type StatusOnlyOutcome,
-} from "@/services/secrets";
-import { secretStoreStatusQuery } from "@/services/secrets.queries";
+import { useMutation } from "@tanstack/vue-query";
 import { ref, computed, nextTick, onBeforeMount, onActivated, onMounted, watch } from "vue";
 import type { PropType } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -641,7 +575,6 @@ import usersService from "@/services/users";
 import AddUser from "@/components/iam/users/AddUser.vue";
 import { useReo } from "@/services/reodotdev_analytics";
 import {
-  requestErrorMessage,
   usePrebuiltDestinations,
   type SlackSetupMetadata,
 } from "@/composables/usePrebuiltDestinations";
@@ -649,13 +582,6 @@ import { detectPrebuiltType, getPrebuiltConfig } from "@/utils/prebuilt-template
 import { isValidSlackWebhookUrl } from "@/utils/prebuilt-templates/slack";
 import { jiraCredentialsFromMetadata } from "@/utils/prebuilt-templates/jira";
 import { PAGERDUTY_EU_EVENTS_URL } from "@/utils/prebuilt-templates/pagerduty";
-import {
-  SERVICENOW_API_KEY_HEADER,
-  servicenowCredentials,
-  servicenowSavedCredentials,
-  servicenowSignIn,
-  servicenowSignInPayload,
-} from "@/utils/prebuilt-templates/servicenow";
 import { DEFAULT_SLACK_APP_NAME } from "@/utils/slackManifest";
 import PrebuiltDestinationForm from "./PrebuiltDestinationForm.vue";
 import { prebuiltDestinationDefaults } from "./PrebuiltDestinationForm.schema";
@@ -792,11 +718,7 @@ const { track } = useReo();
 
 // Single form for custom, pipeline and prebuilt destinations (credentials are
 // `credentials.*` fields); saveDestination dispatches by type.
-const addDestinationSchema = makeAddDestinationSchema(
-  t,
-  props.isAlerts,
-  () => servicenowStoreSignIn.value,
-);
+const addDestinationSchema = makeAddDestinationSchema(t, props.isAlerts);
 const form = useOForm({
   defaultValues: addDestinationDefaults(),
   schema: addDestinationSchema,
@@ -848,77 +770,6 @@ const saveDestinationWrite = useMutation(() =>
 );
 const router = useRouter();
 
-// The picker only appears once every node can bind refs, so a bind it offers can succeed.
-const secretStatus = useQuery(() =>
-  Object.assign(secretStoreStatusQuery(orgId.value), {
-    enabled: !!orgId.value && config.isEnterprise == "true",
-  }),
-);
-const secretPickerShown = computed(() => secretStatus.data.value?.store_ready === true);
-// The store refuses binds in a super cluster, so ServiceNow keeps its typed form there (D1).
-const servicenowStoreSignIn = computed(
-  () => secretPickerShown.value && secretStatus.data.value?.mode !== "super_cluster",
-);
-// Prebuilt credentials sub-object (`credentials.*`), read reactively for the
-// Preview/Test buttons.
-const prebuiltCredentials = form.useStore(
-  (s: any) => (s.values.credentials ?? {}) as Record<string, any>,
-);
-// A ServiceNow store method has no draft test: the draft Test request carries no metadata (D13).
-// Test, Preview and Save all see the method choice only while the store gate is open (D1).
-const gatedCredentials = computed(() =>
-  dtVal.value === "servicenow"
-    ? servicenowCredentials(prebuiltCredentials.value, servicenowStoreSignIn.value)
-    : prebuiltCredentials.value,
-);
-const servicenowFromStore = computed(
-  () => dtVal.value === "servicenow" && servicenowSignIn(gatedCredentials.value) !== "typed",
-);
-// Only the active method's secret is saved, so only it is bound.
-const servicenowRefTexts = computed(() => {
-  if (!servicenowFromStore.value) return [];
-  const signIn = servicenowSignInPayload(gatedCredentials.value);
-  return [...Object.values(signIn.headers), ...Object.values(signIn.metadata)];
-});
-
-const secretConsumerType = computed(() =>
-  props.isAlerts ? ("alert_destination" as const) : ("pipeline_destination" as const),
-);
-const secretRefTexts = computed(() => [
-  urlVal.value,
-  ...apiHeaders.value.map((h) => h.value),
-  ...servicenowRefTexts.value,
-]);
-// A ServiceNow secret is pinned to the instance, which lives in its credentials, not in `url`.
-const secretRefUrl = computed(() =>
-  dtVal.value === "servicenow" ? String(prebuiltCredentials.value.instanceUrl ?? "") : urlVal.value,
-);
-const secretConsumer = useSecretConsumer(
-  orgId,
-  secretConsumerType,
-  secretRefTexts,
-  secretRefUrl,
-  computed(() => props.destination?.id),
-);
-const formIsDirty = form.useStore((s: any) => !!s.isDirty);
-// A draft that carries a store ref is refused before any decryption, so test only saved, unchanged ones.
-const testNeedsSave = computed(
-  () =>
-    ((isCustomWebhook.value && secretConsumer.hasRef.value) || servicenowFromStore.value) &&
-    (!props.destination || formIsDirty.value),
-);
-const savedTestOutcome = ref<(StatusOnlyOutcome & { message?: string }) | null>(null);
-const savedTestRunning = ref(false);
-
-const pickSecretIntoHeader = (index: number, item: SecretPickerItem) => {
-  const current = apiHeaders.value[index]?.value;
-  form.setFieldValue(
-    `apiHeaders[${index}].value` as FormFieldPath<AddDestinationForm>,
-    secretConsumer.insert(current, item) as never,
-  );
-  secretConsumer.refusal.value = null;
-};
-
 // Prebuilt destinations composable
 const {
   availableTypes,
@@ -933,14 +784,11 @@ const {
   clearTestResult,
 } = usePrebuiltDestinations();
 
-// A sign-in field holds exactly one reference, so a pick replaces it rather than appending.
-const pickServiceNowSecret = (field: string, item: SecretPickerItem) => {
-  form.setFieldValue(
-    `credentials.${field}` as FormFieldPath<AddDestinationForm>,
-    secretConsumer.insert("", item) as never,
-  );
-  secretConsumer.refusal.value = null;
-};
+// Prebuilt credentials sub-object (`credentials.*`), read reactively for the
+// Preview/Test buttons.
+const prebuiltCredentials = form.useStore(
+  (s: any) => (s.values.credentials ?? {}) as Record<string, any>,
+);
 const destinationSearchQuery = ref("");
 const showPreviewModal = ref(false);
 const previewContent = ref("");
@@ -1293,10 +1141,6 @@ const setupDestinationData = () => {
         props.isAlerts && destType && destType !== "custom"
           ? ["Content-Type", "Authorization", "X-Routing-Key"]
           : [];
-      // The API key method owns this header; a hand-added one on an older destination stays a row.
-      if (destType === "servicenow" && parsedMetadata?.servicenow_auth === "api_key") {
-        systemHeaders.push(SERVICENOW_API_KEY_HEADER);
-      }
       const customHeadersOnly = Object.entries(destHeaders).filter(
         ([key]) => !systemHeaders.includes(key),
       );
@@ -1334,11 +1178,9 @@ const extractPrebuiltCredentials = (typeId: string): Record<string, any> => {
   // Step 1: Parse metadata and remove the credential_ prefix. `metadata` is not
   // on the DestinationPayload type but is present on saved records at runtime.
   const rawMetadata = props.destination.metadata;
-  let savedMetadata: Record<string, unknown> = {};
   if (rawMetadata) {
     try {
       const metadata = typeof rawMetadata === "string" ? JSON.parse(rawMetadata) : rawMetadata;
-      savedMetadata = metadata;
       Object.entries(metadata).forEach(([key, value]) => {
         if (key.startsWith("credential_")) {
           credentials[key.replace("credential_", "")] = value;
@@ -1408,12 +1250,6 @@ const extractPrebuiltCredentials = (typeId: string): Record<string, any> => {
         // Can't decode — leave credential fields blank.
       }
     }
-  }
-  if (typeId === "servicenow") {
-    Object.assign(
-      credentials,
-      servicenowSavedCredentials(savedMetadata, props.destination.headers ?? {}),
-    );
   }
   // Non-sensitive fields (severity, priority, assignmentGroup, username, …) are
   // restored from metadata via Step 1. Sensitive fields containing "password",
@@ -1507,10 +1343,7 @@ const selectDestinationType = (type: string) => {
   } else {
     // Seed a fresh, per-type credential sub-object (defaults for that type) so
     // switching types never carries stale credential keys into the save.
-    form.setFieldValue(
-      "credentials",
-      prebuiltDestinationDefaults(type, type === "servicenow" ? { authMethod: "basic" } : {}),
-    );
+    form.setFieldValue("credentials", prebuiltDestinationDefaults(type, {}));
     form.setFieldValue("type", type === "email" ? "email" : "http");
     form.setFieldValue("template", templateNameFor(type));
     if (type === "slack") {
@@ -1525,27 +1358,6 @@ const selectDestinationType = (type: string) => {
 
 // Handle prebuilt and custom Web Hook destination tests
 const handleTestDestination = async () => {
-  if ((isCustomWebhook.value && secretConsumer.hasRef.value) || servicenowFromStore.value) {
-    if (testNeedsSave.value || !props.destination) return;
-    savedTestRunning.value = true;
-    savedTestOutcome.value = null;
-    secretConsumer.refusal.value = null;
-    try {
-      const res = await secretsService.testSavedDestination(
-        orgId.value,
-        props.destination.name,
-        templateVal.value || undefined,
-      );
-      savedTestOutcome.value = savedTestOutcomeOf(res.data);
-    } catch (err) {
-      const refusal = refusalFrom(err);
-      if (refusal) secretConsumer.refusal.value = refusal;
-      else savedTestOutcome.value = { ok: false, message: serverMessage(err) };
-    } finally {
-      savedTestRunning.value = false;
-    }
-    return;
-  }
   if (isCustomWebhook.value) {
     // testCustomDestination reports every failure through lastTestResult.
     await testCustomDestination({
@@ -1560,7 +1372,7 @@ const handleTestDestination = async () => {
   if (!isPrebuiltDestination.value) return;
 
   try {
-    await testDestination(dtVal.value, gatedCredentials.value, pickedPrebuiltTemplate.value);
+    await testDestination(dtVal.value, prebuiltCredentials.value, pickedPrebuiltTemplate.value);
   } catch {
     // testDestination owns user-facing sanitized error state.
   }
@@ -1585,12 +1397,12 @@ const showPreview = async () => {
     if (pickedTemplate) {
       preview = await renderTemplateBody(pickedTemplate, {
         type: dtVal.value,
-        credentials: gatedCredentials.value,
+        credentials: prebuiltCredentials.value,
       });
     } else if (customTemplate) {
       preview = await renderTemplateBody(customTemplate);
     } else {
-      preview = await generatePreview(dtVal.value, gatedCredentials.value);
+      preview = await generatePreview(dtVal.value, prebuiltCredentials.value);
     }
     previewContent.value = preview;
     previewShowsBody.value = !!pickedTemplate;
@@ -1636,31 +1448,12 @@ const slackSetupMetadataFor = (value: AddDestinationForm): SlackSetupMetadata | 
 };
 
 async function handlePrebuiltSave(value: AddDestinationForm) {
-  secretConsumer.refusal.value = null;
-  let secretBinds: SecretBind[];
-  try {
-    secretBinds = await secretConsumer.binds();
-  } catch (err) {
-    const refusal = refusalFrom(err);
-    if (refusal) {
-      secretConsumer.refusal.value = refusal;
-      return;
-    }
-    toast({
-      variant: "error",
-      message: requestErrorMessage(err, t("secrets.consumer.bindCheckFailed")),
-    });
-    return;
-  }
   try {
     // Scope credentials to the ACTIVE type's fields (dropping any keys left over
     // from a previous type selection) and coerce them exactly as the schema does.
     const credentials = prebuiltDestinationDefaults(
       value.destination_type,
-      servicenowCredentials(
-        (value.credentials ?? {}) as Record<string, unknown>,
-        servicenowStoreSignIn.value,
-      ),
+      (value.credentials ?? {}) as Record<string, unknown>,
     );
     // Build custom headers object from the api-headers array-field
     const customHeaders = headersFromRows(value.apiHeaders || []);
@@ -1683,7 +1476,6 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
         value.skip_tls_verify || false, // skipTlsVerify
         templateOverride,
         slackSetupMetadataFor(value),
-        secretBinds,
       );
     } else {
       // Create new prebuilt destination
@@ -1695,17 +1487,15 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
         value.skip_tls_verify || false, // skipTlsVerify
         templateOverride,
         slackSetupMetadataFor(value),
-        secretBinds,
       );
     }
 
     // `createDestination`/`updateDestination` above come from usePrebuiltDestinations,
     // which invalidates the scope itself.
     finishSave();
-  } catch (err) {
-    // The composable toasts every other failure, sanitized, and rethrows so submission settles.
-    const refusal = refusalFrom(err);
-    if (refusal) secretConsumer.refusal.value = refusal;
+  } catch {
+    // The composable presents a sanitized error toast and rethrows so submission
+    // state settles without exposing credential-bearing request details.
   }
 }
 
@@ -1747,17 +1537,7 @@ function withPayloadFormat(
 // superRefine) passes — the schema, not a manual guard, gates the save. `value`
 // is the validated payload source of truth; the payload is built with explicit
 // keys so no schema-only field (e.g. `credentials`) leaks into the request.
-async function saveCustomDestination(value: AddDestinationForm) {
-  secretConsumer.refusal.value = null;
-  let secretBinds: SecretBind[];
-  try {
-    secretBinds = await secretConsumer.binds();
-  } catch (err: any) {
-    const refusal = refusalFrom(err);
-    if (refusal) secretConsumer.refusal.value = refusal;
-    else toast({ variant: "error", message: err.response?.data?.error || serverMessage(err) });
-    return;
-  }
+function saveCustomDestination(value: AddDestinationForm) {
   const dismiss = toast({
     variant: "loading",
     message: t("common.pleaseWait"),
@@ -1786,10 +1566,6 @@ async function saveCustomDestination(value: AddDestinationForm) {
   if (isCustomWebhook.value) {
     payload.metadata = withPayloadFormat(props.destination?.metadata, value.payload_format);
   }
-  if (secretBinds.length) {
-    (payload as Partial<DestinationPayload> & { secret_binds?: unknown }).secret_binds =
-      secretBinds;
-  }
 
   if (isUpdatingDestination.value) {
     track("Button Click", {
@@ -1808,11 +1584,6 @@ async function saveCustomDestination(value: AddDestinationForm) {
       })
       .catch((err: any) => {
         dismiss();
-        const refusal = refusalFrom(err);
-        if (refusal) {
-          secretConsumer.refusal.value = refusal;
-          return;
-        }
         if (err.response?.status == 403) {
           return;
         }
@@ -1838,11 +1609,6 @@ async function saveCustomDestination(value: AddDestinationForm) {
       })
       .catch((err: any) => {
         dismiss();
-        const refusal = refusalFrom(err);
-        if (refusal) {
-          secretConsumer.refusal.value = refusal;
-          return;
-        }
         if (err.response?.status == 403) {
           return;
         }

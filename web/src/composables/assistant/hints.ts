@@ -15,7 +15,12 @@
 
 import { trackAssistant } from "@/services/assistantAnalytics";
 
-import type { AssistantHint, HintChannel, LiveFallbackReason } from "./assistantStore.types";
+import type {
+  ApprovalResultItem,
+  AssistantHint,
+  HintChannel,
+  LiveFallbackReason,
+} from "./assistantStore.types";
 
 /** Same-browser channel of one user+org; the per-org hints travel here. */
 export const ORG_CHANNEL_PREFIX = "o2-assistant:";
@@ -31,6 +36,7 @@ export const USER_PING_PREFIX = "o2-assistant-ping-user:";
 // Ids are UUIDs and orgs short identifiers; anything longer is not a hint.
 const MAX_ID_CHARS = 200;
 const MAX_DETAIL_CHARS = 200;
+const MAX_RESULT_ITEMS = 200;
 
 const USER_TYPES: ReadonlySet<AssistantHint["type"]> = new Set([
   "signed_out",
@@ -447,11 +453,33 @@ function callId(raw: Record<string, unknown>): { callId?: string } {
 // Another tab's text reaches this card's record, so only a known ending and a short reason pass.
 function resolvedOutcome(
   raw: Record<string, unknown>,
-): Pick<Extract<AssistantHint, { type: "approval_resolved" }>, "outcome" | "detail"> {
+): Pick<Extract<AssistantHint, { type: "approval_resolved" }>, "outcome" | "detail" | "items"> {
   const outcome = raw.outcome;
-  if (outcome !== "partial" && outcome !== "failed" && outcome !== "skipped") return {};
+  if (
+    outcome !== "approved" &&
+    outcome !== "partial" &&
+    outcome !== "failed" &&
+    outcome !== "skipped"
+  )
+    return {};
   const detail = typeof raw.detail === "string" ? raw.detail.trim().slice(0, MAX_DETAIL_CHARS) : "";
-  return { outcome, ...(detail && { detail }) };
+  const items = Array.isArray(raw.items) && raw.items.length <= MAX_RESULT_ITEMS ? raw.items : [];
+  const targets = items.flatMap<{ key: string; status: ApprovalResultItem["status"] }>(
+    (item: unknown) => {
+      if (!item || typeof item !== "object") return [];
+      const { key, status } = item as Record<string, unknown>;
+      return isId(key) && (status === "done" || status === "failed" || status === "skipped")
+        ? [{ key, status }]
+        : [];
+    },
+  );
+  return {
+    outcome,
+    ...(detail && { detail }),
+    ...(targets.length > 0 &&
+      targets.length === items.length &&
+      new Set(targets.map(({ key }) => key)).size === targets.length && { items: targets }),
+  };
 }
 
 function isTime(value: unknown): value is number {

@@ -988,6 +988,22 @@ export const useSearchQuery = (t: TranslateFn) => {
     }
   };
 
+  /** One stream's WHERE exactly as a normal-mode run builds it, without touching page notices; null when it cannot run there. */
+  const resolveWhereForStream = (filter: string, stream: string): string | null => {
+    const selected: string[] = searchObj.data.stream.selectedStream;
+    const streams = selected.includes(stream) ? selected : [stream];
+    try {
+      const resolved =
+        streams.length > 1
+          ? resolveFiltersForStreams(filter, streams, filterContext(), multiStreamFields())
+          : resolveFiltersForStreams(filter, streams, filterContext());
+      return resolved.errors.length > 0 ? null : (resolved.perStream.get(stream) ?? null);
+    } catch (e) {
+      if (!(e instanceof NonSqlLimitError) && !(e instanceof HeldFilterError)) throw e;
+      return null;
+    }
+  };
+
   const validateFilterForMultiStream = (filter: string = searchObj.data.query): boolean => {
     resolveFilterForStreams(filter);
     return searchObj.data.filterErrMsg === "";
@@ -1000,6 +1016,7 @@ export const useSearchQuery = (t: TranslateFn) => {
     buildSearch,
     getSearchQueryPayload,
     resolveFilterForStreams,
+    resolveWhereForStream,
     validateFilterForMultiStream,
     extractFilterColumns,
   };

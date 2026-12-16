@@ -26,7 +26,10 @@ use {
     o2_enterprise::enterprise::cipher::{Cipher, CipherData, http_repr::merge_updates},
     openobserve_api_common::extractors::Headers,
     openobserve_cipher::enterprise::{KeyAddRequest, KeyGetResponse, KeyInfo, KeyListResponse},
-    openobserve_core::auth::{UserEmail, check_permissions},
+    openobserve_core::{
+        auth::{UserEmail, try_check_permissions},
+        authz::unavailable::require_permission,
+    },
 };
 
 #[cfg(feature = "enterprise")]
@@ -77,7 +80,7 @@ pub async fn save(
         return MetaHttpResponse::bad_request("Key name cannot have ':' in it");
     }
     if is_reserved_key_name(&req.name) {
-        return reserved_key_name_response();
+        return MetaHttpResponse::bad_request("Key names starting with '__' are reserved");
     }
 
     let cd: CipherData = match req.key.try_into() {
@@ -87,7 +90,7 @@ pub async fn save(
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),
@@ -393,7 +396,7 @@ pub async fn delete_bulk(
     let org_id = path;
     let user_id = &user_email.user_id;
     for key in &body.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             key,
             &org_id,
             user_id,
@@ -404,9 +407,9 @@ pub async fn delete_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
     let mut successful = Vec::with_capacity(body.ids.len());
@@ -528,7 +531,7 @@ pub async fn update(
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),
@@ -602,26 +605,14 @@ fn is_reserved_key_name(name: &str) -> bool {
     name.starts_with("__")
 }
 
-#[cfg(feature = "enterprise")]
-fn reserved_key_name_response() -> Response {
-    use config::meta::secret_store::{SecretErrorCode, api::SecretErrorBody};
-    let body = SecretErrorBody {
-        code: SecretErrorCode::ReservedKeyName,
-        message: "Key names starting with '__' are reserved".to_string(),
-    };
-    (StatusCode::BAD_REQUEST, Json(body)).into_response()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn only_double_underscore_names_are_reserved() {
-        assert!(is_reserved_key_name("__default__"));
-        assert!(is_reserved_key_name("__payments"));
-        assert!(!is_reserved_key_name("_single"));
-        assert!(!is_reserved_key_name("payments__"));
+        assert!(super::is_reserved_key_name("__default__"));
+        assert!(super::is_reserved_key_name("__payments"));
+        assert!(!super::is_reserved_key_name("_single"));
+        assert!(!super::is_reserved_key_name("payments__"));
     }
 
     #[cfg(feature = "enterprise")]
@@ -634,7 +625,7 @@ mod tests {
         {
             return;
         }
-        let resp = list(axum::extract::Path("default".to_string())).await;
+        let resp = super::list(axum::extract::Path("default".to_string())).await;
         assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
     }
 }

@@ -5,6 +5,35 @@
 
 import testLogger from './test-logger.js';
 
+const valuesResponsesByPage = new WeakMap();
+
+/** Records every /_values_stream response on the page from now on; safe to call more than once per page. */
+export function recordValuesResponses(page) {
+  if (valuesResponsesByPage.has(page)) return;
+  const responses = [];
+  valuesResponsesByPage.set(page, responses);
+  page.on('response', (response) => {
+    if (response.url().includes('/_values_stream')) responses.push(response);
+  });
+}
+
+/** Summarises the last recorded /_values_stream responses (status and any streamed error) for a failure message. */
+export async function describeValuesResponses(page, last = 3) {
+  const responses = (valuesResponsesByPage.get(page) ?? []).slice(-last);
+  if (responses.length === 0) return 'no /_values_stream response was recorded';
+  const parts = await Promise.all(responses.map(async (response) => {
+    // A stream still open would never resolve text(), so cap the read.
+    const body = await Promise.race([
+      response.text().catch(() => ''),
+      new Promise((resolve) => setTimeout(() => resolve(''), 2000)),
+    ]);
+    const streamedError = body.match(/event:\s*error\s*\ndata:\s*([^\n]*)/)?.[1];
+    const detail = streamedError ?? (response.status() === 200 ? '' : body);
+    return `HTTP ${response.status()}${detail ? ` ${detail.slice(0, 200)}` : ''}`;
+  }));
+  return `last /_values_stream responses: ${parts.join('; ')}`;
+}
+
 /**
  * Monitor variable values API calls and track completion
  * @param {import('@playwright/test').Page} page - Playwright page object

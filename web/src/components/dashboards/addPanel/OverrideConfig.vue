@@ -14,6 +14,7 @@
       :initial-field="pendingInitialField"
       :mode="mode"
       :series-names="legendSeriesNames"
+      :series-match-names="legendSeriesMatchNames"
       :chart-type="dashboardPanelData.data.type"
       :preview-source="previewSource"
       @close="showOverrideConfigPopup = false"
@@ -31,6 +32,7 @@ import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
 import { applyOverrideConfigDefault } from "@/utils/dashboard/panelConfigDefaults";
 import {
   getLegendSeriesNames,
+  getSeriesMatchNames,
   type SeriesOverridePreviewSource,
 } from "@/composables/dashboard/useSeriesFormatting";
 
@@ -182,6 +184,9 @@ export default defineComponent({
           )
         : [],
     );
+    const legendSeriesMatchNames = computed(() =>
+      isChartMode.value ? getSeriesMatchNames(props.panelData?.options) : {},
+    );
 
     const openOverrideConfigPopup = async (field?: string) => {
       if (isChartMode.value) {
@@ -234,6 +239,7 @@ export default defineComponent({
       saveSeriesOverrides,
       onPopupSave,
       legendSeriesNames,
+      legendSeriesMatchNames,
       columns,
       previewData,
     };

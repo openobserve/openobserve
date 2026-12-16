@@ -373,6 +373,17 @@ impl ServiceIdentityCollector {
     }
 }
 
+/// Turns Service Versions on for this test process: it is off by default, and the identity tests
+/// assert what ingest stamps while it is on.
+#[cfg(test)]
+pub(crate) fn enable_for_tests() {
+    if !config::get_config().service_versions.enabled {
+        let mut cfg = config::config::init();
+        cfg.service_versions.enabled = true;
+        config::CONFIG.store(Arc::new(cfg));
+    }
+}
+
 /// An attribute as resolver text: arrays and maps as JSON text, null as absent.
 #[cfg(feature = "enterprise")]
 fn attr_text(value: &json::Value) -> Option<String> {

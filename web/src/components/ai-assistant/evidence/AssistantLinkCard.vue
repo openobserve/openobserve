@@ -162,7 +162,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
-import { routeLicenseFeature } from "@/utils/featureGate";
+import { routeLockedFeature } from "@/utils/featureGate";
 
 import { explorerLabel, rangeText } from "./evidenceText";
 
@@ -222,10 +222,11 @@ const { isLocked, lockedReason } = useLicenseLocks();
 const lockReason = computed<I18nText | null>(() => {
   if (!props.link || !router) return null;
   const { name, params, query } = props.link.route;
-  const key = routeLicenseFeature(
+  const key = routeLockedFeature(
     router.resolve({ name, params: params ?? {}, query: query ?? {} }),
+    isLocked,
   );
-  return key && isLocked(key) ? lockedReason(key) : null;
+  return key ? lockedReason(key) : null;
 });
 
 const href = computed(() => {

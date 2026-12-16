@@ -51,12 +51,9 @@ use config::{
     utils::time::now_micros,
 };
 use futures::StreamExt;
-use infra::{
-    secret_store::toolset::AgentPrincipal,
-    table::{
-        ai_chat_sessions, ai_chat_turns,
-        rca_runs::{self as runs_table, Model as RunRow, RunSummaryPatch, RunUpdate},
-    },
+use infra::table::{
+    ai_chat_sessions, ai_chat_turns,
+    rca_runs::{self as runs_table, Model as RunRow, RunSummaryPatch, RunUpdate},
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -395,14 +392,11 @@ async fn start_turn(
         }
     }
     let prompt = prompt.render();
-    let principal = AgentPrincipal::Automation {
-        run_id: run.run_id.clone(),
-    };
     let AgentTools {
         mut mcps,
         skills,
         unavailable,
-    } = load_agent_tools(&run.org_id, &principal).await;
+    } = load_agent_tools(&run.org_id).await;
     let toolsets = mcps.iter().map(|m| m.name.clone()).collect();
     // No person is behind an RCA turn, so it gets no user memory.
     let memory = load_turn_memory(&run.org_id, None, false, true, &mut mcps).await;
@@ -547,7 +541,6 @@ async fn start_turn(
     let spec = TurnSpec {
         identity,
         request,
-        toolset_principal: Some(principal),
         caller,
         forward_headers: Some(forward_headers),
         client,
@@ -3117,7 +3110,7 @@ mod tests {
             json!({
                 "markdown": SECOND_REPORT,
                 "verdict": verdict,
-                "timeline": [{"at": 1, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
+                "timeline": [{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
             }),
             4_000,
         );

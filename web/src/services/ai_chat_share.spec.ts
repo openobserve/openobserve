@@ -41,11 +41,11 @@ describe("ai_chat_share service", () => {
       visibility: "org",
       redact_tools: false,
     });
-    expect(api.post).toHaveBeenCalledWith("/api/org1/ai/chats/sess-1/shares", {
-      mode: "snapshot",
-      visibility: "org",
-      redact_tools: false,
-    });
+    expect(api.post).toHaveBeenCalledWith(
+      "/api/org1/ai/chats/sess-1/shares",
+      { mode: "snapshot", visibility: "org", redact_tools: false },
+      { skipAccessToast: true },
+    );
   });
 
   it("lists one chat's shares and the caller's shares", async () => {

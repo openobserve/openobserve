@@ -26,7 +26,6 @@ use o2_enterprise::enterprise::security::{audit, cases, tuning::MAX_TRIAGE_SUPPR
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
 
 use super::guard_siem_case;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -41,7 +40,7 @@ const UNASSIGNED: &str = "none";
 /// Why a bulk close left a case open.
 const HIGH_PRIORITY: &str = "high_priority";
 
-#[derive(Debug, Default, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct CaseSearchQuery {
     /// Comma-separated: `open`, `acknowledged`, `resolved`.
@@ -63,7 +62,7 @@ pub struct CaseSearchQuery {
 }
 
 /// One entity a case is about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CaseEntity {
     /// `host`, `user` or `ip`.
     pub kind: String,
@@ -71,7 +70,7 @@ pub struct CaseEntity {
 }
 
 /// A case as the queue lists it: the incident plus the entities it is about.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct CaseSearchItem {
     #[serde(flatten)]
     pub incident: Incident,
@@ -85,7 +84,7 @@ pub struct CaseSearchItem {
     pub detections: usize,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct CaseSearchResponse {
     pub incidents: Vec<CaseSearchItem>,
     pub total: usize,
@@ -98,7 +97,7 @@ pub struct CaseSearchResponse {
 }
 
 /// One detection the case filter can pick, with how many matching cases it fired into.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DetectionFacet {
     pub alert_id: String,
     pub alert_name: String,
@@ -107,7 +106,7 @@ pub struct DetectionFacet {
     pub count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BulkAction {
     Close,
@@ -116,7 +115,7 @@ pub enum BulkAction {
     Status,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct BulkRequest {
     pub ids: Vec<String>,
     pub action: BulkAction,
@@ -140,14 +139,14 @@ pub struct BulkRequest {
     pub suppress_minutes: Option<u32>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BulkFailure {
     pub id: String,
     pub error: String,
 }
 
 /// A P1 or P2 case a close left open because the request did not include high priorities.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BulkSkip {
     pub id: String,
     pub priority: String,
@@ -156,7 +155,7 @@ pub struct BulkSkip {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BulkOutcome {
     Updated,
@@ -165,7 +164,7 @@ pub enum BulkOutcome {
 }
 
 /// One case's outcome, in request order.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BulkResult {
     pub id: String,
     pub outcome: BulkOutcome,
@@ -174,7 +173,7 @@ pub struct BulkResult {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct BulkResponse {
     pub updated: Vec<String>,
     pub failed: Vec<BulkFailure>,
@@ -221,7 +220,7 @@ impl BulkResponse {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct MergeRequest {
     pub target_id: String,
     pub source_ids: Vec<String>,
@@ -237,26 +236,6 @@ enum Change {
     Status(String),
 }
 
-/// SearchSecurityCases
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/cases/search",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SearchSecurityCases",
-    summary = "Search security cases across every page",
-    description = "Filters the org's security cases by status, priority, detection, entity, assignee and free text, most recent activity first. With `select_all` it also returns every matching id, up to 1000, for a bulk action.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), CaseSearchQuery),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = CaseSearchResponse),
-        (status = 403, description = "Needs the Security read grant", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn search_cases(
     Path(org_id): Path<String>,
     Query(query): Query<CaseSearchQuery>,
@@ -370,28 +349,6 @@ pub async fn search_cases(
     }
 }
 
-/// BulkUpdateSecurityCases
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/cases/bulk",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "BulkUpdateSecurityCases",
-    summary = "Close, assign, re-prioritise or change the status of many security cases",
-    description = "Applies one change to up to 1000 security cases and reports each case's outcome. Closing needs a verdict and a reason, and leaves P1 and P2 cases open (in `skipped`) unless `include_high` is set. A benign close with `suppress_minutes` also suppresses similar firings for up to 7 days. Needs the Security triage grant.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = BulkRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Per-case outcome", content_type = "application/json", body = BulkResponse),
-        (status = 400, description = "Invalid change", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn bulk_update(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -454,29 +411,6 @@ pub async fn bulk_update(
     MetaHttpResponse::json(out)
 }
 
-/// MergeSecurityCases
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/cases/merge",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "MergeSecurityCases",
-    summary = "Merge security cases into one",
-    description = "Moves every firing of the source cases into the open target case, raises the target to the most urgent priority among them, and closes the sources as duplicates. Needs the Security triage grant.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = MergeRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The merged case", content_type = "application/json", body = Incident),
-        (status = 400, description = "Invalid cases", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Case not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn merge_cases(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -584,7 +518,13 @@ pub async fn merge_cases(
     {
         Ok(Some(case)) => MetaHttpResponse::json(case.incident),
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
-        Err(e) => MetaHttpResponse::internal_error(e),
+        Err(e) => match openobserve_core::authz::unavailable::list_unavailable(&e) {
+            Some(outage) => openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            ),
+            None => MetaHttpResponse::internal_error(e),
+        },
     }
 }
 

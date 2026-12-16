@@ -81,7 +81,8 @@ describe("ai memory helpers", () => {
   it("formats sizes and authors", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(16384)).toBe("16.0 KiB");
-    expect(authorLabel("user:a@b.c")).toBe("a@b.c");
-    expect(authorLabel("agent:s1/t1")).toBe("AI agent");
+    const t = (k: string) => (k === "aiMemory.authorAgent" ? "AI agent" : k);
+    expect(authorLabel("user:a@b.c", t)).toBe("a@b.c");
+    expect(authorLabel("agent:s1/t1", t)).toBe("AI agent");
   });
 });

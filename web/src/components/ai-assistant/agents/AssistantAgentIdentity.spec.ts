@@ -32,7 +32,7 @@ describe("AssistantAgentIdentity", () => {
       props: { size: "meta", agent: "sre", time: raw("10:02") },
     });
     expect(w.get('[data-test="assistant-agent-identity-name"]').text()).toBe(
-      `${brandNames.autobotInvestigate}`,
+      `${brandNames.autoInvestigate}`,
     );
     expect(w.get('[data-test="assistant-agent-identity-time"]').text()).toBe("10:02");
     expect(mark(w).attributes("aria-hidden")).toBe("true");
@@ -55,7 +55,7 @@ describe("AssistantAgentIdentity", () => {
     );
     const bare = mount(AssistantAgentIdentity, { props: { size: "header", agent: "sre" } });
     expect(bare.get('[data-test="assistant-agent-identity-line"]').text()).toBe(
-      `${brandNames.autobotInvestigate}`,
+      `${brandNames.autoInvestigate}`,
     );
   });
 
@@ -64,7 +64,7 @@ describe("AssistantAgentIdentity", () => {
       props: { size: "compact", agent: "sre", title: raw("Checkout 5xx") },
     });
     expect(w.get('[data-test="assistant-agent-identity"]').attributes("aria-label")).toBe(
-      `Checkout 5xx, ${brandNames.autobotInvestigate}`,
+      `Checkout 5xx, ${brandNames.autoInvestigate}`,
     );
     expect(mark(w).attributes("data-size")).toBe("xs");
   });

@@ -127,12 +127,12 @@ describe("analysisLine", () => {
     const lines = [
       [
         analysisLine(gt, item(3), true),
-        `${en.brand.autobotInvestigate} off`,
-        `No ${en.brand.autobotInvestigate} for P2`,
+        `${en.brand.autoInvestigate} off`,
+        `No ${en.brand.autoInvestigate} for P2`,
       ],
       [
         analysisLine(gt, item(4), false),
-        `${en.brand.autobotInvestigate} disabled`,
+        `${en.brand.autoInvestigate} disabled`,
         "AI analysis is turned off for this deployment.",
       ],
       [
@@ -142,7 +142,7 @@ describe("analysisLine", () => {
       ],
       [
         analysisLine(gt, withRun(4, { not_run_reason: "budget_x" }), true),
-        `${en.brand.autobotInvestigate} off`,
+        `${en.brand.autoInvestigate} off`,
         "Automatic analysis did not run for this incident.",
       ],
     ] as const;

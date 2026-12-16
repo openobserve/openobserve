@@ -20,6 +20,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OSelectChip from "./OSelectChip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import {
   ListboxFilter,
@@ -516,15 +517,8 @@ const selectedValues = computed<SelectPrimitiveValue[]>(() => {
 
 const hasSelection = computed(() => selectedValues.value.some((v) => v !== undefined));
 
-const orderedSelectedValues = computed(() => {
-  if (!props.multiple || !props.chipsInOptionOrder) return selectedValues.value;
-  const rank = new Map(normalizedOptions.value.map((opt, index) => [opt.value, index]));
-  const last = normalizedOptions.value.length;
-  return [...selectedValues.value].sort((a, b) => (rank.get(a) ?? last) - (rank.get(b) ?? last));
-});
-
 const selectedLabels = computed(() => {
-  return orderedSelectedValues.value
+  return selectedValues.value
     .map((selectedValue) => {
       const option = normalizedOptions.value.find(
         (opt) => !opt.expandable && opt.value === selectedValue,
@@ -861,10 +855,22 @@ watch(popoverOpen, (open) => {
 watch(filteredOptions, () => {
   highlightedIndex.value = -1;
 });
+// A consumer resets its pages on open and on a new term, so the end must be reachable again at the same height.
+let reachedEndAtHeight = -1;
 // The list opens scrolled to the current value; a search keeping that offset hides its best matches above the fold.
 watch(searchTerm, () => {
   if (listboxScrollEl.value) listboxScrollEl.value.scrollTop = 0;
+  reachedEndAtHeight = -1;
 });
+
+// Fires a little before the true end, and once per list height, so one scroll never appends several pages.
+function onListboxScroll(event: Event) {
+  const el = event.target as HTMLElement;
+  const nearEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - el.clientHeight / 4;
+  if (!nearEnd || el.scrollHeight === reachedEndAtHeight) return;
+  reachedEndAtHeight = el.scrollHeight;
+  emit("reach-end");
+}
 
 function scrollHighlightedIntoView() {
   if (highlightedIndex.value < 0 || !listboxScrollEl.value) return;
@@ -999,10 +1005,20 @@ function handleDropdownKeydown(e: KeyboardEvent) {
 const virtualizer = useVirtualizer(
   computed(() => ({
     count: filteredOptions.value.length,
+    // Rows sized by the caller keep their cached height per option; all others key by index.
+    getItemKey: (index: number) => {
+      const opt = filteredOptions.value[index];
+      return opt && props.optionSize
+        ? `${opt.header ? "h" : "o"}:${toRekaString(opt.value)}`
+        : index;
+    },
     getScrollElement: () => listboxScrollEl.value,
     estimateSize: (index: number) => {
       const opt = filteredOptions.value[index];
       if (!opt) return 28;
+      const { optionSize } = props;
+      if (typeof optionSize === "number") return optionSize;
+      if (optionSize && opt.source) return optionSize(opt.source);
       // Must equal the min-h-8 of OSelectHeaderRow or the virtual rows drift.
       if (isRichHeader(opt)) return 32;
       const hasSubLabel = !!opt.subLabel;
@@ -1162,8 +1178,10 @@ function cancelTriggerMoveCheck() {
 
 // Type-ahead, label clicks, focus(), Escape and picks set popoverOpen directly and Reka never reports them.
 watch(popoverOpen, (open, wasOpen) => {
-  if (open && !wasOpen) emit("open");
-  else if (!open && wasOpen) emit("close");
+  if (open && !wasOpen) {
+    reachedEndAtHeight = -1;
+    emit("open");
+  } else if (!open && wasOpen) emit("close");
 });
 
 watch(isOpen, (open) => {
@@ -1449,8 +1467,8 @@ const fieldWidthClass = computed(() => {
                         : 'ps-3',
                     'bg-select-bg',
                     hasError
-                      ? 'border-select-border-error focus:ring-select-border-error/30 data-[state=open]:ring-select-border-error/30 focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]'
-                      : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]',
+                      ? 'border-select-border-error focus:ring-select-border-error data-[state=open]:ring-select-border-error focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]'
+                      : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]',
                     /* Keep the red error border on focus; focus border color applies only when there's no error. */
                     'focus:outline-none',
                     'transition-[color,background-color,border-color,box-shadow] duration-150',
@@ -1500,12 +1518,9 @@ const fieldWidthClass = computed(() => {
                       :label="String(labelText ?? '')"
                       :value="selectedValues[idx]"
                     >
-                      <OTruncatedText
-                        :key="`${idx}-${String(labelText ?? '')}`"
-                        class="rounded-default bg-select-item-selected-bg text-select-item-selected-text inline-block max-w-40 shrink-0 px-2 py-0.5 text-xs leading-none"
-                      >
+                      <OSelectChip :key="`${idx}-${String(labelText ?? '')}`">
                         {{ labelText }}
-                      </OTruncatedText>
+                      </OSelectChip>
                     </slot>
                     <span
                       v-if="overflowSelectedCount > 0"
@@ -1721,6 +1736,7 @@ const fieldWidthClass = computed(() => {
                 <div
                   ref="listboxScrollEl"
                   role="listbox"
+                  @scroll.passive="onListboxScroll"
                   :aria-multiselectable="multiple || undefined"
                   :aria-label="($attrs['aria-label'] as string | undefined) || label || undefined"
                   :class="[
@@ -1764,6 +1780,7 @@ const fieldWidthClass = computed(() => {
                         :action-aria-label="filteredOptions[vRow.index].headerActionAriaLabel"
                         :highlighted="vRow.index === highlightedIndex"
                         :data-test="parentDataTest ? `${parentDataTest}-header` : undefined"
+                        :class="groupHeaderClass"
                         @action="handleHeaderAction(filteredOptions[vRow.index], $event)"
                       />
 
@@ -1778,6 +1795,7 @@ const fieldWidthClass = computed(() => {
                           collapsibleGroups
                             ? 'bg-surface-subtle cursor-pointer items-center gap-1'
                             : 'bg-select-content-bg pointer-events-none',
+                          groupHeaderClass,
                         ]"
                         @click.stop="
                           collapsibleGroups && toggleGroup(filteredOptions[vRow.index].label)
@@ -1954,7 +1972,7 @@ const fieldWidthClass = computed(() => {
                               size="sm"
                               class="shrink-0"
                             />
-                            <span class="flex min-w-0 flex-1 items-center">
+                            <span class="flex w-full min-w-0 flex-1 items-center">
                               <slot name="option" :option="filteredOptions[vRow.index].source!" />
                             </span>
                           </template>
@@ -2015,9 +2033,10 @@ const fieldWidthClass = computed(() => {
                                   >{{ filteredOptions[vRow.index].badge }}</span
                                 >
                               </span>
+                              <!-- Line count must match estimateSize, or a long sub-label is cut mid-word by the fixed row. -->
                               <OTruncatedText
                                 v-if="filteredOptions[vRow.index].subLabel"
-                                :lines="2"
+                                :lines="filteredOptions[vRow.index].colorPalette?.length ? 2 : 1"
                                 class="text-text-secondary w-full text-xs leading-snug whitespace-normal"
                                 >{{ filteredOptions[vRow.index].subLabel }}</OTruncatedText
                               >
@@ -2171,8 +2190,8 @@ const fieldWidthClass = computed(() => {
                   labelPosition === 'inside' && label ? '' : 'ps-3',
                   'bg-select-bg',
                   hasError
-                    ? 'border-select-border-error focus:ring-select-border-error/30 data-[state=open]:ring-select-border-error/30 focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]'
-                    : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]',
+                    ? 'border-select-border-error focus:ring-select-border-error data-[state=open]:ring-select-border-error focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]'
+                    : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]',
                   /* Keep the red error border on focus; focus border color applies only when there's no error. */
                   'focus:outline-none',
                   'transition-[color,background-color,border-color,box-shadow] duration-150',

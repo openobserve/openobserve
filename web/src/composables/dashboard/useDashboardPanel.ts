@@ -18,7 +18,13 @@ import type { TranslateFn } from "@/types/i18n";
 import { useStore } from "vuex";
 import useNotifications from "../useNotifications";
 import { b64EncodeUnicode, isStreamingEnabled } from "@/utils/zincutils";
-import { extractFields, getStreamNameFromQuery } from "@/utils/query/sqlUtils";
+import {
+  extractFields,
+  extractGroupByAliases,
+  getStreamNameFromQuery,
+  isTimeField,
+} from "@/utils/query/sqlUtils";
+import { HOSTMAP_MAX_GROUP_LEVELS } from "@/utils/dashboard/convertHostmapData";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { validatePanel } from "@/utils/dashboard/panelValidation";
 import { CUSTOM_QUERY_CHART_TYPES } from "@/utils/dashboard/constants";
@@ -33,10 +39,12 @@ import logsUtils from "../useLogs/logsUtils";
 import {
   buildSQLChartQuery,
   geoMapChart,
+  joinStreamTypeOf,
   mapChart,
   sankeyChartQuery,
+  streamTypeOfAlias,
 } from "@/utils/dashboard/dashboardAutoQueryBuilder";
-import { isFlowChart } from "@/utils/dashboard/chartTypeGroups";
+import { isCustomSqlPanel, isFlowChart } from "@/utils/dashboard/chartTypeGroups";
 import { usePanelFields } from "@/composables/dashboard/usePanelFields";
 import { usePanelAggregation } from "@/composables/dashboard/usePanelAggregation";
 import {
@@ -145,10 +153,10 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
       query: "",
       vrlFunctionQuery: "",
       vrlFunctionFieldList: [],
-      // Custom-query chart types always use a hand-written query, so a query
-      // added for such a panel starts in custom mode — otherwise its query
-      // editor would be read-only (read-only is bound to !customQuery).
-      customQuery: CUSTOM_QUERY_CHART_TYPES.includes(dashboardPanelData.data.type),
+      // These types have no builder, and the query editor is read-only without customQuery.
+      customQuery:
+        CUSTOM_QUERY_CHART_TYPES.includes(dashboardPanelData.data.type) ||
+        isCustomSqlPanel(dashboardPanelData.data.type),
       fields: {
         stream:
           dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
@@ -271,15 +279,17 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     return dashboardPanelData.meta.stream.selectedStreamFields ?? [];
   });
 
-  async function loadStreamFields(streamName: string) {
+  async function loadStreamFields(streamName: string, streamType?: string) {
     try {
       if (!streamName) return { name: streamName, schema: [], settings: {} };
 
       // Create a new request and store it in the cache
       return await getStream(
         streamName,
-        dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
-          .stream_type ?? "logs",
+        streamType ??
+          dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
+            .stream_type ??
+          "logs",
         true,
       );
     } catch (e: any) {
@@ -354,7 +364,10 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
         // Fetch stream fields
         const groupedFields = await Promise.all(
           joinsStreams.map(async (stream: any) => {
-            const streamData = await loadStreamFields(stream?.stream);
+            const streamData = await loadStreamFields(
+              stream?.stream,
+              joinStreamTypeOf(stream, activeFields?.stream_type),
+            );
             return {
               ...streamData,
               stream_alias: stream?.streamAlias,
@@ -392,6 +405,7 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
       )?.map((join: any) => ({
         stream: join.stream,
         streamAlias: join.streamAlias,
+        streamType: join.streamType,
       })) ?? []),
     ];
   };
@@ -481,7 +495,7 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
         ...timeRange,
         fields: [row.name],
         size: 100,
-        type: currentQuery.fields.stream_type,
+        type: streamTypeOfAlias(currentQuery, row.streamAlias),
         no_count: true,
       };
 
@@ -520,8 +534,10 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
         ...timeRange,
         fields: [row.field],
         size: 100,
-        type: dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields
-          .stream_type,
+        type: streamTypeOfAlias(
+          dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex],
+          row.streamAlias,
+        ),
         no_count: true,
       };
 
@@ -788,6 +804,35 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
         field.color = null; // Reset the color to null
       });
     }
+  };
+
+  // A custom host map query names its entity and groups only in GROUP BY, and without them the map has no cells.
+  const fillHostmapGroupingFromQuery = (
+    queryFields: Parameters<typeof extractGroupByAliases>[1],
+  ) => {
+    const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+    if (
+      dashboardPanelData.data.type !== "hostmap" ||
+      !query?.customQuery ||
+      query.fields?.x?.length
+    ) {
+      return;
+    }
+    const timestampColumn = store.state.zoConfig.timestamp_column ?? "_timestamp";
+    const skipped = new Set([
+      ...(query.fields?.y ?? []).map((it: { alias?: string }) => it?.alias),
+      ...queryFields
+        .filter((field) => isTimeField(field, timestampColumn))
+        .map((field) => field.alias),
+    ]);
+    const [entity, ...groups] = extractGroupByAliases(
+      dashboardPanelData.meta.parsedQuery,
+      queryFields,
+    ).filter((name) => !skipped.has(name));
+    if (!entity) return;
+    addXAxisItem({ name: entity });
+    if (query.fields.breakdown?.length) return;
+    groups.slice(0, HOSTMAP_MAX_GROUP_LEVELS).forEach((name) => addBreakDownAxisItem({ name }));
   };
 
   // this updates the fields when you switch from the auto to custom
@@ -1229,6 +1274,7 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
 
         // update the existing x and y axis fields
         updateXYFieldsOnCustomQueryChange(oldCustomQueryFields);
+        if (Array.isArray(fields)) fillHostmapGroupingFromQuery(fields);
       } else if (!shouldSkipCustomQueryFields) {
         dashboardPanelData.meta.errors.queryErrors.push(t("dashboard.invalidColumns"));
       }

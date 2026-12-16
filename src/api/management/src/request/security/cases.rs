@@ -28,12 +28,11 @@ use o2_enterprise::enterprise::security::{
     cases::{AttachedFiring, CaseSettings, most_severe, sigma_severity},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
-use utoipa::{IntoParams, ToSchema};
 
-use super::{guard_siem_case, security_allowed};
+use super::{guard_siem_case, try_security_allowed};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const MAX_LOOKUP_IDS: usize = 500;
@@ -43,14 +42,14 @@ const MAX_EVENT_FIELDS: usize = 500;
 const MAX_CASE_ENTITIES: usize = 10;
 const MAX_CASE_NOTE_CHARS: usize = 4000;
 
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct CaseLookupQuery {
     /// Comma-separated detection ids.
     pub alert_ids: String,
 }
 
 /// The open case a detection currently fires into.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CaseRef {
     pub id: String,
     pub title: Option<String>,
@@ -58,13 +57,13 @@ pub struct CaseRef {
     pub severity: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct CaseLookupResponse {
     /// Open case by detection id; detections with no open case are absent.
     pub cases: HashMap<String, CaseRef>,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct PromoteFiring {
     pub alert_id: String,
     /// When the detection fired, in microseconds.
@@ -72,18 +71,17 @@ pub struct PromoteFiring {
 }
 
 /// One event to open a case from, as the Events page shows it.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct PromoteEvent {
     pub stream: String,
     /// The event's `_timestamp`, in microseconds.
     pub timestamp: i64,
     /// The event's fields; its host, user or source address becomes the case's entity.
     #[serde(default)]
-    #[schema(value_type = Object)]
     pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct PromoteRequest {
     #[serde(default)]
     pub firings: Vec<PromoteFiring>,
@@ -108,7 +106,7 @@ pub struct PromoteRequest {
 }
 
 /// Where to escalate a security case.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct EscalateRequest {
     /// An open observability incident to link; `null` opens a new one from the case.
     #[serde(default)]
@@ -121,7 +119,7 @@ pub struct EscalateRequest {
     pub severity: Option<IncidentSeverity>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EscalateResponse {
     pub incident_id: String,
     /// Whether escalating opened the incident.
@@ -129,32 +127,13 @@ pub struct EscalateResponse {
 }
 
 /// One entity an analyst confirms when opening a case from an event.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CaseEntityRequest {
     /// `user`, `host` or `ip`.
     pub kind: String,
     pub value: String,
 }
 
-/// GetCaseSettings
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/cases/settings",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetCaseSettings",
-    summary = "Security case lifecycle settings",
-    description = "When quiet low-priority security cases close on their own, how long firings on the same entity keep joining one case, when a case shows as quiet, and how many entity cases a detection opens per hour",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = CaseSettings),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_case_settings(Path(org_id): Path<String>) -> Response {
     match db::organization::read_org_setting(&org_id, |s| s.security_cases).await {
         Ok(settings) => MetaHttpResponse::json(settings),
@@ -162,28 +141,6 @@ pub async fn get_case_settings(Path(org_id): Path<String>) -> Response {
     }
 }
 
-/// UpdateCaseSettings
-#[utoipa::path(
-    put,
-    path = "/{org_id}/security/cases/settings",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "UpdateCaseSettings",
-    summary = "Update security case lifecycle settings",
-    description = "Sets the days without a firing after which a P3, P4 or unprioritized case nobody owns closes on its own (auto_close_low_priority_days, 0 never closes one), the entity grouping window in minutes (0 opens one case per detection), the hours after which a case shows as quiet, and the entity cases a detection opens per hour before the rest join its rolled-up case (0 is no limit). Needs the Security admin grant.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = CaseSettings, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = CaseSettings),
-        (status = 400, description = "Out of range", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security admin grant", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn update_case_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -192,8 +149,11 @@ pub async fn update_case_settings(
     if let Err(msg) = settings.validate() {
         return MetaHttpResponse::bad_request(msg);
     }
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden("Case settings need the Security admin permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Case settings need the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match db::organization::update_org_setting(&org_id, move |data| {
@@ -207,26 +167,6 @@ pub async fn update_case_settings(
     }
 }
 
-/// LookupSecurityCases
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/cases/by_alert",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "LookupSecurityCases",
-    summary = "The open case of each detection",
-    description = "For each SIEM detection id, the open case it currently fires into",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), CaseLookupQuery),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = CaseLookupResponse),
-        (status = 400, description = "Too many ids", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn lookup_cases(
     Path(org_id): Path<String>,
     Query(query): Query<CaseLookupQuery>,
@@ -270,29 +210,6 @@ pub async fn lookup_cases(
     MetaHttpResponse::json(CaseLookupResponse { cases })
 }
 
-/// PromoteToSecurityCase
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/cases",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "PromoteToSecurityCase",
-    summary = "Open a case from detection firings or an event, or add them to an open case",
-    description = "Every firing must come from a SIEM detection. With `case_id` the firings join that open security case, raising its priority when one is more severe; without it a new case opens at the most severe firing's Sigma level. With `event` instead of firings, the case opens on the host, user or address the event names and spans the event's time. The case's timeline records who did it.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = PromoteRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The case", content_type = "application/json", body = config::meta::alerts::incidents::Incident),
-        (status = 400, description = "Invalid firings or case", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Case not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn promote_to_case(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -401,34 +318,6 @@ pub async fn promote_to_case(
     }
 }
 
-/// EscalateSecurityCase
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/cases/{case_id}/escalate",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "EscalateSecurityCase",
-    summary = "Escalate a security case to an observability incident",
-    description = "Links the case to an open observability incident, or with `incident_id` null opens a new incident that pages on-call, notifies and starts its analysis like any new incident. The new incident takes `title` and `severity`, defaulting to the case's title and priority. A case escalated before answers with that incident. Closing either one never closes the other.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("case_id" = String, Path, description = "Security case ID"),
-    ),
-    request_body(content = EscalateRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The incident the case is escalated to", content_type = "application/json", body = EscalateResponse),
-        (status = 400, description = "Title too long", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant and the incidents write permission", content_type = "application/json", body = ()),
-        (status = 404, description = "Case or incident not found", content_type = "application/json", body = ()),
-        (status = 409, description = "The incident is a security case or resolved", content_type = "application/json", body = ()),
-        (status = 500, description = "The incident was created but a step of its announcement failed; a retry finishes it", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn escalate_case(
     Path((org_id, case_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -455,10 +344,11 @@ pub async fn escalate_case(
     } else {
         "POST"
     };
-    if !super::incidents_allowed(&org_id, &user_id, method).await {
-        return MetaHttpResponse::forbidden(
-            "Escalating a case needs the incidents write permission",
-        );
+    if let Err(res) = require_permission(
+        super::try_incidents_allowed(&org_id, &user_id, method).await,
+        "Escalating a case needs the incidents write permission",
+    ) {
+        return res;
     }
     audit::mark();
     let to = match req.incident_id.as_deref() {

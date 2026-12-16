@@ -38,7 +38,7 @@ use {
 };
 
 #[cfg(feature = "enterprise")]
-use crate::authz::{StreamAccessChecker, WriteCheck};
+use crate::authz::{StreamAccessChecker, WriteCheck, unavailable::AuthzUnavailable};
 use crate::{authz::QuerySource, dashboards::prom_variables::PromVariableQuery};
 
 /// The stream check a save runs through its write hook, after every check of the save's own.
@@ -369,10 +369,14 @@ pub fn panel_sources_with(
             .and_then(|j| j.as_array())
             .into_iter()
             .flatten();
-        for named in fields.into_iter().chain(joins) {
+        let named_streams = fields
+            .map(|f| (f, stream_type))
+            .into_iter()
+            .chain(joins.map(|j| (j, join_stream_type(j, stream_type))));
+        for (named, named_type) in named_streams {
             let name = named.get("stream").and_then(|s| s.as_str());
             let filled = name.map(|name| fill(name, QueryLanguage::Sql));
-            if let Some(source) = stream_name_source(org_id, filled.as_deref(), stream_type, values)
+            if let Some(source) = stream_name_source(org_id, filled.as_deref(), named_type, values)
             {
                 sources.push(source);
             }
@@ -746,39 +750,43 @@ pub async fn guard_loaded(
     .await
 }
 
-/// The bulk form of [`guard_loaded`].
+/// The bulk form of [`guard_loaded`]; an OpenFGA outage is `Err`.
 #[cfg(feature = "enterprise")]
-pub async fn loaded_denial_message(
+pub async fn try_loaded_denial_message(
     org_id: &str,
     user_id: &str,
     load: impl Future<Output = Result<Option<Vec<QuerySource>>, anyhow::Error>>,
-) -> Option<String> {
+) -> Result<Option<String>, AuthzUnavailable> {
     if !rbac_enforced().await {
-        return None;
+        return Ok(None);
     }
     match load.await {
-        Ok(Some(sources)) => denial_message(org_id, user_id, &sources).await,
-        Ok(None) => None,
+        Ok(Some(sources)) => try_denial_message(org_id, user_id, &sources).await,
+        Ok(None) => Ok(None),
         Err(e) => {
             log::warn!("[background_access] {org_id}: source load failed, left to the action: {e}");
-            None
+            Ok(None)
         }
     }
 }
 
+/// The refusal message for `sources`; an OpenFGA outage, with no refusal, is `Err`.
 #[cfg(feature = "enterprise")]
-pub async fn denial_message(
+pub async fn try_denial_message(
     org_id: &str,
     user_id: &str,
     sources: &[QuerySource],
-) -> Option<String> {
+) -> Result<Option<String>, AuthzUnavailable> {
     if sources.is_empty() {
-        return None;
+        return Ok(None);
     }
-    crate::authz::authorize_query_sources(user_id, sources)
-        .await
-        .err()
-        .map(|denied| crate::authz::stream_access_message(org_id, &denied))
+    match crate::authz::authorize_query_sources(user_id, sources).await {
+        Ok(()) => Ok(None),
+        Err(denied) => match denied.outage() {
+            Some(err) => Err(err),
+            None => Ok(Some(crate::authz::stream_access_message(org_id, &denied))),
+        },
+    }
 }
 
 /// A body no runtime form of which compiles is left to the caller's compile, which answers it.
@@ -814,7 +822,7 @@ fn vrl_compile_candidates(source: &str) -> Vec<String> {
     use config::meta::function::RESULT_ARRAY_SKIP_VRL;
 
     let mut bases = vec![source.to_string()];
-    // `apply_vrl_to_response` strips the marker from the trimmed text before it compiles.
+    // `apply_result_array_vrl` strips the marker from the trimmed text before it compiles.
     let trimmed = source.trim();
     if RESULT_ARRAY_SKIP_VRL.is_match(trimmed) {
         bases.push(RESULT_ARRAY_SKIP_VRL.replace(trimmed, "").to_string());
@@ -1356,6 +1364,14 @@ fn json_stream_type(value: &serde_json::Value, fallback: StreamType) -> StreamTy
         .map_or(fallback, StreamType::from)
 }
 
+/// A join of another stream type names it in `streamType`; without one it reads the panel's type.
+fn join_stream_type(join: &serde_json::Value, panel_type: StreamType) -> StreamType {
+    join.get("streamType")
+        .and_then(|t| t.as_str())
+        .filter(|t| !t.is_empty())
+        .map_or(panel_type, StreamType::from)
+}
+
 fn stream_name_source(
     org_id: &str,
     name: Option<&str>,
@@ -1612,6 +1628,24 @@ mod tests {
     }
 
     #[test]
+    fn a_join_of_another_stream_type_is_checked_as_that_type() {
+        let dashboard = json!({"tabs": [{"panels": [{"queryType": "sql", "queries": [{
+            "query": "SELECT count(*) FROM \"app\" LEFT JOIN metrics.\"cpu\" AS stream_0 ON app.host = stream_0.host",
+            "fields": {"stream": "app", "stream_type": "logs"},
+            "joins": [
+                {"stream": "cpu", "streamType": "metrics"},
+                {"stream": "orders"},
+            ],
+        }]}]}]});
+
+        let names = resolved_names(&dashboard_sources("o1", &dashboard, None, &[]));
+        let reads = |name: &str| names.iter().any(|n| n == name);
+        assert!(reads("o1/metrics/cpu"), "{names:?}");
+        assert!(reads("o1/logs/orders"), "{names:?}");
+        assert!(!reads("o1/logs/cpu"), "{names:?}");
+    }
+
+    #[test]
     fn a_custom_variable_query_reads_the_streams_its_text_names() {
         let custom = |query: &str, query_type: Option<&str>| {
             json!({"type": "query_values", "name": "v", "query_data": {
@@ -1815,7 +1849,10 @@ mod tests {
         let failed = async { Err(anyhow::anyhow!("replica unavailable")) };
         assert!(guard_loaded("o1", &user, failed).await.is_ok());
         let failed = async { Err(anyhow::anyhow!("replica unavailable")) };
-        assert_eq!(loaded_denial_message("o1", &user, failed).await, None);
+        assert_eq!(
+            try_loaded_denial_message("o1", &user, failed).await,
+            Ok(None)
+        );
         assert!(guard_loaded("o1", &user, async { Ok(None) }).await.is_ok());
 
         let secret = vec![QuerySource::Stream {

@@ -17,7 +17,7 @@ const FULL_COUNT = MANIFEST.length;
 const CORE_PLUS_CANARY = [...CONFIG.core_shards, ...CONFIG.always_run].sort();
 const SPEC_TIMES = JSON.parse(fs.readFileSync(path.join(CI_MATRIX_DIR, "ci_spec_times.json"), "utf8")).specs;
 const LANE_BUDGET_SEC = 390;
-const ALERTS_PLUS_CANARY = ["Alerts-Composite-Library", "Alerts-Destinations-Templates", "Alerts-Rules", "Logs-SelectStar"];
+const ALERTS_PLUS_CANARY = ["Alerts-Composite-Library", "Alerts-Destinations-Templates", "Alerts-Form", "Alerts-Rules", "Logs-SelectStar"];
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ci-matrix-test-"));
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -289,6 +289,17 @@ test("ENT smoke overlay: adds folders, replaces core, dies without it", () => {
   assert.deepStrictEqual(runEnt().sort(), ["W"]);
   fs.writeFileSync(changed, "unmapped/file.rs\n");
   assert.deepStrictEqual(runEnt().sort(), ["W", "X"]);
+});
+
+test("ENT overlay disabled drops a shared base spec from that shard", () => {
+  const dir = path.join(TMP, "ent-disabled");
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.join(dir, "ci_matrix.json");
+  fs.writeFileSync(base, JSON.stringify([{ testfolder: "X", actual_folder: "X", run_files: ["a.spec.js", "b.spec.js"] }]));
+  const overlay = path.join(dir, "ci_matrix.ent.json");
+  fs.writeFileSync(overlay, JSON.stringify({ disabled: { X: [{ file: "b.spec.js", reason: "OSS-only UI" }] } }));
+  const out = JSON.parse(execFileSync("node", [SCRIPT, base, overlay], { encoding: "utf8" }));
+  assert.deepStrictEqual(out.include.map((s) => [s.testfolder, s.run_files]), [["X", ["a.spec.js"]]]);
 });
 
 test("every selection glob matches at least one tracked file", () => {

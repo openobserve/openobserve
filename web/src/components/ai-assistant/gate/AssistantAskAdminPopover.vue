@@ -275,16 +275,10 @@ const wrapperProps = computed<Record<string, unknown>>(() =>
       },
 );
 
-// Billing and the Access tab of Settings › Assistant are the pages a message can link to.
+// Billing is the only page a message links to.
 function linkFor(kind: AskAdminKind): string {
-  const query = { org_identifier: targetOrg.value };
-  const target =
-    kind === "credits" || kind === "consent"
-      ? { name: "plans", query }
-      : kind === "enable" && router.hasRoute("assistantSettings")
-        ? { name: "assistantSettings", params: { tab: "access" }, query }
-        : null;
-  if (!target) return "";
+  if (kind !== "credits" && kind !== "consent") return "";
+  const target = { name: "plans", query: { org_identifier: targetOrg.value } };
   try {
     return new URL(router.resolve(target).href, window.location.origin).toString();
   } catch {

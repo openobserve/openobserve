@@ -16,10 +16,11 @@ import { describe, it, expect } from "vitest";
 import { createDashboardsContextProvider } from "./dashboardsContextProvider";
 
 describe("createDashboardsContextProvider", () => {
-  it("should create context for viewing dashboard", () => {
+  it("should create context for viewing dashboard", async () => {
     const route = {
       query: {
         dashboard: "dash-123",
+        folder: "folder-123",
         tab: "tab-1",
       },
     };
@@ -49,10 +50,11 @@ describe("createDashboardsContextProvider", () => {
       undefined,
       currentDashboardData,
     );
-    const context = provider.getContext();
+    const context = await provider.getContext();
 
     expect(context.currentPage).toBe("Dashboards");
     expect(context.dashboardId).toBe("dash-123");
+    expect(context.dashboardFolderId).toBe("folder-123");
     expect(context.organization_identifier).toBe("org-456");
     expect(context.user_intent).toBe("view dashboard");
     expect(context.dashboardName).toBe("Test Dashboard");
@@ -89,6 +91,34 @@ describe("createDashboardsContextProvider", () => {
     expect(context.panelId).toBe("panel-456");
     expect(context.user_intent).toBe("edit existing panel");
     expect(context.panelName).toBe("Test Panel");
+  });
+
+  it("keeps the dashboard view context while a linked View Panel holds panelId in the URL", () => {
+    const route = { query: { dashboard: "dash-123", tab: "tab-2", panelId: "panel-456" } };
+    const store = { state: { selectedOrganization: { identifier: "org-456" } } };
+    const currentDashboardData = {
+      data: {
+        title: "Test Dashboard",
+        tabs: [
+          { tabId: "tab-1", name: "Overview" },
+          { tabId: "tab-2", name: "Errors" },
+        ],
+      },
+    };
+
+    const context = createDashboardsContextProvider(
+      route,
+      store,
+      undefined,
+      false,
+      currentDashboardData,
+    ).getContext();
+
+    expect(context.user_intent).toBe("view dashboard");
+    expect(context.dashboardName).toBe("Test Dashboard");
+    expect(context.tabId).toBe("tab-2");
+    expect(context.tabName).toBe("Errors");
+    expect(context).not.toHaveProperty("panelName");
   });
 
   it("should create context for creating new panel", () => {

@@ -34,8 +34,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <section :data-test="`overview-skeleton-${section}`">
+    <!-- One status per section; each placeholder would otherwise say Loading on its own -->
+    <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
     <!-- Every real section carries a title + count chip + View all -->
-    <div class="mb-2 flex min-h-8 items-center justify-between gap-2 ps-1">
+    <div class="mb-2 flex min-h-8 items-center justify-between gap-2 ps-1" aria-hidden="true">
       <div class="flex items-center gap-2">
         <OSkeleton class="h-4 w-28" />
         <OSkeleton class="h-4 w-6" />
@@ -47,6 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       v-if="section === 'incidents'"
       class="border-border-default rounded-surface flex flex-col overflow-hidden border border-[0.0625em]"
+      aria-hidden="true"
     >
       <div
         v-for="i in 2"
@@ -61,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <!-- SERVICES: scroll chevron + fixed-width cards -->
-    <div v-else-if="section === 'services'" class="flex items-stretch gap-2">
+    <div v-else-if="section === 'services'" class="flex items-stretch gap-2" aria-hidden="true">
       <OSkeleton class="rounded-default w-6 shrink-0" />
       <div class="flex flex-1 flex-row gap-2 overflow-hidden">
         <div
@@ -78,6 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       v-else-if="section === 'anomalies'"
       class="border-border-default rounded-surface bg-surface-panel flex flex-col overflow-hidden border border-[0.0625em]"
+      aria-hidden="true"
     >
       <div
         v-for="i in 2"
@@ -93,6 +97,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       v-else
       class="border-border-default rounded-surface bg-surface-panel flex flex-col gap-0 overflow-hidden border border-[0.0625em]"
+      aria-hidden="true"
     >
       <div
         v-for="i in 3"
@@ -110,9 +115,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import { useI18nTyped } from "@/types/i18n";
 
 defineProps<{
   /** Which OverviewTab section this placeholder stands in for. */
   section: "incidents" | "services" | "anomalies" | "recentEvents";
 }>();
+
+const { t } = useI18nTyped();
 </script>

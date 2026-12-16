@@ -26,7 +26,8 @@ use common::meta::{
 #[cfg(feature = "enterprise")]
 use config::meta::stream::{PatternAssociation, UpdateSettingsWrapper};
 use config::{
-    META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config, is_local_disk_storage,
+    ALL_VALUES_COL_NAME, META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config,
+    is_local_disk_storage,
     meta::{
         promql,
         promql::get_metadata_from_schema as get_prom_metadata_from_schema,
@@ -539,10 +540,13 @@ pub async fn update_stream_settings(
     ) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
-    if let Some(v) = new_settings.index_original_data {
-        settings.index_original_data = v;
-    }
+    // `_all_values` is a derived FTS field, so turning it on is an FTS add
     if let Some(v) = new_settings.index_all_values {
+        if v && !settings.index_all_values {
+            settings
+                .index_fields_updated_at
+                .insert(ALL_VALUES_COL_NAME.to_string(), now_micros());
+        }
         settings.index_all_values = v;
     }
     if let Some(v) = new_settings.enable_log_patterns_extraction {
@@ -986,12 +990,22 @@ async fn delete_associated_metadata_streams(
             continue;
         }
 
-        if let Err(e) =
-            db::schema::delete(org_id, &metadata_stream, Some(StreamType::Metadata)).await
-        {
-            log::warn!(
+        match db::schema::delete(org_id, &metadata_stream, Some(StreamType::Metadata)).await {
+            Ok(()) => {
+                #[cfg(feature = "enterprise")]
+                audit::record_change(audit::Change {
+                    reason: Some(format!("deleted with stream {stream_type}/{source_stream}")),
+                    ..audit::Change::new(
+                        org_id,
+                        config::meta::audit::ObjectType::Stream,
+                        &format!("{}/{metadata_stream}", StreamType::Metadata),
+                        config::meta::audit::ChangeAction::Delete,
+                    )
+                });
+            }
+            Err(e) => log::warn!(
                 "failed to delete associated metadata stream schema {org_id}/{metadata_stream}: {e}"
-            );
+            ),
         }
         if let Err(e) = db::compact::retention::delete_stream(
             org_id,
@@ -1668,7 +1682,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_delete_fields_allows_uds_columns_when_feature_disabled() {
-        // _original is only reserved when store_original_data/index_original_data is set
+        // _original is only reserved when store_original_data is set
         let result = delete_fields(
             "org1",
             "stream1",
@@ -1745,6 +1759,38 @@ mod tests {
             infra::schema::exists("org1", StreamType::Logs, &name).await,
             !bounded
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_stream_delete_records_each_metadata_stream_it_takes_with_it() {
+        infra::db::create_table().await.unwrap();
+        let name = format!("with_meta_{}", now_micros());
+        let distinct = get_distinct_stream_name(StreamType::Logs, &name);
+        let fields = Schema::new(vec![Field::new("count", DataType::Int64, true)]);
+        db::schema::merge("org1", &distinct, StreamType::Metadata, &fields, None)
+            .await
+            .unwrap();
+
+        let capture = audit::capture_changes();
+        let deleted = (
+            format!("metadata/{distinct}"),
+            format!("deleted with stream logs/{name}"),
+        );
+        for want in [vec![deleted], vec![]] {
+            delete_associated_metadata_streams("org1", &name, StreamType::Logs).await;
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let got: Vec<_> = rows
+                .into_iter()
+                .map(|r| (r.object_type, r.object_id, r.action, r.reason))
+                .collect();
+            let delete = Some(config::meta::audit::ChangeAction::Delete);
+            let want: Vec<_> = want
+                .into_iter()
+                .map(|(id, reason)| (Some("stream".to_string()), Some(id), delete, Some(reason)))
+                .collect();
+            assert_eq!(got, want);
+        }
     }
 
     async fn create_update_fields_test_stream(name: &str) {

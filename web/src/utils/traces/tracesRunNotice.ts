@@ -19,10 +19,12 @@ import {
   PARTIAL_DATA_MESSAGE,
   toMessages,
 } from "@/utils/dashboard/panelDiagnostics";
+import type { OrgTraceTimeRangeResponse } from "@/ts/interfaces/traces/traceTimeRange.types";
 import { getConsumableRelativeTime } from "@/utils/date";
 import { getFunctionErrorMessage } from "@/utils/timezone";
 import { isOutOfMemoryError } from "@/utils/traces/tracesSqlErrors";
 
+const SECOND_US = 1_000_000;
 const HOUR_US = 3_600_000_000;
 
 /** The fields of one streamed search answer that say how the run went. */
@@ -108,6 +110,30 @@ export function settleRunNotice(
     rowLimitCut: !failed && !clamped && (messages.rowCap || messages.partialWithoutMessage),
     outOfMemory: messages.failures.some((text) => isOutOfMemoryError(0, text)),
   };
+}
+
+export function indexedTraceWindow(
+  data: OrgTraceTimeRangeResponse | undefined,
+  stream: string,
+  id: string,
+) {
+  if (data?.partial_coverage !== false || data.results?.length !== 1) return null;
+  const hit = data.results[0];
+  if (
+    hit?.status !== "found" ||
+    hit.partial ||
+    hit.stream !== stream ||
+    hit.trace_id !== id ||
+    !hit.range
+  )
+    return null;
+  const { start_time: start, end_time: end } = hit.range;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
+
+  const startTime = Math.floor(start / SECOND_US) * SECOND_US;
+  // A point on a whole second would otherwise produce an empty search window.
+  const endTime = Math.max(startTime + SECOND_US, Math.ceil(end / SECOND_US) * SECOND_US);
+  return startTime > 0 && Number.isSafeInteger(endTime) ? { startTime, endTime } : null;
 }
 
 /** The largest relative period within the limit, or null when the pick fits or there is no limit. */

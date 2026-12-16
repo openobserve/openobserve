@@ -24,7 +24,7 @@ use axum::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail,
-    sign_in_methods::{ListQuery, Listing, RefusedRows, RetireOutcome, RetireRequest},
+    sign_in_methods::{ListQuery, RetireRequest},
 };
 use serde::Deserialize;
 #[cfg(feature = "enterprise")]
@@ -35,48 +35,27 @@ use {
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct RestoreRequest {
     pub email: String,
     /// The connector id of the retired method.
     pub method: String,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct AllowAgainRequest {
     pub email: String,
 }
 
 /// An empty JSON object: a JSON body keeps a cross-site form from posting the allow.
-#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct AllowRequest {}
 
-#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize)]
 pub struct RefusedQuery {
     pub domain: Option<String>,
 }
 
-/// ListSignInMethods
-#[utoipa::path(
-    get,
-    path = "/{org_id}/settings/sign_in_methods",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "ListSignInMethods",
-    summary = "List SSO sign-in methods at the organization's verified domains",
-    description = "The organization's verified domains with their counts, and one page of the users at them with each user's sign-in methods. Organization admins only.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), ListQuery),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Listing),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn list(
     Headers(user_email): Headers<UserEmail>,
@@ -98,29 +77,6 @@ pub async fn list(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// RetireSignInMethods
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/sign_in_methods/retire",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "RetireSignInMethods",
-    summary = "Revoke SSO sign-in methods",
-    description = "Revokes one method of the named users, all of their methods, or one method for everyone at the domain. Users outside the organization's verified domains are counted and left alone. Organization admins only.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = RetireRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = RetireOutcome),
-        (status = 400, description = "Bad request", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn retire(
     Headers(user_email): Headers<UserEmail>,
@@ -160,30 +116,6 @@ pub async fn retire(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// RestoreSignInMethod
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/sign_in_methods/restore",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "RestoreSignInMethod",
-    summary = "Restore a revoked SSO sign-in method",
-    description = "Lets the user sign in with the revoked method again, in every organization. Organization admins only, for users at the organization's verified domains.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = RestoreRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "No revoked method found", content_type = "application/json", body = Object),
-        (status = 409, description = "The account changed", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn restore(
     Headers(user_email): Headers<UserEmail>,
@@ -215,31 +147,6 @@ pub async fn restore(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// AllowSignInAgain
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/sign_in_methods/allow_again",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "AllowSignInAgain",
-    summary = "Allow sign-in again after every method was revoked",
-    description = "Lifts an admin's revoke-all of a user who has no revoked method to restore, so their next SSO sign-in adds a method, in every organization. Organization admins only, for users at the organization's verified domains, and only where an organization admin revoked them.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = AllowAgainRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "A revoked method can be restored instead", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "Nothing to lift", content_type = "application/json", body = Object),
-        (status = 409, description = "The account changed", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn allow_again(
     Headers(user_email): Headers<UserEmail>,
@@ -271,26 +178,6 @@ pub async fn allow_again(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// ListRefusedSignIns
-#[utoipa::path(
-    get,
-    path = "/{org_id}/settings/sign_in_methods/refused",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "ListRefusedSignIns",
-    summary = "List recent failed SSO sign-ins",
-    description = "Sign-ins that failed in the last 30 days at the organization's verified domains, with why and what fixes each. Organization admins only.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), RefusedQuery),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = RefusedRows),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn refused(
     Headers(user_email): Headers<UserEmail>,
@@ -312,34 +199,6 @@ pub async fn refused(
     MetaHttpResponse::forbidden("Not supported")
 }
 
-/// AllowRefusedSignIn
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/sign_in_methods/refused/{key}/allow",
-    context_path = "/api",
-    tag = "Users",
-    operation_id = "AllowRefusedSignIn",
-    summary = "Allow SSO for one failed sign-in",
-    description = "Adds the failed sign-in's method to the user where the domain's method does not fix it, also when an emailed link went out. Never for root. Organization admins only.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("key" = String, Path, description = "Failed sign-in key from the list"),
-    ),
-    request_body(content = AllowRequest, description = "An empty object", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Fixed another way", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "Not found", content_type = "application/json", body = Object),
-        (status = 409, description = "The account changed", content_type = "application/json", body = Object),
-        (status = 503, description = "Another change to the same account is running; try again", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub async fn allow(
     Headers(user_email): Headers<UserEmail>,
@@ -433,6 +292,7 @@ async fn audit_action(user_email: &str, org_id: &str, action: &str, target: Stri
         delegated: None,
         fleet_id: None,
         target: Some(target),
+        v2: Default::default(),
     })
     .await;
 }

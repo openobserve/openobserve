@@ -92,6 +92,7 @@ pub fn is_feature_writer_stream(stream_name: &str) -> bool {
         || stream_name.starts_with(crate::meta::service_identity::SERVICE_SIGNALS_STREAM_PREFIX)
         || stream_name == SESSION_REPLAY_RESOURCES_STREAM
         || crate::meta::ai_factory::is_ai_factory_stream(stream_name)
+        || crate::meta::telemetry_advisor::is_advisor_stream(stream_name)
 }
 
 /// Outcome of a single scheduled evaluation — "did it fire?".
@@ -287,6 +288,8 @@ pub enum TriggerDataType {
     CompositeAlert,
     #[serde(rename = "alert_calibration")]
     AlertCalibration,
+    #[serde(rename = "telemetry_advisor")]
+    TelemetryAdvisor,
 }
 
 impl TriggerDataType {
@@ -415,6 +418,9 @@ pub struct TriggerData {
     /// The run's own due time; `next_run_at` on the row is already the following run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_for: Option<i64>,
+    /// Set only on the run that closed a firing cycle: when that cycle began, in microseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_firing_started_at: Option<i64>,
 }
 
 impl Default for TriggerData {
@@ -473,6 +479,7 @@ impl Default for TriggerData {
             attachment_type: None,
             dashboard_count: None,
             scheduled_for: None,
+            cleared_firing_started_at: None,
         }
     }
 }
@@ -542,6 +549,7 @@ impl TriggerData {
             attachment_type: Some(String::new()),
             dashboard_count: Some(0),
             scheduled_for: Some(0),
+            cleared_firing_started_at: Some(0),
         }
     }
 
@@ -2107,6 +2115,10 @@ mod tests {
             "\"alert_calibration\""
         );
         assert_eq!(
+            serde_json::to_string(&TriggerDataType::TelemetryAdvisor).unwrap(),
+            "\"telemetry_advisor\""
+        );
+        assert_eq!(
             serde_json::to_string(&TriggerDataType::CachedReport).unwrap(),
             "\"cached_report\""
         );
@@ -2200,6 +2212,7 @@ mod tests {
             attachment_type: None,
             dashboard_count: None,
             scheduled_for: None,
+            cleared_firing_started_at: None,
         };
 
         let json = serde_json::to_string(&trigger_data).unwrap();

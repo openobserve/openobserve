@@ -369,5 +369,67 @@ export const ingestionForStateTimeline = async (
   return await fetchResponse.json();
 };
 
+export const HOSTMAP_STREAM = "e2e_hostmap";
+// One zone for every host, so a second group level adds a frame without splitting any cell.
+export const HOSTMAP_ZONE = "zone-1";
+// Each host's peak cpu; the host map's default Value function is max, so these are the cell values.
+export const HOSTMAP_HOSTS = [
+  { rack: "rack-a", host: "hm-host-2", cpu: 20 },
+  { rack: "rack-a", host: "hm-host-10", cpu: 85 },
+  { rack: "rack-a", host: "hm-host-1", cpu: 40 },
+  { rack: "rack-b", host: "hm-host-3", cpu: 95 },
+  { rack: "rack-b", host: "hm-host-4", cpu: 10 },
+];
+
+/** Seeds HOSTMAP_HOSTS as three samples per host: the peak and two lower readings. */
+export const ingestionForHostmap = async (page, streamName = HOSTMAP_STREAM) => {
+  const nowUs = Date.now() * 1000;
+  const records = HOSTMAP_HOSTS.flatMap(({ rack, host, cpu }, index) =>
+    [cpu, cpu - 5, cpu - 8].map((value, sample) => ({
+      zone: HOSTMAP_ZONE,
+      rack,
+      host,
+      cpu: value,
+      _timestamp: nowUs - (index * 3 + sample) * 1_000_000,
+    })),
+  );
+
+  const fetchResponse = await postWithRetry(page, streamName, records, "Host map ingestion");
+  if (!fetchResponse.ok) {
+    const body = await fetchResponse.text().catch(() => "");
+    throw new Error(`HTTP error! status: ${fetchResponse.status}, response: ${body.slice(0, 200)}`);
+  }
+  testLogger.info("Host map data ingested", { streamName, records: records.length });
+  return await fetchResponse.json();
+};
+
+export const TRELLIS_Y_AXIS_STREAM = "e2e_trellis_yaxis";
+// Row counts 100x apart, so a shared Y range flattens the small cells and an independent one does not.
+export const TRELLIS_Y_AXIS_SERVICES = [
+  { service: "api", rows: 300 },
+  { service: "db", rows: 30 },
+  { service: "cache", rows: 3 },
+];
+
+/** Seeds TRELLIS_Y_AXIS_SERVICES as one log row per count, spread over the last minute. */
+export const ingestionForTrellisYAxis = async (page, streamName = TRELLIS_Y_AXIS_STREAM) => {
+  const nowUs = Date.now() * 1000;
+  const records = TRELLIS_Y_AXIS_SERVICES.flatMap(({ service, rows }) =>
+    Array.from({ length: rows }, (_, i) => ({
+      service,
+      msg: `${service} request ${i}`,
+      _timestamp: nowUs - (i % 60) * 1_000_000,
+    })),
+  );
+
+  const fetchResponse = await postWithRetry(page, streamName, records, "Trellis Y-axis ingestion");
+  if (!fetchResponse.ok) {
+    const body = await fetchResponse.text().catch(() => "");
+    throw new Error(`HTTP error! status: ${fetchResponse.status}, response: ${body.slice(0, 200)}`);
+  }
+  testLogger.info("Trellis Y-axis data ingested", { streamName, records: records.length });
+  return await fetchResponse.json();
+};
+
 // Export only the required functions
 export { ingestionForMaps, ingestionForDashboardChartJson, ingestionForSankey, getAuthToken, removeUTFCharacters };

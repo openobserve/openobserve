@@ -13,16 +13,19 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { nextTick } from "vue";
 import useDashboardPanelData from "./useDashboardPanel";
 
 const addXAxisItemMock = vi.fn();
+const addBreakDownAxisItemMock = vi.fn();
 const resetAggregationFunctionMock = vi.fn();
 const getStreamMock = vi.fn();
 const getPromSeriesMock = vi.fn();
 
-vi.mock("vuex", () => ({
+// Partial, since the dashboard utils reach @/stores, which calls createStore on load.
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => ({
     state: {
       selectedOrganization: { identifier: "org-1" },
@@ -65,7 +68,7 @@ vi.mock("@/composables/dashboard/usePanelFields", () => ({
     addXAxisItem: (...args: any[]) => addXAxisItemMock(...args),
     addYAxisItem: vi.fn(),
     addZAxisItem: vi.fn(),
-    addBreakDownAxisItem: vi.fn(),
+    addBreakDownAxisItem: (...args: unknown[]) => addBreakDownAxisItemMock(...args),
     addLatitude: vi.fn(),
     addLongitude: vi.fn(),
     addWeight: vi.fn(),
@@ -161,6 +164,24 @@ describe("useDashboardPanel", () => {
 
     panel.removeQuery(1);
     expect(panel.dashboardPanelData.data.queries).toHaveLength(1);
+  });
+
+  it.each(["flame-graph", "logs", "custom_chart"])(
+    "adds an editable custom SQL query to a %s panel",
+    (type) => {
+      const panel = useDashboardPanelData(`dashboard-panel-test-add-sql-${type}`);
+      panel.dashboardPanelData.data.type = type;
+      panel.dashboardPanelData.data.queries[0].customQuery = true;
+      panel.addQuery();
+      expect(panel.dashboardPanelData.data.queries[1].customQuery).toBe(true);
+    },
+  );
+
+  it("adds a builder query to a builder chart", () => {
+    const bar = useDashboardPanelData("dashboard-panel-test-add-sql-bar");
+    bar.dashboardPanelData.data.type = "bar";
+    bar.addQuery();
+    expect(bar.dashboardPanelData.data.queries[1].customQuery).toBe(false);
   });
 
   it("resets panel data and seeds default histogram x + count y fields", () => {
@@ -318,6 +339,80 @@ describe("useDashboardPanel", () => {
       const fields = switchToCustom("bar", summaryColumns);
       expect(fields.y.map((f: any) => f.alias)).toEqual(["y_axis_1_min"]);
       expect(fields.z).toEqual([]);
+    });
+  });
+
+  describe("typing a custom host map query", () => {
+    type AxisRow = { alias: string; column: string };
+    const typeQuery = async (
+      key: string,
+      query: string,
+      x: AxisRow[] = [],
+      breakdown: AxisRow[] = [],
+    ) => {
+      const panel = useDashboardPanelData(`dashboard-panel-test-hostmap-${key}`);
+      const data = panel.dashboardPanelData;
+      addXAxisItemMock.mockImplementation(({ name }) =>
+        data.data.queries[0].fields.x.push({ alias: name, column: name }),
+      );
+      addBreakDownAxisItemMock.mockImplementation(({ name }) =>
+        data.data.queries[0].fields.breakdown.push({ alias: name, column: name }),
+      );
+      data.data.type = "hostmap";
+      data.data.queryType = "sql";
+      data.layout.currentQueryIndex = 0;
+      data.data.queries[0].customQuery = true;
+      data.data.queries[0].fields.x = x;
+      data.data.queries[0].fields.y = [{ alias: "y_axis_1", column: "y_axis_1" }];
+      data.data.queries[0].fields.breakdown = breakdown;
+      await nextTick();
+      data.data.queries[0].query = query;
+      await vi.waitFor(() => expect(data.meta.parsedQuery).toBeTruthy());
+    };
+    const names = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.map(([row]) => row.name);
+
+    afterEach(() => {
+      addXAxisItemMock.mockReset();
+      addBreakDownAxisItemMock.mockReset();
+    });
+
+    it("maps the first GROUP BY column to Entity and the next two to Group by", async () => {
+      await typeQuery(
+        "fill",
+        'SELECT pod AS "x_axis_1", max(value) AS "y_axis_1", ns AS "breakdown_1", node AS "breakdown_2", zone AS "breakdown_3" FROM "s" GROUP BY x_axis_1, breakdown_1, breakdown_2, breakdown_3',
+      );
+      expect(names(addXAxisItemMock)).toEqual(["x_axis_1"]);
+      expect(names(addBreakDownAxisItemMock)).toEqual(["breakdown_1", "breakdown_2"]);
+    });
+
+    it("never makes a time bucket or the timestamp the Entity", async () => {
+      await typeQuery(
+        "time",
+        'SELECT histogram(_ts) AS x_axis_1, _ts, host, rack, max(cpu) AS v FROM "s" GROUP BY x_axis_1, _ts, host, rack',
+      );
+      expect(names(addXAxisItemMock)).toEqual(["host"]);
+      expect(names(addBreakDownAxisItemMock)).toEqual(["rack"]);
+    });
+
+    it("leaves an Entity the user already picked", async () => {
+      await typeQuery(
+        "kept",
+        'SELECT pod AS "x_axis_1", max(value) AS "y_axis_1", ns AS "breakdown_1" FROM "s" GROUP BY x_axis_1, breakdown_1',
+        [{ alias: "breakdown_1", column: "breakdown_1" }],
+      );
+      expect(addXAxisItemMock).not.toHaveBeenCalled();
+      expect(addBreakDownAxisItemMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps the user's Group by when only the Entity is missing", async () => {
+      await typeQuery(
+        "groups-kept",
+        'SELECT pod AS "x_axis_1", max(value) AS "y_axis_1", ns AS "breakdown_1" FROM "s" GROUP BY x_axis_1, breakdown_1',
+        [],
+        [{ alias: "breakdown_1", column: "breakdown_1" }],
+      );
+      expect(names(addXAxisItemMock)).toEqual(["x_axis_1"]);
+      expect(addBreakDownAxisItemMock).not.toHaveBeenCalled();
     });
   });
 

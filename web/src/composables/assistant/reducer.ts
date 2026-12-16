@@ -46,7 +46,7 @@ import type {
   ApprovalTarget,
   QuestionOption,
 } from "./assistantStore.types";
-import type { ConfirmationRequiredFrame, ConfirmationResolvedFrame, UsageFrame } from "./frames";
+import type { ConfirmationRequiredFrame, ConfirmationResolvedFrame } from "./frames";
 
 const STEP_STATES: ReadonlySet<string> = new Set(["running", "done", "failed", "interrupted"]);
 const RESOLVED_OUTCOMES: ReadonlySet<string> = new Set([
@@ -308,7 +308,6 @@ export interface StreamExtras {
   serverTurnId: string | null;
   /** B-02 sends the trace at `turn_started`, so a turn that fails before `complete` still has one for Details. */
   traceId: string | null;
-  usage: UsageFrame["usage"] | null;
   compacted: boolean;
   toolCalls: number;
   toolErrors: number;
@@ -745,7 +744,6 @@ export function emptyExtras(): StreamExtras {
   return {
     serverTurnId: null,
     traceId: null,
-    usage: null,
     compacted: false,
     toolCalls: 0,
     toolErrors: 0,
@@ -841,7 +839,6 @@ function reduceExtras(extras: StreamExtras, data: any): boolean {
       if (typeof data.trace_id === "string" && data.trace_id) extras.traceId = data.trace_id;
       return true;
     case "usage":
-      extras.usage = data.usage;
       return true;
     case "handoff_suggested":
       extras.handoffSuggested = { agent: String(data.agent), reason: String(data.reason ?? "") };
@@ -975,7 +972,6 @@ function typedError(state: StreamState, data: any, ctx: ReducerCtx): StreamEffec
 
 function typedComplete(state: StreamState, data: any, extras: StreamExtras): StreamEffect[] {
   if (data.trace_id) state.lastTraceId = data.trace_id;
-  if (data.usage) extras.usage = data.usage;
   extras.compacted = data.compacted === true;
   state.textSegment = "";
   interruptSteps(state);
@@ -984,13 +980,13 @@ function typedComplete(state: StreamState, data: any, extras: StreamExtras): Str
   return [];
 }
 
-// The vote and the footer need this turn's own trace and usage after the next turn and a reload.
+// The vote and the footer need this turn's own trace and credits after the next turn and a reload.
 function appendFooter(state: StreamState, data: any, extras: StreamExtras): void {
   const last = lastMessageOf(state);
   if (last?.role !== "assistant" || last.contentBlocks?.some((b) => b.type === "footer")) return;
   const traceId =
     typeof data.trace_id === "string" && data.trace_id ? data.trace_id : extras.traceId;
-  const usage = footerUsage(data.usage ?? extras.usage);
+  const usage = footerUsage(data.usage);
   const used = contextUsedKeys(data.context_used);
   const chart = boundedChartSeries(data.chart_series);
   const footer: FooterData = {
@@ -1405,12 +1401,16 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
     const id = boundedId(typeof target?.id === "string" ? target.id : undefined);
     const type = typeof target?.type === "string" ? target.type.slice(0, 40).toLowerCase() : "";
     const key = typeof target?.key === "string" && target.key ? target.key.slice(0, 200) : "";
+    const sourceFolder = approvalTargetFolder(target?.source_folder);
+    const destinationFolder = approvalTargetFolder(target?.destination_folder);
     return [
       {
         ...(key && { key }),
         type: type || "object",
         name,
         ...(id && { id }),
+        ...(sourceFolder && { sourceFolder }),
+        ...(destinationFolder && { destinationFolder }),
         ...(target?.after !== undefined && { after: boundedJson(target.after) }),
         ...(target?.before !== undefined && { before: boundedJson(target.before) }),
         ...(typeof target?.before_digest === "string" &&
@@ -1418,6 +1418,14 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
       },
     ];
   });
+}
+
+function approvalTargetFolder(value: unknown): ApprovalTarget["sourceFolder"] {
+  if (!isRecord(value) || typeof value.id !== "string") return undefined;
+  const id = boundedId(value.id);
+  if (!id) return undefined;
+  const name = typeof value.name === "string" ? value.name.slice(0, 200) : "";
+  return { id, ...(name && { name }) };
 }
 
 // One notice per type and answer, none after a card; a tool result and its `resource_changed` are one change, so the larger count wins.

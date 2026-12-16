@@ -73,9 +73,9 @@ describe("useAnalyticsSearch", () => {
     vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
     const runner = useAnalyticsSearch();
     await runner.run("p", { ...spec(), useCache: false }, "k1");
-    expect(vi.mocked(searchService.search).mock.calls[0][3]).toBe(false);
+    expect(vi.mocked(searchService.search).mock.calls[0][2]).toBe(false);
     await runner.run("q", spec(), "k2");
-    expect(vi.mocked(searchService.search).mock.calls[1][3]).toBeUndefined();
+    expect(vi.mocked(searchService.search).mock.calls[1][2]).toBeUndefined();
   });
 
   it("holds a panel as loading and keeps its rows only when asked", async () => {

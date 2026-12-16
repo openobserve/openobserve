@@ -97,7 +97,7 @@ let wrapper: ReturnType<typeof mount> | null = null;
 async function mountForm(query: Record<string, string>, props: Record<string, unknown> = {}) {
   const h = settingsHarness();
   Object.assign(h.store.state, { userInfo: { email: EMAIL } });
-  await h.router.push({ path: "/settings/assistant/toolsets", query });
+  await h.router.push({ path: "/settings/ai_toolsets", query });
   wrapper = mount(AssistantToolsetForm, {
     props: { existing: [], mergeSecrets: true, ...props },
     global: { plugins: h.plugins },

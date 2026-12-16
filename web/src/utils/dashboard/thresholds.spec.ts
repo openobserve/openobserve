@@ -496,6 +496,29 @@ describe("applyLineAreaThresholds", () => {
     expect(options.visualMap).toHaveLength(3);
     expect(options.visualMap[0]).toEqual({ type: "continuous" });
   });
+
+  it("colours a query-numbered series with the steps saved for its earlier name past a regex rule on the numbered name", () => {
+    const points = [
+      [1, 100],
+      [2, 600],
+    ];
+    const options: any = {
+      series: [
+        { name: "count", data: points },
+        { name: "count (Query 2)", _matchName: "count", data: points },
+      ],
+    };
+    applyLineAreaThresholds(
+      options,
+      panel("line", undefined, {
+        override_config: seriesEntries([
+          { matchBy: "name", value: "count", thresholds: { ...steps, showAs: "color" } },
+          { matchBy: "regex", value: "Query 2", displayName: "Errors" },
+        ]),
+      }),
+    );
+    expect(options.visualMap.map((v: any) => v.seriesIndex)).toEqual([0, 1]);
+  });
 });
 
 describe("axis reach for limit lines", () => {

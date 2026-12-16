@@ -17,13 +17,11 @@ use std::{fmt::Debug, sync::Arc};
 
 use arrow::array::RecordBatch;
 use datafusion::{common::Result, physical_plan::aggregates::AggregateExec};
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use super::{merge_phase::GroupedHashAggregateStream, no_grouping_merge_phase::AggregateStream};
 
 pub(crate) struct CacheStream {
     mode: CacheStreamMode,
-    target_partitions: usize,
     aggregate_plan: Arc<AggregateExec>,
     data: Vec<Arc<RecordBatch>>,
 }
@@ -39,18 +37,13 @@ impl CacheStream {
         self.data.is_empty()
     }
 
-    pub(crate) fn new(
-        has_group_by: bool,
-        target_partitions: usize,
-        aggregate_plan: Arc<AggregateExec>,
-    ) -> Self {
+    pub(crate) fn new(has_group_by: bool, aggregate_plan: Arc<AggregateExec>) -> Self {
         Self {
             mode: if has_group_by {
                 CacheStreamMode::Group
             } else {
                 CacheStreamMode::NoGroup
             },
-            target_partitions,
             aggregate_plan,
             data: Vec::new(),
         }
@@ -80,107 +73,39 @@ impl CacheBuf {
     }
 
     pub(crate) fn get_final_result(&mut self, stream_id: &str) -> Result<Vec<RecordBatch>> {
-        self.merge_cached_states(
-            stream_id,
-            config::get_config().search.feature_partial_reduce_enabled,
-        )
-    }
-
-    fn merge_cached_states(
-        &mut self,
-        stream_id: &str,
-        partial_reduce_enabled: bool,
-    ) -> Result<Vec<RecordBatch>> {
         if self.cached_buf.is_empty() {
             return Ok(Vec::new());
         }
 
-        let merge_mode = self.cached_buf.mode;
         let start = std::time::Instant::now();
-        let record_batchs = std::mem::take(&mut self.cached_buf.data);
-        let record_batchs: Vec<Arc<RecordBatch>> = record_batchs
+        let batches: Vec<RecordBatch> = std::mem::take(&mut self.cached_buf.data)
             .into_iter()
             .filter(|batch| batch.num_rows() != 0)
+            .map(|batch| batch.as_ref().clone())
             .collect();
-        let total_batch_len = record_batchs.len();
-        let partition_num = std::cmp::max(2, self.cached_buf.target_partitions);
+        let total_batch_len = batches.len();
 
-        let mut merged_batches: Vec<RecordBatch> = if partial_reduce_enabled {
-            // Phase 1 skipped — use follower results directly.
-            record_batchs
-                .into_iter()
-                .map(|b| b.as_ref().clone())
-                .collect()
-        } else {
-            let thread_pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(partition_num)
-                .build()
-                .unwrap();
-
-            let chunk_size = std::cmp::max(1, total_batch_len / partition_num);
-            let batch_chunks: Vec<Vec<Arc<RecordBatch>>> = record_batchs
-                .chunks(chunk_size)
-                .map(|chunk| chunk.to_vec())
-                .collect();
-
-            // Phase 1: process batch_chunks in parallel using rayon
-            let partial_results: Vec<Result<Vec<RecordBatch>>> = thread_pool.install(|| {
-                batch_chunks
-                    .into_par_iter()
-                    .map(|batches| match merge_mode {
-                        CacheStreamMode::Group => {
-                            let mut stream =
-                                GroupedHashAggregateStream::new(&self.cached_buf.aggregate_plan)
-                                    .unwrap();
-                            for batch in batches {
-                                stream.group_aggregate_batch(batch.as_ref().clone())?;
-                            }
-                            stream.get_final_result()
-                        }
-                        CacheStreamMode::NoGroup => {
-                            let mut stream =
-                                AggregateStream::new(&self.cached_buf.aggregate_plan).unwrap();
-                            for batch in batches {
-                                stream.aggregate_batch(batch.as_ref().clone())?;
-                            }
-                            stream.finalize_aggregation()
-                        }
-                    })
-                    .collect()
-            });
-
-            let mut batches = Vec::new();
-            for partial_result in partial_results {
-                batches.extend(partial_result?);
-            }
-            batches
-        };
-
-        // Phase 2: final merge (always needed when there are multiple batches to combine)
-        match merge_mode {
+        let merged_batches = match self.cached_buf.mode {
             CacheStreamMode::Group => {
-                let mut final_stream =
-                    GroupedHashAggregateStream::new(&self.cached_buf.aggregate_plan).unwrap();
-                for batch in merged_batches {
-                    final_stream.group_aggregate_batch(batch)?;
+                let mut stream = GroupedHashAggregateStream::new(&self.cached_buf.aggregate_plan)?;
+                for batch in batches {
+                    stream.group_aggregate_batch(batch)?;
                 }
-                merged_batches = final_stream.get_final_result()?;
+                stream.get_final_result()?
             }
             CacheStreamMode::NoGroup => {
-                let mut final_stream =
-                    AggregateStream::new(&self.cached_buf.aggregate_plan).unwrap();
-                for batch in merged_batches {
-                    final_stream.aggregate_batch(batch)?;
+                let mut stream = AggregateStream::new(&self.cached_buf.aggregate_plan)?;
+                for batch in batches {
+                    stream.aggregate_batch(batch)?;
                 }
-                merged_batches = final_stream.finalize_aggregation()?;
+                stream.finalize_aggregation()?
             }
-        }
+        };
 
         log::info!(
-            "[StreamingAggs streaming_id: {stream_id}] merge_agg_batches from {total_batch_len} to {}, partial_reduce_enabled: {partial_reduce_enabled} unique_numbers: {}, partition_num: {partition_num}, chunk_size: {}, total_merge_times: {} ms",
+            "[StreamingAggs streaming_id: {stream_id}] merge_agg_batches from {total_batch_len} to {}, unique_numbers: {}, total_merge_times: {} ms",
             merged_batches.len(),
             merged_batches.iter().map(|b| b.num_rows()).sum::<usize>(),
-            std::cmp::max(1, total_batch_len / partition_num),
             start.elapsed().as_millis(),
         );
 
@@ -299,7 +224,7 @@ mod tests {
             let partial = find_aggregate(final_agg.input(), true);
             for reduced in [false, true] {
                 let input: Arc<dyn ExecutionPlan> = if reduced {
-                    wrap_partial_reduce_for_aggregate(true, &partial, partial.clone())?
+                    wrap_partial_reduce_for_aggregate(&partial, partial.clone())?
                 } else {
                     partial.clone()
                 };
@@ -308,12 +233,12 @@ mod tests {
                     let mut cache = CacheBuf {
                         total_partition_num: 2,
                         cached_partition_num: 0,
-                        cached_buf: CacheStream::new(grouped, 2, final_agg.clone()),
+                        cached_buf: CacheStream::new(grouped, final_agg.clone()),
                     };
                     for state in &states[..cached_prefix] {
                         cache.append_data(Arc::new(state.clone()));
                     }
-                    let merged = cache.merge_cached_states("state-compatibility", reduced)?;
+                    let merged = cache.get_final_result("state-compatibility")?;
                     let mut bytes = Vec::new();
                     {
                         let mut writer =
@@ -331,7 +256,7 @@ mod tests {
                     {
                         cache.append_data(Arc::new(state));
                     }
-                    let replay = cache.merge_cached_states("state-compatibility", reduced)?;
+                    let replay = cache.get_final_result("state-compatibility")?;
                     let input = MemorySourceConfig::try_new_exec(
                         &[replay],
                         final_agg.input().schema(),

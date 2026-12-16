@@ -25,8 +25,8 @@
  * listed. ENT never re-lists shared specs — its overlay (ci_matrix.ent.json) carries
  * only the delta, so a spec added to OSS flows into ENT automatically:
  *   { "append": { "<testfolder>": ["extra.spec.js", ...] },   // add ENT-only specs to a shared shard
- *     "shards": [ {testfolder,actual_folder,browser,run_files} ], // whole ENT-only shards (Workflows, SDR…)
- *     "disabled": { "<testfolder>": [{file,reason}, ...] } }   // ENT-only specs turned off (doc only)
+ *     "shards": [ {testfolder,actual_folder,browser,run_files} ], // whole ENT-only shards (SDR…)
+ *     "disabled": { "<testfolder>": [{file,reason}, ...] } }   // specs ENT turns off, base ones too
  *
  * DISABLING A SPEC (JSON has no // comments): don't delete it — move it into a
  * shard's "disabled": [{ "file": "x.spec.js", "reason": "why" }] array. Disabled
@@ -237,7 +237,7 @@ if (overlayPath) {
     }
   }
 
-  // shards: whole enterprise-only shards (Workflows, SDR-Logs, SDR-Traces, …).
+  // shards: whole enterprise-only shards (SDR-Logs, SDR-Traces, …).
   for (const shard of overlay.shards || []) {
     if (byFolder.has(shard.testfolder)) {
       die(`overlay shard "${shard.testfolder}" collides with a base shard — use "append" instead`);
@@ -247,10 +247,12 @@ if (overlayPath) {
     byFolder.set(copy.testfolder, copy);
   }
 
-  // disabled: enterprise-only turned-off specs, recorded against a shard for docs only.
+  // disabled: specs ENT turns off, including shared base specs, which leave the shard's run_files.
   for (const [folder, entries] of Object.entries(overlay.disabled || {})) {
     const shard = byFolder.get(folder);
     if (!shard) die(`overlay disabled targets unknown folder "${folder}"`);
+    const off = new Set(entries.map((e) => e.file));
+    shard.run_files = shard.run_files.filter((f) => !off.has(f));
     shard.disabled = [...(shard.disabled || []), ...entries];
   }
 }

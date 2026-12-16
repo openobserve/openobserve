@@ -399,6 +399,8 @@ const props = withDefaults(
   defineProps<{
     override: SeriesOverrideDraft;
     seriesNames?: string[];
+    /** Each query-numbered series name mapped to the name it had before its number. */
+    seriesMatchNames?: Record<string, string>;
     chartType?: string;
     panelUnit?: string | null;
     panelUnitCustom?: string | null;
@@ -409,6 +411,7 @@ const props = withDefaults(
   }>(),
   {
     seriesNames: () => [],
+    seriesMatchNames: () => ({}),
     chartType: "line",
     panelUnit: null,
     panelUnitCustom: null,
@@ -528,11 +531,15 @@ const patternErrorText = computed<I18nText | undefined>(() => {
   return undefined;
 });
 
-const matchedNames = computed(() =>
-  props.seriesNames.filter((name) =>
-    matchesSeriesOverride(name, { matchBy: props.override.matchBy, value: props.override.value }),
-  ),
-);
+// The charts apply an override to a query-numbered series by either of its names, so both count here.
+const matchedNames = computed(() => {
+  const override = { matchBy: props.override.matchBy, value: props.override.value };
+  return props.seriesNames.filter((name) =>
+    [name, props.seriesMatchNames[name]].some(
+      (candidate) => candidate !== undefined && matchesSeriesOverride(candidate, override),
+    ),
+  );
+});
 
 const matchState = computed<"noSeries" | "none" | "some" | null>(() => {
   if (patternErrorText.value || props.override.value === "") return null;

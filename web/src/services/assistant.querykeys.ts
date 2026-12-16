@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { orgKey } from "@/composables/query/keys";
-import type { AssistantActivityFilter } from "./assistant_settings";
 
 export const assistantKeys = {
   all: (org: string) => orgKey(org, "assistant"),
@@ -31,7 +30,4 @@ export const assistantSettingsKeys = {
   all: (org: string) => assistantKeys.settings(org),
   org: (org: string) => [...assistantKeys.settings(org), "org"] as const,
   grants: (org: string) => [...assistantKeys.settings(org), "grants"] as const,
-  activityAll: (org: string) => [...assistantKeys.settings(org), "activity"] as const,
-  activity: (org: string, filter: AssistantActivityFilter) =>
-    [...assistantKeys.settings(org), "activity", filter] as const,
 };

@@ -26,6 +26,7 @@ import {
   normalizeVariableSyntax,
   replaceVariablePlaceholders,
   getReferencedVariableNames,
+  placeholderNamesIn,
   getVariablesReferencedInQueries,
   withTimeRangeVariables,
 } from "./variablesUtils";
@@ -1142,5 +1143,20 @@ describe("Variables Utils", () => {
       };
       expect(processVariableContent("$d", scoped, { tabId: "t1" })).toBe("01/04/2026");
     });
+  });
+});
+
+describe("placeholderNamesIn", () => {
+  it("takes every permitted name character inside braces, a trailing hyphen included", () => {
+    expect(placeholderNamesIn("a = '${svc-}' AND b = {{ x-y : csv }} AND c = ${ 1st }")).toEqual([
+      "svc-",
+      "x-y",
+      "1st",
+    ]);
+  });
+
+  it("stops a bare name before a trailing hyphen", () => {
+    expect(placeholderNamesIn("rate(x[$interval-1m])")).toEqual(["interval-1m"]);
+    expect(placeholderNamesIn("$a- 1")).toEqual(["a"]);
   });
 });

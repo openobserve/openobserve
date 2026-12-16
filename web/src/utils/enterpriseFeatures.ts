@@ -15,6 +15,7 @@
 
 import config from "@/aws-exports";
 import { gt, raw, type I18nKey, type I18nText } from "@/types/i18n";
+import { featureState, type FeatureState, type FeatureStates } from "@/utils/featureGate";
 
 /**
  * The ONE registry of enterprise/cloud-only features in the app — every
@@ -36,7 +37,6 @@ export type FeatureKey =
   | "nodes"
   | "license"
   | "correlationSettings"
-  | "secrets"
   | "llmProviders"
   | "genAiAgentMapping"
   | "incidents"
@@ -190,11 +190,6 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
   correlationSettings: {
     predicate: (c) => c.isEnterprise,
     labelKey: "settings.correlationSettings",
-    cloudOffers: false,
-  },
-  secrets: {
-    predicate: (c) => c.isEnterprise,
-    labelKey: "secrets.title",
     cloudOffers: false,
   },
   llmProviders: {
@@ -415,6 +410,10 @@ export function checkFeatureAccess(key: FeatureKey, context: FeatureGateContext)
   if (gate.cloudOffers === false && pureCloud) {
     return { allowed: false, visible: false, message: raw(""), ctaRelevant: true };
   }
+  // A true OSS build shows no Enterprise feature at all, not even locked.
+  if (isOssBuild(context)) {
+    return { allowed: false, visible: false, message: raw(""), ctaRelevant: true };
+  }
   // RBAC alone depends on an admin toggle, not just edition — an edition
   // that already supports it just needs the toggle on, so "upgrade" is a
   // false, confusing CTA here.
@@ -437,8 +436,32 @@ export function lockedMessage(key: FeatureKey): I18nText {
     : gt("enterpriseFeature.locked", { feature: gt(gate.labelKey) });
 }
 
-/** Router location of the locked-feature page for `key`, keeping the org and the page being left. */
+/** True for a build that is neither Enterprise nor Cloud, where Enterprise features are hidden. */
+export function isOssBuild(context: FeatureGateContext = buildFeatureGateContext()): boolean {
+  return !context.isEnterprise && !context.isCloud;
+}
+
+/** The not-found page at the URL being left, so the address bar keeps what the user typed. */
+export function notFoundLocation(to: any) {
+  return {
+    name: "notFound",
+    params: {
+      catchAll: String(to.path ?? "")
+        .split("/")
+        .filter(Boolean),
+    },
+    query: to.query,
+    hash: to.hash,
+    replace: true,
+  };
+}
+
+/**
+ * Where a guard sends a user who may not open `key`'s page: the not-found
+ * page when the feature is hidden in this build, else the locked-feature page.
+ */
 export function featureLockedLocation(key: FeatureKey, to: any) {
+  if (isOssBuild()) return notFoundLocation(to);
   return {
     name: "enterpriseFeatureLocked",
     query: { feature: key, org_identifier: to.query?.org_identifier, redirect: to.fullPath },
@@ -446,16 +469,8 @@ export function featureLockedLocation(key: FeatureKey, to: any) {
 }
 
 /**
- * Wraps a route guard so navigation redirects to the shared locked-feature
- * page instead of proceeding, when `key` isn't unlocked. Must be a GUARD, not
- * a choice of `component:` — vue-router permanently caches a route's first-
- * resolved lazy component (`extractComponentsGuards`:
- * `record.components[name] = resolvedComponent`), so picking between two
- * components would freeze at whichever resolved first. A guard re-runs every
- * navigation, so it can safely depend on state that's still loading.
- *
- * `getContext` defaults to the edition-only context (no `rbac` dependency);
- * pass one that reads `store.state.zoConfig` for a route whose key needs it.
+ * Must be a guard, not a `component:` choice: vue-router caches the first-resolved lazy
+ * component, while a guard re-runs on every navigation.
  */
 export function withFeatureGate(
   key: FeatureKey,
@@ -479,4 +494,12 @@ export function cipherKeysEnabled(
     checkFeatureAccess("cipherKeys", buildFeatureGateContext(zoConfig)).allowed &&
     zoConfig?.cipher_keys_enabled === true
   );
+}
+
+/** Toolsets and AI memory share one gate: the `aiToolsets` edition check, then the `ai_toolsets` license state. */
+export function aiToolsetsState(
+  zoConfig?: { rbac_enabled?: boolean; features?: FeatureStates } | null,
+): FeatureState {
+  if (!checkFeatureAccess("aiToolsets", buildFeatureGateContext(zoConfig)).allowed) return "hidden";
+  return featureState(zoConfig?.features, "ai_toolsets");
 }

@@ -194,6 +194,13 @@ describe("usageQueries", () => {
       }
     }
     expect(meterTotalSql("default", ["Search"])).toContain("event in ('Search')");
+    expect(meterTotalSql("default", ["Search"])).toContain(
+      "stream_name not in ('_o2_advisor_facts', '_o2_advisor_findings')",
+    );
+    expect(meterTotalSql("default", ["AiCredits"])).not.toContain("_o2_advisor_facts");
+    // The Advisor's own reads have no user, so they would show as a blank user.
+    const byUser = DRILLDOWNS.query!.find((section) => section.id === "user")!;
+    expect(byUser.sql("default")).toContain("stream_name not in ('_o2_advisor_facts'");
   });
 
   it("leaves metrics searches with no stream name out of Search by Stream", () => {

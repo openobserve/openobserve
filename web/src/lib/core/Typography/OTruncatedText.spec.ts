@@ -315,4 +315,34 @@ describe("OTruncatedText", () => {
       expect(root.classes()).toEqual(["min-w-0", "truncate"]);
     });
   });
+
+  describe("marks", () => {
+    it("draws each term with the mark class wherever it shows, case ignored, longest first", () => {
+      const wrapper = mount(OTruncatedText, {
+        props: {
+          truncate: "middle",
+          text: "Payments p99 latency",
+          marks: ["lat", "payments"],
+          markClass: "font-semibold",
+        },
+      });
+      const marks = wrapper.findAll("mark");
+      expect(marks.map((m) => m.text())).toEqual(["Payments", "lat"]);
+      expect(marks.every((m) => m.classes().includes("font-semibold"))).toBe(true);
+      expect(wrapper.text()).toBe("Payments p99 latency");
+    });
+
+    it("marks the term itself where lowercasing an earlier letter would lengthen the text", () => {
+      const wrapper = mount(OTruncatedText, {
+        props: { truncate: "middle", text: "İstanbul logs axb a.b", marks: ["LOGS", "a.b", "İST"] },
+      });
+      expect(wrapper.findAll("mark").map((m) => m.text())).toEqual(["İst", "logs", "a.b"]);
+      expect(wrapper.text()).toBe("İstanbul logs axb a.b");
+    });
+
+    it("marks nothing without terms", () => {
+      const wrapper = mount(OTruncatedText, { props: { truncate: "middle", text: "checkout" } });
+      expect(wrapper.find("mark").exists()).toBe(false);
+    });
+  });
 });

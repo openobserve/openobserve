@@ -36,7 +36,7 @@ const {
 // Created by ensureMetricsIngested(), the same stream alerts-metrics-notification uses.
 const METRICS_STREAM = 'cpu_usage';
 
-const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" WHERE status='CRITICAL' GROUP BY ts`;
+const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" GROUP BY ts`;
 const METRICS_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${METRICS_STREAM}" GROUP BY ts`;
 
 /**
@@ -109,13 +109,14 @@ test.describe('Alerts — query-mode regressions (#15096, #15097, #15098)', {
     await pm.alertSaveQueryModePage.expectDialogOpen();
 
     // The lead counts the aggregation as Builder content...
-    await pm.alertSaveQueryModePage.expectLead('Builder and SQL are both set up.');
+    // "Filters" is en-US alerts.queryBuilder since 48e220f385.
+    await pm.alertSaveQueryModePage.expectLead('Filters and SQL are both set up.');
     await pm.alertSaveQueryModePage.expectSaveModeSelected('custom');
     // ...so the warning must not then call the same mode empty. Before the fix it
     // read "No filters, so every row in <stream> counts", which is both a
     // contradiction and untrue: the alert fires on avg(latency) >= 1.
     await pm.alertSaveQueryModePage.expectNoWarning();
-    await pm.alertSaveQueryModePage.expectNote('Only Builder mode runs. SQL mode is not used.');
+    await pm.alertSaveQueryModePage.expectNote('Only Filters mode runs. SQL mode is not used.');
 
     await pm.alertSaveQueryModePage.confirmSaveMode();
     expect((await getAlert(page, id)).query_condition.type).toBe('custom');

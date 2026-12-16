@@ -6,34 +6,30 @@ import { useI18nTyped } from "@/types/i18n";
 import useLogs from "@/composables/useLogs";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { useSearchBar } from "@/composables/useLogs/useSearchBar";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useStreamFields } from "@/composables/useLogs/useStreamFields";
-import { filterForParsing } from "@/composables/useLogs/freeTextSearch";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { emptyValueConditions, emptyValueFieldType } from "@/utils/logs/breakdownFilter";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { collectActiveValues, type ActiveFilterValues } from "./activeFilterValues";
-import { isNullValue, joinValueConditions } from "./valueFilterExpression";
-import type {
-  FieldPanelCapabilities,
-  FieldPanelSource,
-  PanelField,
-  ValueFilterMode,
-} from "./fieldPanel.types";
+import type { ActiveFilterValues } from "./activeFilterValues";
+import type { FieldPanelCapabilities, FieldPanelSource, PanelField } from "./fieldPanel.types";
 import { useLogsPickerSource, type QuickPickGroup } from "./logs/useLogsPickerSource";
 import { createValuesPlanner } from "./logs/logsValuesPlan";
 import { useLogsValuesSource } from "./logs/useLogsValuesSource";
 import { useLogsInterestingFields } from "./logs/useLogsInterestingFields";
 import { useLogsFooterTabs, LOGS_FIELD_PANEL_CAPABILITIES } from "./logs/useLogsFooterTabs";
 import { mixedTypeFields } from "./logs/valueTypeConflicts";
+import {
+  buildLogsValueFilter,
+  logsFilterFieldNames,
+  readLogsActiveFilters,
+} from "./logs/logsValueFilters";
 
 export { LOGS_FIELD_PANEL_CAPABILITIES };
 export { QUICK_PICK_LIMIT } from "./logs/useLogsPickerSource";
 export { quoteSchemaFieldsInWhere } from "./logs/logsValuesPlan";
 
 const EMPTY_SET: Set<string> = new Set();
-
-const EMPTY_FILTERS: ActiveFilterValues = { include: {}, exclude: {} };
 
 export interface LogsFieldSourceOptions {
   /** Rewrites the SQL SELECT list after a field joined or left the interesting set. */
@@ -75,6 +71,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
   const { searchObj, streamSchemaFieldsIndexMapping } = searchState();
   const { onStreamChange } = useSearchBar(t);
   const { fnParsedSQL, fnUnparsedSQL, updatedLocalLogFilterField } = logsUtils();
+  const autoRun = useLogsAutoRun();
 
   const timestampColumn = () => store.state.zoConfig?.timestamp_column || "_timestamp";
 
@@ -143,26 +140,6 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     collapsedGroups.value = next;
   };
 
-  const tableColumns = computed<string[]>(() => searchObj.data.stream.selectedFields);
-
-  const toggleColumn = (field: PanelField) => {
-    // An explicit pick clears the system-pick marker so the selection persists.
-    searchObj.meta.isFtsDefaultColumn = false;
-    let selected: string[] = reorderSelectedFields();
-    if (selected.includes(field.name)) selected = selected.filter((v) => v !== field.name);
-    else selected.push(field.name);
-    searchObj.data.stream.selectedFields = selected.filter((v) => v !== timestampColumn());
-    searchObj.organizationIdentifier = store.state.selectedOrganization.identifier;
-    updatedLocalLogFilterField();
-    filterHitsColumns();
-  };
-
-  const resetColumns = () => {
-    searchObj.meta.isFtsDefaultColumn = false;
-    searchObj.data.stream.selectedFields = [];
-    updatedLocalLogFilterField();
-  };
-
   const { toggleInteresting } = useLogsInterestingFields({
     searchObj,
     streamSchemaFieldsIndexMapping,
@@ -173,27 +150,47 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     onChange: options.onInterestingFieldChange,
   });
 
-  const sidebarFieldNames = computed(
-    () =>
-      new Set<string>([
-        ...selectedStreams.value,
-        ...searchObj.data.stream.selectedStreamFields.map((field: { name: string }) => field.name),
-      ]),
-  );
+  const tableColumns = computed<string[]>(() => searchObj.data.stream.selectedFields);
 
-  const activeFilters = computed<ActiveFilterValues>(() => {
-    const query = searchObj.data.query;
-    if (!query) return EMPTY_FILTERS;
-    try {
-      const sql = searchObj.meta.sqlMode
-        ? query
-        : `select * from stream where ${filterForParsing(query, sidebarFieldNames.value)}`;
-      return collectActiveValues(fnParsedSQL(sql)?.where);
-    } catch {
-      // A half-typed filter has no checked values.
-      return EMPTY_FILTERS;
+  // Quick mode selects only the interesting fields, so a column outside them stays blank until it joins.
+  const selectColumnInQuickMode = (field: PanelField) => {
+    const { meta } = searchObj;
+    if (!meta.quickMode || field.isInterestingField === true) return;
+    if (field.name === timestampColumn()) return;
+    // Hit-only fields cannot be starred and a hand-written SELECT is the user's own, so the cells stay blank.
+    if (meta.sqlMode || field.isSchemaField === false) {
+      toast({ variant: "warning", message: t("search.quickModeColumnBlank") });
+      return;
     }
-  });
+    toggleInteresting(field);
+    autoRun.request("filter");
+  };
+
+  const toggleColumn = (field: PanelField) => {
+    // An explicit pick clears the system-pick marker so the selection persists.
+    searchObj.meta.isFtsDefaultColumn = false;
+    let selected: string[] = reorderSelectedFields();
+    const removing = selected.includes(field.name);
+    if (removing) selected = selected.filter((v) => v !== field.name);
+    else selected.push(field.name);
+    searchObj.data.stream.selectedFields = selected.filter((v) => v !== timestampColumn());
+    searchObj.organizationIdentifier = store.state.selectedOrganization.identifier;
+    updatedLocalLogFilterField();
+    filterHitsColumns();
+    if (!removing) selectColumnInQuickMode(field);
+  };
+
+  const resetColumns = () => {
+    searchObj.meta.isFtsDefaultColumn = false;
+    searchObj.data.stream.selectedFields = [];
+    updatedLocalLogFilterField();
+  };
+
+  const sidebarFieldNames = computed(() => logsFilterFieldNames(searchObj));
+
+  const activeFilters = computed<ActiveFilterValues>(() =>
+    readLogsActiveFilters(searchObj, fnParsedSQL, sidebarFieldNames.value),
+  );
 
   const { buildValuesPlan } = createValuesPlanner({
     searchObj,
@@ -226,37 +223,18 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
 
   const addValueFilters = (name: string, include: string[], exclude: string[]) => {
     if (!include.length && !exclude.length) return;
-    const quote = (field: string) =>
-      searchObj.meta.sqlMode === true ? quoteSqlIdentifierIfNeeded(field) : field;
-    const fieldType = () =>
-      emptyValueFieldType(
-        name,
-        searchObj.data.stream.selectedStreamFields.find(
-          (f: { name: string; dataType?: string }) => f.name === name,
-        )?.dataType,
-        searchObj.data.streamResults?.list ?? [],
-        searchObj.data.stream.selectedStream,
-      );
-    // The values stream keys "" and missing alike as the missing-value key, so that row matches both.
-    const conditionsFor = (value: string, mode: ValueFilterMode): string[] =>
-      isNullValue(value)
-        ? emptyValueConditions(name, mode, quote, fieldType())
-        : [getFilterExpressionByFieldType(name, value, mode)];
-    const expressionsFor = (values: string[], mode: ValueFilterMode): string[] =>
-      values.flatMap((value) => conditionsFor(value, mode)).filter(Boolean);
-    const included = expressionsFor(include, "include");
-    const excluded = expressionsFor(exclude, "exclude");
-    if (!included.length && !excluded.length) {
+    const filter = buildLogsValueFilter(
+      searchObj,
+      getFilterExpressionByFieldType,
+      name,
+      include,
+      exclude,
+    );
+    if (!filter) {
       toast({ variant: "error", message: t("logs.indexList.failedToGenerateFilterExpressions") });
       return;
     }
-    const nullCondition = include.some(isNullValue) ? `${quote(name)} is null` : undefined;
-    searchObj.data.stream.addToFilter = joinValueConditions(
-      included,
-      excluded,
-      "upper",
-      nullCondition || undefined,
-    );
+    searchObj.data.stream.addToFilter = filter;
   };
 
   const mixedTypes = computed(() =>

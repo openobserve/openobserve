@@ -174,7 +174,7 @@ pub(super) fn plan_columnar_streams(
     metric_schema_map: &HashMap<String, SchemaCache>,
     stream_executable_pipelines: &HashMap<String, Vec<ExecutablePipeline>>,
     user_defined_schema_map: &HashMap<String, Option<HashSet<String>>>,
-    stream_alerts_map: &HashMap<String, Vec<alert::Alert>>,
+    stream_alerts_map: &HashMap<String, Vec<std::sync::Arc<alert::Alert>>>,
     stream_partitioning_map: &HashMap<String, Vec<StreamPartition>>,
 ) -> HashMap<String, ColumnarStream> {
     unique_metrics
@@ -201,7 +201,7 @@ pub(super) fn columnar_stream_for(
     metric_schema_map: &HashMap<String, SchemaCache>,
     stream_executable_pipelines: &HashMap<String, Vec<ExecutablePipeline>>,
     user_defined_schema_map: &HashMap<String, Option<HashSet<String>>>,
-    stream_alerts_map: &HashMap<String, Vec<alert::Alert>>,
+    stream_alerts_map: &HashMap<String, Vec<std::sync::Arc<alert::Alert>>>,
     stream_partitioning_map: &HashMap<String, Vec<StreamPartition>>,
 ) -> Option<ColumnarStream> {
     // pattern associations rewrite the JSON records, which the columnar path never builds

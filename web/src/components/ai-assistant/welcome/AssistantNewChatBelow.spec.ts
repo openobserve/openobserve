@@ -22,14 +22,12 @@ import i18n from "@/locales";
 import { raw } from "@/types/i18n";
 
 import { historyRow } from "../__tests__/fakeAssistant";
-import AssistantNewChatBelow, { RECENT_CARDS } from "./AssistantNewChatBelow.vue";
+import AssistantNewChatBelow from "./AssistantNewChatBelow.vue";
 
 const fake = vi.hoisted(() => ({
   rows: null as unknown as { value: HistoryRow[] },
   status: null as unknown as { value: string },
   ensureLoaded: vi.fn(),
-  retry: vi.fn(),
-  sessions: {} as Record<string, { turn: { state: string } }>,
 }));
 
 vi.mock("@/composables/assistant", async (importOriginal) => ({
@@ -38,19 +36,10 @@ vi.mock("@/composables/assistant", async (importOriginal) => ({
     recent: (n: number) => computed(() => fake.rows.value.slice(0, n)),
     listState: computed(() => ({ status: fake.status.value })),
     ensureLoaded: fake.ensureLoaded,
-    retry: fake.retry,
-    mode: computed(() => "local"),
   }),
-  useAssistantStore: () => ({ state: { sessions: fake.sessions } }),
 }));
 
-const row = (n: number, over: Partial<HistoryRow> = {}) =>
-  historyRow({
-    sid: `sid-${n}`,
-    title: raw(`Chat ${n}`),
-    updatedAt: Date.now() - n * 3_600_000,
-    ...over,
-  });
+const row = (n: number) => historyRow({ sid: `sid-${n}`, title: raw(`Chat ${n}`) });
 
 const mountBelow = () => mount(AssistantNewChatBelow, { global: { plugins: [i18n] } });
 
@@ -59,48 +48,20 @@ describe("AssistantNewChatBelow", () => {
     fake.rows = ref<HistoryRow[]>([]);
     fake.status = ref("ready");
     fake.ensureLoaded.mockReset();
-    for (const key of Object.keys(fake.sessions)) delete fake.sessions[key];
   });
 
-  it("offers a returning user three recent chats with their age, and no View all", async () => {
-    fake.rows.value = [row(1), row(2), row(3), row(4)];
+  it("lists no recent chats for a returning user", async () => {
+    fake.rows.value = [row(1), row(2), row(3)];
     const wrapper = mountBelow();
     await flushPromises();
     expect(fake.ensureLoaded).toHaveBeenCalledTimes(1);
-    const section = wrapper.get('[data-test="assistant-recent-chats"]');
-    expect(section.attributes("aria-labelledby")).toBe(section.get("h3").attributes("id"));
-    expect(section.get("h3").text()).toBe("Recent chats");
-    const cards = wrapper.findAll("li button");
-    expect(cards).toHaveLength(RECENT_CARDS);
-    expect(cards.map((card) => card.attributes("data-test"))).toEqual([
-      "assistant-recent-chat-0",
-      "assistant-recent-chat-1",
-      "assistant-recent-chat-2",
-    ]);
-    expect(cards[0].text()).toContain("Chat 1");
-    expect(cards[0].get('[data-test="assistant-recent-chat-age"]').text()).toMatch(/hr?\.? ago/);
-    expect(wrapper.find('[data-test="assistant-first-chat-starter"]').exists()).toBe(false);
-    await cards[1].trigger("click");
-    expect(wrapper.emitted("open-chat")).toEqual([["sid-2"]]);
-    expect(wrapper.find('[data-test="assistant-recent-chats-all"]').exists()).toBe(false);
-  });
-
-  it("puts a chat that waits or answers first and names its state instead of its age", async () => {
-    fake.rows.value = [row(1), row(2), row(3), row(4, { pendingApproval: true })];
-    const wrapper = mountBelow();
-    await flushPromises();
-    const first = wrapper.get('[data-test="assistant-recent-chat-0"]');
-    expect(first.attributes("data-status")).toBe("needs_you");
-    expect(first.get('[data-test="assistant-recent-chat-age"]').text()).toBe("Needs you");
-    expect(wrapper.find('[data-test="assistant-recent-chat-1"]').attributes("data-status")).toBe(
-      undefined,
-    );
+    expect(wrapper.find("button").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Chat 1");
   });
 
   it("offers a first-time user one quiet chip that asks what the agent can do", async () => {
     const wrapper = mountBelow();
     await flushPromises();
-    expect(wrapper.find('[data-test="assistant-recent-chats"]').exists()).toBe(false);
     const chip = wrapper.get('[data-test="assistant-first-chat-ask"]');
     expect(wrapper.findAll("button")).toHaveLength(1);
     expect(chip.text()).toBe("What can you do?");
@@ -108,26 +69,13 @@ describe("AssistantNewChatBelow", () => {
     expect(wrapper.emitted("ask")).toEqual([["What can you do?"]]);
   });
 
-  it("holds the block's height while the list loads, so the composer above never moves", async () => {
-    for (const status of ["idle", "loading"]) {
+  it("offers nothing while the list loads or after a failed read, never claiming there are no chats", async () => {
+    for (const status of ["idle", "loading", "error"]) {
       fake.status = reactive({ value: status });
       const wrapper = mountBelow();
       await flushPromises();
       expect(wrapper.find("button").exists()).toBe(false);
-      const root = wrapper.get('[data-test="assistant-new-chat-below"]');
-      expect(root.attributes("aria-busy")).toBe("true");
-      expect(root.classes()).toContain("md:min-h-33");
       wrapper.unmount();
     }
-  });
-
-  it("says a failed read quietly with Retry, never that there are no chats", async () => {
-    fake.status = reactive({ value: "error" });
-    const wrapper = mountBelow();
-    await flushPromises();
-    expect(wrapper.find('[data-test="assistant-first-chat-ask"]').exists()).toBe(false);
-    expect(wrapper.text()).toContain("Couldn't load your chats");
-    await wrapper.get('[data-test="assistant-recent-chats-retry"]').trigger("click");
-    expect(fake.retry).toHaveBeenCalledTimes(1);
   });
 });

@@ -1591,6 +1591,46 @@ describe("auto-refresh", () => {
     off();
   });
 
+  it("missedTick: a non-replaying pause drops its ticks instead of replaying them on release", () => {
+    const h = refreshing();
+    let analysing = true;
+    const off = h.engine.registerRefreshPause(() => analysing, { replay: false });
+    expect(h.engine.tick()).toBe("paused");
+    expect(h.engine.isRefreshPaused()).toBe(true);
+    expect(h.engine.hasMissedTick()).toBe(false);
+    analysing = false;
+    vi.runAllTimers();
+    const before = h.hits().length;
+    expect(h.engine.checkRefreshResume()).toBe(false);
+    vi.runAllTimers();
+    expect(h.hits()).toHaveLength(before);
+    off();
+  });
+
+  it("missedTick: a replaying pause still replays a tick held by both kinds", () => {
+    const h = refreshing();
+    let stale = true;
+    const offStale = h.engine.registerRefreshPause(() => stale);
+    const offHold = h.engine.registerRefreshPause(() => true, { replay: false });
+    h.engine.tick();
+    expect(h.engine.hasMissedTick()).toBe(true);
+    offHold();
+    stale = false;
+    expect(h.engine.checkRefreshResume()).toBe(true);
+    offStale();
+  });
+
+  it("dropMissedTick clears a held tick so release does not replay it", () => {
+    const h = refreshing();
+    let held = true;
+    const off = h.engine.registerRefreshPause(() => held);
+    h.engine.tick();
+    h.engine.dropMissedTick();
+    held = false;
+    expect(h.engine.checkRefreshResume()).toBe(false);
+    off();
+  });
+
   it("a tick during an in-flight generation is deferred and runs once after it settles", () => {
     const h = refreshing();
     h.engine.requestRun("run");

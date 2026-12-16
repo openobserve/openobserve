@@ -16,6 +16,8 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 
+import config from "@/aws-exports";
+
 import { historyStubs } from "../__tests__/fakeAssistant";
 import AssistantLocalOnlyHeader, {
   NEAR_CAP,
@@ -83,5 +85,22 @@ describe("AssistantLocalOnlyHeader", () => {
     expect(wrapper.get('[data-test="assistant-local-info-admin-link"]').attributes("target")).toBe(
       "_blank",
     );
+  });
+
+  it("hides the server-setting advice from a Cloud admin", async () => {
+    const original = config.isCloud;
+    config.isCloud = "true";
+    try {
+      const wrapper = setup({ isAdmin: true });
+      await wrapper.get('[data-test="assistant-local-info"]').trigger("click");
+      expect(wrapper.find('[data-test="assistant-local-info-admin"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-local-info-admin-link"]').exists()).toBe(false);
+      expect(wrapper.get('[data-test="assistant-local-info-help"]').text()).toMatch(
+        /^Chats stay in this browser\./,
+      );
+      expect(wrapper.find('[data-test="assistant-local-clear-on-signout"]').exists()).toBe(true);
+    } finally {
+      config.isCloud = original;
+    }
   });
 });

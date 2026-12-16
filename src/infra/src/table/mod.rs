@@ -15,12 +15,15 @@
 
 use migration::Migrator;
 #[cfg(any(test, feature = "test-utils"))]
-pub use migration::create_fleet_collectors_for_test;
+pub use migration::{create_fleet_collectors_for_test, create_secret_store_tables_for_test};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigratorTrait, SchemaManager};
 
 use crate::{db::get_orm_client_ddl, dist_lock};
 
+pub mod advisor_configs;
+pub mod advisor_ignores;
+pub mod advisor_rules;
 pub mod ai_actions;
 pub mod ai_approvals;
 pub mod ai_chat_feedback;
@@ -36,6 +39,7 @@ pub mod alert_acks;
 pub mod alert_calibration;
 pub mod alert_composites;
 pub mod alert_eval_intervals;
+pub mod alert_incident_links;
 pub mod alert_incidents;
 pub mod alert_leases;
 #[cfg(test)]
@@ -50,12 +54,12 @@ pub mod autoresolve_runs;
 pub mod autoresolve_steps;
 #[cfg(test)]
 mod autoresolve_test_support;
+pub mod autoresolve_triggers;
 pub mod backfill_jobs;
 pub mod cipher;
 pub mod compactor_manual_jobs;
 #[cfg(test)]
 mod composite_alerts_contract_tests;
-pub mod credential_values;
 pub mod dashboards;
 pub mod destinations;
 pub mod distinct_values;
@@ -82,6 +86,7 @@ pub mod incident_membership;
 pub mod kv_store;
 pub mod llm_eval;
 pub mod llm_prompts;
+pub mod llm_secrets;
 mod migration;
 pub mod model_pricing;
 pub mod oncall_chat_messages;
@@ -103,8 +108,7 @@ pub mod org_cleanup_tasks;
 pub mod org_domain_ownership;
 pub mod org_domain_requests;
 pub mod org_ingestion_tokens;
-pub mod org_secret_consumers;
-pub mod org_secret_values;
+pub mod org_secret_backends;
 pub mod org_secrets;
 pub mod org_storage_providers;
 pub mod org_telephony;
@@ -124,14 +128,6 @@ pub mod score_configs;
 pub mod scorers;
 pub mod search_job;
 pub mod search_queue;
-pub mod secret_aliases;
-pub mod secret_backend_identities;
-pub mod secret_backends;
-pub mod secret_consumer_auth;
-pub mod secret_dependencies;
-pub mod secret_identity_jobs;
-pub mod secret_refs;
-pub mod secret_store_job_markers;
 pub mod security_entity_evaluations;
 pub mod service_identity_rules;
 pub mod service_name_aliases;
@@ -162,7 +158,6 @@ pub mod status_pages;
 pub mod super_cluster_oncall;
 pub mod synthetics_agents;
 pub mod synthetics_checks;
-pub mod synthetics_env_retired;
 pub mod synthetics_environments;
 pub mod synthetics_jobs;
 pub mod synthetics_locations;

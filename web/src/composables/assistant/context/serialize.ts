@@ -99,7 +99,9 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   const context = wireContextOf(page, composer, { org: session.org, window, now });
   // Without an explicit chat mode the server runs the autonomous analysis agent on any `incident_id`.
   const incidentId =
-    turn?.rcaChatMode && (turn.mode ?? "chat") === "chat" ? incidentIdOf(page, composer) : null;
+    turn?.rcaChatMode && (turn.mode ?? "chat") === "chat"
+      ? incidentIdOf(page, composer, session.pinnedContext)
+      : null;
   if (incidentId) context.incident_id = incidentId;
   const queuedSteers = queuedSteersOf(snapshot, typedText);
   if (queuedSteers) context.queued_steers = queuedSteers;
@@ -123,6 +125,8 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   };
   if (turn?.persisted) {
     if (turn.replacesTurnId) request.replacesTurnId = turn.replacesTurnId;
+    const title = doorTitleOf(session, turn.userIndex);
+    if (title) request.title = title;
     const seq = session.record.cachedLastSeq;
     return typeof seq === "number" ? { ...request, knownSeq: seq } : request;
   }
@@ -146,6 +150,13 @@ function queuedSteersOf(
   return parts.map((part) => part.text).join("\n\n") === typedText ? parts : null;
 }
 
+/** The title a door gave a new chat, on its first question only; the server keeps it as the chat's. */
+function doorTitleOf(session: AssistantSession, userIndex: number): string | null {
+  if (session.titleSource !== "object" || !session.title) return null;
+  const asked = session.messages.slice(0, userIndex).some((message) => message.role === "user");
+  return asked ? null : String(session.title);
+}
+
 /** The whitelist fields of `context` after removals and the time override; never `agent_type` (constraint 41). */
 export function wireContextOf(
   page: PageContext | null,
@@ -160,14 +171,25 @@ export function wireContextOf(
     if (!removed.has(field) && isPresent(value)) out[field] = value;
   }
   delete out.organization_identifier;
-  out.org_id = opts.org || page?.org_id || page?.organization_identifier || "";
+  const pageOrg = page?.org_id || page?.organization_identifier;
+  out.org_id = opts.org || pageOrg || "";
+  const routeOrg = page?.routeQuery?.org_identifier;
+  const differentOrg =
+    (pageOrg && pageOrg !== out.org_id) ||
+    (typeof routeOrg === "string" && routeOrg !== out.org_id);
+  if (differentOrg) delete out.dashboardFolderId;
+  if (!pageOrg || differentOrg) delete out.activeFolder;
   out.currentPage = page?.routeName || page?.currentPage || "";
   const window = opts.window ?? timeWindowOf(page, composer.timeOverride, now);
   // A page with no range sends none, so the agent picks the window from the question.
   if (window.source !== "default") out.timeRange = wireTimeRange(window);
   out.request_timestamp = Math.round(now * 1000);
   delete out.user_timezone;
+  const pageDashboard = out.dashboardId;
+  const pageAlert = out.alertId;
   applyMentions(out, composer.chips);
+  if (out.dashboardId !== pageDashboard) delete out.dashboardFolderId;
+  if (page?.activeFolder?.type === "alerts" && out.alertId !== pageAlert) delete out.activeFolder;
   if (!Array.isArray(out.selectedStreams)) delete out.streamType;
   if (!out.org_id) delete out.org_id;
   if (!out.currentPage) delete out.currentPage;
@@ -185,6 +207,8 @@ export function pinnedWireOf(
   const out = Object.fromEntries(Object.entries(pinned).filter(([key]) => !removed.has(key)));
   if (removed.has("selectedStreams")) delete out.streamType;
   if (userPickedRange) delete out.timeRange;
+  // A pinned incident id goes only with chat mode (`incidentIdOf`), or the server runs the autonomous analysis.
+  delete out.incident_id;
   return out;
 }
 
@@ -298,8 +322,12 @@ function block(name: string, body: string, nonce: string): string {
   return `--- ${name} [${nonce}] ---\n${body}\n--- end [${nonce}] ---`;
 }
 
-function incidentIdOf(page: PageContext | null, composer: WireComposer): string | null {
-  const value = page?.incident_id;
+function incidentIdOf(
+  page: PageContext | null,
+  composer: WireComposer,
+  pinned: Record<string, unknown> | undefined,
+): string | null {
+  const value = pinned?.incident_id ?? page?.incident_id;
   if (typeof value !== "string" || !value || value.length > MAX_INCIDENT_ID) return null;
   const removed = composer.removedPageKeys.some((key) =>
     (fieldRowOf(key)?.fields ?? [key]).includes("incident_id"),

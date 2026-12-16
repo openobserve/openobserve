@@ -349,6 +349,7 @@ import { createSemanticGroupsFileValidator } from "@/components/alerts/semanticG
 import alertsService from "@/services/alerts";
 import { queryClient } from "@/composables/query/queryClient";
 import { serviceStreamKeys } from "@/services/service_streams.querykeys";
+import { clearCorrelationAnswers } from "@/utils/identityConfig";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -539,6 +540,7 @@ const applyChanges = async () => {
     const org = store.state.selectedOrganization.identifier;
     await alertsService.saveSemanticGroups(org, finalGroups);
     // The groups are cached, and dimension analytics is computed from them.
+    clearCorrelationAnswers(org);
     void queryClient.invalidateQueries({ queryKey: serviceStreamKeys.all(org) });
     analytics.track("semantic_groups_imported", {
       added: selectedAdditionGroups.length,

@@ -163,6 +163,16 @@ describe("useAssistantClient: send", () => {
     expect(JSON.parse(init.body)).toMatchObject({ mode: "chat" });
   });
 
+  it("sends a door's title only when the request names one", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(sse([]));
+    const client = useAssistantClient({ fetchImpl });
+    await client.send(request({ title: "Dashboard · Checkout" }), sink(), signal());
+    await client.send(request(), sink(), signal());
+    const [first, plain] = fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body));
+    expect(first.title).toBe("Dashboard · Checkout");
+    expect(plain).not.toHaveProperty("title");
+  });
+
   it("carries the transcript only when the request does (browser-only chats)", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(sse([]));
     const transcript = [

@@ -22,16 +22,15 @@ use super::*;
 
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
-const GATED: [(&str, &str, &str); 61] = [
+const GATED: [(&str, &str, &str); 60] = [
     ("POST", "/{org_id}/_search_multi", "search::multi_streams::search_multi"),
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
-    ("POST", "/{org_id}/_search_partition_multi", "search::multi_streams::_search_partition_multi"),
-    ("GET", "/{org_id}/{stream_names}/_around_multi", "search::multi_streams::around_multi"),
     ("GET", "/{org_id}/{stream_name}/traces/{trace_id}/details", "traces::details::get_trace_details"),
     ("GET", "/{org_id}/prometheus/api/v1/label/{label_name}/values", "promql::label_values"),
     ("POST", "/v2/{org_id}/downtimes/resources", "downtimes::downtime_resources"),
     ("POST", "/v2/{org_id}/downtimes/values", "downtimes::downtime_values"),
     ("PATCH", "/v2/{org_id}/alerts/{alert_id}/trigger", "alerts::trigger_alert"),
+    ("POST", "/v2/{org_id}/alerts/evaluate", "alerts::evaluate::evaluate_alert"),
     ("PATCH", "/v2/{org_id}/alerts/{alert_id}/retrain", "alerts::retrain_alert"),
     ("GET", "/{org_id}/db_monitoring/databases", "db_monitoring::handler::get_dbm_databases"),
     ("GET", "/{org_id}/db_monitoring/queries", "db_monitoring::handler::get_dbm_queries"),
@@ -267,7 +266,7 @@ const OPERATIONAL_READS: [&str; 24] = [
 ];
 
 /// Background functions that run a search, each with the one `src/api` dir allowed to call it.
-const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 9] = [
+const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 8] = [
     ("evaluate_scheduled(", None),
     ("run_alert_count_query(", None),
     ("fetch_series(", None),
@@ -276,16 +275,12 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 9] = [
     ("search_slices_page(", None),
     ("red_insights::", None),
     ("SearchAdapter", None),
-    (
-        "run_dbm_search(",
-        Some("api/management/src/request/db_monitoring/"),
-    ),
 ];
 
-const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:(?:cache|search)::)?(?:search|search_request|search_multi|search_partition|search_partition_multi)\(|\bgrpc_search(?:_partition)?\(|process_search_stream_request(?:_multi)?\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_partition_mode\(|\bpatterns::extract\(";
+const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_with|search_request|search_multi|time_windows|estimate_scan_size)\(|\bgrpc_search\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bpatterns::extract\(";
 
 /// A `use` that brings a search entry fn into scope, so calls name it bare.
-const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_request|search_multi|search_partition|search_partition_multi)(?:\s+as\s+(\w+))?\b[^;]*;";
+const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_with|search_request|search_multi|time_windows|estimate_scan_size)(?:\s+as\s+(\w+))?\b[^;]*;";
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
@@ -296,15 +291,16 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/management/src/request/alerts/history_summary.rs", "get_alert_history_summary", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/dashboards/reports_history.rs", "run_search", Caller::Exempt("the org's own report run history; its route stays open")),
     ("api/management/src/request/db_monitoring/service/common.rs", "run_events_search", Caller::Routed("db_monitoring::handler::")),
-    ("api/management/src/request/db_monitoring/service/common.rs", "stats_search_once", Caller::Routed("db_monitoring::handler::")),
+    ("api/management/src/request/db_monitoring/service/common.rs", "run_stats_search", Caller::Routed("db_monitoring::handler::")),
+    ("api/management/src/request/db_monitoring/service/common.rs", "run_trace_search", Caller::Routed("db_monitoring::handler::")),
     ("api/management/src/request/db_monitoring/service/instance_metrics.rs", "run_metrics_search", Caller::Routed("db_monitoring::handler::")),
     ("api/management/src/request/gen_ai_health.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/audit.rs", "search_meta", Caller::Exempt("Security audit trail from the meta org audit stream; its route stays open")),
     ("api/management/src/request/security/intel.rs", "run_search", Caller::InHandler),
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
-    ("api/management/src/request/security/sigma.rs", "search_rows", Caller::InHandler),
+    ("api/management/src/request/security/sigma.rs", "try_search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
-    ("api/management/src/request/service_streams/has_data.rs", "exists", Caller::InHandler),
+    ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
     ("api/management/src/request/workflows/mod.rs", "get_workflow_history", Caller::Exempt("the org's own workflow run history; its route stays open")),
     ("api/pipelines/src/request/pipelines/history.rs", "get_pipeline_history", Caller::Exempt("the org's own pipeline run history; its route stays open")),
@@ -312,18 +308,16 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/search/src/promql/mod.rs", "search", Caller::InHandler),
     ("api/search/src/promql/mod.rs", "search_streaming", Caller::InHandler),
     ("api/search/src/rum/lookup/query.rs", "run", Caller::Helper("called by rum lookup, which checks the licence in rum/lookup/mod.rs")),
-    ("api/search/src/search/around.rs", "around", Caller::Helper("around v1/v2 check in search/mod.rs; around_multi is in the gated group")),
+    ("api/search/src/search/around.rs", "around", Caller::Helper("around v1/v2 check in search/mod.rs")),
     ("api/search/src/search/mod.rs", "search", Caller::InHandler),
     ("api/search/src/search/mod.rs", "search_history", Caller::InHandler),
-    ("api/search/src/search/mod.rs", "search_partition", Caller::InHandler),
-    ("api/search/src/search/mod.rs", "values_inner", Caller::InHandler),
-    ("api/search/src/search/multi_streams.rs", "_search_partition_multi", Caller::Routed("search::multi_streams::")),
+    ("api/search/src/search/mod.rs", "values", Caller::InHandler),
     ("api/search/src/search/multi_streams.rs", "search_multi", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/multi_streams.rs", "search_multi_stream", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/patterns.rs", "extract_patterns", Caller::Routed("patterns::")),
     ("api/search/src/search/search_inspector.rs", "get_search_profile", Caller::Exempt("search/profile stays open (D13)")),
-    ("api/search/src/search/search_stream.rs", "search_http2_stream", Caller::InHandler),
-    ("api/search/src/search/search_stream.rs", "values_http2_stream", Caller::InHandler),
+    ("api/search/src/search/search_stream.rs", "search_stream", Caller::InHandler),
+    ("api/search/src/search/search_stream.rs", "values_stream", Caller::InHandler),
     ("api/search/src/traces/dag.rs", "get_trace_dag", Caller::InHandler),
     ("api/search/src/traces/details.rs", "get_trace_details", Caller::Routed("traces::details::")),
     ("api/search/src/traces/list/query.rs", "search", Caller::Helper("latest traces; traces/mod.rs checks the licence")),
@@ -337,18 +331,18 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("core/src/ai_factory/mod.rs", "sql", Caller::Routed("ai_factory::handler::")),
     ("core/src/alerts/alert_calibration/mod.rs", "search", Caller::Background("calibration runs")),
     ("core/src/alerts/auto_investigate_decisions.rs", "query", Caller::Exempt("the org's own auto-investigate decision log from the meta org; its route stays open")),
+    ("core/src/alerts/dry_run.rs", "count_series", Caller::Helper("alert dry run; its evaluate route is in the gated group")),
     ("core/src/alerts/mod.rs", "evaluate_scheduled", Caller::Background("alert evaluation")),
     ("core/src/alerts/mod.rs", "run_alert_count_query", Caller::Background("alert evaluation")),
     ("core/src/alerts/notifications/chart/mod.rs", "fetch_anomaly_rows", Caller::Background("notification charts")),
     ("core/src/alerts/notifications/chart/mod.rs", "fetch_series", Caller::Background("notification charts")),
     ("core/src/alerts/prom_rule.rs", "evaluate", Caller::Background("alert evaluation of PromQL rules")),
-    ("core/src/alerts/scheduler/query_optimization_recommendation.rs", "search", Caller::Background("query recommendation analysis")),
     ("core/src/anomaly_detection.rs", "execute_anomaly_query", Caller::Background("anomaly detection runs")),
     ("core/src/anomaly_detection/explore_state.rs", "search_hits", Caller::Exempt("the detector's own scored points for its explore state; its route stays open")),
     ("core/src/autoobserve/ports.rs", "promql", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search_streamed", Caller::Background("AutoObserve engine runs")),
-    ("core/src/db_monitoring/rollup.rs", "run_dbm_search", Caller::Background("DBM rollup")),
+    ("core/src/db_monitoring/rollup.rs", "run_rollup_search", Caller::Background("DBM rollup")),
     ("core/src/downtimes/values.rs", "run_search", Caller::Routed("downtimes::")),
     ("core/src/fleet.rs", "instant", Caller::Helper("fleet pipelines; request/fleet/mod.rs checks the licence")),
     ("core/src/fleet.rs", "search_audit", Caller::Exempt("fleet audit trail from the meta org audit stream; its route stays open")),
@@ -357,7 +351,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("core/src/public_dashboards/mod.rs", "promql", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
     ("core/src/public_dashboards/mod.rs", "publish_estimate", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
     ("core/src/public_dashboards/mod.rs", "sql", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
-    ("core/src/self_reporting/search.rs", "get_usage", Caller::Exempt("licence usage from the meta org")),
+    ("core/src/self_reporting/search.rs", "get_usage_as", Caller::Exempt("the meta org usage stream: licence usage and Telemetry Advisor query history")),
     ("core/src/service_identity/signals/metrics.rs", "range", Caller::Helper("version compare arms and RUM vitals; service_versions::compare is in the gated group, deploy detection and verdict ticks call it in the background")),
     ("core/src/service_identity/signals/processor.rs", "query", Caller::Background("service version deploy detection and verdict ticks")),
     ("core/src/service_identity/signals/record_services.rs", "search", Caller::InHandler),
@@ -365,6 +359,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("core/src/slo/job.rs", "prom_search", Caller::Background("SLO job")),
     ("core/src/slo/job.rs", "search", Caller::Background("SLO job")),
     ("core/src/slo/reconcile.rs", "search_slices_page", Caller::Background("SLO reconcile")),
+    ("core/src/telemetry_advisor/mod.rs", "read_rows", Caller::Background("Telemetry Advisor runs, and its routes, which carry the telemetry_advisor licence feature")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_aggregate", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_failures", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "get_agent_signals", Caller::Routed("traces::get_agent_signals")),
@@ -376,7 +371,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
 
 /// How a search call site is licence-gated.
 enum Caller {
-    /// The file calls `check_search_allowed` itself.
+    /// The file calls `check_search_allowed` itself, or through `authorize` or `SearchCtx::check`.
     InHandler,
     /// The file serves handlers under this prefix, which sit in the gated group.
     Routed(&'static str),
@@ -701,7 +696,7 @@ fn every_search_call_site_is_classified() {
     );
     let operational = ["DIGEST_STREAM", "AI_CHAT_EVENTS_STREAM"]
         .into_iter()
-        .chain(search_service::OPERATIONAL_STREAMS);
+        .chain(search_service::gate::OPERATIONAL_STREAMS);
     let operational: Vec<&str> = operational.collect();
     for (file, _, class) in SEARCH_CALLERS {
         match class {
@@ -709,7 +704,9 @@ fn every_search_call_site_is_classified() {
                 let text = caller_source(file);
                 assert!(
                     text.contains("check_search_allowed(")
-                        || text.contains("check_org_search_allowed("),
+                        || text.contains("check_org_search_allowed(")
+                        || text.contains("context::authorize(")
+                        || text.contains("ctx.check("),
                     "{file}"
                 )
             }
@@ -734,9 +731,10 @@ fn every_search_call_site_is_classified() {
 fn search_entry_catches_module_path_aliased_and_imported_calls() {
     let fixture = r#"
 use crate::{db::organization, search::search};
-use search_service::search_partition as partition;
+use search_service::time_windows as partition;
 
 async fn promql() { promql_service::search::search(&t, org, &req, "", 0, false).await; }
+async fn background() { promql_service::search::search_with(&t, org, &req, caller, kind).await; }
 async fn aliased() { search::search(&t, org, st, None, &req).await; }
 async fn crate_path() { crate::search::search(&t, org, st, None, &req).await; }
 async fn imported() { search("", &org, st, None, &req).await; }
@@ -744,7 +742,14 @@ async fn renamed() { partition(&t, org, &req).await; }
 fn search(&self) {}
 async fn not_a_search() { meta_search::Request::default(); self.search(); client.search(q); }
 "#;
-    let expected = ["aliased", "crate_path", "imported", "promql", "renamed"];
+    let expected = [
+        "aliased",
+        "background",
+        "crate_path",
+        "imported",
+        "promql",
+        "renamed",
+    ];
     assert_eq!(
         call_sites(fixture),
         BTreeSet::from(expected.map(String::from))

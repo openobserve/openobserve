@@ -73,14 +73,15 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const field = ref<InstanceType<typeof OInlineEdit> | null>(null);
 const editing = ref(false);
-// A title stored with a trailing ellipsis was cut by an older writer; the field truncates on its own.
-const shown = computed(() => editableTitle(props.title));
+// A title the server cut shows its ellipsis; only a rename starts without it.
+const editable = computed(() => editableTitle(props.title));
+const shown = computed(() => (editing.value ? editable.value : props.title));
 
 // A button's accessible name must contain its visible text; the field keeps the plain label.
 const label = computed(() =>
-  editing.value || !shown.value
+  editing.value || !props.title.trim()
     ? t("assistant.thread.renameLabel")
-    : raw(`${t("assistant.thread.renameLabel")}: ${shown.value}`),
+    : raw(`${t("assistant.thread.renameLabel")}: ${props.title}`),
 );
 
 function onEditStart(): void {
@@ -96,7 +97,7 @@ function onCancel(): void {
 // Opening and leaving the field untouched must not rename a chat to its display form.
 function commit(value: string): void {
   editing.value = false;
-  if (value !== shown.value) emit("commit", value);
+  if (value !== editable.value) emit("commit", value);
 }
 
 defineExpose({ focus: () => field.value?.focus() });

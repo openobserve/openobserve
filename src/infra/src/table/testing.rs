@@ -48,33 +48,6 @@ pub(crate) async fn meta_store() -> bool {
     true
 }
 
-/// Re-runs `case` alone in a child test process, since the cipher key installs once per process;
-/// true only inside that child, with the meta store ready and no master key installed.
-pub(crate) async fn isolated_store_case(case: &str, envs: &[(&str, &str)]) -> bool {
-    const CHILD_CASE: &str = "O2_ISOLATED_TEST_CASE";
-    if !meta_store().await {
-        return false;
-    }
-    if std::env::var(CHILD_CASE).as_deref() == Ok(case) {
-        crate::table::cipher::install_master_key(Ok(crate::table::cipher::MasterKeyMode::None))
-            .unwrap();
-        return true;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", case, "--nocapture"])
-        .env(CHILD_CASE, case)
-        .envs(envs.iter().copied())
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    false
-}
-
 /// An id no other test or earlier run holds, since the meta store outlives a test.
 pub(crate) fn unique(prefix: &str) -> String {
     format!("{prefix}_{}", config::utils::time::now_micros())

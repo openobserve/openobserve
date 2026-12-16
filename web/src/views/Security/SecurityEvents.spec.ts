@@ -517,10 +517,12 @@ describe("SecurityEvents severity, SQL results and default stream", () => {
     );
     const w = await mountView(`?stream=okta_auth&period=1h&sql_mode=true&query=${b64(sql)}`);
     const table = w.findComponent({ name: "SecurityEventsTable" });
+    await vi.waitFor(() =>
+      expect(w.find(sel("security-events-table")).text()).toContain("a@acme.io"),
+    );
     expect(table.props("resultTable")).toBe(true);
     const cols = (table.props("columns") as { id: string }[]).map((c) => c.id);
     expect(cols).toEqual(["res:actor_alternateid", "res:n"]);
-    expect(w.find(sel("security-events-table")).text()).toContain("a@acme.io");
     const row = (table.props("rows") as unknown[])[0];
     const pivot = table.props("pivotFor") as (r: unknown, id: string) => unknown;
     expect(pivot(row, "res:actor_alternateid")).toEqual({

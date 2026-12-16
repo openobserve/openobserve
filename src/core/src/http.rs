@@ -22,7 +22,8 @@ use db::alerts::{destinations::DestinationError, templates::TemplateError};
 use infra::errors;
 
 use crate::{
-    alerts::{alert::AlertError, destinations::SecretRefusal},
+    alerts::alert::AlertError,
+    authz::unavailable::{self, unavailable_response},
     common::meta::http::{ERROR_HEADER, HttpResponse as MetaHttpResponse},
     dashboards::{DashboardError, reports::ReportError},
     pipeline::db::PipelineError,
@@ -34,11 +35,11 @@ use crate::{
 };
 
 pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>) -> Response {
-    if let Some(refused) = store_refusal_response(err) {
-        return refused;
-    }
     // the status code mapping lives on `infra::errors::Error` so that other
     // consumers (e.g. audit logging) stay consistent with the HTTP responses
+    if let Some(outage) = unavailable::search_unavailable(err) {
+        return unavailable::authz_unavailable_response(outage);
+    }
     let status =
         StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     match err {
@@ -64,9 +65,7 @@ pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>)
 impl From<AlertError> for Response {
     fn from(value: AlertError) -> Self {
         match &value {
-            AlertError::InfraError(err) => {
-                store_refusal_response(err).unwrap_or_else(|| MetaHttpResponse::internal_error(err))
-            }
+            AlertError::InfraError(err) => MetaHttpResponse::internal_error(err),
             AlertError::CreateDefaultFolderError => MetaHttpResponse::internal_error(value),
             AlertError::AlertNameMissing
             | AlertError::AlertNameOfgaUnsupported
@@ -124,6 +123,17 @@ impl From<AlertError> for Response {
             | AlertError::AlertSourceOfSlos { .. }
             | AlertError::AlertReferencedByComposites { .. }
             | AlertError::AlertSourceEditBreaksSlos { .. } => MetaHttpResponse::conflict(value),
+            AlertError::RealtimeAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::BAD_REQUEST, &value)
+            }
+            AlertError::IncidentAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::CONFLICT, &value)
+            }
+            AlertError::EditConflict => {
+                let mut body = MetaHttpResponse::error(StatusCode::CONFLICT, &value);
+                body.error_detail = Some(crate::alerts::alert::EDIT_CONFLICT_DETAIL.to_string());
+                (StatusCode::CONFLICT, Json(body)).into_response()
+            }
             AlertError::CompositeGraphLockUnavailable(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(MetaHttpResponse::error(StatusCode::SERVICE_UNAVAILABLE, value)),
@@ -157,16 +167,27 @@ impl From<AlertError> for Response {
             AlertError::PermissionDenied | AlertError::UserNotFound => {
                 MetaHttpResponse::forbidden("Unauthorized access")
             }
+            AlertError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, *err)
+            }
         }
     }
+}
+
+/// An alert refusal a client tells apart by `reason`, beside the usual code and message.
+fn reasoned(status: StatusCode, refusal: &AlertError) -> Response {
+    let body = serde_json::json!({
+        "code": status.as_u16(),
+        "message": refusal.to_string(),
+        "reason": refusal.reason(),
+    });
+    (status, Json(body)).into_response()
 }
 
 pub fn destination_error_response(value: DestinationError) -> Response {
     match &value {
         DestinationError::InUse(_) => MetaHttpResponse::conflict(value),
-        DestinationError::InfraError(err) => {
-            store_refusal_response(err).unwrap_or_else(|| MetaHttpResponse::internal_error(err))
-        }
+        DestinationError::InfraError(err) => MetaHttpResponse::internal_error(err),
         DestinationError::NotFound => MetaHttpResponse::not_found(value),
         DestinationError::SlackAppNeedsEnterprise => MetaHttpResponse::forbidden(value),
         DestinationError::SlackApp(refusal) => {
@@ -181,8 +202,9 @@ pub fn destination_error_response(value: DestinationError) -> Response {
 
 pub fn template_error_response(value: TemplateError) -> Response {
     match value {
-        TemplateError::InfraError(err) => store_refusal_response(&err)
-            .unwrap_or_else(|| MetaHttpResponse::internal_error(TemplateError::InfraError(err))),
+        TemplateError::InfraError(err) => {
+            MetaHttpResponse::internal_error(TemplateError::InfraError(err))
+        }
         TemplateError::NotFound => MetaHttpResponse::not_found(TemplateError::NotFound),
         TemplateError::DeleteWithDestination(destination) => {
             MetaHttpResponse::conflict(TemplateError::DeleteWithDestination(destination))
@@ -200,8 +222,7 @@ pub fn template_error_response(value: TemplateError) -> Response {
 impl From<DashboardError> for Response {
     fn from(value: DashboardError) -> Self {
         match value {
-            DashboardError::InfraError(err) => store_refusal_response(&err)
-                .unwrap_or_else(|| MetaHttpResponse::internal_error(err)),
+            DashboardError::InfraError(err) => MetaHttpResponse::internal_error(err),
             DashboardError::DashboardNotFound => MetaHttpResponse::not_found("Dashboard not found"),
             DashboardError::UpdateMissingHash => MetaHttpResponse::bad_request(
                 "Request to update existing dashboard with missing or invalid hash value",
@@ -215,6 +236,9 @@ impl From<DashboardError> for Response {
             DashboardError::MoveMissingFolderParam => MetaHttpResponse::bad_request(
                 "Please specify from & to folder from dashboard movement",
             ),
+            DashboardError::MoveSourceFolderChanged => {
+                MetaHttpResponse::conflict(DashboardError::MoveSourceFolderChanged)
+            }
             DashboardError::MoveDestinationFolderNotFound
             | DashboardError::CreateFolderNotFound => {
                 MetaHttpResponse::not_found("Folder not found")
@@ -230,6 +254,9 @@ impl From<DashboardError> for Response {
             DashboardError::ListPermittedDashboardsError(err) => MetaHttpResponse::forbidden(err),
             DashboardError::UserNotFound => MetaHttpResponse::unauthorized("User not found"),
             DashboardError::PermissionDenied => MetaHttpResponse::forbidden("Permission denied"),
+            DashboardError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, err)
+            }
             DashboardError::PanelUnsupportedVersion => MetaHttpResponse::bad_request(
                 "Panel operations are only supported for v8 dashboards",
             ),
@@ -285,8 +312,7 @@ impl From<ReportError> for Response {
 impl From<PipelineError> for Response {
     fn from(value: PipelineError) -> Self {
         match value {
-            PipelineError::InfraError(err) => store_refusal_response(&err)
-                .unwrap_or_else(|| MetaHttpResponse::internal_error(err)),
+            PipelineError::InfraError(err) => MetaHttpResponse::internal_error(err),
             PipelineError::NotFound(_) => MetaHttpResponse::not_found(value),
             PipelineError::Modified(_) | PipelineError::RunInProgress(_) => {
                 MetaHttpResponse::conflict(value)
@@ -354,59 +380,9 @@ impl From<RatelimitError> for Response {
     }
 }
 
-/// A store refusal answers with its own status and code, never as a server error.
-pub fn secret_refusal_response(refusal: &SecretRefusal) -> Response {
-    let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
-    (status, Json(refusal.body())).into_response()
-}
-
-/// Store codes ride in `SecretStore`, or as a `SecretRefusal` inside `OtherError`.
-pub fn store_refusal_response(err: &errors::Error) -> Option<Response> {
-    match err {
-        errors::Error::SecretStore(code) => Some(secret_refusal_response(&(*code).into())),
-        errors::Error::OtherError(e) => e.downcast_ref().map(secret_refusal_response),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use config::meta::secret_store::SecretErrorCode;
-
     use super::*;
-
-    #[test]
-    fn a_store_code_keeps_its_status_wherever_it_is_mapped() {
-        let code = || errors::Error::SecretStore(SecretErrorCode::PinMismatch);
-        let wrapped = || {
-            errors::Error::OtherError(SecretRefusal::from(SecretErrorCode::SecretUseDenied).into())
-        };
-        assert_eq!(
-            destination_error_response(DestinationError::InfraError(code())).status(),
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            Response::from(AlertError::InfraError(wrapped())).status(),
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            template_error_response(TemplateError::InfraError(code())).status(),
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            Response::from(PipelineError::InfraError(code())).status(),
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            map_error_to_http_response(&code(), None).status(),
-            StatusCode::CONFLICT
-        );
-        let other = errors::Error::Message("db down".into());
-        assert_eq!(
-            destination_error_response(DestinationError::InfraError(other)).status(),
-            StatusCode::INTERNAL_SERVER_ERROR
-        );
-    }
 
     #[test]
     fn test_error_code_response_sets_numeric_code_header() {
@@ -430,5 +406,63 @@ mod tests {
         let resp = map_error_to_http_response(&err, None);
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert!(resp.headers().get(ERROR_HEADER).is_none());
+    }
+
+    #[tokio::test]
+    async fn an_alert_edit_refused_for_its_autoresolves_names_a_reason() {
+        let names = || "Restart pods, Roll back".to_string();
+        let cases = [
+            (
+                AlertError::RealtimeAlertStartsAutoResolves { names: names() },
+                StatusCode::BAD_REQUEST,
+                "realtime_alert",
+            ),
+            (
+                AlertError::IncidentAlertStartsAutoResolves { names: names() },
+                StatusCode::CONFLICT,
+                "second_automatic",
+            ),
+        ];
+        for (refusal, status, reason) in cases {
+            let message = refusal.to_string();
+            let resp = Response::from(refusal);
+            assert_eq!(resp.status(), status, "{reason}");
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
+            let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+            assert_eq!(body["reason"], reason);
+            assert_eq!(body["message"], message.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_authz_outage_answers_the_shared_unavailable_response() {
+        let err =
+            errors::Error::ErrorCode(errors::ErrorCodes::AuthzUnavailable("timeout".to_string()));
+        let resp = map_error_to_http_response(&err, Some("trace-1".to_string()));
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[axum::http::header::RETRY_AFTER], "3");
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["code"], 503);
+    }
+
+    #[test]
+    fn an_alert_or_dashboard_outage_is_a_503_and_a_deny_stays_a_403() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let resp: Response = AlertError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let resp: Response = AlertError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let resp: Response = DashboardError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let resp: Response = DashboardError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

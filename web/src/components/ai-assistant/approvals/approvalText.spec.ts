@@ -15,11 +15,18 @@
 
 import { describe, expect, it } from "vitest";
 
+import i18n from "@/locales";
 import { approvalOf } from "@/composables/assistant/reducer";
 import type { ContentBlock } from "@/ts/interfaces/chat";
 import { raw, type TranslateFn } from "@/types/i18n";
 
-import { approvalDiffRows, decisionsAfterProposal, pauseUntil, readableCard } from "./approvalText";
+import {
+  approvalDiffRows,
+  approvalSummary,
+  decisionsAfterProposal,
+  pauseUntil,
+  readableCard,
+} from "./approvalText";
 
 const WORDS: Record<string, string> = { "common.yes": "Yes", "common.no": "No" };
 const t = ((key: string, params?: { count?: number }) =>
@@ -33,6 +40,19 @@ describe("readableCard", () => {
       tool: "DeleteStream",
       targets: [{ type: "stream", id: "app_logs", name: "app_logs" }],
       args: { stream_name: "app_logs", stream_id: "app_logs" },
+    };
+    expect(readableCard(card)).toBe(card);
+  });
+
+  it.each([
+    ["DeleteBackfillJob", "backfill_job", "pipeline_id", "job_id"],
+    ["DeleteDatasetItem", "dataset_item", "dataset_id", "item_id"],
+  ])("keeps the actual child in a %s approval", (tool, type, parent, child) => {
+    const id = "123456789012345678";
+    const card = {
+      tool,
+      targets: [{ type, id, name: id }],
+      args: { [parent]: "parent-id", [child]: id },
     };
     expect(readableCard(card)).toBe(card);
   });
@@ -234,6 +254,97 @@ describe("B-approvals-rca-P3-1: a gathered pause card", () => {
     expect(pauseUntil(GATHERED, 1_000)).toBe(1_000 + 30 * 60_000);
     expect(pauseUntil({ ...GATHERED, after: undefined }, 1_000)).toBe(1_000 + 30 * 60_000);
     expect(pauseUntil({ args: {}, after: undefined }, 1_000)).toBeNull();
+  });
+});
+
+describe("approvalSummary", () => {
+  const en = i18n.global.t as unknown as TranslateFn;
+  const items = (...names: string[]) =>
+    names.map((name, i) => ({ resource_type: "alert", name, id: `a${i}`, params: {} }));
+  const deleting = (list: Record<string, unknown>[], over: Record<string, unknown> = {}) =>
+    approvalOf({
+      type: "confirmation_required",
+      tool: "o2_delete",
+      args: { items: list },
+      ...over,
+    });
+  const read = (card: ReturnType<typeof approvalOf>, count = card.total ?? card.targets.length) => {
+    const summary = approvalSummary(en, card, card.targets, count);
+    return (
+      summary && { ...summary, what: String(summary.what), now: summary.now && String(summary.now) }
+    );
+  };
+
+  it("names one object by its kind and name, and reads in full when its items carry nothing else", () => {
+    expect(read(deleting(items("checkout-latency-old")))).toEqual({
+      what: "Alert checkout-latency-old",
+      now: null,
+      complete: true,
+    });
+  });
+
+  it("names a batch by its first items and counts the rest", () => {
+    expect(read(deleting(items("a", "b", "c", "d", "e")))?.what).toBe("Alerts a, b and 3 more");
+  });
+
+  it("names only the items still picked, and nothing once none are", () => {
+    const card = deleting(items("a", "b", "c"));
+    const picked = [card.targets[0], card.targets[2]];
+    expect(String(approvalSummary(en, card, picked, 2)?.what)).toBe("Alerts a, c");
+    expect(approvalSummary(en, card, [], 0)).toBeNull();
+  });
+
+  it.each([
+    ["a permission", { type: "confirmation_required", tool: "shell", args: { detail: "ls" } }],
+    ["a command", { type: "confirmation_required", tool: "acme", args: { command: "ls" } }],
+    ["an unknown resource", { type: "confirmation_required", kind: "update", tool: "o2_Frob" }],
+    [
+      "an object with no name",
+      { type: "confirmation_required", tool: "EnableAlert", args: { alert_id: "x", value: false } },
+    ],
+  ])("has no summary for %s", (_case, frame) => {
+    expect(read(approvalOf(frame))).toBeNull();
+  });
+
+  it("says the state now only from what the card carries, for one object whose diff has no old side", () => {
+    const pause = (before?: unknown) =>
+      approvalOf({
+        type: "confirmation_required",
+        tool: "EnableAlert",
+        kind: "update",
+        targets: [{ type: "alert", id: "a1", name: "lat" }],
+        args: { alert_id: "a1", value: false },
+        ...(before !== undefined && { before }),
+      });
+    expect(read(pause({ enabled: true }))?.now).toBe("Enabled");
+    expect(read(pause({ enabled: false }))?.now).toBe("Disabled");
+    expect(read(pause())?.now).toBeNull();
+    const update = approvalOf({
+      type: "confirmation_required",
+      tool: "o2_UpdateAlert",
+      kind: "update",
+      targets: [{ type: "alert", name: "lat" }],
+      before: { enabled: true, threshold: 1 },
+      after: { threshold: 2 },
+    });
+    expect(read(update)?.now).toBeNull();
+    const many = deleting(items("a", "b"), {
+      targets: [
+        { type: "alert", name: "a", before: { enabled: true } },
+        { type: "alert", name: "b", before: { enabled: true } },
+      ],
+    });
+    expect(read(many)?.now).toBeNull();
+  });
+
+  it("reads short of the full request when an item carries params or is not listed", () => {
+    const withParams = [
+      { resource_type: "stream", name: "app", id: "s1", params: { type: "logs" } },
+    ];
+    expect(read(deleting(withParams))?.complete).toBe(false);
+    const unlisted = deleting([...items("a", "b"), { resource_type: "alert", id: "x" }]);
+    expect(read(unlisted)?.what).toBe("Alerts a, b and 1 more");
+    expect(read(unlisted)?.complete).toBe(false);
   });
 });
 

@@ -37,12 +37,16 @@ vi.mock("@/composables/assistant/pure", async (importOriginal) => {
 
 import {
   addDoorToChat,
+  drillDownExplainInput,
+  drillDownFinding,
   regexFieldHandoff,
   rowKeyOf,
   useAssistantDoorShown,
   type ChatDoor,
+  type DrillDownSummary,
   type LogsDoorBase,
 } from "./logsDoors";
+import type { DrillDownRow } from "@/plugins/logs/drilldown/types";
 import { closeLockedPanel, useLockedPanel } from "@/components/ai-assistant/shell/shellHelpers";
 
 const chip = { kind: "log_row", ref: { org: "org-b" }, sizeBytes: 1 };
@@ -149,5 +153,167 @@ describe("rowKeyOf", () => {
 
   it("keeps the record id as the key when the row has one", () => {
     expect(rowKeyOf({ _o2_id: "abc", _timestamp: 1, message: "x" })).toBe("abc");
+  });
+});
+
+describe("Drill down Explain door input", () => {
+  const value = (
+    raw: string | null,
+    selectionShare: number | null,
+    baselineShare: number | null,
+  ) => ({
+    value: raw ?? "(no value)",
+    raw,
+    selectionCount: null,
+    baselineCount: null,
+    selectionShare,
+    baselineShare,
+  });
+  const categorical = (
+    field: string,
+    score: number,
+    values: DrillDownRow["values"],
+  ): DrillDownRow => ({
+    field,
+    kind: "categorical",
+    score,
+    selectionCoverage: 1,
+    baselineCoverage: 1,
+    values,
+    bins: [],
+    binsLoading: false,
+    pinned: false,
+  });
+  const base: LogsDoorBase = {
+    org: "default",
+    stream: "app_logs",
+    streamType: "logs",
+    range: { from: 1, to: 2 },
+    timeZone: "UTC",
+    query: "",
+    mode: "filter",
+    timestampField: "_timestamp",
+  };
+
+  it("picks the value with the largest gap when comparing, the most common one otherwise", () => {
+    const row = categorical("status", 0.5, [
+      value("200", 0.6, 0.9),
+      value("503", 0.35, 0.01),
+      value(null, 0.05, null),
+    ]);
+    expect(drillDownFinding(row, true)).toMatchObject({ value: "503", selectionShare: 0.35 });
+    expect(drillDownFinding(row, false)).toMatchObject({ value: "200", selectionShare: 0.6 });
+  });
+
+  it("ranks by score, drops the patterns row, caps at five and converts µs windows to ms", () => {
+    const rows = [
+      categorical("__patterns", 0.99, [value("p", 1, 0)]),
+      ...[0.1, 0.9, 0.3, 0.5, 0.7, 0.2].map((score, i) =>
+        categorical(`f${i}`, score, [value("v", 0.5, 0.1)]),
+      ),
+    ];
+    const summary: DrillDownSummary = {
+      sides: { mode: "brush", common: "", selection: "a", baseline: "b" },
+      rows,
+      together: {
+        pairs: [{ field: "f1", value: "v", raw: "v" }],
+        selectionShare: 0.4,
+        baselineShare: 0.1,
+      },
+    };
+    const input = drillDownExplainInput(
+      base,
+      summary,
+      { start: 1_000_000, end: 9_000_000 },
+      { start: 2_000_000, end: 3_000_000 },
+      "level = 'error'",
+    );
+    expect(input.findings.map((f) => f.field)).toEqual(["f1", "f4", "f3", "f2", "f5"]);
+    expect(input.range).toEqual({ from: 1000, to: 9000 });
+    expect(input.selection).toEqual({ from: 2000, to: 3000 });
+    expect(input.comparison).toBe("brush");
+    expect(input.query).toBe("level = 'error'");
+    const slow = drillDownExplainInput(
+      base,
+      {
+        ...summary,
+        sides: { mode: "slow", common: "", selection: '"took" > 900', baseline: "x" },
+        slowField: "took",
+        slowThreshold: 900,
+      },
+      { start: 1_000_000, end: 9_000_000 },
+      null,
+      "",
+    );
+    expect(slow).toMatchObject({ comparison: "slow", slow: { field: "took", threshold: 900 } });
+    expect(input.together).toEqual({
+      pairs: [{ field: "f1", value: "v" }],
+      selectionShare: 0.4,
+      baselineShare: 0.1,
+    });
+  });
+
+  it("carries the scored baseline mode and a legend value pick into the Explain input", () => {
+    const rows = [categorical("status", 0.5, [value("503", 0.4, 0.1)])];
+    const range = { start: 1_000_000, end: 9_000_000 };
+    const window = { start: 2_000_000, end: 3_000_000 };
+    const brush: DrillDownSummary = {
+      sides: { mode: "brush", common: "", selection: "a", baseline: "b" },
+      rows,
+      together: null,
+      baselineMode: "before",
+    };
+    expect(drillDownExplainInput(base, brush, range, window, "")).toMatchObject({
+      comparison: "brush",
+      selection: { from: 2000, to: 3000 },
+      baselineMode: "before",
+      baselineWindow: { from: 1000, to: 2000 },
+    });
+    const atStart = drillDownExplainInput(
+      base,
+      brush,
+      range,
+      { start: 1_000_000, end: 2_000_000 },
+      "",
+    );
+    expect(atStart).toMatchObject({ baselineMode: "before" });
+    expect(atStart).not.toHaveProperty("baselineWindow");
+    expect(
+      drillDownExplainInput(base, { ...brush, baselineMode: "rest" }, range, window, ""),
+    ).not.toHaveProperty("baselineMode");
+    const pick: DrillDownSummary = {
+      sides: { mode: "custom", common: "", selection: "\"level\" = 'error'", baseline: "x" },
+      rows,
+      together: null,
+      baselineMode: "before",
+      customSelection: {
+        kind: "value",
+        field: "level",
+        value: "error",
+        sql: "\"level\" = 'error'",
+        label: "level = error",
+      } as DrillDownSummary["customSelection"],
+    };
+    const noWindow = drillDownExplainInput(base, pick, range, null, "");
+    expect(noWindow).toMatchObject({
+      comparison: "custom",
+      pick: { field: "level", value: "error" },
+    });
+    expect(noWindow).not.toHaveProperty("baselineMode");
+    expect(noWindow).not.toHaveProperty("condition");
+    const band = drillDownExplainInput(
+      base,
+      { ...pick, customSelection: { sql: '"took" > 100', label: "took > 100" } },
+      range,
+      window,
+      "",
+    );
+    expect(band).toMatchObject({
+      comparison: "custom",
+      condition: '"took" > 100',
+      selection: { from: 2000, to: 3000 },
+      baselineMode: "before",
+    });
+    expect(band).not.toHaveProperty("pick");
   });
 });

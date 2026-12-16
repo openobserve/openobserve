@@ -21,11 +21,11 @@
   every change.
 -->
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2" data-test="alerts-alertconfigsummary">
-    <OCard v-for="section in sections" :key="section.key">
-      <OCardSection role="body">
+  <div class="grid grid-cols-1 gap-4 lg:flex lg:max-h-full" data-test="alerts-alertconfigsummary">
+    <OCard v-for="section in sections" :key="section.key" class="lg:min-w-0 lg:flex-1">
+      <OCardSection role="body" scrollable class="@container">
         <h3 class="text-text-heading mb-3 text-lg">{{ section.title }}</h3>
-        <div class="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
+        <div class="grid grid-cols-1 gap-x-4 gap-y-5 @sm:grid-cols-2">
           <div
             v-for="field in section.fields"
             :key="field.key"
@@ -42,7 +42,7 @@
               v-if="field.code"
               :code="field.value"
               :lang="field.code"
-              :max-lines="12"
+              :max-lines="6"
               wrap
               inset
               role="group"
@@ -50,6 +50,15 @@
               class="my-0!"
               :data-test="`alerts-alertconfigsummary-${field.key}-code`"
             />
+            <div v-else-if="field.href" class="flex min-h-7 items-center text-sm wrap-anywhere">
+              <a
+                :href="field.href"
+                target="_blank"
+                rel="noopener noreferrer"
+                :data-test="`alerts-alertconfigsummary-${field.key}-link`"
+                >{{ field.value }}</a
+              >
+            </div>
             <div v-else-if="field.badge" class="flex h-7 items-center">
               <OTag :type="field.badge" :value="field.value" size="sm" />
             </div>
@@ -119,6 +128,8 @@ interface SummaryField {
   wide?: boolean;
   badge?: string;
   link?: Record<string, any>;
+  /** An address outside the app, shown as the value itself and opened in a new tab. */
+  href?: string;
 }
 
 type QueryLang = "sql" | "promql";
@@ -155,7 +166,7 @@ const shownValue = (v: any): string => (isBlank(v) || v === EMPTY ? "" : String(
 const LONG_VALUE_CHARS = 32;
 const fieldSpan = (field: SummaryField): string => {
   if (field.code || field.wide) return "col-span-full";
-  return shownValue(field.value).length > LONG_VALUE_CHARS ? "sm:col-span-2" : "";
+  return shownValue(field.value).length > LONG_VALUE_CHARS ? "@sm:col-span-2" : "";
 };
 
 const idPrefix = useId();
@@ -600,7 +611,28 @@ const queriesLast = (section: SummarySection): SummarySection => ({
   fields: [...section.fields.filter((f) => !f.code), ...section.fields.filter((f) => f.code)],
 });
 
+// Composite, anomaly and SLO alerts have no runbook field in their editors, so an empty row there would be a dead end.
+const runbookEditable = computed(
+  () =>
+    props.alert?.alert_type !== "composite" && !isAnomalyConfig.value && !isSloAlertConfig.value,
+);
+
+// Only a web address becomes a link; anything stored before validation existed shows as text.
+const runbookField = computed<SummaryField | null>(() => {
+  const url = String(props.alert?.runbook_url ?? "").trim();
+  if (!url && !runbookEditable.value) return null;
+  const href = /^https?:\/\//i.test(url) ? url : undefined;
+  return { key: "runbook", label: t("alerts.runbook"), value: url, href, wide: true };
+});
+
+const withRunbook = (section: SummarySection): SummarySection =>
+  section.key === "source" && runbookField.value
+    ? { ...section, fields: [...section.fields, runbookField.value] }
+    : section;
+
 const sections = computed(() =>
-  (isAnomalyConfig.value ? anomalySections.value : genericSections.value).map(queriesLast),
+  (isAnomalyConfig.value ? anomalySections.value : genericSections.value)
+    .map(withRunbook)
+    .map(queriesLast),
 );
 </script>

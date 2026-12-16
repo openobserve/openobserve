@@ -338,6 +338,11 @@ const globalStubs: Record<string, any> = {
   TestModelMatchDialog: TestModelMatchDialogStub,
   AppTabs: AppTabsStub,
   Pagination: PaginationStub,
+  // Renders the bubble inline, so the info tooltip's built-in status can be read.
+  OTooltip: {
+    props: ["content"],
+    template: '<span class="OTooltip"><slot name="content">{{ content }}</slot></span>',
+  },
 };
 
 // ── Test helpers ─────────────────────────────────────────────────────────────
@@ -619,13 +624,15 @@ describe("ModelPricingList.vue", () => {
       expect(drawer.props("open")).toBe(false);
     });
 
-    it("labels the catalogue sync and test buttons by what they do", async () => {
-      wrapper = mountComponent();
+    it("shows the secondary actions inline in the header, labelled by what they do", async () => {
+      wrapper = mountComponent({ attachTo: document.body });
       await flushPromises();
-      expect(wrapper.find('[data-test="model-pricing-refresh-btn"]').text()).toBe(
-        "Sync built-in prices",
-      );
-      expect(wrapper.find('[data-test="model-pricing-test-match-btn"]').text()).toBe("Test match");
+      expect(wrapper.find('[data-test="model-pricing-more-btn"]').exists()).toBe(false);
+      const text = (id: string) => wrapper.get(`[data-test="${id}"]`).text().trim();
+      expect(text("model-pricing-refresh-btn")).toBe("Sync built-in prices");
+      expect(text("model-pricing-test-match-btn")).toBe("Test match");
+      expect(wrapper.find('[data-test="model-pricing-import-btn"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="model-pricing-gaps-btn"]').exists()).toBe(true);
     });
   });
 
@@ -1504,7 +1511,8 @@ describe("Route tabs and header", () => {
     w = mountComponent();
     await flushPromises();
     const status = w.find('[data-test="model-pricing-built-in-status"]');
-    expect(status.text()).toContain("synced at 2026-12-");
+    expect(status.text()).toMatch(/synced at 2026-12-\d\d \d\d:\d\d:\d\d/);
+    expect(status.text()).not.toMatch(/GMT|UTC/);
     expect(status.text()).not.toContain("never synced");
   });
 });

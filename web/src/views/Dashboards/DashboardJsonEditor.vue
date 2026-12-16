@@ -56,7 +56,7 @@ import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 const QueryEditor = defineAsyncComponent(() => import("@/components/CodeQueryEditor.vue"));
-import { validateDashboardJson } from "@/utils/dashboard/panelValidation";
+import { unsupportedChoiceEdits, validateDashboardJson } from "@/utils/dashboard/panelValidation";
 
 export default defineComponent({
   name: "DashboardJsonEditor",
@@ -90,13 +90,19 @@ export default defineComponent({
     // Use the loading state from the parent component
     const saveJsonLoading = computed(() => props.saveJsonDashboard.isLoading.value);
 
+    // Import stays lenient; here only an unsupported value the dashboard did not already hold blocks Save.
+    const validateEdited = (json: any) => [
+      ...validateDashboardJson(t, json),
+      ...unsupportedChoiceEdits(t, json, props.dashboardData),
+    ];
+
     const handleEditorChange = (value: string) => {
       try {
         const parsedJson = JSON.parse(value);
         isValidJson.value = true;
 
         // Validate the dashboard JSON structure
-        validationErrors.value = validateDashboardJson(t, parsedJson);
+        validationErrors.value = validateEdited(parsedJson);
 
         // Check if dashboardId has been changed
         if (parsedJson.dashboardId && parsedJson.dashboardId !== props.dashboardData.dashboardId) {
@@ -126,7 +132,7 @@ export default defineComponent({
       try {
         const updatedJson = JSON.parse(jsonContent.value);
         // Validate one more time before saving
-        const errors = validateDashboardJson(t, updatedJson);
+        const errors = validateEdited(updatedJson);
 
         if (errors.length > 0) {
           // Show validation errors

@@ -1269,12 +1269,7 @@ describe("AlertCalibrationDashboard row next steps", () => {
 
   it("Review alert comes first and opens the editor at the finding's focus", async () => {
     const w = await openFailures();
-    expect(rowButtons(w)).toEqual([
-      "Review alert",
-      "Open alert",
-      enUS.brand.askAutobot,
-      "Dismiss…",
-    ]);
+    expect(rowButtons(w)).toEqual(["Review alert", "Open alert", enUS.brand.askAutobot, "Dismiss"]);
     await w.find('[data-test="alert-calibration-dashboard-review-alert"]').trigger("click");
     expect(openAlertReview).toHaveBeenCalledWith(
       w.router,
@@ -1308,7 +1303,7 @@ describe("AlertCalibrationDashboard row next steps", () => {
   it("Ask AI is absent when AI is off", async () => {
     store.state.zoConfig = { ...store.state.zoConfig, ai_enabled: false };
     const w = await openFailures();
-    expect(rowButtons(w)).toEqual(["Review alert", "Open alert", "Dismiss…"]);
+    expect(rowButtons(w)).toEqual(["Review alert", "Open alert", "Dismiss"]);
     w.unmount();
   });
 

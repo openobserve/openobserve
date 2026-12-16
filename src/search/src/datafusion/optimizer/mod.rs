@@ -25,9 +25,7 @@ pub mod utils;
 
 use std::{collections::HashMap, sync::Arc};
 
-#[cfg(feature = "enterprise")]
-use config::meta::sql::TableReferenceExt;
-use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, datafusion::request::Request};
+use config::datafusion::request::Request;
 use datafusion::{
     common::{Result, TableReference},
     execution::context::SQLOptions,
@@ -80,19 +78,13 @@ use infra::schema::get_stream_setting_index_fields;
 
 #[cfg(feature = "enterprise")]
 use crate::datafusion::optimizer::cipher::{RewriteCipherCall, RewriteCipherKey};
-#[cfg(feature = "enterprise")]
-use crate::datafusion::physical_optimizer::sdr_redact::protected_columns;
 use crate::{
     datafusion::{
         optimizer::{
             add_sort_and_limit::AddSortAndLimitRule,
-            analyzer::{
-                remove_index_fields::RemoveIndexFieldsRule, shared_subplan::MarkSharedSubplanRule,
-            },
-            like_to_str_match::RewriteLikeToStrMatch,
-            limit_join_right_side::LimitJoinRightSide,
-            rewrite_histogram::RewriteHistogram,
-            shared_subplan::StripDivergedSharedSubplanRule,
+            analyzer::shared_subplan::MarkSharedSubplanRule,
+            like_to_str_match::RewriteLikeToStrMatch, limit_join_right_side::LimitJoinRightSide,
+            rewrite_histogram::RewriteHistogram, shared_subplan::StripDivergedSharedSubplanRule,
         },
         physical_optimizer::{
             aggregate_topk::AggregateTopkRule,
@@ -101,6 +93,7 @@ use crate::{
             eliminate_aggregate::EliminateAggregateRule,
             index_optimizer::LeaderIndexOptimizerRule,
             join_reorder::JoinReorderRule,
+            leader_scan_check::LeaderScanCheckRule,
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
         },
@@ -108,16 +101,8 @@ use crate::{
     sql::Sql,
 };
 
-pub fn generate_analyzer_rules(sql: &Sql) -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
-    let mut rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> =
-        vec![Arc::new(RemoveIndexFieldsRule::new(
-            sql.columns
-                .iter()
-                .any(|(_, columns)| columns.contains(ORIGINAL_DATA_COL_NAME)),
-            sql.columns
-                .iter()
-                .any(|(_, columns)| columns.contains(ALL_VALUES_COL_NAME)),
-        ))];
+pub fn generate_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
+    let mut rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> = Vec::new();
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(MarkSharedSubplanRule::new()));
     }
@@ -269,9 +254,11 @@ pub fn generate_physical_optimizer_rules(
     // *********** custom rules ***********
     rules.push(Arc::new(JoinReorderRule::new()));
 
+    let mut has_remote_scan = false;
     for context in contexts.into_iter() {
         match context {
             PhysicalOptimizerContext::RemoteScan(context) => {
+                has_remote_scan = true;
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
@@ -294,9 +281,14 @@ pub fn generate_physical_optimizer_rules(
 
     rules.push(Arc::new(LimitPushdown::new()));
 
-    // Must be last: the shared markers are merged only after every copy is fully rewritten.
+    // Must be the last rewrite: the shared markers are merged only after every copy is rewritten.
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(SharedSubplanRule::new()));
+    }
+
+    // Must be last: it checks the plan every rewrite above produced.
+    if has_remote_scan {
+        rules.push(Arc::new(LeaderScanCheckRule::new(req.trace_id.clone())));
     }
     // ************************************
 
@@ -330,21 +322,6 @@ fn stream_index_fields(sql: &Sql) -> HashMap<TableReference, HashSet<String>> {
             .into_iter()
             .filter(|index_field| schema.contains_field(index_field))
             .collect::<HashSet<_>>();
-        // Keeps leader planning in line with the scan: the follower never indexes a redacted field.
-        #[cfg(feature = "enterprise")]
-        let idx_fields = {
-            let stream_type = stream_name.get_stream_type(sql.stream_type);
-            let name = stream_name.stream_name();
-            let protected = if sql.raw_streams.contains(stream_type, &name) {
-                Default::default()
-            } else {
-                protected_columns(&sql.org_id, stream_type, &name)
-            };
-            idx_fields
-                .into_iter()
-                .filter(|field| !protected.contains(field))
-                .collect::<HashSet<_>>()
-        };
         index_fields.insert(stream_name.clone(), idx_fields);
     }
     index_fields
@@ -427,7 +404,6 @@ mod tests {
             org_id: "default".to_string(),
             stream_type: StreamType::Logs,
             stream_names: vec![],
-            has_match_all: false,
             equal_items: Default::default(),
             columns: Default::default(),
             aliases: vec![],
@@ -435,7 +411,6 @@ mod tests {
             limit: 100,
             offset: 0,
             time_range: (0, 0),
-            group_by: vec![],
             order_by: vec![],
             histogram_interval: None,
             timezone: None,
@@ -842,6 +817,7 @@ mod tests {
         if config::get_config().search.feature_shared_cte_enabled {
             expected.push("SharedSubplanRule");
         }
+        expected.push("LeaderScanCheckRule");
         let actual = ctx
             .state()
             .physical_optimizers()

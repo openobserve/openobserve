@@ -73,10 +73,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >{{ row.name }}</span
             >
             <span
-              v-if="row.askAdmin || row.reason"
+              v-if="row.askAdmin || row.reason || row.clause"
               class="text-text-secondary min-w-0 text-xs"
               data-test="assistant-agent-option-clause"
-              >{{ row.askAdmin ? t("assistant.agent.unavailable.short") : row.reason }}</span
+              >{{
+                row.askAdmin ? t("assistant.agent.unavailable.short") : (row.reason ?? row.clause)
+              }}</span
             >
           </span>
           <template v-if="row.id === shownAgent" #icon-right>
@@ -149,12 +151,14 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 
-import { sharedAgentPolicy } from "./agentClause";
+import { agentRowClause, sharedAgentPolicy } from "./agentClause";
 
 interface Row {
   id: AgentId;
   name: I18nText;
   reason: I18nText | null;
+  /** What the agent is for; an unavailable row shows its reason instead. */
+  clause: I18nText | null;
   askAdmin: boolean;
 }
 
@@ -188,6 +192,7 @@ const rows = computed<Row[]>(() =>
       id: agent.id,
       name: agentName(agent.id, t),
       reason: agentReason(agent, refusal, t),
+      clause: agentRowClause(agent, !!sharedPolicy.value, t),
       askAdmin: refusal ? refusal === "agent_not_permitted" : isRoleLocked(agent),
     };
   }),

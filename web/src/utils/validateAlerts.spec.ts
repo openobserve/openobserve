@@ -434,7 +434,7 @@ describe("Alert Validation", () => {
       const result = validateAlert(alert, validContext);
       expect(result.isValid).toBe(false);
       expect(result.errors).toContain(
-        "Invalid conditions format. Must use either items array or or/and array",
+        'Invalid conditions format. Use a group with filterType "group", logicalOperator AND or OR and a conditions array, an items array, or an or/and array',
       );
     });
   });

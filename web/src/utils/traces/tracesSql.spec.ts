@@ -29,12 +29,12 @@ import {
   fieldHasOtherCondition,
   fieldValuesCondition,
   fieldValuesSource,
+  exactTraceId,
   filterHasSubquery,
   hasMultipleStatements,
   hasOwnCondition,
   replaceOwnCondition,
   replaceSqlIdentifier,
-  sqlJoinKeyword,
   strayKeywordBeforeWhere,
   withFieldUnits,
   isRowQuery,
@@ -44,6 +44,8 @@ import {
   openEndedPageCount,
   sqlPaging,
 } from "./tracesSql";
+import { MISSING_VALUE_KEY } from "@/components/common/fieldPanel/valueFilterExpression";
+import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 
 let parser: unknown;
 
@@ -53,6 +55,41 @@ beforeAll(async () => {
 });
 
 const info = (sql: string) => analyzeTracesSql(sql, parser);
+
+describe("exactTraceId", () => {
+  it.each([
+    ["trace_id='a9'", "a9"],
+    ["trace_id='a;b'", "a;b"],
+    ["trace_id='a--b'", "a--b"],
+    ["trace_id='a;b--c'", "a;b--c"],
+    [` "trace_id"  = 'ABC' `, "ABC"],
+    ["(trace_id = 't-1')", "t-1"],
+    ["trace_id='a''b'", "a'b"],
+  ])("extracts the single ID in %s", (filter, id) => {
+    expect(exactTraceId(filter, parser)).toBe(id);
+  });
+
+  it.each([
+    "trace_id=''",
+    "trace_id=' '",
+    "trace_id='x,y'",
+    "trace_id=123",
+    "trace_id=other_id",
+    "trace_id[0]='abc'",
+    "trace_id='x' OR trace_id='y'",
+    "trace_id='x' AND service_name='bar'",
+    "trace_id IN ('x')",
+    "trace_id LIKE 'x%'",
+    "service_name='x'",
+    "trace_id='x' LIMIT 1",
+    "trace_id='abc') ORDER BY (a",
+    "trace_id='abc' /*",
+    "trace_id='x'; SELECT 1",
+    "trace_id='x",
+  ])("leaves %s on the normal search path", (filter) => {
+    expect(exactTraceId(filter, parser)).toBeNull();
+  });
+});
 
 describe("analyzeTracesSql: top-level WHERE slice", () => {
   it("slices the WHERE of a plain query", () => {
@@ -137,6 +174,15 @@ describe("analyzeTracesSql: query features", () => {
     expect(info(`SELECT * FROM default`).stream).toBe("default");
   });
 
+  it("reads the statement inside brackets that wrap the whole text", () => {
+    const wrapped = info(`( SELECT * FROM "default" WHERE a = 1 LIMIT 5 )`);
+    expect(wrapped.isStatement).toBe(true);
+    expect(wrapped.stream).toBe("default");
+    expect(wrapped.where).toBe("a = 1");
+    expect(wrapped.limit).toBe(5);
+    expect(info(`(SELECT count(*) FROM "default") > 0`).isStatement).toBe(false);
+  });
+
   it("keeps the typed FROM clause with its alias, up to the next clause", () => {
     expect(info(`SELECT * FROM "default" AS d WHERE d.duration > 1`).fromClause).toBe(
       `"default" AS d`,
@@ -193,6 +239,18 @@ describe("analyzeTracesSql: query features", () => {
       info(`SELECT service_name, count(*) AS spans, max(duration) d FROM "a" GROUP BY service_name`)
         .selectNames,
     ).toEqual(["service_name", "spans", "d"]);
+  });
+
+  it("lists the select names that are time buckets", () => {
+    expect(
+      info(
+        `SELECT histogram(_timestamp,'1 hour') AS t, date_trunc('hour', _timestamp) AS h, date_bin(interval '5 minutes', _timestamp) AS b, '2026-11-25T18:00:00' AS lit, count(*) AS n FROM "a" GROUP BY t, h, b`,
+      ).timeBucketNames,
+    ).toEqual(["t", "h", "b"]);
+    expect(
+      info(`WITH x AS (SELECT * FROM "a") SELECT histogram(_timestamp) AS t FROM x GROUP BY t`)
+        .timeBucketNames,
+    ).toEqual([]);
   });
 
   it("lists the computed select names that read no duration or span time column", () => {
@@ -265,6 +323,13 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       keepsSubquery: false,
     });
     expect(s.dropped).toEqual(["orderBy", "limit", "offset"]);
+  });
+
+  it("reads the statement inside brackets that wrap the whole text", () => {
+    expect(set(`( SELECT * FROM "default" WHERE service_name = 'q' )`)).toMatchObject({
+      from: `"default"`,
+      where: "service_name = 'q'",
+    });
   });
 
   it("rule 2: drops a window function and QUALIFY, which the parser cannot read", () => {
@@ -429,6 +494,28 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       where: "p.service_name = 'a'",
       keepsSubquery: false,
     });
+    expect(s.dropped).toEqual(["rightWhere", "join"]);
+  });
+
+  it("rule 9 (a): names the second table's WHERE as not applied when the join is not on trace_id", () => {
+    const s = set(
+      `SELECT a.trace_id, b.service_name AS down FROM "default" a JOIN "default" b ON a.span_id = b.reference_parent_span_id WHERE b.service_name = 'payment-service' LIMIT 50`,
+    );
+    expect(s).toMatchObject({ subject: "joinLeft", where: "" });
+    expect(s.dropped).toEqual(["limit", "rightWhere", "join"]);
+  });
+
+  it("rule 9 (a): names a WHERE across both sides as not applied when the join is not on trace_id", () => {
+    const s = set(
+      `SELECT * FROM "default" p JOIN "default" c ON c.reference_parent_span_id = p.span_id WHERE p.duration > c.duration`,
+    );
+    expect(s.dropped).toEqual(["bothSidesWhere", "join"]);
+  });
+
+  it("rule 9 (a): a join with no WHERE on the second table reports the join only", () => {
+    const s = set(
+      `SELECT * FROM "default" p JOIN "default" c ON c.reference_parent_span_id = p.span_id WHERE p.service_name = 'a'`,
+    );
     expect(s.dropped).toEqual(["join"]);
   });
 
@@ -507,7 +594,7 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       where: "a.duration > 5",
       keepsSubquery: true,
     });
-    expect(s.dropped).toEqual(["join"]);
+    expect(s.dropped).toEqual(["rightWhere", "join"]);
   });
 
   it("rule 9: a join whose left CTE reads no traces stream gives that reason", () => {
@@ -661,6 +748,12 @@ describe("insertTraceIdColumn / canAddTraceId", () => {
     );
     expect(insertTraceIdColumn(`select distinct service_name from "a"`)).toBe(
       `select distinct trace_id, service_name from "a"`,
+    );
+  });
+
+  it("puts trace_id into a statement wrapped in brackets", () => {
+    expect(insertTraceIdColumn(`( (SELECT service_name FROM "a") )`)).toBe(
+      `( (SELECT trace_id, service_name FROM "a") )`,
     );
   });
 
@@ -848,18 +941,6 @@ describe("missingStreamAfterFrom", () => {
   });
 });
 
-describe("sqlJoinKeyword", () => {
-  it("finds the JOIN keyword", () => {
-    const sql = `SELECT * FROM "a" c LEFT JOIN "a" p ON c.t = p.t`;
-    const start = sql.indexOf("JOIN");
-    expect(sqlJoinKeyword(sql)).toEqual({ start, end: start + 4 });
-  });
-
-  it("returns null without a join, even in a string", () => {
-    expect(sqlJoinKeyword(`SELECT * FROM "a" WHERE x = 'join'`)).toBeNull();
-  });
-});
-
 describe("withFieldUnits", () => {
   it("adds the stored unit to the time fields' type", () => {
     expect(
@@ -988,6 +1069,13 @@ describe("insertWhereCondition", () => {
 });
 
 describe("fieldValuesCondition", () => {
+  it("writes a null cell as IS NULL alone and an empty cell as '' alone", () => {
+    expect(fieldValuesCondition("f", ["a", NULL_CELL_KEY], false)).toBe("(f = 'a' OR f IS NULL)");
+    expect(fieldValuesCondition("f", [NULL_CELL_KEY], true)).toBe("f IS NOT NULL");
+    expect(fieldValuesCondition("f", ["a", EMPTY_TEXT_KEY], false)).toBe("f IN ('a','')");
+    expect(fieldValuesCondition("n", [EMPTY_TEXT_KEY], false, "Int64")).toBe("n IS NULL");
+  });
+
   it("writes = for one value and IN for several, escaping quotes", () => {
     expect(fieldValuesCondition("service_name", ["api"], false)).toBe("service_name = 'api'");
     expect(fieldValuesCondition("service_name", ["api", "o'k"], false)).toBe(
@@ -1000,13 +1088,27 @@ describe("fieldValuesCondition", () => {
     expect(fieldValuesCondition("s", ["a", "b"], true)).toBe("s NOT IN ('a','b')");
   });
 
-  it("reads the null value as IS NULL, bracketed beside a list", () => {
-    expect(fieldValuesCondition("s", ["null"], false)).toBe("s IS NULL");
-    expect(fieldValuesCondition("s", ["null"], true)).toBe("s IS NOT NULL");
-    expect(fieldValuesCondition("s", ["a", "null"], false)).toBe("(s = 'a' OR s IS NULL)");
-    expect(fieldValuesCondition("s", ["a", "b", "null"], true)).toBe(
-      "(s NOT IN ('a','b') AND s IS NOT NULL)",
+  it("reads the blank row as IS NULL or '' on a string field, bracketed beside a list", () => {
+    const blank = MISSING_VALUE_KEY;
+    expect(fieldValuesCondition("customer", [blank], false, "Utf8")).toBe(
+      "(customer IS NULL OR customer = '')",
     );
+    expect(fieldValuesCondition("s", [blank], true)).toBe("(s IS NOT NULL AND s != '')");
+    expect(fieldValuesCondition("s", ["a", blank], false)).toBe("(s = 'a' OR s IS NULL OR s = '')");
+    expect(fieldValuesCondition("s", ["a", "b", blank], true)).toBe(
+      "(s NOT IN ('a','b') AND s IS NOT NULL AND s != '')",
+    );
+  });
+
+  it("reads the blank row as IS NULL alone on a typed field, and writes its numbers bare", () => {
+    const ref = "json_get_int(_all, 'n')";
+    expect(fieldValuesCondition(ref, [MISSING_VALUE_KEY], false, "Int64")).toBe(`${ref} IS NULL`);
+    expect(fieldValuesCondition(ref, ["5", "-1.5"], false, "Int64")).toBe(`${ref} IN (5,-1.5)`);
+    expect(fieldValuesCondition("ok", ["true"], false, "Boolean")).toBe("ok = 'true'");
+  });
+
+  it("treats the text null as a value", () => {
+    expect(fieldValuesCondition("s", ["null"], false)).toBe("s = 'null'");
   });
 
   it("is empty with no values", () => {
@@ -1137,6 +1239,11 @@ describe("withAllFieldRefs", () => {
     expect(withAllFieldRefs("http_status_code is null", new Map())).toBe(
       "http_status_code is null",
     );
+  });
+
+  it("reads a quoted _all field name through its json_get expression too", () => {
+    const order = new Map([["order", "json_get_str(_all, 'order')"]]);
+    expect(withAllFieldRefs(`"order" = 'o2'`, order)).toBe("json_get_str(_all, 'order') = 'o2'");
   });
 });
 

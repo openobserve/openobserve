@@ -159,7 +159,7 @@ import {
   switchVisibility,
   type ShareForm,
 } from "./chatShare";
-import { shareCreateRefusal } from "./shareRefusal";
+import { orgPolicyRefused, shareCreateRefusal } from "./shareRefusal";
 import { denyShare } from "./useQuickShare";
 
 const COPIED_MS = 2_000;
@@ -244,7 +244,7 @@ async function create(): Promise<void> {
     if (done) flashCopied();
     emit("created", share, done);
   } catch (err) {
-    if (statusOfError(err) === 403) {
+    if (statusOfError(err) === 403 && !orgPolicyRefused(err)) {
       denyShare(props.org);
       toast({ variant: "error", message: t("assistant.share.forbidden") });
       return;

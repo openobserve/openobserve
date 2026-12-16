@@ -186,7 +186,7 @@ pub async fn list_datasets(
     .await
     {
         Ok(list) => list,
-        Err(err) => return MetaHttpResponse::forbidden(err.to_string()),
+        Err(err) => return openobserve_core::authz::unavailable::list_error_response(&err),
     };
     match datasets::list(&org_id).await {
         Ok(datasets) => {
@@ -545,7 +545,7 @@ pub async fn delete_dataset_item(
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn import_dataset_items(
     Path((org_id, dataset_id)): Path<(String, String)>,
@@ -643,7 +643,7 @@ pub async fn push_annotation_queue_item_to_dataset(
     .await
     {
         Ok(list) => list,
-        Err(err) => return MetaHttpResponse::forbidden(err.to_string()),
+        Err(err) => return openobserve_core::authz::unavailable::list_error_response(&err),
     };
     if !is_ofga_object_visible(
         &org_id,

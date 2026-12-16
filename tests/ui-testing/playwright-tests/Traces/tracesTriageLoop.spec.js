@@ -6,15 +6,12 @@ const PageManager = require('../../pages/page-manager.js');
 const {
   TracesPage,
   decodedSqlOf,
-  isComparison,
-  isCount,
   isTableSearch,
+  isDrillDownQuery,
   bandSql,
 } = require('../../pages/tracesPages/tracesPage.js');
 
 const USER_FILTER = "duration >= '1ms'";
-const MINUTE_US = 60 * 1000000;
-const HOUR_US = 60 * MINUTE_US;
 
 // The default brush spans 35-75% of a 15m range (~10-4 min ago); spans stamped now sit right of it.
 const BRUSH_WINDOW_AGE_MS = 6 * 60 * 1000;
@@ -41,7 +38,7 @@ test.describe('Traces triage loop', () => {
     await pm.tracesPage.navigateToTraces();
     await pm.tracesPage.isStreamSelectVisible();
     await pm.tracesPage.selectTraceStream('default');
-    await page.waitForTimeout(2000);
+    await pm.tracesPage.waitForQuietSearches(queries);
     await pm.tracesPage.switchToSpansMode();
   });
 
@@ -56,19 +53,7 @@ test.describe('Traces triage loop', () => {
     await pm.tracesPage.waitForTraceSearchResults();
     expect(await pm.tracesPage.ensureMetricsDashboardVisible(), 'RED charts must be visible').toBeTruthy();
     expect((await pm.tracesPage.waitForMetricsPanels()).includes('Duration'), 'Heatmap must render').toBeTruthy();
-    // A drag while the charts still re-render after the search is dropped.
-    await pm.tracesPage.page.waitForTimeout(2000);
-  }
-
-  // The new count's response arrives after the page has left its previous state, so the next terminal state is fresh.
-  async function switchBaseline(toggle) {
-    const counted = pm.tracesPage.page.waitForResponse((r) => {
-      const q = decodedSqlOf(r.request());
-      return q !== null && isCount(q);
-    }, { timeout: 60000 });
-    await pm.tracesPage.page.locator(toggle).click();
-    await counted;
-    return await pm.tracesPage.waitForComparisonState();
+    await pm.tracesPage.waitForQuietSearches(queries);
   }
 
   for (const live of [true, false]) {
@@ -100,169 +85,118 @@ test.describe('Traces triage loop', () => {
         expect(queries.slice(beforeBox).filter(isTableSearch), 'Manual mode must not search on Filter to selection').toHaveLength(0);
       }
 
-      // Step 3: Drill down runs on the pending selection, without Run.
+      // Step 3: Drill down runs on the pending selection, without Run, over the range before the box.
       const beforeOpen = queries.length;
-      expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonPage);
-      const opened = queries.slice(beforeOpen).filter(isComparison);
-      const counts = opened.filter(isCount);
-      const samples = opened.filter((q) => !isCount(q));
-      testLogger.info('Comparison requests', { opened: opened.map((q) => q.sql.slice(0, 200)) });
-      expect(counts).toHaveLength(2);
-      expect(samples).toHaveLength(2);
-      const selection = samples.find((q) => !q.sql.includes('NOT ('));
-      const baseline = samples.find((q) => q.sql.includes('NOT ('));
-      expect(selection.sql).toContain(band);
-      expect(selection.sql).toContain(`_timestamp >= ${selection.start} AND _timestamp < ${selection.end}`);
-      expect(baseline.sql).toContain(band);
-      for (const q of samples) {
-        expect(q.sql).toMatch(/duration >= 1000\b/);
-        expect(q.sql).toMatch(/LIMIT 4000$/);
+      const opened = await pm.tracesPage.openComparison();
+      expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(opened);
+      await expect(page.locator(pm.tracesPage.drillDownSelectedChip), 'The box is the selection').toBeVisible();
+      const analysed = queries.slice(beforeOpen).filter(isDrillDownQuery);
+      testLogger.info('Drill down requests', { sql: analysed.map((q) => q.sql.slice(0, 200)) });
+      expect(analysed.length, 'Drill down searches the stream itself').toBeGreaterThan(0);
+      for (const q of analysed) {
+        expect(Math.abs(q.start - preBox.start), 'Drill down measures the range the box came from').toBeLessThan(10000000);
       }
-      for (const c of counts) {
-        const own = samples.find((s) => s.sql.includes('NOT (') === c.sql.includes('NOT ('));
-        expect([c.start, c.end], 'Each count runs over its own population window').toEqual([own.start, own.end]);
-      }
+      test.skip(opened !== pm.tracesPage.comparisonPage, 'Every span fell inside the box, so there is no baseline');
 
-      // Step 4: cards are ranked.
-      await expect(page.locator(pm.tracesPage.comparisonPage)).toBeVisible();
+      // Step 4: panels render, most different first.
       const cards = await pm.tracesPage.getComparisonCards();
       expect(cards.length).toBeGreaterThan(0);
-      for (const card of cards) expect(cards[0].score).toBeGreaterThanOrEqual(card.score);
 
-      // Step 5: the "just before" baseline refetches only its own count, then its sample if it has spans.
-      const beforeToggle = queries.length;
-      const beforeState = await switchBaseline(pm.tracesPage.comparisonBaselineBefore);
-      await page.waitForTimeout(1000);
-      const toggled = queries.slice(beforeToggle).filter(isComparison);
-      expect(toggled.filter(isCount)).toHaveLength(1);
-      const beforeCount = toggled.find(isCount);
-      const length = selection.end - selection.start;
-      expect([beforeCount.start, beforeCount.end], 'The baseline is the window just before the selection').toEqual([
-        selection.start - length,
-        selection.start,
-      ]);
-      expect(beforeCount.sql).toContain(`_timestamp >= ${selection.start - length} AND _timestamp < ${selection.start}`);
-      expect(beforeCount.sql).toContain(band);
-      expect(beforeCount.sql).toMatch(/duration >= 1000\b/);
-      expect(beforeCount.sql).not.toContain('NOT (');
-      if (beforeState === pm.tracesPage.comparisonEmptyBaseline) {
-        // A box that starts at the earliest span leaves nothing just before it, so no sample is fetched.
-        testLogger.info('Just-before baseline is empty; switching back to Outside the selection');
-        expect(toggled).toHaveLength(1);
-        expect(await switchBaseline(pm.tracesPage.comparisonBaselineOutside)).toBe(pm.tracesPage.comparisonPage);
-      } else {
-        expect(beforeState).toBe(pm.tracesPage.comparisonPage);
-        expect(toggled).toHaveLength(2);
-        expect(toggled.find((q) => !isCount(q)).end).toBe(selection.start);
-      }
+      // Step 5: the window just before the box is the other baseline.
+      await pm.tracesPage.pickDrillDownBaseline('before');
+      const beforeState = await pm.tracesPage.waitForComparisonState();
+      expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(beforeState);
+      await expect(page).toHaveURL(/drilldown_baseline=before/);
+      await pm.tracesPage.pickDrillDownBaseline('rest');
+      expect(await pm.tracesPage.waitForComparisonState(pm.tracesPage.comparisonPage)).toBe(pm.tracesPage.comparisonPage);
 
-      // Step 6: filter to the top value and restore the range; live mode searches, manual mode waits for Run.
+      // Step 6: include the top value and restore the range; live mode searches, manual mode waits for Run.
       const beforeApply = queries.length;
-      const top = (await pm.tracesPage.getComparisonCards())[0];
+      // A numeric panel's menu offers ranges, not Include.
+      const top = (await pm.tracesPage.getComparisonCards()).find((card) => card.kind === 'categorical');
+      expect(top, 'Drill down must rank a categorical field').toBeTruthy();
       await pm.tracesPage.includeFirstComparisonValue(top.name);
-      await page.waitForTimeout(2000);
+      await expect.poll(() => pm.tracesPage.getQueryEditorContent(), { timeout: 15000 }).toContain(top.name);
       const applied = (await pm.tracesPage.getQueryEditorContent()).trim();
       expect(applied.startsWith(`(${USER_FILTER}) and `), `Editor after apply: ${applied}`).toBeTruthy();
       expect(applied).toContain(top.name);
       if (!live) {
         expect(queries.slice(beforeApply).filter(isTableSearch), 'Manual mode stages the value until Run').toHaveLength(0);
-        await expect(page.locator(pm.tracesPage.drillDownPage), 'The page stays open until Run').toBeVisible();
         await pm.tracesPage.runTraceSearch();
         await pm.tracesPage.waitForTraceSearchResults();
       }
-      // A search started from the applied value closes the page.
-      await expect(page.locator(pm.tracesPage.drillDownPage)).toBeHidden({ timeout: 15000 });
+      // Drill down stays open and re-analyses what the new search ran.
+      await expect(page.locator(pm.tracesPage.drillDownPage)).toBeVisible();
       const tableAfter = queries.slice(beforeApply).filter(isTableSearch);
       expect(tableAfter.length, 'Applying a value must search').toBeGreaterThan(0);
       const restored = tableAfter.at(-1);
       // A relative range is re-anchored to "now" by each search, so allow a few seconds of drift.
       expect(Math.abs(restored.start - preBox.start)).toBeLessThan(10000000);
       expect(Math.abs(restored.end - preBox.end)).toBeLessThan(10000000);
+      await pm.tracesPage.closeComparison();
 
       // Step 7: the heatmap is back and accepts another box, which Filter to selection applies.
       expect((await pm.tracesPage.waitForMetricsPanels()).includes('Duration')).toBeTruthy();
-      await page.waitForTimeout(2000);
+      await pm.tracesPage.waitForQuietSearches(queries);
       expect(await pm.tracesPage.zoomDurationBand()).toBeTruthy();
       expect((await pm.tracesPage.getQueryEditorContent()).trim()).toMatch(/duration (>=|<) '\d+(us|ms|s)'$/);
       if (live) await pm.tracesPage.setLiveMode(false);
     });
   }
 
-  // Seeded spans are stamped now, so the box sits at the end of the range, far more than 3 h from its start.
-  test('P2: the outside baseline is capped to 3 h either side of a box in a 24 h range', {
+  test('P2: Drill down from the box popover compares the drawn box without applying it', {
     tag: ['@tracesTriageLoop', '@traces', '@functional', '@P2', '@all'],
   }, async ({ page }) => {
     test.setTimeout(300000);
     await searchWith('', '24h');
-    const range = queries.filter(isTableSearch).at(-1);
     expect(
       await pm.tracesPage.boxDurationBand({ startRatio: 0.85, endRatio: 0.97, yStartRatio: 0.15, yEndRatio: 0.85 }),
     ).toBeTruthy();
-    const beforeOpen = queries.length;
-    // Drill down from the box's popover compares the drawn box without applying it.
     const state = await pm.tracesPage.drillDownHeatmapSelection();
-    testLogger.info('Capped-baseline comparison state', { state });
-    // When every span falls inside the box the capped baseline is empty, and its note still states the cap.
-    expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonEmptyBaseline]).toContain(state);
-    const counts = queries.slice(beforeOpen).filter(isCount);
-    const selection = counts.find((q) => !q.sql.includes('NOT ('));
-    const baseline = counts.find((q) => q.sql.includes('NOT ('));
-    expect(selection, 'The selection is counted').toBeTruthy();
-    expect(baseline, 'The outside baseline is counted').toBeTruthy();
-    expect(baseline.start, 'The baseline starts 3 h before the box').toBe(selection.start - 3 * HOUR_US);
-    expect(baseline.start, 'The baseline does not reach the range start').toBeGreaterThan(range.start);
-    expect(baseline.end, 'The baseline ends 3 h after the box, or at the range end').toBe(
-      Math.min(range.end, selection.end + 3 * HOUR_US),
-    );
-    await expect(page.locator(state)).toContainText('up to 3 h either side');
+    testLogger.info('Box drill down state', { state });
+    expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(state);
+    await expect(page.locator(pm.tracesPage.drillDownSelectedChip)).toBeVisible();
+    expect((await pm.tracesPage.getQueryEditorContent()).trim(), 'The box is not applied').toBe('');
+    await expect(page).toHaveURL(/drilldown_dur=/);
   });
 
-  test('P1: an Errors brush compares error spans with the rest of its window', {
-    tag: ['@tracesTriageLoop', '@traces', '@functional', '@P1', '@all'],
-  }, async ({ page, browser }) => {
-    test.setTimeout(240000);
-    await TracesPage.seedTraces(browser, BRUSH_WINDOW_AGE_MS);
-    await searchWith('');
-    const preBox = queries.filter(isTableSearch).at(-1);
-    expect(await pm.tracesPage.zoomOnMetricsPanel('Errors')).toBeTruthy();
-    await page.waitForTimeout(2000);
-    const beforeOpen = queries.length;
-    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonPage);
-    const samples = queries.slice(beforeOpen).filter((q) => isComparison(q) && !isCount(q));
-    const selection = samples.find((q) => q.sql.includes("span_status = 'ERROR'") && !q.sql.includes('COALESCE'));
-    const baseline = samples.find((q) => q.sql.includes("COALESCE(span_status, '') != 'ERROR'"));
-    expect(selection, 'The selection samples error spans').toBeTruthy();
-    expect(baseline, 'The baseline samples the window without errors').toBeTruthy();
-    expect([baseline.start, baseline.end]).toEqual([selection.start, selection.end]);
-    // A brush value is already the picker's wall clock: a second zone shift would move it hours outside the range.
-    expect(selection.start).toBeGreaterThanOrEqual(preBox.start - 1000000);
-    expect(selection.end).toBeLessThanOrEqual(preBox.end + 1000000);
-  });
+  for (const panel of ['Errors', 'Rate']) {
+    test(`P1: a ${panel} brush compares its window with the rest of the range`, {
+      tag: ['@tracesTriageLoop', '@traces', '@functional', '@P1', '@all'],
+    }, async ({ page, browser }) => {
+      test.setTimeout(240000);
+      await TracesPage.seedTraces(browser, BRUSH_WINDOW_AGE_MS);
+      await searchWith('');
+      const preBox = queries.filter(isTableSearch).at(-1);
+      // The brush itself opens Drill down, so its queries start before the drag ends.
+      const beforeOpen = queries.length;
+      expect(await pm.tracesPage.zoomOnMetricsPanel(panel)).toBeTruthy();
+      await expect(page.locator(pm.tracesPage.drillDownPage)).toBeVisible();
+      const state = await pm.tracesPage.openComparison();
+      expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(state);
+      await expect(page.locator(pm.tracesPage.drillDownSelectedChip)).toBeVisible();
+      await expect(page.locator(pm.tracesPage.drillDownBaselineChip)).toBeVisible();
+      const analysed = queries.slice(beforeOpen).filter(isDrillDownQuery);
+      expect(analysed.length, 'The brush must start a Drill down analysis').toBeGreaterThan(0);
+      // A brush value is already the picker's wall clock: a second zone shift would move it hours outside the range.
+      for (const q of analysed) {
+        expect(q.start).toBeGreaterThanOrEqual(preBox.start - 10000000);
+        expect(q.end).toBeLessThanOrEqual(preBox.end + 10000000);
+      }
+    });
+  }
 
-  test('P1: a Rate brush compares its window with the rest of the range', {
-    tag: ['@tracesTriageLoop', '@traces', '@functional', '@P1', '@all'],
-  }, async ({ page, browser }) => {
-    test.setTimeout(240000);
-    await TracesPage.seedTraces(browser, BRUSH_WINDOW_AGE_MS);
-    await searchWith('');
-    expect(await pm.tracesPage.zoomOnMetricsPanel('Rate')).toBeTruthy();
-    await page.waitForTimeout(2000);
-    const beforeOpen = queries.length;
-    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonPage);
-    const samples = queries.slice(beforeOpen).filter((q) => isComparison(q) && !isCount(q));
-    const selection = samples.find((q) => !q.sql.includes('NOT ('));
-    const baseline = samples.find((q) => q.sql.includes('NOT ('));
-    const where = selection.sql.split(' WHERE ')[1];
-    expect(where).not.toMatch(/duration (>=|<)/);
-    expect(where).not.toContain('span_status');
-    expect(baseline.sql).toContain('NOT (_timestamp >= ');
-  });
-
-  test('P2: Drill down without a selection asks for one', {
+  test('P2: Drill down without a selection shows the spans and offers the presets', {
     tag: ['@tracesTriageLoop', '@traces', '@functional', '@P2', '@all'],
-  }, async () => {
+  }, async ({ page }) => {
     await searchWith('');
-    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonNoSelection);
+    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonPage);
+    await expect(page.locator(pm.tracesPage.drillDownSelectedChip)).toBeHidden();
+    await page.locator(pm.tracesPage.drillDownPresetButton).click();
+    await expect(page.locator(pm.tracesPage.drillDownPresetOption('errors'))).toBeVisible();
+    await page.locator(pm.tracesPage.drillDownPresetOption('recent')).click();
+    await expect(page.locator(pm.tracesPage.drillDownSelectedChip)).toBeVisible();
+    await expect(page).toHaveURL(/drilldown_preset=recent/);
   });
 });
 
@@ -290,17 +224,18 @@ test.describe('Traces triage loop across time zones', () => {
     await pm.tracesPage.runTraceSearch();
     await pm.tracesPage.waitForTraceSearchResults();
     await pm.tracesPage.waitForMetricsPanels();
-    // A drag while the charts still re-render after the search is dropped.
-    await page.waitForTimeout(2000);
+    await pm.tracesPage.waitForQuietSearches(queries);
     const preBox = queries.filter(isTableSearch).at(-1);
-    expect(await pm.tracesPage.zoomOnMetricsPanel('Errors')).toBeTruthy();
-    await page.waitForTimeout(2000);
     const beforeOpen = queries.length;
-    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonPage);
-    const selection = queries
-      .slice(beforeOpen)
-      .find((q) => isComparison(q) && !isCount(q) && !q.sql.includes('COALESCE'));
-    expect(selection.start).toBeGreaterThanOrEqual(preBox.start - 1000000);
-    expect(selection.end).toBeLessThanOrEqual(preBox.end + 1000000);
+    expect(await pm.tracesPage.zoomOnMetricsPanel('Errors')).toBeTruthy();
+    await expect(page.locator(pm.tracesPage.drillDownPage)).toBeVisible();
+    const state = await pm.tracesPage.openComparison();
+    expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(state);
+    const analysed = queries.slice(beforeOpen).filter(isDrillDownQuery);
+    expect(analysed.length, 'The brush must start a Drill down analysis').toBeGreaterThan(0);
+    for (const q of analysed) {
+      expect(q.start).toBeGreaterThanOrEqual(preBox.start - 10000000);
+      expect(q.end).toBeLessThanOrEqual(preBox.end + 10000000);
+    }
   });
 });

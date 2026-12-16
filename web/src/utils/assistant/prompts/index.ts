@@ -41,6 +41,11 @@ export { buildRegexFieldPrompt, regexFieldChip, type RegexFieldInput } from "./l
 export { buildQueryErrorPrompt, errorPlainText, type QueryErrorInput } from "./logs";
 export { buildEmptyResultPrompt, type EmptyResultInput } from "./logs";
 export { buildNoStreamPrompt, type NoStreamInput } from "./logs";
+export {
+  buildDrillDownExplainPrompt,
+  type DrillDownExplainInput,
+  type DrillDownFindingInput,
+} from "./logs";
 export { buildTracePrompt, type TraceInput } from "./traces";
 export { MAX_SPAN_ATTRIBUTES, buildSpanPrompt, spanHasError, type SpanInput } from "./traces";
 export { buildTracingQueryPrompt, buildTracingSetupPrompt, type TracingQueryInput } from "./traces";

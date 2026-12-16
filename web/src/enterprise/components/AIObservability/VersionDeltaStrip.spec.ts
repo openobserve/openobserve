@@ -129,6 +129,19 @@ describe("VersionDeltaStrip", () => {
     );
   });
 
+  it("tags only the small-sample metric as indicative, beside its delta and baseline", () => {
+    const r = result([
+      metric({ key: "p95", a: 1000, b: 1200, deltaPct: 20, verdict: "insufficient", ci: null }),
+      metric({ key: "cost", a: 0.05, b: 0.06, deltaPct: 20, verdict: "higher", ci: null }),
+    ]);
+    const wrapper = mountStrip(r);
+    const p95 = wrapper.get('[data-test="version-delta-strip-delta-p95"]');
+    expect(p95.text()).toContain("+20.0%");
+    expect(p95.get('[data-test="version-delta-strip-indicative-p95"]').text()).toBe("indicative");
+    expect(p95.classes()).toContain("text-error-600");
+    expect(wrapper.find('[data-test="version-delta-strip-indicative-cost"]').exists()).toBe(false);
+  });
+
   it("a rise from a zero baseline (0% → 37.5% errors) reads as worse, not neutral", () => {
     const r = result([
       metric({ key: "errorRate", a: 0, b: 0.375, deltaPct: null, verdict: "nochange", ci: null }),
@@ -192,6 +205,22 @@ describe("VersionDeltaStrip", () => {
     const wrapper = mountStrip(r);
     const tooltip = wrapper.find('[data-test="version-delta-strip-delta-errorRate"] .o-tooltip');
     expect(tooltip.attributes("data-content")).toContain("regressed");
+  });
+
+  it("keeps the sign of a negative cost bound in the confidence range", () => {
+    const r = result([
+      metric({
+        key: "cost",
+        a: 0.06,
+        b: 0.05,
+        deltaPct: 20,
+        verdict: "higher",
+        ci: { delta: 0.01, lower: -0.02, upper: 0.04, straddlesZero: true },
+      }),
+    ]);
+    const tooltip = mountStrip(r).find('[data-test="version-delta-strip-delta-cost"] .o-tooltip');
+    expect(tooltip.attributes("data-content")).toContain("-$0.02");
+    expect(tooltip.attributes("data-content")).toContain("$0.04");
   });
 
   it("renders one cell per metric in result.metrics", () => {

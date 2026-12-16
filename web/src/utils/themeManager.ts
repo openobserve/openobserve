@@ -37,6 +37,12 @@ interface ThemeStoreLike {
   state: {
     theme?: string;
     tempThemeColors?: { light?: string | null; dark?: string | null };
+    organizationData?: {
+      organizationSettings?: {
+        light_mode_theme_color?: string | null;
+        dark_mode_theme_color?: string | null;
+      };
+    };
   };
 }
 
@@ -68,6 +74,10 @@ export const applyThemeForMode = (mode: ThemeMode, store: ThemeStoreLike): Resol
     appliedThemeName: localStorage.getItem(keys.appliedName),
     customColor: localStorage.getItem(keys.color),
     customSemanticColors: parseSemantic(localStorage.getItem(keys.semantic)),
+    orgColor:
+      mode === "dark"
+        ? store.state.organizationData?.organizationSettings?.dark_mode_theme_color
+        : store.state.organizationData?.organizationSettings?.light_mode_theme_color,
   });
 
   applyThemeColors(resolved.themeColor, mode, resolved.isDefault, resolved.semanticColors);

@@ -37,6 +37,8 @@ export interface AssistantServerConfig {
   aiEnabled: boolean;
   rbacEnabled: boolean;
   persistence: boolean;
+  /** Deployment-wide chat sharing; off hides every share control while history keeps working. */
+  sharing: boolean;
   publicLinks: boolean;
   publicMaxExpiryDays: number;
   rcaEnabled: boolean;
@@ -342,6 +344,7 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
     canShare,
     canShareRead: resolveShareRead(input),
     persistence,
+    sharing: !!config?.sharing,
     publicLinks: !!config?.publicLinks,
     publicMaxExpiryDays: config?.publicMaxExpiryDays ?? 0,
     isAdmin: input.isOrgAdmin === true || ADMIN_ROLES.has(input.role),
@@ -370,7 +373,7 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
   if (toolsets.length) capability.toolsets = toolsets;
   if (gate !== "available") return capability;
   if (!persistence) capability.reasonCode = "local_only";
-  else if (canShare === "no") capability.reasonCode = "no_share";
+  else if (capability.sharing && canShare === "no") capability.reasonCode = "no_share";
   return capability;
 }
 

@@ -55,6 +55,24 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+describe("AssistantChipPopover: placement (#39)", () => {
+  it("keeps the popover inside the assistant's panel, never past its edge", async () => {
+    const panel = document.createElement("div");
+    panel.setAttribute("data-assistant-root", "");
+    document.body.append(panel);
+    const anchor = document.createElement("span");
+    panel.append(anchor);
+    const wrapper = mount(AssistantChipPopover, {
+      props: { chip: ROW, open: true, anchor },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const popover = wrapper.findComponent({ name: "OPopover" });
+    expect(popover.props("collisionBoundary")).toBe(panel);
+    expect(popover.props("contentClass")).toContain("max-w-(--reka-popper-available-width)");
+  });
+});
+
 describe("AssistantChipPopover: withheld at the data level", () => {
   it("names the org's data level and where admins change it", async () => {
     const { popover } = await open({

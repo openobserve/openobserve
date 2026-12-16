@@ -119,10 +119,18 @@ pub async fn get_views_list_only(org_id: &str) -> Result<ViewsWithoutData, Error
 /// Delete a saved view id associated with an org-id
 // pub async fn delete_view(org_id: &str, view_id: &str) -> Result<View, Error>
 // {
-pub async fn delete_view(org_id: &str, view_id: &str) -> Result<(), Error> {
+pub async fn delete_view(org_id: &str, view_id: &str) -> Result<bool, Error> {
     let key = format!("{SAVED_VIEWS_KEY_PREFIX}/{org_id}/{view_id}");
+    if infra::db::get_db()
+        .await
+        .get_with_revision_primary(&key)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
     db::delete(&key, false, db::NO_NEED_WATCH, None).await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn view_exists_with_name(org_id: &str, view_name: &str, view_type: &str) -> Option<String> {

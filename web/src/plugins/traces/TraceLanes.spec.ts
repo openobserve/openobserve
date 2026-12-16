@@ -31,8 +31,9 @@ vi.mock("vuex", () => ({
     },
   }),
 }));
+const accessState = vi.hoisted(() => ({ value: { allowed: true, visible: true } }));
 vi.mock("@/composables/useLockedAffordance", () => ({
-  useLockedAffordance: () => computed(() => ({ allowed: true })),
+  useLockedAffordance: () => computed(() => accessState.value),
 }));
 vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
   useEnterpriseUpgradeDialog: () => ({ open: vi.fn() }),
@@ -83,10 +84,29 @@ const mountLanes = (spanList = spans()) =>
 
 describe("TraceLanes", () => {
   beforeEach(() => {
+    accessState.value = { allowed: true, visible: true };
     findRelatedTelemetry.mockReset();
     search.mockReset();
     metricsQueryRange.mockReset();
     metricsQuery.mockReset();
+  });
+
+  it("shows the locked row where the feature is offered but not entitled", async () => {
+    accessState.value = { allowed: false, visible: true };
+    const wrapper = mountLanes();
+    await flushPromises();
+    expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(true);
+    expect(findRelatedTelemetry).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing where the feature is hidden", async () => {
+    accessState.value = { allowed: false, visible: false };
+    const wrapper = mountLanes();
+    await flushPromises();
+    expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="trace-lanes"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="trace-lanes-empty"]').exists()).toBe(false);
+    expect(findRelatedTelemetry).not.toHaveBeenCalled();
   });
 
   it("says so in one row when nothing correlates", async () => {
@@ -131,10 +151,14 @@ describe("TraceLanes", () => {
     expect(sqls.some((sql) => sql.endsWith("DESC"))).toBe(true);
     expect(search.mock.calls.every(([arg]) => arg.query.query.size === 100)).toBe(true);
     expect(wrapper.findAll('[data-test="trace-lane-log-tick"]')).toHaveLength(2);
-    expect(findRelatedTelemetry.mock.calls[0][4]).toEqual({
-      start: (START_S - 300) * 1_000_000,
-      end: (START_S + 300) * 1_000_000,
-    });
+    // The span sidebar asks over the same window with the same options, so one answer serves both.
+    expect(findRelatedTelemetry.mock.calls[0].slice(4)).toEqual([
+      {
+        start: Math.floor((START_S * S) / 1000) - 300_000_000,
+        end: Math.floor((END_S * S) / 1000) + 300_000_000,
+      },
+      { orByName: true },
+    ]);
   });
 
   it("shows the restart inside the axis when the scrape grid puts the rise after the spans", async () => {

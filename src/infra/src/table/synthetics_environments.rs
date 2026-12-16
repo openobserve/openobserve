@@ -13,23 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::{secret_store::env_incarnation, synthetics_variables::GLOBAL_ENVIRONMENT_NAME};
+use config::meta::synthetics_variables::GLOBAL_ENVIRONMENT_NAME;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set,
-    SqlErr, TransactionTrait, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set, SqlErr,
+    TransactionTrait, sea_query::Expr,
 };
 
-use super::{
-    entity::synthetics_environments::{ActiveModel, Column, Entity, Model},
-    org_secret_values,
-    secret_store_job_markers::{self, ALL_ORGS, FILL_ENV_INCARNATION},
-    synthetics_env_retired, synthetics_variables,
-};
+use super::entity::synthetics_environments::{ActiveModel, Column, Entity, Model};
 use crate::errors::{self, DbError, Error};
-
-/// Rows per commit of the incarnation fill.
-pub const FILL_PAGE_ROWS: u64 = 200;
-const FILL_LOCK_KEY: &str = "/secret_store/maint/fill_env_incarnation";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntheticsEnvironmentRecord {
@@ -44,9 +35,10 @@ pub struct SyntheticsEnvironmentRecord {
 }
 
 impl SyntheticsEnvironmentRecord {
-    /// Derived from immutable fields, so it equals the stored column whether or not the fill ran.
-    pub fn incarnation(&self) -> String {
-        env_incarnation(&self.org_id, &self.id, self.created_at)
+    /// The OpenFGA object id: the environment id, which never changes and never clashes, so a
+    /// renamed loser keeps its grants. The global environment keeps the shared `global` object.
+    pub fn fga_key(&self) -> &str {
+        fga_key(&self.id, self.is_global)
     }
 
     fn to_active_model(&self) -> ActiveModel {
@@ -59,7 +51,6 @@ impl SyntheticsEnvironmentRecord {
             is_global: Set(self.is_global),
             created_at: Set(self.created_at),
             updated_at: Set(self.updated_at),
-            incarnation: Set(self.incarnation()),
         }
     }
 }
@@ -79,49 +70,37 @@ impl From<Model> for SyntheticsEnvironmentRecord {
     }
 }
 
+/// [`SyntheticsEnvironmentRecord::fga_key`] for callers that hold only the id and the flag.
+pub fn fga_key(id: &str, is_global: bool) -> &str {
+    if is_global {
+        GLOBAL_ENVIRONMENT_NAME
+    } else {
+        id
+    }
+}
+
 /// The global environment's id, derived from the org so every region and node mints the same row.
 pub fn global_environment_id(org_id: &str) -> String {
     format!("{GLOBAL_ENVIRONMENT_NAME}_{org_id}")
 }
 
-/// Deterministic per `(org, name)`; `/` fits neither an org id (a URL segment) nor a name.
-pub fn environment_id(org_id: &str, name: &str) -> String {
-    format!("{org_id}/{name}")
+/// The id for a new environment: a random KSUID, so a recreated name never reuses an old id.
+/// Rows made before this keep their `{org_id}/{name}` id; both forms are opaque.
+pub fn new_environment_id() -> String {
+    config::ider::ksuid()
 }
 
-pub async fn add<C: TransactionTrait>(
+pub async fn add<C: ConnectionTrait>(
     conn: &C,
-    record: &mut SyntheticsEnvironmentRecord,
+    record: &SyntheticsEnvironmentRecord,
 ) -> Result<(), errors::Error> {
-    let txn = conn.begin().await?;
-    // A concurrent delete may still own the id. Acquire it before reading that delete's watermark.
-    Entity::insert(record.to_active_model())
-        .exec(&txn)
-        .await
-        .map_err(|e| match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => duplicate_name(&record.name),
-            _ => e.into(),
-        })?;
-    let mut created_at = record.created_at;
-    if let Some(retired) = synthetics_env_retired::get_in(&txn, &record.org_id, &record.id).await?
-        && created_at <= retired.retired_created_at
-    {
-        created_at = retired
-            .retired_created_at
-            .checked_add(1)
-            .ok_or_else(|| Error::Message("environment creation timestamp exhausted".into()))?;
-        let incarnation = env_incarnation(&record.org_id, &record.id, created_at);
-        Entity::update_many()
-            .col_expr(Column::CreatedAt, Expr::value(created_at))
-            .col_expr(Column::Incarnation, Expr::value(incarnation))
-            .filter(Column::OrgId.eq(&record.org_id))
-            .filter(Column::Id.eq(&record.id))
-            .exec(&txn)
-            .await?;
+    match Entity::insert(record.to_active_model()).exec(conn).await {
+        Ok(_) => Ok(()),
+        Err(e) => match e.sql_err() {
+            Some(SqlErr::UniqueConstraintViolation(_)) => Err(duplicate_name(&record.name)),
+            _ => Err(Error::DbError(DbError::SeaORMError(e.to_string()))),
+        },
     }
-    txn.commit().await?;
-    record.created_at = created_at;
-    Ok(())
 }
 
 pub async fn get_by_id<C: ConnectionTrait>(
@@ -129,7 +108,9 @@ pub async fn get_by_id<C: ConnectionTrait>(
     org_id: &str,
     id: &str,
 ) -> Result<Option<SyntheticsEnvironmentRecord>, errors::Error> {
-    Ok(environment_by_id(org_id, id)
+    Ok(Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
         .one(conn)
         .await?
         .map(SyntheticsEnvironmentRecord::from))
@@ -183,6 +164,20 @@ pub async fn get_by_name<C: ConnectionTrait>(
         .map(SyntheticsEnvironmentRecord::from))
 }
 
+/// Every org's environments, for one-off passes such as the OpenFGA id migration.
+pub async fn list_all<C: ConnectionTrait>(
+    conn: &C,
+) -> Result<Vec<SyntheticsEnvironmentRecord>, errors::Error> {
+    Ok(Entity::find()
+        .order_by_asc(Column::OrgId)
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(SyntheticsEnvironmentRecord::from)
+        .collect())
+}
+
 pub async fn list<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -197,45 +192,114 @@ pub async fn list<C: ConnectionTrait>(
         .collect())
 }
 
+/// Edits the description. The name is never written: names do not change after create, and a
+/// loser rename that a replicated put made after the caller read the row must stay. Returns the
+/// stored row, or `None` if the environment is gone.
 pub async fn update<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     id: &str,
-    name: &str,
     description: &str,
     updated_at: i64,
-) -> Result<bool, errors::Error> {
-    let Some(model) = Entity::find()
+) -> Result<Option<SyntheticsEnvironmentRecord>, errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::Description, Expr::value(description))
+        .col_expr(Column::UpdatedAt, Expr::value(updated_at))
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::Id.eq(id))
-        .one(conn)
-        .await?
-    else {
-        return Ok(false);
-    };
-    let mut am: ActiveModel = model.into();
-    am.name = Set(name.to_string());
-    am.description = Set(description.to_string());
-    am.updated_at = Set(updated_at);
-    match Entity::update(am).exec(conn).await {
-        Ok(_) => Ok(true),
-        Err(e) => match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => Err(duplicate_name(name)),
-            _ => Err(Error::DbError(DbError::SeaORMError(e.to_string()))),
-        },
-    }
+        .exec(conn)
+        .await?;
+    get_by_id(conn, org_id, id).await
 }
 
-/// Writes a row as another region has it, unless the stored copy is newer or that life was deleted.
-pub async fn apply_upsert<C: ConnectionTrait>(
+/// Writes a row as another region has it, unless the stored copy is newer. A name clash renames the
+/// loser.
+pub async fn apply_upsert<C: TransactionTrait>(
     conn: &C,
     record: &SyntheticsEnvironmentRecord,
 ) -> Result<bool, errors::Error> {
-    if synthetics_env_retired::get_in(conn, &record.org_id, &record.id)
+    let txn = conn.begin().await?;
+    let applied = apply_upsert_in(&txn, record).await?;
+    txn.commit().await?;
+    Ok(applied)
+}
+
+/// Deletes an environment and the variables scoped to it, in one transaction.
+pub async fn delete<C: TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    id: &str,
+) -> Result<bool, errors::Error> {
+    let txn = conn.begin().await?;
+    super::synthetics_variables::delete_by_env(&txn, org_id, id).await?;
+    let res = Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(res.rows_affected > 0)
+}
+
+/// Deletes an org's environments; its variables go first (`synthetics_variables_env_fk`).
+pub async fn delete_by_org<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<(), errors::Error> {
+    Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+async fn apply_upsert_in<C: ConnectionTrait>(
+    conn: &C,
+    record: &SyntheticsEnvironmentRecord,
+) -> Result<bool, errors::Error> {
+    let mut record = record.clone();
+    // Names never change after create, so a different name is a loser's rename. A rename is
+    // one-way: keep the stored loser name against a stale message, and take the incoming loser
+    // name when another region renamed this row and this region did not (the winner was deleted
+    // here first). Both regions then end with the loser name, whichever way a resync runs.
+    if let Some(stored) = get_by_id(conn, &record.org_id, &record.id).await? {
+        if record.name != loser_name(&stored.name, &record.id) {
+            record.name = stored.name;
+        } else {
+            // The rename is not an edit: apply it even when the stored copy is newer.
+            Entity::update_many()
+                .col_expr(Column::Name, Expr::value(&record.name))
+                .filter(Column::OrgId.eq(&record.org_id))
+                .filter(Column::Id.eq(&record.id))
+                .exec(conn)
+                .await?;
+        }
+    }
+    // Two regions can create one name at once, each with its own random id. Every region runs
+    // the same rule: the winner keeps the name and the loser is renamed, never deleted, so its
+    // variables and check bindings stay valid in any message order.
+    let rival = Entity::find()
+        .filter(Column::OrgId.eq(&record.org_id))
+        .filter(Column::Name.eq(&record.name))
+        .filter(Column::Id.ne(&record.id))
+        .one(conn)
         .await?
-        .is_some_and(|retired| record.created_at <= retired.retired_created_at)
-    {
-        return Ok(false);
+        .map(SyntheticsEnvironmentRecord::from);
+    if let Some(rival) = rival {
+        if incoming_wins(&record, &rival) {
+            let renamed = loser_name(&rival.name, &rival.id);
+            Entity::update_many()
+                .col_expr(Column::Name, Expr::value(&renamed))
+                .filter(Column::OrgId.eq(&rival.org_id))
+                .filter(Column::Id.eq(&rival.id))
+                .exec(conn)
+                .await?;
+            log_rename(&rival, &renamed, &record.id);
+        } else {
+            let renamed = loser_name(&record.name, &record.id);
+            log_rename(&record, &renamed, &rival.id);
+            record.name = renamed;
+        }
     }
     let updated = Entity::update_many()
         .set(record.to_active_model())
@@ -258,97 +322,50 @@ pub async fn apply_upsert<C: ConnectionTrait>(
     Ok(inserted > 0)
 }
 
-pub async fn delete<C: TransactionTrait>(
-    conn: &C,
-    org_id: &str,
-    id: &str,
-) -> Result<bool, errors::Error> {
-    let txn = conn.begin().await?;
-    let retired = retire_environment(&txn, org_id, id).await?;
-    txn.commit().await?;
-    Ok(retired)
-}
-
-/// The caller's transaction keeps the watermark, credentials and value heads tied to the same life.
-pub async fn retire_environment<C: ConnectionTrait>(
-    txn: &C,
-    org_id: &str,
-    env_id: &str,
-) -> Result<bool, errors::Error> {
-    let Some(model) = environment_by_id(org_id, env_id)
-        .lock_exclusive()
-        .one(txn)
-        .await?
-    else {
-        return Ok(false);
+/// `<name>.<id>` within the 64-char column. A user name cannot hold `.`, so a loser name never
+/// clashes with one, and the id part keeps two losers apart. It depends only on the row, so
+/// every region picks the same name in any message order. A legacy `{org}/{name}` id is
+/// replaced by a digest of it.
+pub fn loser_name(name: &str, id: &str) -> String {
+    let suffix = if id.len() <= LOSER_SUFFIX_LEN && id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        id.to_string()
+    } else {
+        sha256::digest(id)[..LOSER_SUFFIX_LEN].to_string()
     };
-    let record = SyntheticsEnvironmentRecord::from(model);
-    synthetics_variables::delete_by_env(txn, org_id, env_id).await?;
-    Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Id.eq(env_id))
-        .exec(txn)
-        .await?;
-    org_secret_values::retire_environment_in(txn, org_id, env_id, &record.incarnation()).await?;
-    synthetics_env_retired::retire_in(txn, org_id, env_id, record.created_at).await?;
-    Ok(true)
+    let base: String = name
+        .chars()
+        .take(NAME_MAX_CHARS - 1 - suffix.len())
+        .collect();
+    format!("{base}.{suffix}")
 }
 
-/// Deletes an org's environments; its variables go first (`synthetics_variables_env_fk`).
-pub async fn delete_by_org<C: ConnectionTrait>(
-    conn: &C,
-    org_id: &str,
-) -> Result<(), errors::Error> {
-    Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .exec(conn)
-        .await?;
-    Ok(())
+/// A KSUID is 27 chars.
+const LOSER_SUFFIX_LEN: usize = 27;
+
+/// `synthetics_environments.name` is `VARCHAR(64)`.
+const NAME_MAX_CHARS: usize = 64;
+
+/// `updated_at` stays as it is: each region would stamp its own time and the rows would differ.
+fn log_rename(loser: &SyntheticsEnvironmentRecord, renamed: &str, winner_id: &str) {
+    log::warn!(
+        "[SYNTHETICS] environment renamed after a same-name race between regions: org={} id={} \
+         name={} -> {} (the name now belongs to id={})",
+        loser.org_id,
+        loser.id,
+        loser.name,
+        renamed,
+        winner_id
+    );
 }
 
-/// Fills `''` incarnations page by page, then writes the done marker; returns rows written.
-/// Conditional writes make a rerun, a resume or a second worker a no-op on filled rows.
-pub async fn fill_incarnation<C: TransactionTrait>(conn: &C) -> Result<u64, errors::Error> {
-    let mut after = String::new();
-    let mut written = 0;
-    loop {
-        let txn = conn.begin().await?;
-        let (page_written, last) = fill_incarnation_page(&txn, &after).await?;
-        txn.commit().await?;
-        written += page_written;
-        match last {
-            Some(id) => after = id,
-            None => break,
-        }
-    }
-    let txn = conn.begin().await?;
-    let now = config::utils::time::now_micros();
-    secret_store_job_markers::insert_if_absent_in(&txn, ALL_ORGS, FILL_ENV_INCARNATION, now)
-        .await?;
-    txn.commit().await?;
-    Ok(written)
-}
-
-/// The post-boot fill under the cluster lock; skips the pass once the marker exists.
-pub async fn run_incarnation_fill() -> Result<u64, errors::Error> {
-    let conn = crate::db::get_orm_client_rw().await;
-    if fill_marker_done(conn).await? {
-        return Ok(0);
-    }
-    let locker = crate::dist_lock::lock(FILL_LOCK_KEY, 0).await?;
-    let result = match fill_marker_done(conn).await {
-        Ok(true) => Ok(0),
-        Ok(false) => fill_incarnation(conn).await,
-        Err(e) => Err(e),
-    };
-    crate::dist_lock::unlock(&locker).await?;
-    result
-}
-
-fn environment_by_id(org_id: &str, id: &str) -> Select<Entity> {
-    Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Id.eq(id))
+/// Two ids for one `(org, name)`: the later `created_at` wins, then the lower id, in every
+/// region. Later wins so a create that arrives before an older life's delete still survives.
+fn incoming_wins(
+    incoming: &SyntheticsEnvironmentRecord,
+    stored: &SyntheticsEnvironmentRecord,
+) -> bool {
+    (incoming.created_at, std::cmp::Reverse(&incoming.id))
+        > (stored.created_at, std::cmp::Reverse(&stored.id))
 }
 
 /// Written to be shown: `DbError` would prefix it with its own type names.
@@ -356,64 +373,11 @@ fn duplicate_name(name: &str) -> Error {
     Error::DuplicateName(format!("environment '{name}' already exists in this org"))
 }
 
-async fn fill_marker_done<C: ConnectionTrait>(conn: &C) -> Result<bool, errors::Error> {
-    Ok(
-        secret_store_job_markers::get_marker_in(conn, ALL_ORGS, FILL_ENV_INCARNATION)
-            .await?
-            .is_some(),
-    )
-}
-
-/// One keyset page after `after`; the last id is `None` once a page comes back short.
-async fn fill_incarnation_page<C: ConnectionTrait>(
-    conn: &C,
-    after: &str,
-) -> Result<(u64, Option<String>), errors::Error> {
-    let rows: Vec<(String, String, i64)> = Entity::find()
-        .select_only()
-        .column(Column::Id)
-        .column(Column::OrgId)
-        .column(Column::CreatedAt)
-        .filter(Column::Incarnation.eq(""))
-        .filter(Column::Id.gt(after))
-        .order_by_asc(Column::Id)
-        .limit(FILL_PAGE_ROWS)
-        .into_tuple()
-        .all(conn)
-        .await?;
-    let mut written = 0;
-    for (id, org_id, created_at) in &rows {
-        let res = Entity::update_many()
-            .col_expr(
-                Column::Incarnation,
-                Expr::value(env_incarnation(org_id, id, *created_at)),
-            )
-            .filter(Column::OrgId.eq(org_id))
-            .filter(Column::Id.eq(id))
-            .filter(Column::CreatedAt.eq(*created_at))
-            .filter(Column::Incarnation.eq(""))
-            .exec(conn)
-            .await?;
-        written += res.rows_affected;
-    }
-    let last = if (rows.len() as u64) < FILL_PAGE_ROWS {
-        None
-    } else {
-        rows.last().map(|(id, ..)| id.clone())
-    };
-    Ok((written, last))
-}
-
 #[cfg(test)]
 mod tests {
     use sea_orm::{ConnectOptions, Database, DatabaseConnection, Schema};
 
     use super::*;
-    use crate::table::{
-        credential_values,
-        entity::credential_values as credentials,
-        testing::{meta_store, unique},
-    };
 
     /// One connection: separate connections to `sqlite::memory:` are separate databases.
     async fn db() -> DatabaseConnection {
@@ -425,49 +389,7 @@ mod tests {
         db.execute(backend.build(&schema.create_table_from_entity(Entity)))
             .await
             .unwrap();
-        db.execute(
-            backend.build(&schema.create_table_from_entity(crate::table::entity::kv_store::Entity)),
-        )
-        .await
-        .unwrap();
-        db.execute(backend.build(&schema.create_table_from_entity(synthetics_env_retired::Entity)))
-            .await
-            .unwrap();
         db
-    }
-
-    async fn stored_incarnation(
-        db: &DatabaseConnection,
-        record: &SyntheticsEnvironmentRecord,
-    ) -> String {
-        environment_by_id(&record.org_id, &record.id)
-            .one(db)
-            .await
-            .unwrap()
-            .unwrap()
-            .incarnation
-    }
-
-    /// Rows as an older node writes them: no incarnation.
-    async fn seed_blank(db: &DatabaseConnection, count: usize) -> Vec<SyntheticsEnvironmentRecord> {
-        let mut seeded = vec![];
-        for i in 0..count {
-            let mut record = env(&format!("acme/e{i:04}"), "", 1);
-            record.name = format!("e{i:04}");
-            record.created_at = 1_000 + i as i64;
-            add(db, &mut record).await.unwrap();
-            seeded.push(record);
-        }
-        Entity::update_many()
-            .col_expr(Column::Incarnation, Expr::value(""))
-            .exec(db)
-            .await
-            .unwrap();
-        seeded
-    }
-
-    async fn marker_done(db: &DatabaseConnection) -> bool {
-        fill_marker_done(db).await.unwrap()
     }
 
     #[tokio::test]
@@ -503,9 +425,10 @@ mod tests {
         let db = db().await;
         let (global, _) = get_or_create_global(&db, "acme").await.unwrap();
         assert!(
-            update(&db, "acme", &global.id, "global", "shared defaults", 2)
+            update(&db, "acme", &global.id, "shared defaults", 2)
                 .await
                 .unwrap()
+                .is_some()
         );
         let stored = get_by_id(&db, "acme", &global.id).await.unwrap().unwrap();
         assert!(stored.is_global);
@@ -550,301 +473,214 @@ mod tests {
         assert_eq!(stored.description, "same");
     }
 
-    #[tokio::test]
-    async fn every_writer_stores_the_derived_incarnation() {
-        let db = db().await;
-        let (global, _) = get_or_create_global(&db, "acme").await.unwrap();
-        assert_eq!(
-            stored_incarnation(&db, &global).await,
-            env_incarnation("acme", &global.id, 0)
-        );
-        let mut local = env("acme/staging", "", 1);
-        add(&db, &mut local).await.unwrap();
-        assert_eq!(stored_incarnation(&db, &local).await, local.incarnation());
-        let mut replicated = env("acme/qa", "", 9);
-        replicated.name = "qa".to_string();
-        replicated.created_at = 7;
-        assert!(apply_upsert(&db, &replicated).await.unwrap());
-        assert_eq!(
-            stored_incarnation(&db, &replicated).await,
-            env_incarnation("acme", "acme/qa", 7)
-        );
-        assert_eq!(local.incarnation().len(), 27);
-    }
-
-    #[tokio::test]
-    async fn the_fill_writes_what_readers_already_compute_and_a_rerun_changes_nothing() {
-        let db = db().await;
-        let seeded = seed_blank(&db, 450).await;
-        let before: Vec<String> = seeded.iter().map(|r| r.incarnation()).collect();
-        assert!(!marker_done(&db).await);
-
-        assert_eq!(fill_incarnation(&db).await.unwrap(), 450);
-        assert!(marker_done(&db).await);
-        for (record, expected) in seeded.iter().zip(&before) {
-            assert_eq!(&stored_incarnation(&db, record).await, expected);
-            let read = get_by_id(&db, "acme", &record.id).await.unwrap().unwrap();
-            assert_eq!(&read.incarnation(), expected);
-        }
-        assert_eq!(fill_incarnation(&db).await.unwrap(), 0);
-        assert_eq!(stored_incarnation(&db, &seeded[0]).await, before[0]);
-    }
-
-    #[tokio::test]
-    async fn an_interrupted_fill_resumes_and_two_workers_write_each_row_once() {
-        let db = db().await;
-        let seeded = seed_blank(&db, 230).await;
-        let (first, last) = fill_incarnation_page(&db, "").await.unwrap();
-        assert_eq!(first, FILL_PAGE_ROWS);
-        assert!(last.is_some());
-        assert!(!marker_done(&db).await, "no marker until the last page");
-
-        let (a, b) = tokio::join!(fill_incarnation(&db), fill_incarnation(&db));
-        assert_eq!(first + a.unwrap() + b.unwrap(), 230);
-        for record in &seeded {
-            assert_eq!(stored_incarnation(&db, record).await, record.incarnation());
-        }
-        assert!(marker_done(&db).await);
-    }
-
-    async fn seed_value(
-        db: &DatabaseConnection,
-        org_id: &str,
-        env_id: &str,
-        incarnation: &str,
-    ) -> org_secret_values::Model {
-        let value = org_secret_values::Model {
-            id: config::ider::ksuid(),
-            org_id: org_id.into(),
-            secret_id: "secret".into(),
-            env_id: env_id.into(),
-            env_incarnation: incarnation.into(),
-            state: "active".into(),
-            value_ref: Some(config::ider::ksuid()),
-            backend_id: None,
-            value_rev: config::ider::ksuid(),
-            value_version: 1,
-            updated_by: "tester".into(),
-        };
-        org_secret_values::insert_in(db, value.into())
-            .await
-            .unwrap()
-    }
-
-    async fn read_value(
-        db: &DatabaseConnection,
-        value: &org_secret_values::Model,
-    ) -> org_secret_values::Model {
-        org_secret_values::get_value_in(
-            db,
-            &value.org_id,
-            &value.secret_id,
-            &value.env_id,
-            &value.env_incarnation,
-        )
-        .await
-        .unwrap()
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn retirement_commits_or_rolls_back_the_whole_environment_incarnation() {
-        if !meta_store().await {
-            return;
-        }
-        let db = crate::db::get_orm_client_rw().await;
-        let org = unique("retire_env");
-        let mut record = env(&environment_id(&org, "staging"), "", 10);
-        record.org_id = org.clone();
-        record.created_at = 10;
-        add(db, &mut record).await.unwrap();
-        let current = seed_value(db, &org, &record.id, &record.incarnation()).await;
-        let older = seed_value(db, &org, &record.id, &env_incarnation(&org, &record.id, 9)).await;
-        let other = seed_value(
-            db,
-            &org,
-            &environment_id(&org, "other"),
-            &record.incarnation(),
-        )
-        .await;
-        let credential = credentials::Model {
-            id: config::ider::ksuid(),
-            secret_ref: current.value_ref.clone().unwrap(),
-            org_id: org.clone(),
-            owner_kind: credential_values::OWNER_KIND_ORG_SECRET.into(),
-            owner_id: current.id.clone(),
-            purpose: "value".into(),
-            key_id: None,
-            state: "current".into(),
-            ciphertext: "ciphertext".into(),
-            last_verified_at: None,
-            grace_expires_at: None,
-            created_at: 10,
-            updated_at: 10,
-        };
-        credential_values::insert(db, credential.clone().into())
-            .await
-            .unwrap();
-        let pointer = org_secret_values::insert_in(
-            db,
-            org_secret_values::Model {
-                id: config::ider::ksuid(),
-                secret_id: "pointer".into(),
-                value_ref: Some(config::ider::ksuid()),
-                backend_id: Some(config::ider::ksuid()),
-                ..current.clone()
-            }
-            .into(),
-        )
-        .await
-        .unwrap();
-        let pointer_credential = credentials::Model {
-            id: config::ider::ksuid(),
-            secret_ref: pointer.value_ref.clone().unwrap(),
-            owner_kind: credential_values::OWNER_KIND_ORG_SECRET_POINTER.into(),
-            owner_id: pointer.id.clone(),
-            ..credential.clone()
-        };
-        credential_values::insert(db, pointer_credential.clone().into())
-            .await
-            .unwrap();
-        let variable = synthetics_variables::SyntheticsVariableRecord {
-            id: config::ider::ksuid(),
-            org_id: org.clone(),
-            env: record.id.clone(),
-            name: "url".into(),
-            value: "test".into(),
-            kind: "plain".into(),
-            description: String::new(),
-            example: String::new(),
-            tags: vec![],
-            owner: None,
-            created_at: 10,
-            updated_at: 10,
-        };
-        synthetics_variables::insert_row(db, &variable)
-            .await
-            .unwrap();
-
-        let txn = db.begin().await.unwrap();
-        assert!(retire_environment(&txn, &org, &record.id).await.unwrap());
-        txn.rollback().await.unwrap();
-        assert_eq!(
-            get_by_id(db, &org, &record.id).await.unwrap().unwrap(),
-            record
-        );
-        assert_eq!(
-            synthetics_variables::get(db, &org, &variable.id)
-                .await
-                .unwrap()
-                .unwrap(),
-            variable
-        );
-        for value in [&current, &pointer, &older, &other] {
-            assert_eq!(&read_value(db, value).await, value);
-        }
-        for owned in [&credential, &pointer_credential] {
-            assert_eq!(
-                &credential_values::find_state(db, &org, &owned.secret_ref, "current")
-                    .await
-                    .unwrap()
-                    .unwrap(),
-                owned
-            );
-        }
-        assert!(
-            synthetics_env_retired::get_in(db, &org, &record.id)
-                .await
-                .unwrap()
-                .is_none()
-        );
-
-        let before = chrono::Utc::now().timestamp_millis();
-        assert!(delete(db, &org, &record.id).await.unwrap());
-        assert!(!delete(db, &org, &record.id).await.unwrap());
-        assert!(get_by_id(db, &org, &record.id).await.unwrap().is_none());
-        assert!(
-            synthetics_variables::get(db, &org, &variable.id)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        for value in [&current, &pointer] {
-            let deleted = read_value(db, value).await;
-            assert_eq!(deleted.state, "deleted");
-            assert!(deleted.value_ref.is_none() && deleted.backend_id.is_none());
-        }
-        for value in [&older, &other] {
-            assert_eq!(&read_value(db, value).await, value);
-        }
-        for owned in [&credential, &pointer_credential] {
-            let retired = credential_values::find_state(db, &org, &owned.secret_ref, "retired")
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(retired.id, owned.id);
-            assert!(
-                (before..=chrono::Utc::now().timestamp_millis())
-                    .contains(&retired.grace_expires_at.unwrap())
-            );
-        }
-        assert_eq!(
-            synthetics_env_retired::get_in(db, &org, &record.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .retired_created_at,
-            record.created_at
-        );
-        org_secret_values::delete_by_org(&org).await.unwrap();
-        credential_values::delete_by_org(&org).await.unwrap();
-        synthetics_env_retired::delete_by_org(&org).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn recreating_an_environment_stamps_its_new_life_after_the_watermark() {
-        if !meta_store().await {
-            return;
-        }
-        let db = crate::db::get_orm_client_rw().await;
-        let org = unique("recreate_env");
-        let mut record = env(&environment_id(&org, "staging"), "", 10);
-        record.org_id = org.clone();
-        record.created_at = 10;
-        add(db, &mut record).await.unwrap();
-        for (requested, expected) in [(9, 11), (11, 12), (25, 25)] {
-            let old = record.incarnation();
-            let mut stale = record.clone();
-            assert!(delete(db, &org, &record.id).await.unwrap());
-            stale.updated_at += 1;
-            assert!(!apply_upsert(db, &stale).await.unwrap());
-            assert!(get_by_id(db, &org, &record.id).await.unwrap().is_none());
-            record.created_at = requested;
-            add(db, &mut record).await.unwrap();
-            assert_eq!(record.created_at, expected);
-            assert_ne!(record.incarnation(), old);
-            assert_eq!(
-                get_by_id(db, &org, &record.id).await.unwrap().unwrap(),
-                record
-            );
-            assert_eq!(stored_incarnation(db, &record).await, record.incarnation());
-        }
-        delete_by_org(db, &org).await.unwrap();
-        synthetics_env_retired::delete_by_org(&org).await.unwrap();
+    #[test]
+    fn each_new_environment_gets_a_fresh_random_id() {
+        let first = new_environment_id();
+        let second = new_environment_id();
+        assert_ne!(first, second);
+        assert!(!first.contains('/'));
+        assert_ne!(new_environment_id(), global_environment_id("acme"));
+        assert!(!global_environment_id("acme").contains('/'));
     }
 
     #[test]
-    fn environment_ids_are_deterministic_and_never_collide() {
-        assert_eq!(
-            environment_id("acme", "prod"),
-            environment_id("acme", "prod")
-        );
-        assert_ne!(environment_id("a_b", "c"), environment_id("a", "b_c"));
-        assert_ne!(
-            environment_id("acme", "prod"),
-            environment_id("acme2", "prod")
-        );
-        assert_ne!(environment_id("acme", "x"), global_environment_id("acme"));
-        assert!(!global_environment_id("acme").contains('/'));
+    fn the_later_life_wins_a_name_then_the_lower_id() {
+        let mut older = env("b", "", 1);
+        older.created_at = 10;
+        let mut newer = env("c", "", 1);
+        newer.created_at = 20;
+        assert!(incoming_wins(&newer, &older));
+        assert!(!incoming_wins(&older, &newer));
+        let mut tie = env("a", "", 1);
+        tie.created_at = 10;
+        assert!(incoming_wins(&tie, &older));
+        assert!(!incoming_wins(&older, &tie));
+    }
+
+    fn life(id: &str, created_at: i64) -> SyntheticsEnvironmentRecord {
+        let mut record = env(id, id, 1);
+        record.created_at = created_at;
+        record
+    }
+
+    async fn name_of(db: &DatabaseConnection, id: &str) -> String {
+        get_by_id(db, "acme", id).await.unwrap().unwrap().name
+    }
+
+    #[tokio::test]
+    async fn a_later_rival_from_another_region_renames_the_local_life() {
+        let db = db().await;
+        let local = life("local", 10);
+        add(&db, &local).await.unwrap();
+
+        assert!(apply_upsert(&db, &life("remote", 20)).await.unwrap());
+        assert_eq!(name_of(&db, "remote").await, "staging");
+        assert_eq!(name_of(&db, "local").await, "staging.local");
+
+        // A message sent before the rename still carries the old name; it must not take it back.
+        let mut stale = local.clone();
+        stale.updated_at = 2;
+        assert!(apply_upsert(&db, &stale).await.unwrap());
+        assert_eq!(name_of(&db, "local").await, "staging.local");
+        assert_eq!(name_of(&db, "remote").await, "staging");
+    }
+
+    #[tokio::test]
+    async fn an_older_rival_from_another_region_arrives_renamed() {
+        let db = db().await;
+        add(&db, &life("local", 20)).await.unwrap();
+
+        assert!(apply_upsert(&db, &life("remote", 10)).await.unwrap());
+        assert_eq!(name_of(&db, "local").await, "staging");
+        assert_eq!(name_of(&db, "remote").await, "staging.remote");
+    }
+
+    /// Hengfei's sequence: X and Y race for `staging`, Y wins. Region A gets put(Y) then
+    /// delete(Y), so X is `staging.x`. Region B deletes Y before put(X), so X is `staging`.
+    #[tokio::test]
+    async fn the_survivor_has_one_name_after_a_resync_in_either_direction() {
+        async fn regions() -> (DatabaseConnection, DatabaseConnection) {
+            let a = db().await;
+            add(&a, &life("x", 10)).await.unwrap();
+            apply_upsert(&a, &life("y", 20)).await.unwrap();
+            Entity::delete_by_id("y").exec(&a).await.unwrap();
+            assert_eq!(name_of(&a, "x").await, "staging.x");
+
+            let b = db().await;
+            apply_upsert(&b, &life("x", 10)).await.unwrap();
+            assert_eq!(name_of(&b, "x").await, "staging");
+            (a, b)
+        }
+        async fn resync(from: &DatabaseConnection, to: &DatabaseConnection) {
+            let row = get_by_id(from, "acme", "x").await.unwrap().unwrap();
+            apply_upsert(to, &row).await.unwrap();
+        }
+
+        let (a, b) = regions().await;
+        // B edited the description after A renamed: the rename still reaches B.
+        let mut edited = get_by_id(&b, "acme", "x").await.unwrap().unwrap();
+        edited.updated_at = 9;
+        apply_upsert(&b, &edited).await.unwrap();
+        resync(&a, &b).await;
+        assert_eq!(name_of(&b, "x").await, "staging.x");
+        resync(&b, &a).await;
+        assert_eq!(name_of(&a, "x").await, "staging.x");
+
+        let (a, b) = regions().await;
+        resync(&b, &a).await;
+        assert_eq!(name_of(&a, "x").await, "staging.x");
+        resync(&a, &b).await;
+        assert_eq!(name_of(&b, "x").await, "staging.x");
+    }
+
+    /// A description edit that read `staging` before a replicated put renamed the row must not
+    /// write `staging` back.
+    #[tokio::test]
+    async fn a_description_edit_keeps_a_rename_made_after_its_read() {
+        let db = db().await;
+        add(&db, &life("x", 10)).await.unwrap();
+        apply_upsert(&db, &life("y", 20)).await.unwrap();
+        let stored = update(&db, "acme", "x", "edited", 5)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.name, "staging.x");
+        assert_eq!(stored.description, "edited");
+    }
+
+    #[tokio::test]
+    async fn two_regions_end_with_the_same_names() {
+        let us = db().await;
+        add(&us, &life("x", 10)).await.unwrap();
+        apply_upsert(&us, &life("y", 20)).await.unwrap();
+
+        let eu = db().await;
+        add(&eu, &life("y", 20)).await.unwrap();
+        apply_upsert(&eu, &life("x", 10)).await.unwrap();
+
+        for id in ["x", "y"] {
+            assert_eq!(name_of(&us, id).await, name_of(&eu, id).await);
+        }
+        assert_eq!(name_of(&us, "y").await, "staging");
+    }
+
+    #[tokio::test]
+    async fn a_renamed_loser_keeps_its_variables() {
+        let db = db_with_variables().await;
+        add(&db, &life("local", 10)).await.unwrap();
+        db.execute_unprepared(
+            "INSERT INTO synthetics_variables (id, org_id, env, name, value, kind, description, \
+             example, tags, created_at, updated_at) VALUES ('v1', 'acme', 'local', 'API_KEY', \
+             'k', 'plain', '', '', '[]', 1, 1)",
+        )
+        .await
+        .unwrap();
+
+        apply_upsert(&db, &life("remote", 20)).await.unwrap();
+        let left = db
+            .query_one(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS n FROM synthetics_variables WHERE env = 'local'",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "n")
+            .unwrap();
+        assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn a_loser_name_fits_the_column_and_ends_with_its_id() {
+        let id = "2Zx9abcdefghijklmnopqrstuvw";
+        let renamed = loser_name(&"n".repeat(64), id);
+        assert_eq!(renamed.chars().count(), 64);
+        assert!(renamed.ends_with(&format!(".{id}")));
+        assert_eq!(loser_name("prod", id), format!("prod.{id}"));
+    }
+
+    #[test]
+    fn a_legacy_id_gets_a_digest_and_two_legacy_ids_stay_apart() {
+        let a = loser_name("a-b", "acme/a-b");
+        let b = loser_name("ab", "acme/ab");
+        assert!(a.starts_with("a-b."));
+        assert_eq!(a.len(), "a-b.".len() + LOSER_SUFFIX_LEN);
+        assert_ne!(a.split('.').nth(1), b.split('.').nth(1));
+        assert!(!a.contains('/'));
+    }
+
+    #[test]
+    fn a_loser_name_is_never_a_name_a_user_can_create() {
+        let renamed = loser_name("prod", "2Zx9abcdefghijklmnopqrstuvw");
+        assert!(config::meta::synthetics_variables::validate_environment_name(&renamed).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_same_rows_get_the_same_names_in_any_order() {
+        let a = life("aaaa", 10);
+        let b = life("bbbb", 20);
+        let mut first = db().await;
+        let mut second = db().await;
+        for (db, order) in [(&mut first, [&a, &b]), (&mut second, [&b, &a])] {
+            for row in order {
+                apply_upsert(&*db, row).await.unwrap();
+            }
+        }
+        for id in ["aaaa", "bbbb"] {
+            assert_eq!(name_of(&first, id).await, name_of(&second, id).await);
+        }
+        assert_eq!(name_of(&first, "aaaa").await, "staging.aaaa");
+    }
+
+    async fn db_with_variables() -> DatabaseConnection {
+        let db = db().await;
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        db.execute(backend.build(
+            &schema.create_table_from_entity(super::super::entity::synthetics_variables::Entity),
+        ))
+        .await
+        .unwrap();
+        db
     }
 }

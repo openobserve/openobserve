@@ -64,7 +64,9 @@ const mockSearchState = {
   },
 };
 
-vi.mock("vuex", () => ({
+// Partial, since the dashboard utils reach @/stores, which calls createStore on load.
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => mockVuexStore,
 }));
 

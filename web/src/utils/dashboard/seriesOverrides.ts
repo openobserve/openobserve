@@ -478,21 +478,28 @@ export const matchesSeriesOverride = (seriesName: string, override: SeriesOverri
 };
 
 // A name rule outranks a regex rule wherever it sits in the list, so regex rules are merged first.
-const byPrecedence = (overrides: SeriesOverride[]): SeriesOverride[] => [
-  ...overrides.filter((o) => o.matchBy === "regex"),
-  ...overrides.filter((o) => o.matchBy !== "regex"),
+// Name rules for the first name are merged last, so they beat rules saved for a fallback name.
+const matchingByPrecedence = (overrides: SeriesOverride[], names: string[]): SeriesOverride[] => [
+  ...overrides.filter(
+    (o) => o.matchBy === "regex" && names.some((name) => matchesSeriesOverride(name, o)),
+  ),
+  ...[...names]
+    .reverse()
+    .flatMap((name) =>
+      overrides.filter((o) => o.matchBy !== "regex" && matchesSeriesOverride(name, o)),
+    ),
 ];
 
-/** Merges every override matching the series: name rules beat regex rules, and within a kind the later wins per setting; null when none matches or none sets anything. */
+/** Merges every override matching the series, or any of its names: name rules beat regex rules, and within a kind the later wins per setting; null when none matches or none sets anything. */
 export const resolveSeriesOverride = (
   config: any,
-  seriesName: string,
+  seriesName: string | string[],
 ): ResolvedSeriesOverride | null => {
   const overrides = getSeriesOverrides(config);
   if (overrides.length === 0) return null;
+  const names = Array.isArray(seriesName) ? seriesName : [seriesName];
   const resolved: ResolvedSeriesOverride = {};
-  for (const override of byPrecedence(overrides)) {
-    if (!matchesSeriesOverride(seriesName, override)) continue;
+  for (const override of matchingByPrecedence(overrides, names)) {
     if (isSetText(override.displayName)) resolved.displayName = override.displayName;
     if (isSetText(override.unit)) resolved.unit = override.unit;
     if (isSetText(override.unitCustom)) resolved.unitCustom = override.unitCustom;
@@ -514,9 +521,21 @@ export const resolveSeriesOverride = (
   return Object.keys(resolved).length > 0 ? resolved : null;
 };
 
+/** Names saved settings may use for a drawn series: its drawn name, then the one a query-numbered series had. */
+export const seriesSettingNames = (series: any): string[] =>
+  series?._matchName === undefined ? [series?.name] : [series?.name, series._matchName];
+
 /** Override lookups for one render; without overrides every helper returns what the panel settings give. */
-export const createSeriesOverrideLookup = (config: any): SeriesOverrideLookup => {
+export const createSeriesOverrideLookup = (
+  config: any,
+  drawnSeries?: () => readonly any[] | undefined,
+): SeriesOverrideLookup => {
   const active = getSeriesOverrides(config).length > 0;
+  // Callers pass the drawn name; a query-numbered series also takes the rules saved for the name it had.
+  const resolve = (name: string): ResolvedSeriesOverride | null => {
+    const series = drawnSeries?.()?.find((item: any) => item?.name === name);
+    return resolveSeriesOverride(config, series ? seriesSettingNames(series) : name);
+  };
   const base: SeriesUnitArgs = {
     unit: config?.unit,
     unitCustom: config?.unit_custom,
@@ -528,7 +547,7 @@ export const createSeriesOverrideLookup = (config: any): SeriesOverrideLookup =>
     const key = String(seriesName);
     let resolved = cache.get(key);
     if (resolved === undefined) {
-      resolved = resolveSeriesOverride(config, key);
+      resolved = resolve(key);
       cache.set(key, resolved);
     }
     return resolved;
@@ -576,7 +595,7 @@ export const applySeriesOverrides = (options: any, panelSchema: any, theme: stri
   const panelType = panelSchema?.type;
   if (!SERIES_OVERRIDE_CHART_TYPES.has(panelType) || panelType === "metric") return;
   if (!Array.isArray(options?.series)) return;
-  const lookup = createSeriesOverrideLookup(panelSchema?.config);
+  const lookup = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
   if (panelType !== "gauge" && panelType !== "pie" && panelType !== "donut") {
     for (const series of options.series) {
       if (isNamedSeries(series)) formatValueLabels(series, lookup);

@@ -83,6 +83,7 @@ export function fakeAssistant(
     canShare: "yes",
     canShareRead: "yes",
     persistence: true,
+    sharing: true,
     publicLinks: false,
     publicMaxExpiryDays: 0,
     isAdmin: true,
@@ -196,7 +197,10 @@ export function fakeRouter(extra: RouteRecordRaw[] = []) {
 
 export function fakeVuex() {
   return createStore({
-    state: { selectedOrganization: { identifier: "default", label: "default" } },
+    state: {
+      selectedOrganization: { identifier: "default", label: "default" },
+      userInfo: { email: "owner@example.com" },
+    },
   });
 }
 

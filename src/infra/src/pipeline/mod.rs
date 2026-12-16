@@ -46,8 +46,12 @@ pub trait PipelineTable: Sync + Send + 'static {
     async fn create_table(&self) -> Result<()>;
     async fn create_table_index(&self) -> Result<()>;
     async fn drop_table(&self) -> Result<()>;
-    async fn put(&self, pipeline: &Pipeline) -> Result<()>;
-    async fn update(&self, pipeline: &Pipeline) -> Result<()>;
+    /// `false` when a pipeline with the id already exists and nothing was written; a source taken
+    /// by another enabled user realtime pipeline fails with `DbError::UniqueViolation`.
+    async fn put(&self, pipeline: &Pipeline) -> Result<bool>;
+    /// `false` when `expected_version` is given and the stored row no longer has it; a taken source
+    /// fails as in [`PipelineTable::put`].
+    async fn update(&self, pipeline: &Pipeline, expected_version: Option<i32>) -> Result<bool>;
     async fn get_by_stream(&self, stream_params: &StreamParams) -> Result<Vec<Pipeline>>;
     async fn get_by_id(&self, pipeline_id: &str) -> Result<Decoded>;
     async fn get_with_same_source_stream(&self, pipeline: &Pipeline) -> Result<Vec<Pipeline>>;
@@ -154,10 +158,25 @@ pub async fn init() -> Result<()> {
 #[inline]
 pub async fn put(pipeline: &Pipeline) -> Result<()> {
     if get_by_id(&pipeline.id).await.is_ok() {
-        CLIENT.update(pipeline).await
+        CLIENT.update(pipeline, None).await.map(|_| ())
+    } else if CLIENT.put(pipeline).await? {
+        Ok(())
     } else {
-        CLIENT.put(pipeline).await
+        Err(crate::errors::Error::Message(format!(
+            "pipeline {} was created by another request",
+            pipeline.id
+        )))
     }
+}
+
+/// Inserts a new pipeline; `false` when one with its id already exists, written by a racing call.
+pub async fn create(pipeline: &Pipeline) -> Result<bool> {
+    CLIENT.put(pipeline).await
+}
+
+/// Writes the pipeline only while the stored row still has `expected_version`; `false` otherwise.
+pub async fn update_if_version(pipeline: &Pipeline, expected_version: i32) -> Result<bool> {
+    CLIENT.update(pipeline, Some(expected_version)).await
 }
 
 /// Finds the pipelines associated with the StreamParams within an organization.
@@ -315,6 +334,14 @@ where
         log::error!("[pipelines] unreadable row {}: {e}", pipeline_row_key(&row));
         unreadable_row(&row, &e)
     }))
+}
+
+/// Inserts skip an id conflict, so a unique violation is always the one-per-source index.
+fn write_error(e: sqlx::Error) -> crate::errors::Error {
+    match &e {
+        sqlx::Error::Database(db) if db.is_unique_violation() => DbError::UniqueViolation.into(),
+        _ => e.into(),
+    }
 }
 
 fn pipeline_row_key<R>(row: &R) -> String

@@ -72,12 +72,12 @@ type Expected = Pick<RcaCellModel, "kind" | "label" | "tone" | "detail" | "rerun
 // Basic rows, previous-result rows, and precedence.
 const cases: [string, Row, boolean, Expected][] = [
   [
-    `${en.brand.autobotInvestigate} disabled`,
+    `${en.brand.autoInvestigate} disabled`,
     { rca: null, rca_off_reason: null, severity: "P2" },
     false,
     {
       kind: "state",
-      label: `${en.brand.autobotInvestigate} disabled`,
+      label: `${en.brand.autoInvestigate} disabled`,
       tone: "muted",
       detail: "",
       rerunNote: "",
@@ -89,7 +89,7 @@ const cases: [string, Row, boolean, Expected][] = [
     false,
     {
       kind: "state",
-      label: `${en.brand.autobotInvestigate} disabled`,
+      label: `${en.brand.autoInvestigate} disabled`,
       tone: "muted",
       detail: "",
       rerunNote: "",
@@ -97,14 +97,14 @@ const cases: [string, Row, boolean, Expected][] = [
     },
   ],
   [
-    `RCA off · No ${en.brand.autobotInvestigate} for P4`,
+    `RCA off · No ${en.brand.autoInvestigate} for P4`,
     { rca: null, rca_off_reason: "l0_off", severity: "P4" },
     true,
     {
       kind: "state",
-      label: `${en.brand.autobotInvestigate} off`,
+      label: `${en.brand.autoInvestigate} off`,
       tone: "muted",
-      detail: `No ${en.brand.autobotInvestigate} for P4`,
+      detail: `No ${en.brand.autoInvestigate} for P4`,
       rerunNote: "",
       showAnalyzeOnHover: true,
     },
@@ -429,7 +429,7 @@ describe("rcaCellModel (01 §12.1, RR-42, 03 VE14/VE44)", () => {
       showAnalyzeOnHover: false,
     });
     expect(rcaCellModel(row, { rcaEnabled: false, now: NOW })).toMatchObject({
-      label: `${en.brand.autobotInvestigate} disabled`,
+      label: `${en.brand.autoInvestigate} disabled`,
       locked: false,
     });
   });

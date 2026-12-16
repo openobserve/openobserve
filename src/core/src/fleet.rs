@@ -22,12 +22,13 @@ use config::{
     meta::{
         fleet::{AuditList, AuditQuery, FlowWindow, PipelinesResponse},
         promql::value::{InstantValue, Value},
-        search,
+        search::{self, Request},
         stream::StreamType,
     },
     utils::time::now_micros,
 };
 use o2_enterprise::enterprise::common::auditor::AUDIT_STREAM;
+use search_service::input::SearchInput;
 
 /// The OpenFGA object type of a fleet.
 pub const FLEETS: &str = "fleets";
@@ -42,8 +43,14 @@ pub fn enabled() -> bool {
 }
 
 /// Fleet routes bypass route permissions, so this is the only fleet RBAC check.
-pub async fn fleet_allowed(org_id: &str, user_id: &str, fleet: &str, verb: &str) -> bool {
-    crate::auth::check_permissions(
+/// An OpenFGA outage is `Err`.
+pub async fn try_fleet_allowed(
+    org_id: &str,
+    user_id: &str,
+    fleet: &str,
+    verb: &str,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    crate::auth::try_check_permissions(
         fleet, org_id, user_id, FLEETS, verb, None, false, false, true,
     )
     .await
@@ -84,6 +91,7 @@ pub async fn list_audit(
 }
 
 /// The check `/prometheus/api/v1/query` makes per metric stream; a refused query is `None`.
+/// An OpenFGA outage is an `Err` that downcasts to `AuthzUnavailable`.
 async fn instant(
     org_id: &str,
     user_id: &str,
@@ -92,7 +100,7 @@ async fn instant(
     at_us: i64,
 ) -> Result<Option<Vec<InstantValue>>, anyhow::Error> {
     for metric in &metrics {
-        if !readable(org_id, user_id, metric).await {
+        if !readable(org_id, user_id, metric).await? {
             return Ok(None);
         }
     }
@@ -123,8 +131,12 @@ async fn instant(
     }
 }
 
-async fn readable(org_id: &str, user_id: &str, metric: &str) -> bool {
-    crate::auth::check_permissions(
+async fn readable(
+    org_id: &str,
+    user_id: &str,
+    metric: &str,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    crate::auth::try_check_permissions(
         &crate::auth::into_ofga_supported_format(metric),
         org_id,
         user_id,
@@ -150,30 +162,13 @@ async fn search_audit(
     if schema.fields().is_empty() {
         return Ok(vec![]);
     }
-    let req = search::Request {
-        query: search::Query {
-            sql,
-            from,
-            size,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: Some(search::SearchEventType::Other),
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size)
+        .with_search_type(search::SearchEventType::Other);
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::search(&trace_id, META_ORG_ID, StreamType::Logs, None, &req)
+    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
+    let resp = search_service::search(input)
         .await
         .map_err(|e| anyhow::anyhow!("fleet audit search failed: {e}"))?;
     Ok(resp.hits)

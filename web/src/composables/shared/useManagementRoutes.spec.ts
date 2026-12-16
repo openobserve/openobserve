@@ -15,6 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import useManagementRoutes from "./useManagementRoutes";
+import { featureState, routeLockedFeature } from "@/utils/featureGate";
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
 import enLocale from "@/locales/languages/en-US.json";
@@ -241,6 +242,13 @@ describe("useManagementRoutes", () => {
       expect(lockedRoute).toBeDefined();
       expect(lockedRoute.path).toBe("enterprise-locked");
       expect(lockedRoute.component).toBeDefined();
+    });
+
+    it("sends the locked page URL to not-found on an OSS build", () => {
+      const lockedRoute = routes.find((r: any) => r.name === "enterpriseFeatureLocked");
+      const mockNext = vi.fn();
+      lockedRoute.beforeEnter({ path: "/enterprise-locked", query: {}, hash: "" }, {}, mockNext);
+      expect(mockNext).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
     });
 
     it("should have an enterpriseFeatures route registered", () => {
@@ -573,9 +581,17 @@ describe("useManagementRoutes", () => {
       });
     });
 
-    it("should have exactly 29 children routes when enterprise is enabled", () => {
+    it("should have exactly 27 children routes when enterprise is enabled", () => {
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(30); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 17 enterprise (incl. passwordPolicy, announcements + editor, telephonySettings, aiMemory, secrets + store status)
+      expect(routes[0].children).toHaveLength(29); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 16 enterprise (incl. passwordPolicy, announcements + editor, secrets, telephonySettings, aiMemory)
+    });
+
+    it("should have the secrets route only when enterprise", () => {
+      const names = useManagementRoutes()[0].children.map((child: any) => child.name);
+      expect(names).toContain("secrets");
+      config.isEnterprise = "false";
+      const ossNames = useManagementRoutes()[0].children.map((child: any) => child.name);
+      expect(ossNames).not.toContain("secrets");
     });
 
     it("should have the announcement banner list and editor routes when enterprise", () => {
@@ -662,7 +678,7 @@ describe("useManagementRoutes", () => {
 
     it("should have exactly 16 children routes when cloud is enabled", () => {
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(16); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 3 cloud
+      expect(routes[0].children).toHaveLength(16); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 3 cloud
     });
   });
 
@@ -677,9 +693,9 @@ describe("useManagementRoutes", () => {
       expect(routes[0].children.length).toBeGreaterThan(10);
     });
 
-    it("should have exactly 32 children routes when both enterprise and cloud are enabled", () => {
+    it("should have exactly 30 children routes when both enterprise and cloud are enabled", () => {
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(33); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 17 enterprise (incl. passwordPolicy, announcements + editor, telephonySettings, aiMemory, secrets + store status) + 3 cloud
+      expect(routes[0].children).toHaveLength(32); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 16 enterprise (incl. passwordPolicy, announcements + editor, secrets, telephonySettings, aiMemory) + 3 cloud
     });
 
     it("should have all enterprise routes when both are enabled", () => {
@@ -784,21 +800,22 @@ describe("useManagementRoutes", () => {
       expect(findRoute(useManagementRoutes())).toBeDefined();
     });
 
-    // Registered (redirects to the locked page) rather than absent now, so
-    // the route exists and shows why instead of 404ing — see
-    // utils/enterpriseFeatures.ts.
-    it("is registered, and redirects to the locked page, in an OSS build", () => {
+    // Registered so a typed URL goes through the guard to the not-found page.
+    it("is registered, and redirects to the not-found page, in an OSS build", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
 
       const route = findRoute(useManagementRoutes());
       expect(route).toBeDefined();
       const mockNext = vi.fn();
-      route.beforeEnter({ query: {} }, {}, mockNext);
-      expect(mockNext).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "passwordPolicy" },
-      });
+      route.beforeEnter({ path: "/settings/password_policy", query: {} }, {}, mockNext);
+      expect(mockNext).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "notFound",
+          params: { catchAll: ["settings", "password_policy"] },
+          replace: true,
+        }),
+      );
     });
 
     // This whole batch is self-hosted-only — Cloud never gets it, not even
@@ -826,46 +843,6 @@ describe("useManagementRoutes", () => {
     });
   });
 
-  describe("secrets routes", () => {
-    const findRoute = (name: string) =>
-      useManagementRoutes()[0].children.find((child: any) => child.name === name);
-
-    it.each(["secrets", "secretStoreStatus"])(
-      "%s is registered in an OSS build and sends the reader to the locked page",
-      (name) => {
-        config.isEnterprise = "false";
-        config.isCloud = "false";
-        const next = vi.fn();
-        findRoute(name).beforeEnter({ query: {}, fullPath: "/settings/x" }, {}, next);
-        expect(next).toHaveBeenCalledWith(
-          expect.objectContaining({
-            name: "enterpriseFeatureLocked",
-            query: expect.objectContaining({ feature: "secrets" }),
-          }),
-        );
-        expect(vi.mocked(routeGuard)).not.toHaveBeenCalled();
-      },
-    );
-
-    it.each(["secrets", "secretStoreStatus"])(
-      "%s runs the route guard in an enterprise build",
-      (name) => {
-        config.isEnterprise = "true";
-        config.isCloud = "false";
-        const next = vi.fn();
-        findRoute(name).beforeEnter({ query: {} }, {}, next);
-        expect(vi.mocked(routeGuard)).toHaveBeenCalledTimes(1);
-      },
-    );
-
-    it("is absent in a pure cloud build", () => {
-      config.isEnterprise = "false";
-      config.isCloud = "true";
-      expect(findRoute("secrets")).toBeUndefined();
-      expect(findRoute("secretStoreStatus")).toBeUndefined();
-    });
-  });
-
   describe("telephonySettings route", () => {
     const children = () => useManagementRoutes()[0].children;
     const findRoute = () => children().find((child: any) => child.name === "telephonySettings");
@@ -879,14 +856,16 @@ describe("useManagementRoutes", () => {
       expect(typeof findRoute().component).toBe("function");
     });
 
-    it("is registered in an OSS build but sends the reader to the locked-feature page", () => {
+    it("is registered in an OSS build but sends the reader to the not-found page", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
       const next = vi.fn();
-      findRoute().beforeEnter({ query: {}, fullPath: "/settings/telephony" }, {}, next);
-      expect(next).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "enterpriseFeatureLocked" }),
+      findRoute().beforeEnter(
+        { path: "/settings/telephony", query: {}, fullPath: "/settings/telephony" },
+        {},
+        next,
       );
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
       expect(vi.mocked(routeGuard)).not.toHaveBeenCalled();
     });
 
@@ -909,63 +888,63 @@ describe("useManagementRoutes", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
     it("should handle isCloud as string 'false'", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
     it("should handle isEnterprise as undefined", () => {
       (config as any).isEnterprise = undefined;
       config.isCloud = "false";
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
     it("should handle isCloud as undefined", () => {
       config.isEnterprise = "false";
       (config as any).isCloud = undefined;
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
     it("should handle both config values as undefined", () => {
       (config as any).isEnterprise = undefined;
       (config as any).isCloud = undefined;
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
     it("should handle isEnterprise as non-string truthy value", () => {
       (config as any).isEnterprise = true;
       config.isCloud = "false";
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud, since config comparison is strict
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud, since config comparison is strict
     });
 
     it("should handle isCloud as non-string truthy value", () => {
       config.isEnterprise = "false";
       (config as any).isCloud = true;
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud, since config comparison is strict
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud, since config comparison is strict
     });
 
     it("should handle empty string for isEnterprise", () => {
       config.isEnterprise = "";
       config.isCloud = "false";
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
     it("should handle empty string for isCloud", () => {
       config.isEnterprise = "false";
       config.isCloud = "";
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. assistantSettings, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory, secrets + store status) — all always registered outside pure cloud
+      expect(routes[0].children).toHaveLength(26); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 13 enterprise-only-but-locked (incl. passwordPolicy, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
     it("should return the same structure on multiple calls", () => {
@@ -1031,9 +1010,9 @@ describe("useManagementRoutes", () => {
   });
 });
 
-describe("useManagementRoutes assistant settings", () => {
-  const findChild = () =>
-    useManagementRoutes()[0].children.find((r: any) => r.name === "assistantSettings");
+describe("useManagementRoutes for assistant settings, AI Toolsets, AI Memory and old tabs", () => {
+  const child = (pred: (r: any) => boolean) => useManagementRoutes()[0].children.find(pred);
+  const legacy = () => child((r: any) => r.path === "assistant/:tab?");
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1041,43 +1020,44 @@ describe("useManagementRoutes assistant settings", () => {
     config.isCloud = "false";
   });
 
-  it("registers the tab route, its tab passed as a prop", () => {
-    const route = findChild();
-    expect(route.path).toBe("assistant/:tab?");
-    expect(route.props).toBe(true);
-    expect(enMessage(route.meta.titleKey)).toBe("@:{'brand.autobot'}");
+  it.each([
+    ["aiToolsets", "ai_toolsets", "aiToolset.header"],
+    ["aiMemory", "ai_memory", "aiMemory.header"],
+  ])("registers %s as its own licensed page", (name, path, titleKey) => {
+    const route = child((r: any) => r.name === name);
+    expect(route.path).toBe(path);
+    expect(route.redirect).toBeUndefined();
+    expect(route.component).toBeTypeOf("function");
+    expect(route.meta).toMatchObject({ titleKey, licenseFeature: "ai_toolsets" });
   });
 
-  it("sends an OSS build to the enterprise-locked page", () => {
-    const next = vi.fn();
-    findChild().beforeEnter({ fullPath: "/settings/assistant/status", query: {} }, {}, next);
-    expect(next).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "enterpriseFeatureLocked",
-        query: expect.objectContaining({ feature: "aiAssistant" }),
-      }),
+  it.each([
+    ["aiToolsets", { ai_toolsets: "locked" }, "ai_toolsets"],
+    ["aiToolsets", { ai_assistant: "locked" }, "ai_assistant"],
+    ["aiToolsets", { ai_assistant: "hidden" }, null],
+    ["aiToolsets", { ai_toolsets: "locked", ai_assistant: "hidden" }, "ai_toolsets"],
+    ["aiMemory", { ai_toolsets: "locked" }, "ai_toolsets"],
+    ["aiMemory", { ai_assistant: "locked" }, "ai_assistant"],
+    ["aiMemory", { ai_assistant: "hidden" }, null],
+    ["aiMemory", { ai_toolsets: "locked", ai_assistant: "hidden" }, "ai_toolsets"],
+  ] as const)("locks %s under %o by %s", (name, features, expected) => {
+    const route = child((r: any) => r.name === name);
+    expect(routeLockedFeature(route, (key) => featureState(features, key) === "locked")).toBe(
+      expected,
     );
   });
 
-  it("redirects the old toolsets page to the tab, keeping its query", () => {
-    config.isEnterprise = "true";
-    const legacy = useManagementRoutes()[0].children.find((r: any) => r.name === "aiToolsets");
-    expect(legacy.component).toBeUndefined();
-    expect(
-      legacy.redirect({ query: { action: "edit", id: "pagerduty", org_identifier: "acme" } }),
-    ).toEqual({
-      name: "assistantSettings",
-      params: { tab: "toolsets" },
-      query: { action: "edit", id: "pagerduty", org_identifier: "acme" },
-    });
-  });
-
-  it("sends the old toolsets page to the locked page where AI Toolsets is not offered", () => {
-    const legacy = useManagementRoutes()[0].children.find((r: any) => r.name === "aiToolsets");
-    expect(legacy.redirect({ fullPath: "/settings/ai_toolsets", query: {} })).toEqual(
+  it("sends an OSS build from AI Toolsets to the not-found page", () => {
+    const next = vi.fn();
+    child((r: any) => r.name === "aiToolsets").beforeEnter(
+      { path: "/settings/ai_toolsets", fullPath: "/settings/ai_toolsets", query: {} },
+      {},
+      next,
+    );
+    expect(next).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: "enterpriseFeatureLocked",
-        query: expect.objectContaining({ feature: "aiToolsets" }),
+        name: "notFound",
+        params: { catchAll: ["settings", "ai_toolsets"] },
       }),
     );
   });
@@ -1085,7 +1065,35 @@ describe("useManagementRoutes assistant settings", () => {
   it("lets an enterprise build through to the route guard", () => {
     config.isEnterprise = "true";
     const next = vi.fn();
-    findChild().beforeEnter({ fullPath: "/settings/assistant/status", query: {} }, {}, next);
+    child((r: any) => r.name === "aiMemory").beforeEnter(
+      { fullPath: "/settings/ai_memory", query: {} },
+      {},
+      next,
+    );
     expect(routeGuard).toHaveBeenCalled();
+  });
+
+  it("registers no assistant settings page, only a redirect", () => {
+    expect(child((r: any) => r.name === "assistantSettings")).toBeUndefined();
+    expect(legacy().component).toBeUndefined();
+  });
+
+  it.each([
+    ["toolsets", "aiToolsets"],
+    ["memory", "aiMemory"],
+    ["access", "general"],
+    ["data", "general"],
+    ["constructor", "general"],
+    [undefined, "general"],
+  ])("redirects the old /settings/assistant/%s to %s, keeping the query", (tab, name) => {
+    const query = { action: "add", org_identifier: "acme" };
+    expect(legacy().redirect({ params: { tab }, query })).toEqual({ name, params: {}, query });
+  });
+
+  it("redirects every old tab to general settings in a pure Cloud build", () => {
+    config.isCloud = "true";
+    expect(legacy().redirect({ params: { tab: "toolsets" }, query: {} })).toMatchObject({
+      name: "general",
+    });
   });
 });

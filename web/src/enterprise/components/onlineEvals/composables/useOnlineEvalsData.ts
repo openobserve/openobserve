@@ -5,6 +5,7 @@ import { providersQuery } from "@/services/online-evals.service.queries";
 import { onlineEvalKeys } from "@/services/online-evals.service.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
 import { fetchInto } from "@/composables/query/fetchInto";
+import { isCancelledError } from "@tanstack/vue-query";
 import { ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import onlineEvalsService, {
@@ -61,18 +62,21 @@ export function useOnlineEvalsData() {
         ],
       );
 
-      if (providerResult.status === "rejected") {
+      // A cancelled read reverts to its rows; it is not a failure.
+      const failed = (result: PromiseSettledResult<unknown>): result is PromiseRejectedResult =>
+        result.status === "rejected" && !isCancelledError(result.reason);
+      if (failed(providerResult)) {
         showError(providerResult.reason, t("onlineEvals.loadError"));
       }
-      if (scoreConfigResult.status === "rejected") {
+      if (failed(scoreConfigResult)) {
         scoreConfigsForbidden.value = forbiddenState(scoreConfigResult.reason);
         showError(scoreConfigResult.reason, t("onlineEvals.loadError"));
       }
-      if (scorerResult.status === "rejected") {
+      if (failed(scorerResult)) {
         scorersForbidden.value = forbiddenState(scorerResult.reason);
         showError(scorerResult.reason, t("onlineEvals.loadError"));
       }
-      if (jobResult.status === "rejected") {
+      if (failed(jobResult)) {
         jobsForbidden.value = forbiddenState(jobResult.reason);
         showError(jobResult.reason, t("onlineEvals.loadError"));
       }
