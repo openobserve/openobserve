@@ -157,7 +157,7 @@ export const prebuiltDestinationDefaults = (
               .map((s) => s.trim())
               .filter(Boolean);
     } else {
-      const v = modelValue[field.key];
+      const v = modelValue[field.key] ?? field.defaultValue;
       out[field.key] = v !== undefined && v !== null ? String(v) : "";
     }
   }

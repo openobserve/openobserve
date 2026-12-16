@@ -315,7 +315,7 @@ export function usePrebuiltDestinations() {
       }
     }
 
-    return fillSampleData(templateBody, credentials);
+    return fillSampleData(templateBody, credentials, type);
   }
 
   /**
@@ -326,7 +326,11 @@ export function usePrebuiltDestinations() {
    * so a JSON template stays valid JSON once filled; credential overrides are
    * user text and are inserted as given.
    */
-  function fillSampleData(templateBody: string, credentials?: Record<string, any>): string {
+  function fillSampleData(
+    templateBody: string,
+    credentials?: Record<string, unknown>,
+    type?: string,
+  ): string {
     // Generate realistic alert URL using current browser context
     const baseUrl = window.location.origin;
     const orgId = organizationIdentifier.value;
@@ -353,6 +357,7 @@ export function usePrebuiltDestinations() {
       severity: "error",
       assignment_group: "IT Operations",
       api_key: "sample-api-key",
+      credential_priority: "P3",
       // The rest of the template variable guide. The numeric values are bare
       // digits, so a template may use them unquoted as JSON numbers.
       org_name: orgId,
@@ -375,18 +380,23 @@ export function usePrebuiltDestinations() {
     if (credentials) {
       // Map credential keys to template placeholder names
       if (credentials.integrationKey) {
-        sampleData.integration_key = credentials.integrationKey;
-        sampleData.routing_key = credentials.integrationKey;
+        sampleData.integration_key = String(credentials.integrationKey);
+        sampleData.routing_key = String(credentials.integrationKey);
       }
       if (credentials.severity) {
-        sampleData.severity = credentials.severity;
+        sampleData.severity = String(credentials.severity);
       }
       if (credentials.apiKey) {
-        sampleData.api_key = credentials.apiKey;
+        sampleData.api_key = String(credentials.apiKey);
       }
       if (credentials.assignmentGroup) {
-        sampleData.assignment_group = credentials.assignmentGroup;
+        sampleData.assignment_group = String(credentials.assignmentGroup);
       }
+    }
+
+    // Match the server's `{credential_*}` metadata substitution from the save path.
+    if (type) {
+      Object.assign(sampleData, persistedCredentialMetadata(type, credentials ?? {}));
     }
 
     // Replace placeholders in the template with sample data
@@ -549,7 +559,7 @@ export function usePrebuiltDestinations() {
       if (channel === "pagerduty") payload.routing_key = prebuilt?.credentials.integrationKey;
       return JSON.stringify(payload, null, 2);
     }
-    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials);
+    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials, prebuilt?.type);
   }
 
   /**

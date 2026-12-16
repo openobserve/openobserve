@@ -145,6 +145,11 @@ describe("prebuilt credential defaults - euRegion string round-trip", () => {
     expect(seeded).not.toHaveProperty("apiKey");
   });
 
+  it("seeds opsgenie's default priority only when none is stored", () => {
+    expect(prebuiltDestinationDefaults("opsgenie", { apiKey: OPSGENIE_KEY }).priority).toBe("P3");
+    expect(prebuiltDestinationDefaults("opsgenie", { priority: "P1" }).priority).toBe("P1");
+  });
+
   it("the schema accepts the STRING toggle an edit-load provides", () => {
     const res = makePrebuiltDestinationSchema(t, "opsgenie").safeParse({
       apiKey: OPSGENIE_KEY,
