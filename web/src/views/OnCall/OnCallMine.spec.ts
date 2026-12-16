@@ -138,6 +138,8 @@ const stubs = {
     template: "<div data-test='oncall-phone-card' />",
     methods: { refresh: vi.fn().mockResolvedValue(undefined) },
   },
+  // Stubbed out: its dialog makes pairing calls; OnCallAddPhoneDialog's own spec covers them.
+  OnCallMobileRow: { name: "OnCallMobileRow", template: "<div data-test='oncall-mobile-row' />" },
   // Stubbed out: it reads its own Slack endpoint; its own spec covers what it shows.
   OnCallSlackCard: {
     name: "OnCallSlackCard",
@@ -227,6 +229,35 @@ describe("OnCallMine", () => {
     expect(html.indexOf('data-test="oncall-mine-teams"')).toBeLessThan(
       html.indexOf('data-test="oncall-phone-card"'),
     );
+  });
+
+  /// A2a: the mobile app is the third way pages reach you, after email and phone.
+  it("offers the mobile app after the phone in the reach section", async () => {
+    store.state.zoConfig.oncall_push_on = true;
+    try {
+      const wrapper = render();
+      await flushPromises();
+
+      const reach = wrapper.find('[data-test="oncall-mine-reach"]').html();
+      expect(reach.indexOf('data-test="oncall-phone-card"')).toBeGreaterThan(-1);
+      expect(reach.indexOf('data-test="oncall-phone-card"')).toBeLessThan(
+        reach.indexOf('data-test="oncall-mobile-row"'),
+      );
+    } finally {
+      delete store.state.zoConfig.oncall_push_on;
+    }
+  });
+
+  /// While this deployment sends no push, the reach section reads as it did before the app.
+  it.each([false, undefined])("offers no mobile app while oncall_push_on is %s", async (pushOn) => {
+    store.state.zoConfig.oncall_push_on = pushOn;
+    try {
+      const wrapper = render();
+      await flushPromises();
+      expect(wrapper.find('[data-test="oncall-mobile-row"]').exists()).toBe(false);
+    } finally {
+      delete store.state.zoConfig.oncall_push_on;
+    }
   });
 
   it("names the seat, when the shift ends and who is next", async () => {

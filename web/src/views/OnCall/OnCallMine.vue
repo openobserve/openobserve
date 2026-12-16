@@ -79,6 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="oncall-mine-body"
     >
       <OnCallSetupBanner ref="setupRef" class="shrink-0" @license-denied="licenseDenied = $event" />
+      <OnCallRelayBanner class="shrink-0" />
       <div
         class="grid shrink-0 grid-cols-1 items-stretch gap-5 xl:grid-cols-2 xl:@max-5xl/page:grid-cols-1"
       >
@@ -377,6 +378,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :admin="isAdmin"
             @license-denied="licenseDenied = $event"
           />
+          <OnCallMobileRow v-if="pushOn" />
           <OnCallSlackCard v-if="slackOffered" ref="slackRef" :admin="isAdmin" />
         </section>
       </div>
@@ -502,9 +504,11 @@ import OnCallCoverForm from "@/components/oncall/OnCallCoverForm.vue";
 import OnCallHint from "@/components/oncall/OnCallHint.vue";
 import OnCallMyDeliveries from "@/components/oncall/OnCallMyDeliveries.vue";
 import OnCallPersonName from "@/components/oncall/OnCallPersonName.vue";
+import OnCallMobileRow from "@/components/oncall/OnCallMobileRow.vue";
 import OnCallPhoneCard from "@/components/oncall/OnCallPhoneCard.vue";
 import OnCallReachRow from "@/components/oncall/OnCallReachRow.vue";
 import OnCallSetupBanner from "@/components/oncall/OnCallSetupBanner.vue";
+import OnCallRelayBanner from "@/components/oncall/OnCallRelayBanner.vue";
 import OnCallSlackCard from "@/components/oncall/OnCallSlackCard.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import BetaBadge from "@/components/common/BetaBadge.vue";
@@ -1030,6 +1034,8 @@ const setupRef = ref<{ refresh: () => Promise<void> } | null>(null);
 
 // Members hear nothing about Slack while it is off, as in the policy editor.
 const slackOffered = computed(() => readSlackOrgConfig(store.state.zoConfig).enabled);
+// The mobile app is offered only while this deployment sends push.
+const pushOn = computed(() => store.state.zoConfig?.oncall_push_on === true);
 
 const myAway = ref<Unavailability | null>(null);
 const awayClearing = ref(false);
