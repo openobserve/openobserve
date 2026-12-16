@@ -296,11 +296,6 @@ describe("TraceDetails - All Missing Fields (Real Data)", () => {
         wrapper.vm.buildServiceTree();
       }).not.toThrow();
     });
-
-    it("should assign color for Unknown Service", () => {
-      // Service colors should handle unknown services
-      expect(wrapper.vm.searchObj.meta.serviceColors).toBeDefined();
-    });
   });
 
   describe("Critical: Missing span_kind handling", () => {

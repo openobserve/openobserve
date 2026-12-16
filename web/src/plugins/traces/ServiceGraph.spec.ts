@@ -512,6 +512,129 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
+  describe("Filters that match nothing", () => {
+    const topology = {
+      nodes: [
+        { id: "api", label: "api", requests: 100, errors: 0, error_rate: 0 },
+        { id: "web", label: "web", requests: 100, errors: 0, error_rate: 0 },
+        {
+          id: "db",
+          label: "db",
+          requests: 100,
+          errors: 0,
+          error_rate: 0,
+          service_type: "database",
+        },
+      ],
+      edges: [
+        { from: "web", to: "api", total_requests: 100, failed_requests: 0 },
+        { from: "api", to: "db", total_requests: 100, failed_requests: 0 },
+      ],
+    };
+    const emptyState = '[data-test="service-graph-filter-empty"]';
+    const chart = '[data-test="service-graph-chart"]';
+    const countText = () => wrapper.find('[data-test="service-graph-density-btn"]').text();
+    const search = async (text: string) => {
+      wrapper.vm.searchFilter = text;
+      wrapper.vm.applyFilters();
+      await flushPromises();
+    };
+
+    const mountGraph = async (data: object = topology) => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({ data } as any);
+      wrapper = createWrapper();
+      await flushPromises();
+    };
+
+    it("shows the filtered empty state when a search matches nothing", async () => {
+      await mountGraph();
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+
+      await search("no-such-service");
+
+      expect(wrapper.find(emptyState).text()).toContain("No services found");
+      expect(wrapper.find('[data-test="service-graph-legend"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(false);
+    });
+
+    it("keeps the same chart mounted, so its hover handlers outlive the empty state", async () => {
+      await mountGraph();
+      const before = wrapper.find(chart).element;
+      await search("no-such-service");
+      await search("");
+
+      expect(wrapper.find(chart).element).toBe(before);
+    });
+
+    it("shows the filtered empty state when a health chip matches nothing", async () => {
+      await mountGraph();
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+
+      expect(wrapper.find(emptyState).exists()).toBe(true);
+    });
+
+    it("clears the search, health chips and hidden types together", async () => {
+      await mountGraph();
+      wrapper.vm.toggleKindVisibility("database");
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+      await search("no-such-service");
+
+      await wrapper.find('[data-test="o2-empty-state-action-clear-filters"]').trigger("click");
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-search-input"] input').element as HTMLInputElement,
+      ).toHaveProperty("value", "");
+      expect(wrapper.vm.healthFilters).toEqual([]);
+      expect(wrapper.vm.hiddenKinds.size).toBe(0);
+      expect(wrapper.vm.filteredGraphData.nodes).toHaveLength(3);
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+      expect(wrapper.find(chart).exists()).toBe(true);
+    });
+
+    it("keeps an open node panel when the filters match nothing", async () => {
+      await mountGraph();
+      wrapper.vm.selectedNode = wrapper.vm.graphData.nodes[0];
+      wrapper.vm.showSidePanel = true;
+      await search("no-such-service");
+
+      expect(wrapper.findComponent({ name: "ServiceGraphSidePanel" }).exists()).toBe(true);
+    });
+
+    it("counts shown entities out of the total only while a filter is active", async () => {
+      await mountGraph();
+      expect(countText()).toBe("3 entities");
+
+      await search("web");
+      expect(countText()).toBe("2 of 3 entities");
+
+      await search("no-such-service");
+      expect(countText()).toBe("0 of 3 entities");
+
+      await search("");
+      wrapper.vm.toggleKindVisibility("database");
+      await flushPromises();
+      expect(countText()).toBe("2 of 3 entities");
+    });
+
+    it("counts the members of a collapsed group, not the group", async () => {
+      await mountGraph();
+      wrapper.vm.setCollapseMode("collapsed");
+      await search("api");
+
+      expect(wrapper.vm.filteredGraphData.nodes.some((n: any) => n.is_group)).toBe(true);
+      expect(countText()).toBe("3 of 3 entities");
+    });
+
+    it("keeps the no-data state for an empty graph while a filter is active", async () => {
+      await mountGraph({ nodes: [], edges: [] });
+      await search("no-such-service");
+
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(true);
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+    });
+  });
+
   describe("Cache Invalidation on Stream Filter Change", () => {
     // onStreamFilterChange now only emits "request:stream-change" to the parent.
     // The parent is responsible for updating the global stream, which then flows

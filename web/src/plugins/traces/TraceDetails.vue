@@ -1161,7 +1161,6 @@ import {
   filterTraceServiceGraph,
   filterTraceTree,
 } from "@/utils/traces/traceServiceGraph";
-import { getAllSpanColors } from "@/utils/traces/traceColors";
 import { resolveReplaySpan, resolveSessionId, resolveUrlTimeRange } from "./traceDetails.utils";
 import {
   buildFilterTerm,
@@ -1685,7 +1684,7 @@ export default defineComponent({
           getNodeLabel: (node: EngineTreeNode) => getPatternNodeLabel(toPatternNode(node)),
           getNodeTooltip: (node: EngineTreeNode) => getPatternNodeTooltip(toPatternNode(node)),
           getNodeErrorRate: (node: EngineTreeNode) => getPatternNodeErrorRate(toPatternNode(node)),
-          getNodeServiceColor: (node: EngineTreeNode) => searchObj.meta.serviceColors[node.name],
+          getNodeServiceColor: (node: EngineTreeNode) => getOrSetServiceColor(node.name),
         },
         {
           layoutType: "horizontal",
@@ -1861,9 +1860,6 @@ export default defineComponent({
       const sidebarWidthPx = Math.max(remainingWidth * 0.84, 300); // Minimum 300px
       return `${sidebarWidthPx}px`;
     });
-
-    const serviceColorIndex = ref(0);
-    const colors = ref(getAllSpanColors());
 
     const spanList: any = computed(() => {
       return searchObj.data.traceDetails.spanList;
@@ -2383,7 +2379,7 @@ export default defineComponent({
         if (props.mode === "embedded" && newSpanList.length > 0) {
           // spanList is never[] in useTraces state; widen container to accept spans.
           (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = newSpanList;
-          updateServiceColors();
+          updateSelectedServices();
           buildTracesTree();
         }
       },
@@ -2595,7 +2591,7 @@ export default defineComponent({
           };
         }
 
-        updateServiceColors();
+        updateSelectedServices();
         buildTracesTree();
 
         // Load log streams
@@ -2884,7 +2880,7 @@ export default defineComponent({
         if (!(await enrichWithRum(data.trace_id, generation))) return;
         mergeSpanList();
         updateSelectedTrace(data.trace_id, spanList.value);
-        updateServiceColors();
+        updateSelectedServices();
         buildTracesTree();
         analytics.track("trace_details_loaded", { mode: props.mode });
       } catch (error) {
@@ -2916,7 +2912,7 @@ export default defineComponent({
         if (!(await enrichWithRum(trace.trace_id, generation))) return;
         mergeSpanList();
         updateSelectedTrace(trace.trace_id, spanList.value);
-        updateServiceColors();
+        updateSelectedServices();
         buildTracesTree();
       } catch (error) {
         if (generation !== loadGeneration) return;
@@ -2938,19 +2934,11 @@ export default defineComponent({
       };
     };
 
-    const updateServiceColors = () => {
+    const updateSelectedServices = () => {
       // service_name / services are stamped onto selectedTrace at runtime (see
       // useTraces type); non-null asserts preserve the existing unguarded access.
       const selected = searchObj.data.traceDetails.selectedTrace!;
       selected.service_name!.forEach((service) => {
-        if (!searchObj.meta.serviceColors[service.service_name]) {
-          if (serviceColorIndex.value >= colors.value.length) generateNewColor();
-
-          searchObj.meta.serviceColors[service.service_name] =
-            colors.value[serviceColorIndex.value];
-
-          serviceColorIndex.value++;
-        }
         selected.services![service.service_name] = service.count;
       });
     };
@@ -2978,15 +2966,6 @@ export default defineComponent({
       });
       return;
     };
-
-    function generateNewColor() {
-      // Generate a color in HSL format
-      const hue = (colors.value.length * 137.508) % 360; // Using golden angle approximation
-      const saturation = 70 + (colors.value.length % 2) * 15;
-      const lightness = 50;
-      colors.value.push(`hsl(${hue}, ${saturation}%, ${lightness}%)`);
-      return colors;
-    }
 
     const calculateTracePosition = () => {
       const tics: { value: number; label: I18nText; left: string }[] = [];
@@ -3056,9 +3035,15 @@ export default defineComponent({
 
         const span = formattedSpanMap[spanList.value[i].span_id];
 
-        span.style.color = getOrSetServiceColor(span.resolvedIdentity);
-
-        span.style.backgroundColor = adjustOpacity(span.style.color, 0.2);
+        // Getters, so a theme change recolors the spans already on screen.
+        span.style = {
+          get color() {
+            return getOrSetServiceColor(span.resolvedIdentity);
+          },
+          get backgroundColor() {
+            return adjustOpacity(this.color, 0.2);
+          },
+        };
 
         span.index = i;
 
@@ -3091,7 +3076,6 @@ export default defineComponent({
       const axisWindow = spanWindowUs(waterfallAxisSpans(spanList.value));
       traceTree.value[0].axisStartUs = axisWindow?.start ?? traceTree.value[0].lowestStartTime;
       traceTree.value[0].axisEndUs = axisWindow?.end ?? traceTree.value[0].highestEndTime;
-      traceTree.value[0].style.color = getOrSetServiceColor(traceTree.value[0].resolvedIdentity);
 
       assignCriticalSections(Object.values(formattedSpanMap));
 
@@ -3147,12 +3131,10 @@ export default defineComponent({
         span.depth = depth;
         spanPositionList.value.push(
           Object.assign(span, {
-            style: {
-              color: span.style.color,
-              backgroundColor: span.style.backgroundColor,
+            style: Object.assign(span.style, {
               top: index * spanDimensions.height + "px",
               left: spanDimensions.gap * depth + "px",
-            },
+            }),
             hasChildSpans: !!span.spans.length,
             currentIndex: index,
           }),

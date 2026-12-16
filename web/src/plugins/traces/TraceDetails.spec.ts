@@ -28,6 +28,8 @@ import tracesMockData from "@/test/unit/mockData/traces";
 import SpanBlock from "@/plugins/traces/SpanBlock.vue";
 import searchService from "@/services/search";
 import { b64DecodeUnicode } from "@/utils/zincutils";
+import { getServiceColorHex } from "@/utils/traces/traceColors";
+import { invalidateChartTheme } from "@/utils/chartTheme";
 
 const node = document.createElement("div");
 node.setAttribute("id", "app");
@@ -838,6 +840,31 @@ describe("TraceDetails", () => {
       wrapper.vm.activeTab = "waterfall";
       await flushPromises();
     }
+
+    it("gives each service the color of the trace list, and follows a theme change", async () => {
+      await mountSpans([
+        span("root", "", 0, 12, { service_name: "frontend" }),
+        span("pay", "root", 1, 2, { service_name: "payment" }),
+        span("cart", "root", 2, 3, { service_name: "cart" }),
+      ]);
+      const shown = () =>
+        wrapper.vm.spanPositionList.map((s: any) => [s.serviceName, s.style.color]);
+      const expected = () =>
+        ["frontend", "payment", "cart"].map((name) => [name, getServiceColorHex(name)]);
+      const light = expected();
+      expect(shown()).toEqual(light);
+
+      const root = document.documentElement.style;
+      const slots = Array.from({ length: 16 }, (_, i) => `--color-trace-span-${i + 1}`);
+      slots.forEach((slot, i) => root.setProperty(slot, `#0000${(i + 16).toString(16)}`));
+      invalidateChartTheme();
+      window.dispatchEvent(new CustomEvent("themeColorChanged"));
+      expect(expected()).not.toEqual(light);
+      expect(shown()).toEqual(expected());
+
+      slots.forEach((slot) => root.removeProperty(slot));
+      invalidateChartTheme();
+    });
 
     it("names where a slow tool call's time went above the waterfall", async () => {
       await mountSpans(supportBot);

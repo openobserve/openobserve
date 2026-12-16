@@ -8607,6 +8607,22 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(mockSearchObj.data.groupsRequest?.key).toBe("http_method");
       });
 
+      it("returns to the default sort when the field list hides the sorted column", async () => {
+        await mountSql();
+        const changeSortBy = vi.fn();
+        (wrapper.findComponent(SearchResultStub).vm as any).changeSortBy = changeSortBy;
+        mockSearchObj.data.stream.selectedFields = ["service_name", "duration", "http_method"];
+        mockSearchObj.meta.resultGrid.sortBy = "duration";
+
+        wrapper.vm.fieldSource.toggleColumn({ name: "http_method" });
+        await flushPromises();
+        expect(changeSortBy).not.toHaveBeenCalled();
+
+        wrapper.vm.fieldSource.toggleColumn({ name: "duration" });
+        await flushPromises();
+        expect(changeSortBy).toHaveBeenCalledExactlyOnceWith("start_time", "desc");
+      });
+
       it("opening a group runs the filtered span list at once, even with auto-run off", async () => {
         await mountSql();
         mockSearchObj.meta.groupBy = "service_name";

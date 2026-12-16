@@ -579,6 +579,7 @@ import {
 } from "@/utils/traces/tracesScope";
 import { isTextType } from "@/utils/traces/tracesGroups";
 import { isAuthoredStatement } from "@/utils/query/freeTextFilter";
+import { showsColumn } from "./tracesUrlState";
 import useTracesFieldSource, {
   buildTracesFieldList,
 } from "@/components/common/fieldPanel/useTracesFieldSource";
@@ -683,7 +684,6 @@ const {
   syncUrlViewState,
   copyTracesUrl,
   formatTracesMetaData,
-  setServiceColors,
   loadLocalLogFilterField,
   updatedLocalLogFilterField,
   loadTracesParser,
@@ -841,6 +841,10 @@ const fieldSource = useTracesFieldSource({
   onColumnsChange: async () => {
     await nextTick();
     rebuildColumns();
+    const { sortBy } = searchObj.meta.resultGrid;
+    if (sortBy && !showsColumn(sortBy, searchObj.data.stream.selectedFields)) {
+      searchResultRef.value?.changeSortBy("start_time", "desc");
+    }
   },
   onGroupByChange: (field: string) => onGroupByChange(field),
 });
@@ -1761,10 +1765,6 @@ async function getQueryData(
 
       const formattedHits =
         searchObj.meta.searchMode === "traces" ? formatTracesMetaData(rawHits) : rawHits;
-
-      if (searchObj.meta.searchMode === "spans") {
-        setServiceColors(rawHits);
-      }
 
       isLLMSpanPresent.value =
         (isFirstWrite ? false : isLLMSpanPresent.value) ||
@@ -3337,6 +3337,8 @@ const applyStreamChange = async (newStream: string, run = false) => {
       query: b64EncodeUnicode(""),
     };
     delete query.columns;
+    delete query.sort_by;
+    delete query.sort_order;
     router.push({ query });
   }
   await onChangeStream(run);
