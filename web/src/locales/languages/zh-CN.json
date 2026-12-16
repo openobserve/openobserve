@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "搜索后缀过滤器",
         "searchTypesAria": "搜索类型过滤器",
         "facetAria": "{label}，{count} 个指标",
-        "facetAriaUnchecked": "{label}，{count} 个有数据，{unchecked} 个尚未检查",
+        "facetAriaCounting": "{label}，正在统计有数据的指标",
+        "facetAriaCountFailed": "{label}，计数不可用，请刷新重试",
         "noPrefixMatch": "没有匹配的前缀。",
         "noSuffixMatch": "没有匹配的后缀。",
-        "uncheckedTooltip": "{count} 个有数据 · {unchecked} 个尚未检查",
+        "countsFailedTooltip": "无法加载计数。请刷新或更改时间范围后重试。",
         "noTypeMatch": "没有匹配的类型。"
       },
       "views": {

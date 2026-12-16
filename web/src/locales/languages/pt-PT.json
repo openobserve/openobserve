@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Pesquisar filtros de sufixo",
         "searchTypesAria": "Pesquisar filtros de tipo",
         "facetAria": "{label}, {count} métricas",
-        "facetAriaUnchecked": "{label}, {count} com dados, {unchecked} ainda por verificar",
+        "facetAriaCounting": "{label}, a contar métricas com dados",
+        "facetAriaCountFailed": "{label}, contagem indisponível, atualize para tentar novamente",
         "noPrefixMatch": "Nenhum prefixo corresponde.",
         "noSuffixMatch": "Nenhum sufixo corresponde.",
-        "uncheckedTooltip": "{count} com dados · {unchecked} ainda por verificar",
+        "countsFailedTooltip": "Não foi possível carregar as contagens. Atualize ou altere o intervalo de tempo para tentar novamente.",
         "noTypeMatch": "Nenhum tipo corresponde."
       },
       "views": {

@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Поиск фильтров суффиксов",
         "searchTypesAria": "Поиск по фильтрам типов",
         "facetAria": "{label}, метрик: {count}",
-        "facetAriaUnchecked": "{label}, {count} с данными, {unchecked} ещё не отмечено",
+        "facetAriaCounting": "{label}, подсчёт метрик с данными",
+        "facetAriaCountFailed": "{label}, количество недоступно, обновите для повторной попытки",
         "noPrefixMatch": "Нет совпадающих префиксов.",
         "noSuffixMatch": "Нет совпадающих суффиксов.",
-        "uncheckedTooltip": "{count} с данными · {unchecked} ещё не отмечено",
+        "countsFailedTooltip": "Не удалось загрузить счётчики. Обновите или измените временной диапазон, чтобы повторить.",
         "noTypeMatch": "Нет совпадающих типов."
       },
       "views": {

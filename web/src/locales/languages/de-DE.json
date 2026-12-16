@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "Suffix-Filter suchen",
         "searchTypesAria": "Typfilter durchsuchen",
         "facetAria": "{label}, {count} Metriken",
-        "facetAriaUnchecked": "{label}, {count} mit Daten, {unchecked} noch nicht angehakt",
+        "facetAriaCounting": "{label}, zählt Metriken mit Daten",
+        "facetAriaCountFailed": "{label}, Anzahl nicht verfügbar, zum Wiederholen aktualisieren",
         "noPrefixMatch": "Keine Präfixe gefunden.",
         "noSuffixMatch": "Keine Suffixe gefunden.",
-        "uncheckedTooltip": "{count} mit Daten · {unchecked} noch nicht angehakt",
+        "countsFailedTooltip": "Anzahlen konnten nicht geladen werden. Zum Wiederholen aktualisieren oder Zeitraum ändern.",
         "noTypeMatch": "Keine passenden Typen."
       },
       "views": {

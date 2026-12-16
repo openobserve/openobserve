@@ -17751,10 +17751,11 @@
         "searchSuffixesAria": "البحث في فلاتر اللواحق",
         "searchTypesAria": "البحث في فلاتر الأنواع",
         "facetAria": "{label}، المقاييس: {count}",
-        "facetAriaUnchecked": "{label}، {count} بها بيانات، {unchecked} لم يتم تحديدها بعد",
+        "facetAriaCounting": "{label}، عدّ المقاييس التي تحتوي على بيانات",
+        "facetAriaCountFailed": "{label}، العدد غير متاح، حدّث لإعادة المحاولة",
         "noPrefixMatch": "لا توجد بادئات متطابقة.",
         "noSuffixMatch": "لا توجد لواحق متطابقة.",
-        "uncheckedTooltip": "{count} بها بيانات · {unchecked} لم يتم تحديدها بعد",
+        "countsFailedTooltip": "تعذّر تحميل الأعداد. حدّث أو غيّر النطاق الزمني لإعادة المحاولة.",
         "noTypeMatch": "لا توجد أنواع متطابقة."
       },
       "views": {
