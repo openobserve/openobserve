@@ -413,7 +413,17 @@ export class IngestionConfigPage {
      * without exposing element-only Playwright locators ($('a[target="_blank"]')).
      */
     async getDocumentationLinkHrefs() {
-        await this.waitForDocumentationLinksStable();
+        try {
+            await this.waitForDocumentationLinksStable();
+        } catch (error) {
+            // A dropped session sends every later route to login, so the caller must stop instead of waiting out each card
+            if (/\/web\/login/.test(this.page.url())) {
+                const sessionLost = new Error(`session lost: redirected to ${this.page.url()} (${error.message.split('\n')[0]})`);
+                sessionLost.sessionLost = true;
+                throw sessionLost;
+            }
+            throw error;
+        }
         return await this.readDocumentationLinkHrefs();
     }
 
@@ -529,6 +539,27 @@ export class IngestionConfigPage {
         }
 
         return results;
+    }
+
+    // External hosts drop connections or 5xx in bursts that outlast the per-link retries, so those links get one later look
+    async recheckTransientlyBrokenLinks(brokenByIntegration, delayMs = 10000) {
+        const isTransient = link => link.status === 'ERROR' || (typeof link.status === 'number' && link.status >= 500);
+        const transientUrls = [...new Set(brokenByIntegration.flatMap(item => item.brokenLinks.filter(isTransient).map(link => link.url)))];
+        if (transientUrls.length === 0) return brokenByIntegration;
+        testLogger.warn(`[doc-links] re-checking ${transientUrls.length} link(s) that failed with a network error or 5xx`);
+        await this.page.waitForTimeout(delayMs);
+        const rechecked = await this.getAllDocumentationLinksStatus([], transientUrls);
+        const recoveredUrls = new Set(rechecked.filter(r => r.ok).map(r => r.url));
+        recoveredUrls.forEach(url => testLogger.warn(`[doc-links] recovered on re-check: ${url}`));
+        const stillBrokenByUrl = new Map(rechecked.filter(r => !r.ok).map(r => [r.url, r]));
+        return brokenByIntegration
+            .map(item => ({
+                ...item,
+                brokenLinks: item.brokenLinks
+                    .filter(link => !recoveredUrls.has(link.url))
+                    .map(link => (isTransient(link) ? { ...stillBrokenByUrl.get(link.url), index: link.index } : link)),
+            }))
+            .filter(item => item.brokenLinks.length > 0);
     }
 
     async headWithRateLimitRetry(href, maxRetries = 2) {
