@@ -38,7 +38,7 @@ export interface AlertAutoResolveNotAttached {
 
 /** What a host that shows the alert's rows itself opens the drawer for. */
 export type AlertAutoResolveDrawerEntry =
-  { mode: "pick"; swapping?: AutoResolveSaved | null } | { mode: "edit"; saved: AutoResolveSaved };
+  { mode: "pick"; swapping: AutoResolveSaved } | { mode: "edit"; saved: AutoResolveSaved };
 
 /** A saved AutoResolve picked for an alert that has no id yet: what its row and its attach need. */
 export interface AlertAutoResolvePick {
@@ -51,15 +51,12 @@ export interface AlertAutoResolvePick {
 export interface AlertAutoResolvePending {
   goal: string;
   connectionIds: string[];
-  /** The name the person gave the typed one; null while it follows the alert's name. */
-  name: string | null;
   saved: AlertAutoResolvePick | null;
 }
 
 export const noAlertAutoResolvePending = (): AlertAutoResolvePending => ({
   goal: "",
   connectionIds: [],
-  name: null,
   saved: null,
 });
 

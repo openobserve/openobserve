@@ -24,6 +24,7 @@ import { autoresolveRefusal, autoresolveSummary } from "@/test/unit/helpers/aler
 import { autoresolveSaved } from "@/test/unit/fixtures/autoresolveSaved";
 import alertsService from "@/services/alerts";
 import autoresolve from "@/services/autoresolve";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { queryClient } from "@/composables/query/queryClient";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw } from "@/types/i18n";
@@ -91,6 +92,14 @@ const service = vi.mocked(autoresolve);
 
 const GOAL = "Restart the ingest pods that stopped sending data.";
 const BOX = '[data-test="alert-autoresolve-add-goal"] textarea';
+
+const typeFix = async (w: VueWrapper) => {
+  await w.find(BOX).setValue(GOAL);
+  w.findAllComponents(OSelect)
+    .find((one) => one.attributes("data-test") === "alert-autoresolve-add-connections")
+    ?.vm.$emit("update:modelValue", ["c1"]);
+  await flushPromises();
+};
 
 const stubs = {
   QueryConfig: true,
@@ -191,8 +200,7 @@ describe("AddAlert saves the AutoResolve typed in How should we fix it?", () => 
   it("creates it for the id the alert's save answered with, then shows the list", async () => {
     service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-new" })));
     const w = await openNewAlert();
-    await w.find(BOX).setValue(GOAL);
-    await flushPromises();
+    await typeFix(w);
     expect(w.find('[data-test="add-alert-autoresolve-save-line"]').text()).toContain(
       "saves with the alert",
     );
@@ -226,8 +234,7 @@ describe("AddAlert saves the AutoResolve typed in How should we fix it?", () => 
       autoresolveRefusal(422, "Cluster was removed. Take it out of this AutoResolve."),
     );
     const w = await openNewAlert();
-    await w.find(BOX).setValue(GOAL);
-    await flushPromises();
+    await typeFix(w);
 
     await save();
 

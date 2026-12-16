@@ -13259,22 +13259,17 @@
         "lead": "It looks for the cause when the alert fires. It asks before it changes anything.",
         "leadSlack": "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
         "goalLabel": "How to fix it",
-        "placeholder": "Describe how to fix it, for example: restart the payments-api deployment if its pods are crash-looping",
-        "try": "Try",
-        "suggestion": {
-          "cause": "Find why this alert fired and fix it",
-          "rollback": "Roll back the last deploy if this began after it",
-          "restart": "Restart what is failing and check it recovers"
-        },
-        "useSaved": "Use a saved AutoResolve",
+        "goalInfo": "Say what to check and what to do about it, as you would tell a teammate. Name the service or deployment. It asks before it changes anything.",
+        "placeholder": "Describe how to fix it, for example: find why this alert fired, and restart payments-api if its pods are crash-looping",
+        "savedLabel": "Saved AutoResolve",
+        "savedPlaceholder": "Pick a saved one",
+        "savedHint": "Or describe a new fix below.",
+        "savedNone": "None saved yet. The first fix you describe below is saved here.",
+        "savedEmpty": "No saved AutoResolves yet",
+        "savedDetailAlso": "{mcps} · also on {alerts}",
+        "mcpsPlaceholder": "Pick MCPs",
+        "mcpsHint": "The systems it can look at and change.",
         "noMcpsHint": "AutoResolve needs an MCP, for example {one} or {other}, to find the cause and fix it.",
-        "line": "Add creates {name} {rename} and attaches it. It runs each time this alert fires.",
-        "lineIncident": "Add creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
-        "lineOnSave": "Save creates {name} {rename} and attaches it. It runs each time this alert fires.",
-        "lineOnSaveIncident": "Save creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
-        "rename": "Rename",
-        "nameLabel": "Name of the new AutoResolve",
-        "nameTaken": "An AutoResolve with this name already exists.",
         "onlyOne": "This alert opens incidents, and {name} already runs after each incident analysis. Each incident gets one run, so this alert can run only one AutoResolve.",
         "swapInstead": "Swap instead"
       },
@@ -13302,10 +13297,6 @@
         "savesWithAlert": "Saves with the alert",
         "footerSaves": "AutoResolve {name} saves with the alert",
         "footerAttaches": "AutoResolve {name} attaches when you save",
-        "attachesOnSave": "Attaches when you save",
-        "attachedAs": "Attached as you, {email}. It runs from the first firing after Save.",
-        "change": "Change",
-        "dropPick": "Do not attach {name}",
         "thisAlert": "this alert",
         "notSaved": "Not saved",
         "alertSavedOnly": "Alert saved. Its AutoResolve was not saved.",
@@ -13449,7 +13440,7 @@
       },
       "autoresolve": {
         "title": "How should we fix it?",
-        "help": "Describe how to fix it, or attach a saved AutoResolve. It runs each time this alert fires and asks before it changes anything."
+        "help": "Describe how to fix it, or attach a saved AutoResolve. It runs each time this alert fires and asks before it changes anything. Approvals show on its run page, and in Slack if that is set up."
       },
       "details": {
         "name": "Name",

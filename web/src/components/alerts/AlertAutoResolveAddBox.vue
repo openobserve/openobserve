@@ -15,8 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section class="flex flex-col gap-3" data-test="alert-autoresolve-add">
-    <div v-if="blocked !== 'noMcps'" class="text-text-secondary flex flex-col gap-1 text-xs">
+  <section
+    class="-my-2 flex flex-col [&>[data-o-setting-row]:first-child]:border-t-0!"
+    data-test="alert-autoresolve-add"
+  >
+    <div v-if="lead" class="text-text-secondary flex flex-col gap-1 py-2 text-xs">
       <p class="m-0" data-test="alert-autoresolve-add-lead">
         {{
           t(
@@ -34,9 +37,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OSettingRow
       v-if="blocked === 'noMcps'"
       :label="t('autoresolve.saved.field.connections')"
-      grid
+      :info="t('autoresolve.connectionPicker.whatIsMcp')"
       wide
-      class="border-t-0! px-0! py-0!"
     >
       <OButton
         v-if="isAdmin"
@@ -47,30 +49,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("autoresolve.goalBox.addConnection") }}
       </OButton>
-      <OButton
-        v-if="hasSaved"
-        variant="outline"
-        size="sm-action"
-        data-test="alert-autoresolve-add-use-saved"
-        @click="emit('use-saved')"
-      >
-        {{ t("alerts.autoresolve.add.useSaved") }}
-      </OButton>
       <template #note>
         <span data-test="alert-autoresolve-add-state">{{ blockedText }}</span>
       </template>
     </OSettingRow>
     <p
       v-else-if="blocked"
-      class="text-text-body m-0 text-sm"
+      class="text-text-body m-0 py-2 text-sm"
       data-test="alert-autoresolve-add-state"
     >
       {{ blockedText }}
     </p>
 
     <OSkeleton
-      v-else-if="summary.isPending.value"
-      class="h-24 w-full"
+      v-else-if="summary.isPending.value || savedAll.isPending.value"
+      class="my-2 h-24 w-full"
       data-test="alert-autoresolve-add-loading"
     />
 
@@ -78,69 +71,107 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-else-if="summary.isError.value"
       variant="error"
       wrap
+      class="my-2"
       :text="savedRefusal(summary.error.value, t)"
       data-test="alert-autoresolve-add-load-error"
     />
 
     <template v-else>
-      <OTextarea
-        v-model="goal"
-        autogrow
-        :min-rows="3"
-        :max-rows="10"
-        :aria-label="t('alerts.autoresolve.add.goalLabel')"
-        :placeholder="t('alerts.autoresolve.add.placeholder')"
-        :disabled="busy"
-        data-test="alert-autoresolve-add-goal"
-      />
-      <AutoResolveConnectionPicker
-        :model-value="connectionIds"
-        :connections="offered"
-        :max="maxConnections"
-        :label="t('autoresolve.saved.field.connections')"
-        hide-label
-        inline-chips
-        :disabled="busy"
-        :help="typed ? connectionLimitText(connectionIds.length, maxConnections, t) : null"
-        test-prefix="alert-autoresolve-add"
-        @update:model-value="onPick"
-      >
-        <template #beside>
-          <OButton
-            variant="ghost-primary"
-            size="sm"
-            class="ms-auto shrink-0 max-md:ms-0"
-            :disabled="busy"
-            data-test="alert-autoresolve-add-use-saved"
-            @click="emit('use-saved')"
-          >
-            {{ t("alerts.autoresolve.add.useSaved") }}
-          </OButton>
+      <OSettingRow :label="t('alerts.autoresolve.add.savedLabel')" wide>
+        <OSelect
+          :model-value="saved?.id"
+          :options="savedOptions"
+          :aria-label="t('alerts.autoresolve.add.savedLabel')"
+          :placeholder="t('alerts.autoresolve.add.savedPlaceholder')"
+          :disabled="busy"
+          :dropdown-style="DESCRIBED_MENU"
+          :option-size="streamRowSize"
+          searchable
+          clearable
+          class="max-w-75 min-w-45 max-md:max-w-none max-md:min-w-0"
+          data-test="alert-autoresolve-add-saved"
+          @update:model-value="onPickSaved"
+        >
+          <template #empty>{{ t("alerts.autoresolve.add.savedEmpty") }}</template>
+          <template #option="{ option }">
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <OTruncatedText class="text-compact leading-5 font-medium">{{
+                option.label
+              }}</OTruncatedText>
+              <OTruncatedText class="text-text-secondary text-xs leading-4 font-normal">{{
+                option.detail
+              }}</OTruncatedText>
+            </span>
+          </template>
+        </OSelect>
+        <template #note>
+          <span data-test="alert-autoresolve-add-saved-note">{{
+            saved
+              ? startsText
+              : savedOptions.length
+                ? t("alerts.autoresolve.add.savedHint")
+                : t("alerts.autoresolve.add.savedNone")
+          }}</span>
         </template>
-      </AutoResolveConnectionPicker>
+      </OSettingRow>
 
-      <div
-        v-if="!typed"
-        class="flex flex-wrap items-center gap-2"
-        data-test="alert-autoresolve-add-suggestions"
+      <OSettingRow
+        :label="t('alerts.autoresolve.add.goalLabel')"
+        :info="t('alerts.autoresolve.add.goalInfo')"
+        fill
+        wide
       >
-        <span class="text-text-secondary text-xs">{{ t("alerts.autoresolve.add.try") }}</span>
+        <OTextarea
+          v-model="shownGoal"
+          autogrow
+          :min-rows="2"
+          :max-rows="10"
+          :aria-label="t('alerts.autoresolve.add.goalLabel')"
+          :placeholder="t('alerts.autoresolve.add.placeholder')"
+          :disabled="busy || !!saved"
+          data-test="alert-autoresolve-add-goal"
+        />
+      </OSettingRow>
+
+      <OSettingRow
+        :label="t('autoresolve.saved.field.connections')"
+        :info="t('autoresolve.connectionPicker.whatIsMcp')"
+        wide
+      >
+        <OSelect
+          v-model="shownConnectionIds"
+          :options="connectionOptions"
+          :aria-label="t('autoresolve.saved.field.connections')"
+          :placeholder="t('alerts.autoresolve.add.mcpsPlaceholder')"
+          :disabled="busy || !!saved"
+          multiple
+          searchable
+          class="max-w-75 min-w-45 max-md:max-w-none max-md:min-w-0"
+          data-test="alert-autoresolve-add-connections"
+        />
         <OButton
-          v-for="suggestion in suggestions"
-          :key="suggestion"
+          v-if="isAdmin && !saved"
           variant="outline"
           size="sm"
-          data-test="alert-autoresolve-add-suggestion"
-          @click="goal = suggestion"
+          data-test="alert-autoresolve-add-mcp"
+          @click="openToolsets"
         >
-          {{ suggestion }}
+          {{ t("autoresolve.goalBox.addConnection") }}
         </OButton>
-      </div>
+        <template #note>
+          <span data-test="alert-autoresolve-add-connections-help">{{
+            typed && !saved && !mcpsFit
+              ? connectionLimitText(connectionIds.length, maxConnections, t)
+              : t("alerts.autoresolve.add.mcpsHint")
+          }}</span>
+        </template>
+      </OSettingRow>
 
       <OBanner
-        v-else-if="runner"
+        v-if="pending && runner"
         variant="warning"
         dense
+        class="my-2"
         data-test="alert-autoresolve-add-only-one"
       >
         <span class="wrap-anywhere">
@@ -171,57 +202,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OBanner>
 
-      <div v-else-if="ready" class="flex flex-col gap-1">
-        <i18n-t
-          :keypath="lineKey"
-          tag="div"
-          scope="global"
-          class="text-status-info-text text-sm wrap-anywhere"
-          data-test="alert-autoresolve-add-line"
-        >
-          <template #name>
-            <span v-if="renaming" class="inline-block w-64 max-w-full align-middle">
-              <OInput
-                ref="nameField"
-                v-model="nameDraft"
-                size="sm"
-                :input-attrs="{ maxlength: NAME_MAX }"
-                :error="!!nameError"
-                :aria-label="t('alerts.autoresolve.add.nameLabel')"
-                data-test="alert-autoresolve-add-name-input"
-                @keydown="onNameKeydown"
-                @blur="keepName"
-              />
-            </span>
-            <span v-else class="font-semibold" data-test="alert-autoresolve-add-name">{{
-              name
-            }}</span>
-          </template>
-          <template #rename>
-            <OButton
-              v-if="!renaming"
-              variant="link"
-              :disabled="busy"
-              data-test="alert-autoresolve-add-rename"
-              @click="startRename"
-            >
-              {{ t("alerts.autoresolve.add.rename") }}
-            </OButton>
-          </template>
-        </i18n-t>
-        <OInlineNotice
-          v-if="nameError"
-          variant="error"
-          wrap
-          :text="nameError"
-          data-test="alert-autoresolve-add-name-error"
-        />
-      </div>
-
       <OInlineNotice
         v-if="refusal"
         variant="error"
         wrap
+        class="my-2"
         :text="refusal"
         data-test="alert-autoresolve-add-refusal"
       />
@@ -230,19 +215,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, provide, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
+import {
+  SETTING_ROW_BARE_KEY,
+  SETTING_ROW_GRID_KEY,
+} from "@/lib/core/SettingRow/OSettingRow.types";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
-import OInput from "@/lib/forms/Input/OInput.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
-import AutoResolveConnectionPicker from "@/components/autoresolve/AutoResolveConnectionPicker.vue";
-import { NAME_MAX } from "@/components/autoresolve/AutoResolveSavedForm.schema";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
+import { streamRowSize } from "@/composables/alerts/useStreamDiscovery";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorStatus,
@@ -258,17 +247,22 @@ import {
   removeAutoResolveSavedTriggerMutation,
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
-import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   alertAutoResolveBlocked,
   approvalAskedIn,
+  attachableSaved,
   incidentRunner,
+  linkedAlerts,
   linkForAlert,
+  linkStartsText,
   type AlertAutoResolveAddResult,
   type AlertAutoResolvePending,
+  type AlertAutoResolvePick,
   type AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
 import {
+  alertsList,
   connectionLimitText,
   nameFromGoal,
   noMcpsText,
@@ -276,19 +270,23 @@ import {
   toolsetsRoute,
 } from "@/utils/autoresolve/autoresolveText";
 import { isOrgAdmin } from "@/utils/orgAdmin";
-import { useLocalAutoResolveMcps } from "@/utils/storage";
 
 const props = defineProps<{
   alert: AlertAutoResolveTarget;
-  /** The alert has no id until its own save: the line says Save, and `add` takes that id. */
-  deferred?: boolean;
+  /** Says above the fields what an AutoResolve does, for a host with no info button of its own. */
+  lead?: boolean;
 }>();
 
 const emit = defineEmits<{
-  /** The person wants to pick a saved AutoResolve instead of typing one. */
-  "use-saved": [];
   added: [saved: AutoResolveSaved];
 }>();
+
+// The alert form's row layout, also where this shows in the alert list's drawer.
+provide(SETTING_ROW_BARE_KEY, true);
+provide(SETTING_ROW_GRID_KEY, true);
+
+// Room for the MCPs and the other alerts under each name.
+const DESCRIBED_MENU = { width: "min(26rem, calc(100vw - 1.5rem))" };
 
 const { t } = useI18nTyped();
 const router = useRouter();
@@ -310,8 +308,6 @@ const attached = useQuery(() =>
 const blocked = computed(() => alertAutoResolveBlocked(props.alert, summary.data.value));
 const askedIn = computed(() => approvalAskedIn(summary.data.value));
 const isAdmin = computed(() => isOrgAdmin(store.state));
-// A failed list still offers the picker, which says why.
-const hasSaved = computed(() => savedAll.isError.value || !!savedAll.data.value?.length);
 const blockedText = computed<I18nText | null>(() => {
   switch (blocked.value) {
     case "unsupported":
@@ -336,90 +332,90 @@ const maxConnections = computed(
 
 const goal = defineModel<string>("goal", { default: "" });
 const connectionIds = defineModel<string[]>("connectionIds", { default: () => [] });
-/** The name the person gave it; null while it follows the alert's name. */
-const customName = defineModel<string | null>("name", { default: null });
+/** A saved AutoResolve picked instead of typing one. */
+const saved = defineModel<AlertAutoResolvePick | null>("saved", { default: null });
 
 const typed = computed(() => !!goal.value.trim());
-const suggestions = computed(() => [
-  t("alerts.autoresolve.add.suggestion.cause"),
-  t("alerts.autoresolve.add.suggestion.rollback"),
-  t("alerts.autoresolve.add.suggestion.restart"),
-]);
 
-const mcpsKey = computed(() => {
-  const email = store.state.userInfo?.email;
-  return email && orgId.value ? `o2:alertAutoResolveMcps:${email}:${orgId.value}` : null;
-});
-
-// The last choice of this person in this org, else the only MCP; a choice the org lost is dropped.
+// A draft can hold an MCP the org has since lost.
 watch(
   () => offered.value.map((c) => c.id),
   (ids) => {
     if (!summary.data.value) return;
     const kept = connectionIds.value.filter((id) => ids.includes(id));
-    if (kept.length) {
-      if (kept.length !== connectionIds.value.length) connectionIds.value = kept;
-      return;
-    }
-    const last = mcpsKey.value ? (useLocalAutoResolveMcps(mcpsKey.value)?.value ?? []) : [];
-    const remembered = Array.isArray(last) ? last.filter((id) => ids.includes(id)) : [];
-    connectionIds.value = remembered.length ? remembered : ids.length === 1 ? [ids[0]] : [];
+    if (kept.length !== connectionIds.value.length) connectionIds.value = kept;
   },
   { immediate: true },
 );
 
-const onPick = (ids: string[]) => {
-  connectionIds.value = ids;
-  if (mcpsKey.value) useLocalAutoResolveMcps(mcpsKey.value, ids);
+const connectionOptions = computed(() =>
+  (saved.value?.connections ?? offered.value).map((c) => ({
+    label: raw(c.name),
+    value: c.id,
+    disabled:
+      connectionIds.value.length >= maxConnections.value && !connectionIds.value.includes(c.id),
+  })),
+);
+
+// A pick shows its own text and MCPs, read-only; what was typed waits under it.
+const shownGoal = computed({
+  get: () => {
+    const id = saved.value?.id;
+    return id ? (savedAll.data.value?.find((one) => one.id === id)?.goal ?? "") : goal.value;
+  },
+  set: (text) => {
+    if (!saved.value) goal.value = text;
+  },
+});
+const shownConnectionIds = computed({
+  get: () => saved.value?.connections.map((c) => c.id) ?? connectionIds.value,
+  set: (ids) => {
+    if (!saved.value) connectionIds.value = ids ?? [];
+  },
+});
+
+const attachable = computed(() =>
+  attachableSaved(savedAll.data.value ?? [], summary.data.value, props.alert.id),
+);
+const savedOptions = computed(() => {
+  const options = attachable.value.map((view) => {
+    const others = linkedAlerts(view, props.alert.id);
+    const mcps = view.connections.map((c) => c.name).join(", ");
+    return {
+      label: raw(view.name),
+      value: view.id,
+      detail:
+        others.names.length || others.hidden
+          ? t("alerts.autoresolve.add.savedDetailAlso", {
+              mcps: raw(mcps),
+              alerts: alertsList(others, t),
+            })
+          : raw(mcps),
+    };
+  });
+  // A pick a draft kept stays named even after the person lost it.
+  const kept = saved.value;
+  if (kept && !options.some((o) => o.value === kept.id)) {
+    const mcps = kept.connections.map((c) => c.name).join(", ");
+    options.unshift({ label: raw(kept.name), value: kept.id, detail: raw(mcps) });
+  }
+  return options;
+});
+const onPickSaved = (id: unknown) => {
+  refusal.value = null;
+  const view = attachable.value.find((one) => one.id === id);
+  saved.value = view
+    ? {
+        id: view.id,
+        name: view.name,
+        connections: view.connections.map((c) => ({ id: c.id, name: c.name })),
+      }
+    : null;
 };
 
 const taken = computed(() => (savedAll.data.value ?? []).map((saved) => saved.name));
-const name = computed(() => customName.value ?? nameFromGoal(props.alert.name, taken.value));
-const lineKey = computed<I18nKey>(() => {
-  if (props.deferred) {
-    return props.alert.creates_incident
-      ? "alerts.autoresolve.add.lineOnSaveIncident"
-      : "alerts.autoresolve.add.lineOnSave";
-  }
-  return props.alert.creates_incident
-    ? "alerts.autoresolve.add.lineIncident"
-    : "alerts.autoresolve.add.line";
-});
-
-const renaming = ref(false);
-const nameDraft = ref("");
-const nameError = ref<I18nText | null>(null);
-const nameField = ref<{ focus: () => void } | null>(null);
-
-const startRename = async () => {
-  nameDraft.value = name.value;
-  renaming.value = true;
-  await nextTick();
-  nameField.value?.focus();
-};
-
-const keepName = () => {
-  if (!renaming.value) return;
-  renaming.value = false;
-  const kept = nameDraft.value.trim();
-  if (!kept || kept === name.value) return;
-  customName.value = kept;
-  nameError.value = null;
-};
-
-const onNameKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing) return;
-  if (event.key === "Enter") {
-    // Enter keeps the name; it must not also submit a form the box sits in.
-    event.preventDefault();
-    keepName();
-  } else if (event.key === "Escape") {
-    // Escape belongs to the field, so the drawer around it stays open.
-    event.preventDefault();
-    event.stopPropagation();
-    renaming.value = false;
-  }
-};
+const name = computed(() => nameFromGoal(props.alert.name, taken.value));
+const startsText = computed(() => linkStartsText(null, props.alert, t));
 
 const create = useMutation(() => createAutoResolveSavedMutation(orgId.value));
 const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
@@ -436,67 +432,49 @@ const refusal = ref<I18nText | null>(null);
 
 // DR-7: an alert that opens incidents runs one AutoResolve, so a second one can only replace it.
 const runner = computed(() => incidentRunner(attached.data.value ?? [], props.alert));
-const ready = computed(
-  () =>
-    !blocked.value &&
-    typed.value &&
-    connectionIds.value.length > 0 &&
-    connectionIds.value.length <= maxConnections.value,
+const mcpsFit = computed(
+  () => connectionIds.value.length > 0 && connectionIds.value.length <= maxConnections.value,
 );
+const pending = computed(() => !blocked.value && (!!saved.value || typed.value));
+const ready = computed(() => pending.value && (!!saved.value || mcpsFit.value));
 const canAdd = computed(() => ready.value && !runner.value && !busy.value);
 
 const reset = () => {
+  saved.value = null;
   goal.value = "";
-  customName.value = null;
-  renaming.value = false;
-  nameError.value = null;
+  connectionIds.value = [];
   refusal.value = null;
 };
 
-// The swap notice takes the name's place, so a name problem is then said under the box.
-const sayName = (problem: I18nText) => {
-  if (runner.value) refusal.value = problem;
-  else nameError.value = problem;
-};
-
-const nameIsTaken = () => {
-  if (customName.value === null || !taken.value.includes(customName.value)) return false;
-  sayName(t("alerts.autoresolve.add.nameTaken"));
-  return true;
-};
-
-/** Saves what is typed, linked to `alertId` when given; a refusal is shown and gives null. */
-const save = async (alertId: string | null) => {
+/** Saves what is typed, linked to `alertId` when given; a refusal is also shown. */
+const save = async (alertId: string | null): Promise<AlertAutoResolveAddResult> => {
   try {
-    return await create.mutateAsync({
+    const view = await create.mutateAsync({
       name: name.value,
       goal: goal.value.trim(),
       connection_ids: [...connectionIds.value],
       triggers: alertId ? [{ alert_id: alertId, kind: "alert" as const }] : [],
       from_run_id: null,
     });
+    return { saved: view };
   } catch (err) {
-    // Only a link to an alert that opens incidents adds a second 409; any other one is the name.
-    const second = !!alertId && props.alert.creates_incident;
-    if (autoresolveErrorStatus(err) === 409 && !second) sayName(savedRefusal(err, t));
-    else refusal.value = savedRefusal(err, t);
-    return null;
+    // The name may have been taken since the list was read; a fresh list numbers it for the next try.
+    if (autoresolveErrorStatus(err) === 409) void savedAll.refetch();
+    const said = savedRefusal(err, t);
+    refusal.value = said;
+    return { refusal: said };
   }
 };
 
 const added = (view: AutoResolveSaved) => {
-  productAnalytics.track("autoresolve_saved", { from_run: false });
+  if (!saved.value) productAnalytics.track("autoresolve_saved", { from_run: false });
   reset();
   emit("added", view);
 };
 
-const pending = computed(() => typed.value && !blocked.value);
-
 /** Why what is typed cannot be added as it stands, said at its field; null when it can. */
 const problem = (): I18nText | null => {
-  if (!pending.value) return null;
-  keepName();
-  if (nameIsTaken()) return t("alerts.autoresolve.add.nameTaken");
+  if (!pending.value || saved.value) return null;
   return ready.value
     ? null
     : connectionLimitText(connectionIds.value.length, maxConnections.value, t);
@@ -505,39 +483,49 @@ const problem = (): I18nText | null => {
 const add = async (alertId = props.alert.id): Promise<AlertAutoResolveAddResult | null> => {
   if (!pending.value || runner.value || busy.value) return null;
   refusal.value = null;
-  nameError.value = null;
   const why = problem();
   if (why) return { refusal: why };
-  const view = await save(alertId);
-  // A failed save has always said why, at the name or under the box.
-  if (!view) return { refusal: (nameError.value ?? refusal.value) as I18nText };
-  added(view);
-  return { saved: view };
+  const picked = saved.value;
+  if (picked) {
+    try {
+      const view = await attach.mutateAsync({ id: picked.id, alertId, kind: "alert" });
+      added(view);
+      return { saved: view };
+    } catch (err) {
+      const said = savedRefusal(err, t);
+      refusal.value = said;
+      return { refusal: said };
+    }
+  }
+  const result = await save(alertId);
+  if ("saved" in result) added(result.saved);
+  return result;
 };
 
 /** Puts back a fix typed before, for the person to change and add; an MCP the org lost is left out. */
-const fill = (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds" | "name">) => {
+const fill = (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds">) => {
+  saved.value = null;
   goal.value = held.goal;
-  customName.value = held.name;
   const kept = held.connectionIds.filter((id) => offered.value.some((c) => c.id === id));
   if (kept.length) connectionIds.value = kept;
 };
 
-// A swap that fails part-way leaves no unattached AutoResolve behind; the delete is best effort.
-const undoSave = (id: string) => discard.mutateAsync(id).catch(() => undefined);
+// A swap that fails part-way leaves no unattached new AutoResolve behind; the delete is best effort.
+const undoSave = async (id: string) => {
+  if (!saved.value) await discard.mutateAsync(id).catch(() => undefined);
+};
 
 const swapInstead = async () => {
   const old = runner.value;
   const link = old ? linkForAlert(old, props.alert.id) : null;
   if (!old || !link || !ready.value || busy.value) return;
-  keepName();
   refusal.value = null;
-  nameError.value = null;
-  if (nameIsTaken()) return;
+  const picked = saved.value;
   // The server refuses a second AutoResolve on this alert, so the new one is saved unattached
   // first: a refused save removes nothing.
-  const view = await save(null);
-  if (!view) return;
+  const made = picked ? { saved: picked } : await save(null);
+  if ("refusal" in made) return;
+  const view = made.saved;
   try {
     await remove.mutateAsync({ id: old.id, triggerId: link.id });
   } catch (err) {

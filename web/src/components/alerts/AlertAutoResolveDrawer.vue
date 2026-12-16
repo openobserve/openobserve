@@ -47,7 +47,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         nested
         :not-attached="notAttached"
         :retrying="attach.isPending.value"
-        @use-saved="openPicker(null)"
         @swap="openPicker"
         @edit="openEdit"
         @retry="retry"
@@ -133,8 +132,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   "update:open": [value: boolean];
-  /** A pick for an alert with no id yet: the host holds it until the alert is saved. */
-  pick: [saved: AutoResolveSaved];
 }>();
 
 type Mode = "list" | "pick" | "edit";
@@ -193,7 +190,7 @@ const done = () => {
   else toList();
 };
 
-const openPicker = (old: AutoResolveSaved | null) => {
+const openPicker = (old: AutoResolveSaved) => {
   pickRefusal.value = null;
   swapping.value = old;
   mode.value = "pick";
@@ -220,7 +217,7 @@ watch(
     if (!props.open) return;
     opened.value += 1;
     if (entry.mode === "edit") openEdit(entry.saved);
-    else openPicker(entry.swapping ?? null);
+    else openPicker(entry.swapping);
   },
 );
 
@@ -235,10 +232,8 @@ const title = computed<I18nText>(() => {
   if (mode.value === "edit" && editing.value) {
     return t("alerts.autoresolve.drawer.editTitle", { name: raw(editing.value.name) });
   }
-  if (mode.value === "pick") {
-    return swapping.value
-      ? t("alerts.autoresolve.drawer.swapTitle", { name: raw(swapping.value.name) })
-      : t("alerts.autoresolve.add.useSaved");
+  if (mode.value === "pick" && swapping.value) {
+    return t("alerts.autoresolve.drawer.swapTitle", { name: raw(swapping.value.name) });
   }
   return t("alerts.autoresolve.drawer.title", { alert: raw(props.alert.name) });
 });
@@ -257,11 +252,6 @@ const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.val
 
 const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) => {
   pickRefusal.value = null;
-  if (!props.alert.id) {
-    emit("pick", pick);
-    done();
-    return;
-  }
   const oldLink = old ? linkForAlert(old, props.alert.id) : null;
   if (old && oldLink) {
     try {

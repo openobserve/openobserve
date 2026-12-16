@@ -51,7 +51,6 @@ const router = makeAutoResolveRouter();
 
 const ALERT: AlertAutoResolveTarget = { id: "a-5xx", name: "Gateway 5xx", creates_incident: false };
 const OPENS_INCIDENTS: AlertAutoResolveTarget = { ...ALERT, creates_incident: true };
-const MCPS_KEY = "o2:alertAutoResolveMcps:example@gmail.com:default";
 const GOAL = "Roll back the last deploy if the errors began after it.";
 const ONE_MCP = { connections: [{ id: "c1", name: "Cluster", can_approve: true }] };
 const RUNNER = autoresolveSaved({
@@ -77,6 +76,8 @@ const mountBox = async (
     /** The ones that start from the alert. */
     attached?: AutoResolveSaved[];
     props?: Record<string, unknown>;
+    /** The MCPs already chosen; the box itself chooses none. */
+    mcps?: string[];
   } = {},
 ) => {
   if (options.summary === "pending") service.getSummary.mockReturnValue(new Promise(() => {}));
@@ -89,7 +90,11 @@ const mountBox = async (
     axiosReply({ autoresolve: filter?.alertId ? (options.attached ?? []) : (options.saved ?? []) }),
   );
   wrapper = mount(AlertAutoResolveAddBox, {
-    props: { alert: options.alert ?? ALERT, ...options.props },
+    props: {
+      alert: options.alert ?? ALERT,
+      connectionIds: options.mcps ?? ["c1"],
+      ...options.props,
+    },
     attachTo: document.body,
     global: { plugins: [i18n, store, router], provide: { store } },
   });
@@ -97,6 +102,12 @@ const mountBox = async (
   return wrapper;
 };
 
+const pickSaved = async (w: Box, id?: string) => {
+  w.findAllComponents(OSelect)
+    .find((one) => one.attributes("data-test") === "alert-autoresolve-add-saved")
+    ?.vm.$emit("update:modelValue", id);
+  await flushPromises();
+};
 const type = (w: Box, goal: string) => w.find(`${sel("goal")} textarea`).setValue(goal);
 const add = async (w: Box) => {
   await w.vm.add();
@@ -107,57 +118,26 @@ afterEach(() => {
   wrapper?.unmount();
   queryClient.clear();
   adminRole.mockReturnValue(false);
-  window.localStorage.removeItem(MCPS_KEY);
   vi.clearAllMocks();
 });
 
 describe("AlertAutoResolveAddBox", () => {
-  it("offers three suggestions until text is typed; a click fills the box", async () => {
+  it("starts empty with an example in the box; typed text can be added", async () => {
     const w = await mountBox();
 
-    expect(text(w, "lead")).toBe(
-      "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
-    );
-    expect(w.find(sel("approval")).exists()).toBe(false);
+    expect(w.find(sel("lead")).exists()).toBe(false);
+    expect(w.find('[aria-label^="Say what to check and what to do about it"]').exists()).toBe(true);
     expect(w.find(`${sel("goal")} textarea`).attributes("placeholder")).toBe(
-      "Describe how to fix it, for example: restart the payments-api deployment if its pods are crash-looping",
+      "Describe how to fix it, for example: find why this alert fired, and restart payments-api if its pods are crash-looping",
     );
-    expect(w.findAll(sel("suggestion")).map((s) => s.text())).toEqual([
-      "Find why this alert fired and fix it",
-      "Roll back the last deploy if this began after it",
-      "Restart what is failing and check it recovers",
-    ]);
-    expect(w.find(sel("line")).exists()).toBe(false);
     expect(w.vm.canAdd).toBe(false);
 
-    await w.findAll(sel("suggestion"))[1].trigger("click");
+    await type(w, GOAL);
 
-    expect((w.find(`${sel("goal")} textarea`).element as HTMLTextAreaElement).value).toBe(
-      "Roll back the last deploy if this began after it",
-    );
-    expect(w.find(sel("suggestions")).exists()).toBe(false);
     expect(w.vm.canAdd).toBe(true);
   });
 
-  it("says what Add will do, under the alert's name", async () => {
-    const w = await mountBox();
-    await type(w, GOAL);
-
-    expect(text(w, "line")).toBe(
-      "Add creates Gateway 5xx Rename and attaches it. It runs each time this alert fires.",
-    );
-  });
-
-  it("says the run follows the analysis on an alert that opens incidents", async () => {
-    const w = await mountBox({ alert: OPENS_INCIDENTS });
-    await type(w, GOAL);
-
-    expect(text(w, "line")).toBe(
-      "Add creates Gateway 5xx Rename and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
-    );
-  });
-
-  it("numbers the name while a saved AutoResolve has it", async () => {
+  it("takes the alert's name, numbered while a saved AutoResolve has it", async () => {
     const w = await mountBox({
       saved: [
         autoresolveSaved({ name: "Gateway 5xx" }),
@@ -166,25 +146,7 @@ describe("AlertAutoResolveAddBox", () => {
     });
     await type(w, GOAL);
 
-    expect(w.find(sel("name")).text()).toBe("Gateway 5xx 3");
-  });
-
-  it.each([
-    ["Enter keeps the new name", "keydown", { key: "Enter" }, "Gateway rollback"],
-    ["a click outside keeps the new name", "blur", {}, "Gateway rollback"],
-    ["Esc puts the name back", "keydown", { key: "Escape" }, "Gateway 5xx"],
-  ])("Rename: %s", async (_case, event, init, kept) => {
-    const w = await mountBox();
-    await type(w, GOAL);
-
-    await w.find(sel("rename")).trigger("click");
-    const field = w.find(`${sel("name-input")} input`);
-    expect((field.element as HTMLInputElement).value).toBe("Gateway 5xx");
-    await field.setValue("Gateway rollback");
-    await field.trigger(event, init);
-
-    expect(w.find(sel("name-input")).exists()).toBe(false);
-    expect(w.find(sel("name")).text()).toBe(kept);
+    expect(w.vm.name).toBe("Gateway 5xx 3");
   });
 
   it("Add saves the goal with its name, MCPs and a link to the alert, then clears the box", async () => {
@@ -209,22 +171,9 @@ describe("AlertAutoResolveAddBox", () => {
     ]);
     expect(w.emitted("added")).toEqual([[created]]);
     expect((w.find(`${sel("goal")} textarea`).element as HTMLTextAreaElement).value).toBe("");
-    expect(w.find(sel("suggestions")).exists()).toBe(true);
   });
 
-  it("Add saves under the name the person gave it", async () => {
-    service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved()));
-    const w = await mountBox();
-    await type(w, GOAL);
-    await w.find(sel("rename")).trigger("click");
-    await w.find(`${sel("name-input")} input`).setValue("Gateway rollback");
-
-    await add(w);
-
-    expect(service.createSaved.mock.calls[0][1]).toMatchObject({ name: "Gateway rollback" });
-  });
-
-  it("a name the server finds taken is said under the name, and the text stays", async () => {
+  it("a name the server finds taken is said, and the text stays", async () => {
     service.createSaved.mockRejectedValue(
       autoresolveRefusal(409, "An AutoResolve with this name already exists."),
     );
@@ -233,22 +182,9 @@ describe("AlertAutoResolveAddBox", () => {
 
     await add(w);
 
-    expect(w.find(sel("name-error")).text()).toBe("An AutoResolve with this name already exists.");
-    expect(w.find(sel("refusal")).exists()).toBe(false);
+    expect(w.find(sel("refusal")).text()).toBe("An AutoResolve with this name already exists.");
     expect((w.find(`${sel("goal")} textarea`).element as HTMLTextAreaElement).value).toBe(GOAL);
     expect(w.emitted("added")).toBeUndefined();
-  });
-
-  it("a typed name that is taken is said before anything is sent", async () => {
-    const w = await mountBox({ saved: [autoresolveSaved({ name: "Restart payments pods" })] });
-    await type(w, GOAL);
-    await w.find(sel("rename")).trigger("click");
-    await w.find(`${sel("name-input")} input`).setValue("Restart payments pods");
-
-    await add(w);
-
-    expect(w.find(sel("name-error")).text()).toBe("An AutoResolve with this name already exists.");
-    expect(service.createSaved).not.toHaveBeenCalled();
   });
 
   it("any other refusal is said under the box as the server wrote it", async () => {
@@ -263,7 +199,6 @@ describe("AlertAutoResolveAddBox", () => {
     expect(w.find(sel("refusal")).text()).toBe(
       "You need permission to make changes through the Cluster MCP.",
     );
-    expect(w.find(sel("name-error")).exists()).toBe(false);
   });
 
   it("an alert that opens incidents and already runs one offers Swap instead of Add", async () => {
@@ -273,7 +208,6 @@ describe("AlertAutoResolveAddBox", () => {
     expect(text(w, "only-one")).toContain(
       "This alert opens incidents, and Restart payments pods already runs after each incident analysis. Each incident gets one run, so this alert can run only one AutoResolve.",
     );
-    expect(w.find(sel("line")).exists()).toBe(false);
     expect(w.vm.canAdd).toBe(false);
 
     await add(w);
@@ -315,27 +249,6 @@ describe("AlertAutoResolveAddBox", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(service.deleteSaved).not.toHaveBeenCalled();
     expect(w.emitted("added")).toHaveLength(1);
-  });
-
-  it("Swap instead with a typed name that is taken says so under the box and changes nothing", async () => {
-    // The name is typed before the box learns the alert already runs one; the notice then hides it.
-    const saved = [autoresolveSaved({ name: "Restart payments pods" })];
-    const w = await mountBox({ alert: OPENS_INCIDENTS, saved });
-    await type(w, GOAL);
-    await w.find(sel("rename")).trigger("click");
-    await w.find(`${sel("name-input")} input`).setValue("Restart payments pods");
-    await w.find(`${sel("name-input")} input`).trigger("keydown", { key: "Enter" });
-    service.listSaved.mockImplementation(async (_org, filter) =>
-      axiosReply({ autoresolve: filter?.alertId ? [RUNNER] : saved }),
-    );
-    await queryClient.refetchQueries();
-    await flushPromises();
-
-    await swap(w);
-
-    expect(w.find(sel("refusal")).text()).toBe("An AutoResolve with this name already exists.");
-    expect(service.createSaved).not.toHaveBeenCalled();
-    expect(service.removeSavedTrigger).not.toHaveBeenCalled();
   });
 
   it("Swap instead keeps the running one when the new one cannot be saved", async () => {
@@ -400,7 +313,6 @@ describe("AlertAutoResolveAddBox", () => {
     await type(w, GOAL);
 
     expect(w.find(sel("only-one")).exists()).toBe(false);
-    expect(w.find(sel("line")).exists()).toBe(true);
   });
 
   it.each([
@@ -435,7 +347,7 @@ describe("AlertAutoResolveAddBox", () => {
     ["Slack approval is on but no approvals channel is chosen", { has_slack_channel: false }],
   ])("offers the box and says approvals show on the run page when %s", async (_case, slack) => {
     service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved()));
-    const w = await mountBox({ summary: { ...ONE_MCP, ...slack } });
+    const w = await mountBox({ summary: { ...ONE_MCP, ...slack }, props: { lead: true } });
 
     expect(text(w, "lead")).toBe(
       "It looks for the cause when the alert fires. It asks before it changes anything.",
@@ -456,7 +368,7 @@ describe("AlertAutoResolveAddBox", () => {
   });
 
   it("does not say where approval is asked before the summary answers", async () => {
-    const w = await mountBox({ summary: "pending" });
+    const w = await mountBox({ summary: "pending", props: { lead: true } });
 
     expect(text(w, "lead")).toBe(
       "It looks for the cause when the alert fires. It asks before it changes anything.",
@@ -464,27 +376,111 @@ describe("AlertAutoResolveAddBox", () => {
     expect(w.find(sel("approval")).exists()).toBe(false);
   });
 
-  it("starts with the MCPs the person chose last time, and keeps a new choice", async () => {
-    window.localStorage.setItem(MCPS_KEY, JSON.stringify(["c2", "c-gone"]));
-    service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved()));
-    const w = await mountBox({ summary: {} });
+  it("chooses no MCP by itself, and Add waits for one", async () => {
+    const w = await mountBox({ mcps: [] });
+    expect(text(w, "connections-help")).toBe("The systems it can look at and change.");
+    expect(w.find('[aria-label^="An MCP is a toolset that connects AutoResolve"]').exists()).toBe(
+      true,
+    );
+
     await type(w, GOAL);
 
-    await add(w);
-    expect(service.createSaved.mock.calls[0][1]).toMatchObject({ connection_ids: ["c2"] });
-
-    w.findComponent(OSelect).vm.$emit("update:modelValue", ["c2", "c1"]);
-    await flushPromises();
-    expect(JSON.parse(window.localStorage.getItem(MCPS_KEY) ?? "null")).toEqual(["c2", "c1"]);
+    expect(text(w, "connections-help")).toBe("Choose at least one MCP.");
+    expect(w.vm.canAdd).toBe(false);
   });
 
-  it("with several MCPs and no last choice, Add waits for one", async () => {
-    const w = await mountBox({ summary: {} });
-    await type(w, GOAL);
+  it("drops an MCP a draft kept once the org has lost it", async () => {
+    const w = await mountBox({ mcps: ["c1", "c-gone"] });
 
-    expect(w.find(sel("line")).exists()).toBe(false);
-    expect(w.find(sel("connections-help")).text()).toBe("Choose at least one MCP.");
-    expect(w.vm.canAdd).toBe(false);
+    expect(w.emitted("update:connectionIds")).toEqual([[["c1"]]]);
+  });
+
+  describe("a saved AutoResolve", () => {
+    const SCALE = autoresolveSaved({
+      id: "s-scale",
+      name: "Scale checkout workers",
+      goal: "Add checkout workers until the queue drains.",
+    });
+
+    it.each([
+      ["none is saved yet", [], "None saved yet. The first fix you describe below is saved here."],
+      ["there is one to attach", [SCALE], "Or describe a new fix below."],
+    ])("is always offered, and says so when %s", async (_case, saved, note) => {
+      const w = await mountBox({ saved });
+
+      expect(w.find(sel("saved")).exists()).toBe(true);
+      expect(text(w, "saved-note")).toBe(note);
+    });
+
+    it("picked, shows its text and MCPs read-only; cleared, brings the typed fix back", async () => {
+      const w = await mountBox({ saved: [SCALE] });
+      await type(w, GOAL);
+
+      await pickSaved(w, "s-scale");
+      const box = w.find(`${sel("goal")} textarea`);
+      expect(box.element).toHaveProperty("value", SCALE.goal);
+      expect(box.attributes("disabled")).toBeDefined();
+      const mcps = w
+        .findAllComponents(OSelect)
+        .find((one) => one.attributes("data-test") === "alert-autoresolve-add-connections");
+      expect(mcps?.props()).toMatchObject({
+        modelValue: SCALE.connections.map((c) => c.id),
+        disabled: true,
+      });
+      expect(text(w, "saved-note")).toBe("Starts when this alert fires");
+      expect(w.vm.canAdd).toBe(true);
+
+      await pickSaved(w, undefined);
+      expect(w.find(`${sel("goal")} textarea`).element).toHaveProperty("value", GOAL);
+      expect(w.find(`${sel("goal")} textarea`).attributes("disabled")).toBeUndefined();
+    });
+
+    it("Add attaches the pick and creates nothing", async () => {
+      service.addSavedTrigger.mockResolvedValue(axiosReply(SCALE));
+      const w = await mountBox({ saved: [SCALE] });
+      await pickSaved(w, "s-scale");
+      expect(service.addSavedTrigger).not.toHaveBeenCalled();
+
+      await add(w);
+
+      expect(service.addSavedTrigger.mock.calls).toEqual([
+        ["default", "s-scale", { alert_id: "a-5xx", kind: "alert" }],
+      ]);
+      expect(service.createSaved).not.toHaveBeenCalled();
+      expect(w.emitted("added")).toEqual([[SCALE]]);
+    });
+
+    it("a refused pick stays picked, with the server's sentence", async () => {
+      service.addSavedTrigger.mockRejectedValue(
+        autoresolveRefusal(403, "You cannot update this alert."),
+      );
+      const w = await mountBox({ saved: [SCALE] });
+      await pickSaved(w, "s-scale");
+
+      await add(w);
+
+      expect(text(w, "refusal")).toBe("You cannot update this alert.");
+      expect(w.vm.canAdd).toBe(true);
+    });
+
+    it("Swap instead with a pick that is refused puts the old one back and deletes nothing", async () => {
+      service.removeSavedTrigger.mockResolvedValue(axiosReply(RUNNER));
+      service.addSavedTrigger
+        .mockRejectedValueOnce(autoresolveRefusal(400, "The chosen alert no longer exists."))
+        .mockResolvedValueOnce(axiosReply(RUNNER));
+      const w = await mountBox({ alert: OPENS_INCIDENTS, attached: [RUNNER], saved: [SCALE] });
+      await pickSaved(w, "s-scale");
+
+      await w.find(sel("swap-instead")).trigger("click");
+      await flushPromises();
+
+      expect(service.addSavedTrigger.mock.calls.map((call) => call[1])).toEqual([
+        "s-scale",
+        "s-runner",
+      ]);
+      expect(service.createSaved).not.toHaveBeenCalled();
+      expect(service.deleteSaved).not.toHaveBeenCalled();
+    });
   });
 
   describe("an admin whose org has no MCP", () => {
@@ -501,38 +497,18 @@ describe("AlertAutoResolveAddBox", () => {
       );
       expect(w.find(sel("lead")).exists()).toBe(false);
       expect(w.find(sel("mcp")).exists()).toBe(true);
-      expect(w.find(sel("use-saved")).exists()).toBe(false);
     });
-
-    it("can pick a saved AutoResolve once the org has one", async () => {
-      const w = await asAdmin([RUNNER]);
-
-      await w.find(sel("use-saved")).trigger("click");
-
-      expect(w.emitted("use-saved")).toHaveLength(1);
-    });
-  });
-
-  it("Use a saved AutoResolve asks the parent for the picker", async () => {
-    const w = await mountBox();
-
-    await w.find(sel("use-saved")).trigger("click");
-
-    expect(w.emitted("use-saved")).toHaveLength(1);
   });
 
   describe("on an alert that has no id until its own save", () => {
     const NEW: AlertAutoResolveTarget = { id: "", name: "Gateway 5xx", creates_incident: false };
 
-    it("says Save creates it, and add writes it for the id the save gave the alert", async () => {
+    it("add writes it for the id the save gave the alert", async () => {
       const created = autoresolveSaved({ id: "s-new", name: "Gateway 5xx" });
       service.createSaved.mockResolvedValue(axiosReply(created));
-      const w = await mountBox({ alert: NEW, props: { deferred: true } });
+      const w = await mountBox({ alert: NEW });
       await type(w, GOAL);
 
-      expect(text(w, "line")).toBe(
-        "Save creates Gateway 5xx Rename and attaches it. It runs each time this alert fires.",
-      );
       expect(service.createSaved).not.toHaveBeenCalled();
 
       const result = await w.vm.add("a-new");
@@ -550,7 +526,7 @@ describe("AlertAutoResolveAddBox", () => {
       service.createSaved.mockRejectedValue(
         autoresolveRefusal(422, "Cluster was removed. Take it out of this AutoResolve."),
       );
-      const w = await mountBox({ alert: NEW, props: { deferred: true } });
+      const w = await mountBox({ alert: NEW });
       await type(w, GOAL);
 
       expect(await w.vm.add("a-new")).toEqual({
@@ -558,36 +534,18 @@ describe("AlertAutoResolveAddBox", () => {
       });
       expect(w.find(`${sel("goal")} textarea`).element).toHaveProperty("value", GOAL);
     });
-
-    it("a name that is taken is a problem before anything is written", async () => {
-      const w = await mountBox({
-        alert: NEW,
-        saved: [RUNNER],
-        props: { deferred: true, name: "Restart payments pods" },
-      });
-      expect(w.vm.problem()).toBeNull();
-      await type(w, GOAL);
-
-      expect(w.vm.problem()).toBe("An AutoResolve with this name already exists.");
-      expect(await w.vm.add("a-new")).toEqual({
-        refusal: "An AutoResolve with this name already exists.",
-      });
-      expect(service.createSaved).not.toHaveBeenCalled();
-    });
   });
 
   it("fill puts a fix typed before back in the box, without an MCP the org lost", async () => {
     service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved()));
     const w = await mountBox({ summary: {} });
 
-    w.vm.fill({ goal: GOAL, connectionIds: ["c2", "c-gone"], name: "Roll back payments" });
+    w.vm.fill({ goal: GOAL, connectionIds: ["c2", "c-gone"] });
     await flushPromises();
 
     expect(w.find(`${sel("goal")} textarea`).element).toHaveProperty("value", GOAL);
-    expect(text(w, "name")).toBe("Roll back payments");
     await add(w);
     expect(service.createSaved.mock.calls[0][1]).toMatchObject({
-      name: "Roll back payments",
       connection_ids: ["c2"],
     });
   });

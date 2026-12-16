@@ -112,7 +112,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-show="showsBox"
         ref="addBox"
         :alert="alert"
-        @use-saved="emit('use-saved')"
+        :lead="nested"
         @added="expanded = false"
       />
     </section>
@@ -157,7 +157,6 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  "use-saved": [];
   edit: [saved: AutoResolveSaved];
   swap: [saved: AutoResolveSaved];
   retry: [];
@@ -191,7 +190,7 @@ defineExpose({
   canAdd: computed(() => addBox.value?.canAdd ?? false),
   adding: computed(() => addBox.value?.adding ?? false),
   /** Puts a fix typed before back in the text box. */
-  fill: (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds" | "name">) => {
+  fill: (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds">) => {
     expanded.value = true;
     addBox.value?.fill(held);
   },

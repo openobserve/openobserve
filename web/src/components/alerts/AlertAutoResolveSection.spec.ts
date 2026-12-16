@@ -26,6 +26,7 @@ import {
   overlayStubs,
 } from "@/test/unit/helpers/alertAutoResolve";
 import { queryClient } from "@/composables/query/queryClient";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 
 // vi.mock is hoisted above the imports, so its factory has to load the helper itself.
 vi.mock("@/services/autoresolve", async (importOriginal) => {
@@ -61,7 +62,6 @@ const SCALE = autoresolveSaved({
 const TYPED: AlertAutoResolvePending = {
   goal: GOAL,
   connectionIds: ["c1"],
-  name: null,
   saved: null,
 };
 
@@ -69,7 +69,6 @@ type Section = VueWrapper<InstanceType<typeof AlertAutoResolveSection>>;
 
 const sel = (name: string) => `[data-test="alert-autoresolve-section-${name}"]`;
 const BOX = '[data-test="alert-autoresolve-add-goal"] textarea';
-const picker = (name: string) => `[data-test="alert-autoresolve-picker-${name}"]`;
 
 let wrapper: Section | undefined;
 let attached: AutoResolveSaved[] = [];
@@ -110,6 +109,16 @@ const mountSection = async (
   return w;
 };
 
+const emitSelect = async (w: Section, name: string, value: unknown) => {
+  w.findAllComponents(OSelect)
+    .find((one) => one.attributes("data-test") === `alert-autoresolve-add-${name}`)
+    ?.vm.$emit("update:modelValue", value);
+  await flushPromises();
+};
+const typeFix = async (w: Section) => {
+  await w.find(BOX).setValue(GOAL);
+  await emitSelect(w, "connections", ["c1"]);
+};
 const held = (w: Section) => w.props("pending");
 
 afterEach(() => {
@@ -122,9 +131,10 @@ afterEach(() => {
 });
 
 describe("AlertAutoResolveSection on a new alert", () => {
-  it("the MCP the box picks by itself is no edit; a typed fix is held for Save", async () => {
+  it("chosen MCPs alone are no edit; a typed fix is held for Save", async () => {
     const w = await mountSection();
 
+    await emitSelect(w, "connections", ["c1"]);
     expect(w.emitted("update:pending")).toBeUndefined();
     expect(w.find(sel("note")).exists()).toBe(false);
     expect(w.vm.saveLine).toBeNull();
@@ -135,7 +145,6 @@ describe("AlertAutoResolveSection on a new alert", () => {
     expect(held(w)).toEqual(TYPED);
     expect(w.find(sel("note")).text()).toBe("Saves with the alert");
     expect(w.vm.saveLine).toBe("AutoResolve Gateway 5xx saves with the alert");
-    expect(w.find('[data-test="alert-autoresolve-add-line"]').text()).toContain("Save creates");
 
     await w.find(BOX).setValue("  ");
     await flushPromises();
@@ -151,16 +160,12 @@ describe("AlertAutoResolveSection on a new alert", () => {
     expect(w.vm.saveLine).toBe("AutoResolve Gateway 5xx saves with the alert");
   });
 
-  it("a saved one that is picked waits as a row, replaces the typed fix, and writes nothing", async () => {
+  it("a saved one that is picked is held in place of the typed fix, and writes nothing", async () => {
     saved = [SCALE];
     const w = await mountSection();
-    await w.find(BOX).setValue(GOAL);
+    await typeFix(w);
 
-    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
-    await flushPromises();
-    await w.find(picker("option-s-scale")).trigger("click");
-    await w.find(picker("attach")).trigger("click");
-    await flushPromises();
+    await emitSelect(w, "saved", "s-scale");
 
     expect(held(w)).toEqual({
       ...noAlertAutoResolvePending(),
@@ -171,26 +176,20 @@ describe("AlertAutoResolveSection on a new alert", () => {
       },
     });
     expect(service.addSavedTrigger).not.toHaveBeenCalled();
-    expect(w.find(sel("pick")).text()).toContain("Attaches when you save");
-    expect(w.find(sel("pick")).text()).toContain("Starts when this alert fires");
-    expect(w.find(sel("pick")).text()).toContain(
-      "Attached as you, example@gmail.com. It runs from the first firing after Save.",
-    );
-    expect(w.find(BOX).exists()).toBe(false);
+    expect(w.find(BOX).element).toHaveProperty("value", SCALE.goal);
+    expect(w.find(sel("note")).text()).toBe("Saves with the alert");
     expect(w.vm.saveLine).toBe("AutoResolve Scale checkout workers attaches when you save");
+    expect(w.vm.holdsSave()).toBe(false);
 
-    await w.find(sel("pick-drop")).trigger("click");
-    await flushPromises();
+    await emitSelect(w, "saved", undefined);
 
-    expect(held(w)).toEqual(noAlertAutoResolvePending());
-    expect(w.find(BOX).element).toHaveProperty("value", "");
+    expect(held(w)).toEqual(TYPED);
   });
 
   it("with the alert's new id, creates the typed AutoResolve attached to it", async () => {
     service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-new" })));
     const w = await mountSection();
-    await w.find(BOX).setValue(GOAL);
-    await flushPromises();
+    await typeFix(w);
 
     expect(await w.vm.saveWithAlert("a-new")).toBeNull();
 
@@ -240,8 +239,7 @@ describe("AlertAutoResolveSection on a new alert", () => {
   it("a refusal keeps the typed fix for the alert's edit page, with the server's sentence", async () => {
     service.createSaved.mockRejectedValue(autoresolveRefusal(422, REFUSAL));
     const w = await mountSection();
-    await w.find(BOX).setValue(GOAL);
-    await flushPromises();
+    await typeFix(w);
 
     expect(await w.vm.saveWithAlert("a-new")).toBe(REFUSAL);
 
@@ -283,8 +281,7 @@ describe("AlertAutoResolveSection on a saved alert", () => {
     service.createSaved.mockResolvedValue(axiosReply(autoresolveSaved({ id: "s-new" })));
     const w = await mountSection({ alertId: "a-5xx" });
 
-    await w.find(BOX).setValue(GOAL);
-    await flushPromises();
+    await typeFix(w);
     await w.find(sel("add")).trigger("click");
     await flushPromises();
 
