@@ -16,8 +16,18 @@ import { explainSignalPrompt } from "./agentSignalPrompt";
 import { UNSET } from "@/enterprise/composables/useAgentScope";
 
 const mockSearch = vi.fn();
+const mockDeleteRunning = vi.fn().mockResolvedValue({});
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
+});
+
 vi.mock("@/services/search", () => ({
-  default: { search: (...args: unknown[]) => mockSearch(...args) },
+  default: {
+    search: (...args: unknown[]) => mockSearch(...args),
+    delete_running_queries: (...args: unknown[]) => mockDeleteRunning(...args),
+  },
 }));
 vi.mock("@/composables/useStreams", () => ({ default: () => ({ getStream: vi.fn() }) }));
 import AgentSignalDetailPanel from "./AgentSignalDetailPanel.vue";
@@ -241,6 +251,13 @@ describe("AgentSignalDetailPanel — late responses", () => {
     });
     await wrapper.setProps({ open: true, row: loopRow("research-agent", "web_search") });
     await wrapper.setProps({ row: loopRow("support-bot", "lookup_order") });
+    // Switching rows cancels the previous row's search on the client and in the query manager.
+    const [previousCall] = mockSearch.mock.calls[mockSearch.mock.calls.length - 2];
+    expect(previousCall.signal.aborted).toBe(true);
+    // The request must keep our traceparent, or the server cancels an id it never saw.
+    expect(previousCall.cancel_by_traceparent).toBe(true);
+    const previousTraceId = previousCall.traceparent.split("-")[1];
+    expect(mockDeleteRunning).toHaveBeenCalledWith("test-org", [previousTraceId]);
     const explainButton = () => wrapper.find('[data-test="agent-signal-detail-explain"]');
 
     previous.resolve(hits("research-trace"));

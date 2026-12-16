@@ -308,6 +308,12 @@
       "action": "Yeni İstem",
       "actionDesc": "Bir metin veya sohbet istemi yazın"
     },
+    "noPromptsInFolder": {
+      "title": "Bu klasörde istem yok",
+      "description": "Bu klasör boş. Buraya bir istem ekleyin veya başka bir klasörden taşıyın.",
+      "action": "Yeni İstem",
+      "actionDesc": "Bu klasörde bir istem oluşturun"
+    },
     "noDatasets": {
       "title": "İlk veri kümenizi oluşturun",
       "description": "Altın veri kümeleri, açıklamalı izleri ve incelemeleri sürümlendirilmiş değerlendirme kümelerinde toplar. Küratörlüğe başlamak için bir tane oluşturun.",
@@ -651,6 +657,11 @@
       "action": "Sorguyu çalıştır",
       "actionDesc": "Aynı sorguyu tekrar çalıştır"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "Sahip gerektiren bir şey yok",
       "description": "Tetiklenen her uyarı bir ekibe ulaştı."
@@ -889,7 +900,6 @@
     "getStartedRUM": "RUM ile Başlayın",
     "beta": "Beta",
     "alpha": "Alfa",
-    "optional": "isteğe bağlı",
     "play": "Oynat",
     "pause": "Duraklat",
     "close": "Kapat",
@@ -951,6 +961,7 @@
     "filters": "Filtreler",
     "more": "Daha fazla",
     "sidePanel": "Yan panel",
+    "showSections": "Bölümleri göster",
     "selectFilter": "Filtreyi Seç",
     "confirm": "Onayla",
     "json": "JSON",
@@ -6895,6 +6906,7 @@
       "openInLogs": "Günlüklerde Aç",
       "openInMetrics": "Metriklerde Aç",
       "openInTraces": "İzlerde Aç",
+      "openInAiObservability": "Yapay Zeka Gözlemlenebilirliğinde Aç",
       "openInProfiles": "Profillerde Aç",
       "setupAnother": "Başka bir kaynak ayarla",
       "connectSource": "Gerçek kaynağınızı bağlayın",
@@ -19035,9 +19047,6 @@
     "modelPricingEditor": {
       "copySuffix": " (Kopyala)"
     },
-    "modelPricingList": {
-      "subtitle": "LLM model maliyet yapılandırması"
-    },
     "orgStorageSettings": {
       "subtitle": "Bu kuruluşun verilerini size ait bir bucket'ta saklayın",
       "awsCredentials": "AWS kimlik bilgileri",
@@ -20219,7 +20228,6 @@
     "viewFilters": "Filtreleri görüntüle",
     "reviewAndApplyFilters": "Filtreleri gözden geçir ve İzlere uygula",
     "spansLabel": "spanlar",
-    "errorsLabel": "hatalar",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "Hata span'leri, en derin önce"
@@ -20261,12 +20269,14 @@
       "templateBadge": "şablonu"
     },
     "sessionsList": {
-      "streamLabel": "Akış",
       "failedToLoad": "Oturumlar yüklenemedi",
       "retry": "Tekrar dene",
       "tokenTooltip": "Giriş: {input} · Çıktı: {output} · Toplam: {total}",
       "durationNs": "ns",
       "unknownUser": "Bilinmeyen kullanıcı",
+      "errorCount": "{n} hatalı span | {n} hatalı span",
+      "copySessionId": "Oturum kimliğini kopyala",
+      "sessionIdCopied": "Oturum kimliği kopyalandı",
       "columns": {
         "lastActivity": "Son etkinlik",
         "sessionId": "Oturum Kimliği",
@@ -20278,8 +20288,6 @@
         "cost": "Maliyet",
         "status": "Durum"
       },
-      "stream": "Akış",
-      "agent": "Ajan",
       "noAgentsTitle": "Bu Aralıkta Ajan Yok",
       "noAgentsDescription": "Seçilen zaman aralığında GenAI ajanı tespit edilmedi. Daha geniş bir aralık deneyin veya akış görünümüne geri dönün.",
       "viewByStream": "Akışa Göre Görüntüle",
@@ -20322,6 +20330,7 @@
         "call": "{n} çağrı | {n} çağrı",
         "usedIn": "Kullanılan",
         "noTools": "Bu Oturumda Araç Çağrısı Yok",
+        "noCost": "Bu oturumda maliyet yok",
         "toolsFailed": "Span'ları yüklenemeyen {n} turu dışarıda bırakır | Span'ları yüklenemeyen {n} turu dışarıda bırakır"
       },
       "kpi": {
@@ -20341,12 +20350,12 @@
         "errorsLeadManyLoaded": "{errors}/{total} Yüklenen Tur",
         "filterErrors": "Hataları filtrele",
         "resetFilters": "Filtreleri Sıfırla",
-        "errorsNone": "Hata Yok · {total} Dönüş",
-        "errorsNoneLoaded": "Hata Yok · {total} Yüklenen Tur",
-        "latencyLead": "Ort. Tur {avg} · En Yavaş {slowest} ·",
-        "costLead": "Zirve {peak} ·",
+        "errorsNone": "Hata yok · {total} dönüş",
+        "errorsNoneLoaded": "Hata yok · {total} yüklenen tur",
+        "latencyLead": "Ort. Tur {avg} · En Yavaş {slowest}",
+        "costLead": "Zirve {peak}",
         "tokens": "{ratio} %Önbelleğe alındı",
-        "cacheImpact": "%{ratio} yeniden kullanıldı · {tokens} token okundu",
+        "cacheImpact": "{impact} · {tokens} token okundu",
         "cacheHits": "· {calls} çağrının {hits} tanesi önbellekten",
         "cacheEstimate": "Net etki, önbellek okumalarını ve önbellek oluşturma maliyetlerini içerir.",
         "cacheImpactTooltipTitle": "Önbellek Maliyet Dağılımı",
@@ -20366,6 +20375,8 @@
       "statusError": "Hata",
       "noUserMessage": "Bu tur için kullanıcı mesajı alınmadı.",
       "spansFailed": "Bu turun span'ları yüklenemedi.",
+      "turnLoadFailed": "Bu tur yüklenemedi",
+      "noMessagesCaptured": "Bu tur için yakalanan mesaj yok",
       "noAssistantMessage": "Bu tur için asistan yanıtı alınmadı.",
       "roles": {
         "user": "Kullanıcı",
@@ -20523,13 +20534,9 @@
       "cost": "Maliyet"
     },
     "lLMInsightsDashboard": {
-      "stream": "Akış",
-      "agent": "Aracı",
       "compareEntry": "Sürümleri Karşılaştır",
-      "compareEntryHint": "Bu aracının iki sürümünü yan yana karşılaştırın",
       "failedToLoad": "İçgörüler yüklenemedi",
       "retry": "Yeniden Dene",
-      "cancelledDescription": "Sonuç yüklenmedi. Insights verilerini yüklemek için yenileyin.",
       "noAgentsInRange": "Bu Aralıkta Aracı Yok",
       "noAgentsDescription": "Seçili zaman aralığında hiçbir GenAI ajanı algılanmadı. Daha geniş bir aralık deneyin, Akış sekmesine geçin veya Ajan Eşlemesi'ni yapılandırın.",
       "viewByStream": "Akışa Göre Görüntüle",
@@ -20628,6 +20635,7 @@
       "showCalls": "Çağrıları Göster",
       "openSpanDetails": "Span ayrıntılarını aç",
       "arguments": "Bağımsız Değişkenler",
+      "errorType": "Hata türü",
       "result": "Sonuç",
       "empty": "(boş)",
       "noResult": "Kaydedilmiş sonuç yok",
@@ -20642,6 +20650,7 @@
       "cost": "Maliyet",
       "model": "Model",
       "errors": "Hatalar",
+      "turnsWithoutErrorsHidden": "Hatasız {n} tur gizlendi",
       "noSpansLoaded": "Bu iz için hiç span yüklenmedi.",
       "noLlmTurns": "LLM turları algılanmadı. İz, şu özellikleri taşıyan hiç span içermiyor",
       "system": "Sistem",
@@ -20656,8 +20665,14 @@
       "cacheMiss": "Önbellek ıskası",
       "cacheMissCount": "{n} önbellek ıskası",
       "cacheDetail": "Önbellekten {read} token okundu, {written} token yazıldı",
+      "tokensDetail": "Girdi {input} + çıktı {output} token",
+      "costDetail": "Maliyet {cost}",
+      "cacheReadDetail": "Önbellekten okunan {tokens} girdi tokenı",
+      "cacheWriteDetail": "Önbelleğe yazılan {tokens} girdi tokenı",
       "error": "Hata",
-      "viewSpan": "Span'i görüntüle"
+      "viewSpan": "Span'i görüntüle",
+      "showMore": "Daha fazla göster",
+      "showLess": "Daha az göster"
     },
     "traceHeader": {
       "operationName": "İşlem Adı"
@@ -20669,10 +20684,18 @@
       "invalidParameters": "DAG getirme için geçersiz parametreler"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "Hizmet",
-      "duration": "Süre",
-      "start": "Başlangıç",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} giriş / {output} çıkış",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "İz başlangıcından itibaren başlangıç kayması",
+      "copySpanId": "Span kimliğini kopyala {id}",
+      "spanActions": "Span işlemleri",
+      "annotateSpan": "Span'e açıklama ekle",
+      "addSpanToDataset": "Span'i veri kümesine ekle",
+      "addSpanToQueue": "Span'i kuyruğa ekle",
+      "noOutputRecorded": "Bu span'de kayıtlı çıktı yok",
+      "noInputRecorded": "Bu span'de kayıtlı girdi yok",
       "operationPercentileBand": "{operation} için {band}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} örnek",
       "operationBandBelowP50": "< p50",
@@ -20681,15 +20704,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "İstek {count} kez yeniden gönderildi | İstek {count} kez yeniden gönderildi",
-      "resends": "Yeniden gönderimler",
       "spanIdTitle": "Span Kimliği: {id}",
-      "inputTokens": "Giriş Token'ları",
-      "in": "Giriş",
-      "outputTokens": "Çıkış Token'ları",
-      "out": "Çıkış",
       "totalCost": "Toplam Maliyet",
-      "scores": "Puanlar",
-      "notScoredYet": "Henüz puanlanmadı",
       "preview": "Önizleme",
       "input": "Giriş",
       "output": "Çıkış",
@@ -20698,7 +20714,6 @@
       "copyInput": "Girişi kopyala",
       "copyOutput": "Çıkışı kopyala",
       "systemInstructions": "Sistem Talimatları",
-      "noDataAvailable": "Kullanılabilir veri yok",
       "modelParameters": "Model Parametreleri",
       "table": "Tablo",
       "field": "Alan",
@@ -20711,10 +20726,15 @@
       "copiedToClipboard": "{type} panoya kopyalandı",
       "failedToCopyClipboard": "Panoya kopyalanamadı",
       "failedToCopyContent": "İçerik kopyalanamadı",
-      "contentCopied": "İçerik Başarıyla Kopyalandı!"
+      "contentCopied": "İçerik Başarıyla Kopyalandı!",
+      "notScoredYet": "Henüz puanlanmadı"
     },
     "traceDetails": {
       "sessionId": "Oturum ID",
+      "viewSession": "Oturumu görüntüle",
+      "evaluate": "Değerlendir",
+      "annotate": "Açıklama ekle",
+      "addToDataset": "Veri kümesine ekle",
       "copySessionId": "Oturum ID'sini Kopyala",
       "filterAdded": "Filtre eklendi: {field} {operator} '{value}'",
       "timeline": "Zaman Çizelgesi",
@@ -21514,7 +21534,6 @@
     "tokenPricesUnit": "— 1 milyon token başına $",
     "usageKeyCol": "Kullanım anahtarı",
     "noPricesDefined": "Henüz fiyat tanımlanmadı",
-    "noPricesDesc": "Yukarıdaki hızlı kurulumu kullanın veya aşağıya bir fiyat ekleyin",
     "usageType": "Kullanım türü",
     "addTier": "Kademe ekle",
     "cancel": "İptal",
@@ -21724,6 +21743,7 @@
         "cost": "Maliyet / iz"
       },
       "insufficientLabel": "gösterge",
+      "vsValue": "{value} karşısında",
       "tooltip": {
         "ciRange": "{level}% GA: {lower} ila {upper}",
         "method": "Yöntem: {method}",
@@ -21757,9 +21777,6 @@
       "fixed": "Düzeltildi",
       "shared": "Ortak",
       "noData": "Bu pencerede karşılaştırılacak arıza verisi yok.",
-      "subtitle": "Her arıza sınıfı {a}'dan {b}'ye nasıl değişti.",
-      "introducedHint": "{b} içinde yeni",
-      "fixedHint": "{b} içinde kayboldu",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21773,28 +21790,26 @@
     "nav": {
       "llmInsights": "İçgörüler",
       "sessions": "Oturumlar",
-      "agentGraph": "Ajan Grafiği",
-      "agentBehavior": "Ajan Davranışı",
+      "agentGraph": "Ajan grafiği",
+      "agentBehavior": "Ajan davranışı",
       "users": "Kullanıcılar",
       "budgets": "Bütçeler",
       "discovery": "Keşif",
-      "queues": "Açıklama Kuyrukları",
+      "queues": "Açıklama kuyrukları",
       "datasets": "Veri Kümeleri",
       "experiments": "Deneyler",
       "quality": "KALİTE",
       "evalJobs": "Değerlendirme İşleri",
       "scorers": "Puanlayıcılar",
       "scoreConfigs": "Puan Yapılandırmaları",
-      "remoteTasks": "Uzak Görevler",
+      "remoteTasks": "Uzak görevler",
       "playground": "Oyun Alanı",
       "prompts": "İstemler",
       "agents": "Ajanlar",
-      "costUsage": "Maliyet ve Kullanım",
-      "evaluations": "Değerlendirmeler",
-      "tools": "Araçlar"
+      "costUsage": "Maliyet ve kullanım",
+      "evaluations": "Değerlendirmeler"
     },
     "promptManagement": {
-      "subtitle": "Yeniden kullanılabilir istemler oluşturun, sürümleyin ve yayınlayın.",
       "promptSubtitle": "{type} istemi",
       "prompt": "İstem",
       "promptId": "İstem Kimliği",
@@ -21805,6 +21820,7 @@
       "versionNumber": "v{version}",
       "deleted": "silindi",
       "openInPlayground": "Playground'da Aç",
+      "createExperiment": "Deney Oluştur",
       "testInPlayground": "Playground'da Test Et",
       "newVersion": "Yeni sürüm",
       "createNewVersion": "Yeni sürüm oluştur",
@@ -21934,7 +21950,6 @@
       "webhookUrlInvalid": "Geçerli bir HTTP veya HTTPS uç noktası girin.",
       "webhookEventsRequired": "Bu webhook için en az bir olay seçin.",
       "secretSavePartial": "Ayarlar kaydedildi, ancak imzalama gizli anahtarı güncellenemedi. Gizli anahtarı uygulamak için yeniden deneyin.",
-      "settingsLoading": "İstem ayarları yükleniyor…",
       "selectActivePrompt": "Aynı istem türüne sahip etkin bir istem seçin.",
       "noCompatiblePrompts": "Bu istem türüyle eşleşen etkin istem yok. Bunun yerine yeni bir istem oluşturun.",
       "savedPromptVersion": "{name} v{version} olarak kaydedildi.",
@@ -21943,7 +21958,6 @@
       "protectedLabelMoveMessage": "Korumalı {label} etiketi v{version} sürümüne taşınsın mı? Bu etiketi kullanan çağıranlar o sürümü alacaktır.",
       "protectedLabelDeleteMessage": "v{version} sürümünden korunan {name} etiketini silmek istiyor musunuz? Bu etiketi kullanan çağıranlar artık bir isteme erişemeyecek.",
       "webhook": "Webhook",
-      "enabled": "Etkin",
       "endpoint": "Uç nokta",
       "subscriptions": "Abonelikler",
       "webhookEvent": {
@@ -22012,30 +22026,8 @@
       "createDuplicate": "Yine de prompt oluştur",
       "tagsHelp": "Etiketler promptları düzenler. production gibi etiketler belirli bir sürüme işaret eder.",
       "settingsSaved": "Prompt ayarları kaydedildi.",
-      "settingsSaveError": "Prompt ayarları kaydedilemedi."
-    },
-    "itemSubtitle": {
-      "agents": "Ajanlarınızın neleri çağırdığını ve nerede döngüye girdiğini veya başarısız olduğunu görün.",
-      "costUsage": "Ajanlarınızı kimin kullandığını, maliyetlerini görün ve harcamaya üst sınır koyun.",
-      "evaluations": "Canlı trafiği puanlayın ve bunu puanlayan işleri çalıştırın.",
-      "scorers": "LLM çıktılarını puanlayan puanlayıcılar ve kullandıkları puanlama ölçütleri.",
-      "experiments": "Ajanları veri kümeleri üzerinde çalıştırın ve çağırdıkları HTTP hizmetlerini görün."
-    },
-    "subtitle": {
-      "llmInsights": "LLM trafiğiniz genelinde gecikmeyi, hataları, token'ları ve maliyeti izleyin",
-      "sessions": "Aracı oturumlarına sırayla göz atın ve denetleyin",
-      "agentGraph": "Ajanlarınızın nelerle etkileşime girdiğini görün — araçlar, modeller, hizmetler ve veri depoları",
-      "agentBehavior": "Döngülerde takılı kalan ajanları ve onları başarısız yapan hataları tespit edin",
-      "discovery": "İncelemeye değer sağlıksız izleri bulun",
-      "queues": "Durum bilgisi tutan inceleme yapılacaklar listeleri",
-      "datasets": "Etiketlenmiş izlerden ve incelemelerden altın veri kümeleri oluşturun",
-      "experiments": "Değişmez çevrimdışı değerlendirme çalıştırmalarını önizleyin ve oluşturun",
-      "quality": "Span, iz ve oturum değerlendirmelerinde puan kalitesini takip edin",
-      "evalJobs": "Oturumlarınız boyunca değerlendirme işlerini çalıştırın ve izleyin",
-      "scorers": "LLM çıktılarını derecelendiren puanlayıcıları oluşturun ve yönetin",
-      "scoreConfigs": "Değerlendirmeleriniz tarafından kullanılan puanlama derecelerini yapılandırın",
-      "playground": "Bir deneye başlamadan önce istemleri ve modelleri yan yana deneyin",
-      "remoteTasks": "Deneylerin çağırabileceği HTTP hizmetleri — bir kez yayınlanır, sürümlenir, yeniden kullanılır"
+      "settingsSaveError": "Prompt ayarları kaydedilemedi.",
+      "noTraffic": "Seçilen aralıkta bu sürüme çağrı yok"
     },
     "annotate": {
       "button": "Açıklama ekle",
@@ -22074,9 +22066,7 @@
         "error": "Bu öğe açıklama kuyruğuna eklenemedi"
       },
       "dataset": {
-        "button": "Veri Kümesine Ekle",
         "title": "Veri Kümesine Ekle",
-        "hint": "{ref} öğesini bir altın örneğe dönüştürün. Girdi izden geri okunur — siz beklenen çıktıyı yazarsınız.",
         "errors": {
           "dataset": "Bir veri kümesi seçin",
           "expectedOutput": "Beklenen çıktıyı yazın"
@@ -22085,7 +22075,6 @@
         "datasetPlaceholder": "Bir Veri Kümesi Seçin...",
         "noDatasets": "Henüz veri kümesi yok — önce Veri Kümeleri sayfasından bir tane oluşturun.",
         "inputLabel": "Girdi",
-        "inputReadOnly": "izden okunur",
         "expectedLabel": "Beklenen Çıktı",
         "expectedPlaceholder": "Bu öğenin üretmesi gereken çıktıyı yazın...",
         "confirm": "Veri Kümesine Ekle",
@@ -22137,8 +22126,9 @@
         "issue": "Sorun",
         "multiple": "Birden Fazla",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (sağlıklı {operator} {threshold})",
-        "namedIssue": "{name}: {value} (sağlıklı: {rule})",
+        "failsAtLeast": "{name} {value} · başarısız, en az {threshold} gerekli",
+        "failsAtMost": "{name} {value} · başarısız, en fazla {threshold} gerekli",
+        "namedIssue": "{name} {value} · başarısız, {rule} gerekli",
         "failingScores": "Başarısız puanlar",
         "failingCount": "{count} başarısız",
         "failingScoresLabel": "{count} başarısız puan: {names} | {count} başarısız puan: {names}",
@@ -22151,6 +22141,8 @@
         "multiple": "{count} açıklama kuyruğunda"
       },
       "addToQueue": "Açıklama kuyruğuna ekle",
+      "addToQueueShort": "Kuyruğa ekle",
+      "addSelectedToQueue": "{count} öğeyi kuyruğa ekle",
       "addToQueueMenu": {
         "loading": "Açıklama kuyrukları yükleniyor...",
         "noQueues": "Henüz açıklama kuyruğu yok — önce Açıklama Kuyrukları sayfasından bir tane oluşturun.",
@@ -22166,12 +22158,19 @@
     },
     "queues": {
       "searchPlaceholder": "Açıklama kuyruklarında ara...",
-      "newButton": "Yeni açıklama kuyruğu",
+      "newButton": "Yeni kuyruk",
       "loadError": "Açıklama kuyrukları yüklenemedi",
       "optionsLoadError": "Puan yapılandırmaları yüklenemedi",
       "review": "İncele",
       "cleared": "Temizlendi",
       "reviewedCount": "{reviewed} / {total} incelendi",
+      "editTitle": "Açıklama kuyruğunu düzenle",
+      "editSuccess": "Açıklama kuyruğu güncellendi",
+      "editError": "Açıklama kuyruğu güncellenemedi",
+      "deleteTitle": "Açıklama kuyruğunu sil",
+      "deleteMessage": "{name} açıklama kuyruğu ve öğeleri silinsin mi? İnceleme puanları korunur.",
+      "deleteSuccess": "Açıklama kuyruğu silindi",
+      "deleteError": "Açıklama kuyruğu silinemedi",
       "columns": {
         "name": "Ad",
         "description": "Açıklama",
@@ -22193,7 +22192,6 @@
         "descriptionPlaceholder": "Bu açıklama kuyruğunun ne için olduğu ve kimin inceleyeceği...",
         "scoreConfigsLabel": "Puan Yapılandırmaları",
         "scoreConfigsHint": "Bir açıklama kuyruğu öğeleri bir veya daha fazla boyutta puanlar. Her Puan Yapılandırması tek bir boyuttur — bağlanacak yapılandırmaları seçin ve her birini bir sürüme sabitleyin.",
-        "scoreConfigsEmpty": "Bağlanacak Puan Yapılandırmalarını seçin.",
         "addScoreConfig": "Puan Yapılandırması Ekle",
         "allScoreConfigsAdded": "Tüm puan yapılandırmaları eklendi.",
         "loadingScoreConfigs": "Puan Yapılandırmaları yükleniyor...",
@@ -22221,13 +22219,16 @@
         "startReviewing": "İncelemeye Başla",
         "scoreConfigs": "Puan Yapılandırmaları ({count})",
         "targetDataset": "Hedef Veri Seti",
-        "noTargetDataset": "Hedef Veri Seti Yok",
         "searchPlaceholder": "Öğeleri Ara...",
         "allItems": "Tümü",
         "inTrace": "İz içinde {traceId}",
         "reviewAgain": "Tekrar İncele",
         "emptyTitle": "İncelenecek Bir Şey Yok",
         "emptyBody": "İzleri, span'leri veya oturumları Discovery'den ya da bir iz görünümünden bu açıklama kuyruğuna ekleyin.",
+        "removeItemTitle": "Öğeyi kaldır",
+        "removeItemMessage": "{name} bu açıklama kuyruğundan kaldırılsın mı? İnceleme puanları korunur.",
+        "removeItemSuccess": "Öğe kaldırıldı",
+        "removeItemError": "Öğe kaldırılamadı",
         "columns": {
           "refType": "Ref",
           "refId": "Referans",
@@ -22677,7 +22678,24 @@
         }
       },
       "selectionCount": "{count} / 2 seçildi",
-      "clearBaseline": "Temel hattı temizle"
+      "clearBaseline": "Temel hattı temizle",
+      "statusLabel": {
+        "pending": "Beklemede",
+        "queued": "Kuyrukta",
+        "running": "Çalışıyor",
+        "in_progress": "Devam ediyor",
+        "scoring": "Puanlanıyor",
+        "completed": "Tamamlandı",
+        "ok": "Tamam",
+        "skipped": "Atlandı",
+        "error": "Hata",
+        "failed": "Başarısız",
+        "cancelled": "İptal edildi",
+        "execution_failed": "Yürütme başarısız",
+        "scoring_failed": "Puanlama başarısız",
+        "task_failed": "Görev başarısız",
+        "score_failed": "Puan başarısız"
+      }
     },
     "datasets": {
       "searchPlaceholder": "Veri Setlerinde Ara...",
@@ -22742,7 +22760,6 @@
         "csvImport": {
           "button": "Öğeleri İçe Aktar",
           "title": "Veri Seti Öğelerini İçe Aktar",
-          "description": "Bir CSV dosyasından veri kümesi öğelerini içe aktarın.",
           "fileLabel": "CSV dosyası",
           "placeholder": "Bir CSV dosyası seçin",
           "help": "Gerekli sütun: input. İsteğe bağlı sütunlar: expected_output ve tags (pipe ile ayrılmış veya JSON dizisi). Maksimum boyut: 10 MiB.",
@@ -22769,7 +22786,6 @@
             "item": "Öğe",
             "versions": "Sürümler"
           },
-          "versionPill": "{count} Sürüm | {count} Sürüm",
           "sourceSection": "Kaynak",
           "sourceTrace": "İz",
           "sourceSpan": "Span",
@@ -22783,7 +22799,6 @@
           "metadataSection": "Meta Veri",
           "metadataNote": "Alt Küme Filtresi Boyutları",
           "deleteButton": "Öğeyi Sil",
-          "versionsIntro": "Her düzenleme değiştirilemez bir sürüm ekler. En yenisi canlı öğedir.",
           "versionCurrent": "Geçerli",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "Sürüm Geçmişi Yok",
@@ -22812,15 +22827,13 @@
       "agent": "Ajan",
       "version": "Sürüm",
       "stream": "Akış",
-      "streamHint": "Bu ajan sürümü izleri {count} akışa gönderiyor. Başka bir akış seçmezseniz en uzun süredir kullandığı akış gösterilir.",
-      "agentIdHint": "Ajan Kimliği: {ids}",
       "noAgentIdentity": "Ajan kimliği bulunamadı",
       "noAgentIdentityDescription": "Bu LLM span'lerinde ajan adı yok, bu nedenle akışa göre gösteriliyorlar. Ajanınızı adlandıran özniteliği eşleyerek bunları ajana göre görüntüleyin.",
-      "noAgentIdentityAction": "Ajan Eşlemesini Aç"
+      "noAgentIdentityAction": "Ajan Eşlemesini Aç",
+      "allAgents": "Tüm ajanlar",
+      "allEnvs": "Tüm ortamlar"
     },
     "agentGraph": {
-      "stream": "Akış",
-      "agent": "Ajan",
       "noAgentsTitle": "Hiçbir ajan bulunamadı",
       "noAgentsDescription": "Bu zaman aralığında hiçbir aracı bulunamadı. Zaman aralığını genişletmeyi deneyin veya izlerinizin gen_ai aracı öznitelikleri içerdiğini kontrol edin.",
       "versionAgnosticHint": "Topoloji sürümler arasında aynıdır — grafik ortama göre kapsamlanır, sürüme göre değil. Sürümleri karşılaştırmak için sürüm karşılaştırmasını kullanın."
@@ -22828,27 +22841,24 @@
     "panels": {
       "costTrend": {
         "title": "Maliyet eğilimi",
-        "subtitle": "Modele göre USD"
+        "axis": "Maliyet"
       },
       "tokenTrend": {
         "title": "Token trendi",
-        "subtitle": "giriş ve çıkış token'ları",
         "input": "Giriş",
         "output": "Çıkış"
       },
       "latencyByModel": {
         "title": "Gecikme eğilimi",
-        "subtitle": "modele göre p95"
+        "axis": "P95 gecikme"
       },
       "tracesOverTime": {
         "title": "Zaman içinde izler",
-        "subtitle": "Başarılı ve hatalı izler",
         "ok": "Başarılı",
         "errored": "Hatalı"
       },
       "topErrors": {
         "title": "En sık hatalar",
-        "subtitle": "izlerde görülme sıklığına göre ilk 10 hata mesajı",
         "empty": "Bu pencerede hata yok",
         "loadFailed": "Hatalar yüklenemedi",
         "noMessage": "Hata mesajı yok",
@@ -22861,7 +22871,6 @@
       },
       "failingTools": {
         "title": "Hata veren araçlar",
-        "subtitle": "başarısız çağrı sayısına göre ilk 10 araç",
         "empty": "Bu pencerede hiçbir araç çağrısı başarısız olmadı",
         "loadFailed": "Hata veren araçlar yüklenemedi",
         "columns": {
@@ -22929,6 +22938,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "{a} ile {b} karşılaştır",
+      "charts": {
+        "errorRate": "Zaman içinde hata oranı",
+        "p95": "Zaman içinde P95 gecikmesi",
+        "cost": "Zaman içinde maliyet"
+      },
       "datePickerDisabled": "Bu modda pencereler sürüm başınadır",
       "sampledNote": "Gecikme ve maliyet aralıkları, sürüm başına rastgele örneklenmiş en fazla {cap} izden hesaplanır.",
       "bar": {
@@ -22938,12 +22953,13 @@
         "alignSinceRollout": "Her dağıtımdan itibaren",
         "alignSameWallClock": "Aynı gerçek zaman",
         "alignManual": "Manuel",
-        "exit": "Karşılaştırmadan çık",
-        "samePickHint": "Karşılaştırmak için iki farklı sürüm seçin",
-        "autoWindow": "otomatik: {duration}"
+        "samePickHint": "Karşılaştırmak için iki farklı sürüm seçin"
       },
       "banner": {
         "smallSample": "Karşılaştırmak için çok az veri var — A'da {nA}, B'de {nB} var. Pencereyi genişletin veya daha fazla trafik bekleyin.",
+        "smallSampleShort": "Değerlendirmek için veri çok az",
+        "disjointShort": "Farklı zamanlarda çalıştı",
+        "partialShort": "Kısmen aynı anda çalıştı",
         "disjoint": "Bu sürümler farklı zamanlarda çalıştı — farklılıklar trafik değişikliklerini yansıtabilir, sürümün kendisini değil.",
         "partial": "Bu sürümler kısmen eşzamanlıydı — farklılıklar kısmen her birinin ne zaman çalıştığıyla açıklanabilir."
       },
@@ -23457,7 +23473,9 @@
       "noReasoning": "Bu puan için gerekçe kaydedilmedi.",
       "scoredAt": "Puanlandı: {time}",
       "moreCount": "+{count} daha",
-      "allScores": "Tüm puanlar ({count})"
+      "allScores": "Tüm puanlar ({count})",
+      "loadFailed": "Puanlar yüklenemedi",
+      "forThisAnswer": "Bu yanıt için hakem puanları"
     },
     "importNameRequired": "Ad *",
     "importNewNameRequired": "Yeni Ad *",
@@ -23571,12 +23589,9 @@
         "session": "oturum"
       },
       "tiles": {
-        "attention": "Dikkat gerektiren yapılandırmalar",
-        "ofTotal": "{total} içinden",
-        "attentionNote": "Göster",
+        "attention": "Dikkat gerektiriyor",
         "attentionTooltip": "En az bir sağlıksız puan içeren yapılandırmalar",
-        "withoutResult": "Sonucu olmayan yapılandırmalar",
-        "withoutResultTooltip": "Bu zaman aralığında puanı olmayan veya sağlıklı eşiği bulunmayan yapılandırmalar. Göstermek için tıklayın.",
+        "withoutResult": "Sonuç yok",
         "noScores": "{count} tanesi puan almadı | {count} tanesi puan almadı",
         "noThreshold": "{count} tanesinin eşiği yok | {count} tanesinin eşiği yok",
         "allGiveResult": "Her yapılandırma bir sonuç verir"
@@ -23584,7 +23599,7 @@
       "table": {
         "searchPlaceholder": "Yapılandırmaları filtrele…",
         "openUnhealthy": "Sağlıksız puanları aç",
-        "configLink": "Yapılandırma",
+        "configLink": "Puan yapılandırmasını görüntüle",
         "averageRange": "ortalama, {min} ile {max} arası",
         "mostCommon": "en yaygın · {count} / {total}",
         "columns": {
@@ -23625,8 +23640,7 @@
           "count": "Puanlar"
         },
         "legendAvg": "Ort",
-        "legendThreshold": "eşik {direction} {value}",
-        "markLineHealthy": "sağlıklı {direction} {value}",
+        "legendThreshold": "Sağlıklı {direction} {value}",
         "filterRange": "{from} - {to}",
         "filterBelow": "{to} altı",
         "filterAtLeast": "{from} ve üzeri",
@@ -23692,16 +23706,13 @@
       "intro": "Puanlayıcı türünü seçin. Her ikisi de birinci sınıf seçeneklerdir — hangisinin yazma ve çalıştırma şeklinize uyduğunu seçin.",
       "llmJudgeTitle": "LLM Hakemi",
       "llmJudgeDescription": "Anlamsal olarak değerlendirmek için yapılandırılmış bir sağlayıcı kullanın.",
-      "llmJudgeCta": "Hakemi Yapılandır",
       "remoteTitle": "Uzaktan",
-      "remoteDescription": "Puanlama için kendi HTTP uç noktanızı arayın.",
-      "remoteCta": "Uç Noktayı Yapılandır"
+      "remoteDescription": "Puanlama için kendi HTTP uç noktanızı arayın."
     },
     "provider": {
       "backTo": "Sağlayıcılar",
       "createTitle": "LLM Sağlayıcısı Oluştur",
       "editTitle": "LLM Sağlayıcısını Düzenle",
-      "subtitle": "LLM hakemi puanlayıcılarının kullandığı model uç noktasını yapılandırın.",
       "sectionTitle": "Sağlayıcı",
       "nameLabel": "İsim",
       "typeLabel": "Sağlayıcı tipi",
@@ -23750,7 +23761,6 @@
         "thresholdHint": "Bir puanı sağlıklı olarak sayar",
         "noThreshold": "Belirtilmedi",
         "noThresholdHint": "Eşik belirtilmedi — bu boyuttaki puanlar kalite durumu sinyallerine katkıda bulunmayacaktır.",
-        "usedByIntro": "Bu boyut adıyla bir değer üreten herhangi bir puanlayıcı.",
         "usedByEmpty": "Henüz hiçbir puanlayıcı bu yapılandırmaya başvurmuyor.",
         "versionsIntro": "Aralık, kategoriler veya sağlıklı eşikteki her değişiklik yeni bir sürüm oluşturur. Geçmiş puanlar, onları üreten sürüme bağlı kalır.",
         "activeVersionChip": "Etkin",
@@ -23843,7 +23853,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "Puanlayıcı",
-        "refresh": "Yenile",
         "scorerTypeLabel": "Puanlayıcı Türü",
         "providerLabel": "Sağlayıcı",
         "providerUnknown": "Bilinmeyen",
@@ -23855,7 +23864,6 @@
         "requestTemplateSection": "İstek Şablonu",
         "variablesSuffix": "değişken | değişken",
         "outputSchemaSection": "Çıktı Şeması",
-        "usedByIntro": "Bu puanlayıcıya referans veren işler ve deneyler.",
         "usedByEmpty": "Henüz bu puanlayıcıya referans veren iş veya deney yok.",
         "usedByExperiment": "Deney",
         "versions": {
@@ -23954,7 +23962,6 @@
       "providerHelp": "Bu hakemin çağırdığı LLM Sağlayıcısını seçin. Sağlayıcıları {settingsLink} bölümünde yönetin.",
       "providerHelpLink": "LLM Sağlayıcıları",
       "refreshProviders": "Sağlayıcıları Yenile",
-      "selectedPrefix": "Seçili:",
       "endpointLabel": "Uç Nokta:",
       "defaultModelPreviewLabel": "Varsayılan model:",
       "authLabel": "Kimlik Doğrulama:",
@@ -23981,7 +23988,7 @@
       "includeReasoningLabel": "Gerekçeyi Dahil Et",
       "includeReasoningHint": "Hakem, bu puanı neden verdiğini açıklar ve her sonuçla birlikte kaydedilir.",
       "decisionProviderNote": "Karar modelleri yalnızca bir puan ve gerekçe döndürür, bu nedenle ek alanlar kullanılamaz.",
-      "extraFieldsLabel": "Ek Meta Veri Alanları (İsteğe Bağlı)",
+      "extraFieldsLabel": "Ek Meta Veri Alanları",
       "extraFieldsHint": "Hakemden her puanla birlikte ek değerler döndürmesini isteyin — örneğin bir kategori veya güven düzeyi.",
       "extraFields": {
         "colName": "Alan Adı",
@@ -24082,7 +24089,6 @@
         "secondsSuffix": "s",
         "versionPrefix": "v",
         "eyebrow": "Değerlendirme İşi",
-        "refresh": "Yenile",
         "targetSection": "Değerlendirme Hedefi",
         "streamLabel": "Akış",
         "streamTypeLabel": "Akış Türü",
@@ -24097,7 +24103,6 @@
         "scorerTypeLlmJudge": "LLM Hakemi",
         "scorerTypeRemote": "Uzak",
         "producesPrefix": "Üretir",
-        "viewScorerHint": "Görüntüle",
         "samplingSection": "Örnekleme",
         "samplingModeLabel": "Mod",
         "samplingValueLabel": "Değer",
@@ -24252,7 +24257,7 @@
         }
       },
       "endSignal": {
-        "title": "Bitiş sinyali (isteğe bağlı)",
+        "title": "Bitiş sinyali",
         "hint": {
           "trace": "Herhangi bir span eşleştiğinde izi hemen kapatan bir span koşulu tanımlayın.",
           "session": "Herhangi bir span eşleştiğinde oturumu hemen sonlandıran bir span koşulu tanımlayın."
@@ -24341,26 +24346,22 @@
         "scopes": {
           "span": {
             "title": "Eşleşen Span'ler",
-            "hint": "Bir akış ve filtre seçtiğinizde bu panel, işinizin kaç span ile eşleşeceğini gösterecek.",
             "matchedSuffix": "eşleşen span · son 1 saat",
             "matchedLoading": "Eşleşen span'ler sayılıyor…"
           },
           "trace": {
             "title": "Eşleşen İzler",
-            "hint": "Bir akış ve filtre seçtiğinizde bu panel, işinizin kaç iz ile eşleşeceğini gösterecek.",
             "matchedSuffix": "eşleşen iz · son 1 saat",
             "matchedLoading": "Eşleşen izler sayılıyor…"
           },
           "session": {
             "title": "Eşleşen Oturumlar",
-            "hint": "Bir akış ve filtre seçtikten sonra bu panel, işinizin kaç oturum ile eşleşeceğini gösterecektir.",
             "matchedSuffix": "eşleşen oturumlar · son 1 saat",
             "matchedLoading": "Eşleşen oturumlar sayılıyor…"
           }
         },
         "matchedError": "Eşleşme sayısı yüklenemedi",
         "noSessionColumn": "Bu akışta oturum kimliği sütunu (session_id veya gen_ai_conversation_id) yok, bu nedenle oturumlar sayılamaz veya tahmin edilemez.",
-        "matchedIncomplete": "Sayıyı güncellemek için filtre koşulunu bitirin.",
         "summaryTitle": "Özet",
         "summaryName": "İsim",
         "summaryType": "Tür",
@@ -24416,8 +24417,7 @@
   },
   "llmProviders": {
     "tabLabel": "LLM Sağlayıcıları",
-    "title": "LLM Sağlayıcıları",
-    "subtitle": "Çevrimiçi değerlendirmeler için LLM sağlayıcıları",
+    "title": "LLM sağlayıcıları",
     "newButton": "Yeni sağlayıcı",
     "searchPlaceholder": "Sağlayıcı ara",
     "defaultBadge": "Varsayılan",
@@ -24435,15 +24435,15 @@
   },
   "genAiAgentMapping": {
     "tabLabel": "Ajan Eşlemesi",
-    "title": "Ajan Eşlemesi",
-    "subtitle": "Ajan kimliğinin, maliyet atfının ve oturum başlıklarının telemetriden nasıl okunduğu",
+    "title": "Ajan eşlemesi",
     "identity": {
       "title": "Ajan kimliği alanları",
       "help": "OpenObserve her ajanı nasıl adlandırır ve ortamını ve sürümünü nasıl okur. Önce standart özniteliği okur. Bir span bu özniteliğe sahip değilse, span'in taşıdığı ilk yedek alan kullanılır.",
       "agentName": "Ajan adı",
       "agentId": "Ajan ID'si",
       "env": "Ortam",
-      "version": "Sürüm"
+      "version": "Sürüm",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Ajan adı yedek alanları",
     "agentNameHelp": "gen_ai.agent.name için yedek olarak kullanılacak gelen öznitelikler.",
@@ -26882,7 +26882,8 @@
       "synthetics": "Sentetikler",
       "fleet": "Filo",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "AI İzleme"
     },
     "pages": {
       "global": "Küresel",
@@ -26947,7 +26948,18 @@
       "securityRecord": "Güvenlik — kaydı aç",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "{product} yazma alanı",
-      "queryEditor": "Sorgu düzenleyicisi"
+      "queryEditor": "Sorgu düzenleyicisi",
+      "aiPrompts": "İstemler",
+      "aiDatasets": "Veri Kümeleri",
+      "aiDatasetItems": "Veri kümesi öğeleri",
+      "aiQueues": "Açıklama kuyrukları",
+      "aiQueueItems": "Kuyruk öğeleri",
+      "aiExperiments": "Deneyler",
+      "aiExperimentResults": "Deney sonuçları",
+      "aiRemoteTasks": "Uzak görevler",
+      "aiPage": "AI Observability",
+      "aiDrawer": "Ayrıntı paneli",
+      "modelPricingGaps": "Fiyatlandırma boşlukları"
     },
     "actions": {
       "openCheatsheet": "Klavye kısayolları özet sayfasını aç",
@@ -27097,7 +27109,18 @@
       "assistantOpen": "{product} aç",
       "editorTabFocusMode": "Tab'ın düzenleyiciden çıkmasına izin ver",
       "threadsBarOpen": "Sohbetleri aç",
-      "homeFocusAsk": "Sor kutusuna odaklan"
+      "homeFocusAsk": "Sor kutusuna odaklan",
+      "aiPromptsRefresh": "Listeyi yenile",
+      "aiDatasetsRefresh": "Listeyi yenile",
+      "aiDatasetItemsRefresh": "Listeyi yenile",
+      "aiQueuesRefresh": "Listeyi yenile",
+      "aiQueueItemsRefresh": "Listeyi yenile",
+      "aiExperimentsRefresh": "Listeyi yenile",
+      "aiExperimentResultsRefresh": "Listeyi yenile",
+      "aiRemoteTasksRefresh": "Listeyi yenile",
+      "aiPageRefresh": "Verileri yenile",
+      "aiDrawerRefresh": "Verileri yenile",
+      "modelPricingGapsRefresh": "Listeyi yenile"
     }
   },
   "components": {
@@ -34549,7 +34572,8 @@
       "fallbacks": "Yedek alanlar, virgülle ayrılmış",
       "fallbacksFor": "{dim} için yedek alanlar",
       "coverage": "Son 24 saatte değer içeren izler",
-      "note": "Yedekler, kaydettikten sonra alınan span'lar için geçerlidir. Zaten depolanan span'lar özniteliklerini korur."
+      "note": "Yedekler, kaydettikten sonra alınan span'lar için geçerlidir. Zaten depolanan span'lar özniteliklerini korur.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Öznitelikleri eşle",
     "title": "Maliyete göre",
@@ -34580,16 +34604,11 @@
     },
     "users": {
       "title": "Kullanıcılar",
-      "subtitle": "Ajanlarınızı kimlerin kullandığını ve bunların maliyetini görün",
       "stream": "Akış",
-      "agent": "Ajan",
       "search": "Kullanıcı kimliğine göre ara",
       "empty": "Bu pencerede user.id içeren span yok",
-      "sessions": "Oturumlar",
       "sessionsCol": "Oturumlar",
       "lastSeen": "Son görülme",
-      "count": "{n} kullanıcı · maliyete göre sıralı | {n} kullanıcı · maliyete göre sıralı",
-      "capped": "Maliyete göre en yüksek {n} kullanıcı. Diğerlerini bulmak için arayın veya filtreleyin.",
       "loadFailed": "Kullanıcılar yüklenemedi",
       "noStream": "Henüz LLM izi yok",
       "noStreamHint": "Kullanıcılarını burada görmek için bir LLM uygulamasından bu kuruluşa izler gönderin.",
@@ -34600,7 +34619,6 @@
   },
   "aiBudgets": {
     "title": "Bütçeler",
-    "subtitle": "Ajan, özellik ve kullanıcı başına harcama limitleri; ağ geçidinizin uygulayabileceği bir sinyalle",
     "new": "Yeni bütçe",
     "create": "Bütçe oluştur",
     "edit": "Bütçeyi düzenle",
@@ -34620,7 +34638,6 @@
     "legacyEdit": "Tek uyarılı bütçelerden önce oluşturulmuş. Düzenlemek için silip yeniden oluşturun.",
     "empty": "Henüz bütçe yok. Bir bütçe %80'de uyarır ve %100'de sinyal verir.",
     "noStream": "Bu kuruluşta henüz LLM iz akışı yok. Bir bütçe harcamayı böyle bir akıştan okur: önce LLM izleri gönderin.",
-    "signalNote": "Bir bütçe tek bir uyarıdır: %80'de uyarı, %100'de kritik. Bunu ağ geçidinizin webhook'una (LiteLLM, Portkey) yönlendirin ve kritik durumunda çağrıları durdurun. OpenObserve bir çağrıyı asla engellemez.",
     "unpriced": "Bu ay {n} çağrının fiyatı yok. Hiçbir bütçede sayılmaz. | Bu ay {n} çağrının fiyatı yok. Hiçbir bütçede sayılmazlar.",
     "name": "Ad",
     "limits": "Neyi sınırladığı",
@@ -34693,6 +34710,10 @@
     "summary": "{folder} klasörüne {n} uyarı ekler. Diğer {waiting} tanesi verisini bekliyor ve henüz yüklenmedi. | {folder} klasörüne {n} uyarı ekler. Diğer {waiting} tanesi verisini bekliyor ve henüz yüklenmedi.",
     "installed": "Yüklendi",
     "allInstalled": "Tümü yüklendi",
+    "outdated": "Güncel değil",
+    "update": "{n} uyarıyı güncelle",
+    "installAndUpdate": "{n} oluştur, {m} güncelle",
+    "updatedAll": "{n} uyarı güncellendi",
     "skipped": "{n} zaten yüklü ve atlanıyor. | {n} zaten yüklü ve atlanıyor.",
     "nothingToAdd": "Çalışabilecek tüm uyarılar zaten yüklü. Diğer {waiting} tanesi verisini bekliyor.",
     "folderDescription": "ai-agents paketinden uyarılar",
@@ -34705,7 +34726,8 @@
       "scores": "Puanları bekliyor",
       "traceStream": "İz akışını bekliyor",
       "evaluator": "Değerlendirici span'lerini bekliyor",
-      "perConfig": "Quality sayfasında yapılandırma başına ayarlanır"
+      "perConfig": "Quality sayfasında yapılandırma başına ayarlanır",
+      "scoreRules": "Sağlıklı kuralı olan bir puan yapılandırması bekleniyor"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34746,11 +34768,11 @@
       },
       "scoreDrop": {
         "title": "Puan düşüşü",
-        "when": "Bir puan yapılandırmasının sağlıklı oranı hedefinin altına düşer"
+        "when": "Bir değerlendirici bir günün çalıştırmalarının %25'inden fazlasında başarısız (10+ çalıştırma)"
       },
       "evaluatorLag": {
         "title": "Değerlendirici gecikmesi",
-        "when": "Puanlar hedeflerinden 10 dakikadan fazla sonra gelir (p95)"
+        "when": "Puanlar hedeflerinden 30 dakikadan fazla sonra gelir (p95)"
       }
     }
   },
@@ -34758,7 +34780,6 @@
     "title": "{agent} değerlendirmesi",
     "titleAll": "İzleri değerlendir",
     "noStream": "Bu kuruluşta henüz LLM iz akışı yok. LLM izlerini gönderin, ardından burada değerlendirin.",
-    "subtitle": "Bir puanlayıcı, puan yapılandırması ve örneklenmiş bir iş oluşturur",
     "start": "Değerlendirmeyi başlat",
     "fullForm": "Tam iş formunu aç",
     "what": "Neyi kontrol etmeli",
@@ -34796,9 +34817,11 @@
   "llmInsightsDrill": {
     "all": "Tümü",
     "searchPlaceholder": "İzleri span alanlarına göre filtreleyin, örn. gen_ai_response_model = 'claude-opus-5-5' ve user_id = 'u_1', ardından Enter'a basın",
+    "searchRemoveClause": "{clause} öğesini kaldır",
     "searchApply": "Uygula",
     "searchClear": "Filtreyi temizle",
     "searchFailed": "Bu filtre çalışmadı: {reason}",
+    "searchDottedField": "{field} adında bir alan yok. {name} kullanın.",
     "title": "{panel} · {series}",
     "window": "{from} ile {to} arası",
     "trace": "İz",
@@ -34806,7 +34829,7 @@
     "duration": "Süre",
     "empty": "Bu seçimle eşleşen iz yok",
     "loadFailed": "Eşleşen izler yüklenemedi",
-    "capped": "En yeni {n} iz gösteriliyor. Tümünü görmek için İzler'de açın.",
+    "capped": "En yeni {n} · {window}",
     "filterToThis": "Insights'ı buna göre filtrele"
   },
   "requestTimeline": {
@@ -34821,6 +34844,8 @@
     "selfModel": "Tamamı model çağrısıydı.",
     "selfWork": "Süreyi bir alt span değil, adımın kendisi tuttu.",
     "sameSteps": "{count} aynı adım, her biri: {sentence}",
+    "sameStepsRange": "{count} {step} adımı {min} ile {max} arasında sürdü.",
+    "sameStepsRangeOf": "{total} {step} adımından {count} tanesi {min} ile {max} arasında sürdü.",
     "logsAndMetrics": "Günlükler ve metrikler",
     "locked": "İlişkili günlükler, metrikler ve pod durumu için kurumsal lisans gerekir.",
     "lanesEmpty": "Bu hizmetler için ilişkili günlük veya metrik yok.",
@@ -34901,10 +34926,8 @@
     "clientScoreTooltip": "Kendi kodunuz tarafından bildirildi (istemci anahtarı {key}); bu Puan Yapılandırması'nın ölçeğinde ve onun sağlık politikasına göre değerlendirildi."
   },
   "codeScorer": {
-    "typeDialogIntro": "Puanlayıcı türünü seçin. Üçü de tam destekli seçeneklerdir.",
     "typeTitle": "Kod",
     "typeDescription": "OpenObserve içinde kısa bir JavaScript fonksiyonu çalıştırın. Sağlayıcı yok, token maliyeti yok.",
-    "typeCta": "Kod Yaz",
     "createTitle": "Yeni Kod Puanlayıcısı",
     "editTitle": "Kod Puanlayıcısını Güncelle",
     "codeSection": "Kod",
@@ -34998,7 +35021,6 @@
       }
     },
     "preview": {
-      "note": "Filtreyi, örneklemeyi veya puanlayıcıları değiştirdikçe güncellenir.",
       "estimating": "Maliyet tahmin ediliyor…",
       "cannot": "Maliyet tahmin edilemiyor",
       "perDay": "Günde ≈ {amount}"
@@ -35076,6 +35098,7 @@
       "partial": "kısmi",
       "unknown": "maliyet bilinmiyor",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "Kısmi maliyet. {models} için fiyat yok: bu {scope} içindeki {tokens} token hesaba katılmadı.",
       "unknownTooltip": "Maliyet bilinmiyor. {models} için fiyat yok: bu {scope} içindeki {tokens} token'ın hiçbirinde maliyet yok.",
       "scopeSession": "oturum",
@@ -35089,7 +35112,8 @@
       "unpricedTooltip": "Maliyet bir alt sınırdır: {models} üzerindeki {tokens} tokenin fiyatı yok. LLM Model Fiyatlandırması'nda Fiyatlandırılmamış sekmesini açın.",
       "pricedSinceTooltip": "Maliyet bir alt sınırdır: {models} üzerindeki {tokens} token, fiyat eklenmeden önce kaydedildi ve maliyetsiz kalır.",
       "unpricedWindow": "Bu zaman aralığında {tokens} fiyatlandırılmamış",
-      "unpricedWindowTooltip": "Bu zaman aralığında {models} üzerinde {tokens} token için fiyat yok. Bu sayım filtreleri yok sayar, bu nedenle filtrelenmiş maliyet bunları içerebilir veya içermeyebilir. LLM Model Fiyatlandırması'ndaki Fiyatlandırılmamış sekmesini açın."
+      "unpricedWindowTooltip": "Bu zaman aralığında {models} üzerinde {tokens} token için fiyat yok. Bu sayım filtreleri yok sayar, bu nedenle filtrelenmiş maliyet bunları içerebilir veya içermeyebilir. LLM Model Fiyatlandırması'ndaki Fiyatlandırılmamış sekmesini açın.",
+      "addPricing": "Fiyatlandırma ekle"
     },
     "health": {
       "title": "Veri sağlığı",

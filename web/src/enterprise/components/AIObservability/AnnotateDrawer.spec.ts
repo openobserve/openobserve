@@ -139,7 +139,9 @@ describe("AnnotateDrawer", () => {
   it("starts with nothing to score and Save disabled", async () => {
     const wrapper = await mountDrawer();
 
-    expect(wrapper.find('[data-test="annotate-drawer-empty"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="annotate-drawer-empty"]').classes()).toContain(
+      "o2-empty-state",
+    );
     expect(wrapper.find(".o-drawer").attributes("data-primary-disabled")).toBe("true");
   });
 

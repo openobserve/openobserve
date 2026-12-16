@@ -216,14 +216,18 @@ describe("PlaygroundVariantHeader — schema", () => {
     const button = schemaBtn(null);
     expect(button.classes()).toContain("bg-transparent");
     expect(button.classes()).not.toContain("bg-accent/12!");
-    expect(button.attributes("title")).toBe("aiObservability.playground.schema");
+    expect(button.findComponent({ name: "OTooltip" }).props("content")).toBe(
+      "aiObservability.playground.schema",
+    );
   });
 
   // Icon-only, so the tint is the ONLY thing that can say a schema is in force.
   it("tints itself once a schema is in force", () => {
     const button = schemaBtn('{"type":"object"}');
     expect(button.classes()).toContain("bg-accent/12!");
-    expect(button.attributes("title")).toBe("aiObservability.playground.schemaOn");
+    expect(button.findComponent({ name: "OTooltip" }).props("content")).toBe(
+      "aiObservability.playground.schemaOn",
+    );
   });
 
   // The bug this guards: the accent tint read as "in force" on a provider whose
@@ -233,14 +237,18 @@ describe("PlaygroundVariantHeader — schema", () => {
     const button = schemaBtn('{"type":"object"}', "anthropic");
     expect(button.classes()).toContain("bg-banner-warning-bg!");
     expect(button.classes()).not.toContain("bg-accent/12!");
-    expect(button.attributes("title")).toBe("aiObservability.playground.schemaIgnored");
+    expect(button.findComponent({ name: "OTooltip" }).props("content")).toBe(
+      "aiObservability.playground.schemaIgnored",
+    );
   });
 
   // Nothing is being dropped until a schema exists to drop.
   it("stays inactive on such a provider while no schema is set", () => {
     const button = schemaBtn(null, "anthropic");
     expect(button.classes()).not.toContain("bg-banner-warning-bg!");
-    expect(button.attributes("title")).toBe("aiObservability.playground.schema");
+    expect(button.findComponent({ name: "OTooltip" }).props("content")).toBe(
+      "aiObservability.playground.schema",
+    );
   });
 
   // Guards the bug where DeepSeek got the OpenAI schema shape and died on a raw 400 unwarned.
@@ -248,7 +256,9 @@ describe("PlaygroundVariantHeader — schema", () => {
     const button = schemaBtn('{"type":"object"}', "deepseek");
     expect(button.classes()).toContain("bg-banner-warning-bg!");
     expect(button.classes()).not.toContain("bg-accent/12!");
-    expect(button.attributes("title")).toBe("aiObservability.playground.schemaApproximated");
+    expect(button.findComponent({ name: "OTooltip" }).props("content")).toBe(
+      "aiObservability.playground.schemaApproximated",
+    );
   });
 
   it("tells the dialog which providers drop or approximate the schema", () => {

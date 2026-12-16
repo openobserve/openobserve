@@ -14,17 +14,17 @@ import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 export const ALL_AGENTS_VALUE = "__all__";
 
 /**
- * Stable identity key for an agent option. The same agent name/id can appear in
- * multiple streams, so the key is scoped by stream + identity. Agent id is
- * preferred over name because names are display labels.
+ * Stable identity key for an agent option, scoped by stream. It names the
+ * agent by name, as buildAgentTraceFilter scopes by name: two ids under one
+ * name are one option, never two that show the same data.
  */
 export function agentOptionKey(agent: GenAiAgentListItem): string {
-  // env/version are identity dimensions: the same name/id in the same stream
+  // env/version are identity dimensions: the same name in the same stream
   // but a different env or version is a distinct, separately selectable option
   // (that is what makes version comparison possible). Keep them in the key.
-  return `${agent.source_stream_type}/${agent.source_stream}/${
-    agent.id ?? agent.name
-  }/${agent.env ?? ""}/${agent.version ?? ""}`;
+  return `${agent.source_stream_type}/${agent.source_stream}/${agent.name}/${
+    agent.env ?? ""
+  }/${agent.version ?? ""}`;
 }
 
 /**
@@ -32,21 +32,23 @@ export function agentOptionKey(agent: GenAiAgentListItem): string {
  * Returns the bare predicate (no leading `AND`/`WHERE`) so call sites can splice
  * it where appropriate, or an empty string when no agent is selected.
  *
- *   gen_ai_agent_id = '<id>'   -- or gen_ai_agent_name = '<name>'
+ *   (gen_ai_agent_name = '<name>' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = '<name>'))
  */
 export function buildAgentTraceFilter(
   agent: GenAiAgentListItem | null | undefined,
   streamName: string,
 ): string {
-  if (!agent || !streamName) return "";
-  const field = agent.id ? "gen_ai_agent_id" : "gen_ai_agent_name";
-  const value = agent.id ?? agent.name;
-  if (!value) return "";
+  if (!agent || !streamName || !agent.name) return "";
+  // The picker shows names, and one id can carry several (a renamed agent): scoping by id would mix them under one name.
+  const name = sqlLiteral(agent.name);
+  // An id-only agent is listed under its id as the name, and ingest writes no name onto its spans.
+  const clauses = [
+    `(gen_ai_agent_name = ${name} OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = ${name}))`,
+  ];
   // env/version filter on the CANONICAL columns the registry writes back onto
   // every discovered span (gen_ai_agent_env / gen_ai_agent_version) — stable
   // regardless of which source attribute the value came from, mirroring how the
-  // agent identity filters on canonical gen_ai_agent_name/id above.
-  const clauses = [`${field} = ${sqlLiteral(value)}`];
+  // agent identity filters on canonical gen_ai_agent_name above.
   if (agent.version) {
     clauses.push(`gen_ai_agent_version = ${sqlLiteral(agent.version)}`);
   }
@@ -57,6 +59,28 @@ export function buildAgentTraceFilter(
       : "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')",
   );
   return clauses.join(" AND ");
+}
+
+/**
+ * The data-health endpoint's agent scope, closest to buildAgentTraceFilter's
+ * name-with-id-fallback: the endpoint matches a single column (the id when one
+ * is sent), so only an id-only agent, listed under its id, is matched by id.
+ */
+export function agentHealthScope(agent: GenAiAgentListItem | null | undefined): {
+  agent?: string;
+  agent_id?: string;
+} {
+  if (!agent?.name) return {};
+  return agent.id && agent.id === agent.name
+    ? { agent: agent.name, agent_id: agent.id }
+    : { agent: agent.name };
+}
+
+/** Spans of one env across every agent; `unset` matches agents that report none. */
+export function buildEnvTraceFilter(env: string, unset: string): string {
+  return env === unset
+    ? "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')"
+    : `gen_ai_agent_env = ${sqlLiteral(env)}`;
 }
 
 /**

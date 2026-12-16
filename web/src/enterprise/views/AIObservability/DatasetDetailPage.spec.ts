@@ -86,7 +86,7 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
     name: "OTable",
     props: ["data", "columns", "loading"],
     emits: ["update:currentPage", "update:pageSize", "rowClick"],
-    template: `<div class="o-table" :data-rows="(data || []).length" />`,
+    template: `<div class="o-table" :data-rows="(data || []).length"><div v-for="row in data" :key="row.id" class="o-row"><slot name="cell-tags" :row="row" /></div></div>`,
   },
 }));
 
@@ -184,6 +184,7 @@ describe("DatasetDetailPage experiments", () => {
     expect(mockListExperiments).toHaveBeenCalledWith("test-org", {
       includeSummary: true,
       datasetId: "dataset-1",
+      signal: expect.any(AbortSignal),
     });
   });
 });
@@ -279,6 +280,25 @@ describe("DatasetDetailPage CSV import", () => {
 });
 
 describe("DatasetDetailPage item detail", () => {
+  it("fits an item's tags on one line with a +N count, so a long tag list can't stretch the row", async () => {
+    mockListItems.mockResolvedValue({
+      items: [item({ tags: ["control", "difficulty:easy", "granularity:easy", "orca-bench"] })],
+      total: 1,
+      from: 0,
+      size: 20,
+      hasMore: false,
+    });
+    const wrapper = await mountPage();
+    const fit = wrapper.findComponent({ name: "FitItems" });
+    expect(fit.exists()).toBe(true);
+    expect(fit.props("items")).toEqual([
+      "control",
+      "difficulty:easy",
+      "granularity:easy",
+      "orca-bench",
+    ]);
+  });
+
   it("opens the detail drawer for a clicked row", async () => {
     const wrapper = await mountPage();
     const state = (wrapper.vm as any).$.setupState;

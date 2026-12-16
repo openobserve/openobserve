@@ -65,6 +65,8 @@ describe("useAIObservabilityRouteChildren — online evaluations gate", () => {
       "modelPricingGaps",
       "modelPricingEditor",
       "genAiAgentMapping",
+      // Nested in the shell so the rail stays while drilling into a session.
+      "aiSessionDetails",
     ]);
   });
 });

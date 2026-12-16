@@ -34,6 +34,22 @@ function basisOf(compact: boolean) {
 }
 
 describe("OStatStrip", () => {
+  describe("labelTop", () => {
+    it("puts each card label above its value and drops the proportion bar", () => {
+      const wrapper = mount(OStatStrip, { props: { items, labelTop: true } });
+      const card = wrapper.findAll("[data-test=o-stat-strip] > div")[0];
+      expect(card.text()).toBe("All128");
+      expect(card.find(".rounded-full").exists()).toBe(false);
+    });
+
+    it("keeps the value-first card with its bar by default", () => {
+      const wrapper = mount(OStatStrip, { props: { items } });
+      const card = wrapper.findAll("[data-test=o-stat-strip] > div")[0];
+      expect(card.text().startsWith("128")).toBe(true);
+      expect(card.find(".rounded-full").exists()).toBe(true);
+    });
+  });
+
   describe("loading", () => {
     it("holds a skeleton in place of each value until the first load lands", async () => {
       const wrapper = mount(OStatStrip, { props: { items, loading: true } });
@@ -402,6 +418,28 @@ describe("OStatStrip filter chips (selectable)", () => {
       .findAllComponents({ name: "OTooltip" })
       .map((tip) => tip.props("content"));
     expect(tips).toContain("Show only Failed");
+  });
+
+  // Two tooltips on one chip overlap; the description and the click hint share one.
+  it("puts a chip's description and its click hint in one tooltip", () => {
+    const items = tiles.map((t) =>
+      t.key === "failed" ? { ...t, description: "Runs that errored" } : t,
+    );
+    const w = mount(OStatStrip, {
+      props: { items, selectable: true, defaultKey: "total" },
+      global: {
+        stubs: {
+          OTooltip: {
+            props: { content: String, overflowOnly: Boolean },
+            template: `<span v-if="!overflowOnly" class="hover-tip">{{ content }}<slot name="content" /></span>`,
+          },
+        },
+      },
+    });
+    const tips = chip(w, "Failed").findAll(".hover-tip");
+    expect(tips).toHaveLength(1);
+    expect(tips[0].text()).toContain("Runs that errored");
+    expect(tips[0].text()).toContain("Show only Failed");
   });
 
   it("emits select with the chip key, including a zero-count chip", async () => {

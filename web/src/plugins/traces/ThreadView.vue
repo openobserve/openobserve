@@ -33,9 +33,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTag
         type="metricChip"
         class="thread-chip thread-chip--steps bg-surface-base! border-border-default rounded-default! text-text-body! border-s-thread-rail-warning! h-6.5! border border-s-3! px-2.5! py-0! text-xs!"
-        :title="t('traces.threadView.llmStep', { n: summary.turnCount })"
       >
         <template #icon><OIcon name="stars" size="xs" /></template>
+        <OTooltip :content="t('traces.threadView.llmStep', { n: summary.turnCount })" />
         <span
           class="thread-chip__label text-text-secondary text-2xs me-[0.3125rem] font-medium tracking-normal"
           >{{ t("traces.threadView.steps") }}</span
@@ -91,9 +91,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="summary.dominantModel"
         type="metricChip"
         class="thread-chip thread-chip--model bg-surface-base! border-border-default rounded-default! text-text-body! border-s-trace-thread-model! dark:border-s-trace-thread-model-strong! h-6.5! border border-s-3! px-2.5! py-0! text-xs!"
-        :title="summary.dominantModel"
       >
         <template #icon><OIcon name="bolt" size="xs" /></template>
+        <OTooltip :content="raw(summary.dominantModel)" />
         <span
           class="thread-chip__label text-text-secondary text-2xs me-[0.3125rem] font-medium tracking-normal"
           >{{ t("traces.threadView.model") }}</span
@@ -103,10 +103,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}</span>
       </OTag>
 
+      <!-- Errors filters the thread to the turns with a failed call. -->
       <OTag
         v-if="summary.errorCount > 0"
         type="metricChip"
+        :clickable="failedTurnCount > 0"
+        :aria-pressed="failedTurnCount > 0 ? errorsOnly : undefined"
+        data-test="thread-errors-filter"
         class="thread-chip thread-chip--error bg-surface-base! border-border-default rounded-default! text-text-body! border-s-error-600! h-6.5! border border-s-3! px-2.5! py-0! text-xs!"
+        :class="{ 'outline-status-error-text outline-2': errorsOnly }"
+        @click="toggleErrorsOnly"
       >
         <template #icon><OIcon name="error-outline" size="xs" /></template>
         <span
@@ -121,28 +127,49 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <!-- Body -->
-    <div
-      v-if="!props.spans || props.spans.length === 0"
-      class="text-text-secondary flex flex-1 items-center justify-center text-sm"
-    >
-      {{ t("traces.threadView.noSpansLoaded") }}
-    </div>
-    <div
+    <!-- A host that knows the turns some other way shows them instead of an empty thread. -->
+    <slot
+      v-if="(!props.spans || props.spans.length === 0 || turns.length === 0) && slots.empty"
+      name="empty"
+    />
+    <OEmptyState
+      v-else-if="!props.spans || props.spans.length === 0"
+      size="hero"
+      illustration="trace"
+      class="min-h-0 flex-1"
+      data-test="thread-view-no-spans"
+      :title="t('traces.threadView.noSpansLoaded')"
+    />
+    <OEmptyState
       v-else-if="turns.length === 0"
-      class="text-text-secondary flex flex-1 items-center justify-center px-4 text-center text-sm"
+      size="hero"
+      illustration="trace"
+      class="min-h-0 flex-1"
+      data-test="thread-view-no-turns"
     >
-      <!-- Single inline span: the message, the <code> token and the period must
+      <template #title>
+        <!-- Single inline span: the message, the <code> token and the period must
            flow as one text run. As separate flex items the browser strips the
            whitespace between them, dropping the space after "with". The space is
            concatenated into the interpolation so no template-whitespace
            collapsing (or formatter re-wrap) can drop it. -->
-      <span>
-        {{ t("traces.threadView.noLlmTurns") + " " }}
-        <code class="text-text-body font-mono">{{ raw("gen_ai.operation.name = chat") }}</code
-        >.
-      </span>
-    </div>
+        <span>
+          {{ t("traces.threadView.noLlmTurns") + " " }}
+          <code class="text-text-body font-mono">{{ raw("gen_ai.operation.name = chat") }}</code
+          >.
+        </span>
+      </template>
+    </OEmptyState>
     <div v-else class="thread-scroll-body bg-surface-base flex-1 overflow-auto px-4 py-3">
+      <div
+        v-if="errorsOnly"
+        class="text-text-secondary mb-2 text-center text-xs"
+        data-test="thread-errors-hidden-note"
+      >
+        {{
+          t("traces.threadView.turnsWithoutErrorsHidden", { n: hiddenTurnCount }, hiddenTurnCount)
+        }}
+      </div>
       <!-- System prompt (global — identical across traces in a session). -->
       <div
         v-if="head.systemPrompt"
@@ -196,17 +223,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- This group's user query. -->
         <div
           v-if="group.userQuery"
-          class="thread-bubble thread-bubble--user thread-user-row rounded-default text-text-body border-trace-thread-user-border bg-trace-thread-user dark:border-thread-bubble-border-dark ms-auto mb-4 flex w-fit max-w-[40%] items-start gap-2.5 border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-pre-wrap shadow-xs dark:shadow-white/8"
+          class="thread-bubble thread-bubble--user thread-user-row rounded-default text-text-body border-trace-thread-user-border bg-trace-thread-user dark:border-thread-bubble-border-dark ms-auto mb-4 flex w-fit max-w-[min(40rem,75%)] items-start gap-2.5 border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-pre-wrap shadow-xs dark:shadow-white/8"
         >
           <div
             aria-hidden="true"
             class="thread-user-avatar text-2xs bg-trace-thread-user-avatar inline-flex h-6 w-6 shrink-0 cursor-default items-center justify-center rounded-full font-bold text-white"
-            :title="group.userId || t('traces.threadView.user')"
           >
             <OIcon name="person" size="sm" />
             <OTooltip
-              v-if="group.userId"
-              :content="raw(group.userId)"
+              :content="group.userId ? raw(group.userId) : t('traces.threadView.user')"
               side="bottom"
               align="center"
               :side-offset="6"
@@ -217,13 +242,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? t("llmObservability.threadView.userNamed", { user: raw(group.userId) })
               : t("traces.threadView.user")
           }}</span>
-          <div class="thread-user-row__text min-w-0 flex-1 self-center">{{ group.userQuery }}</div>
+          <div class="thread-user-row__text min-w-0 flex-1 self-center">
+            <div
+              :class="{ 'line-clamp-6': isClamped(`u-${group.traceId}`, group.userQuery) }"
+              v-text="group.userQuery"
+            />
+            <div v-if="isLong(group.userQuery)" class="mt-1 text-xs">
+              <OButton
+                variant="link"
+                :data-test="`thread-more-u-${group.traceId}`"
+                @click="toggle(`u-${group.traceId}`)"
+              >
+                {{ moreLabel(`u-${group.traceId}`) }}
+              </OButton>
+            </div>
+          </div>
         </div>
 
         <!-- Timeline rail of turns. -->
         <div class="thread-rail relative ps-0">
           <div
-            v-for="turn in group.turns"
+            v-for="turn in shownTurns(group)"
             :key="turn.span.span_id"
             class="thread-turn before:bg-border-default relative flex gap-3.5 pb-4 before:absolute before:top-[1.875rem] before:bottom-0 before:left-3.5 before:w-0.5 before:rounded-full before:content-[''] last:before:hidden"
           >
@@ -241,7 +280,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :key="`u-${uIdx}`"
                 class="thread-bubble thread-bubble--user thread-bubble--user-followup rounded-default text-text-body border-trace-thread-user-border bg-trace-thread-user dark:border-thread-bubble-border-dark max-w-[min(40rem,75%)] border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-pre-wrap shadow-xs dark:shadow-white/8"
               >
-                {{ u.content }}
+                <div
+                  :class="{
+                    'line-clamp-6': isClamped(`f-${turn.span.span_id}-${uIdx}`, u.content),
+                  }"
+                  v-text="u.content"
+                />
+                <div v-if="isLong(u.content)" class="mt-1 text-xs">
+                  <OButton
+                    variant="link"
+                    :data-test="`thread-more-f-${turn.span.span_id}-${uIdx}`"
+                    @click="toggle(`f-${turn.span.span_id}-${uIdx}`)"
+                  >
+                    {{ moreLabel(`f-${turn.span.span_id}-${uIdx}`) }}
+                  </OButton>
+                </div>
               </div>
 
               <!-- Tool calls — between the user input and the assistant output
@@ -249,6 +302,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                used by the Session Detail collapsed turn body. -->
               <ThreadToolCalls
                 :tool-calls="turn.toolCalls"
+                :failed-only="errorsOnly"
                 @span-selected="emit('span-selected', $event)"
               />
 
@@ -258,9 +312,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-for="(msg, mIdx) in turn.assistant"
                 :key="`a-${mIdx}`"
-                class="thread-bubble thread-bubble--assistant markdown-body bg-surface-base border-border-default text-text-body rounded-default max-w-full self-start border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-normal shadow-xs dark:shadow-white/8"
-                v-html="renderMarkdown(msg.content)"
-              />
+                class="thread-bubble thread-bubble--assistant bg-surface-base border-border-default text-text-body rounded-default max-w-full self-start border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-normal shadow-xs dark:shadow-white/8"
+              >
+                <div
+                  class="markdown-body"
+                  :class="{
+                    'max-h-36 overflow-hidden': isClamped(
+                      `a-${turn.span.span_id}-${mIdx}`,
+                      msg.content,
+                    ),
+                  }"
+                  v-html="renderMarkdown(msg.content)"
+                />
+                <div v-if="isLong(msg.content)" class="mt-1 text-xs">
+                  <OButton
+                    variant="link"
+                    :data-test="`thread-more-a-${turn.span.span_id}-${mIdx}`"
+                    @click="toggle(`a-${turn.span.span_id}-${mIdx}`)"
+                  >
+                    {{ moreLabel(`a-${turn.span.span_id}-${mIdx}`) }}
+                  </OButton>
+                </div>
+              </div>
 
               <BehindThisStep
                 v-if="explain(turn.span.span_id)"
@@ -273,12 +346,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 <span
                   class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                  :title="
-                    t('traces.threadView.startedAt', { time: formatTime(turn.span.start_time) })
-                  "
                 >
                   <OIcon name="schedule" size="xs" />
                   {{ formatTime(turn.span.start_time) }}
+                  <OTooltip
+                    :content="
+                      t('traces.threadView.startedAt', { time: formatTime(turn.span.start_time) })
+                    "
+                  />
                 </span>
                 <span
                   class="thread-metric thread-metric--model rounded-default text-trace-thread-model text-2xs border-trace-thread-model/20 bg-trace-thread-model/6 dark:border-trace-thread-model/30 dark:bg-trace-thread-model/12 dark:text-trace-thread-model-strong inline-flex max-w-50 shrink-0 items-center gap-1 overflow-hidden border px-2 py-[0.18rem] leading-none font-medium"
@@ -290,23 +365,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </span>
                 <span
                   class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                  :title="t('traces.threadView.duration')"
                 >
                   <OIcon name="timer" size="xs" />
+                  <OTooltip :content="t('traces.threadView.duration')" />
                   {{ formatTimeWithSuffix(Number(turn.span.duration)) }}
                 </span>
                 <span
                   class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                  :title="t('traces.threadView.tokens')"
                 >
                   <OIcon name="data-usage" size="xs" />
-                  {{ formatNumber(getTokens(turn.span)) }} {{ t("traces.threadView.tokensSuffix") }}
+                  <OTooltip :content="t('traces.threadView.tokens')" />
+                  {{ formatTokens(getTokens(turn.span)) }} {{ t("traces.threadView.tokensSuffix") }}
                 </span>
                 <span
                   class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                  :title="t('traces.threadView.cost')"
                 >
                   <OIcon name="payments" size="xs" />
+                  <OTooltip :content="t('traces.threadView.cost')" />
                   {{ formatCost(getCost(turn.span)) }}
                 </span>
                 <LLMCacheChip
@@ -322,13 +397,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OIcon name="error-outline" size="xs" />
                   {{ t("traces.threadView.error") }}
                 </span>
-                <button
-                  class="thread-turn__view-span rounded-default text-theme-accent hover:border-status-info-text/25 hover:bg-status-info-text/8 dark:hover:border-status-info-text/30 dark:hover:bg-status-info-text/12 ms-auto inline-flex shrink-0 cursor-pointer items-center gap-[0.2rem] border border-transparent bg-transparent px-[0.55rem] py-[0.2rem] text-xs font-medium transition-all duration-120"
+                <OButton
+                  variant="ghost-primary"
+                  size="xs"
+                  icon-right="arrow-forward"
+                  class="thread-turn__view-span ms-auto"
                   @click="emit('span-selected', turn.span.span_id)"
                 >
                   {{ t("traces.threadView.viewSpan") }}
-                  <OIcon name="arrow-forward" size="xs" />
-                </button>
+                </OButton>
               </div>
             </div>
           </div>
@@ -339,8 +416,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref } from "vue";
+import { computed, inject, ref, useSlots, watch } from "vue";
+import { useStore } from "vuex";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { formatCost as formatLlmCost, formatTokens } from "@/utils/llmUtils";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 
@@ -362,6 +442,8 @@ export interface Props {
   condenseTurns?: boolean;
   /** Models that used the prompt cache earlier in the session, before `spans`. */
   warmCacheModels?: string[];
+  /** Fold long messages behind Show more, so a long session stays scannable. */
+  clampMessages?: boolean;
 }
 const props = withDefaults(defineProps<Props>(), {
   showSummary: true,
@@ -370,6 +452,30 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   (e: "span-selected", spanId: string): void;
 }>();
+const slots = useSlots();
+
+const expanded = ref(new Set<string>());
+
+function isLong(text: string | undefined): boolean {
+  if (!props.clampMessages || !text) return false;
+  return text.length > 400 || text.split("\n").length > 6;
+}
+
+function isClamped(key: string, text: string | undefined): boolean {
+  return isLong(text) && !expanded.value.has(key);
+}
+
+function toggle(key: string) {
+  const next = new Set(expanded.value);
+  if (!next.delete(key)) next.add(key);
+  expanded.value = next;
+}
+
+function moreLabel(key: string): string {
+  return expanded.value.has(key)
+    ? t("traces.threadView.showLess")
+    : t("traces.threadView.showMore");
+}
 
 import {
   getModel,
@@ -385,6 +491,8 @@ import {
   type TurnCacheUse,
 } from "./threadView.utils";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import ThreadToolCalls from "./ThreadToolCalls.vue";
 import LLMCacheChip from "./LLMCacheChip.vue";
@@ -394,6 +502,7 @@ import { renderMarkdown } from "./markdown";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
 
 const { t } = useI18nTyped();
+const store = useStore();
 
 // Provided by TraceDetails only: a turn that failed or ran slow shows what was behind it.
 const timeline = inject(REQUEST_TIMELINE_KEY, null);
@@ -505,6 +614,31 @@ const showSystemFull = ref(false);
 /* ─── visual helpers ──────────────────────────────────────────────────── */
 
 /* ─── summary aggregates ──────────────────────────────────────────────── */
+// The summary's Errors chip: only the turns where the model call or a tool call failed.
+const errorsOnly = ref(false);
+function turnFailed(turn: TraceGroup["turns"][number]): boolean {
+  return turn.span.span_status === "ERROR" || turn.toolCalls.some((c) => c.span_status === "ERROR");
+}
+const allTurns = computed(() => displayGroups.value.flatMap((g) => g.turns));
+const failedTurnCount = computed(() => allTurns.value.filter(turnFailed).length);
+const hiddenTurnCount = computed(() => allTurns.value.length - failedTurnCount.value);
+function shownTurns(group: TraceGroup) {
+  return errorsOnly.value ? group.turns.filter(turnFailed) : group.turns;
+}
+function toggleErrorsOnly() {
+  if (failedTurnCount.value > 0) errorsOnly.value = !errorsOnly.value;
+}
+// The view is reused across traces; a new trace (no shared trace id) starts unfiltered.
+watch(
+  () => new Set((props.spans || []).map((s) => String(s.trace_id || ""))),
+  (next, prev) => {
+    if (![...next].some((id) => id && prev.has(id))) errorsOnly.value = false;
+  },
+);
+watch(failedTurnCount, (n) => {
+  if (n === 0) errorsOnly.value = false;
+});
+
 const summary = computed(() => {
   const all = props.spans || [];
   const allTurnSpans = traceGroups.value.flatMap((g) => g.turns.map((t) => t.span));
@@ -517,7 +651,8 @@ const summary = computed(() => {
   let totalCost = 0;
   for (const t of allTurnSpans) totalCost += getCost(t);
 
-  const bounds = spanTimeBounds(all);
+  // Correlated browser (RUM) spans span the whole page view, not the agent run.
+  const bounds = spanTimeBounds(all.filter((s) => !s.rum_event_type));
   const totalDurationNs = bounds ? bounds.endNs - bounds.startNs : 0;
 
   const modelCount: Record<string, number> = {};
@@ -546,16 +681,7 @@ const summary = computed(() => {
 
 /* ─── formatters ──────────────────────────────────────────────────────── */
 function formatCost(usd: number): string {
-  if (!usd || usd <= 0) return "$0";
-  if (usd >= 1) return `$${usd.toFixed(2)}`;
-  if (usd >= 0.01) return `$${usd.toFixed(3)}`;
-  return `$${usd.toFixed(4)}`;
-}
-
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
-  if (n >= 1000) return (n / 1000).toFixed(1) + "K";
-  return String(n);
+  return `$${formatLlmCost(usd > 0 ? usd : 0)}`;
 }
 
 function truncate(text: string, max: number): string {
@@ -569,11 +695,7 @@ function formatTime(ns: number): string {
   // start_time is nanoseconds since epoch
   const ms = Number(ns) / 1_000_000;
   if (!isFinite(ms)) return "";
-  const d = new Date(ms);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
+  return timestampToTimezoneDate(ms, store.state.timezone || "UTC", "HH:mm:ss");
 }
 </script>
 

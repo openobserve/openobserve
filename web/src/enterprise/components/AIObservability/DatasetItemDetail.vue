@@ -33,6 +33,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="ai-dataset-item-detail"
     @update:open="handleOpenChange"
   >
+    <template #header-right>
+      <OTag :variant="sourceVariant" shape="rounded" data-test="ai-dataset-item-detail-source">
+        {{ t(`aiObservability.datasets.source.${item.source}`) }}
+      </OTag>
+    </template>
+
     <div class="flex h-full min-h-0 flex-col">
       <OTabs
         :model-value="activeTab"
@@ -61,63 +67,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-5 py-4">
         <!-- ── Item ── -->
         <template v-if="activeTab === 'item'">
-          <div class="flex items-center justify-between gap-2">
-            <OTag
-              :variant="sourceVariant"
-              shape="rounded"
-              data-test="ai-dataset-item-detail-source"
+          <ODescriptionList>
+            <ODescriptionItem
+              :label="t('aiObservability.datasets.detail.itemDetail.sourceSection')"
+              data-test="ai-dataset-item-detail-source-section"
             >
-              {{ t(`aiObservability.datasets.source.${item.source}`) }}
-            </OTag>
-            <!-- The version count is the whole reason this view exists, so it
-                 doubles as the way into the Versions tab. -->
-            <OButton
-              variant="outline"
-              size="sm"
-              icon-left="history"
-              data-test="ai-dataset-item-detail-version-pill"
-              @click="activeTab = 'versions'"
-            >
-              {{ versionPillLabel }}
-            </OButton>
-          </div>
-
-          <section
-            v-if="lineage.length"
-            class="flex flex-col gap-1.5"
-            data-test="ai-dataset-item-detail-source-section"
-          >
-            <h4 class="text-compact text-text-heading m-0 font-semibold">
-              {{ t("aiObservability.datasets.detail.itemDetail.sourceSection") }}
-            </h4>
-            <!-- One card, not a label column: the trace id is what a reader
-                 came for, and the span/review/import pointers only qualify it. -->
-            <div
-              class="border-border-default bg-code-bg rounded-default flex items-center gap-3 border px-3 py-2.5"
-            >
-              <!-- The icon reads as a source marker, not decoration, so it sits
-                     on its own tile against the card fill. -->
-              <span
-                class="border-border-default bg-surface-base rounded-default flex size-8 shrink-0 items-center justify-center border"
-              >
-                <OIcon
-                  name="account-tree"
-                  size="sm"
-                  class="text-text-secondary"
-                  aria-hidden="true"
-                />
-              </span>
-              <div class="flex min-w-0 flex-col gap-1">
+              <div v-if="primaryRef" class="flex min-w-0 flex-col gap-1">
                 <OCode
-                  v-if="primaryRef"
                   copyable
                   truncate
+                  class="self-start"
                   :data-test="`ai-dataset-item-detail-ref-${primaryRef.key}`"
                 >
                   {{ primaryRef.value }}
                 </OCode>
-                <!-- The remaining pointers qualify the trace, so they read as
-                       one muted subtitle line rather than a stack of chips. -->
+                <!-- The remaining pointers only qualify the trace, so they read as one muted line. -->
                 <div
                   v-if="secondaryRefs.length"
                   class="text-text-secondary text-2xs flex min-w-0 flex-wrap items-baseline gap-x-1.5"
@@ -131,8 +95,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </template>
                 </div>
               </div>
-            </div>
-          </section>
+            </ODescriptionItem>
+            <ODescriptionItem
+              :label="t('aiObservability.datasets.detail.itemDetail.tagsSection')"
+              :empty-label="t('aiObservability.datasets.detail.itemDetail.noTags')"
+            >
+              <div v-if="item.tags.length" class="flex flex-wrap items-center gap-1">
+                <OTag
+                  v-for="tag in item.tags"
+                  :key="tag"
+                  variant="default-soft"
+                  shape="rounded"
+                  class="shrink-0"
+                >
+                  {{ raw(tag) }}
+                </OTag>
+              </div>
+            </ODescriptionItem>
+          </ODescriptionList>
 
           <section class="flex flex-col gap-1.5">
             <!-- Same min height as the Expected header, which carries a button —
@@ -173,46 +153,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </section>
 
           <section class="flex flex-col gap-1.5">
-            <h4 class="text-compact text-text-heading m-0 font-semibold">
-              {{ t("aiObservability.datasets.detail.itemDetail.tagsSection") }}
-            </h4>
-            <div v-if="item.tags.length" class="flex flex-wrap items-center gap-1">
-              <OTag
-                v-for="tag in item.tags"
-                :key="tag"
-                variant="default-soft"
-                shape="rounded"
-                class="shrink-0"
-              >
-                {{ raw(tag) }}
-              </OTag>
-            </div>
-            <span v-else class="text-text-secondary text-xs">
-              {{ t("aiObservability.datasets.detail.itemDetail.noTags") }}
-            </span>
-          </section>
-
-          <section v-if="metadataJson" class="flex flex-col gap-1.5">
-            <div class="flex items-baseline gap-1.5">
+            <div class="flex items-center gap-1.5">
               <h4 class="text-compact text-text-heading m-0 font-semibold">
                 {{ t("aiObservability.datasets.detail.itemDetail.metadataSection") }}
               </h4>
-              <span class="text-text-secondary text-2xs italic">
-                {{ t("aiObservability.datasets.detail.itemDetail.metadataNote") }}
-              </span>
+              <OIcon name="info-outline" size="sm" class="text-text-secondary">
+                <OTooltip
+                  :content="t('aiObservability.datasets.detail.itemDetail.metadataNote')"
+                  max-width="20rem"
+                />
+              </OIcon>
             </div>
-            <OCode block copyable data-test="ai-dataset-item-detail-metadata">
+            <OCode v-if="metadataJson" block copyable data-test="ai-dataset-item-detail-metadata">
               {{ metadataJson }}
             </OCode>
+            <span v-else class="text-text-secondary text-xs">{{ raw("—") }}</span>
           </section>
         </template>
 
         <!-- ── Versions ── -->
         <template v-else>
-          <span class="text-text-secondary text-xs">
-            {{ t("aiObservability.datasets.detail.itemDetail.versionsIntro") }}
-          </span>
-
           <OEmptyState
             v-if="!versionsLoading && !versions.length"
             size="inline"
@@ -220,13 +180,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="ai-dataset-item-detail-versions-empty"
           />
 
-          <ul v-else class="m-0 flex list-none flex-col gap-2 p-0">
+          <ul v-else class="m-0 flex list-none flex-col gap-3 p-0">
             <li
               v-for="(version, index) in versions"
               :key="version.rowId"
-              class="border-border-default bg-card-bg rounded-default flex flex-col gap-2 border px-3.5 py-3"
+              class="flex flex-col gap-2"
               :data-test="`ai-dataset-item-detail-version-${itemLocalVersion(index)}`"
             >
+              <OSeparator v-if="index" class="mb-1" />
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-text-heading text-compact font-bold">
                   {{
@@ -267,14 +228,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, onMounted, ref } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OCode from "@/lib/core/Code/OCode.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
+import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import llmDatasetsService, { type LlmDatasetItem } from "@/services/llm-datasets.service";
@@ -325,14 +291,6 @@ const tabs = computed<{ id: TabId; label: I18nText; count: number | null }[]>(()
     count: versionCount.value,
   },
 ]);
-
-const versionPillLabel = computed(() =>
-  t(
-    "aiObservability.datasets.detail.itemDetail.versionPill",
-    { count: versionCount.value },
-    versionCount.value,
-  ),
-);
 
 /** `version.version` is the dataset-wide MVCC counter (shared across every item
  *  in the dataset), not this item's own edit count — displaying it as "this
@@ -392,7 +350,13 @@ const metadataJson = computed(() => {
 function versionMeta(version: LlmDatasetItem): I18nText {
   return t("aiObservability.datasets.detail.itemDetail.versionMeta", {
     user: version.updatedBy ?? "—",
-    time: version.updatedAt ? new Date(version.updatedAt).toLocaleString() : "—",
+    time: version.updatedAt
+      ? timestampToTimezoneDate(
+          version.updatedAt,
+          store.state.timezone || "UTC",
+          "yyyy-MM-dd HH:mm:ss",
+        )
+      : "—",
   });
 }
 

@@ -308,6 +308,12 @@
       "action": "New Prompt",
       "actionDesc": "Write a text or chat prompt"
     },
+    "noPromptsInFolder": {
+      "title": "No prompts in this folder",
+      "description": "This folder is empty. Add a prompt here or move one from another folder.",
+      "action": "New Prompt",
+      "actionDesc": "Create a prompt in this folder"
+    },
     "noDatasets": {
       "title": "Create your first dataset",
       "description": "Golden datasets collect annotated traces and reviews into versioned evaluation sets. Create one to start curating.",
@@ -651,6 +657,11 @@
       "action": "Run query",
       "actionDesc": "Run the same query again"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "ยังไม่มีรายการที่ต้องมีผู้รับผิดชอบ",
       "description": "การแจ้งเตือนที่เกิดขึ้นทุกครั้งส่งถึงทีมแล้ว"
@@ -889,7 +900,6 @@
     "getStartedRUM": "Get Started with RUM",
     "beta": "Beta",
     "alpha": "อัลฟา",
-    "optional": "optional",
     "play": "Play",
     "pause": "Pause",
     "close": "ปิด",
@@ -951,6 +961,7 @@
     "filters": "Filters",
     "more": "More",
     "sidePanel": "Side panel",
+    "showSections": "แสดงส่วนต่างๆ",
     "selectFilter": "Select Filter",
     "confirm": "ยืนยัน",
     "json": "JSON",
@@ -6895,6 +6906,7 @@
       "openInLogs": "Open in Logs",
       "openInMetrics": "Open in Metrics",
       "openInTraces": "Open in Traces",
+      "openInAiObservability": "เปิดใน AI Observability",
       "openInProfiles": "Open in Profiles",
       "setupAnother": "Set up another source",
       "connectSource": "Connect your real source",
@@ -19033,9 +19045,6 @@
     "modelPricingEditor": {
       "copySuffix": " (Copy)"
     },
-    "modelPricingList": {
-      "subtitle": "LLM model cost configuration"
-    },
     "orgStorageSettings": {
       "subtitle": "Per-organization storage configuration",
       "awsCredentials": "AWS Credentials",
@@ -20217,7 +20226,6 @@
     "viewFilters": "View filters",
     "reviewAndApplyFilters": "Review and apply filters to Traces",
     "spansLabel": "spans",
-    "errorsLabel": "errors",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "สแปนที่เกิดข้อผิดพลาด เรียงจากลึกที่สุดก่อน"
@@ -20259,12 +20267,14 @@
       "templateBadge": "template"
     },
     "sessionsList": {
-      "streamLabel": "Stream",
       "failedToLoad": "Failed to load sessions",
       "retry": "Retry",
       "tokenTooltip": "Input: {input} · Output: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Unknown user",
+      "errorCount": "{n} สแปนที่มีข้อผิดพลาด | {n} สแปนที่มีข้อผิดพลาด",
+      "copySessionId": "คัดลอก ID เซสชัน",
+      "sessionIdCopied": "คัดลอก ID เซสชันแล้ว",
       "columns": {
         "lastActivity": "Last activity",
         "sessionId": "Session ID",
@@ -20276,8 +20286,6 @@
         "cost": "Cost",
         "status": "สถานะ"
       },
-      "stream": "Stream",
-      "agent": "Agent",
       "noAgentsTitle": "No Agents In This Range",
       "noAgentsDescription": "No GenAI agents were detected for the selected time window. Try a wider range or switch back to stream view.",
       "viewByStream": "View by Stream",
@@ -20320,6 +20328,7 @@
         "call": "{n} call | {n} calls",
         "usedIn": "Used In",
         "noTools": "No Tool Calls In This Session",
+        "noCost": "ไม่มีค่าใช้จ่ายในเซสชันนี้",
         "toolsFailed": "ไม่รวม {n} เทิร์นที่โหลดสแปนไม่สำเร็จ | ไม่รวม {n} เทิร์นที่โหลดสแปนไม่สำเร็จ"
       },
       "kpi": {
@@ -20335,16 +20344,16 @@
         "turnsLoaded": "โหลดแล้ว {loaded} เทิร์นใหม่สุด · {duration}",
         "errorsLead": "{errors} of {total} · Turns",
         "errorsLeadLoaded": "{errors} จาก {total} · เทิร์นที่โหลดแล้ว",
-        "errorsLeadMany": "{errors} of {total} Turns",
+        "errorsLeadMany": "{errors} จาก {total} เทิร์น",
         "errorsLeadManyLoaded": "{errors} จาก {total} เทิร์นที่โหลดแล้ว",
         "filterErrors": "Filter Errors",
         "resetFilters": "Reset Filters",
-        "errorsNone": "No Errors · {total} Turns",
+        "errorsNone": "ไม่มีข้อผิดพลาด · {total} เทิร์น",
         "errorsNoneLoaded": "ไม่มีข้อผิดพลาด · {total} เทิร์นที่โหลดแล้ว",
-        "latencyLead": "รอบเฉลี่ย {avg} · ช้าที่สุด {slowest} ·",
-        "costLead": "Peak {peak} ·",
+        "latencyLead": "รอบเฉลี่ย {avg} · ช้าที่สุด {slowest}",
+        "costLead": "Peak {peak}",
         "tokens": "{ratio}% Cached",
-        "cacheImpact": "{ratio}% Reused · {tokens} Tok Read",
+        "cacheImpact": "{impact} · {tokens} Tok Read",
         "cacheHits": "· แคชตรง {hits} จาก {calls} ครั้ง",
         "cacheEstimate": "Net impact includes cache reads and cache creation costs.",
         "cacheImpactTooltipTitle": "Cache Cost Breakdown",
@@ -20364,6 +20373,8 @@
       "statusError": "ข้อผิดพลาด",
       "noUserMessage": "No user message captured for this turn.",
       "spansFailed": "ไม่สามารถโหลดสแปนของเทิร์นนี้ได้",
+      "turnLoadFailed": "ไม่สามารถโหลดเทิร์นนี้ได้",
+      "noMessagesCaptured": "ไม่มีข้อความที่บันทึกไว้สำหรับเทิร์นนี้",
       "noAssistantMessage": "No assistant response captured for this turn.",
       "roles": {
         "user": "ผู้ใช้",
@@ -20521,13 +20532,9 @@
       "cost": "Cost"
     },
     "lLMInsightsDashboard": {
-      "stream": "Stream",
-      "agent": "Agent",
       "compareEntry": "Compare versions",
-      "compareEntryHint": "Compare two versions of this agent side by side",
       "failedToLoad": "Failed to load Insights",
       "retry": "Retry",
-      "cancelledDescription": "ไม่มีผลลัพธ์ที่โหลด กรุณารีเฟรชเพื่อโหลด Insights",
       "noAgentsInRange": "No Agents In This Range",
       "noAgentsDescription": "No GenAI agents were detected for the selected time window. Try a wider range, switch to the Stream tab, or configure agent mapping in settings.",
       "viewByStream": "View by Stream",
@@ -20626,6 +20633,7 @@
       "showCalls": "Show calls",
       "openSpanDetails": "Open span details",
       "arguments": "Arguments",
+      "errorType": "ประเภทข้อผิดพลาด",
       "result": "Result",
       "empty": "(empty)",
       "noResult": "ไม่มีการบันทึกผลลัพธ์",
@@ -20640,6 +20648,7 @@
       "cost": "Cost",
       "model": "Model",
       "errors": "Errors",
+      "turnsWithoutErrorsHidden": "ซ่อน {n} รอบที่ไม่มีข้อผิดพลาด",
       "noSpansLoaded": "No spans loaded for this trace.",
       "noLlmTurns": "No LLM turns detected. The trace doesn't contain spans with",
       "system": "System",
@@ -20654,8 +20663,14 @@
       "cacheMiss": "แคชพลาด",
       "cacheMissCount": "แคชพลาด {n} ครั้ง",
       "cacheDetail": "อ่านจากแคช {read} โทเค็น เขียน {written} โทเค็น",
+      "tokensDetail": "อินพุต {input} + เอาต์พุต {output} โทเค็น",
+      "costDetail": "ค่าใช้จ่าย {cost}",
+      "cacheReadDetail": "โทเค็นอินพุต {tokens} ที่อ่านจากแคช",
+      "cacheWriteDetail": "โทเค็นอินพุต {tokens} ที่เขียนลงแคช",
       "error": "ข้อผิดพลาด",
-      "viewSpan": "View span"
+      "viewSpan": "View span",
+      "showMore": "แสดงเพิ่มเติม",
+      "showLess": "แสดงน้อยลง"
     },
     "traceHeader": {
       "operationName": "Operation Name"
@@ -20667,10 +20682,18 @@
       "invalidParameters": "Invalid parameters for DAG fetch"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "Service",
-      "duration": "ระยะเวลา",
-      "start": "Start",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "เข้า {input} / ออก {output}",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "ค่าชดเชยเริ่มต้นนับจากจุดเริ่มของเทรซ",
+      "copySpanId": "คัดลอก ID สแปน {id}",
+      "spanActions": "การดำเนินการของสแปน",
+      "annotateSpan": "ใส่คำอธิบายประกอบสแปน",
+      "addSpanToDataset": "เพิ่มสแปนลงในชุดข้อมูล",
+      "addSpanToQueue": "เพิ่มสแปนลงในคิว",
+      "noOutputRecorded": "ไม่มีเอาต์พุตที่บันทึกไว้ในสแปนนี้",
+      "noInputRecorded": "ไม่มีอินพุตที่บันทึกไว้ในสแปนนี้",
       "operationPercentileBand": "{band} of {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} samples",
       "operationBandBelowP50": "< p50",
@@ -20679,15 +20702,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "Request resent {count} time | Request resent {count} times",
-      "resends": "Resends",
       "spanIdTitle": "Span ID: {id}",
-      "inputTokens": "Input Tokens",
-      "in": "In",
-      "outputTokens": "Output Tokens",
-      "out": "Out",
       "totalCost": "Total Cost",
-      "scores": "Scores",
-      "notScoredYet": "Not scored yet",
       "preview": "Preview",
       "input": "Input",
       "output": "Output",
@@ -20696,7 +20712,6 @@
       "copyInput": "Copy input",
       "copyOutput": "Copy output",
       "systemInstructions": "System Instructions",
-      "noDataAvailable": "ไม่มีข้อมูลที่จะแสดง",
       "modelParameters": "Model Parameters",
       "table": "Table",
       "field": "Field",
@@ -20709,10 +20724,15 @@
       "copiedToClipboard": "{type} copied to clipboard",
       "failedToCopyClipboard": "Failed to copy to clipboard",
       "failedToCopyContent": "Failed to copy content",
-      "contentCopied": "Content Copied Successfully!"
+      "contentCopied": "Content Copied Successfully!",
+      "notScoredYet": "Not scored yet"
     },
     "traceDetails": {
       "sessionId": "Session ID",
+      "viewSession": "ดูเซสชัน",
+      "evaluate": "ประเมิน",
+      "annotate": "ใส่คำอธิบายประกอบ",
+      "addToDataset": "เพิ่มลงในชุดข้อมูล",
       "copySessionId": "Copy Session ID",
       "filterAdded": "Filter added: {field} {operator} '{value}'",
       "timeline": "Timeline",
@@ -21512,7 +21532,6 @@
     "tokenPricesUnit": "— $ per 1M tokens",
     "usageKeyCol": "Usage key",
     "noPricesDefined": "No prices defined yet",
-    "noPricesDesc": "Use quick setup above or add a price below",
     "usageType": "Usage type",
     "addTier": "Add tier",
     "cancel": "ยกเลิก",
@@ -21722,6 +21741,7 @@
         "cost": "Cost / trace"
       },
       "insufficientLabel": "indicative",
+      "vsValue": "เทียบกับ {value}",
       "tooltip": {
         "ciRange": "{level}% CI: {lower} to {upper}",
         "method": "Method: {method}",
@@ -21755,9 +21775,6 @@
       "fixed": "Fixed",
       "shared": "Shared",
       "noData": "No failure data to compare in this window.",
-      "subtitle": "How each failure class changed from {a} to {b}.",
-      "introducedHint": "new in {b}",
-      "fixedHint": "gone in {b}",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21771,8 +21788,8 @@
     "nav": {
       "llmInsights": "Insights",
       "sessions": "Sessions",
-      "agentGraph": "Agent Graph",
-      "agentBehavior": "Agent Behavior",
+      "agentGraph": "กราฟเอเจนต์",
+      "agentBehavior": "พฤติกรรมเอเจนต์",
       "users": "ผู้ใช้",
       "budgets": "งบประมาณ",
       "discovery": "Discovery",
@@ -21780,19 +21797,17 @@
       "datasets": "Datasets",
       "experiments": "Experiments",
       "quality": "Quality",
-      "evalJobs": "Eval Jobs",
+      "evalJobs": "Eval jobs",
       "scorers": "Scorers",
-      "scoreConfigs": "Score Configs",
-      "remoteTasks": "Remote Tasks",
+      "scoreConfigs": "Score configs",
+      "remoteTasks": "งานระยะไกล",
       "playground": "Playground",
       "prompts": "Prompts",
       "agents": "เอเจนต์",
       "costUsage": "ค่าใช้จ่ายและการใช้งาน",
-      "evaluations": "การประเมินผล",
-      "tools": "เครื่องมือ"
+      "evaluations": "การประเมินผล"
     },
     "promptManagement": {
-      "subtitle": "Create, version, and release reusable prompts.",
       "promptSubtitle": "{type} prompt",
       "prompt": "Prompt",
       "promptId": "Prompt ID",
@@ -21803,6 +21818,7 @@
       "versionNumber": "v{version}",
       "deleted": "deleted",
       "openInPlayground": "Open in Playground",
+      "createExperiment": "สร้างการทดลอง",
       "testInPlayground": "Test in Playground",
       "newVersion": "New version",
       "createNewVersion": "Create new version",
@@ -21932,7 +21948,6 @@
       "webhookUrlInvalid": "Enter a valid HTTP or HTTPS endpoint.",
       "webhookEventsRequired": "Select at least one event for this webhook.",
       "secretSavePartial": "Settings were saved, but the signing secret could not be updated. Retry to apply the secret.",
-      "settingsLoading": "Loading prompt settings…",
       "selectActivePrompt": "Select an active prompt with the same prompt type.",
       "noCompatiblePrompts": "No active prompts match this prompt type. Create a new prompt instead.",
       "savedPromptVersion": "Saved {name} as v{version}.",
@@ -21941,7 +21956,6 @@
       "protectedLabelMoveMessage": "Move protected label {label} to v{version}? Callers using this label will receive that version.",
       "protectedLabelDeleteMessage": "Delete the protected {name} label from v{version}? Callers using this label will no longer resolve a prompt.",
       "webhook": "Webhook",
-      "enabled": "เปิดใช้งาน",
       "endpoint": "Endpoint",
       "subscriptions": "Subscriptions",
       "webhookEvent": {
@@ -22010,30 +22024,8 @@
       "createDuplicate": "Create prompt anyway",
       "tagsHelp": "Tags organize prompts. Labels such as production point to a specific version.",
       "settingsSaved": "Prompt settings saved.",
-      "settingsSaveError": "Could not save prompt settings."
-    },
-    "itemSubtitle": {
-      "agents": "ดูว่าเอเจนต์ของคุณเรียกใช้อะไร และวนซ้ำหรือล้มเหลวตรงไหน",
-      "costUsage": "ดูว่าใครใช้เอเจนต์ของคุณ ค่าใช้จ่ายเป็นเท่าใด และกำหนดเพดานค่าใช้จ่าย",
-      "evaluations": "ให้คะแนนทราฟฟิกเรียลไทม์และรันงานประมวลผลที่ให้คะแนนนั้น",
-      "scorers": "ตัวประเมินคะแนนที่ให้เกรดเอาต์พุต LLM และเกณฑ์การให้คะแนนที่ใช้",
-      "experiments": "รันเอเจนต์กับชุดข้อมูล และบริการ HTTP ที่เอเจนต์เรียกใช้"
-    },
-    "subtitle": {
-      "llmInsights": "Track latency, errors, tokens, and cost across your LLM traffic",
-      "sessions": "Browse and inspect agent sessions turn by turn",
-      "agentGraph": "See what your agents interact with — tools, models, services, and datastores",
-      "agentBehavior": "Spot agents stuck in loops and the errors making them fail",
-      "discovery": "Find unhealthy traces worth reviewing",
-      "queues": "Stateful review to-do lists",
-      "datasets": "Curate golden datasets from annotated traces and reviews",
-      "experiments": "Preview and create immutable offline evaluation runs",
-      "quality": "Track score quality across span, trace, and session evaluations",
-      "evalJobs": "Run and monitor evaluation jobs across your sessions",
-      "scorers": "Create and manage the scorers that grade LLM outputs",
-      "scoreConfigs": "Configure the scoring rubrics used by your evaluations",
-      "playground": "Try prompts and models side by side before committing to an experiment",
-      "remoteTasks": "HTTP services experiments can call — published once, versioned, reused"
+      "settingsSaveError": "Could not save prompt settings.",
+      "noTraffic": "ไม่มีการเรียกเวอร์ชันนี้ในช่วงเวลาที่เลือก"
     },
     "annotate": {
       "button": "Annotate",
@@ -22072,9 +22064,7 @@
         "error": "ไม่สามารถเพิ่มรายการนี้ลงในคิวแอนโนเทชัน"
       },
       "dataset": {
-        "button": "Add To Dataset",
         "title": "Add To Dataset",
-        "hint": "Turn {ref} into a golden. The input is read back from the trace — you write the expected output.",
         "errors": {
           "dataset": "Select a dataset",
           "expectedOutput": "Write the expected output"
@@ -22083,7 +22073,6 @@
         "datasetPlaceholder": "Select A Dataset...",
         "noDatasets": "No datasets yet — create one from the Datasets page first.",
         "inputLabel": "Input",
-        "inputReadOnly": "read from the trace",
         "expectedLabel": "Expected Output",
         "expectedPlaceholder": "Write the output this should have produced...",
         "confirm": "Add To Dataset",
@@ -22135,8 +22124,9 @@
         "issue": "Issue",
         "multiple": "Multiple",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (ค่าปกติ {operator} {threshold})",
-        "namedIssue": "{name}: {value} (ค่าปกติ: {rule})",
+        "failsAtLeast": "{name} {value} · ไม่ผ่าน ต้องอย่างน้อย {threshold}",
+        "failsAtMost": "{name} {value} · ไม่ผ่าน ต้องไม่เกิน {threshold}",
+        "namedIssue": "{name} {value} · ไม่ผ่าน ต้องเป็น {rule}",
         "failingScores": "คะแนนที่ไม่ผ่าน",
         "failingCount": "{count} รายการไม่ผ่าน",
         "failingScoresLabel": "{count} คะแนนที่ไม่ผ่าน: {names} | {count} คะแนนที่ไม่ผ่าน: {names}",
@@ -22149,6 +22139,8 @@
         "multiple": "อยู่ใน {count} คิวแอนโนเทชัน"
       },
       "addToQueue": "เพิ่มลงในคิวแอนโนเทชัน",
+      "addToQueueShort": "เพิ่มลงในคิว",
+      "addSelectedToQueue": "เพิ่ม {count} รายการลงในคิว",
       "addToQueueMenu": {
         "loading": "กำลังโหลดคิวแอนโนเทชัน...",
         "noQueues": "ยังไม่มีคิวแอนโนเทชัน — สร้างคิวก่อนจากหน้าคิวแอนโนเทชัน",
@@ -22164,16 +22156,23 @@
     },
     "queues": {
       "searchPlaceholder": "ค้นหาคิวแอนโนเทชัน...",
-      "newButton": "สร้างคิวแอนโนเทชันใหม่",
+      "newButton": "สร้างคิวใหม่",
       "loadError": "ไม่สามารถโหลดคิวแอนโนเทชัน",
       "optionsLoadError": "Failed to load score configs",
       "review": "Review",
       "cleared": "Cleared",
       "reviewedCount": "{reviewed} / {total} reviewed",
+      "editTitle": "แก้ไขคิวแอนโนเทชัน",
+      "editSuccess": "อัปเดตคิวแอนโนเทชันแล้ว",
+      "editError": "ไม่สามารถอัปเดตคิวแอนโนเทชัน",
+      "deleteTitle": "ลบคิวแอนโนเทชัน",
+      "deleteMessage": "ลบคิวแอนโนเทชัน {name} และรายการในคิวหรือไม่? คะแนนการรีวิวจะยังคงอยู่",
+      "deleteSuccess": "ลบคิวแอนโนเทชันแล้ว",
+      "deleteError": "ไม่สามารถลบคิวแอนโนเทชัน",
       "columns": {
         "name": "ชื่อ",
         "description": "คำอธิบาย",
-        "scoreConfigs": "Score Configs",
+        "scoreConfigs": "Score configs",
         "targetDataset": "Target Dataset",
         "progress": "Progress",
         "updated": "Updated",
@@ -22189,9 +22188,8 @@
         "namePlaceholder": "e.g. hallucination_review",
         "descriptionLabel": "คำอธิบาย",
         "descriptionPlaceholder": "คิวแอนโนเทชันนี้มีไว้เพื่ออะไร และใครเป็นผู้ตรวจทาน...",
-        "scoreConfigsLabel": "Score Configs",
+        "scoreConfigsLabel": "Score configs",
         "scoreConfigsHint": "คิวแอนโนเทชันให้คะแนนรายการในหนึ่งมิติหรือมากกว่า Score Config แต่ละรายการคือหนึ่งมิติ — เลือก Score Config ที่จะผูก และปักหมุดแต่ละรายการกับเวอร์ชัน",
-        "scoreConfigsEmpty": "Pick the Score Configs to bind.",
         "addScoreConfig": "Add Score Config",
         "allScoreConfigsAdded": "All score configs are added.",
         "loadingScoreConfigs": "Loading Score Configs...",
@@ -22219,13 +22217,16 @@
         "startReviewing": "Start Reviewing",
         "scoreConfigs": "Score Configs ({count})",
         "targetDataset": "Target Dataset",
-        "noTargetDataset": "No Target Dataset",
         "searchPlaceholder": "Search Items...",
         "allItems": "ทั้งหมด",
         "inTrace": "In Trace {traceId}",
         "reviewAgain": "Review Again",
         "emptyTitle": "Nothing To Review",
         "emptyBody": "เพิ่มเทรซ สแปน หรือเซสชันลงในคิวแอนโนเทชันนี้จาก Discovery หรือมุมมองเทรซ",
+        "removeItemTitle": "นำรายการออก",
+        "removeItemMessage": "นำ {name} ออกจากคิวแอนโนเทชันนี้หรือไม่? คะแนนการรีวิวจะยังคงอยู่",
+        "removeItemSuccess": "นำรายการออกแล้ว",
+        "removeItemError": "ไม่สามารถนำรายการออก",
         "columns": {
           "refType": "Ref",
           "refId": "Reference",
@@ -22341,7 +22342,7 @@
       "datasetFilter": "Dataset",
       "nameSearch": "Search experiments",
       "emptyFiltered": "No experiments match these filters.",
-      "groupCount": "{count} experiment(s)",
+      "groupCount": "{count} การทดลอง",
       "viewAll": "View experiments",
       "baseline": "Baseline",
       "setBaseline": "Set baseline",
@@ -22675,7 +22676,24 @@
         }
       },
       "selectionCount": "{count} of 2 selected",
-      "clearBaseline": "Clear baseline"
+      "clearBaseline": "Clear baseline",
+      "statusLabel": {
+        "pending": "รอดำเนินการ",
+        "queued": "อยู่ในคิว",
+        "running": "กำลังทำงาน",
+        "in_progress": "กำลังดำเนินการ",
+        "scoring": "กำลังให้คะแนน",
+        "completed": "เสร็จสมบูรณ์",
+        "ok": "ปกติ",
+        "skipped": "ข้าม",
+        "error": "ข้อผิดพลาด",
+        "failed": "ล้มเหลว",
+        "cancelled": "ยกเลิกแล้ว",
+        "execution_failed": "การดำเนินการล้มเหลว",
+        "scoring_failed": "การให้คะแนนล้มเหลว",
+        "task_failed": "งานล้มเหลว",
+        "score_failed": "คะแนนล้มเหลว"
+      }
     },
     "datasets": {
       "searchPlaceholder": "Search Datasets...",
@@ -22740,7 +22758,6 @@
         "csvImport": {
           "button": "Import Items",
           "title": "Import Dataset Items",
-          "description": "Import dataset items from a CSV file.",
           "fileLabel": "CSV file",
           "placeholder": "Choose a CSV file",
           "help": "Required column: input. Optional columns: expected_output and tags (pipe-delimited or JSON array). Maximum size: 10 MiB.",
@@ -22767,7 +22784,6 @@
             "item": "Item",
             "versions": "Versions"
           },
-          "versionPill": "{count} Version | {count} Versions",
           "sourceSection": "Source",
           "sourceTrace": "Trace",
           "sourceSpan": "Span",
@@ -22781,7 +22797,6 @@
           "metadataSection": "Metadata",
           "metadataNote": "subset-filter dimensions",
           "deleteButton": "Delete Item",
-          "versionsIntro": "Every edit appends an immutable version. The newest one is the live item.",
           "versionCurrent": "Current",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "No Version History",
@@ -22810,15 +22825,13 @@
       "agent": "Agent",
       "version": "Version",
       "stream": "สตรีม",
-      "streamHint": "เอเจนต์เวอร์ชันนี้ส่งเทรซไปยัง {count} สตรีม ระบบจะแสดงสตรีมที่ใช้งานนานที่สุด เว้นแต่คุณจะเลือกสตรีมอื่น",
-      "agentIdHint": "รหัสเอเจนต์: {ids}",
       "noAgentIdentity": "ไม่พบข้อมูลระบุตัวตนของเอเจนต์",
       "noAgentIdentityDescription": "สแปน LLM เหล่านี้ไม่มีชื่อเอเจนต์ จึงแสดงผลตามสตรีม แมปแอตทริบิวต์ที่ระบุชื่อเอเจนต์ของคุณเพื่อดูข้อมูลแยกตามเอเจนต์",
-      "noAgentIdentityAction": "เปิดการแมปเอเจนต์ GenAI"
+      "noAgentIdentityAction": "เปิดการแมปเอเจนต์ GenAI",
+      "allAgents": "เอเจนต์ทั้งหมด",
+      "allEnvs": "สภาพแวดล้อมทั้งหมด"
     },
     "agentGraph": {
-      "stream": "Stream",
-      "agent": "Agent",
       "noAgentsTitle": "No agents found",
       "noAgentsDescription": "No agents were discovered in this time range. Try widening the time range, or check that your traces include gen_ai agent attributes.",
       "versionAgnosticHint": "Topology is the same across versions — the graph scopes by environment, not version. Use version comparison to compare versions."
@@ -22826,27 +22839,24 @@
     "panels": {
       "costTrend": {
         "title": "Cost trend",
-        "subtitle": "USD by model"
+        "axis": "ค่าใช้จ่าย"
       },
       "tokenTrend": {
         "title": "Token trend",
-        "subtitle": "tokens by model",
         "input": "อินพุต",
         "output": "เอาต์พุต"
       },
       "latencyByModel": {
         "title": "Latency by model",
-        "subtitle": "p50 / p90 / p95 / p99"
+        "axis": "เวลาแฝง P95"
       },
       "tracesOverTime": {
         "title": "Requests over time",
-        "subtitle": "request count by service",
         "ok": "OK",
         "errored": "เกิดข้อผิดพลาด"
       },
       "topErrors": {
         "title": "ข้อผิดพลาดอันดับสูงสุด",
-        "subtitle": "10 ข้อความข้อผิดพลาดอันดับสูงสุดตามจำนวนเทรซที่พบ",
         "empty": "ไม่มีข้อผิดพลาดในช่วงเวลานี้",
         "loadFailed": "ไม่สามารถโหลดข้อผิดพลาดได้",
         "noMessage": "ไม่มีข้อความข้อผิดพลาด",
@@ -22859,7 +22869,6 @@
       },
       "failingTools": {
         "title": "เครื่องมือที่ล้มเหลว",
-        "subtitle": "10 เครื่องมืออันดับสูงสุดตามการเรียกที่ล้มเหลว",
         "empty": "ไม่มีการเรียกเครื่องมือใดล้มเหลวในช่วงเวลานี้",
         "loadFailed": "ไม่สามารถโหลดเครื่องมือที่ล้มเหลวได้",
         "columns": {
@@ -22927,6 +22936,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "เปรียบเทียบ {a} กับ {b}",
+      "charts": {
+        "errorRate": "อัตราข้อผิดพลาดตามช่วงเวลา",
+        "p95": "เวลาแฝง P95 ตามช่วงเวลา",
+        "cost": "ค่าใช้จ่ายตามช่วงเวลา"
+      },
       "datePickerDisabled": "Windows are per-version in this mode",
       "sampledNote": "Latency & cost intervals are computed from up to {cap} randomly-sampled traces per version.",
       "bar": {
@@ -22936,12 +22951,13 @@
         "alignSinceRollout": "Since each rollout",
         "alignSameWallClock": "Same wall-clock",
         "alignManual": "Manual",
-        "exit": "Exit compare",
-        "samePickHint": "Pick two different versions to compare",
-        "autoWindow": "auto: {duration}"
+        "samePickHint": "Pick two different versions to compare"
       },
       "banner": {
         "smallSample": "Too little data to compare — A has {nA}, B has {nB}. Widen the window or wait for more traffic.",
+        "smallSampleShort": "ข้อมูลน้อยเกินไปที่จะตัดสิน",
+        "disjointShort": "ทำงานคนละช่วงเวลา",
+        "partialShort": "ทำงานพร้อมกันบางส่วน",
         "disjoint": "These versions ran at different times — differences may reflect traffic changes, not the version itself.",
         "partial": "These versions were partially concurrent — differences may be partly explained by when each ran."
       },
@@ -23455,7 +23471,9 @@
       "noReasoning": "No reasoning recorded for this score.",
       "scoredAt": "Scored {time}",
       "moreCount": "+{count} more",
-      "allScores": "All scores ({count})"
+      "allScores": "All scores ({count})",
+      "loadFailed": "โหลดคะแนนไม่ได้",
+      "forThisAnswer": "คะแนนจากผู้ตัดสินสำหรับคำตอบนี้"
     },
     "importNameRequired": "Name *",
     "importNewNameRequired": "New Name *",
@@ -23540,9 +23558,9 @@
     },
     "tabs": {
       "quality": "Quality",
-      "jobs": "Eval Jobs",
+      "jobs": "Eval jobs",
       "scorers": "Scorers",
-      "scoreConfigs": "Score Configs"
+      "scoreConfigs": "Score configs"
     },
     "quality": {
       "allAgents": "All Agents",
@@ -23569,12 +23587,9 @@
         "session": "session"
       },
       "tiles": {
-        "attention": "Configs needing attention",
-        "ofTotal": "of {total}",
-        "attentionNote": "Show them",
+        "attention": "ต้องให้ความสนใจ",
         "attentionTooltip": "Configs with at least one unhealthy score",
-        "withoutResult": "Configs without a result",
-        "withoutResultTooltip": "Configs with no scores in this time range, or without a healthy threshold. Click to show them.",
+        "withoutResult": "ไม่มีผลลัพธ์",
         "noScores": "{count} got no scores | {count} got no scores",
         "noThreshold": "{count} has no threshold | {count} have no threshold",
         "allGiveResult": "Every config gives a result"
@@ -23582,7 +23597,7 @@
       "table": {
         "searchPlaceholder": "Filter configs…",
         "openUnhealthy": "Open the unhealthy scores",
-        "configLink": "Config",
+        "configLink": "ดูการกำหนดค่าคะแนน",
         "averageRange": "average, {min} to {max}",
         "mostCommon": "most common · {count} of {total}",
         "columns": {
@@ -23623,8 +23638,7 @@
           "count": "Scores"
         },
         "legendAvg": "Avg",
-        "legendThreshold": "threshold {direction} {value}",
-        "markLineHealthy": "healthy {direction} {value}",
+        "legendThreshold": "สุขภาพดี {direction} {value}",
         "filterRange": "{from} to {to}",
         "filterBelow": "Below {to}",
         "filterAtLeast": "{from} or more",
@@ -23690,16 +23704,13 @@
       "intro": "Choose the scorer type. Both are first-class options — pick whichever fits how you want to author and run it.",
       "llmJudgeTitle": "LLM Judge",
       "llmJudgeDescription": "Use a language model — via a Provider you've configured — to evaluate semantically.",
-      "llmJudgeCta": "Configure Judge",
       "remoteTitle": "Remote",
-      "remoteDescription": "Call your own HTTP endpoint — keep evaluation logic inside your environment.",
-      "remoteCta": "Configure Endpoint"
+      "remoteDescription": "Call your own HTTP endpoint — keep evaluation logic inside your environment."
     },
     "provider": {
       "backTo": "ผู้ให้บริการ",
       "createTitle": "Create LLM Provider",
       "editTitle": "Edit LLM Provider",
-      "subtitle": "Configure the model endpoint used by LLM judge scorers.",
       "sectionTitle": "Provider",
       "nameLabel": "ชื่อ",
       "typeLabel": "Provider type",
@@ -23748,7 +23759,6 @@
         "thresholdHint": "Counts a score as healthy",
         "noThreshold": "Not declared",
         "noThresholdHint": "No threshold declared — scores on this dimension will not contribute to quality status signals.",
-        "usedByIntro": "Any scorer that emits a value with this dimension name.",
         "usedByEmpty": "No scorers reference this config yet.",
         "versionsIntro": "Every change to range, categories or healthy threshold creates a new version. Historical scores stay attached to the version that produced them.",
         "activeVersionChip": "Active",
@@ -23841,7 +23851,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "Scorer",
-        "refresh": "รีเฟรช",
         "scorerTypeLabel": "Scorer Type",
         "providerLabel": "Provider",
         "providerUnknown": "Unknown",
@@ -23853,7 +23862,6 @@
         "requestTemplateSection": "Request Template",
         "variablesSuffix": "ตัวแปร | ตัวแปร",
         "outputSchemaSection": "Output Schema",
-        "usedByIntro": "Jobs and experiments that reference this scorer.",
         "usedByEmpty": "No jobs or experiments reference this scorer yet.",
         "usedByExperiment": "Experiment",
         "versions": {
@@ -23943,7 +23951,7 @@
       },
       "backTo": "ตัวประเมินคะแนน",
       "badgeRemote": "Remote",
-      "badgeLlm": "LLM Judge",
+      "badgeLlm": "ผู้ตัดสิน LLM",
       "createTitleRemote": "New Remote Scorer",
       "createTitleLlm": "New LLM Judge Scorer",
       "editTitleRemote": "Update Remote Scorer",
@@ -23952,7 +23960,6 @@
       "providerHelp": "Choose the LLM Provider this judge calls. Manage providers in {settingsLink}.",
       "providerHelpLink": "ผู้ให้บริการ LLM",
       "refreshProviders": "Refresh Providers",
-      "selectedPrefix": "Selected:",
       "endpointLabel": "Endpoint:",
       "defaultModelPreviewLabel": "Default model:",
       "authLabel": "Auth:",
@@ -23979,7 +23986,7 @@
       "includeReasoningLabel": "Include Reasoning",
       "includeReasoningHint": "The judge explains why it gave that score, saved with each result.",
       "decisionProviderNote": "Decision models return a score and reasoning only, so extra fields are not available.",
-      "extraFieldsLabel": "Extra Metadata Fields (Optional)",
+      "extraFieldsLabel": "Extra Metadata Fields",
       "extraFieldsHint": "Ask the judge to return extra values with each score — a category or a confidence, for example.",
       "extraFields": {
         "colName": "Field Name",
@@ -24080,7 +24087,6 @@
         "secondsSuffix": "s",
         "versionPrefix": "v",
         "eyebrow": "Eval Job",
-        "refresh": "รีเฟรช",
         "targetSection": "Evaluation Target",
         "streamLabel": "Stream",
         "streamTypeLabel": "Stream Type",
@@ -24095,7 +24101,6 @@
         "scorerTypeLlmJudge": "LLM Judge",
         "scorerTypeRemote": "Remote",
         "producesPrefix": "Produces",
-        "viewScorerHint": "ดู",
         "samplingSection": "Sampling",
         "samplingModeLabel": "Mode",
         "samplingValueLabel": "ค่า",
@@ -24250,7 +24255,7 @@
         }
       },
       "endSignal": {
-        "title": "End signal (optional)",
+        "title": "End signal",
         "hint": {
           "trace": "Define a span condition that closes the trace immediately when any span matches it.",
           "session": "Define a span condition that closes the session immediately when any span matches it."
@@ -24339,26 +24344,22 @@
         "scopes": {
           "span": {
             "title": "Matched Spans",
-            "hint": "Once you've picked a stream and filter, this panel will show how many spans your job will match.",
             "matchedSuffix": "spans matched · last 1h",
             "matchedLoading": "Counting matched spans…"
           },
           "trace": {
             "title": "Matched Traces",
-            "hint": "Once you've picked a stream and filter, this panel will show how many traces your job will match.",
             "matchedSuffix": "traces matched · last 1h",
             "matchedLoading": "Counting matched traces…"
           },
           "session": {
             "title": "Matched Sessions",
-            "hint": "Once you've picked a stream and filter, this panel will show how many sessions your job will match.",
             "matchedSuffix": "sessions matched · last 1h",
             "matchedLoading": "Counting matched sessions…"
           }
         },
         "matchedError": "Couldn't load the match count",
         "noSessionColumn": "สตรีมนี้ไม่มีคอลัมน์ session id (session_id หรือ gen_ai_conversation_id) จึงไม่สามารถนับหรือประเมินจำนวนเซสชันได้",
-        "matchedIncomplete": "Finish the filter condition to update the count.",
         "summaryTitle": "Summary",
         "summaryName": "ชื่อ",
         "summaryType": "ประเภท",
@@ -24414,8 +24415,7 @@
   },
   "llmProviders": {
     "tabLabel": "LLM Providers",
-    "title": "LLM Providers",
-    "subtitle": "ผู้ให้บริการ LLM สำหรับการประเมินแบบออนไลน์",
+    "title": "ผู้ให้บริการ LLM",
     "newButton": "New Provider",
     "searchPlaceholder": "Search providers",
     "defaultBadge": "ค่าเริ่มต้น",
@@ -24434,14 +24434,14 @@
   "genAiAgentMapping": {
     "tabLabel": "การแมปเอเจนต์",
     "title": "การแมปเอเจนต์",
-    "subtitle": "วิธีที่ระบบอ่านข้อมูลระบุตัวตนของเอเจนต์ การจัดสรรต้นทุน และชื่อเซสชันจากข้อมูลเทเลเมทรี",
     "identity": {
       "title": "ฟิลด์ระบุตัวตนของเอเจนต์",
       "help": "วิธีที่ OpenObserve ตั้งชื่อเอเจนต์แต่ละตัวและอ่านสภาพแวดล้อมกับเวอร์ชัน โดยจะอ่านแอตทริบิวต์มาตรฐานก่อน หากสแปนไม่มีแอตทริบิวต์นั้น ระบบจะใช้ฟิลด์สำรองแรกที่สแปนมีอยู่",
       "agentName": "ชื่อเอเจนต์",
       "agentId": "ID เอเจนต์",
       "env": "สภาพแวดล้อม",
-      "version": "เวอร์ชัน"
+      "version": "เวอร์ชัน",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "ฟิลด์สำรองสำหรับชื่อเอเจนต์",
     "agentNameHelp": "แอตทริบิวต์ขาเข้าที่ใช้เป็นฟิลด์สำรองสำหรับ gen_ai.agent.name",
@@ -26880,7 +26880,8 @@
       "synthetics": "Synthetics",
       "fleet": "Fleet",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "AI Monitoring"
     },
     "pages": {
       "global": "Global",
@@ -26945,7 +26946,18 @@
       "securityRecord": "ความปลอดภัย — เปิดบันทึก",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "ช่องเขียนข้อความของ {product}",
-      "queryEditor": "ตัวแก้ไขคิวรี"
+      "queryEditor": "ตัวแก้ไขคิวรี",
+      "aiPrompts": "Prompts",
+      "aiDatasets": "Datasets",
+      "aiDatasetItems": "รายการชุดข้อมูล",
+      "aiQueues": "คิวแอนโนเทชัน",
+      "aiQueueItems": "รายการในคิว",
+      "aiExperiments": "Experiments",
+      "aiExperimentResults": "ผลการทดลอง",
+      "aiRemoteTasks": "งานระยะไกล",
+      "aiPage": "AI Observability",
+      "aiDrawer": "Detail panel",
+      "modelPricingGaps": "ช่องว่างของราคา"
     },
     "actions": {
       "openCheatsheet": "Open keyboard shortcuts cheatsheet",
@@ -27095,7 +27107,18 @@
       "assistantOpen": "เปิด {product}",
       "editorTabFocusMode": "ให้ Tab ออกจากตัวแก้ไข",
       "threadsBarOpen": "เปิดแชต",
-      "homeFocusAsk": "โฟกัสช่องสอบถาม"
+      "homeFocusAsk": "โฟกัสช่องสอบถาม",
+      "aiPromptsRefresh": "Refresh list",
+      "aiDatasetsRefresh": "Refresh list",
+      "aiDatasetItemsRefresh": "Refresh list",
+      "aiQueuesRefresh": "Refresh list",
+      "aiQueueItemsRefresh": "Refresh list",
+      "aiExperimentsRefresh": "Refresh list",
+      "aiExperimentResultsRefresh": "Refresh list",
+      "aiRemoteTasksRefresh": "Refresh list",
+      "aiPageRefresh": "Refresh data",
+      "aiDrawerRefresh": "Refresh data",
+      "modelPricingGapsRefresh": "Refresh list"
     }
   },
   "components": {
@@ -27339,8 +27362,8 @@
         "true": "Normalized"
       },
       "scorerType": {
-        "llmjudge": "LLM Judge",
-        "llm": "LLM Judge",
+        "llmjudge": "ผู้ตัดสิน LLM",
+        "llm": "ผู้ตัดสิน LLM",
         "remote": "Remote",
         "code": "Code"
       },
@@ -34547,7 +34570,8 @@
       "fallbacks": "ฟิลด์สำรอง คั่นด้วยเครื่องหมายจุลภาค",
       "fallbacksFor": "ฟิลด์สำรองสำหรับ {dim}",
       "coverage": "เทรซที่มีค่า ใน 24 ชั่วโมงที่ผ่านมา",
-      "note": "รายการสำรองจะมีผลกับสแปนที่นำเข้าหลังจากคุณบันทึก สแปนที่จัดเก็บไว้แล้วจะคงแอตทริบิวต์เดิมไว้"
+      "note": "รายการสำรองจะมีผลกับสแปนที่นำเข้าหลังจากคุณบันทึก สแปนที่จัดเก็บไว้แล้วจะคงแอตทริบิวต์เดิมไว้",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "จับคู่แอตทริบิวต์",
     "title": "ค่าใช้จ่ายตาม",
@@ -34578,16 +34602,11 @@
     },
     "users": {
       "title": "ผู้ใช้",
-      "subtitle": "ดูว่าใครใช้เอเจนต์ของคุณและมีค่าใช้จ่ายเท่าใด",
       "stream": "สตรีม",
-      "agent": "เอเจนต์",
       "search": "ค้นหาด้วยรหัสผู้ใช้",
       "empty": "ไม่มีสแปนที่มี user.id ในช่วงเวลานี้",
-      "sessions": "เซสชัน",
       "sessionsCol": "เซสชัน",
       "lastSeen": "เห็นล่าสุด",
-      "count": "{n} ผู้ใช้ · เรียงตามค่าใช้จ่าย | {n} ผู้ใช้ · เรียงตามค่าใช้จ่าย",
-      "capped": "ผู้ใช้ {n} อันดับสูงสุดตามค่าใช้จ่าย ค้นหาหรือใช้ตัวกรองเพื่อดูรายอื่น",
       "loadFailed": "ไม่สามารถโหลดผู้ใช้ได้",
       "noStream": "ยังไม่มีเทรซ LLM",
       "noStreamHint": "ส่งเทรซจากแอป LLM ไปยังองค์กรนี้เพื่อดูผู้ใช้ได้ที่นี่",
@@ -34598,7 +34617,6 @@
   },
   "aiBudgets": {
     "title": "งบประมาณ",
-    "subtitle": "ขีดจำกัดค่าใช้จ่ายต่อเอเจนต์ ฟีเจอร์ และผู้ใช้ พร้อมสัญญาณที่เกตเวย์ของคุณบังคับใช้ได้",
     "new": "สร้างงบประมาณใหม่",
     "create": "สร้างงบประมาณ",
     "edit": "แก้ไขงบประมาณ",
@@ -34618,7 +34636,6 @@
     "legacyEdit": "สร้างขึ้นก่อนระบบงบประมาณแบบแจ้งเตือนเดียว ลบและสร้างใหม่เพื่อแก้ไข",
     "empty": "ยังไม่มีงบประมาณ งบประมาณจะแจ้งเตือนที่ 80% และส่งสัญญาณที่ 100%",
     "noStream": "ยังไม่มีสตรีมเทรซ LLM ในองค์กรนี้ งบประมาณจะอ่านค่าใช้จ่ายจากสตรีมดังกล่าว: ส่งเทรซ LLM ก่อน",
-    "signalNote": "งบประมาณคือการแจ้งเตือนหนึ่งรายการ: คำเตือนที่ 80% วิกฤตที่ 100% ชี้ไปที่เว็บฮุกของเกตเวย์ของคุณ (LiteLLM, Portkey) และหยุดการเรียกเมื่อถึงระดับวิกฤต OpenObserve จะไม่บล็อกการเรียกเลย",
     "unpriced": "{n} การเรียกไม่มีราคาในเดือนนี้ จึงไม่ถูกนับในงบประมาณใด | {n} การเรียกไม่มีราคาในเดือนนี้ จึงไม่ถูกนับในงบประมาณใด",
     "name": "ชื่อ",
     "limits": "สิ่งที่จำกัด",
@@ -34691,6 +34708,10 @@
     "summary": "เพิ่มการแจ้งเตือน {n} รายการไปยังโฟลเดอร์ {folder} ส่วนอีก {waiting} รายการรอข้อมูลอยู่และยังไม่ได้ติดตั้ง | เพิ่มการแจ้งเตือน {n} รายการไปยังโฟลเดอร์ {folder} ส่วนอีก {waiting} รายการรอข้อมูลอยู่และยังไม่ได้ติดตั้ง",
     "installed": "ติดตั้งแล้ว",
     "allInstalled": "ติดตั้งครบทั้งหมด",
+    "outdated": "ล้าสมัย",
+    "update": "อัปเดตการแจ้งเตือน {n} รายการ",
+    "installAndUpdate": "สร้าง {n} อัปเดต {m}",
+    "updatedAll": "อัปเดตการแจ้งเตือน {n} รายการแล้ว",
     "skipped": "{n} ติดตั้งไว้แล้วและถูกข้ามไป | {n} ติดตั้งไว้แล้วและถูกข้ามไป",
     "nothingToAdd": "การแจ้งเตือนทั้งหมดที่ทำงานได้ถูกติดตั้งไว้แล้ว ส่วนอีก {waiting} รายการรอข้อมูลอยู่",
     "folderDescription": "การแจ้งเตือนจากชุด ai-agents",
@@ -34703,7 +34724,8 @@
       "scores": "รอคะแนน",
       "traceStream": "รอสตรีมเทรซ",
       "evaluator": "รอสแปนของตัวประเมิน",
-      "perConfig": "ตั้งค่าแยกตามการกำหนดค่าแต่ละรายการในหน้า Quality"
+      "perConfig": "ตั้งค่าแยกตามการกำหนดค่าแต่ละรายการในหน้า Quality",
+      "scoreRules": "รอคอนฟิกคะแนนที่มีเกณฑ์ค่าปกติ"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34744,11 +34766,11 @@
       },
       "scoreDrop": {
         "title": "คะแนนลดลง",
-        "when": "อัตราคะแนนที่ดีของคอนฟิกคะแนนลดลงต่ำกว่าเป้าหมาย"
+        "when": "ผู้ตัดสินให้ไม่ผ่านเกิน 25% ของการรันในหนึ่งวัน (10 ครั้งขึ้นไป)"
       },
       "evaluatorLag": {
         "title": "ความล่าช้าของตัวประเมิน",
-        "when": "คะแนนมาถึงช้ากว่าเป้าหมายเกิน 10 นาที (p95)"
+        "when": "คะแนนมาถึงช้ากว่าเป้าหมายเกิน 30 นาที (p95)"
       }
     }
   },
@@ -34756,7 +34778,6 @@
     "title": "ประเมิน {agent}",
     "titleAll": "ประเมินเทรซ",
     "noStream": "ยังไม่มีสตรีมเทรซ LLM ในองค์กรนี้ ส่งเทรซ LLM แล้วจึงประเมินได้ที่นี่",
-    "subtitle": "สร้างตัวประเมินคะแนน คอนฟิกคะแนน และงานประมวลผลแบบสุ่มตัวอย่าง",
     "start": "เริ่มประเมิน",
     "fullForm": "เปิดแบบฟอร์มงานประมวลผลแบบเต็ม",
     "what": "สิ่งที่ต้องตรวจสอบ",
@@ -34794,9 +34815,11 @@
   "llmInsightsDrill": {
     "all": "ทั้งหมด",
     "searchPlaceholder": "กรองเทรซตามฟิลด์ของสแปน เช่น gen_ai_response_model = 'claude-opus-5-5' และ user_id = 'u_1' แล้วกด Enter",
+    "searchRemoveClause": "ลบ {clause}",
     "searchApply": "นำไปใช้",
     "searchClear": "ล้างตัวกรอง",
     "searchFailed": "ตัวกรองนี้ไม่ได้ทำงาน: {reason}",
+    "searchDottedField": "ไม่มีฟิลด์ชื่อ {field} ใช้ {name}",
     "title": "{panel} · {series}",
     "window": "{from} ถึง {to}",
     "trace": "เทรซ",
@@ -34804,7 +34827,7 @@
     "duration": "ระยะเวลา",
     "empty": "ไม่มีเทรซที่ตรงกับการเลือกนี้",
     "loadFailed": "ไม่สามารถโหลดเทรซที่ตรงกันได้",
-    "capped": "กำลังแสดงเทรซล่าสุด {n} รายการ เปิดในเทรซเพื่อดูทั้งหมด.",
+    "capped": "ล่าสุด {n} รายการ · {window}",
     "filterToThis": "กรอง Insights ให้เหลือเฉพาะรายการนี้"
   },
   "requestTimeline": {
@@ -34819,6 +34842,8 @@
     "selfModel": "ทั้งหมดเป็นเวลาของการเรียกโมเดล.",
     "selfWork": "ขั้นตอนนี้ใช้เวลาเอง ไม่ใช่สแปนย่อย.",
     "sameSteps": "{count} ขั้นตอนที่เหมือนกัน แต่ละขั้นตอน: {sentence}",
+    "sameStepsRange": "ขั้นตอน {step} {count} ขั้นตอนใช้เวลา {min} ถึง {max}",
+    "sameStepsRangeOf": "{count} จาก {total} ขั้นตอน {step} ใช้เวลา {min} ถึง {max}",
     "logsAndMetrics": "ล็อกและเมทริกซ์",
     "locked": "ล็อก เมทริกซ์ และสถานะพอดที่เชื่อมโยงกันต้องใช้ไลเซนส์ระดับองค์กร",
     "lanesEmpty": "ไม่มีล็อกหรือเมทริกซ์ที่เชื่อมโยงสำหรับบริการเหล่านี้",
@@ -34899,10 +34924,8 @@
     "clientScoreTooltip": "รายงานโดยโค้ดของคุณเอง (คีย์ไคลเอนต์ {key}) บนสเกลของ Score Config นี้ และตัดสินตามนโยบายสุขภาพของสเกลนั้น."
   },
   "codeScorer": {
-    "typeDialogIntro": "เลือกประเภทตัวประเมินคะแนน ทั้งสามแบบเป็นตัวเลือกหลักที่เท่าเทียมกัน",
     "typeTitle": "โค้ด",
     "typeDescription": "รันฟังก์ชัน JavaScript สั้น ๆ ภายใน OpenObserve ไม่ต้องใช้ผู้ให้บริการและไม่มีค่าใช้จ่ายโทเค็น.",
-    "typeCta": "เขียนโค้ด",
     "createTitle": "ตัวประเมินคะแนนแบบโค้ดใหม่",
     "editTitle": "อัปเดตตัวประเมินคะแนนแบบโค้ด",
     "codeSection": "โค้ด",
@@ -34996,7 +35019,6 @@
       }
     },
     "preview": {
-      "note": "อัปเดตเมื่อคุณเปลี่ยนตัวกรอง การสุ่มตัวอย่าง หรือตัวประเมินคะแนน",
       "estimating": "กำลังประเมินค่าใช้จ่าย…",
       "cannot": "ไม่สามารถประเมินค่าใช้จ่ายได้",
       "perDay": "≈ {amount} ต่อวัน"
@@ -35074,6 +35096,7 @@
       "partial": "บางส่วน",
       "unknown": "ไม่ทราบค่าใช้จ่าย",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "ค่าใช้จ่ายบางส่วน ไม่มีราคาสำหรับ {models}: ไม่ได้นับ {tokens} โทเค็นใน{scope}นี้",
       "unknownTooltip": "ไม่ทราบค่าใช้จ่าย ไม่มีราคาสำหรับ {models}: ไม่มีโทเค็นใดเลยใน {tokens} โทเค็นของ{scope}นี้ที่มีการคิดค่าใช้จ่าย",
       "scopeSession": "เซสชัน",
@@ -35087,7 +35110,8 @@
       "unpricedTooltip": "ค่าใช้จ่ายเป็นเพียงขีดจำกัดล่าง: โทเค็น {tokens} รายการบน {models} ไม่มีราคา เปิดแท็บที่ยังไม่กำหนดราคาใน LLM Model Pricing.",
       "pricedSinceTooltip": "ค่าใช้จ่ายเป็นเพียงขีดจำกัดล่าง: โทเค็น {tokens} รายการบน {models} ถูกบันทึกก่อนมีการเพิ่มราคา และไม่มีค่าใช้จ่าย.",
       "unpricedWindow": "{tokens} ที่ไม่มีราคาในช่วงเวลานี้",
-      "unpricedWindowTooltip": "{tokens} โทเค็นใน {models} ไม่มีราคาในช่วงเวลานี้ จำนวนนีไม่สนใจตัวกรอง ดังนั้นค่าใช้จ่ายที่กรองแล้วอาจรวมหรือไม่รวมรายการเหล่านี้ก็ได้ เปิดแท็บ Unpriced ในการกำหนดราคาโมเดล LLM"
+      "unpricedWindowTooltip": "{tokens} โทเค็นใน {models} ไม่มีราคาในช่วงเวลานี้ จำนวนนีไม่สนใจตัวกรอง ดังนั้นค่าใช้จ่ายที่กรองแล้วอาจรวมหรือไม่รวมรายการเหล่านี้ก็ได้ เปิดแท็บ Unpriced ในการกำหนดราคาโมเดล LLM",
+      "addPricing": "เพิ่มราคา"
     },
     "health": {
       "title": "สุขภาพข้อมูล",

@@ -308,6 +308,12 @@
       "action": "새 프롬프트",
       "actionDesc": "텍스트 또는 채팅 프롬프트 작성"
     },
+    "noPromptsInFolder": {
+      "title": "이 폴더에는 프롬프트가 없습니다",
+      "description": "이 폴더는 비어 있습니다. 여기에 프롬프트를 추가하거나 다른 폴더에서 프롬프트를 이동하세요.",
+      "action": "새 프롬프트",
+      "actionDesc": "이 폴더에 프롬프트 만들기"
+    },
     "noDatasets": {
       "title": "첫 번째 데이터셋 만들기",
       "description": "골든 데이터셋은 주석이 달린 트레이스와 리뷰를 버전 관리되는 평가 세트로 수집합니다. 큐레이션을 시작하려면 하나를 만드세요.",
@@ -651,6 +657,11 @@
       "action": "쿼리 실행",
       "actionDesc": "동일한 쿼리를 다시 실행"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "담당자가 필요하지 않습니다",
       "description": "발생한 모든 알림이 팀에 전달되었습니다."
@@ -889,7 +900,6 @@
     "getStartedRUM": "RUM 시작하기",
     "beta": "베타",
     "alpha": "알파",
-    "optional": "선택 사항",
     "play": "재생",
     "pause": "일시 정지",
     "close": "닫기",
@@ -951,6 +961,7 @@
     "filters": "필터",
     "more": "더보기",
     "sidePanel": "사이드 패널",
+    "showSections": "섹션 표시",
     "selectFilter": "필터 선택",
     "confirm": "확인",
     "json": "JSON",
@@ -6895,6 +6906,7 @@
       "openInLogs": "로그에서 열기",
       "openInMetrics": "메트릭에서 열기",
       "openInTraces": "트레이스에서 열기",
+      "openInAiObservability": "AI 관측성에서 열기",
       "openInProfiles": "프로파일에서 열기",
       "setupAnother": "다른 소스 설정",
       "connectSource": "실제 소스 연결",
@@ -19035,9 +19047,6 @@
     "modelPricingEditor": {
       "copySuffix": " (복사)"
     },
-    "modelPricingList": {
-      "subtitle": "LLM 모델 비용 구성"
-    },
     "orgStorageSettings": {
       "subtitle": "조직별 스토리지 구성",
       "awsCredentials": "AWS 자격 증명",
@@ -20219,7 +20228,6 @@
     "viewFilters": "뷰 필터",
     "reviewAndApplyFilters": "트레이스에 필터 검토 및 적용",
     "spansLabel": "스팬",
-    "errorsLabel": "오류",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "오류 스팬, 깊은 것부터"
@@ -20261,12 +20269,14 @@
       "templateBadge": "템플릿"
     },
     "sessionsList": {
-      "streamLabel": "스트림",
       "failedToLoad": "세션을 로드하지 못했습니다.",
       "retry": "재시도",
       "tokenTooltip": "입력: {input} · 출력: {output} · 합계: {total}",
       "durationNs": "ns",
       "unknownUser": "알 수 없는 사용자",
+      "errorCount": "오류 스팬 {n}개 | 오류 스팬 {n}개",
+      "copySessionId": "세션 ID 복사",
+      "sessionIdCopied": "세션 ID를 복사했습니다",
       "columns": {
         "lastActivity": "마지막 활동",
         "sessionId": "세션 ID",
@@ -20278,8 +20288,6 @@
         "cost": "비용",
         "status": "상태"
       },
-      "stream": "스트림",
-      "agent": "에이전트",
       "noAgentsTitle": "이 범위에 에이전트 없음",
       "noAgentsDescription": "선택한 시간 범위에서 GenAI 에이전트가 감지되지 않았습니다. 더 넓은 범위를 시도하거나 스트림 보기로 전환하세요.",
       "viewByStream": "스트림별 보기",
@@ -20322,6 +20330,7 @@
         "call": "{n} 호출 | {n} 호출",
         "usedIn": "에서 사용",
         "noTools": "이 세션에서는 툴을 호출하지 않습니다",
+        "noCost": "이 세션에는 비용이 없습니다",
         "toolsFailed": "{n}개 턴은 스팬을 불러오지 못해 제외됩니다 | {n}개 턴은 스팬을 불러오지 못해 제외됩니다"
       },
       "kpi": {
@@ -20343,10 +20352,10 @@
         "resetFilters": "필터 재설정",
         "errorsNone": "오류 없음 · {total} 턴",
         "errorsNoneLoaded": "오류 없음 · 로드된 턴 {total}개",
-        "latencyLead": "평균 턴 {avg} · 최장 {slowest} ·",
-        "costLead": "피크 {peak} ·",
+        "latencyLead": "평균 턴 {avg} · 최장 {slowest}",
+        "costLead": "피크 {peak}",
         "tokens": "{ratio}% 캐시됨",
-        "cacheImpact": "{ratio}% 재사용 · {tokens} 톡 읽기",
+        "cacheImpact": "{impact} · {tokens} 톡 읽기",
         "cacheHits": "· 호출 {calls}건 중 {hits}건 적중",
         "cacheEstimate": "순 영향에는 캐시 읽기 및 캐시 생성 비용이 포함됩니다.",
         "cacheImpactTooltipTitle": "캐시 비용 분석",
@@ -20366,6 +20375,8 @@
       "statusError": "오류",
       "noUserMessage": "이번 턴에 대한 사용자 메시지는 캡처되지 않았습니다.",
       "spansFailed": "이 턴의 스팬을 불러오지 못했습니다.",
+      "turnLoadFailed": "이 턴을 불러올 수 없습니다",
+      "noMessagesCaptured": "이 턴에서 캡처된 메시지가 없습니다",
       "noAssistantMessage": "이번 턴에는 어시스턴트 응답이 캡처되지 않았습니다.",
       "roles": {
         "user": "사용자",
@@ -20523,13 +20534,9 @@
       "cost": "비용"
     },
     "lLMInsightsDashboard": {
-      "stream": "스트림",
-      "agent": "에이전트",
       "compareEntry": "버전 비교",
-      "compareEntryHint": "이 에이전트의 두 버전을 나란히 비교",
       "failedToLoad": "인사이트 로드 실패",
       "retry": "재시도",
-      "cancelledDescription": "결과가 로드되지 않았습니다. 인사이트를 로드하려면 새로고침하세요.",
       "noAgentsInRange": "이 범위에 에이전트 없음",
       "noAgentsDescription": "선택한 시간 범위에서 GenAI 에이전트가 감지되지 않았습니다. 더 넓은 범위로 시도하거나, 스트림 탭으로 전환하거나, 설정에서 에이전트 매핑을 구성하세요.",
       "viewByStream": "스트림별 보기",
@@ -20628,6 +20635,7 @@
       "showCalls": "호출 표시",
       "openSpanDetails": "스팬 세부 정보 열기",
       "arguments": "인수",
+      "errorType": "오류 유형",
       "result": "결과",
       "empty": "(비어 있음)",
       "noResult": "기록된 결과 없음",
@@ -20642,6 +20650,7 @@
       "cost": "비용",
       "model": "모델",
       "errors": "오류",
+      "turnsWithoutErrorsHidden": "오류 없는 턴 {n}개 숨김",
       "noSpansLoaded": "이 트레이스에 로드된 스팬이 없습니다.",
       "noLlmTurns": "LLM 턴이 감지되지 않았습니다. 트레이스에 다음을 포함하는 스팬이 없습니다",
       "system": "시스템",
@@ -20656,8 +20665,14 @@
       "cacheMiss": "캐시 미스",
       "cacheMissCount": "캐시 미스 {n}건",
       "cacheDetail": "캐시 읽기 {read} 토큰, 쓰기 {written} 토큰",
+      "tokensDetail": "입력 {input} + 출력 {output} 토큰",
+      "costDetail": "비용 {cost}",
+      "cacheReadDetail": "캐시에서 읽은 입력 토큰 {tokens}",
+      "cacheWriteDetail": "캐시에 기록한 입력 토큰 {tokens}",
       "error": "오류",
-      "viewSpan": "스팬 보기"
+      "viewSpan": "스팬 보기",
+      "showMore": "더 보기",
+      "showLess": "간단히 보기"
     },
     "traceHeader": {
       "operationName": "작업 이름"
@@ -20669,10 +20684,18 @@
       "invalidParameters": "DAG 가져오기 매개변수 잘못됨"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "서비스",
-      "duration": "지속 시간",
-      "start": "시작",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "입력 {input} / 출력 {output}",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "트레이스 시작 기준 시작 오프셋",
+      "copySpanId": "스팬 ID {id} 복사",
+      "spanActions": "스팬 작업",
+      "annotateSpan": "스팬 주석 달기",
+      "addSpanToDataset": "스팬을 데이터 세트에 추가",
+      "addSpanToQueue": "스팬을 대기열에 추가",
+      "noOutputRecorded": "이 스팬에 기록된 출력이 없습니다",
+      "noInputRecorded": "이 스팬에 기록된 입력이 없습니다",
       "operationPercentileBand": "{operation}의 {band}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · 샘플 {n}개",
       "operationBandBelowP50": "< p50",
@@ -20681,15 +20704,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "요청이 {count}회 재전송됨 | 요청이 {count}회 재전송됨",
-      "resends": "재전송",
       "spanIdTitle": "스팬 ID: {id}",
-      "inputTokens": "입력 토큰",
-      "in": "입력",
-      "outputTokens": "출력 토큰",
-      "out": "출력",
       "totalCost": "총 비용",
-      "scores": "점수",
-      "notScoredYet": "아직 채점되지 않음",
       "preview": "미리보기",
       "input": "입력",
       "output": "출력",
@@ -20698,7 +20714,6 @@
       "copyInput": "입력 복사",
       "copyOutput": "출력 복사",
       "systemInstructions": "시스템 지침",
-      "noDataAvailable": "데이터 없음",
       "modelParameters": "모델 매개변수",
       "table": "테이블",
       "field": "필드",
@@ -20711,10 +20726,15 @@
       "copiedToClipboard": "{type}이(가) 클립보드에 복사됨",
       "failedToCopyClipboard": "클립보드 복사 실패",
       "failedToCopyContent": "내용 복사 실패",
-      "contentCopied": "내용이 성공적으로 복사됨!"
+      "contentCopied": "내용이 성공적으로 복사됨!",
+      "notScoredYet": "아직 채점되지 않음"
     },
     "traceDetails": {
       "sessionId": "세션 ID",
+      "viewSession": "세션 보기",
+      "evaluate": "평가",
+      "annotate": "주석 달기",
+      "addToDataset": "데이터 세트에 추가",
       "copySessionId": "세션 ID 복사",
       "filterAdded": "필터 추가됨: {field} {operator} '{value}'",
       "timeline": "타임라인",
@@ -21514,7 +21534,6 @@
     "tokenPricesUnit": "— 토큰 1백만 개당 달러",
     "usageKeyCol": "사용량 키",
     "noPricesDefined": "가격은 아직 정의되지 않았습니다",
-    "noPricesDesc": "위의 빠른 설정을 사용하거나 아래에 가격을 추가하세요.",
     "usageType": "사용량 유형",
     "addTier": "티어 추가",
     "cancel": "취소",
@@ -21724,6 +21743,7 @@
         "cost": "트레이스당 비용"
       },
       "insufficientLabel": "참고용",
+      "vsValue": "대비 {value}",
       "tooltip": {
         "ciRange": "{level}% CI: {lower} ~ {upper}",
         "method": "메서드: {method}",
@@ -21757,9 +21777,6 @@
       "fixed": "수정됨",
       "shared": "공유됨",
       "noData": "이 기간에 비교할 실패 데이터가 없습니다.",
-      "subtitle": "각 실패 클래스가 {a}에서 {b}로 어떻게 변경되었는지.",
-      "introducedHint": "{b}에서 신규",
-      "fixedHint": "{b}에서 사라짐",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21790,11 +21807,9 @@
       "prompts": "프롬프트",
       "agents": "에이전트",
       "costUsage": "비용 및 사용량",
-      "evaluations": "평가",
-      "tools": "도구"
+      "evaluations": "평가"
     },
     "promptManagement": {
-      "subtitle": "재사용 가능한 프롬프트를 생성하고 버전을 관리하며 릴리스합니다.",
       "promptSubtitle": "{type} 프롬프트",
       "prompt": "프롬프트",
       "promptId": "프롬프트 ID",
@@ -21805,6 +21820,7 @@
       "versionNumber": "v{version}",
       "deleted": "삭제됨",
       "openInPlayground": "Playground에서 열기",
+      "createExperiment": "실험 생성",
       "testInPlayground": "Playground에서 테스트",
       "newVersion": "새 버전",
       "createNewVersion": "새 버전 만들기",
@@ -21934,7 +21950,6 @@
       "webhookUrlInvalid": "유효한 HTTP 또는 HTTPS 엔드포인트를 입력하세요.",
       "webhookEventsRequired": "이 웹훅에 대해 이벤트를 하나 이상 선택하세요.",
       "secretSavePartial": "설정은 저장되었지만 서명 시크릿을 업데이트할 수 없습니다. 시크릿을 적용하려면 다시 시도하세요.",
-      "settingsLoading": "프롬프트 설정을 불러오는 중…",
       "selectActivePrompt": "동일한 프롬프트 유형의 활성 프롬프트를 선택하세요.",
       "noCompatiblePrompts": "이 프롬프트 유형과 일치하는 활성 프롬프트가 없습니다. 대신 새 프롬프트를 만드세요.",
       "savedPromptVersion": "{name}을(를) v{version} 버전으로 저장했습니다.",
@@ -21943,7 +21958,6 @@
       "protectedLabelMoveMessage": "보호된 레이블 {label}을(를) v{version} 버전으로 이동하시겠습니까? 이 레이블을 사용하는 호출자는 해당 버전을 받게 됩니다.",
       "protectedLabelDeleteMessage": "v{version}에서 보호된 {name} 레이블을 삭제하시겠습니까? 이 레이블을 사용하는 호출자는 더 이상 프롬프트를 해석할 수 없습니다.",
       "webhook": "웹훅",
-      "enabled": "사용",
       "endpoint": "엔드포인트",
       "subscriptions": "구독",
       "webhookEvent": {
@@ -22012,30 +22026,8 @@
       "createDuplicate": "그래도 프롬프트 만들기",
       "tagsHelp": "태그는 프롬프트를 정리합니다. production과 같은 레이블은 특정 버전을 가리킵니다.",
       "settingsSaved": "프롬프트 설정이 저장되었습니다.",
-      "settingsSaveError": "프롬프트 설정을 저장할 수 없습니다."
-    },
-    "itemSubtitle": {
-      "agents": "에이전트가 무엇을 호출하는지, 어디서 반복되거나 실패하는지 확인하세요",
-      "costUsage": "누가 에이전트를 사용하는지, 비용이 얼마인지 확인하고 지출 상한을 설정하세요",
-      "evaluations": "실시간 트래픽을 점수화하고, 점수화 작업을 실행하세요",
-      "scorers": "LLM 출력을 평가하는 스코어러와 평가에 사용하는 루브릭",
-      "experiments": "데이터셋에 대해 에이전트를 실행하고, 에이전트가 호출하는 HTTP 서비스"
-    },
-    "subtitle": {
-      "llmInsights": "LLM 트래픽 전반에서 지연 시간, 오류, 토큰 및 비용을 추적할 수 있습니다.",
-      "sessions": "에이전트 세션을 턴별로 찾아보고 살펴보세요",
-      "agentGraph": "에이전트가 상호 작용하는 대상(도구, 모델, 서비스, 데이터 저장소)을 확인하세요",
-      "agentBehavior": "루프에 갇힌 에이전트와 실패를 유발하는 오류를 발견합니다",
-      "discovery": "검토할 가치가 있는 비정상 트레이스를 찾습니다.",
-      "queues": "상태를 유지하는 검토 할 일 목록",
-      "datasets": "주석이 달린 트레이스와 리뷰에서 골든 데이터셋을 큐레이션합니다.",
-      "experiments": "불변 오프라인 평가 실행을 미리 보고 생성합니다.",
-      "quality": "스팬, 트레이스, 세션 평가 전반의 점수 품질을 추적합니다.",
-      "evalJobs": "세션 전반에서 평가 작업 실행 및 모니터링",
-      "scorers": "LLM 출력을 채점하는 스코어러 생성 및 관리",
-      "scoreConfigs": "평가에 사용되는 채점 루브릭을 구성합니다.",
-      "playground": "실험을 확정하기 전에 프롬프트와 모델을 나란히 시도해 보세요.",
-      "remoteTasks": "실험이 호출할 수 있는 HTTP 서비스 — 한 번 게시, 버전 지정, 재사용"
+      "settingsSaveError": "프롬프트 설정을 저장할 수 없습니다.",
+      "noTraffic": "선택한 기간에 이 버전에 대한 호출이 없습니다"
     },
     "annotate": {
       "button": "주석 달기",
@@ -22074,9 +22066,7 @@
         "error": "이 항목을 어노테이션 큐에 추가하지 못했습니다"
       },
       "dataset": {
-        "button": "데이터셋에 추가",
         "title": "데이터셋에 추가",
-        "hint": "{ref}를 골든으로 전환합니다. 입력은 트레이스에서 다시 읽어오며, 기대 출력을 직접 작성합니다.",
         "errors": {
           "dataset": "데이터셋 선택",
           "expectedOutput": "예상 출력 작성"
@@ -22085,7 +22075,6 @@
         "datasetPlaceholder": "데이터셋 선택...",
         "noDatasets": "아직 데이터셋이 없습니다 — 먼저 데이터셋 페이지에서 만드세요.",
         "inputLabel": "입력",
-        "inputReadOnly": "트레이스에서 읽어옴",
         "expectedLabel": "예상 출력",
         "expectedPlaceholder": "이 항목이 생성했어야 하는 출력을 작성하세요...",
         "confirm": "데이터셋에 추가",
@@ -22137,8 +22126,9 @@
         "issue": "이슈",
         "multiple": "여러 개",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (정상 {operator} {threshold})",
-        "namedIssue": "{name}: {value} (정상: {rule})",
+        "failsAtLeast": "{name} {value} · 실패, {threshold} 이상 필요",
+        "failsAtMost": "{name} {value} · 실패, {threshold} 이하 필요",
+        "namedIssue": "{name} {value} · 실패, {rule} 필요",
         "failingScores": "실패 점수",
         "failingCount": "{count}개 실패",
         "failingScoresLabel": "{count}개 실패 점수: {names} | {count}개 실패 점수: {names}",
@@ -22151,6 +22141,8 @@
         "multiple": "{count}개 어노테이션 큐에 있음"
       },
       "addToQueue": "어노테이션 큐에 추가",
+      "addToQueueShort": "대기열에 추가",
+      "addSelectedToQueue": "{count}개를 대기열에 추가",
       "addToQueueMenu": {
         "loading": "어노테이션 큐 불러오는 중...",
         "noQueues": "아직 어노테이션 큐가 없습니다 — 먼저 어노테이션 큐 페이지에서 하나를 만드세요.",
@@ -22166,12 +22158,19 @@
     },
     "queues": {
       "searchPlaceholder": "어노테이션 큐 검색...",
-      "newButton": "새 어노테이션 큐",
+      "newButton": "새 큐",
       "loadError": "어노테이션 큐를 불러오지 못했습니다",
       "optionsLoadError": "점수 구성을 불러오지 못했습니다",
       "review": "검토",
       "cleared": "해제됨",
       "reviewedCount": "{reviewed} / {total} 검토됨",
+      "editTitle": "어노테이션 큐 편집",
+      "editSuccess": "어노테이션 큐가 업데이트되었습니다",
+      "editError": "어노테이션 큐를 업데이트하지 못했습니다",
+      "deleteTitle": "어노테이션 큐 삭제",
+      "deleteMessage": "{name} 어노테이션 큐와 항목을 삭제하시겠습니까? 리뷰 점수는 유지됩니다.",
+      "deleteSuccess": "어노테이션 큐가 삭제되었습니다",
+      "deleteError": "어노테이션 큐를 삭제하지 못했습니다",
       "columns": {
         "name": "이름",
         "description": "설명",
@@ -22193,7 +22192,6 @@
         "descriptionPlaceholder": "이 어노테이션 큐의 용도와 검토자를 입력하세요...",
         "scoreConfigsLabel": "점수 구성",
         "scoreConfigsHint": "어노테이션 큐는 하나 이상의 차원에서 항목에 점수를 매깁니다. 각 Score Config는 하나의 차원입니다 — 연결할 Score Config를 선택하고 각각을 버전에 고정하세요.",
-        "scoreConfigsEmpty": "바인딩할 점수 구성을 선택하세요.",
         "addScoreConfig": "점수 구성 추가",
         "allScoreConfigsAdded": "모든 점수 구성이 추가되었습니다.",
         "loadingScoreConfigs": "점수 구성 불러오는 중...",
@@ -22221,13 +22219,16 @@
         "startReviewing": "검토 시작",
         "scoreConfigs": "점수 구성 ({count})",
         "targetDataset": "대상 데이터셋",
-        "noTargetDataset": "대상 데이터셋 없음",
         "searchPlaceholder": "항목 검색...",
         "allItems": "전체",
         "inTrace": "트레이스 {traceId} 내",
         "reviewAgain": "다시 검토",
         "emptyTitle": "검토할 항목 없음",
         "emptyBody": "Discovery 또는 트레이스 보기에서 이 어노테이션 큐에 트레이스, 스팬, 세션을 추가하세요.",
+        "removeItemTitle": "항목 제거",
+        "removeItemMessage": "이 어노테이션 큐에서 {name}을(를) 제거하시겠습니까? 리뷰 점수는 유지됩니다.",
+        "removeItemSuccess": "항목이 제거되었습니다",
+        "removeItemError": "항목을 제거하지 못했습니다",
         "columns": {
           "refType": "참조",
           "refId": "참조",
@@ -22677,7 +22678,24 @@
         }
       },
       "selectionCount": "2개 중 {count}개 선택됨",
-      "clearBaseline": "기준선 지우기"
+      "clearBaseline": "기준선 지우기",
+      "statusLabel": {
+        "pending": "대기 중",
+        "queued": "대기열에 있음",
+        "running": "실행 중",
+        "in_progress": "진행 중",
+        "scoring": "채점 중",
+        "completed": "완료됨",
+        "ok": "정상",
+        "skipped": "건너뜀",
+        "error": "오류",
+        "failed": "실패",
+        "cancelled": "취소됨",
+        "execution_failed": "실행 실패",
+        "scoring_failed": "채점 실패",
+        "task_failed": "작업 실패",
+        "score_failed": "점수 실패"
+      }
     },
     "datasets": {
       "searchPlaceholder": "데이터셋 검색...",
@@ -22742,7 +22760,6 @@
         "csvImport": {
           "button": "항목 가져오기",
           "title": "데이터셋 항목 가져오기",
-          "description": "CSV 파일에서 데이터셋 항목을 가져옵니다.",
           "fileLabel": "CSV 파일",
           "placeholder": "CSV 파일 선택",
           "help": "필수 열: input. 선택 열: expected_output 및 tags(파이프로 구분되거나 JSON 배열). 최대 크기: 10 MiB.",
@@ -22769,7 +22786,6 @@
             "item": "항목",
             "versions": "버전"
           },
-          "versionPill": "버전 {count}개 | 버전 {count}개",
           "sourceSection": "소스",
           "sourceTrace": "트레이스",
           "sourceSpan": "스팬",
@@ -22783,7 +22799,6 @@
           "metadataSection": "메타데이터",
           "metadataNote": "부분집합 필터 차원",
           "deleteButton": "항목 삭제",
-          "versionsIntro": "모든 편집은 변경 불가능한 버전을 추가합니다. 가장 최신 버전이 활성 항목입니다.",
           "versionCurrent": "현재",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "버전 기록 없음",
@@ -22812,15 +22827,13 @@
       "agent": "에이전트",
       "version": "버전",
       "stream": "스트림",
-      "streamHint": "이 에이전트 버전은 {count}개의 스트림으로 트레이스를 전송합니다. 다른 스트림을 선택하지 않으면 가장 오래 사용한 스트림이 표시됩니다.",
-      "agentIdHint": "에이전트 ID: {ids}",
       "noAgentIdentity": "에이전트 ID를 찾을 수 없습니다",
       "noAgentIdentityDescription": "이 LLM 스팬에는 에이전트 이름이 없어 스트림별로 표시됩니다. 에이전트별로 보려면 에이전트 이름을 지정하는 속성을 매핑하세요.",
-      "noAgentIdentityAction": "GenAI 에이전트 매핑 열기"
+      "noAgentIdentityAction": "GenAI 에이전트 매핑 열기",
+      "allAgents": "모든 에이전트",
+      "allEnvs": "모든 환경"
     },
     "agentGraph": {
-      "stream": "스트림",
-      "agent": "에이전트",
       "noAgentsTitle": "에이전트를 찾을 수 없음",
       "noAgentsDescription": "이 시간 범위에서 에이전트를 찾을 수 없습니다. 시간 범위를 넓히거나 트레이스에 gen_ai 에이전트 속성이 포함되어 있는지 확인하세요.",
       "versionAgnosticHint": "토폴로지는 버전 간에 동일합니다 — 그래프는 환경별로 범위를 지정하며 버전별로 지정하지 않습니다. 버전을 비교하려면 버전 비교를 사용하세요."
@@ -22828,27 +22841,24 @@
     "panels": {
       "costTrend": {
         "title": "비용 추세",
-        "subtitle": "모델별 USD"
+        "axis": "비용"
       },
       "tokenTrend": {
         "title": "토큰 트렌드",
-        "subtitle": "모델별 토큰",
         "input": "입력",
         "output": "출력"
       },
       "latencyByModel": {
         "title": "모델별 지연 시간",
-        "subtitle": "p50/ p90/ p95/ p99"
+        "axis": "P95 지연 시간"
       },
       "tracesOverTime": {
         "title": "시간 경과에 따른 요청",
-        "subtitle": "서비스별 요청 수",
         "ok": "정상",
         "errored": "오류"
       },
       "topErrors": {
         "title": "상위 오류",
-        "subtitle": "트레이스 적중 수 기준 상위 10개 오류 메시지",
         "empty": "이 기간에 오류가 없습니다",
         "loadFailed": "오류를 불러올 수 없습니다",
         "noMessage": "오류 메시지 없음",
@@ -22861,7 +22871,6 @@
       },
       "failingTools": {
         "title": "실패하는 도구",
-        "subtitle": "실패한 호출 수 기준 상위 10개 도구",
         "empty": "이 기간에 실패한 도구 호출이 없습니다",
         "loadFailed": "실패하는 도구를 불러올 수 없습니다",
         "columns": {
@@ -22929,6 +22938,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "{a}와 {b} 비교",
+      "charts": {
+        "errorRate": "시간별 오류율",
+        "p95": "시간별 P95 지연 시간",
+        "cost": "시간별 비용"
+      },
       "datePickerDisabled": "이 모드에서 창은 버전별입니다.",
       "sampledNote": "지연 시간 및 비용 간격은 버전당 최대 {cap}개의 무작위 샘플링 트레이스에서 계산됩니다.",
       "bar": {
@@ -22938,12 +22953,13 @@
         "alignSinceRollout": "각 롤아웃 이후",
         "alignSameWallClock": "동일한 실제 시간",
         "alignManual": "수동",
-        "exit": "비교 종료",
-        "samePickHint": "비교할 두 개의 다른 버전을 선택하세요.",
-        "autoWindow": "자동: {duration}"
+        "samePickHint": "비교할 두 개의 다른 버전을 선택하세요."
       },
       "banner": {
         "smallSample": "비교할 데이터가 너무 적습니다 — A는 {nA}, B는 {nB}입니다. 창을 넓히거나 더 많은 트래픽을 기다리세요.",
+        "smallSampleShort": "판단하기에 데이터가 너무 적습니다",
+        "disjointShort": "서로 다른 시간에 실행됨",
+        "partialShort": "일부 같은 시간에 실행됨",
         "disjoint": "이 버전들은 서로 다른 시간에 실행되었습니다 — 차이는 버전 자체가 아니라 트래픽 변경을 반영할 수 있습니다.",
         "partial": "이 버전들은 부분적으로 동시에 실행되었습니다 — 차이는 각각이 실행된 시점에 의해 부분적으로 설명될 수 있습니다."
       },
@@ -23457,7 +23473,9 @@
       "noReasoning": "이 점수에 대한 추론이 기록되지 않았습니다.",
       "scoredAt": "{time}에 채점됨",
       "moreCount": "+{count}개 더",
-      "allScores": "모든 점수 ({count})"
+      "allScores": "모든 점수 ({count})",
+      "loadFailed": "점수를 불러오지 못했습니다",
+      "forThisAnswer": "이 답변의 심사 점수"
     },
     "importNameRequired": "이름 *",
     "importNewNameRequired": "새 이름 *",
@@ -23571,12 +23589,9 @@
         "session": "세션"
       },
       "tiles": {
-        "attention": "주의가 필요한 구성",
-        "ofTotal": "총 {total}개",
-        "attentionNote": "보기",
+        "attention": "주의 필요",
         "attentionTooltip": "비정상 점수가 하나 이상 있는 구성",
-        "withoutResult": "결과가 없는 구성",
-        "withoutResultTooltip": "이 시간 범위에 점수가 없거나 정상 임계값이 없는 구성입니다. 클릭하여 표시하세요.",
+        "withoutResult": "결과 없음",
         "noScores": "{count}개는 점수가 없습니다 | {count}개는 점수가 없습니다",
         "noThreshold": "{count}개는 임계값이 없습니다 | {count}개는 임계값이 없습니다",
         "allGiveResult": "모든 구성이 결과를 제공합니다"
@@ -23584,7 +23599,7 @@
       "table": {
         "searchPlaceholder": "구성 필터링…",
         "openUnhealthy": "비정상 점수 열기",
-        "configLink": "구성",
+        "configLink": "점수 구성 보기",
         "averageRange": "평균, {min} ~ {max}",
         "mostCommon": "가장 많음 · {count} / {total}",
         "columns": {
@@ -23625,8 +23640,7 @@
           "count": "점수"
         },
         "legendAvg": "평균",
-        "legendThreshold": "임계값 {direction} {value}",
-        "markLineHealthy": "정상 {direction} {value}",
+        "legendThreshold": "정상 {direction} {value}",
         "filterRange": "{from} ~ {to}",
         "filterBelow": "{to} 미만",
         "filterAtLeast": "{from} 이상",
@@ -23692,16 +23706,13 @@
       "intro": "스코어러 유형을 선택하세요. 둘 다 일급 옵션입니다 — 작성 및 실행 방식에 맞는 것을 선택하세요.",
       "llmJudgeTitle": "LLM 심사자",
       "llmJudgeDescription": "구성된 공급자를 통해 언어 모델을 사용하여 의미론적으로 평가합니다.",
-      "llmJudgeCta": "심사자 구성",
       "remoteTitle": "리모트",
-      "remoteDescription": "자체 HTTP 엔드포인트를 호출하여 점수를 매기세요.",
-      "remoteCta": "엔드포인트 구성"
+      "remoteDescription": "자체 HTTP 엔드포인트를 호출하여 점수를 매기세요."
     },
     "provider": {
       "backTo": "공급자",
       "createTitle": "LLM 공급자 생성",
       "editTitle": "LLM 공급자 편집",
-      "subtitle": "LLM 심사자 스코어러가 사용하는 모델 엔드포인트를 구성합니다.",
       "sectionTitle": "공급자",
       "nameLabel": "이름",
       "typeLabel": "공급자 유형",
@@ -23750,7 +23761,6 @@
         "thresholdHint": "점수를 정상으로 집계",
         "noThreshold": "선언되지 않음",
         "noThresholdHint": "선언된 임계값 없음 — 이 차원의 점수는 품질 상태 신호에 기여하지 않습니다.",
-        "usedByIntro": "이 차원 이름으로 값을 생성하는 모든 스코어러.",
         "usedByEmpty": "아직 이 구성을 참조하는 스코어러가 없습니다.",
         "versionsIntro": "범위, 카테고리 또는 정상 임계값을 변경할 때마다 새 버전이 생성됩니다. 과거 점수는 이를 생성한 버전에 그대로 연결됩니다.",
         "activeVersionChip": "활성",
@@ -23843,7 +23853,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "스코어러",
-        "refresh": "새로 고침",
         "scorerTypeLabel": "스코어러 유형",
         "providerLabel": "공급자",
         "providerUnknown": "알 수 없음",
@@ -23855,7 +23864,6 @@
         "requestTemplateSection": "요청 템플릿",
         "variablesSuffix": "변수 | 변수",
         "outputSchemaSection": "출력 스키마",
-        "usedByIntro": "이 스코어러를 참조하는 작업 및 실험입니다.",
         "usedByEmpty": "아직 이 스코어러를 참조하는 작업이나 실험이 없습니다.",
         "usedByExperiment": "실험",
         "versions": {
@@ -23954,7 +23962,6 @@
       "providerHelp": "이 심사자가 호출하는 LLM 공급자를 선택하세요. {settingsLink}에서 공급자를 관리하세요.",
       "providerHelpLink": "LLM 제공자",
       "refreshProviders": "공급자 새로 고침",
-      "selectedPrefix": "선택됨:",
       "endpointLabel": "엔드포인트:",
       "defaultModelPreviewLabel": "기본 모델:",
       "authLabel": "인증:",
@@ -23981,7 +23988,7 @@
       "includeReasoningLabel": "추론 포함",
       "includeReasoningHint": "심사자가 해당 점수를 부여한 이유를 설명하며, 각 결과와 함께 저장됩니다.",
       "decisionProviderNote": "결정 모델은 점수와 근거만 반환하므로 추가 필드는 사용할 수 없습니다.",
-      "extraFieldsLabel": "추가 메타데이터 필드(선택 사항)",
+      "extraFieldsLabel": "추가 메타데이터 필드",
       "extraFieldsHint": "심사자에게 각 점수와 함께 추가 값을 반환하도록 요청하십시오 — 예를 들어 카테고리 또는 신뢰도.",
       "extraFields": {
         "colName": "필드 이름",
@@ -24082,7 +24089,6 @@
         "secondsSuffix": "초",
         "versionPrefix": "v",
         "eyebrow": "평가 작업",
-        "refresh": "새로 고침",
         "targetSection": "평가 대상",
         "streamLabel": "스트림",
         "streamTypeLabel": "스트림 유형",
@@ -24097,7 +24103,6 @@
         "scorerTypeLlmJudge": "LLM 심사자",
         "scorerTypeRemote": "원격",
         "producesPrefix": "생성",
-        "viewScorerHint": "보기",
         "samplingSection": "샘플링",
         "samplingModeLabel": "모드",
         "samplingValueLabel": "값",
@@ -24252,7 +24257,7 @@
         }
       },
       "endSignal": {
-        "title": "종료 신호(선택 사항)",
+        "title": "종료 신호",
         "hint": {
           "trace": "스팬 조건을 정의하세요. 어떤 스팬이든 이 조건과 일치하면 트레이스를 즉시 종료합니다.",
           "session": "스팬 조건을 정의하세요. 어떤 스팬이든 이 조건과 일치하면 세션을 즉시 종료합니다."
@@ -24341,26 +24346,22 @@
         "scopes": {
           "span": {
             "title": "일치하는 스팬",
-            "hint": "스트림과 필터를 선택하면 이 패널에 작업이 일치시킬 스팬 수가 표시됩니다.",
             "matchedSuffix": "일치한 스팬 · 최근 1시간",
             "matchedLoading": "일치하는 스팬 계산 중…"
           },
           "trace": {
             "title": "일치하는 트레이스",
-            "hint": "스트림과 필터를 선택하면 이 패널에 작업이 일치시킬 트레이스 수가 표시됩니다.",
             "matchedSuffix": "일치한 트레이스 · 최근 1시간",
             "matchedLoading": "일치하는 트레이스 계산 중…"
           },
           "session": {
             "title": "일치하는 세션",
-            "hint": "스트림과 필터를 선택하면 이 패널에 작업이 일치시킬 세션 수가 표시됩니다.",
             "matchedSuffix": "일치된 세션 · 최근 1시간",
             "matchedLoading": "일치하는 세션 계산 중…"
           }
         },
         "matchedError": "매치 카운트를 로드할 수 없습니다",
         "noSessionColumn": "이 스트림에는 세션 ID 컬럼(session_id 또는 gen_ai_conversation_id)이 없어 세션을 집계하거나 추정할 수 없습니다.",
-        "matchedIncomplete": "필터 조건을 완료하여 개수를 업데이트합니다.",
         "summaryTitle": "요약",
         "summaryName": "이름",
         "summaryType": "타입",
@@ -24417,7 +24418,6 @@
   "llmProviders": {
     "tabLabel": "LLM 공급자",
     "title": "LLM 공급자",
-    "subtitle": "온라인 평가용 LLM 제공자",
     "newButton": "새 공급자",
     "searchPlaceholder": "공급자 검색",
     "defaultBadge": "디폴트",
@@ -24436,14 +24436,14 @@
   "genAiAgentMapping": {
     "tabLabel": "에이전트 매핑",
     "title": "에이전트 매핑",
-    "subtitle": "텔레메트리에서 에이전트 ID, 비용 귀속, 세션 제목을 읽는 방식",
     "identity": {
       "title": "에이전트 식별 필드",
       "help": "OpenObserve가 각 에이전트의 이름을 지정하고 환경과 버전을 읽는 방식입니다. 표준 속성을 먼저 읽으며, 스팬에 해당 속성이 없으면 스팬이 가진 첫 번째 대체 필드를 사용합니다.",
       "agentName": "에이전트 이름",
       "agentId": "에이전트 ID",
       "env": "환경",
-      "version": "버전"
+      "version": "버전",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "에이전트 이름 대체 필드",
     "agentNameHelp": "gen_ai.agent.name의 대체 값으로 사용할 수신 속성입니다.",
@@ -26882,7 +26882,8 @@
       "synthetics": "Synthetics",
       "fleet": "플릿",
       "kubernetes": "쿠버네티스",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "AI 모니터링"
     },
     "pages": {
       "global": "글로벌",
@@ -26947,7 +26948,18 @@
       "securityRecord": "보안 — 레코드 열기",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "{product} 작성기",
-      "queryEditor": "쿼리 편집기"
+      "queryEditor": "쿼리 편집기",
+      "aiPrompts": "프롬프트",
+      "aiDatasets": "데이터셋",
+      "aiDatasetItems": "데이터세트 항목",
+      "aiQueues": "어노테이션 큐",
+      "aiQueueItems": "대기열 항목",
+      "aiExperiments": "실험",
+      "aiExperimentResults": "실험 결과",
+      "aiRemoteTasks": "원격 태스크",
+      "aiPage": "AI Observability",
+      "aiDrawer": "세부 정보 패널",
+      "modelPricingGaps": "가격 공백"
     },
     "actions": {
       "openCheatsheet": "키보드 단축키 치트시트 열기",
@@ -27097,7 +27109,18 @@
       "assistantOpen": "{product} 열기",
       "editorTabFocusMode": "Tab으로 편집기 밖으로 이동",
       "threadsBarOpen": "채팅 열기",
-      "homeFocusAsk": "Ask 상자에 포커스"
+      "homeFocusAsk": "Ask 상자에 포커스",
+      "aiPromptsRefresh": "목록 새로 고침",
+      "aiDatasetsRefresh": "목록 새로 고침",
+      "aiDatasetItemsRefresh": "목록 새로 고침",
+      "aiQueuesRefresh": "목록 새로 고침",
+      "aiQueueItemsRefresh": "목록 새로 고침",
+      "aiExperimentsRefresh": "목록 새로 고침",
+      "aiExperimentResultsRefresh": "목록 새로 고침",
+      "aiRemoteTasksRefresh": "목록 새로 고침",
+      "aiPageRefresh": "데이터 새로 고침",
+      "aiDrawerRefresh": "데이터 새로 고침",
+      "modelPricingGapsRefresh": "목록 새로 고침"
     }
   },
   "components": {
@@ -34549,7 +34572,8 @@
       "fallbacks": "대체 필드, 쉼표로 구분",
       "fallbacksFor": "{dim}의 대체 필드",
       "coverage": "지난 24시간 동안 값이 있는 트레이스",
-      "note": "대체 필드는 저장한 후 수집되는 스팬에 적용됩니다. 이미 저장된 스팬은 속성을 유지합니다."
+      "note": "대체 필드는 저장한 후 수집되는 스팬에 적용됩니다. 이미 저장된 스팬은 속성을 유지합니다.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "속성 매핑",
     "title": "비용 기준",
@@ -34580,16 +34604,11 @@
     },
     "users": {
       "title": "사용자",
-      "subtitle": "누가 에이전트를 사용하며 비용이 얼마인지 확인하세요",
       "stream": "스트림",
-      "agent": "에이전트",
       "search": "사용자 ID로 검색",
       "empty": "이 기간에 user.id가 있는 스팬이 없습니다",
-      "sessions": "세션",
       "sessionsCol": "세션",
       "lastSeen": "마지막 확인",
-      "count": "{n} 사용자 · 비용 기준 정렬 | {n} 사용자 · 비용 기준 정렬",
-      "capped": "비용 기준 상위 {n}명 사용자입니다. 다른 사용자를 찾으려면 검색하거나 필터를 적용하세요.",
       "loadFailed": "사용자를 불러오지 못했습니다",
       "noStream": "아직 LLM 트레이스가 없습니다",
       "noStreamHint": "LLM 앱에서 이 조직으로 트레이스를 보내면 여기에서 해당 사용자를 볼 수 있습니다.",
@@ -34600,7 +34619,6 @@
   },
   "aiBudgets": {
     "title": "예산",
-    "subtitle": "에이전트, 기능 및 사용자별 지출 한도와 게이트웨이가 적용할 수 있는 신호를 제공합니다",
     "new": "새 예산",
     "create": "예산 만들기",
     "edit": "예산 편집",
@@ -34620,7 +34638,6 @@
     "legacyEdit": "단일 알림 예산 이전에 생성되었습니다. 수정하려면 삭제하고 다시 생성하세요.",
     "empty": "아직 예산이 없습니다. 예산은 80%에서 경고하고 100%에서 신호를 보냅니다.",
     "noStream": "이 조직에는 아직 LLM 트레이스 스트림이 없습니다. 예산은 스트림에서 지출을 읽습니다. 먼저 LLM 트레이스를 전송하세요.",
-    "signalNote": "예산은 알림 하나입니다. 80%에서 경고, 100%에서 심각입니다. 게이트웨이의 웹훅(LiteLLM, Portkey)으로 지정하면 심각 시 호출을 중지합니다. OpenObserve는 호출을 차단하지 않습니다.",
     "unpriced": "이번 달에 가격이 없는 호출이 {n}건 있습니다. 어떤 예산에도 집계되지 않습니다. | 이번 달에 가격이 없는 호출이 {n}건 있습니다. 어떤 예산에도 집계되지 않습니다.",
     "name": "이름",
     "limits": "제한 대상",
@@ -34693,6 +34710,10 @@
     "summary": "폴더 {folder}에 알림 {n}개를 추가합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 설치되지 않았습니다. | 폴더 {folder}에 알림 {n}개를 추가합니다. 나머지 {waiting}개는 데이터를 기다리고 있으며 아직 설치되지 않았습니다.",
     "installed": "설치됨",
     "allInstalled": "모두 설치됨",
+    "outdated": "오래됨",
+    "update": "알림 {n}개 업데이트",
+    "installAndUpdate": "{n}개 생성, {m}개 업데이트",
+    "updatedAll": "알림 {n}개를 업데이트했습니다",
     "skipped": "{n}개는 이미 설치되어 있어 건너뜁니다. | {n}개는 이미 설치되어 있어 건너뜁니다.",
     "nothingToAdd": "실행할 수 있는 모든 알림이 이미 설치되어 있습니다. 나머지 {waiting}개는 데이터를 기다리고 있습니다.",
     "folderDescription": "ai-agents 팩의 알림",
@@ -34705,7 +34726,8 @@
       "scores": "점수를 기다립니다",
       "traceStream": "트레이스 스트림을 기다립니다",
       "evaluator": "평가자 스팬을 기다립니다",
-      "perConfig": "Quality에서 구성별로 설정"
+      "perConfig": "Quality에서 구성별로 설정",
+      "scoreRules": "정상 규칙이 있는 점수 구성을 기다리는 중"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34746,11 +34768,11 @@
       },
       "scoreDrop": {
         "title": "점수 하락",
-        "when": "점수 구성의 정상 비율이 목표치 미만으로 하락"
+        "when": "판정자가 하루 실행의 25% 넘게 실패 (실행 10회 이상)"
       },
       "evaluatorLag": {
         "title": "평가자 지연",
-        "when": "점수가 대상보다 10분 이상 늦게 도착 (p95)"
+        "when": "점수가 대상보다 30분 이상 늦게 도착 (p95)"
       }
     }
   },
@@ -34758,7 +34780,6 @@
     "title": "{agent} 평가",
     "titleAll": "트레이스 평가하기",
     "noStream": "이 조직에는 아직 LLM 트레이스 스트림이 없습니다. LLM 트레이스를 전송한 후 여기에서 평가하세요.",
-    "subtitle": "스코어러, 점수 구성, 샘플링된 작업을 생성합니다",
     "start": "평가 시작하기",
     "fullForm": "전체 작업 양식 열기",
     "what": "확인할 항목",
@@ -34796,9 +34817,11 @@
   "llmInsightsDrill": {
     "all": "전체",
     "searchPlaceholder": "스팬 필드로 트레이스를 필터링하세요. 예: gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1'. 그런 다음 Enter 키를 누르세요.",
+    "searchRemoveClause": "{clause} 제거",
     "searchApply": "적용",
     "searchClear": "필터 지우기",
     "searchFailed": "이 필터를 실행하지 못했습니다: {reason}",
+    "searchDottedField": "{field} 필드가 없습니다. {name}을(를) 사용하세요.",
     "title": "{panel} · {series}",
     "window": "{from} ~ {to}",
     "trace": "트레이스",
@@ -34806,7 +34829,7 @@
     "duration": "소요 시간",
     "empty": "이 선택과 일치하는 트레이스가 없습니다",
     "loadFailed": "일치하는 트레이스를 불러올 수 없습니다",
-    "capped": "최신 트레이스 {n}개를 표시합니다. 전체를 보려면 트레이스에서 여세요.",
+    "capped": "최신 {n}개 · {window}",
     "filterToThis": "Insights를 이 항목으로 필터링"
   },
   "requestTimeline": {
@@ -34821,6 +34844,8 @@
     "selfModel": "전부 모델 호출이었습니다.",
     "selfWork": "소요 시간은 하위 스팬이 아닌 단계 자체에 있었습니다.",
     "sameSteps": "동일한 단계 {count}개, 각 단계: {sentence}",
+    "sameStepsRange": "{step} 단계 {count}개에 {min}~{max}이(가) 걸렸습니다.",
+    "sameStepsRangeOf": "{step} 단계 {total}개 중 {count}개가 {min}~{max} 걸렸습니다.",
     "logsAndMetrics": "로그 및 메트릭",
     "locked": "상관된 로그, 메트릭 및 파드 상태에는 엔터프라이즈 라이선스가 필요합니다.",
     "lanesEmpty": "이 서비스에 대한 상관된 로그나 메트릭이 없습니다.",
@@ -34901,10 +34926,8 @@
     "clientScoreTooltip": "자체 코드에서 보고됨(클라이언트 키 {key}). 이 점수 구성의 척도를 따르며 해당 상태 정책으로 판정됩니다."
   },
   "codeScorer": {
-    "typeDialogIntro": "스코어러 유형을 선택하세요. 세 가지 모두 동등한 옵션입니다.",
     "typeTitle": "코드",
     "typeDescription": "OpenObserve 내에서 짧은 JavaScript 함수를 실행합니다. 제공자도 필요 없고 토큰 비용도 없습니다.",
-    "typeCta": "코드 작성",
     "createTitle": "새 코드 스코어러",
     "editTitle": "코드 스코어러 업데이트",
     "codeSection": "코드",
@@ -34998,7 +35021,6 @@
       }
     },
     "preview": {
-      "note": "필터, 샘플링 또는 스코어러를 변경하면 업데이트됩니다.",
       "estimating": "비용 추정 중…",
       "cannot": "비용을 추정할 수 없습니다",
       "perDay": "하루 ≈ {amount}"
@@ -35076,6 +35098,7 @@
       "partial": "부분",
       "unknown": "비용 알 수 없음",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "부분 비용입니다. {models}의 가격 정보가 없어 이 {scope}의 {tokens}개 토큰은 집계되지 않습니다.",
       "unknownTooltip": "비용을 알 수 없습니다. {models}의 가격 정보가 없어 이 {scope}의 {tokens}개 토큰에는 비용이 없습니다.",
       "scopeSession": "세션",
@@ -35089,7 +35112,8 @@
       "unpricedTooltip": "비용은 하한값입니다: {models}의 {tokens}개 토큰에 가격이 없습니다. LLM 모델 가격 책정에서 '가격 미책정' 탭을 여세요.",
       "pricedSinceTooltip": "비용은 하한값입니다: {models}의 {tokens}개 토큰은 가격이 추가되기 전에 기록되어 비용이 없습니다.",
       "unpricedWindow": "이 시간 범위에서 미가격 {tokens}개",
-      "unpricedWindowTooltip": "이 시간 범위에서 {models}의 {tokens}개 토큰에 가격이 없습니다. 이 개수는 필터를 무시하므로 필터링된 비용에 포함될 수도, 포함되지 않을 수도 있습니다. LLM 모델 가격 책정에서 미가격 탭을 여세요."
+      "unpricedWindowTooltip": "이 시간 범위에서 {models}의 {tokens}개 토큰에 가격이 없습니다. 이 개수는 필터를 무시하므로 필터링된 비용에 포함될 수도, 포함되지 않을 수도 있습니다. LLM 모델 가격 책정에서 미가격 탭을 여세요.",
+      "addPricing": "가격 추가"
     },
     "health": {
       "title": "데이터 상태",

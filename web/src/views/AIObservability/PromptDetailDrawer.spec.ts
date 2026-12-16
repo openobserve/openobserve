@@ -214,5 +214,18 @@ describe("prompt detail Playground entry", () => {
     const wrapper = mountDrawer(1, "labels", false);
     await flushPromises();
     expect(wrapper.find('[data-test="prompt-detail-playground"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="prompt-detail-create-experiment"]').exists()).toBe(false);
+  });
+
+  it("asks for an experiment on the version being viewed", async () => {
+    const wrapper = mountDrawer(1);
+    await flushPromises();
+
+    wrapper
+      .findAllComponents({ name: "OButton" })
+      .find((button) => button.attributes("data-test") === "prompt-detail-create-experiment")!
+      .vm.$emit("click");
+
+    expect(wrapper.emitted("create-experiment")?.[0]).toEqual([version(1)]);
   });
 });
