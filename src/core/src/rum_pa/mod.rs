@@ -173,7 +173,7 @@ pub enum PageOp {
 }
 
 /// The body of a settings PUT: the built-in bot switch, session rules and ignored pages.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PutAppSettings {
     pub bots: bool,

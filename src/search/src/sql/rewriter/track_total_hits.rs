@@ -15,6 +15,7 @@
 
 use std::ops::ControlFlow;
 
+use config::meta::search::TOTAL_HITS_COL_NAME;
 use sqlparser::ast::{
     Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList, FunctionArguments,
     GroupByExpr, Ident, ObjectName, ObjectNamePart, Query, Select, SelectFlavor, SelectItem,
@@ -72,7 +73,7 @@ fn count_star_item() -> SelectItem {
             within_group: vec![],
             uses_odbc_syntax: false,
         }),
-        alias: Ident::new("zo_sql_num"),
+        alias: Ident::new(TOTAL_HITS_COL_NAME),
     }
 }
 

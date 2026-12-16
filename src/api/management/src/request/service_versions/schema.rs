@@ -385,13 +385,6 @@ pub struct VerdictMetric {
     pub updated_at: i64,
 }
 
-/// `DELETE /service_versions/{version_key}`.
-#[derive(Serialize, ToSchema)]
-pub struct VersionDeleted {
-    /// False when no live version had the key.
-    pub deleted: bool,
-}
-
 /// Body of `POST /service_versions/compare`.
 #[derive(Deserialize, ToSchema)]
 pub struct VersionCompareRequest {
