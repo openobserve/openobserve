@@ -843,9 +843,14 @@ const fieldSource = useTracesFieldSource({
   onColumnsChange: async () => {
     await nextTick();
     rebuildColumns();
-    const { sortBy } = searchObj.meta.resultGrid;
-    if (sortBy && !showsColumn(sortBy, searchObj.data.stream.selectedFields)) {
-      searchResultRef.value?.changeSortBy("start_time", "desc");
+    const { resultGrid } = searchObj.meta;
+    if (
+      resultGrid.sortBy &&
+      !showsColumn(resultGrid.sortBy, searchObj.data.stream.selectedFields)
+    ) {
+      Object.assign(resultGrid, { sortBy: "start_time", sortOrder: "desc" });
+      // A trace lookup still in flight starts its own search, which reads this sort.
+      if (searchResultRef.value && !traceLookup) runQueryOnSort();
     }
   },
   onGroupByChange: (field: string) => onGroupByChange(field),
