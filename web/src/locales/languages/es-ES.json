@@ -11337,6 +11337,7 @@
       "hostmapBelow": "Por debajo de {value}",
       "hostmapAtLeast": "{value} o más",
       "hostmapTooManyGroups": "El mapa de hosts puede agrupar por un máximo de {count} campos",
+      "customQueryColumnMissing": "'{column}' no es una columna del resultado de la consulta. Quítalo o elige una columna de Campos de consulta.",
       "treemapTooManyLevels": "El mapa de árbol admite como máximo {count} niveles",
       "treemapOneQuery": "Un treemap muestra una sola medida, por lo que admite una sola consulta visible. Elimine u oculte las demás consultas.",
       "funnelOneQuery": "El embudo crea todas sus etapas a partir de una consulta. Elimina u oculta las demás consultas.",

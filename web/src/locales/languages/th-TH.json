@@ -11335,6 +11335,7 @@
       "hostmapBelow": "Below {value}",
       "hostmapAtLeast": "{value} or more",
       "hostmapTooManyGroups": "Host map can group by at most {count} fields",
+      "customQueryColumnMissing": "'{column}' ไม่ใช่คอลัมน์ในผลลัพธ์ของคิวรี ลบออกหรือเลือกคอลัมน์จาก Query Fields",
       "treemapTooManyLevels": "Treemap ซ้อนได้สูงสุด {count} ระดับ",
       "treemapOneQuery": "Treemap แสดงค่าวัดเพียงค่าเดียว จึงรับได้เพียงหนึ่งคิวรีที่มองเห็น ลบหรือซ่อนคิวรีอื่น",
       "funnelOneQuery": "ฟันเนลจะสร้างทุกขั้นจากคิวรีเดียว โปรดลบหรือซ่อนคิวรีอื่น",

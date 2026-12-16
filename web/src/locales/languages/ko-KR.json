@@ -11337,6 +11337,7 @@
       "hostmapBelow": "{value} 미만",
       "hostmapAtLeast": "{value} 이상",
       "hostmapTooManyGroups": "호스트 맵은 최대 {count}개 필드로 그룹화할 수 있습니다",
+      "customQueryColumnMissing": "'{column}'은(는) 쿼리 결과의 열이 아닙니다. 제거하거나 쿼리 필드에서 열을 선택하세요.",
       "treemapTooManyLevels": "트리맵은 최대 {count}개 수준까지 중첩할 수 있습니다",
       "treemapOneQuery": "트리맵은 하나의 측정값을 표시하므로 표시되는 쿼리는 하나만 사용할 수 있습니다. 다른 쿼리를 제거하거나 숨기세요.",
       "funnelOneQuery": "퍼널은 하나의 쿼리로 모든 단계를 구성합니다. 다른 쿼리를 제거하거나 숨기세요.",

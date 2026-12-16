@@ -11337,6 +11337,7 @@
       "hostmapBelow": "{value} altında",
       "hostmapAtLeast": "{value} veya daha fazla",
       "hostmapTooManyGroups": "Ana bilgisayar haritası en fazla {count} alana göre gruplandırabilir",
+      "customQueryColumnMissing": "'{column}' sorgu sonucunda bir sütun değil. Kaldırın veya Sorgu Alanları'ndan bir sütun seçin.",
       "treemapTooManyLevels": "Ağaç haritası en fazla {count} düzey iç içe olabilir",
       "treemapOneQuery": "Treemap tek bir ölçü gösterir, bu yüzden yalnızca bir görünür sorgu alır. Diğer sorguları kaldırın veya gizleyin.",
       "funnelOneQuery": "Huni tüm aşamalarını tek bir sorgudan oluşturur. Diğer sorguları kaldırın veya gizleyin.",
