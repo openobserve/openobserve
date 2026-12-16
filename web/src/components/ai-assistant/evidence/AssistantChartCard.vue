@@ -134,6 +134,7 @@ export interface AssistantChartCardProps {
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject } from "vue";
+import { useStore } from "vuex";
 
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
@@ -169,6 +170,7 @@ const props = withDefaults(defineProps<AssistantChartCardProps>(), {
 });
 
 const { t } = useI18nTyped();
+const store = useStore();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
 
 const live = computed(() => !!evidence && !!props.sid && !!props.query);
@@ -198,9 +200,11 @@ const groupName = computed<I18nText>(() =>
     : metaLine.value,
 );
 
-const panelSchema = computed(() =>
-  props.chart ? chartPanelSchema(props.chart, groupName.value) : null,
-);
+const panelSchema = computed(() => {
+  // The series colours are resolved palette tokens, so a theme flip must rebuild them.
+  void store?.state?.theme;
+  return props.chart ? chartPanelSchema(props.chart, groupName.value) : null;
+});
 const injectedData = computed(() =>
   props.chart ? chartInjectedData(props.chart, props.query) : null,
 );

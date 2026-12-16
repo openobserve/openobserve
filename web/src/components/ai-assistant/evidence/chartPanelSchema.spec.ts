@@ -18,6 +18,8 @@ import { describe, expect, it } from "vitest";
 import { ref } from "vue";
 
 import { boundedChartSeries } from "@/composables/assistant/evidence";
+import { MAX_CHART_POINTS } from "@/composables/assistant/pure";
+import { getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
 
 import {
@@ -83,6 +85,34 @@ const fromWire = (wire: unknown): ChartSeries => {
 
 const store = { state: { timezone: "UTC", theme: "light", zoConfig: {} } };
 
+async function convert(chart: ChartSeries) {
+  const injected = chartInjectedData(chart);
+  const result: any = await convertPanelData(
+    chartPanelSchema(chart),
+    injected.data,
+    store,
+    ref(null),
+    ref(null),
+    ref(injected.resultMetaData),
+    injected.metadata,
+    { height: "200px", width: "400px" },
+    ref([]),
+  );
+  return result.options.series.filter((line: any) => line.type === "line" && line.name);
+}
+
+const named = (...names: string[]): ChartSeries =>
+  fromWire({
+    x_unit: "us",
+    series: names.map((name, i) => ({
+      name,
+      points: [
+        [T0, i + 1],
+        [T0 + STEP, i + 2],
+      ],
+    })),
+  });
+
 describe("chartPanelSchema", () => {
   it("names each PromQL series the way a reader does, one y field per series", () => {
     const schema = chartPanelSchema(fromWire(promqlWire)) as any;
@@ -106,6 +136,22 @@ describe("chartPanelSchema", () => {
     const labels = (chartPanelSchema(chart) as any).queries[0].fields.y.map((y: any) => y.label);
     expect(labels).toEqual(["x", "x (2)"]);
   });
+
+  it("never gives a repeated label the name another series really carries", () => {
+    const labels = (chartPanelSchema(named("x", "x", "x (2)")) as any).queries[0].fields.y.map(
+      (y: any) => y.label,
+    );
+    expect(labels).toEqual(["x", "x (3)", "x (2)"]);
+  });
+
+  it.each([[["404", "503"]], [["GET", "POST", "PUT", "DELETE"]]])(
+    "draws %j in colours set apart, even when their name hashes collide",
+    async (names) => {
+      const colors = (await convert(named(...names))).map((line: any) => line.color);
+      expect(colors.every(Boolean)).toBe(true);
+      expect(new Set(colors).size).toBe(names.length);
+    },
+  );
 
   it("names the chart for screen readers without a visible title by default", () => {
     expect((chartPanelSchema(fromWire(promqlWire)) as any).title).toBe("");
@@ -136,9 +182,13 @@ describe("chartDecimals", () => {
     expect(chartDecimals(withValues(3.5, 10))).toBe(2);
   });
 
-  it("adds digits until the smallest non-zero value stays visible, up to six", () => {
+  it("adds digits until the smallest non-zero value stays visible", () => {
     expect(chartDecimals(withValues(0, 0.0034, 1.5))).toBe(4);
-    expect(chartDecimals(withValues(0.0000001, 0.0000002))).toBe(6);
+    const tiny = withValues(0.0000001, 0.0000002);
+    const shown = [1e-7, 2e-7].map(
+      (y) => getUnitValue(y, "default", "", chartDecimals(tiny)).value,
+    );
+    expect(shown).toEqual(["0.00000010", "0.00000020"]);
   });
 });
 
@@ -173,6 +223,59 @@ describe("chartInjectedData", () => {
       { ts: T0 + STEP, s0: 7, s1: 120 },
       { ts: T0 + 2 * STEP, s0: null, s1: 140 },
     ]);
+  });
+
+  it("keeps a second sample at the same time in its own row, so a spike survives", () => {
+    const [rows] = chartInjectedData(
+      fromWire({
+        x_unit: "us",
+        series: [
+          {
+            name: "v",
+            points: [
+              [T0, 100],
+              [T0, 1],
+              [T0 + STEP, 2],
+            ],
+          },
+        ],
+      }),
+    ).data;
+    expect(rows).toEqual([
+      { ts: T0, s0: 100 },
+      { ts: T0, s0: 1 },
+      { ts: T0 + STEP, s0: 2 },
+    ]);
+  });
+
+  it("draws every point of series on different timestamps as one unbroken line", async () => {
+    const lines = await convert(
+      fromWire({
+        x_unit: "us",
+        series: ["a", "b", "c"].map((name, i) => ({
+          name,
+          points: Array.from({ length: 5 }, (_, k) => [T0 + (k * 3 + i) * STEP, k + 1]),
+        })),
+      }),
+    );
+    expect(lines).toHaveLength(3);
+    for (const line of lines) {
+      expect(line.connectNulls).toBe(true);
+      expect(line.data.filter((point: [number, number | null]) => point[1] !== null)).toHaveLength(
+        5,
+      );
+    }
+  });
+
+  it("starts a capped series' axis at its data, since the server kept only the newest points", () => {
+    const end = T0 + DAY * 1e6;
+    const points = Array.from({ length: MAX_CHART_POINTS }, (_, i) => [
+      end - (MAX_CHART_POINTS - 1 - i) * STEP,
+      i,
+    ]);
+    const chart = fromWire({ x_unit: "us", series: [{ name: "v", points }] });
+    const [query] = chartInjectedData(chart, { from: T0 / 1000, to: end / 1000 }).metadata.queries;
+    expect([query.startTime, query.endTime]).toEqual([points[0][0], end]);
   });
 
   it("converts through the dashboard engine into a time axis with every series", async () => {
