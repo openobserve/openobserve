@@ -44,6 +44,7 @@ use sqlparser::{
 };
 
 use crate::sql::{
+    rewriter::track_total_hits::TrackTotalHitsVisitor,
     schema::{
         generate_schema_fields, generate_select_star_schema, has_original_column,
         without_all_values,
@@ -116,10 +117,17 @@ impl Sql {
         Self::resolve(query, org_id, stream_type, search_event_type, None).await
     }
 
-    /// The request-level rewrite, run once before the cache key and partitions are made: named
-    /// histogram zones are pinned at the request end, which a single partition does not know.
+    /// The request-level rewrite, run before the cache key and partitions are made: histogram
+    /// zones are pinned at the request end, and a total-hits search becomes its count query.
     pub fn normalize_query(query: &mut config::meta::search::Query) -> Result<(), Error> {
-        histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)
+        histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)?;
+        if query.track_total_hits {
+            histogram::rewrite_statements(&mut query.sql, |statement| {
+                let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
+                Ok(true)
+            })?;
+        }
+        Ok(())
     }
 
     async fn resolve(
@@ -186,7 +194,7 @@ impl Sql {
         let histogram_offset =
             histogram::histogram_offset(&statement, query.timezone.as_deref(), reference_time)?;
 
-        rewriter::rewrite_query(&mut statement, query);
+        rewriter::rewrite_query(&mut statement);
 
         // 5. get column name, alias, group by, order by
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
@@ -208,7 +216,6 @@ impl Sql {
 
         // check if need sort by time
         if order_by.is_empty()
-            && !query.track_total_hits
             && stream_names.len() == 1
             && group_by.is_empty()
             && !column_visitor.has_agg_function
@@ -516,6 +523,21 @@ mod tests {
         Sql::normalize_query(&mut query).unwrap();
         assert!(query.sql.contains("'+05:30'"), "{}", query.sql);
         assert_eq!(query.timezone.as_deref(), Some("+05:30"));
+    }
+
+    #[test]
+    fn normalize_query_turns_a_total_hits_search_into_its_count_once() {
+        let mut query = config::meta::search::Query {
+            sql: "SELECT a FROM t WHERE b = 1 ORDER BY _timestamp DESC".to_string(),
+            track_total_hits: true,
+            ..Default::default()
+        };
+        Sql::normalize_query(&mut query).unwrap();
+        let count = "SELECT count(*) AS zo_sql_num FROM t WHERE b = 1";
+        assert_eq!(query.sql, count);
+
+        Sql::normalize_query(&mut query).unwrap();
+        assert_eq!(query.sql, count);
     }
 
     #[test]

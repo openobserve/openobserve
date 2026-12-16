@@ -22,6 +22,9 @@ use sqlparser::ast::{
     helpers::attached_token::AttachedToken,
 };
 
+/// The column a total-hits search's count query returns its count in.
+pub const COUNT_COL_NAME: &str = "zo_sql_num";
+
 pub struct TrackTotalHitsVisitor {}
 
 impl Default for TrackTotalHitsVisitor {
@@ -72,7 +75,7 @@ fn count_star_item() -> SelectItem {
             within_group: vec![],
             uses_odbc_syntax: false,
         }),
-        alias: Ident::new("zo_sql_num"),
+        alias: Ident::new(COUNT_COL_NAME),
     }
 }
 

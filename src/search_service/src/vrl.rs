@@ -216,7 +216,7 @@ mod tests {
 
     use super::{
         SearchVrl, apply_result_array_vrl, apply_rows, compile, flatten_vrl_result,
-        is_result_array_skip_vrl,
+        is_result_array, is_result_array_skip_vrl,
     };
 
     fn run(vrl: &str, hits: Vec<json::Value>) -> Response {
@@ -377,5 +377,16 @@ mod tests {
             "#ResultArray#SkipVRL#\n. = array!(.)"
         ));
         assert!(!is_result_array_skip_vrl("just a normal query"));
+    }
+
+    #[test]
+    fn is_result_array_reads_base64_or_plain() {
+        let array = "#ResultArray#\n. = []";
+        assert!(is_result_array(Some(array)));
+        assert!(is_result_array(Some(&config::utils::base64::encode_url(
+            array
+        ))));
+        assert!(!is_result_array(Some(".a = 1")));
+        assert!(!is_result_array(None));
     }
 }

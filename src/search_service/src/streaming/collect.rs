@@ -110,7 +110,7 @@ pub(crate) async fn collect_multi(
 }
 
 /// Merges one chunk into `merged`: plain chunks append their rows in order, while a streaming aggs
-/// chunk holds every row so far and replaces the earlier rows. The scan cost adds up either way.
+/// chunk holds every row and the total so far and replaces both. The scan cost adds up either way.
 pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, streaming_aggs: bool) {
     let Some(prev) = merged.take() else {
         *merged = Some(chunk);
@@ -125,10 +125,10 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
 
     if !streaming_aggs {
         acc.hits.append(&mut other.hits);
+        acc.total = acc.hits.len();
         acc.cached_ratio = acc.cached_ratio.max(other.cached_ratio);
         acc.result_cache_ratio = acc.result_cache_ratio.max(other.result_cache_ratio);
     }
-    acc.total = acc.hits.len();
     add_cost(&mut acc, &other);
     acc.is_partial |= other.is_partial;
     merge_function_errors(&mut acc.function_error, other.function_error);
@@ -390,9 +390,14 @@ mod tests {
         partial.function_error = vec!["partition failed".to_string()];
         partial.is_partial = true;
         merge_chunk(&mut merged, partial, true);
-        merge_chunk(&mut merged, chunk(vec![json!({"cnt": 25})], 60), true);
+        let count = Response {
+            total: 25,
+            ..chunk(vec![json!({"zo_sql_num": 25})], 60)
+        };
+        merge_chunk(&mut merged, count, true);
         let res = merged.unwrap();
-        assert_eq!(res.hits, vec![json!({"cnt": 25})]);
+        assert_eq!(res.hits, vec![json!({"zo_sql_num": 25})]);
+        assert_eq!(res.total, 25);
         assert_eq!((res.scan_size, res.took), (160, 20));
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec!["partition failed"]);

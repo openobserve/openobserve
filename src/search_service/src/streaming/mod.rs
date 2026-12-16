@@ -297,9 +297,7 @@ impl<'a> PartitionedSearch<'a> {
         };
 
         vrl.apply(res, &self.input.trace_id)?;
-        if !self.input.req.query.track_total_hits {
-            res.total = res.hits.len();
-        }
+        res.total = res.hits.len();
         Ok(())
     }
 
@@ -502,6 +500,7 @@ mod tests {
                 all_streams: "logs".to_string(),
                 is_histogram_eligible: None,
                 clamp: None,
+                count_total: false,
             },
             vrl,
             row_cap,

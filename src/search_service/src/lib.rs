@@ -46,7 +46,7 @@ use std::sync::LazyLock as Lazy;
 use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
 use config::meta::{
     cluster::RoleGroup,
-    search::{Request, Response},
+    search::Response,
     sql::{OrderBy, TableReferenceExt, resolve_stream_names_with_type},
     stream::StreamType,
 };
@@ -77,13 +77,13 @@ pub async fn search(mut input: SearchInput) -> Result<Response, Error> {
     collect_chunks(input).await
 }
 
-/// The window searched partition by partition and folded into one response, unless the search
-/// needs its whole result at once.
+/// The window searched partition by partition and folded into one response; a result array VRL
+/// runs over the whole window, as partitions would run it one partition at a time.
 #[tracing::instrument(name = "service:search:search_by_partitions", skip_all)]
 pub async fn search_by_partitions(mut input: SearchInput) -> Result<Response, Error> {
-    input.mode = if needs_whole_result(&input.req) {
+    input.mode = if is_result_array(input.req.query.query_fn.as_deref()) {
         log::info!(
-            "[trace_id {}] search by partitions runs the whole window: track_total_hits or a result array VRL",
+            "[trace_id {}] search by partitions runs the whole window for a result array VRL",
             input.trace_id
         );
         SearchMode::WholeWindow
@@ -160,36 +160,4 @@ pub async fn estimate_scan_size(
             .original_size;
     }
     Ok(size as usize)
-}
-
-/// Partitions stop early and run the VRL one partition at a time, so neither a total over the
-/// window nor a VRL over the whole result array survives them.
-fn needs_whole_result(req: &Request) -> bool {
-    req.query.track_total_hits || is_result_array(req.query.query_fn.as_deref())
-}
-
-#[cfg(test)]
-mod tests {
-    use config::{meta::search::Request, utils::base64};
-
-    use super::needs_whole_result;
-
-    #[test]
-    fn a_total_or_a_result_array_vrl_needs_the_whole_result() {
-        let mut req = Request::default();
-        assert!(!needs_whole_result(&req));
-
-        req.query.query_fn = Some(base64::encode_url(".a = 1"));
-        assert!(!needs_whole_result(&req));
-
-        req.query.query_fn = Some(base64::encode_url("#ResultArray#\n. = []"));
-        assert!(needs_whole_result(&req));
-
-        req.query.query_fn = Some("#ResultArray#\n. = []".to_string());
-        assert!(needs_whole_result(&req));
-
-        req.query.query_fn = None;
-        req.query.track_total_hits = true;
-        assert!(needs_whole_result(&req));
-    }
 }

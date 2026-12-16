@@ -19,7 +19,7 @@ use config::{
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
     },
-    utils::sql::is_eligible_for_histogram,
+    utils::{json::get_int_value, sql::is_eligible_for_histogram},
 };
 
 use super::apply_range_warning;
@@ -27,6 +27,7 @@ use crate::{
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
     raw_streams::resolve_input,
+    sql::rewriter::track_total_hits::COUNT_COL_NAME,
     vrl::SearchVrl,
 };
 
@@ -53,6 +54,8 @@ impl ResolvedSearch {
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut input.req.query)?;
+        // The SQL is its count query now, so past here a total-hits search is a plain aggregate.
+        let count_total = std::mem::take(&mut input.req.query.track_total_hits);
 
         let query_fn = input.req.query.query_fn.as_deref();
         let all_streams = stream_names.join(",");
@@ -62,6 +65,7 @@ impl ResolvedSearch {
                 all_streams,
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
+                count_total,
             },
             row_cap,
         })
@@ -75,6 +79,8 @@ pub(crate) struct ChunkFinish {
     pub(crate) is_histogram_eligible: Option<bool>,
     /// The max query range's warning and the window it cut the search to; every chunk reports it.
     pub(crate) clamp: Option<(String, (i64, i64))>,
+    /// A total-hits search reports its count row as the total.
+    pub(crate) count_total: bool,
 }
 
 impl ChunkFinish {
@@ -82,6 +88,13 @@ impl ChunkFinish {
         res.is_histogram_eligible = self.is_histogram_eligible;
         if let Some((warning, window)) = &self.clamp {
             apply_range_warning(res, warning, *window);
+        }
+        if self.count_total {
+            res.total = res
+                .hits
+                .first()
+                .and_then(|row| row.get(COUNT_COL_NAME))
+                .map_or(0, |count| get_int_value(count) as usize);
         }
     }
 }
@@ -142,11 +155,33 @@ mod tests {
             all_streams: String::new(),
             is_histogram_eligible: Some(true),
             clamp: Some(("clamped".to_string(), (5, 9))),
+            count_total: false,
         };
         let mut res = Response::default();
         finish.apply(&mut res);
         assert_eq!(res.is_histogram_eligible, Some(true));
         assert!(res.is_partial);
         assert_eq!(res.new_start_time, Some(5));
+    }
+
+    #[test]
+    fn apply_reports_the_count_row_as_the_total() {
+        let finish = ChunkFinish {
+            all_streams: String::new(),
+            is_histogram_eligible: None,
+            clamp: None,
+            count_total: true,
+        };
+        let mut res = Response {
+            hits: vec![serde_json::json!({"zo_sql_num": 42})],
+            total: 1,
+            ..Default::default()
+        };
+        finish.apply(&mut res);
+        assert_eq!(res.total, 42);
+
+        let mut empty = Response::default();
+        finish.apply(&mut empty);
+        assert_eq!(empty.total, 0);
     }
 }
