@@ -254,31 +254,6 @@ pub async fn list_settings(
 }
 
 /// Create or update a setting at org level
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/v2",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingSetOrg",
-    summary = "Set organization-level setting",
-    description = "Creates or updates an organization-level setting. This setting applies to all users \
-                   in the organization unless overridden at the user level.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = SystemSettingPayload, description = "Setting to create/update", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SystemSetting),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Set org-level system setting", "category": "system"}))
-    )
-)]
 pub async fn set_org_setting(
     Path(org_id): Path<String>,
     Json(payload): Json<SystemSettingPayload>,
@@ -309,32 +284,6 @@ pub async fn set_org_setting(
 }
 
 /// Create or update a setting at user level
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/v2/user/{user_id}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingSetUser",
-    summary = "Set user-level setting",
-    description = "Creates or updates a user-level setting. This setting applies only to the specific \
-                   user and overrides org-level and system-level settings.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("user_id" = String, Path, description = "User ID"),
-    ),
-    request_body(content = SystemSettingPayload, description = "Setting to create/update", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SystemSetting),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Set user-level system setting", "category": "system"}))
-    )
-)]
 pub async fn set_user_setting(
     Path((org_id, user_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -372,32 +321,6 @@ pub async fn set_user_setting(
 }
 
 /// Delete an organization-level setting
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/settings/v2/{key}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingDeleteOrg",
-    summary = "Delete organization-level setting",
-    description = "Deletes an organization-level setting. After deletion, queries for this key will \
-                   fall back to system-level defaults.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("key" = String, Path, description = "Setting key"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete org system setting", "category": "system", "requires_confirmation": true}))
-    )
-)]
 pub async fn delete_org_setting(Path((org_id, key)): Path<(String, String)>) -> Response {
     if is_reserved_key(&key) {
         return reserved_response_for(&key);
@@ -413,33 +336,6 @@ pub async fn delete_org_setting(Path((org_id, key)): Path<(String, String)>) -> 
 }
 
 /// Delete a user-level setting
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/settings/v2/user/{user_id}/{key}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingDeleteUser",
-    summary = "Delete user-level setting",
-    description = "Deletes a user-level setting. After deletion, queries for this key will fall back \
-                   to org-level or system-level settings.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("user_id" = String, Path, description = "User ID"),
-        ("key" = String, Path, description = "Setting key"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete user system setting", "category": "system", "requires_confirmation": true}))
-    )
-)]
 pub async fn delete_user_setting(
     Path((org_id, user_id, key)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
