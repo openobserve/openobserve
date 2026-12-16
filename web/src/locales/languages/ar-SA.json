@@ -18797,6 +18797,7 @@
       "countUnavailable": "إجمالي العدد غير متاح",
       "spansColumnTooltip": "إجمالي الامتدادات في التتبع",
       "fieldValueCountsCaption": "الأعداد تمثل امتدادات تحمل هذه القيمة، في النطاق الحالي",
+      "fieldValueCountsWholeStreamCaption": "تتجاهل الأعداد الفلاتر الخاصة بك وتغطي التدفق بأكمله في النطاق الحالي",
       "errorColumn": "خطأ",
       "eventsColumn": "الأحداث",
       "eventExceptions": "{count} استثناء | {count} استثناءات",

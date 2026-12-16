@@ -18812,6 +18812,7 @@
       "countUnavailable": "Total count unavailable",
       "spansColumnTooltip": "Total spans in trace",
       "fieldValueCountsCaption": "Counts are spans with this value, in the current range",
+      "fieldValueCountsWholeStreamCaption": "Counts ignore your filters and cover the whole stream in the current range",
       "errorColumn": "Error",
       "eventsColumn": "Events",
       "eventExceptions": "{count} exception | {count} exceptions",
