@@ -88,6 +88,12 @@ describe("AssistantChartCard", () => {
     );
   });
 
+  it("gives screen readers each series with its newest value as text", () => {
+    const { wrapper } = mountCard();
+    const items = wrapper.findAll('[data-test="assistant-chart-summary"] li');
+    expect(items.map((item) => item.text())).toEqual(["checkout: 1,240", "inventory: 412"]);
+  });
+
   it("shows the PromQL in the foot and opens it in Metrics", async () => {
     const { wrapper, host } = mountCard();
     expect(wrapper.get('[data-test="assistant-chart-foot"]').text()).toContain("PromQL");
