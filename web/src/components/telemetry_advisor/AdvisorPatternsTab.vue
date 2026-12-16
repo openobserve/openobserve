@@ -75,7 +75,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           pagination="none"
           expansion="single"
           :expanded-ids="selectedKey ? [selectedKey] : []"
-          :get-row-expansion-enabled="() => false"
           :fill-height="false"
           :show-global-filter="false"
           :loading="patternsQuery.isPending.value"
@@ -86,6 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           "
           data-test="telemetry-advisor-patterns-table"
           @row-click="(row: PatternView) => open(row)"
+          @update:expanded-ids="onExpand"
         >
           <template #cell-template="{ row }">
             <span class="flex min-w-0 flex-col">
@@ -330,6 +330,12 @@ const open = (row: PatternView) => {
     startTime: row.count.start_time,
     endTime: row.count.end_time,
   });
+};
+// The expand arrow stops the row click, so it reaches open() through this event.
+const onExpand = (ids: string[]) => {
+  const key = ids[0] ?? selectedKey.value;
+  const row = patterns.value.find((p) => p.pattern_key === key);
+  if (row) open(row);
 };
 const matchedDays = computed(() => {
   const query = selected.value?.count;
