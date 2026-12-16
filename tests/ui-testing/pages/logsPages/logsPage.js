@@ -7942,10 +7942,7 @@ export class LogsPage {
         testLogger.info(`Brushed Drill down strip ${startRatio}–${endRatio}`);
     }
 
-    /**
-     * Widths of the Drill down strip's plot box and of the chart canvas drawn in it
-     * @returns {Promise<{plot: number, canvas: number}>}
-     */
+    /** Widths, in px, of the Drill down strip's plot box and of the canvas drawn in it. */
     async getDrillDownStripWidths() {
         const plot = this.page.locator(this.drillDownStripPlot);
         const plotBox = await plot.boundingBox();
@@ -7953,43 +7950,26 @@ export class LogsPage {
         return { plot: Math.round(plotBox?.width ?? 0), canvas: Math.round(canvasBox?.width ?? 0) };
     }
 
-    /**
-     * Whether the Drill down histogram canvas is as wide as its strip, within `tolerance` px
-     * @param {number} [tolerance=2]
-     * @returns {Promise<boolean>}
-     */
+    /** Whether the histogram canvas is as wide as its strip, within `tolerance` px. */
     async isDrillDownCanvasFittingStrip(tolerance = 2) {
         const { plot, canvas } = await this.getDrillDownStripWidths();
         return Math.abs(plot - canvas) <= tolerance;
     }
 
-    /**
-     * Assert the Drill down histogram canvas comes to fill its strip's width
-     * @param {string} message
-     * @param {number} [timeout=15000]
-     */
     async expectDrillDownCanvasFitsStrip(message, timeout = 15000) {
         await expect.poll(() => this.isDrillDownCanvasFittingStrip(), { message, timeout }).toBe(true);
     }
 
-    /**
-     * Assert the Drill down Selected and Baseline chips are both shown
-     */
     async expectDrillDownChipsVisible() {
         await expect(this.page.locator(this.drillDownSelectedChip), 'the brushed selection is kept').toBeVisible();
         await expect(this.page.locator(this.drillDownBaselineChip)).toBeVisible();
     }
 
-    /**
-     * Assert the clear (×) button inside the Drill down Selected chip is shown
-     */
     async expectDrillDownStripClearVisible() {
         await expect(this.page.locator(this.drillDownSelectedChip).locator(this.drillDownStripClear)).toBeVisible();
     }
 
-    /**
-     * Drag the Drill down field rail's edge to the right, as far as its limit allows
-     */
+    /** Drags the field rail's edge right until the rail's own width limit stops it. */
     async widenDrillDownRailToMax() {
         const box = await this.page.locator(this.drillDownRailSeparator).boundingBox();
         expect(box, 'Precondition: the Drill down field rail edge is shown').toBeTruthy();
@@ -8002,21 +7982,14 @@ export class LogsPage {
         await this.page.mouse.up();
     }
 
-    /**
-     * Width of the Drill down toolbar row that holds the Selected and Baseline chips
-     * @returns {Promise<number>}
-     */
+    /** Width of the toolbar that holds the chips row, which wraps below 45rem. */
     async getDrillDownToolbarWidth() {
         return await this.page.locator(this.drillDownChipsRow).evaluate(
             (row) => Math.round(row.parentElement.getBoundingClientRect().width),
         );
     }
 
-    /**
-     * Parts of the Selected and Baseline chips that are cut off: a chip narrower than its content,
-     * a visible part past the chip's edge, or a value text that does not fit
-     * @returns {Promise<string[]>}
-     */
+    /** Cut parts of the Selected and Baseline chips: overflowing content, a child past the edge, or clipped text. */
     async getDrillDownCutChipParts() {
         return await this.page.locator(`${this.drillDownSelectedChip}, ${this.drillDownBaselineChip}`).evaluateAll((chips) => {
             const cut = [];
