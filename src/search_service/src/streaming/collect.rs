@@ -32,6 +32,7 @@ use super::{
 use crate::input::SearchInput;
 
 /// Which failed query fails a whole one-shot multi search; any other leaves it partial.
+/// A permission-service outage always fails it, so missing rows never pass as a partial answer.
 #[derive(Clone, Copy, Debug)]
 pub enum FailOn {
     /// A cancelled query, which `_search_multi` answers with 429.
@@ -42,6 +43,12 @@ pub enum FailOn {
 
 impl FailOn {
     fn fails(self, failure: &QueryError) -> bool {
+        if matches!(
+            failure.error,
+            Error::ErrorCode(ErrorCodes::AuthzUnavailable(_))
+        ) {
+            return true;
+        }
         match self {
             Self::Cancel => matches!(
                 failure.error,
@@ -366,6 +373,11 @@ mod tests {
         };
         assert!(FailOn::Cancel.fails(&cancelled) && !FailOn::Cancel.fails(&broke));
         assert!(FailOn::FirstQuery.fails(&broke) && !FailOn::FirstQuery.fails(&cancelled));
+        let outage = QueryError {
+            query_index: 1,
+            error: Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".to_string())),
+        };
+        assert!(FailOn::Cancel.fails(&outage) && FailOn::FirstQuery.fails(&outage));
     }
 
     #[test]

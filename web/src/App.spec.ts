@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { nextTick } from "vue";
 import { mount, VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "@/App.vue";
+import { applyCurrentTheme } from "@/utils/themeManager";
 
 // Mock localStorage
 const mockLocalStorage = {
@@ -14,6 +16,11 @@ const mockLocalStorage = {
 Object.defineProperty(window, "localStorage", {
   value: mockLocalStorage,
 });
+
+// Spy on theme application so the org-settings watcher can be asserted
+vi.mock("@/utils/themeManager", () => ({
+  applyCurrentTheme: vi.fn(),
+}));
 
 // Mock aws-exports
 vi.mock("@/aws-exports", () => ({
@@ -301,6 +308,59 @@ describe("App.vue", () => {
       });
 
       expect(wrapper.props()).toEqual({});
+    });
+  });
+
+  describe("Org theme colors", () => {
+    const mountApp = () =>
+      mount(App, {
+        global: {
+          plugins: [store, router],
+          stubs: { "router-view": true },
+        },
+      });
+
+    it("reapplies the theme once the org theme colors are loaded", async () => {
+      wrapper = mountApp();
+      vi.mocked(applyCurrentTheme).mockClear();
+
+      store.state.organizationData.organizationSettings = {
+        light_mode_theme_color: "#F9CD1C",
+        dark_mode_theme_color: "#F9CD1C",
+      };
+      await nextTick();
+
+      expect(applyCurrentTheme).toHaveBeenCalledTimes(1);
+      expect(applyCurrentTheme).toHaveBeenCalledWith(store);
+    });
+
+    it("does not override a live preview from General Settings", async () => {
+      wrapper = mountApp();
+      vi.mocked(applyCurrentTheme).mockClear();
+
+      store.state.tempThemeColors.light = "#123456";
+      store.state.organizationData.organizationSettings = {
+        light_mode_theme_color: "#F9CD1C",
+      };
+      await nextTick();
+
+      expect(applyCurrentTheme).not.toHaveBeenCalled();
+    });
+
+    it("ignores org settings changes that leave the theme colors untouched", async () => {
+      store.state.organizationData.organizationSettings = {
+        light_mode_theme_color: "#F9CD1C",
+      };
+      wrapper = mountApp();
+      vi.mocked(applyCurrentTheme).mockClear();
+
+      store.state.organizationData.organizationSettings = {
+        light_mode_theme_color: "#F9CD1C",
+        scrape_interval: 30,
+      };
+      await nextTick();
+
+      expect(applyCurrentTheme).not.toHaveBeenCalled();
     });
   });
 });

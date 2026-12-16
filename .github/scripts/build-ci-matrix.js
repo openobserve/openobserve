@@ -25,7 +25,7 @@
  * listed. ENT never re-lists shared specs — its overlay (ci_matrix.ent.json) carries
  * only the delta, so a spec added to OSS flows into ENT automatically:
  *   { "append": { "<testfolder>": ["extra.spec.js", ...] },   // add ENT-only specs to a shared shard
- *     "shards": [ {testfolder,actual_folder,browser,run_files} ], // whole ENT-only shards (Workflows, SDR…)
+ *     "shards": [ {testfolder,actual_folder,browser,run_files} ], // whole ENT-only shards (SDR…)
  *     "disabled": { "<testfolder>": [{file,reason}, ...] } }   // specs ENT turns off, base ones too
  *
  * DISABLING A SPEC (JSON has no // comments): don't delete it — move it into a
@@ -237,7 +237,7 @@ if (overlayPath) {
     }
   }
 
-  // shards: whole enterprise-only shards (Workflows, SDR-Logs, SDR-Traces, …).
+  // shards: whole enterprise-only shards (SDR-Logs, SDR-Traces, …).
   for (const shard of overlay.shards || []) {
     if (byFolder.has(shard.testfolder)) {
       die(`overlay shard "${shard.testfolder}" collides with a base shard — use "append" instead`);

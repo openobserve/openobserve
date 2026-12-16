@@ -46,6 +46,7 @@ use openobserve_api_management::request::{
     public_rate_limit::{Counters, UNKNOWN_IP, oauth_too_many_requests},
 };
 use openobserve_core::{
+    authz::unavailable::{SITE_PERMISSION_CHECK, list_unavailable, unavailable_response},
     mcp_oauth::{
         self, Refusal,
         authorize::{self, AuthorizeQuery, Client, Outcome},
@@ -311,7 +312,7 @@ pub async fn requests(
         }
         Ok(Prepared::SignedOut) => oauth_error(StatusCode::UNAUTHORIZED, "session"),
         Ok(Prepared::Refused(refused)) => refusal(refused),
-        Err(e) => unavailable(e),
+        Err(e) => failed(e),
     }
 }
 
@@ -392,7 +393,7 @@ pub async fn consent(
                     consent::record_refusal(ctx, &claims, refused, ip).await;
                     not_allowed_page(refused)
                 }
-                Err(e) => unavailable(e),
+                Err(e) => failed(e),
             }
         }
         Some("cancel") => match consent::cancel(ctx, &claims, ip).await {
@@ -479,7 +480,7 @@ pub async fn token(
     match outcome {
         Ok(Ok(pair)) => Json(pair).into_response(),
         Ok(Err(e)) => oauth_error(StatusCode::BAD_REQUEST, e.code()),
-        Err(e) => unavailable(e),
+        Err(e) => failed(e),
     }
 }
 
@@ -521,7 +522,7 @@ pub async fn revoke(
     match token::revoke(ctx, ip, &token, &client_id).await {
         Ok(Ok(())) => StatusCode::OK.into_response(),
         Ok(Err(e)) => oauth_error(StatusCode::BAD_REQUEST, e.code()),
-        Err(e) => unavailable(e),
+        Err(e) => failed(e),
     }
 }
 
@@ -779,6 +780,14 @@ fn unavailable(e: impl std::fmt::Display) -> Response {
     MCP_OAUTH_STORE_UNAVAILABLE_TOTAL.inc();
     log::error!("[MCP_OAUTH] store unavailable: {e}");
     busy()
+}
+
+/// An OpenFGA outage answers with the authz 503 headers; any other error is a store outage.
+fn failed(e: anyhow::Error) -> Response {
+    match list_unavailable(&e) {
+        Some(outage) => unavailable_response(SITE_PERMISSION_CHECK, outage),
+        None => unavailable(e),
+    }
 }
 
 fn with_retry_after(mut response: Response) -> Response {

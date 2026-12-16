@@ -425,6 +425,15 @@ async function searchLogs(page, org, sql) {
   return body.hits || [];
 }
 
+/** Number of series the PromQL instant query `metric` returns in `org` (0 while it is not queryable). */
+async function countMetricSeries(page, org, metric) {
+  const res = await page.request.get(
+    `${BASE}/api/${org}/prometheus/api/v1/query?query=${metric}`,
+    { headers: getAuthHeaders() },
+  );
+  return ((await res.json().catch(() => ({})))?.data?.result ?? []).length;
+}
+
 /** Build `SELECT * FROM "stream" WHERE f1='v1' AND ...` from a filters map. */
 function sqlForFilters(stream, filters) {
   const where = Object.entries(filters)
@@ -457,6 +466,7 @@ module.exports = {
   seedDetectionRuleCandidates,
   deleteLogStream,
   ingestMetrics,
+  countMetricSeries,
   ingestTraces,
   listServices,
   correlate,
