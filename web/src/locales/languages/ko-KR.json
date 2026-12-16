@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "이 인시던트는 케이스 {case}에서 에스컬레이션되었습니다. 분석과 대응은 해당 케이스에서 가져오므로, 그곳에서 수행한 작업이 여기에 표시됩니다.",
+          "linked": "케이스 {case}이(가) 이 인시던트에 연결되어 있습니다. 해당 케이스의 대응은 이 인시던트 자체 실행 옆에 표시됩니다. 이 페이지의 분석은 이 인시던트 자체의 것입니다.",
+          "theCase": "보안 케이스",
+          "open": "케이스 열기",
+          "loading": "케이스 분석을 불러오는 중…",
+          "failed": "케이스 분석을 불러올 수 없습니다.",
+          "sourceLoading": "분석을 불러오는 중…",
+          "sourceFailed": "보안 케이스가 이 인시던트를 열었는지 확인할 수 없어 분석이 표시되지 않습니다."
+        },
         "reanalyzingFresh": "처음부터 재분석하는 중…",
         "reanalyzingBuildOnPrevious": "이전 보고서를 기반으로 작성하는 중…",
         "resumingFrom": "“{step}”부터 재개 중…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "조사 스레드",
         "live": "실시간",
+        "fromCase": "케이스에서",
+        "fromCaseNote": "이 분석은 해당 케이스의 것입니다. 이에 대해 질문하거나 다시 분석하려면 케이스를 여세요.",
         "saved": "저장됨",
         "stepCount": "{count}단계 | {count}단계",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "기간",
         "servicesLabel": "서비스",
         "inThisIncident": "이 인시던트에서",
+        "inThisCase": "이 케이스에서",
         "firedOnce": "1회 발생",
         "span": "{start} ~ {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "검사 결과가 더 나쁩니다. 승인된 단계를 되돌리는 변경을 제안하세요.",
       "planChanged": "계획이 변경되었습니다. 다시 검토하세요.",
       "approveFailed": "승인을 저장하지 못했습니다. 다시 시도하세요.",
+      "keepBlockingStopped": "승인되었습니다. 자동 차단이 동시에 중지되었으므로 이후 IP는 승인을 요청하게 됩니다.",
       "declineFailed": "요청을 거절하지 못했습니다. 다시 시도하세요.",
       "cancelFailed": "실행을 취소하지 못했습니다. 다시 시도하세요.",
       "replanFailed": "새 계획을 요청하지 못했습니다. 다시 시도하세요.",
@@ -38359,7 +38373,12 @@
       "onRunPage": "승인은 OpenObserve의 실행 페이지에 표시됩니다. Slack에서도 받으려면 Slack을 설정하세요.",
       "lapsesAt": "{time}에 만료",
       "lapsesOn": "{time}에 만료",
+      "lapsesLeft": "{when} · {left} 남음",
       "decline": "거절",
+      "declineReasonLabel": "왜 거절하나요?",
+      "declineReasonPlaceholder": "대신 어떤 일이 일어나야 하는지, 또는 변경이 필요 없는 이유",
+      "declineReasonTimeline": "이유를 입력하세요. 타임라인에 기록됩니다.",
+      "declineReasonRequired": "이유를 입력하세요.",
       "askDifferent": "다른 계획 요청",
       "approve": "승인하고 진행",
       "noteLabel": "새 계획은 무엇을 다르게 해야 하나요?",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "해당 실행 보기 | 최신 실행 보기",
       "heldWhilePlanning": "조사하는 동안 변경을 시도하여 해당 호출이 보류되었고 실행되지 않았습니다: {tools}. | 조사하는 동안 변경 {count}건을 시도하여 해당 호출이 보류되었고 실행되지 않았습니다: {tools}.",
       "declined": "이 요청은 거절되었습니다. 아무것도 변경되지 않았습니다.",
+      "declinedReason": "입력된 이유: {reason}",
       "correctPlan": "이 계획 수정",
       "partialFix": "부분 수정",
       "partialFixLeaves": "미완료 항목: {text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCP",
         "startsFrom": "시작 기준",
         "approval": "승인",
-        "savedBy": "저장한 사람"
+        "savedBy": "저장한 사람",
+        "standing": "상시 승인"
       },
       "kind": {
         "person": "사람이 시작함"
@@ -38600,6 +38621,127 @@
       "run": "실행",
       "runLocked": "{run}은(는) 이 인시던트의 실시간 실행입니다. 실행이 끝나면 새 실행을 시작할 수 있습니다.",
       "empty": "이 인시던트에서는 AutoResolve가 실행된 적이 없으며, 해당 알림에 대해 저장된 AutoResolve도 없습니다."
+    },
+    "response": {
+      "case": {
+        "note": "케이스당 한 번에 하나의 실행만 가능합니다. 변경하기 전에 먼저 확인합니다.",
+        "newRun": "이 케이스에 대한 새 실행",
+        "loadFailed": "이 케이스의 AutoResolve를 불러올 수 없습니다.",
+        "runLocked": "{run}은(는) 이 케이스의 실시간 실행입니다. 이 실행이 끝나면 새 실행을 시작할 수 있습니다.",
+        "related": "이 케이스의 탐지에 대해 저장된 AutoResolve",
+        "emptyTitle": "이 케이스의 탐지에 대한 AutoResolve가 없습니다.",
+        "empty": "AutoResolve는 탐지가 발생할 때 원인을 찾고, 변경하기 전에 먼저 확인합니다. 여기에서 대응을 받으려면 탐지에 하나를 연결하세요."
+      },
+      "noAccess": "이 케이스의 대응을 볼 수 없습니다. 관리자에게 AutoResolve 보기 권한을 요청하세요.",
+      "sharedNote": "보안 케이스와 공유됩니다. 한 번에 하나의 실시간 실행만 가능합니다. 변경하기 전에 먼저 확인합니다.",
+      "linkedCase": "케이스 {case}에서",
+      "attach": "하나 연결",
+      "moreDetections": "외 {n}개 탐지 | 외 {n}개 탐지",
+      "noun": {
+        "ip": "IP | IP",
+        "user": "사용자 | 사용자",
+        "host": "호스트 | 호스트",
+        "other": "주소 또는 사용자 | 주소 및 사용자"
+      },
+      "keep": {
+        "label": "또한 열린 모든 케이스에서 새 {nouns}도 같은 방식으로 묻지 않고 {verb}합니다.",
+        "hint": "동일한 {mcp} 도구 및 대상 · 중지할 때까지",
+        "verb": "처리"
+      },
+      "status": {
+        "proposed": "승인 대기 중",
+        "approved": "승인됨",
+        "submitted": "변경 제출됨 · 실행 확인 대기 중",
+        "blocked": "차단됨 · {ago} 전",
+        "declined": "거절됨",
+        "failed": "실패",
+        "elsewhere": "케이스 {title}에서 차단됨",
+        "elsewhereHeld": "케이스 {title}에서 처리 중 · {state}",
+        "elsewhereHandled": "케이스 {title}에서 처리 중",
+        "held": {
+          "waiting": "승인 대기 중",
+          "planning": "계획 중",
+          "submitted": "변경 제출됨"
+        },
+        "skipped": "건너뜀 · 허용 목록 {list}에 있음",
+        "viewRun": "실행 보기",
+        "unblock": "차단 해제"
+      },
+      "entitiesTitle": "응답에 포함된 주소와 사용자",
+      "notInResponse": "이 케이스의 다른 항목 {n}개에 아직 응답이 없습니다. | 이 케이스의 다른 항목 {n}개에 아직 응답이 없습니다.",
+      "elsewhereOne": "{value}에는 응답이 필요하지 않습니다",
+      "elsewhereWhy": "케이스 {case}에서 {time}에 차단되었습니다. 이 케이스에서의 발생은 그 이전의 것이므로 여기서는 제안된 것이 없습니다. 차단 이후의 새로운 공격은 다시 확인됩니다.",
+      "elsewhereMany": "{n}개의 {nouns}에는 응답이 필요하지 않습니다 | {n}개의 {nouns}에는 응답이 필요하지 않습니다",
+      "elsewhereManyWhy": "각각 다른 케이스에서 차단되었고, 여기서의 발생은 해당 차단 이전의 것이므로 여기서는 제안된 것이 없습니다. 차단 이후의 새로운 공격은 다시 확인됩니다.",
+      "earlierRuns": "이전 실행",
+      "skippedOne": "{value} 건너뜀 · 허용 목록 {list}에 있음",
+      "skippedWhy": "응답은 조직 허용 목록에 있는 항목을 제외하므로 해당 항목에 대한 실행이 시작되지 않았습니다. 차단되도록 하려면 해당 허용 목록에서 제거하세요. | 응답은 조직 허용 목록에 있는 항목을 제외하므로 해당 항목에 대한 실행이 시작되지 않았습니다. 차단되도록 하려면 해당 허용 목록에서 제거하세요.",
+      "openAllowlists": "허용 목록 열기",
+      "noRun": "실행 없음",
+      "linkedNote": "이 인시던트의 실행 및 연결된 케이스의 응답 | 이 인시던트의 실행 및 연결된 케이스의 응답",
+      "linkedEmpty": "이 케이스에는 아직 AutoResolve 실행이 없습니다.",
+      "thisIncident": "이 인시던트",
+      "skippedMany": "{n}개의 주소 또는 사용자 건너뜀 · 허용 목록에 있음 | {n}개의 주소 또는 사용자 건너뜀 · 허용 목록에 있음",
+      "run": {
+        "standingReason": "승인 필요: {reason}",
+        "folds": "새 항목이 도착하여 계획이 한 번 업데이트됨 | 새 항목이 도착하여 계획이 {n}번 업데이트됨",
+        "covers": "{n}개의 {nouns} 포함: {values} | {n}개의 {nouns} 포함: {values}",
+        "actsOn": "{n}개의 {nouns}에 조치함 | {n}개의 {nouns}에 조치함",
+        "actsOnWarning": "이 계획은 아래에 표시된 {n}개의 {nouns}에도 조치합니다. 승인하면 해당 항목도 변경됩니다. | 이 계획은 아래에 표시된 {n}개의 {nouns}에도 조치합니다. 승인하면 해당 항목도 변경됩니다.",
+        "targetsUnchecked": "대상을 확인할 수 없습니다. 사람이 거부, 차단 해제 또는 허용 목록에 추가한 엔터티는 표시되지 않으므로 승인하기 전에 단계를 읽어 보세요.",
+        "started": "{by} · {ago} 전에 시작됨",
+        "steps": "단계",
+        "approvedBy": "승인자: {name}",
+        "nothingChanged": "변경된 사항이 없습니다.",
+        "startAgain": "다시 시작"
+      },
+      "standing": {
+        "title": "새 {nouns} 자동 차단 중 · {by} 승인 · {count}",
+        "scope": "모든 열린 케이스에서 동일한 {mcp} 도구와 대상에 적용되며, 누군가 중지할 때까지 유지됩니다.",
+        "blocked": "{n}개의 {nouns} 차단됨 | {n}개의 {nouns} 차단됨",
+        "noneYet": "아직 차단된 {nouns} 없음",
+        "listTitle": "모든 열린 케이스에서 새 {nouns}을(를) 같은 방식으로 차단",
+        "grantLine": "{mcp} · 도구: {tool} · 대상: {target} · {at}에 {by} 승인 · {count}",
+        "stop": "중지",
+        "stopAll": "모든 케이스에서 중지",
+        "confirmTitle": "모든 케이스에서 새 {nouns}의 자동 차단을 중지하시겠습니까?",
+        "confirmBody": "이 작업은 이 케이스만이 아니라 모든 열린 케이스에서 중지합니다. 이후에는 새 차단이 시작되지 않으며, 이미 승인된 차단은 완료됩니다. 이미 차단된 항목은 계속 차단된 상태로 유지됩니다.",
+        "stopFailed": "자동 차단을 중지할 수 없습니다."
+      },
+      "target": {
+        "declined": "사람이 거부함",
+        "unblocked": "사람이 차단 해제함",
+        "allowlisted": "허용 목록 {list}에 있음",
+        "elsewhere": "케이스 {title}에 보류됨",
+        "blocked": "케이스 {title}에서 이미 차단됨",
+        "other": "이 실행에 주어진 대상이 아님"
+      },
+      "unblock": {
+        "title": "{value}의 차단을 해제하시겠습니까?",
+        "body": "{value}은(는) 이제 \"Unblocked by AutoResolve\" 허용 목록에 추가되므로 다시는 자동으로 차단되지 않습니다. 그런 다음 AutoResolve가 차단을 제거하는 변경을 계획하고, 해당 변경을 승인할 수 있는 사람이 다른 변경과 마찬가지로 이를 승인합니다.",
+        "reason": "차단 해제 이유",
+        "undo": "다시 차단되도록 하려면 보안 › 탐지 › 튜닝에서 해당 허용 목록에서 제거하세요.",
+        "start": "차단 해제 시작",
+        "failed": "차단 해제를 시작할 수 없습니다."
+      },
+      "event": {
+        "proposed": "{values}에 대한 대응이 제안되었습니다",
+        "proposedNone": "대응이 제안되었습니다",
+        "approved": "대응이 {by}에 의해 승인되었습니다",
+        "autoApproved": "{by}의 상시 승인에 따라 대응이 자동 승인되었습니다",
+        "declined": "대응이 {by}에 의해 거절되었습니다",
+        "declinedWithReason": "대응이 {by}에 의해 거절되었습니다: “{reason}”",
+        "caseClosed": "대응 거절됨: 케이스 종료됨",
+        "lapsed": "대응이 만료되었습니다: 제때 승인한 사람이 없습니다",
+        "stopped": "자동 차단이 {by}에 의해 중지되었습니다",
+        "skipped": "건너뜀 {values} · 허용 목록 {list}에 포함됨",
+        "failed": "{values}에 대한 대응이 실패했습니다",
+        "failedNone": "대응이 실패했습니다",
+        "worked": "{values} 차단됨",
+        "workedNone": "대응이 성공했습니다",
+        "ended": "대응이 종료되었습니다",
+        "covers": "{n} {nouns} 포함 | {n} {nouns} 포함"
+      }
     }
   },
   "autoInvestigate": {

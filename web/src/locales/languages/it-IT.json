@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "Questo incidente è stato escalato dal caso {case}. L'analisi e le risposte provengono dal caso, quindi il lavoro svolto lì viene mostrato qui.",
+          "linked": "Il caso {case} è collegato a questo incidente. La sua risposta viene mostrata qui accanto alle esecuzioni di questo incidente; l'analisi in questa pagina è quella di questo incidente.",
+          "theCase": "un caso di sicurezza",
+          "open": "Apri caso",
+          "loading": "Caricamento dell'analisi del caso…",
+          "failed": "Non è stato possibile caricare l'analisi del caso.",
+          "sourceLoading": "Caricamento dell'analisi…",
+          "sourceFailed": "Non è stato possibile verificare se un caso di sicurezza ha aperto questo incidente, quindi non viene mostrata alcuna analisi."
+        },
         "reanalyzingFresh": "Rianalisi da zero…",
         "reanalyzingBuildOnPrevious": "Analisi basata sul report precedente…",
         "resumingFrom": "Ripresa da “{step}”…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "Thread di indagine",
         "live": "Live",
+        "fromCase": "Dal caso",
+        "fromCaseNote": "Questa analisi appartiene al caso. Apri il caso per fare domande o ripetere l'analisi.",
         "saved": "Salvato",
         "stepCount": "{count} passaggio | {count} passaggi",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "Finestra",
         "servicesLabel": "Servizi",
         "inThisIncident": "In questo incidente",
+        "inThisCase": "In questo caso",
         "firedOnce": "Attivato una volta",
         "span": "da {start} a {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "Il controllo indica un peggioramento. Proponi una modifica che annulli i passaggi approvati.",
       "planChanged": "Il piano è cambiato; controllalo di nuovo",
       "approveFailed": "Impossibile salvare l'approvazione. Riprova.",
+      "keepBlockingStopped": "Approvato. Il blocco automatico è stato interrotto nello stesso momento, quindi gli IP successivi richiederanno approvazione.",
       "declineFailed": "Impossibile rifiutare la richiesta. Riprova.",
       "cancelFailed": "Impossibile annullare l'esecuzione. Riprova.",
       "replanFailed": "Impossibile richiedere un nuovo piano. Riprova.",
@@ -38359,7 +38373,12 @@
       "onRunPage": "Le approvazioni vengono mostrate nella pagina dell'esecuzione in OpenObserve. Configura Slack per riceverle anche in Slack.",
       "lapsesAt": "Scade alle {time}",
       "lapsesOn": "Scade il {time}",
+      "lapsesLeft": "{when} · {left} rimanenti",
       "decline": "Rifiuta",
+      "declineReasonLabel": "Perché rifiutare?",
+      "declineReasonPlaceholder": "Cosa dovrebbe succedere invece, o perché non è necessaria alcuna modifica",
+      "declineReasonTimeline": "Indica un motivo. Verrà aggiunto alla cronologia.",
+      "declineReasonRequired": "Indica un motivo.",
       "askDifferent": "Chiedi un piano diverso",
       "approve": "Approva e procedi",
       "noteLabel": "Cosa dovrebbe fare diversamente il nuovo piano?",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "Visualizza quell'esecuzione | Visualizza l'esecuzione più recente",
       "heldWhilePlanning": "Durante l'analisi ha provato una modifica, quindi quella chiamata è stata trattenuta e non eseguita: {tools}. | Durante l'analisi ha provato {count} modifiche, quindi quelle chiamate sono state trattenute e non eseguite: {tools}.",
       "declined": "Questa richiesta è stata rifiutata. Non è stato modificato nulla.",
+      "declinedReason": "Motivo indicato: {reason}",
       "correctPlan": "Correggi questo piano",
       "partialFix": "Correzione parziale",
       "partialFixLeaves": "Lascia da fare: {text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCP",
         "startsFrom": "Si avvia da",
         "approval": "Approvazione",
-        "savedBy": "Salvato da"
+        "savedBy": "Salvato da",
+        "standing": "Approvazioni permanenti"
       },
       "kind": {
         "person": "Una persona lo avvia"
@@ -38600,6 +38621,127 @@
       "run": "Esecuzione",
       "runLocked": "{run} è l'esecuzione live di questo incidente. Una nuova esecuzione può iniziare quando termina.",
       "empty": "Nessun AutoResolve è stato eseguito su questo incidente e nessuno è salvato per i suoi avvisi."
+    },
+    "response": {
+      "case": {
+        "note": "Una sola esecuzione per caso alla volta. Chiede prima di modificare qualsiasi cosa.",
+        "newRun": "Nuova esecuzione per questo caso",
+        "loadFailed": "Non è stato possibile caricare AutoResolve per questo caso.",
+        "runLocked": "{run} è l'esecuzione live di questo caso. Una nuova esecuzione può iniziare quando termina.",
+        "related": "AutoResolve salvati per i rilevamenti di questo caso",
+        "emptyTitle": "Nessun AutoResolve sui rilevamenti di questo caso.",
+        "empty": "AutoResolve cerca la causa quando scatta un rilevamento e chiede prima di modificare qualsiasi cosa. Collegane uno a un rilevamento per ottenere risposte qui."
+      },
+      "noAccess": "Non puoi visualizzare le risposte per questo caso. Chiedi a un amministratore l'accesso in visualizzazione ad AutoResolve.",
+      "sharedNote": "Condiviso con il caso di sicurezza. Una sola esecuzione live alla volta. Chiede prima di modificare qualsiasi cosa.",
+      "linkedCase": "Dal caso {case}",
+      "attach": "Collegane uno",
+      "moreDetections": "e {n} altro rilevamento | e {n} altri rilevamenti",
+      "noun": {
+        "ip": "IP | IP",
+        "user": "utente | utenti",
+        "host": "host | host",
+        "other": "indirizzo o utente | indirizzi e utenti"
+      },
+      "keep": {
+        "label": "Inoltre, {verb} nuovi {nouns} allo stesso modo su qualsiasi caso aperto, senza chiedere",
+        "hint": "Stesso strumento {mcp} e stesso target · finché non lo interrompi",
+        "verb": "gestisci"
+      },
+      "status": {
+        "proposed": "In attesa di approvazione",
+        "approved": "Approvato",
+        "submitted": "Modifica inviata · in attesa del controllo dell'esecuzione",
+        "blocked": "Bloccato · {ago} fa",
+        "declined": "Rifiutato",
+        "failed": "Non riuscito",
+        "elsewhere": "Bloccato nel caso {title}",
+        "elsewhereHeld": "In gestione nel caso {title} · {state}",
+        "elsewhereHandled": "In gestione nel caso {title}",
+        "held": {
+          "waiting": "in attesa di approvazione",
+          "planning": "pianificazione",
+          "submitted": "modifica inviata"
+        },
+        "skipped": "Saltato · in allowlist {list}",
+        "viewRun": "Visualizza esecuzione",
+        "unblock": "Sblocca"
+      },
+      "entitiesTitle": "Indirizzi e utenti nelle risposte",
+      "notInResponse": "{n} altra voce in questo caso non ha ancora una risposta. | {n} altre voci in questo caso non hanno ancora una risposta.",
+      "elsewhereOne": "Nessuna risposta necessaria per {value}",
+      "elsewhereWhy": "È stato bloccato a {time} nel caso {case}. Le sue attivazioni in questo caso sono precedenti a quel momento, quindi qui non è stato proposto nulla. I nuovi attacchi successivi al blocco verranno controllati di nuovo.",
+      "elsewhereMany": "Nessuna risposta necessaria per {n} {nouns} | Nessuna risposta necessaria per {n} {nouns}",
+      "elsewhereManyWhy": "Ciascuno è stato bloccato in un altro caso e le sue attivazioni qui sono precedenti a quel blocco, quindi qui non è stato proposto nulla. I nuovi attacchi successivi a un blocco verranno controllati di nuovo.",
+      "earlierRuns": "Esecuzioni precedenti",
+      "skippedOne": "Saltato {value} · in allowlist {list}",
+      "skippedWhy": "Le risposte escludono le voci presenti in una allowlist dell'organizzazione, quindi non è stata avviata alcuna esecuzione per essa. Per consentirne il blocco, rimuovila da quella allowlist. | Le risposte escludono le voci presenti in una allowlist dell'organizzazione, quindi non è stata avviata alcuna esecuzione per esse. Per consentirne il blocco, rimuovile da quelle allowlist.",
+      "openAllowlists": "Apri le allowlist",
+      "noRun": "Nessuna esecuzione",
+      "linkedNote": "Le esecuzioni di questo incidente e la risposta del relativo caso collegato | Le esecuzioni di questo incidente e le risposte dei relativi casi collegati",
+      "linkedEmpty": "Ancora nessuna esecuzione di AutoResolve su questo caso.",
+      "thisIncident": "Questo incidente",
+      "skippedMany": "Saltato {n} indirizzo o utente · in allowlist | Saltati {n} indirizzi e utenti · in allowlist",
+      "run": {
+        "standingReason": "Richiede approvazione: {reason}",
+        "folds": "Piano aggiornato una volta con nuovi arrivi | Piano aggiornato {n} volte con nuovi arrivi",
+        "covers": "Copre {n} {nouns}: {values} | Copre {n} {nouns}: {values}",
+        "actsOn": "Agisce su {n} {nouns} | Agisce su {n} {nouns}",
+        "actsOnWarning": "Questo piano agisce anche su {n} {nouns} contrassegnato di seguito. L'approvazione modifica anche quello. | Questo piano agisce anche su {n} {nouns} contrassegnati di seguito. L'approvazione modifica anche quelli.",
+        "targetsUnchecked": "Non è stato possibile verificare i target. Le entità rifiutate, sbloccate o inserite in allowlist da una persona non sono contrassegnate, quindi leggi i passaggi prima di approvare.",
+        "started": "{by} · avviata {ago} fa",
+        "steps": "Passaggi",
+        "approvedBy": "Approvato da {name}",
+        "nothingChanged": "Non è stato modificato nulla.",
+        "startAgain": "Avvia di nuovo"
+      },
+      "standing": {
+        "title": "Blocco automatico di nuovi {nouns} · approvato da {by} · {count}",
+        "scope": "Stesso strumento {mcp} e stesso target, su qualsiasi caso aperto, finché qualcuno non lo interrompe.",
+        "blocked": "{n} {nouns} bloccati | {n} {nouns} bloccati",
+        "noneYet": "ancora nessun blocco per {nouns}",
+        "listTitle": "Blocca nuovi {nouns} allo stesso modo su qualsiasi caso aperto",
+        "grantLine": "{mcp} · strumento: {tool} · target: {target} · approvato da {by} il {at} · {count}",
+        "stop": "Interrompi",
+        "stopAll": "Interrompi per tutti i casi",
+        "confirmTitle": "Interrompere il blocco automatico di nuovi {nouns} per tutti i casi?",
+        "confirmBody": "Questo lo interrompe su tutti i casi aperti, non solo su questo. Dopo non verrà avviato alcun nuovo blocco; uno già approvato termina. Quelli già bloccati restano bloccati.",
+        "stopFailed": "Non è stato possibile interrompere il blocco automatico."
+      },
+      "target": {
+        "declined": "Rifiutato da una persona",
+        "unblocked": "Sbloccato da una persona",
+        "allowlisted": "In allowlist {list}",
+        "elsewhere": "Trattenuto nel caso {title}",
+        "blocked": "Già bloccato nel caso {title}",
+        "other": "Non è tra gli elementi forniti a questa esecuzione"
+      },
+      "unblock": {
+        "title": "Sbloccare {value}?",
+        "body": "{value} viene aggiunto ora alla allowlist \"Unblocked by AutoResolve\", così non verrà mai più bloccato automaticamente. AutoResolve pianifica quindi la modifica che rimuove il blocco e chi può approvare tale modifica la approva, come qualsiasi modifica.",
+        "reason": "Perché sbloccare?",
+        "undo": "Per consentire di bloccarlo di nuovo, rimuovilo da quella allowlist in Sicurezza › Rilevamenti › Ottimizzazione.",
+        "start": "Avvia sblocco",
+        "failed": "Impossibile avviare lo sblocco."
+      },
+      "event": {
+        "proposed": "Risposta proposta per {values}",
+        "proposedNone": "Risposta proposta",
+        "approved": "Risposta approvata da {by}",
+        "autoApproved": "Risposta approvata automaticamente in base all'approvazione permanente di {by}",
+        "declined": "Risposta rifiutata da {by}",
+        "declinedWithReason": "Risposta rifiutata da {by}: “{reason}”",
+        "caseClosed": "Risposta rifiutata: caso chiuso",
+        "lapsed": "Risposta scaduta: nessuno l'ha approvata in tempo",
+        "stopped": "Blocco automatico interrotto da {by}",
+        "skipped": "Saltato {values} · nell'allowlist {list}",
+        "failed": "Risposta non riuscita per {values}",
+        "failedNone": "Risposta non riuscita",
+        "worked": "Bloccato {values}",
+        "workedNone": "Risposta riuscita",
+        "ended": "Risposta terminata",
+        "covers": "copre {n} {nouns} | copre {n} {nouns}"
+      }
     }
   },
   "autoInvestigate": {

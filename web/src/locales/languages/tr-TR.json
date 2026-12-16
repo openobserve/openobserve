@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "Bu vaka {case} dosyasından eskale edildi. Analizi ve yanıtları dosyadan gelir, bu nedenle orada yapılan çalışmalar burada gösterilir.",
+          "linked": "{case} dosyası bu vakayla bağlantılıdır. Yanıtı, bu vakanın kendi çalıştırmalarının yanında burada gösterilir; bu sayfadaki analiz bu vakanın kendisine aittir.",
+          "theCase": "bir güvenlik dosyası",
+          "open": "Dosyayı aç",
+          "loading": "Dosyanın analizi yükleniyor…",
+          "failed": "Dosyanın analizi yüklenemedi.",
+          "sourceLoading": "Analiz yükleniyor…",
+          "sourceFailed": "Bir güvenlik dosyasının bu vakayı açıp açmadığı kontrol edilemedi, bu nedenle analiz gösterilmiyor."
+        },
         "reanalyzingFresh": "Sıfırdan yeniden analiz ediliyor…",
         "reanalyzingBuildOnPrevious": "Önceki raporu temel alarak ilerliyor…",
         "resumingFrom": "“{step}” adımından devam ediliyor…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "İnceleme dizisi",
         "live": "Canlı",
+        "fromCase": "Dosyadan",
+        "fromCaseNote": "Bu analiz dosyaya aittir. Bununla ilgili soru sormak veya yeniden analiz etmek için dosyayı açın.",
         "saved": "Kaydedildi",
         "stepCount": "{count} adım | {count} adım",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "Pencere",
         "servicesLabel": "Hizmetler",
         "inThisIncident": "Bu vakada",
+        "inThisCase": "Bu vakada",
         "firedOnce": "Bir kez tetiklendi",
         "span": "{start} - {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "Kontrol daha kötü olduğunu söylüyor. Onaylanan adımları geri alan bir değişiklik önerin.",
       "planChanged": "Plan değişti; yeniden inceleyin",
       "approveFailed": "Onay kaydedilemedi. Tekrar deneyin.",
+      "keepBlockingStopped": "Onaylandı. Otomatik engelleme aynı anda durduruldu, bu nedenle sonraki IP'ler onay isteyecek.",
       "declineFailed": "İstek reddedilemedi. Tekrar deneyin.",
       "cancelFailed": "Çalıştırma iptal edilemedi. Tekrar deneyin.",
       "replanFailed": "Yeni bir plan talep edilemedi. Tekrar deneyin.",
@@ -38359,7 +38373,12 @@
       "onRunPage": "Onaylar OpenObserve içindeki çalıştırma sayfasında görünür. Slack'te de almak için Slack'i ayarlayın.",
       "lapsesAt": "Süresi {time} itibarıyla doluyor",
       "lapsesOn": "{time} tarihinde sona eriyor",
+      "lapsesLeft": "{when} · {left} kaldı",
       "decline": "Reddet",
+      "declineReasonLabel": "Neden reddedilsin?",
+      "declineReasonPlaceholder": "Bunun yerine ne olmalı ya da neden değişiklik gerekmiyor",
+      "declineReasonTimeline": "Bir neden belirtin. Zaman çizelgesine eklenir.",
+      "declineReasonRequired": "Bir neden belirtin.",
       "askDifferent": "Farklı bir plan iste",
       "approve": "Onayla ve devam et",
       "noteLabel": "Yeni plan neyi farklı yapmalı?",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "O çalıştırmayı görüntüle | En son çalıştırmayı görüntüle",
       "heldWhilePlanning": "İncelerken bir değişiklik denedi, bu nedenle o çağrı bekletildi ve çalıştırılmadı: {tools}. | İncelerken {count} değişiklik denedi, bu nedenle o çağrılar bekletildi ve çalıştırılmadı: {tools}.",
       "declined": "Bu istek reddedildi. Hiçbir şey değiştirilmedi.",
+      "declinedReason": "Belirtilen neden: {reason}",
       "correctPlan": "Bu planı düzelt",
       "partialFix": "Kısmi düzeltme",
       "partialFixLeaves": "Yapılmadan kalanlar: {text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCP'ler",
         "startsFrom": "Başlangıç",
         "approval": "Onay",
-        "savedBy": "Kaydeden"
+        "savedBy": "Kaydeden",
+        "standing": "Kalıcı onaylar"
       },
       "kind": {
         "person": "Bir kişi başlatır"
@@ -38600,6 +38621,127 @@
       "run": "Çalıştırma",
       "runLocked": "{run}, bu vakanın canlı çalıştırmasıdır. Bittiğinde yeni bir çalıştırma başlayabilir.",
       "empty": "Bu vakada hiçbir AutoResolve çalıştırılmadı ve uyarıları için kaydedilmiş hiçbir AutoResolve yok."
+    },
+    "response": {
+      "case": {
+        "note": "Her dosyada aynı anda bir çalıştırma. Herhangi bir şeyi değiştirmeden önce sorar.",
+        "newRun": "Bu dosya için yeni çalıştırma",
+        "loadFailed": "Bu dosya için AutoResolve yüklenemedi.",
+        "runLocked": "{run} bu dosyanın canlı çalıştırmasıdır. Sonlandığında yeni bir çalıştırma başlatılabilir.",
+        "related": "Bu dosyanın tespitleri için kaydedilmiş AutoResolve'lar",
+        "emptyTitle": "Bu dosyanın tespitlerinde AutoResolve yok.",
+        "empty": "AutoResolve, bir tespit tetiklendiğinde nedeni arar ve herhangi bir şeyi değiştirmeden önce sorar. Yanıtları burada almak için bir tespit için bir tane ekleyin."
+      },
+      "noAccess": "Bu dosyanın yanıtlarını göremezsiniz. AutoResolve görüntüleme erişimi için bir yöneticiden isteyin.",
+      "sharedNote": "Güvenlik dosyasıyla paylaşılıyor. Aynı anda bir canlı çalıştırma. Herhangi bir şeyi değiştirmeden önce sorar.",
+      "linkedCase": "{case} dosyasından",
+      "attach": "Bir tane ekle",
+      "moreDetections": "ve {n} tespit daha | ve {n} tespit daha",
+      "noun": {
+        "ip": "IP | IP'ler",
+        "user": "kullanıcı | kullanıcılar",
+        "host": "ana bilgisayar | ana bilgisayarlar",
+        "other": "adres veya kullanıcı | adresler ve kullanıcılar"
+      },
+      "keep": {
+        "label": "Ayrıca {verb} yeni {nouns} aynı şekilde, sormadan, herhangi bir açık dosyada",
+        "hint": "Aynı {mcp} aracı ve hedef · durdurana kadar",
+        "verb": "işlensin"
+      },
+      "status": {
+        "proposed": "Onay bekleniyor",
+        "approved": "Onaylandı",
+        "submitted": "Değişiklik gönderildi · çalıştırmanın kontrolü bekleniyor",
+        "blocked": "Engellendi · {ago} önce",
+        "declined": "Reddedildi",
+        "failed": "Başarısız",
+        "elsewhere": "{title} dosyasında engellendi",
+        "elsewhereHeld": "{title} dosyasında ele alınıyor · {state}",
+        "elsewhereHandled": "{title} dosyasında ele alınıyor",
+        "held": {
+          "waiting": "onay bekleniyor",
+          "planning": "planlanıyor",
+          "submitted": "değişiklik gönderildi"
+        },
+        "skipped": "Atlandı · izin listesinde {list}",
+        "viewRun": "Çalıştırmayı görüntüle",
+        "unblock": "Engellemeyi kaldır"
+      },
+      "entitiesTitle": "Yanıtlardaki adresler ve kullanıcılar",
+      "notInResponse": "Bu vakadaki {n} diğer girdinin henüz yanıtı yok. | Bu vakadaki {n} diğer girdinin henüz yanıtı yok.",
+      "elsewhereOne": "{value} için yanıt gerekmiyor",
+      "elsewhereWhy": "{case} vakasında {time} zamanında engellendi. Bu vakadaki tetiklenmeleri o zamandan öncesine ait, bu yüzden burada bir şey önerilmedi. Engellemeden sonraki yeni saldırılar yeniden kontrol edilir.",
+      "elsewhereMany": "{n} {nouns} için yanıt gerekmiyor | {n} {nouns} için yanıt gerekmiyor",
+      "elsewhereManyWhy": "Her biri başka bir vakada engellendi ve buradaki tetiklenmeleri o engellemeden öncesine ait, bu yüzden burada bir şey önerilmedi. Engellemeden sonraki yeni saldırılar yeniden kontrol edilir.",
+      "earlierRuns": "Önceki çalıştırmalar",
+      "skippedOne": "Atlandı {value} · izin listesinde {list}",
+      "skippedWhy": "Yanıtlar kuruluş izin listesindeki girdileri dışarıda bırakır, bu yüzden bunun için bir çalıştırma başlatılmadı. Engellenmesine izin vermek için onu o izin listesinden kaldırın. | Yanıtlar kuruluş izin listesindeki girdileri dışarıda bırakır, bu yüzden bunlar için bir çalıştırma başlatılmadı. Engellenmelerine izin vermek için onları o izin listelerinden kaldırın.",
+      "openAllowlists": "İzin listelerini aç",
+      "noRun": "Çalıştırma yok",
+      "linkedNote": "Bu vakanın çalıştırmaları ve bağlı vakasının yanıtı | Bu vakanın çalıştırmaları ve bağlı vakalarının yanıtları",
+      "linkedEmpty": "Bu vakada henüz AutoResolve çalıştırması yok.",
+      "thisIncident": "Bu vaka",
+      "skippedMany": "Atlandı {n} adres veya kullanıcı · izin listelerinde | Atlandı {n} adres ve kullanıcı · izin listelerinde",
+      "run": {
+        "standingReason": "Onay gerekiyor: {reason}",
+        "folds": "Plan yeni gelenlerle bir kez güncellendi | Plan yeni gelenlerle {n} kez güncellendi",
+        "covers": "{n} {nouns} kapsıyor: {values} | {n} {nouns} kapsıyor: {values}",
+        "actsOn": "{n} {nouns} üzerinde işlem yapar | {n} {nouns} üzerinde işlem yapar",
+        "actsOnWarning": "Bu plan ayrıca aşağıda işaretlenmiş {n} {nouns} üzerinde de işlem yapar. Onaylamak bunu da değiştirir. | Bu plan ayrıca aşağıda işaretlenmiş {n} {nouns} üzerinde de işlem yapar. Onaylamak bunları da değiştirir.",
+        "targetsUnchecked": "Hedefler kontrol edilemedi. Bir kişinin reddettiği, engellemesini kaldırdığı veya izin listesine eklediği varlıklar işaretlenmez, bu yüzden onaylamadan önce adımları okuyun.",
+        "started": "{by} · {ago} önce başlatıldı",
+        "steps": "Adımlar",
+        "approvedBy": "{name} tarafından onaylandı",
+        "nothingChanged": "Hiçbir şey değiştirilmedi.",
+        "startAgain": "Yeniden başlat"
+      },
+      "standing": {
+        "title": "Yeni {nouns} otomatik olarak engelleniyor · onaylayan: {by} · {count}",
+        "scope": "Biri durdurana kadar herhangi bir açık vakada aynı {mcp} aracı ve hedefi.",
+        "blocked": "{n} {nouns} engellendi | {n} {nouns} engellendi",
+        "noneYet": "henüz engellenen {nouns} yok",
+        "listTitle": "Herhangi bir açık vakada yeni {nouns} aynı şekilde engeller",
+        "grantLine": "{mcp} · araç: {tool} · hedef: {target} · onaylayan: {by} · tarih: {at} · {count}",
+        "stop": "Durdur",
+        "stopAll": "Tüm vakalar için durdur",
+        "confirmTitle": "Tüm vakalar için yeni {nouns} otomatik engellemesi durdurulsun mu?",
+        "confirmBody": "Bu, yalnızca bu vakada değil tüm açık vakalarda durdurur. Bundan sonra yeni bir engelleme başlamaz; onaylanmış olan tamamlanır. Zaten engellenmiş olanlar engellenmiş kalır.",
+        "stopFailed": "Otomatik engelleme durdurulamadı."
+      },
+      "target": {
+        "declined": "Bir kişi tarafından reddedildi",
+        "unblocked": "Bir kişi tarafından engellemesi kaldırıldı",
+        "allowlisted": "İzin listesinde {list}",
+        "elsewhere": "{title} vakasında tutuluyor",
+        "blocked": "{title} vakasında zaten engellendi",
+        "other": "Bu çalıştırmaya verilenlerden biri değil"
+      },
+      "unblock": {
+        "title": "{value} engellemesi kaldırılsın mı?",
+        "body": "{value} şimdi \"Unblocked by AutoResolve\" izin listesine eklenir, böylece bir daha asla otomatik olarak engellenmez. AutoResolve ardından engellemeyi kaldıran değişikliği planlar ve bu değişikliği onaylayabilecek biri, herhangi bir değişiklik gibi onu onaylar.",
+        "reason": "Neden engellemesi kaldırılsın?",
+        "undo": "Tekrar engellenmesine izin vermek için onu Güvenlik › Tespitler › Ayarlama bölümündeki o izin listesinden kaldırın.",
+        "start": "Engeli kaldırmayı başlat",
+        "failed": "Engel kaldırma başlatılamadı."
+      },
+      "event": {
+        "proposed": "{values} için yanıt önerildi",
+        "proposedNone": "Yanıt önerildi",
+        "approved": "Yanıt {by} tarafından onaylandı",
+        "autoApproved": "{by} kullanıcısının kalıcı onayıyla yanıt otomatik onaylandı",
+        "declined": "Yanıt {by} tarafından reddedildi",
+        "declinedWithReason": "Yanıt {by} tarafından reddedildi: “{reason}”",
+        "caseClosed": "Yanıt reddedildi: vaka kapandı",
+        "lapsed": "Yanıt süresi doldu: kimse zamanında onaylamadı",
+        "stopped": "Otomatik engelleme {by} tarafından durduruldu",
+        "skipped": "{values} atlandı · {list} izin listesinde",
+        "failed": "{values} için yanıt başarısız oldu",
+        "failedNone": "Yanıt başarısız oldu",
+        "worked": "{values} engellendi",
+        "workedNone": "Yanıt başarılı oldu",
+        "ended": "Yanıt sona erdi",
+        "covers": "{n} {nouns} kapsar | {n} {nouns} kapsar"
+      }
     }
   },
   "autoInvestigate": {

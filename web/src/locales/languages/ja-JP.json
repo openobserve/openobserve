@@ -14238,6 +14238,16 @@
         }
       },
       "rcaRun": {
+        "fromCase": {
+          "text": "このインシデントはケース {case} からエスカレーションされました。その分析と対応はケースからのもので、そこで行われた作業がここに表示されます。",
+          "linked": "ケース {case} はこのインシデントにリンクされています。その対応は、このインシデント自身の実行の隣にここで表示されます。このページの分析はこのインシデント自身のものです。",
+          "theCase": "セキュリティケース",
+          "open": "ケースを開く",
+          "loading": "ケースの分析を読み込んでいます…",
+          "failed": "ケースの分析を読み込めませんでした。",
+          "sourceLoading": "分析を読み込んでいます…",
+          "sourceFailed": "セキュリティケースからこのインシデントが作成されたかどうかを確認できなかったため、分析は表示されません。"
+        },
         "reanalyzingFresh": "最初から再分析しています…",
         "reanalyzingBuildOnPrevious": "前回のレポートを基に構築しています…",
         "resumingFrom": "「{step}」から再開しています…",
@@ -14314,6 +14324,8 @@
       "rcaThread": {
         "title": "調査スレッド",
         "live": "ライブ",
+        "fromCase": "ケースから",
+        "fromCaseNote": "この分析はケースに属しています。質問したり再分析したりするには、ケースを開いてください。",
         "saved": "保存済み",
         "stepCount": "{count} ステップ | {count} ステップ",
         "stats": "{checks} · {toolCalls} · {duration}",
@@ -14530,6 +14542,7 @@
         "windowLabel": "期間",
         "servicesLabel": "サービス",
         "inThisIncident": "このインシデント内",
+        "inThisCase": "このケース内",
         "firedOnce": "1 回発火",
         "span": "{start} から {end} {zone}",
         "spanOne": "{time} {zone}",
@@ -38250,6 +38263,7 @@
       "revertNote": "チェックの結果は悪化を示しています。承認されたステップを取り消す変更を提案します。",
       "planChanged": "計画が変更されました。もう一度確認してください",
       "approveFailed": "承認を保存できませんでした。もう一度お試しください。",
+      "keepBlockingStopped": "承認されました。自動ブロックは同時に停止されたため、以降の IP は承認を求めるようになります。",
       "declineFailed": "リクエストを辞退できませんでした。もう一度お試しください。",
       "cancelFailed": "実行をキャンセルできませんでした。もう一度お試しください。",
       "replanFailed": "新しい計画を要求できませんでした。もう一度お試しください。",
@@ -38359,7 +38373,12 @@
       "onRunPage": "承認は OpenObserve の実行ページに表示されます。Slack でも受け取るには Slack を設定してください。",
       "lapsesAt": "{time} に失効",
       "lapsesOn": "{time} に失効",
+      "lapsesLeft": "{when} · 残り {left}",
       "decline": "拒否",
+      "declineReasonLabel": "却下する理由は？",
+      "declineReasonPlaceholder": "代わりに何をすべきか、または変更が不要な理由",
+      "declineReasonTimeline": "理由を入力してください。タイムラインに記録されます。",
+      "declineReasonRequired": "理由を入力してください。",
       "askDifferent": "別の計画を依頼",
       "approve": "承認して続行",
       "noteLabel": "新しい計画では何を変えるべきですか？",
@@ -38383,6 +38402,7 @@
       "viewChangedRun": "その実行を表示 | 最新の実行を表示",
       "heldWhilePlanning": "調査中に変更を試みたため、その呼び出しは保留され実行されませんでした: {tools}。 | 調査中に {count} 件の変更を試みたため、それらの呼び出しは保留され実行されませんでした: {tools}。",
       "declined": "このリクエストは拒否されました。何も変更されませんでした。",
+      "declinedReason": "理由: {reason}",
       "correctPlan": "この計画を修正",
       "partialFix": "部分的な修正",
       "partialFixLeaves": "未完了: {text}",
@@ -38425,7 +38445,8 @@
         "connections": "MCP",
         "startsFrom": "開始元",
         "approval": "承認",
-        "savedBy": "保存者"
+        "savedBy": "保存者",
+        "standing": "常設の承認"
       },
       "kind": {
         "person": "人が開始したとき"
@@ -38600,6 +38621,127 @@
       "run": "実行",
       "runLocked": "{run} はこのインシデントのライブ実行です。終了すると新しい実行を開始できます。",
       "empty": "このインシデントでは AutoResolve は実行されておらず、そのアラートに対しても保存されていません。"
+    },
+    "response": {
+      "case": {
+        "note": "ケースごとに同時実行できるのは 1 つです。何かを変更する前に確認を求めます。",
+        "newRun": "このケースで新規実行",
+        "loadFailed": "このケースの AutoResolve を読み込めませんでした。",
+        "runLocked": "{run} はこのケースのライブ実行です。終了すると新しい実行を開始できます。",
+        "related": "このケースの検出に対する保存済みの AutoResolve",
+        "emptyTitle": "このケースの検出には AutoResolve がありません。",
+        "empty": "AutoResolve は検出が発火したときに原因を探し、何かを変更する前に確認を求めます。検出に 1 つアタッチすると、ここで対応を確認できます。"
+      },
+      "noAccess": "このケースの対応を表示できません。管理者に AutoResolve の閲覧アクセスを依頼してください。",
+      "sharedNote": "セキュリティケースと共有されています。同時に実行できるライブ実行は 1 つです。何かを変更する前に確認を求めます。",
+      "linkedCase": "ケース {case} から",
+      "attach": "1 つアタッチ",
+      "moreDetections": "さらに {n} 件の検出 | さらに {n} 件の検出",
+      "noun": {
+        "ip": "IP | IP",
+        "user": "ユーザー | ユーザー",
+        "host": "ホスト | ホスト",
+        "other": "アドレスまたはユーザー | アドレスおよびユーザー"
+      },
+      "keep": {
+        "label": "また、オープン中のすべてのケースで、新しい {nouns} も同じ方法で確認なしに{verb}",
+        "hint": "同じ {mcp} ツールと対象 · 停止するまで",
+        "verb": "対応する"
+      },
+      "status": {
+        "proposed": "承認待ち",
+        "approved": "承認済み",
+        "submitted": "変更を送信済み · 実行のチェック待ち",
+        "blocked": "ブロック済み · {ago} 前",
+        "declined": "却下済み",
+        "failed": "失敗",
+        "elsewhere": "ケース {title} でブロック済み",
+        "elsewhereHeld": "ケース {title} で対応中 · {state}",
+        "elsewhereHandled": "ケース {title} で対応中",
+        "held": {
+          "waiting": "承認待ち",
+          "planning": "計画中",
+          "submitted": "変更を送信済み"
+        },
+        "skipped": "スキップ · 許可リスト {list} に登録済み",
+        "viewRun": "実行を表示",
+        "unblock": "ブロック解除"
+      },
+      "entitiesTitle": "対応に含まれるアドレスとユーザー",
+      "notInResponse": "{n} 件の他のエントリにはまだ対応がありません。 | {n} 件の他のエントリにはまだ対応がありません。",
+      "elsewhereOne": "{value} への対応は不要です",
+      "elsewhereWhy": "それは {time} にケース {case} でブロックされました。このケースでの発火はそれ以前のものなので、ここでは何も提案されていません。ブロック後の新しい攻撃は再度チェックされます。",
+      "elsewhereMany": "{n} 件の {nouns} には対応不要です | {n} 件の {nouns} には対応不要です",
+      "elsewhereManyWhy": "それぞれ別のケースでブロックされており、ここでの発火はそのブロック以前のものなので、ここでは何も提案されていません。ブロック後の新しい攻撃は再度チェックされます。",
+      "earlierRuns": "以前の実行",
+      "skippedOne": "スキップ {value} · 許可リスト {list} に登録済み",
+      "skippedWhy": "対応では組織の許可リストにあるエントリが除外されるため、そのための実行は開始されませんでした。ブロックできるようにするには、その許可リストから削除してください。 | 対応では組織の許可リストにあるエントリが除外されるため、それらのための実行は開始されませんでした。ブロックできるようにするには、それらの許可リストから削除してください。",
+      "openAllowlists": "許可リストを開く",
+      "noRun": "実行なし",
+      "linkedNote": "このインシデントの実行と、リンクされたケースの対応 | このインシデントの実行と、リンクされたケースの対応",
+      "linkedEmpty": "このケースではまだ AutoResolve の実行がありません。",
+      "thisIncident": "このインシデント",
+      "skippedMany": "スキップ {n} 件のアドレスまたはユーザー · 許可リストに登録済み | スキップ {n} 件のアドレスとユーザー · 許可リストに登録済み",
+      "run": {
+        "standingReason": "承認が必要: {reason}",
+        "folds": "新規追加に伴いプランを 1 回更新 | 新規追加に伴いプランを {n} 回更新",
+        "covers": "{n} {nouns} を対象: {values} | {n} {nouns} を対象: {values}",
+        "actsOn": "{n} {nouns} に作用 | {n} {nouns} に作用",
+        "actsOnWarning": "このプランは下記でマークされた {n} {nouns} にも作用します。承認するとそれも変更されます。 | このプランは下記でマークされた {n} {nouns} にも作用します。承認するとそれらも変更されます。",
+        "targetsUnchecked": "ターゲットを確認できませんでした。人が拒否、ブロック解除、または許可リストに登録したエンティティはマークされないため、承認する前に手順をお読みください。",
+        "started": "{by} · {ago} 前に開始",
+        "steps": "ステップ",
+        "approvedBy": "{name} が承認",
+        "nothingChanged": "変更はありませんでした。",
+        "startAgain": "もう一度開始"
+      },
+      "standing": {
+        "title": "新しい {nouns} を自動ブロック中 · {by} が承認 · {count}",
+        "scope": "同じ {mcp} ツールとターゲットを、誰かが停止するまで、未解決のどのケースでも対象にします。",
+        "blocked": "{n} {nouns} をブロック済み | {n} {nouns} をブロック済み",
+        "noneYet": "まだ {nouns} はブロックされていません",
+        "listTitle": "未解決のどのケースでも新しい {nouns} を同じ方法でブロック",
+        "grantLine": "{mcp} · ツール: {tool} · ターゲット: {target} · {by} が {at} に承認 · {count}",
+        "stop": "停止",
+        "stopAll": "すべてのケースで停止",
+        "confirmTitle": "すべてのケースで新しい {nouns} の自動ブロックを停止しますか？",
+        "confirmBody": "これにより、このケースだけでなく、未解決のすべてのケースで停止します。この後、新しいブロックは開始されません。すでに承認されたものは完了します。すでにブロックされたものはブロックされたままです。",
+        "stopFailed": "自動ブロックを停止できませんでした。"
+      },
+      "target": {
+        "declined": "人が拒否",
+        "unblocked": "人がブロック解除",
+        "allowlisted": "許可リスト {list} に登録済み",
+        "elsewhere": "ケース {title} で保留中",
+        "blocked": "ケース {title} でブロック済み",
+        "other": "この実行に渡されたものではありません"
+      },
+      "unblock": {
+        "title": "{value} のブロックを解除しますか？",
+        "body": "{value} は今すぐ許可リスト \"Unblocked by AutoResolve\" に登録されるため、二度と自動的にブロックされません。その後 AutoResolve がブロックを解除する変更を計画し、その変更を承認できる人が他の変更と同様に承認します。",
+        "reason": "なぜブロック解除しますか？",
+        "undo": "再びブロックできるようにするには、セキュリティ › 検出 › チューニングでその許可リストから削除してください。",
+        "start": "ブロック解除を開始",
+        "failed": "ブロック解除を開始できませんでした。"
+      },
+      "event": {
+        "proposed": "{values} の対応が提案されました",
+        "proposedNone": "対応が提案されました",
+        "approved": "{by} により対応が承認されました",
+        "autoApproved": "{by} の常設承認により対応が自動承認されました",
+        "declined": "{by} により対応が却下されました",
+        "declinedWithReason": "{by} により対応が却下されました: “{reason}”",
+        "caseClosed": "対応却下: ケースクローズ",
+        "lapsed": "対応失効: 期限内に誰も承認しませんでした",
+        "stopped": "{by} により自動ブロックが停止されました",
+        "skipped": "{values} をスキップ · 許可リスト {list} に登録済み",
+        "failed": "{values} の対応に失敗しました",
+        "failedNone": "対応に失敗しました",
+        "worked": "{values} をブロックしました",
+        "workedNone": "対応が成功しました",
+        "ended": "対応が終了しました",
+        "covers": "{n} {nouns} を対象 | {n} {nouns} を対象"
+      }
     }
   },
   "autoInvestigate": {

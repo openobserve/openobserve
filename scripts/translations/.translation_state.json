@@ -6746,6 +6746,7 @@
         "hideNote": "9ada26987203b516",
         "hideWhatWentWrong": "36d169b98e5a62ec",
         "impactDetails": "7828271d56b0a2e3",
+        "inThisCase": "67e8346805a7d479",
         "inThisIncident": "1091d1c25af054db",
         "lastTry": "33ad78ab7c89a676",
         "nextLevel": "31d443092d373751",
@@ -6808,6 +6809,16 @@
         "cancelledByChecks": "408831209711b5c4",
         "failedAgo": "de7e48bcd0eb570f",
         "followInThread": "d543fd153d8ed179",
+        "fromCase": {
+          "failed": "3e8c35fd206dcf74",
+          "linked": "209803c44cc437dd",
+          "loading": "8efebcb8948ef1e6",
+          "open": "c9479e041f82f63f",
+          "sourceFailed": "5b99bfaddd887828",
+          "sourceLoading": "08254c9d81765cfe",
+          "text": "5fd4504c8e493603",
+          "theCase": "2d5bfa7bb79330a9"
+        },
         "headline": {
           "analyzed": "60ffb9b9006a07df",
           "cancelled": "d5fe0196e924b419",
@@ -7088,6 +7099,8 @@
         "copied": "fc594a1597c59245",
         "copy": "0c534aea095f8f5f",
         "copyFailed": "1bc55e91b3045b5d",
+        "fromCase": "f8a56c3e6c6b01c4",
+        "fromCaseNote": "e0ba4034a2f3cc7d",
         "hideToolData": "331308f8a9fedbaf",
         "leadsNotEvidence": "de81246991d3e7ee",
         "live": "b64ac05f17e64d03",
@@ -12394,7 +12407,12 @@
       "connectionsGone": "a17ff983b45d0fac",
       "correctPlan": "6cb593934625ef76",
       "decline": "a2d285b352873457",
+      "declineReasonLabel": "609f4ae1d7137404",
+      "declineReasonPlaceholder": "3fe323249a03600c",
+      "declineReasonRequired": "9288bd9d1d2c44a5",
+      "declineReasonTimeline": "8ff8670b473ab4d4",
       "declined": "66a5d82828cc742e",
+      "declinedReason": "ec65780bebd8be85",
       "evidenceSummary": "8a3f5731f4ae53b2",
       "heldCall": "583721a5e1079dad",
       "heldWhilePlanning": "db365034921d1503",
@@ -12404,6 +12422,7 @@
       "lapsedBody": "4ee3150cc04eb1d8",
       "lapsedOn": "9a879ebb602dac33",
       "lapsesAt": "b64183b024aa38c8",
+      "lapsesLeft": "182b2c71dec10324",
       "lapsesOn": "96a80607d31460f9",
       "makesWorse": "d315d62cd1c4eb56",
       "makesWorseExpected": "f6c294ce3ce1362a",
@@ -12559,6 +12578,127 @@
     },
     "namesMore": "73d065d41bbad790",
     "orgAdmins": "aadb4ed146186e4e",
+    "response": {
+      "attach": "2fdfe21cc607d96e",
+      "case": {
+        "empty": "c82709bcc18d2473",
+        "emptyTitle": "e3135d214513f2e3",
+        "loadFailed": "0b695c1e34beced0",
+        "newRun": "f5e53e4852823f8c",
+        "note": "8313086f36550d0c",
+        "related": "beb30929cb5f7f52",
+        "runLocked": "5884d681205372eb"
+      },
+      "earlierRuns": "04ab162cdd89f1a5",
+      "elsewhereMany": "1bbdf083ce11c9d2",
+      "elsewhereManyWhy": "c17dc1e0cf960533",
+      "elsewhereOne": "af35671d77342d6a",
+      "elsewhereWhy": "5c1e794bd4459d11",
+      "entitiesTitle": "dc2a3c3cdafb91d2",
+      "event": {
+        "approved": "0bc50c192bc2b69b",
+        "autoApproved": "4f341cae95069824",
+        "caseClosed": "b388356a0783995a",
+        "covers": "189d9f55bfbd15a8",
+        "declined": "7564e447085931e3",
+        "declinedWithReason": "621eec11f383255c",
+        "ended": "da9c30f399b5a82d",
+        "failed": "2416711336e83f5f",
+        "failedNone": "51769723371f3ff2",
+        "lapsed": "028ee82dfd639986",
+        "proposed": "c61a1792715aed5f",
+        "proposedNone": "3747abcabd7b1d68",
+        "skipped": "b9dcd4323ffc3db6",
+        "stopped": "3fc04f05cc7320d0",
+        "worked": "d4e68255d9f2cf18",
+        "workedNone": "c5ca083f5c6b2245"
+      },
+      "keep": {
+        "hint": "3e076481056320b8",
+        "label": "e0d2c651efcfdfbb",
+        "verb": "c2a116aa910d147b"
+      },
+      "linkedCase": "849b4e797188eae0",
+      "linkedEmpty": "c13fea5c8a29113c",
+      "linkedNote": "ebda946cc7ee0846",
+      "moreDetections": "fb5e10ba7781ef15",
+      "noAccess": "a38f5f38735ed192",
+      "noRun": "1c8caebcd1aa5792",
+      "notInResponse": "195995a8bcf360c8",
+      "noun": {
+        "host": "189d1b5b9fae017a",
+        "ip": "f8aa04fb6aff1b8d",
+        "other": "cfb26ff14a71a305",
+        "user": "d6f6fd0193a57ed6"
+      },
+      "openAllowlists": "9b9234aa092690a1",
+      "run": {
+        "actsOn": "ec6cc1744236cecc",
+        "actsOnWarning": "3685419e9943a619",
+        "approvedBy": "e13433777c780cfa",
+        "covers": "3323d24fb2b8f64c",
+        "folds": "90690e3d1d7f8449",
+        "nothingChanged": "54ca5460e9428a6b",
+        "standingReason": "1f615967ff8e208f",
+        "startAgain": "962e64b761961fe0",
+        "started": "aac45d27bfe66568",
+        "steps": "1de3df70ddf4faab",
+        "targetsUnchecked": "c16356396fabdb76"
+      },
+      "sharedNote": "f2863a7d253326dc",
+      "skippedMany": "951579310556f752",
+      "skippedOne": "6cdda3587131bac3",
+      "skippedWhy": "eef016c7acf90b03",
+      "standing": {
+        "blocked": "534f0c3716867ed7",
+        "confirmBody": "bc086900068b77b3",
+        "confirmTitle": "a7a99c79b71a0245",
+        "grantLine": "4c3c6b73ac152d78",
+        "listTitle": "e8c101028a7dcbc9",
+        "noneYet": "81239e503128dbe7",
+        "scope": "9fce8b0210dd7cdf",
+        "stop": "cae7d57bc067a514",
+        "stopAll": "0fb537a2e0de9465",
+        "stopFailed": "af1bd328fda99eea",
+        "title": "1d93e39038f99ea2"
+      },
+      "status": {
+        "approved": "87b42e40c2a290e0",
+        "blocked": "5a8353a465a11744",
+        "declined": "dce083a2c47ffdc4",
+        "elsewhere": "448256f754825224",
+        "elsewhereHandled": "190fcfd718bfc74d",
+        "elsewhereHeld": "10213fae85b06f61",
+        "failed": "031a8f0f659df890",
+        "held": {
+          "planning": "423614833cbdcee4",
+          "submitted": "9c9ad9906a6014d3",
+          "waiting": "fbb059ed89ce5aa2"
+        },
+        "proposed": "10c5739b95bdf361",
+        "skipped": "829de464dde02b42",
+        "submitted": "527ec743fdaccf21",
+        "unblock": "712da63171e0c9de",
+        "viewRun": "aaf7fccc7d1315f2"
+      },
+      "target": {
+        "allowlisted": "4c2ffa291a990303",
+        "blocked": "121f2de37bff23fe",
+        "declined": "50f9c324ba8f78a2",
+        "elsewhere": "28c6d99e973ede11",
+        "other": "41abbd6ec6b1d561",
+        "unblocked": "762c1105bc08f580"
+      },
+      "thisIncident": "80d0aef0fb94001f",
+      "unblock": {
+        "body": "bc24a4e7f2621344",
+        "failed": "c4f3cd1a6de05b4d",
+        "reason": "9b306ba422515c5a",
+        "start": "e9c4919a323de429",
+        "title": "d0da8c2f7fe7bed0",
+        "undo": "c9e4297284bbe9c9"
+      }
+    },
     "run": {
       "approveFailed": "9f4ee31dde4aee31",
       "approvedBy": "bdf3fab4906d6c39",
@@ -12630,6 +12770,7 @@
       "investigating": "13e3869dfd816830",
       "investigatingFor": "7b4621af3c839d16",
       "investigatingNote": "5672266f5f9368ee",
+      "keepBlockingStopped": "ac804435a33bc146",
       "notice": {
         "failed": "ef08d76010839287",
         "failedWith": "0cd32b9234cd9b6c",
@@ -12720,6 +12861,7 @@
         "connections": "d1478aecbb99abd1",
         "goal": "cdbf6975e8a35b0d",
         "savedBy": "f76d9fc95493a76c",
+        "standing": "2de7b3d3e6800f9f",
         "startsFrom": "69be537600f74707"
       },
       "form": {
@@ -36220,6 +36362,13 @@
         "7d": "a7c742643c7cc56c"
       },
       "refresh": "0e91610117029a62",
+      "response": {
+        "inCase": "9d85fb32b124436d",
+        "open": "ed077f3d8125d60d",
+        "running": "8d60c31d4c7a63b7",
+        "unavailable": "aff55c67a2f3a8a4",
+        "waiting": "92244997685ecd8f"
+      },
       "rule": {
         "disabled": "75081b593d15cf6e",
         "enabled": "92c1cdfdf4cb9cf6",
@@ -36322,6 +36471,24 @@
     "cases": {
       "activeSuppressions": "52575cc70e4af5e6",
       "activeSuppressionsHint": "a958e42767d157b0",
+      "analysis": {
+        "earlier": "c326b30f7aa8504a",
+        "failed": "26d9b4a1f0a000e5",
+        "off": "fa1597257b3ae660",
+        "report": "b6ce788d9786917c",
+        "running": "d299006c178933ea",
+        "runningNote": "d263ab63f701d933",
+        "stage": "5c0b7d805e61d8ad",
+        "state": {
+          "cancelled": "d353a99eb4556847",
+          "completed": "22a970d2e5b1cc23",
+          "failed": "031a8f0f659df890",
+          "running": "f4ccae29e1bb0c20",
+          "waiting_input": "db6a34e107f9c70b"
+        },
+        "stepRunning": "c071cf5f5ed6f884",
+        "stop": "cae7d57bc067a514"
+      },
       "analysisError": "476ac4eb3e69843e",
       "analysisHint": "2af5f7fbbdfc946f",
       "assignedTo": "5769808e49b9ad57",
@@ -36582,6 +36749,21 @@
         "title": "8b457da8f1afc389"
       },
       "rerunAnalysis": "6e0f3537158fc50f",
+      "response": {
+        "analysisFailed": "4d6ac1bfe5d253f3",
+        "analyzing": "0141ee9533e133b3",
+        "analyzingFor": "519e7e28bc1ee8ba",
+        "closePlanning": "1c27aff7c6f7941f",
+        "closeRunning": "276847c49d7ab8bd",
+        "closeWaiting": "451cfefcb910c059",
+        "countFailed": "860bb6a2cec28fcf",
+        "needsApproval": "db0e960b68b57894",
+        "responseFailed": "51769723371f3ff2",
+        "responseRunning": "8d60c31d4c7a63b7",
+        "responseUnavailable": "aff55c67a2f3a8a4",
+        "statusFailed": "71a3107efd5991e0",
+        "waitingTip": "0d067876c6a744e1"
+      },
       "runAnalysis": "cad5bf29c702403e",
       "search": "470c31d22e41a73a",
       "searchAll": "60b408c94ea34e1d",
@@ -36657,6 +36839,7 @@
         "alerts": "f62e9267d196c761",
         "analysis": "e70d8eb9050021ad",
         "overview": "d4b1ea5708dd5329",
+        "response": "9061383b8e228ef3",
         "timeline": "9dcff98e275f0cb9"
       },
       "timelineError": "cf9a26a4f66f8568",
