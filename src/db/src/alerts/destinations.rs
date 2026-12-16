@@ -86,10 +86,6 @@ pub enum DestinationError {
     /// The store's error code for a header ref the save refused.
     #[error("a {{{{secrets.NAME}}}} reference can't be used here ({0})")]
     SecretRef(&'static str),
-    #[error(
-        "{{{{secrets.NAME}}}} references are not supported in pipeline destination headers yet"
-    )]
-    PipelineSecretRef,
 }
 
 /// A refused Slack app save; `code` lets the form show its own copy (MK-7, MK-20).
