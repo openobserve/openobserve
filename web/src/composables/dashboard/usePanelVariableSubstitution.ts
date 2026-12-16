@@ -31,7 +31,7 @@ import {
   replaceVariablePlaceholders,
   type VariableFormat,
 } from "@/utils/dashboard/variables/variablesUtils";
-import { escapeSingleQuotes } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { MIN_PERCENTILE_SAMPLES } from "@/utils/metrics/metricDefaults";
 import {
@@ -66,7 +66,7 @@ const formatPanelVariableValue = (
   const isPromql = queryType === "promql";
   // values picked from data are literals; custom and textbox values may be regex on purpose
   const regexLiteral = variable.type === "query_values" && context?.inRegexMatcher === true;
-  const sqlEscape = (value: unknown) => escapeSingleQuotes(String(value));
+  const sqlEscape = (value: unknown) => escapeSqlLiteral(String(value));
   // the author's custom defaults copied into the value may be regex on purpose
   const keptRegex = new Set<unknown>(variable.customMultiSelectValue ?? []);
   const promqlValue = (value: unknown) => {

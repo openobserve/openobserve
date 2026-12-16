@@ -1,4 +1,5 @@
-import { splitQuotedString, escapeSingleQuotes } from "@/utils/zincutils";
+import { splitQuotedString } from "@/utils/zincutils";
+import { escapeLikePattern, escapeSqlLiteral } from "@/utils/queryUtils";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 
 const EXPLAIN_HEAD = /^EXPLAIN\s+(?:ANALYZE|VERBOSE|FORMAT|SELECT|WITH)\b/i;
@@ -192,8 +193,7 @@ const formatValue = (value: any): string | null => {
   if (value?.length > 1 && value.startsWith("'") && value.endsWith("'")) {
     tempValue = value.substring(1, value.length - 1);
   }
-  // escape any single quotes in the value
-  tempValue = escapeSingleQuotes(tempValue);
+  tempValue = escapeSqlLiteral(String(tempValue));
   // add double quotes around the value
   tempValue = `'${tempValue}'`;
   return tempValue;
@@ -227,15 +227,15 @@ export const addLabelToSQlQuery = async (
       //   break;
       case "Not Contains":
         operator = "NOT LIKE";
-        value = "%" + escapeSingleQuotes(value) + "%";
+        value = escapeLikePattern(`%${value}%`);
         break;
       case "Starts With":
         operator = "LIKE";
-        value = escapeSingleQuotes(value) + "%";
+        value = escapeLikePattern(`${value}%`);
         break;
       case "Ends With":
         operator = "LIKE";
-        value = "%" + escapeSingleQuotes(value);
+        value = escapeLikePattern(`%${value}`);
         break;
       case "Is Null":
         operator = "IS NULL";
@@ -248,7 +248,7 @@ export const addLabelToSQlQuery = async (
         // add brackets if not present in "IN" conditions
         value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "NOT IN":
@@ -256,7 +256,7 @@ export const addLabelToSQlQuery = async (
         // add brackets if not present in "NOT IN" conditions
         value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "=":
@@ -271,8 +271,7 @@ export const addLabelToSQlQuery = async (
           value && value.length > 1 && value.startsWith("'") && value.endsWith("'")
             ? value.substring(1, value.length - 1)
             : value;
-        // escape single quotes by doubling them
-        value = escapeSingleQuotes(value);
+        value = value == null ? value : escapeSqlLiteral(String(value));
         break;
     }
 

@@ -179,6 +179,39 @@ export const escapeSingleQuotes = (value: any) => {
   return value?.replace(/'/g, "''");
 };
 
+const sqlStringBody = (value: string, edges: boolean): string => {
+  const terms: string[] = [];
+  let piece = "";
+  const cut = () => {
+    if (piece) terms.push(`'${piece.replace(/'/g, "''")}'`);
+    piece = "";
+  };
+  for (const ch of value) {
+    if (ch === "\\") {
+      cut();
+      terms.push("chr(92)");
+      continue;
+    }
+    if (ch === "'" && piece.endsWith("'")) cut();
+    piece += ch;
+  }
+  cut();
+  // Text around a template's placeholder may end or start with `\` or `'`, so an edge quote gets its own piece too.
+  const edge = edges ? /['\\]/ : /\\/;
+  if (!value || edge.test(value[0])) terms.unshift("''");
+  if (value && edge.test(value[value.length - 1])) terms.push("''");
+  return terms.join(" || ").slice(1, -1);
+};
+
+/** The body of a '…' SQL literal the search service and the client parser both read as `value`: their backslash
+ * rules differ, so a backslash is chr(92), and the service's reprint drops a quote after a quote, so it starts a piece. */
+export const escapeSqlLiteral = (value: string): string => sqlStringBody(value, true);
+
+/** escapeSqlLiteral for a whole LIKE pattern: a backslash, LIKE's escape character, is doubled to match
+ * itself, and the pattern owns its quotes, so only a backslash at an edge needs a cut. */
+export const escapeLikePattern = (pattern: string): string =>
+  sqlStringBody(pattern.replace(/\\/g, "\\\\"), false);
+
 export const splitQuotedString = (input: any) => {
   if (input == null) {
     return input;

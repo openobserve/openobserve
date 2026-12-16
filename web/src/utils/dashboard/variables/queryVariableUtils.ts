@@ -16,7 +16,8 @@
 import { escapeRegExp } from "lodash-es";
 import { gt } from "@/types/i18n";
 import { CUSTOM_VALUE, SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
-import { escapeSingleQuotes, splitQuotedString } from "@/utils/zincutils";
+import { splitQuotedString } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import {
   promqlEscape,
   promqlStringContextAt,
@@ -270,7 +271,7 @@ const sqlString = (value: unknown): string => {
   const text = String(value ?? "");
   const unquoted =
     text.length > 1 && text.startsWith("'") && text.endsWith("'") ? text.slice(1, -1) : text;
-  return `'${escapeSingleQuotes(unquoted)}'`;
+  return `'${escapeSqlLiteral(unquoted)}'`;
 };
 
 const SQL_FILTER_FUNCTIONS: Record<string, string> = {
@@ -518,7 +519,7 @@ const formatSqlValues = (
   quoted: boolean,
   format: VariableFormat | undefined,
 ): string => {
-  const escaped = values.map((value) => escapeSingleQuotes(value));
+  const escaped = values.map((value) => escapeSqlLiteral(value));
   switch (format) {
     case "csv":
       return values.join(",");

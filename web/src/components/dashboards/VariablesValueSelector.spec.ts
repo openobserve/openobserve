@@ -875,6 +875,25 @@ describe("VariablesValueSelector", () => {
       const payload = callArgs[0];
       expect(payload.queryReq.sql).toBeDefined();
     });
+
+    it("keeps a quote after a backslash inside the search text literal", async () => {
+      const vm = wrapper.vm as any;
+      const regionVariable = vm.variablesData.values.find((v: any) => v.name === "region");
+      regionVariable.isLoading = false;
+      regionVariable.isVariablePartialLoaded = true;
+      regionVariable.isVariableLoadingPending = false;
+      mockStreamingComposable.fetchQueryDataWithHttpStream.mockClear();
+      mockStreamingComposable.fetchQueryDataWithHttpStream.mockImplementation(
+        (payload: any, handlers: any) => {
+          handlers.complete(payload, { type: "end" });
+        },
+      );
+
+      await vm.onVariableSearch(0, { variableItem: regionVariable, filterText: "a\\'b" });
+
+      const payload = mockStreamingComposable.fetchQueryDataWithHttpStream.mock.calls[0][0];
+      expect(atob(payload.queryReq.sql)).toContain("str_match(region, 'a' || chr(92) || '''b')");
+    });
   });
 
   describe("Variable Dependencies", () => {

@@ -19,7 +19,8 @@ import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
 import { streamTypeFeature } from "@/utils/featureGate";
 import { getAllDashboardsByFolderId, getDashboard, getFoldersList } from "@/utils/commons";
-import { b64EncodeUnicode, escapeSingleQuotes } from "@/utils/zincutils";
+import { b64EncodeUnicode } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import { getUTCTimestampFromZonedTimestamp } from "@/utils/dashboard/dateTimeUtils";
 import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
 import {
@@ -301,7 +302,7 @@ export function usePanelDrilldown({
         let value = obj[key];
 
         // Ensure string values are wrapped in quotes
-        return typeof value === "string" ? `'${escapeSingleQuotes(value)}'` : value;
+        return typeof value === "string" ? `'${escapeSqlLiteral(value)}'` : value;
       }
     }
 
@@ -323,7 +324,7 @@ export function usePanelDrilldown({
         }
 
         // Ensure string values are wrapped in quotes
-        return typeof value === "string" ? `'${escapeSingleQuotes(value)}'` : value;
+        return typeof value === "string" ? `'${escapeSqlLiteral(value)}'` : value;
       },
     );
   };
@@ -508,7 +509,7 @@ export function usePanelDrilldown({
     if (value === NULL_BREAKDOWN_VALUE) return `${column} IS NULL`;
     if (value === "")
       return nullIsBlank ? `(${column} = '' OR ${column} IS NULL)` : `${column} = ''`;
-    return `${column} = '${escapeSingleQuotes(String(value))}'`;
+    return `${column} = '${escapeSqlLiteral(String(value))}'`;
   };
 
   const columnRefName = (ref: SqlColumnRef | undefined): string | undefined =>
@@ -665,7 +666,7 @@ export function usePanelDrilldown({
 
     return replaceVariablePlaceholders(query, variablesByName.keys(), ({ name, format }) => {
       const variable = variablesByName.get(name);
-      const escape = (value: any) => escapeSingleQuotes(String(value));
+      const escape = (value: any) => escapeSqlLiteral(String(value));
 
       if (!Array.isArray(variable.value)) {
         const dateText = formatDateVariable(variable, format);

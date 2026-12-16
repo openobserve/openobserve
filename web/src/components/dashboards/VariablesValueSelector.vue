@@ -180,7 +180,8 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODate from "@/lib/forms/Date/ODate.vue";
 import { isInvalidDate } from "@/utils/date";
 import { addLabelGroupToSQlQuery, addLabelsToSQlQuery } from "@/utils/query/sqlUtils";
-import { b64EncodeUnicode, escapeSingleQuotes, generateTraceContext } from "@/utils/zincutils";
+import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import { buildVariablesDependencyGraph } from "@/utils/dashboard/variables/variablesDependencyUtils";
 import {
   normalizeVariableSyntax,
@@ -2330,7 +2331,7 @@ export default defineComponent({
       let dummyQuery: string;
 
       if (searchText) {
-        dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}" WHERE str_match(${resolvedField}, '${escapeSingleQuotes(searchText.trim())}')`;
+        dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}" WHERE str_match(${resolvedField}, '${escapeSqlLiteral(searchText.trim())}')`;
       } else {
         dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}"`;
       }
@@ -2399,7 +2400,7 @@ export default defineComponent({
 
           const resolved = resolveQueryVariableValue(variable);
           if (Array.isArray(resolved)) {
-            const values = resolved.map((value: string) => escapeSingleQuotes(value));
+            const values = resolved.map((value: string) => escapeSqlLiteral(String(value ?? "")));
             // '$name' already supplies the outer quotes: '$name' -> 'a', 'b'
             return quoted
               ? values.join("', '")
@@ -2407,7 +2408,7 @@ export default defineComponent({
           }
           if (resolved === null || resolved === undefined) return undefined;
           // a date variable passes its effective format, like a scalar value
-          return `${escapeSingleQuotes(formatDateVariable(variable, format) ?? resolved)}`;
+          return `${escapeSqlLiteral(String(formatDateVariable(variable, format) ?? resolved))}`;
         },
       );
 

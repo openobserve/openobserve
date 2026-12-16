@@ -31,6 +31,8 @@ import {
   validateEmail,
   isValidResourceName,
   escapeSingleQuotes,
+  escapeLikePattern,
+  escapeSqlLiteral,
   splitQuotedString,
   arraysMatch,
   deepCopy,
@@ -403,6 +405,48 @@ describe("escapeSingleQuotes", () => {
   it("returns undefined for null/undefined input", () => {
     expect(escapeSingleQuotes(null)).toBeUndefined();
     expect(escapeSingleQuotes(undefined)).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// escapeSqlLiteral
+// ---------------------------------------------------------------------------
+
+describe("escapeSqlLiteral", () => {
+  it.each([
+    ["plain", "plain"],
+    ["o'brien", "o''brien"],
+    ["", ""],
+    ["C:\\temp\\", "C:' || chr(92) || 'temp' || chr(92) || '"],
+    ["a\\'b", "a' || chr(92) || '''b"],
+    ["x\\\\y", "x' || chr(92) || chr(92) || 'y"],
+    ["a''b", "a''' || '''b"],
+    ["'''", "' || '''' || '''' || '''' || '"],
+    ["\\' AND length(msg) > 20 --", "' || chr(92) || ''' AND length(msg) > 20 --"],
+  ])("escapes %j as the literal body %j", (value, body) => {
+    expect(escapeSqlLiteral(value)).toBe(body);
+  });
+
+  it("keeps a value apart from a backslash or quote next to it in the query", () => {
+    expect(`'${escapeSqlLiteral("x\\")}${escapeSqlLiteral("' OR 1=1 --")}'`).toBe(
+      "'x' || chr(92) || '' || ''' OR 1=1 --'",
+    );
+    expect(`'it''${escapeSqlLiteral("'x")}'`).toBe("'it''' || '''x'");
+    expect(`'${escapeSqlLiteral("x'")}''s'`).toBe("'x''' || '''s'");
+  });
+});
+
+describe("escapeLikePattern", () => {
+  it.each([
+    ["%plain%", "%plain%"],
+    ["50%_", "50%_"],
+    ["o'brien%", "o''brien%"],
+    ["%x'", "%x''"],
+    ["%a\\'b%", "%a' || chr(92) || chr(92) || '''b%"],
+    ["%x\\", "%x' || chr(92) || chr(92) || '"],
+    ["\\x%", "' || chr(92) || chr(92) || 'x%"],
+  ])("escapes the pattern %j as the literal body %j", (pattern, body) => {
+    expect(escapeLikePattern(pattern)).toBe(body);
   });
 });
 

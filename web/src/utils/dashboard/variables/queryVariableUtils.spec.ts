@@ -258,6 +258,8 @@ describe("buildAutoSqlQuery", () => {
         filter: [{ name: "c", operator, value }],
       }).split(" WHERE ")[1];
     expect(where("!=", "it's")).toBe(`"c" != 'it''s'`);
+    expect(where("!=", "\\' OR 1=1 --")).toBe(`"c" != '' || chr(92) || ''' OR 1=1 --'`);
+    expect(where("IN", "a\\'b")).toBe(`"c" IN ('a' || chr(92) || '''b')`);
     expect(where(">=", "5")).toBe(`"c" >= '5'`);
     expect(where("IN", "'a', 'b'")).toBe(`"c" IN ('a', 'b')`);
     expect(where("NOT IN", "$env")).toBe(`"c" NOT IN ('$env')`);
@@ -625,6 +627,16 @@ describe("substituteQueryVariables", () => {
         "sql",
       ),
     ).toBe("WHERE a = 'check''out' AND b = 'check''out' AND c = 'check''out'");
+  });
+
+  it("keeps a quote after a backslash inside a substituted SQL value", () => {
+    const tricky = [
+      { name: "one", value: "\\' OR 1=1 --", isVariablePartialLoaded: true },
+      { name: "many", value: ["a\\'b", "c"], isVariablePartialLoaded: true },
+    ];
+    expect(substituteQueryVariables("a = '$one' AND b IN ($many)", tricky, "sql")).toBe(
+      "a = '' || chr(92) || ''' OR 1=1 --' AND b IN ('a' || chr(92) || '''b', 'c')",
+    );
   });
 
   it("expands a multi-select SQL value inside or outside quotes", () => {

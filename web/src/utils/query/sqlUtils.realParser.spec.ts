@@ -173,6 +173,16 @@ describe("addLabelGroupToSQlQuery with the real SQL parser", () => {
     ).toBe(`${base} WHERE "a" IN ('x', 'y''s') OR "b" IS NULL AND "c" != 'q'`);
   });
 
+  it("keeps a value with backslashes and quotes one string through the parser", async () => {
+    expect(
+      await addLabelGroupToSQlQuery(base, {
+        conditions: [row("a", "=", "x\\' OR 1=1 --"), row("b", "IN", ["C:\\temp\\", "y"])],
+      }),
+    ).toBe(
+      `${base} WHERE "a" = 'x' || chr(92) || ''' OR 1=1 --' AND "b" IN ('C:' || chr(92) || 'temp' || chr(92) || '', 'y')`,
+    );
+  });
+
   it("leaves the query alone for an empty group", async () => {
     expect(await addLabelGroupToSQlQuery(base, { conditions: [] })).toBe(base);
   });
