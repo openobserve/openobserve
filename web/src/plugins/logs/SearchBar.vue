@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="logs-search-bar-component" id="searchBarComponent">
+  <div ref="rootRef" class="logs-search-bar-component" id="searchBarComponent">
     <div
       class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-y-1 max-md:overflow-visible"
     >
@@ -1359,6 +1359,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :filter-mode="!searchObj.meta.sqlMode"
                 filter-assist
                 :filter-text-fields="filterTextFields"
+                :grow-rows="4"
                 editor-height="100%"
                 :style="editorWidthToggleFunction"
                 language="sql"
@@ -1370,6 +1371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @user-edit="onEditorUserEdit"
                 @update:nlp-mode="(val) => (searchObj.meta.nlpMode = val)"
                 @run-query="handleRunQueryFn"
+                @fit-height="onQueryFitHeight"
                 @keydown="handleKeyDown"
                 @focus="onQueryEditorFocus"
                 @blur="handleQueryEditorBlur"
@@ -2002,6 +2004,7 @@ export default defineComponent({
     "extractPatterns",
     "buildModeToggle",
     "cancelDrillDown",
+    "queryFitHeight",
   ],
   methods: {
     searchData() {
@@ -2497,6 +2500,13 @@ export default defineComponent({
         isFocused.value = false;
         fullscreenRect.value = null;
       }
+    };
+
+    const rootRef = ref<HTMLElement | null>(null);
+    // The pane also holds the toolbar, so it needs the editor's wanted height plus the rest; fullscreen asks nothing.
+    const onQueryFitHeight = (fit: number, box: number) => {
+      const pane = rootRef.value?.getBoundingClientRect().height;
+      if (pane && !isFocused.value) emit("queryFitHeight", Math.ceil(pane - box + fit));
     };
 
     const confirmDialogVisible: boolean = ref(false);
@@ -5511,6 +5521,8 @@ export default defineComponent({
       cancelVisualizeQueries,
       isFocused,
       editorContainerRef,
+      rootRef,
+      onQueryFitHeight,
       editorFullscreenStyle,
       toggleEditorFullscreen,
 
