@@ -85,8 +85,11 @@ export interface LLMPanelDef {
   color?: string;
   /** Optional row cap for horizontal-bar panels (top N). */
   limit?: number;
-  /** A trace matches when any span has the `seriesSql` value; `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket. */
-  drill?: { seriesSql?: string; errored?: true; byTraceStart?: true };
+  /**
+   * A trace matches when any span has the `seriesSql` value; `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket.
+   * `llmSpans`: the panel reads LLM spans only, so the list matches, dates and fails a trace by its LLM spans.
+   */
+  drill?: { seriesSql?: string; errored?: true; byTraceStart?: true; llmSpans?: true };
   /** "Create alert" from this panel: the pack template it maps to. */
   alert?: AiAlertKind;
 }
@@ -159,29 +162,36 @@ export const usageSpanFilter = (columns: string[]): string =>
  * Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased.
  * Only usage-carrying spans are read, so `first_ts` is the trace's first usage span, not its first span.
  */
-function agentOnlyTracesSql(columns: Array<[string, string]>, havingColumn: string): string {
+export function agentOnlyTracesSql(
+  columns: Array<[string, string]>,
+  havingColumns: string[],
+  stream = "{{stream}}",
+  scope = "{{scope}}",
+): string {
   const projected = columns.map(([col, alias]) => `${agentFallbackUsage(col)} as ${alias}`);
-  const usageColumns = [...new Set([...columns.map(([col]) => col), havingColumn])];
+  const usageColumns = [...new Set([...columns.map(([col]) => col), ...havingColumns])];
   return `
     SELECT trace_id, MIN(_timestamp) as first_ts, ${projected.join(", ")}
-    FROM {{stream}}
-    WHERE trace_id IS NOT NULL AND ${usageSpanFilter(usageColumns)}{{scope}}
+    FROM ${stream}
+    WHERE trace_id IS NOT NULL AND ${usageSpanFilter(usageColumns)}${scope}
     GROUP BY trace_id
-    HAVING ${agentFallbackUsage(havingColumn)} > 0`;
+    HAVING ${havingColumns.map((col) => `${agentFallbackUsage(col)} > 0`).join(" OR ")}`;
 }
 
 export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
-    // Each trace counts once, in the bucket of its first span, and is errored if any span is: the bars add up to the Traces and Error rate tiles.
+    // Each LLM trace counts once, in the bucket of its first LLM span, and is errored if one of its LLM spans is,
+    // which is how the Traces and Error rate tiles count it.
     id: "traces-over-time",
     titleKey: "aiObservability.panels.tracesOverTime.title",
     type: "stacked-bar",
     layout: { colSpan: 1 },
     // A click lists the traces of the clicked series (`measures[].errored`) that start in the bucket.
-    drill: { byTraceStart: true },
+    drill: { byTraceStart: true, llmSpans: true },
     alert: "failure_rate",
     query: {
-      // No LLM_SPAN_FILTER: failures land on deep child spans without gen_ai_operation_name.
+      // Agent attributes sit on every span of an agent trace (the integration contract, as Sessions assumes),
+      // so an errored child span is itself an LLM span and the per-trace read needs only LLM spans.
       sql: `
         SELECT
           histogram(first_ts, '{{interval}}') as ts,
@@ -190,7 +200,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
         FROM (
           SELECT trace_id, MIN(_timestamp) as first_ts, ${TRACE_ERRORED_SQL} as errored
           FROM {{stream}}
-          WHERE trace_id IS NOT NULL{{scope}}
+          WHERE ${LLM_SPAN_FILTER}{{scope}}
           GROUP BY trace_id
         )
         GROUP BY ts
@@ -248,9 +258,10 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     titleKey: "aiObservability.panels.topErrors.title",
     type: "error-table",
     layout: { colSpan: 1 },
-    drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true },
+    drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true, llmSpans: true },
     query: {
-      // No LLM_SPAN_FILTER, for the same reason as traces-over-time. Ties break on recency, then message, so equal counts keep their order between loads.
+      // An errored child span of an agent trace carries the agent attributes, so it is an LLM span.
+      // Ties break on recency, then message, so equal counts keep their order between loads.
       sql: `
         SELECT
           ${ERROR_MESSAGE_SQL} as message,
@@ -259,7 +270,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
           approx_distinct(trace_id) as traces,
           MAX(_timestamp) as last_seen
         FROM {{stream}}
-        WHERE span_status = 'ERROR'
+        WHERE span_status = 'ERROR' AND ${LLM_SPAN_FILTER}
         GROUP BY ${ERROR_MESSAGE_SQL}
         ORDER BY traces DESC, last_seen DESC, message
         LIMIT 10
@@ -311,7 +322,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
           GROUP BY ts, ${MODEL_FIELD}
           UNION ALL
           SELECT histogram(first_ts, '{{interval}}') as ts, {{unattributed}} as model, cost
-          FROM (${agentOnlyTracesSql([[COST_FIELD, "cost"]], COST_FIELD)})
+          FROM (${agentOnlyTracesSql([[COST_FIELD, "cost"]], [COST_FIELD])})
         )
         GROUP BY ts, model
         ORDER BY ts
@@ -329,8 +340,8 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     titleKey: "aiObservability.panels.tokenTrend.title",
     type: "stacked-bar",
     layout: { colSpan: 1 },
-    // A click lists the bucket's traces; input and output are measures, not a filter.
-    drill: {},
+    // A click lists the bucket's LLM traces; input and output are measures, not a filter.
+    drill: { llmSpans: true },
     query: {
       // Includes agent-span-only tokens, as the Total Tokens tile does.
       sql: `
@@ -350,7 +361,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
               [INPUT_TOKENS_FIELD, "input_tokens"],
               [OUTPUT_TOKENS_FIELD, "output_tokens"],
             ],
-            TOTAL_TOKENS_FIELD,
+            [TOTAL_TOKENS_FIELD],
           )})
         )
         GROUP BY ts
