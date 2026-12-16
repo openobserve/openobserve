@@ -527,20 +527,20 @@ async fn load_agent_list(
     .await?;
     let mut items = Vec::with_capacity(rows.len());
     // A stream gets the root-agent column on its first ingest after the column was added.
-    let mut stream_columns: HashMap<String, (bool, bool, bool)> = HashMap::new();
+    let mut stream_columns: HashMap<(String, String), (bool, bool, bool)> = HashMap::new();
 
     for row in rows {
         let permission_key = (row.stream_type.clone(), row.stream_name.clone());
         if permission_cache.get(&permission_key) != Some(&true) {
             continue;
         }
-        let (tracked, has_owner, has_env) = match stream_columns.get(&row.stream_name) {
+        let (tracked, has_owner, has_env) = match stream_columns.get(&permission_key) {
             Some(columns) => *columns,
             None => {
                 let columns = infra::schema::get_cache(
                     org_id,
                     &row.stream_name,
-                    config::meta::stream::StreamType::Traces,
+                    config::meta::stream::StreamType::from(row.stream_type.as_str()),
                 )
                 .await
                 .map_or((false, false, false), |schema| {
@@ -550,7 +550,7 @@ async fn load_agent_list(
                         schema.contains_field("gen_ai_agent_env"),
                     )
                 });
-                stream_columns.insert(row.stream_name.clone(), columns);
+                stream_columns.insert(permission_key, columns);
                 columns
             }
         };
