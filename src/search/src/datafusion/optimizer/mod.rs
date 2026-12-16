@@ -90,7 +90,6 @@ use crate::{
             aggregate_topk::AggregateTopkRule,
             context::{PhysicalOptimizerContext, generate_streaming_agg_rules},
             distribute_analyze::optimize_distribute_analyze,
-            eliminate_aggregate::EliminateAggregateRule,
             index_optimizer::LeaderIndexOptimizerRule,
             join_reorder::JoinReorderRule,
             leader_scan_check::LeaderScanCheckRule,
@@ -267,7 +266,6 @@ pub fn generate_physical_optimizer_rules(
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
                     rules.push(generate_streaming_agg_rules(context));
-                    rules.push(Arc::new(EliminateAggregateRule::new()));
                 }
             }
         }
@@ -341,6 +339,7 @@ mod tests {
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         optimizer::Optimizer,
         physical_optimizer::optimizer::PhysicalOptimizer,
+        physical_plan::displayable,
         prelude::SessionConfig,
     };
     use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
@@ -358,7 +357,7 @@ mod tests {
             remote_scan::RemoteScanRule,
             stream_aggregate::cache_point::tests::plan_cache_point,
         },
-        physical_plan::streaming_aggs_exec::registry,
+        physical_plan::streaming_aggs_exec::{exec::StreamingAggsExec, registry},
         udf::time::histogram,
     };
 
@@ -874,6 +873,7 @@ mod tests {
         });
         let req = Request {
             use_index,
+            streaming_output: streaming.is_some(),
             ..Request::default()
         };
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
@@ -1038,5 +1038,26 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+
+    #[tokio::test]
+    async fn test_single_node_caches_streaming_aggregate_above_the_remote_scan() {
+        let sql = "SELECT event_name, count(*) AS c FROM t WHERE value > 1 GROUP BY event_name";
+        let plan = plan_with_every_rule(sql, false, true, false).await.unwrap();
+
+        let mut cache_point_on_leader = false;
+        plan.apply(|node| {
+            if node.downcast_ref::<RemoteScanExec>().is_some() {
+                return Ok(TreeNodeRecursion::Jump);
+            }
+            cache_point_on_leader |= node.downcast_ref::<StreamingAggsExec>().is_some();
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        assert!(
+            cache_point_on_leader,
+            "{}",
+            displayable(plan.as_ref()).indent(false)
+        );
     }
 }

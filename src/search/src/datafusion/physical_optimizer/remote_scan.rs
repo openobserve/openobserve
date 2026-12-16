@@ -42,7 +42,7 @@ use crate::{
         distributed::remote_scan::{node::RemoteScanNodes, remote_scan_exec::RemoteScanExec},
         physical_optimizer::{
             broadcast_join::{broadcast_join_rewrite, should_use_broadcast_join},
-            context::RemoteScanContext,
+            context::{RemoteScanContext, StreamingAggregationContext},
             enrichment::{enrichment_broadcast_join_rewrite, should_use_enrichment_broadcast_join},
             utils::is_place_holder_or_empty,
         },
@@ -104,6 +104,11 @@ impl RemoteScanRule {
         is_leader: bool,
         opentelemetry_context: opentelemetry::Context,
     ) -> Self {
+        // The cache point must sit above the remote scan, so its plan nodes are never encoded.
+        let single_node_optimizer_enable = config::get_config()
+            .search
+            .feature_single_node_optimize_enabled
+            && !StreamingAggregationContext::enabled(&req);
         let remote_scan_nodes = RemoteScanNodes::new(
             req,
             nodes,
@@ -113,10 +118,9 @@ impl RemoteScanRule {
             opentelemetry_context,
         );
         let remote_scan_nodes = Arc::new(remote_scan_nodes);
-        let cfg = config::get_config();
         Self {
             remote_scan_nodes,
-            single_node_optimizer_enable: cfg.search.feature_single_node_optimize_enabled,
+            single_node_optimizer_enable,
         }
     }
 
