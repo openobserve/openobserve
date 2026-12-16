@@ -88,7 +88,7 @@ export function streamSearch(
         data: (_request: unknown, frame: StreamFrame) => {
           const results = frame.content?.results;
           if (settled || !isRecord(results) || !frame.type?.startsWith("search_response")) return;
-          // Under streaming_aggs each batch and each total is the whole answer so far, as in Logs.
+          // Under streaming_aggs each partition and each total is the whole answer so far, as in Logs.
           if (hitsStep(frame) === "replace") hits.length = 0;
           if (frame.type === "search_response_metadata") {
             totals.seen = true;

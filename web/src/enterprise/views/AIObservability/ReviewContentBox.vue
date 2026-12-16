@@ -18,22 +18,24 @@
           variant="outline"
           size="icon"
           :data-test="`ai-review-content-copy-${contentType}`"
-          :title="t('aiObservability.queues.workbench.copyContent', { label })"
           @click="copy"
         >
+          <OTooltip :content="t('aiObservability.queues.workbench.copyContent', { label })" />
           <OIcon name="content-copy" size="xs" />
         </OButton>
         <OButton
           variant="outline"
           size="icon"
           :data-test="`ai-review-content-expand-${contentType}`"
-          :title="
-            fullscreen
-              ? t('aiObservability.queues.workbench.exitFullscreen')
-              : t('aiObservability.queues.workbench.enterFullscreen')
-          "
           @click="emit('toggle-fullscreen')"
         >
+          <OTooltip
+            :content="
+              fullscreen
+                ? t('aiObservability.queues.workbench.exitFullscreen')
+                : t('aiObservability.queues.workbench.enterFullscreen')
+            "
+          />
           <OIcon :name="fullscreen ? 'fullscreen-exit' : 'fullscreen'" size="xs" />
         </OButton>
       </div>
@@ -73,6 +75,7 @@
 <script setup lang="ts">
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import LLMContentRenderer from "@/plugins/traces/LLMContentRenderer.vue";

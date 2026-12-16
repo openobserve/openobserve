@@ -27,7 +27,6 @@ ent POST /api/{org_id}/anomaly_detection/{config_id}/detect | core anomaly_detec
 ent POST /api/{org_id}/anomaly_detection/{config_id}/train | core anomaly_detection::train_model returns a serde_json::Value
 all DELETE /api/{org_id}/dashboards/{dashboard_id}/public_links/{link_id} | the handler answers serde_json::json!({deleted}) built in place
 all GET /api/{org_id}/db_monitoring/activity | the db_monitoring service assembles this body as a serde_json::Value
-all GET /api/{org_id}/db_monitoring/badges | the db_monitoring service assembles this body as a serde_json::Value
 ent GET /api/{org_id}/db_monitoring/blocking | the db_monitoring service assembles this body as a serde_json::Value
 all GET /api/{org_id}/db_monitoring/databases | the db_monitoring service assembles this body as a serde_json::Value
 ent GET /api/{org_id}/db_monitoring/deadlocks | the db_monitoring service assembles this body as a serde_json::Value
@@ -75,8 +74,6 @@ all POST /api/{org_id}/prometheus/api/v1/series | ApiFuncResponse<Vec<serde_json
 all GET /api/{org_id}/roles/{role_id}/permissions | o2_openfga permission lookups, an enterprise type; OSS publishes this op too
 all GET /api/{org_id}/roles/{role_id}/permissions/{resource} | o2_openfga permission lookups, an enterprise type; OSS publishes this op too
 all POST /api/{org_id}/settings | the handler answers serde_json::json!({successful}) built in place
-all DELETE /api/{org_id}/settings/v2/user/{user_id}/{key} | the handler answers serde_json::json!({deleted}) built in place
-all DELETE /api/{org_id}/settings/v2/{key} | the handler answers serde_json::json!({deleted}) built in place
 all GET /api/{org_id}/slos/{slo_id}/groups | the handler answers serde_json::json!({list}) built in place
 all POST /api/{org_id}/status_pages/{id}/rotate_slug | the handler answers serde_json::json!({slug}) built in place
 all DELETE /api/{org_id}/streams/{stream_name}/data_by_time_range | the handler answers serde_json::json!({id}) built in place
@@ -85,12 +82,8 @@ all GET /api/{org_id}/synthetics/agent-tokens | the handler answers serde_json::
 all POST /api/{org_id}/synthetics/jobs/lease | o2-enterprise synthetics job_api::LeaseResponse; OSS publishes this op too
 all GET /api/{org_id}/synthetics/{id}/referenced-by | the handler answers serde_json::json!({references, hidden_reference_count}) built in place
 ent DELETE /api/{org_id}/telephony | the handler answers serde_json::json!({deleted}) built in place
-ent GET /api/{org_id}/traces/agent_signals | the handler answers serde_json::json!({signals}) built in place
-ent POST /api/{org_id}/traces/agent_signals/compare | the handler answers serde_json::json!({cost, error_diff, note}) built in place
 all GET /api/{org_id}/users/roles/all | o2_openfga role lookups, an enterprise type; OSS publishes this op too
 all GET /api/{org_id}/{stream_name}/traces/{trace_id}/dag | the handler builds a HashMap<&str, serde_json::Value>
-all GET /api/{org_id}/overview | core::overview::Overview nests a generic Section<T> over four section types that derive no schema
-all DELETE /api/{org_id}/service_streams/_reset | the handler answers serde_json::json!({deleted_count, message, note}) built in place
 ent GET /api/v2/{org_id}/alert_calibration/dismissals | the handler answers o2-enterprise DismissalPage, which derives no schema
 ent POST /api/v2/{org_id}/alert_calibration/dismissals/{id}/reopen | the handler answers o2-enterprise DismissalView, which derives no schema
 ent POST /api/v2/{org_id}/alert_calibration/findings/{finding_id}/dismiss | the handler answers o2-enterprise DismissalView, which derives no schema
@@ -107,8 +100,6 @@ ent DELETE /api/v2/{org_id}/autoobserve/marks/{mark}/{entity_type}/{entity_id} |
 ent PUT /api/v2/{org_id}/autoobserve/marks/{mark}/{entity_type}/{entity_id} | the handler answers the o2-enterprise AutoObserve engine's response, which derives no schema
 ent GET /api/v2/{org_id}/autoobserve/review | the handler answers the o2-enterprise AutoObserve engine's response, which derives no schema
 ent PUT /api/v2/{org_id}/autoobserve/review/{decision_kind}/{cohort_id} | the handler answers the o2-enterprise AutoObserve engine's response, which derives no schema
-ent GET /api/v2/{org_id}/autoobserve/settings/paging | the handler answers o2-enterprise PagingView, which derives no schema
-ent PUT /api/v2/{org_id}/autoobserve/settings/paging | the handler answers o2-enterprise PagingView, which derives no schema
 ent GET /api/v2/{org_id}/autoobserve/streams/volume | the handler answers o2-enterprise SeriesList, which derives no schema
 ent GET /api/v2/{org_id}/autoobserve/suggestions | the handler answers the o2-enterprise AutoObserve engine's response, which derives no schema
 all POST /api/v2/{org_id}/alerts/incidents | the handler answers serde_json::json!({incident_id, created}) built in place

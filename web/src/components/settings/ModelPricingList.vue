@@ -32,43 +32,65 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       overflow-first
       v-if="!showImportModelPricingPage"
       icon="paid"
-      :subtitle="t('settings.modelPricingList.subtitle')"
       bleed
+      :title="t('modelPricing.header')"
     >
-      <template #title>
-        {{ t("modelPricing.header") }}
-        <OButton variant="ghost" size="icon-xs-sq" class="-ms-1" data-test="model-pricing-info-btn">
+      <template #title-trail>
+        <OButton
+          variant="ghost"
+          size="icon-xs-sq"
+          class="-ms-2 shrink-0"
+          :aria-label="t('modelPricing.matchingPriorityTooltip')"
+          data-test="model-pricing-info-btn"
+        >
           <OIcon name="info-outline" size="sm" />
-          <OTooltip :content="t('modelPricing.matchingPriorityTooltip')" />
+          <!-- The built-in price status rides in the same tooltip instead of an always-visible line. -->
+          <OTooltip>
+            <template #content>
+              <p>{{ t("modelPricing.matchingPriorityTooltip") }}</p>
+              <p v-if="builtInStatus" class="mt-2" data-test="model-pricing-built-in-status">
+                {{ builtInStatus }}
+              </p>
+            </template>
+          </OTooltip>
         </OButton>
       </template>
       <template #actions-overflow>
-        <OButton variant="outline" size="sm" @click="openGaps" data-test="model-pricing-gaps-btn">
+        <OButton
+          variant="outline"
+          size="sm"
+          icon-left="paid"
+          data-test="model-pricing-gaps-btn"
+          @click="openGaps"
+        >
           {{ t("modelPricing.unpriced.title") }}
         </OButton>
         <OButton
           variant="outline"
           size="sm"
+          icon-left="sync"
           :loading="refreshing"
-          @click="refreshBuiltIn"
+          :disabled="refreshing"
           data-test="model-pricing-refresh-btn"
+          @click="refreshBuiltIn"
         >
           {{ t("modelPricing.syncBuiltInPrices") }}
         </OButton>
         <OButton
           variant="outline"
           size="sm"
-          @click="showTestMatchDialog = true"
+          icon-left="rule"
           data-test="model-pricing-test-match-btn"
+          @click="showTestMatchDialog = true"
         >
           {{ t("modelPricing.testMatch") }}
         </OButton>
         <OButton
           variant="outline"
           size="sm"
-          @click="openImport"
-          data-test="model-pricing-import-btn"
           icon-left="file-import"
+          data-test="model-pricing-import-btn"
+          @click="openImport"
         >
           {{ t("modelPricing.importBtn") }}
         </OButton>
@@ -93,15 +115,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="model-pricing-add-draft-dot"
           />
         </OButton>
-      </template>
-      <template v-if="builtInStatus" #subnav>
-        <div
-          class="px-page-edge text-text-secondary flex items-center gap-1.5 py-1.5 text-xs"
-          data-test="model-pricing-built-in-status"
-        >
-          <OIcon name="info-outline" size="xs" class="shrink-0" />
-          <span>{{ builtInStatus }}</span>
-        </div>
       </template>
 
       <!-- List Table -->
@@ -147,7 +160,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <!-- Toolbar: Built-in/Custom tabs + search -->
           <template #toolbar>
-            <div class="flex flex-1 items-center gap-2 max-md:contents md:max-lg:flex-wrap">
+            <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
               <div class="app-tabs-container h-9">
                 <AppTabs
                   class="tabs-selection-container"
@@ -159,20 +172,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
               <OSearchInput
                 v-model="filterQuery"
-                class="ms-auto w-64 max-md:ms-0 max-md:w-auto max-md:min-w-40 max-md:flex-1 md:max-lg:ms-0 md:max-lg:w-full"
+                class="min-w-48 flex-1"
                 :placeholder="t('modelPricing.searchPlaceholder')"
               />
             </div>
           </template>
           <template #toolbar-trailing>
-            <ORefreshButton
-              layout="inline"
-              variant="outline"
+            <AiRefreshControls
+              data-test="model-pricing-list"
+              :is-loading="fetching"
               :last-run-at="lastUpdatedAt"
-              :loading="fetching"
+              :cancellable="false"
               shortcut-id="modelPricingRefresh"
-              data-test="model-pricing-list-refresh-btn"
-              @click="refreshModels"
+              @refresh="refreshModels"
             />
           </template>
           <template #tree-warning="{ row }">
@@ -285,37 +297,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             <div class="text-compact mb-0.75 font-bold">
                               {{ row.name }}
                             </div>
-                            <table class="w-full border-collapse">
-                              <thead>
-                                <tr>
-                                  <th
-                                    class="text-2xs text-table-header-text bg-table-header-bg border-table-header-border border-b ps-0 pe-4 pt-0 pb-1 text-left font-semibold"
-                                  >
-                                    {{ t("modelPricing.usageType") }}
-                                  </th>
-                                  <th
-                                    class="text-2xs text-table-header-text bg-table-header-bg border-table-header-border border-b ps-0 pe-0 pt-0 pb-1 text-right font-semibold"
-                                  >
-                                    {{ t("modelPricing.colPricingSimple") }}
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                <tr
-                                  v-for="[key, price] in sortedPriceEntries(
-                                    getDefaultTier(row)?.prices || {},
-                                  )"
-                                  :key="key"
-                                >
-                                  <td class="py-0.5 ps-0 pe-4 text-xs">
-                                    {{ formatPriceKey(key) }}
-                                  </td>
-                                  <td class="py-0.5 ps-0 pe-0 text-right text-xs font-medium">
-                                    {{ formatPerMillion(price) }}
-                                  </td>
-                                </tr>
-                              </tbody>
-                            </table>
+                            <ODescriptionList dense label-width="narrow">
+                              <ODescriptionItem
+                                v-for="[key, price] in sortedPriceEntries(
+                                  getDefaultTier(row)?.prices || {},
+                                )"
+                                :key="key"
+                                :label="raw(formatPriceKey(key))"
+                              >
+                                {{ formatPerMillion(price) }}
+                              </ODescriptionItem>
+                            </ODescriptionList>
                           </div>
                         </template>
                       </OTooltip>
@@ -367,19 +359,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           <div v-if="isUnrestrictedTier(tier)" class="text-2xs text-text-secondary">
                             {{ t("modelPricing.tierAlwaysActive") }}
                           </div>
-                          <table class="mt-0.5 w-full border-collapse">
-                            <tbody>
-                              <tr
-                                v-for="[key, price] in sortedPriceEntries(tier.prices || {})"
-                                :key="key"
-                              >
-                                <td class="py-0.5 ps-0 pe-4 text-xs">{{ formatPriceKey(key) }}</td>
-                                <td class="py-0.5 ps-0 pe-0 text-right text-xs font-medium">
-                                  {{ formatPerMillion(price) }}
-                                </td>
-                              </tr>
-                            </tbody>
-                          </table>
+                          <ODescriptionList dense label-width="narrow" class="mt-0.5">
+                            <ODescriptionItem
+                              v-for="[key, price] in sortedPriceEntries(tier.prices || {})"
+                              :key="key"
+                              :label="raw(formatPriceKey(key))"
+                            >
+                              {{ formatPerMillion(price) }}
+                            </ODescriptionItem>
+                          </ODescriptionList>
                         </div>
                       </div>
                     </template>
@@ -473,53 +461,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </template>
 
-      <div class="flex-1 overflow-y-auto">
-        <div v-if="pricingDialogRow">
-          <div class="mb-4">
-            <OText variant="label" class="mb-1.5 block">
-              {{ t("modelPricing.colPattern") }}
-            </OText>
-            <!-- No `copyable`: OCode's copy is navigator.clipboard-only and fails
-                 silently on HTTP, unlike @/utils/clipboard's execCommand fallback. -->
+      <div v-if="pricingDialogRow" class="flex flex-col gap-4">
+        <ODescriptionList>
+          <ODescriptionItem :label="t('modelPricing.colPattern')" stacked>
+            <!-- No `copyable`: OCode's copy is navigator.clipboard-only and fails silently on HTTP. -->
             <OCode block class="max-h-75 overflow-y-auto">{{
               pricingDialogRow.match_pattern
             }}</OCode>
-          </div>
-          <OSeparator class="mb-4" />
-
-          <div>
-            <OText variant="label" class="mt-2 mb-1.5 block">
-              {{ t("modelPricing.colPricing") }}
-            </OText>
-            <div v-if="drawerTiers.length" class="mt-2 flex flex-col gap-3">
-              <div
-                v-for="(tier, tIdx) in drawerTiers"
-                :key="tIdx"
-                class="border-card-glass-border rounded-default overflow-hidden border"
-                :data-test="`model-pricing-drawer-tier-${tIdx}`"
-              >
-                <!-- Tier header — only worth the space when there IS more than one tier -->
-                <div
-                  v-if="drawerTiers.length > 1"
-                  class="bg-surface-panel border-card-glass-border border-b px-3.5 py-2.5"
-                >
+          </ODescriptionItem>
+        </ODescriptionList>
+        <section class="flex flex-col gap-3">
+          <h3 class="text-text-heading text-sm font-semibold">
+            {{ t("modelPricing.colPricing") }}
+          </h3>
+          <template v-if="drawerTiers.length">
+            <template v-for="(tier, tIdx) in drawerTiers" :key="tIdx">
+              <OSeparator v-if="tIdx > 0" />
+              <div class="flex flex-col gap-2" :data-test="`model-pricing-drawer-tier-${tIdx}`">
+                <!-- Tier header only earns the space when there is more than one tier. -->
+                <div v-if="drawerTiers.length > 1" class="flex flex-col gap-0.5">
                   <div class="text-compact font-semibold">
                     {{ tier.name || t("modelPricing.tierDefaultName") }}
                   </div>
-                  <div v-if="tier.condition" class="mt-0.5">
+                  <div v-if="tier.condition">
                     <OCode
                       >{{ tier.condition.usage_key }} {{ operatorSymbol(tier.condition.operator) }}
                       {{ tier.condition.value }}</OCode
                     >
                   </div>
-                  <div v-if="tier.utc_windows?.length" class="mt-2">
-                    <div class="text-2xs text-text-secondary mb-1.5">
+                  <div v-if="tier.utc_windows?.length" class="mt-1.5 flex flex-col gap-1.5">
+                    <div class="text-2xs text-text-secondary">
                       {{ t("modelPricing.timeWindows") }}
                       <span class="ms-1 font-mono">{{ formatUtcWindows(tier.utc_windows) }}</span>
                     </div>
                     <div
                       v-if="tierWindowsLocal(tier)"
-                      class="text-2xs text-text-secondary mb-1.5"
+                      class="text-2xs text-text-secondary"
                       data-test="model-pricing-drawer-tier-local-hint"
                     >
                       {{ t("modelPricing.localTimeHint", { range: tierWindowsLocal(tier) }) }}
@@ -529,56 +506,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div
                     v-for="(rule, rIdx) in tier.rules ?? []"
                     :key="rIdx"
-                    class="mt-0.5"
                     data-test="model-pricing-drawer-tier-rule"
                   >
                     <OCode>{{ formatTierRule(rule, t) }}</OCode>
                   </div>
-                  <div v-if="isUnrestrictedTier(tier)" class="text-2xs text-text-secondary mt-0.5">
+                  <div v-if="isUnrestrictedTier(tier)" class="text-2xs text-text-secondary">
                     {{ t("modelPricing.tierAlwaysActive") }}
                   </div>
                 </div>
-                <table
-                  v-if="sortedPriceEntries(tier.prices || {}).length"
-                  class="w-full border-collapse"
-                >
-                  <thead>
-                    <tr>
-                      <th
-                        class="text-2xs text-table-header-text bg-table-header-bg border-table-header-border border-b px-3.5 py-1.5 text-left font-semibold"
-                      >
-                        {{ t("modelPricing.usageType") }}
-                      </th>
-                      <th
-                        class="text-2xs text-table-header-text bg-table-header-bg border-table-header-border border-b px-3.5 py-1.5 text-right font-semibold"
-                      >
-                        {{ t("modelPricing.colPrice") }}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr
-                      v-for="[key, price] in sortedPriceEntries(tier.prices || {})"
-                      :key="key"
-                      class="last:[&>td]:border-b-0"
-                    >
-                      <td class="text-compact border-table-row-divider border-b px-3.5 py-2">
-                        {{ formatPriceKey(key) }}
-                      </td>
-                      <td
-                        class="text-compact border-table-row-divider border-b px-3.5 py-2 text-right font-semibold"
-                      >
-                        {{ formatPerMillion(price) }}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-                <div v-else class="text-text-muted px-3.5 py-2 text-xs">&mdash;</div>
+                <ODescriptionList v-if="sortedPriceEntries(tier.prices || {}).length" dense>
+                  <ODescriptionItem
+                    v-for="[key, price] in sortedPriceEntries(tier.prices || {})"
+                    :key="key"
+                    :label="raw(formatPriceKey(key))"
+                  >
+                    <span class="font-semibold">{{ formatPerMillion(price) }}</span>
+                  </ODescriptionItem>
+                </ODescriptionList>
+                <span v-else class="text-text-muted text-sm">&mdash;</span>
               </div>
-            </div>
-            <span v-else class="text-text-muted">&mdash;</span>
-          </div>
-        </div>
+            </template>
+          </template>
+          <span v-else class="text-text-muted text-sm">&mdash;</span>
+        </section>
       </div>
     </ODrawer>
 
@@ -596,6 +546,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { useQuery } from "@tanstack/vue-query";
 import { builtInPricingQuery, modelPricingQuery } from "@/services/model_pricing.queries";
 import { modelPricingKeys } from "@/services/model_pricing.querykeys";
@@ -618,7 +569,6 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -629,7 +579,8 @@ import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.t
 import UtcHoursBar from "@/components/settings/UtcHoursBar.vue";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import OCode from "@/lib/core/Code/OCode.vue";
-import OText from "@/lib/core/Typography/OText.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import FitItems from "@/components/common/FitItems.vue";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useDraftLabel } from "@/components/common/drafts/useDraftLabel";
@@ -686,7 +637,7 @@ const builtInStatus = computed(() => {
         time: timestampToTimezoneDate(
           info.last_updated * 1000,
           store.state.timezone || "UTC",
-          "yyyy-MM-dd HH:mm ZZZZ",
+          "yyyy-MM-dd HH:mm:ss",
         ),
       })
     : t("modelPricing.builtInStatus.neverSynced");

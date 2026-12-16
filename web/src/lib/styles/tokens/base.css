@@ -423,6 +423,8 @@
   --color-bg-gray: color-mix(in srgb, var(--color-theme-accent) 10%, rgb(237, 237, 237));
   --color-card-glass-border: rgba(0, 0, 0, 0.12);
   --color-cancel-query-bg: #f67a7a;
+  /* White on both themes: the primary foreground turns dark in dark mode. */
+  --color-cancel-query-foreground: var(--color-white);
   --color-highlight-bg: #e7e6e6; /* syntax-guide highlight chip (dark: #747474) */
   --color-brand-indigo: #5960b2; /* brand indigo — loading bar, AI accents (theme-independent) */
   /* Assistant spark stops, from the logo ring; each clears 3:1 on the header and on surfaces. */
@@ -551,13 +553,6 @@
   --color-promo-webinar-text: #1a1a1a;
   --color-promo-webinar-sep: #374151;
 
-  /* Tool-call thread identity accent (traces LLM thread view). A distinct GREEN
-     that is deliberately NOT --color-dag-node-tool (orange) nor a status/success
-     green — collapsing it onto either would merge two visually-distinct roles.
-     `-accent` is the base the borders/fills derive from via color-mix; `-text`
-     is the readable label colour (flips lighter in dark, see dark.css). */
-  --color-tool-thread-accent: #4caf50;
-  --color-tool-thread-accent-text: #2f7a31;
   /* Flame-graph tooltip (traces) — the tooltip is a FIXED dark glass
      (rgba(30,41,59,.95), white text) in both themes, so its label/error colours
      are deliberately theme-independent, like the brand replicas. */

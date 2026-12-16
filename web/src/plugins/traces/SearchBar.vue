@@ -255,11 +255,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="traces-search-bar-menu-pin-metrics-btn"
                   variant="ghost-neutral"
                   size="icon-sm"
-                  :title="
-                    isPinned('histogram') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
-                  "
                   @click.stop="togglePin('histogram')"
                 >
+                  <OTooltip
+                    :content="
+                      isPinned('histogram')
+                        ? t('search.unpinFromToolbar')
+                        : t('search.pinToToolbar')
+                    "
+                  />
                   <OIcon :name="isPinned('histogram') ? 'keep' : 'keep-outline'" size="sm" />
                 </OButton>
               </span>
@@ -292,11 +296,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="traces-search-bar-menu-pin-sql-mode-btn"
                   variant="ghost-neutral"
                   size="icon-sm"
-                  :title="
-                    isPinned('sqlMode') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
-                  "
                   @click.stop="togglePin('sqlMode')"
                 >
+                  <OTooltip
+                    :content="
+                      isPinned('sqlMode') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
+                    "
+                  />
                   <OIcon :name="isPinned('sqlMode') ? 'keep' : 'keep-outline'" size="sm" />
                 </OButton>
               </span>
@@ -325,11 +331,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="traces-search-bar-menu-pin-saved-views-btn"
                   variant="ghost-neutral"
                   size="icon-sm"
-                  :title="
-                    isPinned('savedViews') ? t('search.unpinFromToolbar') : t('search.pinToToolbar')
-                  "
                   @click.stop="togglePin('savedViews')"
                 >
+                  <OTooltip
+                    :content="
+                      isPinned('savedViews')
+                        ? t('search.unpinFromToolbar')
+                        : t('search.pinToToolbar')
+                    "
+                  />
                   <OIcon :name="isPinned('savedViews') ? 'keep' : 'keep-outline'" size="sm" />
                 </OButton>
               </template>
@@ -402,8 +412,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 aria-busy="true"
                 data-test="traces-search-bar-cancel-btn"
                 size="sm-toolbar"
-                :title="t('search.cancel')"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] shrink-0 rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] shrink-0 rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 @click="cancelQueryData"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -415,7 +424,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-run-pending="showRunQueryPending ? 'true' : undefined"
                 :aria-label="showRunQueryPending ? t('search.runQueryPendingLabel') : undefined"
                 size="sm-toolbar"
-                :title="t('search.runQuery')"
                 class="min-w-[5.875rem] shrink-0 [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 :class="[
                   store.state.zoConfig.auto_query_enabled
@@ -472,7 +480,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :disabled="isLoading || noStreamsInOrg"
                     :class="[
                       config.isEnterprise == 'true' && isLoading
-                        ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                        ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                         : showRunQueryPending
                           ? 'border-s-0'
                           : noStreamsInOrg
@@ -862,12 +870,13 @@ import {
   fieldValuesCondition,
   insertWhereCondition,
   replaceOwnCondition,
+  strayKeywordBeforeWhere,
   withAllFieldRefs,
   withFieldUnits,
 } from "@/utils/traces/tracesSql";
 import { allFieldRef, withAllFieldInserts } from "@/utils/traces/tracesAllFields";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { offsetRange, tracesSqlGuards } from "@/utils/traces/tracesSqlErrors";
+import { offsetRange } from "@/utils/traces/tracesSqlErrors";
 import { looksLikeSqlStatement, staysSqlStatement } from "@/utils/query/freeTextFilter";
 import { nlSqlToTracesFilter } from "@/plugins/traces/utils/nlSqlToTracesFilter";
 import { chartInterval } from "./metrics/latencyHeatmap";
@@ -922,7 +931,9 @@ import {
   isDatetimeChanged,
   tracesEditorIsStaged,
   tracesQueryNotRun,
+  tracesQueryRanLast,
   tracesRunIsStaged,
+  tracesSqlExportRows,
   tracesToolbarLayout,
   TRACES_TOOLBAR_WIDTHS,
 } from "./tracesSearchBar.utils";
@@ -1063,9 +1074,8 @@ export default defineComponent({
   },
   methods: {
     searchData(source: "auto" | "run" = "run") {
-      if (this.searchObj?.loading == false) {
-        this.$emit("searchdata", source);
-      }
+      // A run started during a load replaces it; the page cancels the in-flight stream.
+      this.$emit("searchdata", source);
     },
     cancelQueryData() {
       // Drill down's queries run outside the page search, so the page cancels them.
@@ -1114,15 +1124,14 @@ export default defineComponent({
       streamName: computed(() => searchObj.data.stream.selectedStream?.value),
       externalErrors: toRef(searchObj.data, "sqlSyntaxErrorRanges"),
       sqlChecks: (text) => {
-        const { startTime, endTime } = searchObj.data.datetime;
-        return tracesSqlGuards(text, endTime - startTime).map((guard) => ({
-          ...offsetRange(text, guard.start, guard.end),
-          error:
-            guard.kind === "strayKeyword"
-              ? t("traces.sqlMode.strayKeyword", { word: guard.word })
-              : t("traces.sqlMode.joinLongRange"),
-          ...(guard.kind === "joinLongRange" ? { severity: "warning" as const } : {}),
-        }));
+        const stray = strayKeywordBeforeWhere(text);
+        if (!stray) return [];
+        return [
+          {
+            ...offsetRange(text, stray.start, stray.end),
+            error: t("traces.sqlMode.strayKeyword", { word: stray.word }),
+          },
+        ];
       },
     });
 
@@ -1130,7 +1139,7 @@ export default defineComponent({
     const recentFocusRef = ref<InstanceType<typeof RecentSearchesFocusDropdown> | null>(null);
     const recentDrawerRef = ref<InstanceType<typeof RecentSearchesDrawer> | null>(null);
     const recentFocusOpen = ref(false);
-    // Pending when auto-run is off and the state differs from the last Run, or the editor differs from the last applied query.
+    // Pending when the state differs from the last Run and will not auto-run, or the editor differs from the last applied query.
     const showRunQueryPending = computed(() => {
       if (tracesRunIsStaged(searchObj, store.state.zoConfig?.auto_query_enabled)) return true;
       return tracesEditorIsStaged(searchObj);
@@ -1537,6 +1546,8 @@ export default defineComponent({
     // In the Traces view the switch moves to Spans; off keeps the SQL text and runs the filter at once.
     const setSqlMode = (on: boolean) => {
       if (on === searchObj.meta.sqlMode) return;
+      // A time change still waiting to search was made in the other mode.
+      cancelPendingDateRun();
       if (on && searchObj.meta.searchMode !== "spans") {
         sqlSwitchKey.value++;
         moreMenuOpen.value = false;
@@ -1554,11 +1565,16 @@ export default defineComponent({
       if (sqlTexts.sql) toast({ message: t("traces.sqlMode.sqlKept"), variant: "info" });
     };
 
-    // Typed SQL always waits for Run, so auto-run never fires in SQL mode.
+    // SQL the user typed or brought back waits for Run; the last run's SQL or an untouched pre-fill can re-run.
+    const sqlCanAutoRun = () => {
+      const sql = String(searchObj.data.editorValue ?? "").trim();
+      return !!sql && (sql === sqlTexts.prefill?.trim() || tracesQueryRanLast(searchObj));
+    };
+
     const autoRunOn = () =>
       !!store.state.zoConfig?.auto_query_enabled &&
       searchObj.meta.liveMode &&
-      !searchObj.meta.sqlMode;
+      (!searchObj.meta.sqlMode || sqlCanAutoRun());
 
     // Debounced query trigger for absolute time when auto-run is enabled.
     // Gives the user 2.5s to finish typing start/end time before firing.
@@ -1574,14 +1590,8 @@ export default defineComponent({
       if (autoRunOn()) emit("searchdata");
     }, 2500);
 
-    // Automatic searches can also supersede a queued picker edit.
-    watch(
-      () => props.isLoading,
-      (loading) => {
-        if (loading) triggerAbsoluteQueryDebounced.cancel();
-      },
-    );
-    onBeforeUnmount(() => triggerAbsoluteQueryDebounced.cancel());
+    const cancelPendingDateRun = () => triggerAbsoluteQueryDebounced.cancel();
+    onBeforeUnmount(cancelPendingDateRun);
 
     const updateDateTime = async (value: object) => {
       if (router.currentRoute.value.name !== "traces") return;
@@ -1714,9 +1724,15 @@ export default defineComponent({
     const downloadLogs = () => {
       const hits = searchObj.data.queryResults.hits;
       if (!hits?.length) return;
+      const sql = searchObj.data.queryResults.sql;
       let downloaded = false;
       try {
-        downloaded = downloadFile("traces-data.csv", toCsv(hits), "text/csv");
+        // Typed SQL's rows export as its result table shows them; whole-span rows export as spans.
+        const rows =
+          searchObj.meta.searchMode === "spans" && typeof sql === "string" && sql
+            ? tracesSqlExportRows(hits, sql, tracesParser.value)
+            : null;
+        downloaded = downloadFile("traces-data.csv", toCsv(rows ?? hits), "text/csv");
       } catch (e) {
         console.error("Error exporting traces:", e);
       }
@@ -1786,10 +1802,11 @@ export default defineComponent({
     const resetFilters = () => {
       appliedSavedView.value = null;
       resetSqlTexts();
+      const sqlResultsShown = searchObj.meta.sqlMode && !!searchObj.data.queryResults?.sql;
       searchObj.meta.sqlMode = false;
       searchObj.meta.scope = "all";
-      // A Groups run has a count but no rows, so its count must not stay over the empty span list.
-      if (searchObj.data.groupsRequest) {
+      // A Groups or SQL run's count does not describe the cleared search, so no count shows until a run.
+      if (searchObj.data.groupsRequest || sqlResultsShown) {
         searchObj.data.queryResults = {};
         searchObj.searchApplied = false;
       }
@@ -2212,7 +2229,7 @@ export default defineComponent({
       emit,
       updateQueryValue,
       updateDateTime,
-      cancelPendingDateRun: triggerAbsoluteQueryDebounced.cancel,
+      cancelPendingDateRun,
       downloadLogs,
       createAlertDisabledReason,
       createAlertNote,

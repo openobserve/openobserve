@@ -6726,7 +6726,7 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(mockSearchObj.data.queryResults.total).toBe(2);
       });
 
-      it("replaces with each later chunk of one partition, and counts its rows", async () => {
+      it("joins the hits chunks of one partition, and counts their rows", async () => {
         await mountSql();
         const { handlers } = await runSql(grouped);
         handlers.data({}, meta());
@@ -6734,8 +6734,11 @@ describe("Index.vue (Main Traces Page)", () => {
         handlers.data({}, hits([{ service_name: "db", n: 1 }]));
         handlers.complete({});
         await flushPromises();
-        expect(mockSearchObj.data.queryResults.hits).toEqual([{ service_name: "db", n: 1 }]);
-        expect(mockSearchObj.data.queryResults.total).toBe(1);
+        expect(mockSearchObj.data.queryResults.hits).toEqual([
+          { service_name: "api", n: 3 },
+          { service_name: "db", n: 1 },
+        ]);
+        expect(mockSearchObj.data.queryResults.total).toBe(2);
       });
     });
 
@@ -6940,6 +6943,58 @@ describe("Index.vue (Main Traces Page)", () => {
       mockFetchQueryDataWithHttpStream.mockClear();
       return tracesRequest;
     };
+
+    describe("a time change still waiting to search", () => {
+      const cancelPendingDateRun = vi.fn();
+
+      const mountWaiting = async () => {
+        await mountSql();
+        await useRealParser();
+        mockSearchObj.data.editorValue = "service_name = 'api'";
+        wrapper.vm.searchBarRef = { cancelPendingDateRun };
+        cancelPendingDateRun.mockClear();
+      };
+
+      it.each([
+        ["Run", () => wrapper.vm.searchData()],
+        ["an automatic run", () => wrapper.vm.searchData("auto")],
+        ["a sort", () => wrapper.vm.runQueryOnSort()],
+        [
+          "a blocked Run",
+          () => {
+            mockSearchObj.meta.sqlMode = true;
+            mockSearchObj.data.editorValue = "";
+            wrapper.vm.searchData();
+          },
+        ],
+      ])("is dropped by %s", async (_name, act) => {
+        await mountWaiting();
+        act();
+        await flushPromises();
+        expect(cancelPendingDateRun).toHaveBeenCalledTimes(1);
+      });
+
+      it("is dropped by Cancel, so nothing searches after it", async () => {
+        await mountWaiting();
+        wrapper.vm.searchData();
+        await flushPromises();
+        cancelPendingDateRun.mockClear();
+        wrapper.vm.cancelSearch();
+        expect(cancelPendingDateRun).toHaveBeenCalledTimes(1);
+      });
+
+      it("is kept by a page change, which reads page 1's range", async () => {
+        await mountWaiting();
+        wrapper.vm.searchData();
+        await flushPromises();
+        cancelPendingDateRun.mockClear();
+        mockFetchQueryDataWithHttpStream.mockClear();
+        wrapper.vm.getMoreData();
+        await flushPromises();
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled();
+        expect(cancelPendingDateRun).not.toHaveBeenCalled();
+      });
+    });
 
     it("cancels the run still streaming when the next SQL run is blocked", async () => {
       await mountSql();

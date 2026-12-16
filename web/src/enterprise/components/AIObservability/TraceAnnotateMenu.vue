@@ -31,9 +31,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :busy="submitting"
       :variant="variant"
       :compact="compact"
+      :compact-size="compactSize"
       :split-action="compact"
       :action-label="t('aiObservability.annotate.button')"
-      :label="t('aiObservability.traceActions.annotate.button')"
+      :label="buttonLabel ?? t('aiObservability.traceActions.annotate.button')"
       :data-test="dataTest"
       @open="loadQueues"
       @select="enqueue"
@@ -55,13 +56,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { useStore } from "vuex";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import AddToQueueMenu from "./AddToQueueMenu.vue";
 import AnnotateDrawer from "./AnnotateDrawer.vue";
-import { toast } from "@/lib/feedback/Toast/useToast";
-import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
-import llmDiscoveryService from "@/services/llm-discovery.service";
+import type { LlmQueue } from "@/services/llm-queues.service";
+import { useEnqueueTarget } from "./useEnqueueTarget";
 import type { ButtonVariant } from "@/lib/core/Button/OButton.types";
 
 defineOptions({ name: "TraceAnnotateMenu" });
@@ -77,11 +76,21 @@ const props = withDefaults(
     /** Trace stream the reference lives in — required to record an annotation. */
     sourceStream: string;
     variant?: ButtonVariant;
+    /** Shorter trigger text where the header has little room. */
+    buttonLabel?: I18nText;
     /** Compact trigger (icon + caret group) — keeps the trace action rows tight. */
     compact?: boolean;
+    /** Segment size of the compact trigger, passed to AddToQueueMenu. */
+    compactSize?: "icon-xs" | "icon-toolbar";
     dataTest?: string;
   }>(),
-  { refTraceId: undefined, variant: "outline", compact: false, dataTest: undefined },
+  {
+    refTraceId: undefined,
+    variant: "outline",
+    compact: false,
+    compactSize: "icon-xs",
+    dataTest: undefined,
+  },
 );
 
 const emit = defineEmits<{
@@ -92,49 +101,21 @@ const emit = defineEmits<{
 const annotateOpen = ref(false);
 
 const { t } = useI18nTyped();
-const store = useStore();
 
-const queues = ref<LlmQueue[]>([]);
-const loading = ref(false);
-const submitting = ref(false);
-
-function orgId(): string {
-  return store.state.selectedOrganization?.identifier ?? "";
-}
-
-async function loadQueues() {
-  if (queues.value.length || loading.value || !orgId()) return;
-  loading.value = true;
-  try {
-    queues.value = await llmQueuesService.list(orgId());
-  } catch {
-    toast({ variant: "error", message: t("aiObservability.discovery.queuesError") });
-  } finally {
-    loading.value = false;
-  }
-}
+const {
+  queues,
+  loading,
+  submitting,
+  loadQueues,
+  enqueue: enqueueTarget,
+} = useEnqueueTarget(() => ({
+  scope: props.refType,
+  targetId: props.refId,
+  traceId: props.refTraceId ?? null,
+  refTimestamp: props.refTraceStartTime,
+}));
 
 async function enqueue(queue: LlmQueue) {
-  if (submitting.value) return;
-  submitting.value = true;
-  try {
-    await llmDiscoveryService.addToQueue(orgId(), queue.id, [
-      {
-        scope: props.refType,
-        targetId: props.refId,
-        traceId: props.refTraceId ?? null,
-        refTimestamp: props.refTraceStartTime,
-      },
-    ]);
-    toast({
-      variant: "success",
-      message: t("aiObservability.traceActions.annotate.success", { queue: queue.name }),
-    });
-    emit("annotated", queue);
-  } catch {
-    toast({ variant: "error", message: t("aiObservability.traceActions.annotate.error") });
-  } finally {
-    submitting.value = false;
-  }
+  if (await enqueueTarget(queue)) emit("annotated", queue);
 }
 </script>

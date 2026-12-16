@@ -308,6 +308,12 @@
       "action": "Новый промпт",
       "actionDesc": "Напишите текстовый промпт или промпт чата"
     },
+    "noPromptsInFolder": {
+      "title": "В этой папке нет промптов",
+      "description": "Эта папка пуста. Добавьте промпт сюда или переместите его из другой папки.",
+      "action": "Новый промпт",
+      "actionDesc": "Создать промпт в этой папке"
+    },
     "noDatasets": {
       "title": "Создайте свой первый набор данных",
       "description": "Эталонные наборы данных собирают аннотированные трейсы и отзывы в версионированные наборы для оценки. Создайте один, чтобы начать курирование.",
@@ -398,13 +404,13 @@
       "description": "Сейчас нет данных для отображения."
     },
     "noDatasetItems": {
-      "title": "Пока нет элементов",
+      "title": "Элементов пока нет",
       "description": "Золотой элемент связывает входные данные с ожидаемым результатом. Добавьте один, чтобы начать создание этого набора данных.",
       "action": "Добавить элемент",
       "actionDesc": "Введите золотой вход и ожидаемый результат"
     },
     "noDiscoveryItems": {
-      "title": "Здесь нет нездоровых элементов",
+      "title": "Здесь нет проблем",
       "description": "В этом окне нет неисправных элементов. Расширьте временной диапазон или переключите фильтр очереди аннотаций, чтобы увидеть элементы, которые вы уже отсортировали."
     },
     "noTraces": {
@@ -651,6 +657,11 @@
       "action": "Запустить запрос",
       "actionDesc": "Запустить тот же запрос ещё раз"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "Ничто не требует владельца",
       "description": "Каждое сработавшее оповещение дошло до команды."
@@ -889,7 +900,6 @@
     "getStartedRUM": "Начните работу с RUM",
     "beta": "Бета",
     "alpha": "Альфа",
-    "optional": "необязательно",
     "play": "Воспроизвести",
     "pause": "Пауза",
     "close": "Закрыть",
@@ -951,6 +961,7 @@
     "filters": "Фильтры",
     "more": "Ещё",
     "sidePanel": "Боковая панель",
+    "showSections": "Показать разделы",
     "selectFilter": "Выбрать фильтр",
     "confirm": "Подтвердить",
     "json": "JSON",
@@ -1105,7 +1116,7 @@
     "copied": "Скопировано",
     "couldntCopy": "Не удалось скопировать",
     "copiedExclaim": "Скопировано!",
-    "clearAll": "Очистить все",
+    "clearAll": "Очистить всё",
     "unknown": "Неизвестно",
     "totalFields": "Всего полей: {count}",
     "providerLogo": "Логотип {name}",
@@ -6895,6 +6906,7 @@
       "openInLogs": "Открыть в Логах",
       "openInMetrics": "Открыть в Метриках",
       "openInTraces": "Открыть в Трейсах",
+      "openInAiObservability": "Открыть в наблюдаемости ИИ",
       "openInProfiles": "Открыть в Профилях",
       "setupAnother": "Настроить другой источник",
       "connectSource": "Подключите свой реальный источник",
@@ -18775,7 +18787,7 @@
     "claimParserRecentErrors": "Последние ошибки (за последние 24 часа)",
     "noRecentErrors": "Ошибки за последние 24 часа не найдены",
     "cipherKeys": "Ключи шифрования",
-    "llmModelPricing": "Ценообразование моделей LLM",
+    "llmModelPricing": "Цены моделей LLM",
     "nodes": "Узлы",
     "organizationManagement": "Управление организациями",
     "extendTrial": "Продлить пробный период",
@@ -19034,9 +19046,6 @@
     },
     "modelPricingEditor": {
       "copySuffix": " (Копия)"
-    },
-    "modelPricingList": {
-      "subtitle": "Конфигурация стоимости модели LLM"
     },
     "orgStorageSettings": {
       "subtitle": "Покотельная конфигурация хранилища",
@@ -20005,11 +20014,11 @@
       "matchAllEmpty": {
         "title": "Спаны не найдены",
         "description": "В выбранном окне с этим запросом ничего не совпало. Возможно, в потоке нет заполненных полнотекстовых полей, поэтому match_all может нечего искать.",
+        "descriptionNoMatch": "В выбранном окне по этому запросу ничего не найдено. match_all ищет только по полнотекстовым полям, поэтому текст может находиться в другом поле.",
         "searchOneField": "Искать по одному полю",
         "searchOneFieldDesc": "Выполняет {call}"
       },
       "strayKeyword": "Сервер игнорирует {word} между именем потока и WHERE. Удалите его или перенесите условие в WHERE.",
-      "joinLongRange": "JOIN за период более 1 часа может исчерпать память. Если запрос завершится ошибкой, сузьте временной диапазон.",
       "partialResults": "Результат обрезан по лимиту строк, поэтому некоторые строки отсутствуют. Добавьте LIMIT или сузьте запрос.",
       "allFieldsNote": "Поля вне схемы потока хранятся в {column}. Используйте json_get_str({column}, 'field').",
       "maybeInAll": "Возможно, это поле хранится в {column}"
@@ -20056,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "внешний WHERE",
         "bothSidesWhere": "WHERE по обеим сторонам",
+        "rightWhere": "WHERE для объединённой таблицы",
         "join": "соединение"
       }
     },
@@ -20209,7 +20219,7 @@
     "filterByErrors": "Фильтр по ошибкам",
     "clearErrorFilter": "Очистить фильтр ошибок",
     "error": "ОШИБКА",
-    "errorCount": "{n} ОШИБКА | ОШИБОК: {n}",
+    "errorCount": "{n} ошибка | {n} ошибок",
     "success": "УСПЕХ",
     "applyPendingFilters": "Применить ожидающие фильтры и выполнить поиск трейсов",
     "backToTraces": "Назад к трейсам",
@@ -20219,7 +20229,6 @@
     "viewFilters": "Посмотреть фильтры",
     "reviewAndApplyFilters": "Просмотреть и применить фильтры к трейсам",
     "spansLabel": "спаны",
-    "errorsLabel": "ошибки",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "Спаны с ошибками, сначала самые глубокие"
@@ -20261,12 +20270,14 @@
       "templateBadge": "шаблон"
     },
     "sessionsList": {
-      "streamLabel": "Поток",
       "failedToLoad": "Не удалось загрузить сессии",
       "retry": "Повторить",
       "tokenTooltip": "Ввод: {input} · Вывод: {output} · Всего: {total}",
       "durationNs": "нс",
       "unknownUser": "Неизвестный пользователь",
+      "errorCount": "{n} span с ошибкой | {n} span с ошибками",
+      "copySessionId": "Копировать ID сессии",
+      "sessionIdCopied": "ID сессии скопирован",
       "columns": {
         "lastActivity": "Последняя активность",
         "sessionId": "ID сессии",
@@ -20278,11 +20289,9 @@
         "cost": "Стоимость",
         "status": "Статус"
       },
-      "stream": "Поток",
-      "agent": "Агент",
-      "noAgentsTitle": "Нет агентов в этом диапазоне",
+      "noAgentsTitle": "В этом диапазоне нет агентов",
       "noAgentsDescription": "Не обнаружено агентов GenAI за выбранный временной интервал. Попробуйте более широкий диапазон или переключитесь обратно на просмотр потока.",
-      "viewByStream": "Просмотр по потоку",
+      "viewByStream": "Просмотр по потокам",
       "search": {
         "noResultsTitle": "Нет сессий, соответствующих запросу",
         "noResultsDescription": "Попробуйте другой фильтр или более широкий временной диапазон.",
@@ -20302,26 +20311,27 @@
       "turn": "виток",
       "turns": "витков",
       "turnCount": "{count} {unit}",
-      "openInTraceExplorer": "Просмотреть трейс",
+      "openInTraceExplorer": "Открыть трейс",
       "filters": {
         "status": "Статус",
         "model": "Модель",
         "all": "Все"
       },
-      "expandToView": "Развернуть для просмотра ответа",
-      "noTurnsMatch": "Ни один виток не соответствует вашим фильтрам",
+      "expandToView": "Разверните, чтобы увидеть ответ",
+      "noTurnsMatch": "Нет ходов, соответствующих фильтрам",
       "olderTurnsNotice": "Показаны последние {loaded} из {total} ходов. Итоги, ошибки и горячие точки охватывают загруженные ходы.",
       "loadOlderTurns": "Загрузить более ранние ходы",
       "loadOlderTurnsFailed": "Не удалось загрузить более ранние ходы",
       "viewCollapsed": "Свернуто",
       "viewPretty": "Форматированный",
       "rail": {
-        "slowestTurns": "Самые медленные витки",
-        "costHotspots": "Точки затрат",
-        "toolHotspots": "Точки инструментов",
+        "slowestTurns": "Самые медленные ходы",
+        "costHotspots": "Пики затрат",
+        "toolHotspots": "Пики вызовов инструментов",
         "call": "{n} вызов | Вызовов: {n}",
         "usedIn": "Используется в",
-        "noTools": "Нет вызовов инструментов в этой сессии",
+        "noTools": "В этой сессии нет вызовов инструментов",
+        "noCost": "В этой сессии нет затрат",
         "toolsFailed": "Не учитывает {n} ход, спаны которого не загрузились | Не учитывает {n} ходов, спаны которых не загрузились"
       },
       "kpi": {
@@ -20333,32 +20343,32 @@
         "cacheImpact": "Влияние кэша"
       },
       "kpiSub": {
-        "turns": "Завершённая сессия · {duration}",
-        "turnsLoaded": "Загружены последние {loaded} · {duration}",
-        "errorsLead": "{errors} из {total} · Ходы",
+        "turns": "Полная сессия · {duration}",
+        "turnsLoaded": "Загружено последних: {loaded} · {duration}",
+        "errorsLead": "{errors} из {total} · ходов",
         "errorsLeadLoaded": "{errors} из {total} · загруженных ходов",
-        "errorsLeadMany": "{errors} из {total} · Ходы",
+        "errorsLeadMany": "{errors} из {total} ходов",
         "errorsLeadManyLoaded": "{errors} из {total} загруженных ходов",
-        "filterErrors": "Фильтр ошибок",
+        "filterErrors": "Отфильтровать ошибки",
         "resetFilters": "Сбросить фильтры",
-        "errorsNone": "Нет ошибок · Ходов: {total}",
-        "errorsNoneLoaded": "Без ошибок · загружено ходов: {total}",
-        "latencyLead": "Средний ход {avg} · Самый медленный {slowest} ·",
-        "costLead": "Пик {peak} ·",
-        "tokens": "{ratio}% кэшировано",
-        "cacheImpact": "{ratio}% повторно использовано · {tokens} Tok прочитано",
+        "errorsNone": "Нет ошибок · {total} ход | Нет ошибок · {total} ходов",
+        "errorsNoneLoaded": "Нет ошибок · {total} загруженный ход | Нет ошибок · {total} загруженных ходов",
+        "latencyLead": "Средний ход {avg} · самый медленный {slowest}",
+        "costLead": "Пик {peak}",
+        "tokens": "{ratio}% из кэша",
+        "cacheImpact": "{impact} · прочитано {tokens} токенов",
         "cacheHits": "· попаданий: {hits} из {calls} вызовов",
         "cacheEstimate": "Чистое влияние включает затраты на чтение и создание кэша.",
-        "cacheImpactTooltipTitle": "Разбивка стоимости кэша",
+        "cacheImpactTooltipTitle": "Разбивка затрат на кэш",
         "actualCost": "Фактическая стоимость",
-        "estimatedWithoutCache": "Примерная стоимость без кэша",
-        "grossCacheReadSavings": "Валовая экономия от чтения кэша",
+        "estimatedWithoutCache": "Расчётная стоимость без кэша",
+        "grossCacheReadSavings": "Валовая экономия на чтении кэша",
         "cacheCreationCost": "Стоимость создания кэша",
         "netCacheImpact": "Чистое влияние кэша"
       },
       "ribbon": {
         "title": "Лента сессии",
-        "subtitle": "Стоимость, длительность и токены на виток"
+        "subtitle": "Стоимость, длительность и токены по ходам"
       },
       "conversation": "Разговор",
       "turnLabel": "Ход",
@@ -20366,6 +20376,8 @@
       "statusError": "Ошибка",
       "noUserMessage": "Сообщение пользователя не записано для этого витка.",
       "spansFailed": "Не удалось загрузить спаны этого хода.",
+      "turnLoadFailed": "Не удалось загрузить этот ход",
+      "noMessagesCaptured": "Для этого хода сообщения не сохранены",
       "noAssistantMessage": "Ответ ассистента не записан для этого витка.",
       "roles": {
         "user": "Пользователь",
@@ -20523,20 +20535,16 @@
       "cost": "Стоимость"
     },
     "lLMInsightsDashboard": {
-      "stream": "Поток",
-      "agent": "Агент",
       "compareEntry": "Сравнить версии",
-      "compareEntryHint": "Сравнить две версии этого агента бок о бок",
       "failedToLoad": "Не удалось загрузить аналитику",
       "retry": "Повторить",
-      "cancelledDescription": "Результаты не загружены. Обновите, чтобы загрузить аналитику.",
-      "noAgentsInRange": "Нет агентов в этом диапазоне",
+      "noAgentsInRange": "В этом диапазоне нет агентов",
       "noAgentsDescription": "Агенты GenAI не обнаружены за выбранный временной интервал. Попробуйте расширить диапазон, переключитесь на вкладку Поток или настройте сопоставление агентов в настройках.",
-      "viewByStream": "Просмотр по потоку",
+      "viewByStream": "Просмотр по потокам",
       "totalCost": "Общая стоимость",
       "totalTokens": "Всего токенов",
       "totalTraces": "Всего трейсов",
-      "p95Latency": "P95 задержка",
+      "p95Latency": "Задержка P95",
       "errorRate": "Частота ошибок",
       "timeAxis": "Время"
     },
@@ -20628,6 +20636,7 @@
       "showCalls": "Показать вызовы",
       "openSpanDetails": "Открыть детали спана",
       "arguments": "Аргументы",
+      "errorType": "Тип ошибки",
       "result": "Результат",
       "empty": "(пусто)",
       "noResult": "Результат не записан",
@@ -20642,6 +20651,7 @@
       "cost": "Стоимость",
       "model": "Модель",
       "errors": "Ошибки",
+      "turnsWithoutErrorsHidden": "Скрыто ходов без ошибок: 1 | Скрыто ходов без ошибок: {n}",
       "noSpansLoaded": "Спаны для этого трейса не загружены.",
       "noLlmTurns": "Не обнаружено LLM-ходов. Трейс не содержит спанов с",
       "system": "Система",
@@ -20656,8 +20666,14 @@
       "cacheMiss": "Промах кэша",
       "cacheMissCount": "Промахов кэша: {n}",
       "cacheDetail": "Прочитано из кэша: {read} токенов, записано: {written} токенов",
+      "tokensDetail": "Ввод {input} + вывод {output} токенов",
+      "costDetail": "Стоимость {cost}",
+      "cacheReadDetail": "{tokens} входных токенов прочитано из кэша",
+      "cacheWriteDetail": "{tokens} входных токенов записано в кэш",
       "error": "Ошибка",
-      "viewSpan": "Просмотреть спан"
+      "viewSpan": "Просмотреть спан",
+      "showMore": "Показать больше",
+      "showLess": "Показать меньше"
     },
     "traceHeader": {
       "operationName": "Имя операции"
@@ -20669,10 +20685,18 @@
       "invalidParameters": "Некорректные параметры для получения DAG"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "Сервис",
-      "duration": "Длительность",
-      "start": "Начало",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} вход / {output} выход",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Смещение начала от начала трассировки",
+      "copySpanId": "Копировать ID span {id}",
+      "spanActions": "Действия со span",
+      "annotateSpan": "Аннотировать span",
+      "addSpanToDataset": "Добавить span в набор данных",
+      "addSpanToQueue": "Добавить span в очередь",
+      "noOutputRecorded": "Для этого span выход не записан",
+      "noInputRecorded": "Для этого span вход не записан",
       "operationPercentileBand": "{band} для {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · замеров: {n}",
       "operationBandBelowP50": "< p50",
@@ -20681,15 +20705,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "Запрос повторно отправлен {count} раз | Повторных отправок запроса: {count}",
-      "resends": "Повторы",
       "spanIdTitle": "ID спана: {id}",
-      "inputTokens": "Входные токены",
-      "in": "Вх",
-      "outputTokens": "Выходные токены",
-      "out": "Исх",
       "totalCost": "Общая стоимость",
-      "scores": "Оценки",
-      "notScoredYet": "Ещё не оценено",
       "preview": "Предпросмотр",
       "input": "Вход",
       "output": "Вывод",
@@ -20698,7 +20715,6 @@
       "copyInput": "Копировать ввод",
       "copyOutput": "Копировать вывод",
       "systemInstructions": "Системные инструкции",
-      "noDataAvailable": "Нет доступных данных",
       "modelParameters": "Параметры модели",
       "table": "Таблица",
       "field": "Поле",
@@ -20711,10 +20727,15 @@
       "copiedToClipboard": "{type} скопирован в буфер обмена",
       "failedToCopyClipboard": "Не удалось скопировать в буфер обмена",
       "failedToCopyContent": "Не удалось скопировать содержимое",
-      "contentCopied": "Содержимое успешно скопировано!"
+      "contentCopied": "Содержимое успешно скопировано!",
+      "notScoredYet": "Ещё не оценено"
     },
     "traceDetails": {
       "sessionId": "ID сессии",
+      "viewSession": "Открыть сессию",
+      "evaluate": "Оценить",
+      "annotate": "Аннотировать",
+      "addToDataset": "Добавить в набор данных",
       "copySessionId": "Копировать ID сессии",
       "filterAdded": "Фильтр добавлен: {field} {operator} '{value}'",
       "timeline": "Временная шкала",
@@ -21476,7 +21497,7 @@
   "modelPricing": {
     "openObserveLogoAlt": "OpenObserve",
     "currencySymbol": "$",
-    "header": "Ценообразование моделей LLM",
+    "header": "Цены моделей LLM",
     "matchingPriorityTooltip": "Приоритет сопоставления моделей: Ваша организация > Глобальные > Встроенные",
     "searchPlaceholder": "Поиск моделей...",
     "syncBuiltInPrices": "Синхронизировать встроенные цены",
@@ -21490,7 +21511,7 @@
     "modelPricingCreation": "Создание цены модели",
     "fileUploadTab": "Загрузка файла / JSON",
     "urlImportTab": "Импорт по URL",
-    "editTitle": "Редактирование цены модели",
+    "editTitle": "Редактировать цены моделей",
     "newTitle": "Новая цена модели",
     "modelDetails": "Сведения о модели",
     "modelDetailsDesc": "Назовите это правило и определите, какие модели оно сопоставляет",
@@ -21514,7 +21535,6 @@
     "tokenPricesUnit": "— $ за 1M токенов",
     "usageKeyCol": "Ключ использования",
     "noPricesDefined": "Цены еще не определены",
-    "noPricesDesc": "Используйте быструю настройку выше или добавьте цену ниже",
     "usageType": "Тип использования",
     "addTier": "Добавить уровень",
     "cancel": "Отмена",
@@ -21583,7 +21603,7 @@
     "errUnknown": "Неизвестная ошибка",
     "modelEnabledNotif": "Модель \"{name}\" включена",
     "modelDisabledNotif": "Модель \"{name}\" отключена",
-    "confirmDeleteTitle": "Удалить ценообразование модели",
+    "confirmDeleteTitle": "Удалить цену модели",
     "confirmDeleteMessage": "Вы уверены, что хотите удалить цены модели {name}?",
     "modelPricingDeleted": "Ценообразование модели удалено",
     "builtInPricesSynced": "Встроенные цены синхронизированы",
@@ -21716,7 +21736,7 @@
     "title": "Наблюдаемость ИИ",
     "deltaStrip": {
       "metricLabel": {
-        "volume": "Объем",
+        "volume": "Трейсов / час",
         "errorRate": "Уровень ошибок",
         "p50": "Задержка P50",
         "p95": "Задержка P95",
@@ -21724,6 +21744,7 @@
         "cost": "Стоимость / трейс"
       },
       "insufficientLabel": "ориентировочный",
+      "vsValue": "против {value}",
       "tooltip": {
         "ciRange": "{level}% ДИ: {lower}–{upper}",
         "method": "Метод: {method}",
@@ -21757,9 +21778,6 @@
       "fixed": "Исправлено",
       "shared": "Общие",
       "noData": "Нет данных о сбоях для сравнения в этом окне.",
-      "subtitle": "Как каждый класс сбоев изменился с {a} на {b}.",
-      "introducedHint": "появилось в {b}",
-      "fixedHint": "исчезло в {b}",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21776,25 +21794,23 @@
       "agentGraph": "Граф агентов",
       "agentBehavior": "Поведение агента",
       "users": "Пользователи",
-      "budgets": "Бюджеты",
+      "budgets": "Оповещения",
       "discovery": "Обнаружение",
       "queues": "Очереди аннотаций",
       "datasets": "Наборы данных",
       "experiments": "Эксперименты",
       "quality": "Качество",
-      "evalJobs": "Задачи оценки",
+      "evalJobs": "Задания оценки",
       "scorers": "Оценщики",
       "scoreConfigs": "Конфигурации оценок",
-      "remoteTasks": "Удаленные задачи",
+      "remoteTasks": "Удалённые задачи",
       "playground": "Песочница",
       "prompts": "Промпты",
       "agents": "Агенты",
-      "costUsage": "Стоимость и использование",
-      "evaluations": "Оценки",
-      "tools": "Инструменты"
+      "costUsage": "Затраты и использование",
+      "evaluations": "Оценки"
     },
     "promptManagement": {
-      "subtitle": "Создавайте, версионируйте и выпускайте переиспользуемые промпты.",
       "promptSubtitle": "Промпт {type}",
       "prompt": "Промпт",
       "promptId": "ID промпта",
@@ -21804,8 +21820,9 @@
       "promptVersionReference": "{name}{'@'}v{version}",
       "versionNumber": "v{version}",
       "deleted": "удалено",
-      "openInPlayground": "Открыть в Playground",
-      "testInPlayground": "Тестировать в Playground",
+      "openInPlayground": "Открыть в песочнице",
+      "createExperiment": "Создать эксперимент",
+      "testInPlayground": "Проверить в песочнице",
       "newVersion": "Новая версия",
       "createNewVersion": "Создать новую версию",
       "createVersion": "Создать v{version}",
@@ -21934,7 +21951,6 @@
       "webhookUrlInvalid": "Введите корректную конечную точку HTTP или HTTPS.",
       "webhookEventsRequired": "Выберите хотя бы одно событие для этого вебхука.",
       "secretSavePartial": "Настройки сохранены, но секрет подписи обновить не удалось. Повторите попытку, чтобы применить секрет.",
-      "settingsLoading": "Загрузка настроек промпта…",
       "selectActivePrompt": "Выберите активный промпт с тем же типом промпта.",
       "noCompatiblePrompts": "Нет активных промптов с таким типом промпта. Создайте новый промпт.",
       "savedPromptVersion": "{name} сохранён как v{version}.",
@@ -21943,7 +21959,6 @@
       "protectedLabelMoveMessage": "Переместить защищённую метку {label} в v{version}? Вызывающие стороны, использующие эту метку, получат эту версию.",
       "protectedLabelDeleteMessage": "Удалить защищённую метку {name} из v{version}? Вызывающие стороны, использующие эту метку, больше не смогут получить промпт.",
       "webhook": "Вебхук",
-      "enabled": "Включено",
       "endpoint": "Эндпоинт",
       "subscriptions": "Подписки",
       "webhookEvent": {
@@ -22012,30 +22027,8 @@
       "createDuplicate": "Всё равно создать промпт",
       "tagsHelp": "Теги организуют промпты. Метки, например production, указывают на определённую версию.",
       "settingsSaved": "Настройки промпта сохранены.",
-      "settingsSaveError": "Не удалось сохранить настройки промпта."
-    },
-    "itemSubtitle": {
-      "agents": "Узнайте, что вызывают ваши агенты и где они зацикливаются или дают сбой",
-      "costUsage": "Узнайте, кто использует ваших агентов, сколько это стоит, и ограничьте расходы",
-      "evaluations": "Оценивайте трафик в реальном времени и запускайте задания, которые его оценивают",
-      "scorers": "Оценщики, которые оценивают выходные данные LLM, и рубрики, по которым они выставляют оценки",
-      "experiments": "Запуск агентов на наборах данных и HTTP-сервисах, которые они вызывают"
-    },
-    "subtitle": {
-      "llmInsights": "Отслеживайте задержку, ошибки, токены и стоимость вашего трафика LLM",
-      "sessions": "Просматривайте и анализируйте сессии агентов пошагово",
-      "agentGraph": "Узнайте, с чем взаимодействуют ваши агенты — инструменты, модели, сервисы и хранилища данных",
-      "agentBehavior": "Выявляйте агентов, застрявших в циклах, и ошибки, приводящие к их сбою",
-      "discovery": "Найдите проблемные трейсы, которые стоит просмотреть",
-      "queues": "Списки задач для ревью с сохранением состояния",
-      "datasets": "Составляйте золотые наборы данных из аннотированных трейсов и отзывов",
-      "experiments": "Предварительный просмотр и создание неизменяемых автономных прогонов оценки",
-      "quality": "Отслеживайте качество оценок для спанов, трейсов и сессий",
-      "evalJobs": "Запускайте и отслеживайте задачи оценки по вашим сессиям",
-      "scorers": "Создавайте и управляйте оценщиками, которые оценивают выходные данные LLM",
-      "scoreConfigs": "Настройте рубрики оценки, используемые в ваших оценках",
-      "playground": "Попробуйте промпты и модели бок о бок, прежде чем запускать эксперимент",
-      "remoteTasks": "HTTP-сервисы, которые могут вызывать эксперименты — публикуются один раз, версионируются и переиспользуются."
+      "settingsSaveError": "Не удалось сохранить настройки промпта.",
+      "noTraffic": "Нет вызовов этой версии за выбранный период"
     },
     "annotate": {
       "button": "Аннотировать",
@@ -22050,7 +22043,7 @@
       "addDimensionHint": "Выберите любые измерения — заполните каждое ниже, просмотрите их вместе, а затем сохраните все сразу.",
       "searchDimensions": "Поиск измерений...",
       "toScore": "Для оценки в этой аннотации",
-      "toScoreFilled": "Для оценки в этой аннотации · Заполнено: {filled}/{total}",
+      "toScoreFilled": "Для оценки в этой аннотации · заполнено {filled}/{total}",
       "emptyTitle": "Измерения еще не добавлены.",
       "emptyBody": "Выберите сколько угодно выше и просмотрите их здесь перед сохранением.",
       "version": "v{version}",
@@ -22074,9 +22067,7 @@
         "error": "Не удалось добавить этот элемент в очередь аннотаций"
       },
       "dataset": {
-        "button": "Добавить в набор данных",
         "title": "Добавить в набор данных",
-        "hint": "Превратите {ref} в эталон. Входные данные считываются из трейса — вы указываете ожидаемый результат.",
         "errors": {
           "dataset": "Выберите набор данных",
           "expectedOutput": "Укажите ожидаемый результат"
@@ -22085,8 +22076,7 @@
         "datasetPlaceholder": "Выберите набор данных...",
         "noDatasets": "Наборов данных пока нет — сначала создайте один на странице «Наборы данных».",
         "inputLabel": "Входные данные",
-        "inputReadOnly": "считано из трейса",
-        "expectedLabel": "Ожидаемый результат",
+        "expectedLabel": "Ожидаемый вывод",
         "expectedPlaceholder": "Напишите результат, который должен был быть получен...",
         "confirm": "Добавить в набор данных",
         "success": "Добавлено в набор данных",
@@ -22100,7 +22090,7 @@
     },
     "discovery": {
       "loadError": "Не удалось загрузить результаты обнаружения",
-      "searchPlaceholder": "Поиск: сервис, входные данные, качество...",
+      "searchPlaceholder": "Поиск по сервису, входным данным, качеству...",
       "searchFooter": "Совпадений на этой странице: {matched} из {loaded}",
       "scope": {
         "span": "Спаны",
@@ -22129,7 +22119,7 @@
         "service": "Сервис",
         "input": "Ввод",
         "quality": "Качество",
-        "inQueue": "В очереди аннотаций?",
+        "inQueue": "Очередь",
         "actions": "Действия"
       },
       "spanParent": "В {trace}",
@@ -22137,8 +22127,9 @@
         "issue": "Проблема",
         "multiple": "Несколько",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (в норме {operator} {threshold})",
-        "namedIssue": "{name}: {value} (в норме: {rule})",
+        "failsAtLeast": "{name} {value} · не пройдено, нужно не меньше {threshold}",
+        "failsAtMost": "{name} {value} · не пройдено, нужно не больше {threshold}",
+        "namedIssue": "{name} {value} · не проходит, требуется {rule}",
         "failingScores": "Неуспешные оценки",
         "failingCount": "{count} неуспешных",
         "failingScoresLabel": "{count} неуспешная оценка: {names} | {count} неуспешных оценок: {names}",
@@ -22146,11 +22137,13 @@
         "openNamedEvaluator": "Открыть трейс оценщика для {name}"
       },
       "inQueue": {
-        "none": "Не добавлен",
+        "none": "Не в очереди",
         "reviewed": "Уже проверено",
         "multiple": "В {count} очередях аннотаций"
       },
       "addToQueue": "Добавить в очередь аннотаций",
+      "addToQueueShort": "В очередь",
+      "addSelectedToQueue": "Добавить в очередь: {count}",
       "addToQueueMenu": {
         "loading": "Загрузка очередей аннотаций...",
         "noQueues": "Очередей аннотаций пока нет — сначала создайте её на странице «Очереди аннотаций».",
@@ -22166,17 +22159,24 @@
     },
     "queues": {
       "searchPlaceholder": "Поиск очередей аннотаций...",
-      "newButton": "Новая очередь аннотаций",
+      "newButton": "Новая очередь",
       "loadError": "Не удалось загрузить очереди аннотаций",
       "optionsLoadError": "Не удалось загрузить конфигурации оценок",
       "review": "Просмотр",
       "cleared": "Очищено",
       "reviewedCount": "Просмотрено {reviewed} / {total}",
+      "editTitle": "Изменить очередь аннотаций",
+      "editSuccess": "Очередь аннотаций обновлена",
+      "editError": "Не удалось обновить очередь аннотаций",
+      "deleteTitle": "Удалить очередь аннотаций",
+      "deleteMessage": "Удалить очередь аннотаций {name} и её элементы? Оценки проверки сохранятся.",
+      "deleteSuccess": "Очередь аннотаций удалена",
+      "deleteError": "Не удалось удалить очередь аннотаций",
       "columns": {
         "name": "Название",
         "description": "Описание",
         "scoreConfigs": "Конфигурации оценок",
-        "targetDataset": "Целевой датасет",
+        "targetDataset": "Целевой набор данных",
         "progress": "Прогресс",
         "updated": "Обновлено",
         "actions": "Действия"
@@ -22193,12 +22193,11 @@
         "descriptionPlaceholder": "Для чего эта очередь аннотаций и кто её проверяет...",
         "scoreConfigsLabel": "Конфигурации оценок",
         "scoreConfigsHint": "Очередь аннотаций оценивает элементы по одному или нескольким измерениям. Каждая конфигурация оценок — это одно измерение: выберите конфигурации для привязки и закрепите каждую за версией.",
-        "scoreConfigsEmpty": "Выберите конфигурации оценок для привязки.",
-        "addScoreConfig": "Добавить конфигурацию оценок",
+        "addScoreConfig": "Добавить конфигурацию оценки",
         "allScoreConfigsAdded": "Все конфигурации оценок добавлены.",
         "loadingScoreConfigs": "Загрузка конфигураций оценок...",
         "noScoreConfigs": "Пока нет конфигураций оценок — сначала создайте одну в разделе «Конфигурации оценок».",
-        "targetDatasetLabel": "Целевой датасет",
+        "targetDatasetLabel": "Целевой набор данных",
         "targetDatasetNone": "Нет (только проверка)",
         "targetDatasetHint": "Без целевого набора данных элементы в этой очереди аннотаций только проверяются.",
         "autoRoutingLabel": "Автоматическая маршрутизация",
@@ -22208,9 +22207,9 @@
         "conditionAnd": "И",
         "operatorIs": "равно",
         "operatorIsNot": "не равно",
-        "conditionScorePlaceholder": "Конфигурация оценок",
+        "conditionScorePlaceholder": "Конфигурация оценки",
         "conditionValuePlaceholder": "Значение",
-        "pin": "Закрепить версию",
+        "pin": "Зафиксировать версию",
         "versionLatest": "v{version} (последняя)",
         "success": "Очередь аннотаций создана",
         "error": "Не удалось создать очередь аннотаций"
@@ -22220,14 +22219,17 @@
         "loadError": "Не удалось загрузить элементы очереди аннотаций",
         "startReviewing": "Начать проверку",
         "scoreConfigs": "Конфигурации оценок ({count})",
-        "targetDataset": "Целевой датасет",
-        "noTargetDataset": "Нет целевого датасета",
+        "targetDataset": "Целевой набор данных",
         "searchPlaceholder": "Поиск элементов...",
         "allItems": "Все",
         "inTrace": "В трейсе {traceId}",
         "reviewAgain": "Проверить снова",
         "emptyTitle": "Нечего проверять",
         "emptyBody": "Добавляйте трейсы, спаны или сессии в эту очередь аннотаций из Discovery или из представления трейса.",
+        "removeItemTitle": "Удалить элемент",
+        "removeItemMessage": "Удалить {name} из этой очереди аннотаций? Его оценки проверки сохранятся.",
+        "removeItemSuccess": "Элемент удалён",
+        "removeItemError": "Не удалось удалить элемент",
         "columns": {
           "refType": "Ссылка",
           "refId": "Ссылка",
@@ -22251,15 +22253,15 @@
         "openTraceSoon": "Полный просмотр трейса появится в следующем обновлении.",
         "input": "Вход",
         "output": "Выход",
-        "retrievedContext": "Извлечённый контекст",
+        "retrievedContext": "Полученный контекст",
         "systemScores": "Системные оценки",
         "systemScoresHint": "Оценено автоматически оценщиками — для справки",
         "copyContent": "Копировать {label}",
         "enterFullscreen": "Развернуть",
         "exitFullscreen": "Выйти из полноэкранного режима",
         "fullscreenError": "Полноэкранный режим недоступен в этом браузере",
-        "showContext": "Показать извлечённый контекст",
-        "hideContext": "Скрыть извлечённый контекст",
+        "showContext": "Показать полученный контекст",
+        "hideContext": "Скрыть полученный контекст",
         "scoreTitle": "Оценка",
         "dimensionsBound": "Измерений: {count}",
         "appendOnlyNote": "Ваши оценки добавляются вместе с оценками других рецензентов — ничего не перезаписывается.",
@@ -22267,7 +22269,7 @@
         "healthyLabel": "норма ≥ {threshold}",
         "notScored": "Не оценено",
         "dragToScore": "перетащите для оценки",
-        "priorScores": "Другие рецензенты",
+        "priorScores": "Другие проверяющие",
         "priorScoresHint": "Как другие рецензенты оценили это — открывается после вашей собственной оценки",
         "commentLabel": "Комментарий",
         "commentPlaceholder": "Заметки для других рецензентов...",
@@ -22283,13 +22285,13 @@
           "datasetLabel": "Набор данных",
           "datasetPlaceholder": "Выберите набор данных...",
           "noDatasets": "Наборов данных пока нет — сначала создайте его на странице «Наборы данных».",
-          "expectedLabel": "Ожидаемый выход",
+          "expectedLabel": "Ожидаемый вывод",
           "expectedPlaceholder": "Напишите выход, который должен был дать этот элемент...",
-          "useOutput": "Использовать выход модели",
+          "useOutput": "Использовать вывод модели",
           "confirm": "Добавить в набор данных",
           "success": "Дистиллировано в набор данных",
           "updated": "Эталон обновлён — этот элемент уже был в этом наборе данных.",
-          "openDataset": "Открыть датасет",
+          "openDataset": "Открыть набор данных",
           "needsReview": "Сначала завершите проверку — золотому требуется арбитражное решение",
           "sessionUnsupported": "Элементы сессий нельзя дистиллировать — только трейсы и спаны.",
           "loadError": "Не удалось загрузить датасеты",
@@ -22343,7 +22345,7 @@
       "datasetFilter": "Набор данных",
       "nameSearch": "Поиск экспериментов",
       "emptyFiltered": "Нет экспериментов, соответствующих этим фильтрам.",
-      "groupCount": "Экспериментов: {count}",
+      "groupCount": "{count} эксперимент | {count} экспериментов",
       "viewAll": "Просмотреть эксперименты",
       "baseline": "Базовый уровень",
       "setBaseline": "Установить базовый уровень",
@@ -22383,8 +22385,8 @@
         "modelHelp": "Оставьте пустым, чтобы использовать модель провайдера по умолчанию.",
         "trialsHelp": "1–10 прогонов в строке. Увеличивает стоимость.",
         "cloneTitle": "Клонировать эксперимент",
-        "cloneSubmit": "Создать клон",
-        "cloneNameSuffix": "{name} (Копия)",
+        "cloneSubmit": "Создать копию",
+        "cloneNameSuffix": "{name} (копия)",
         "cloneDatasetLocked": "Унаследовано от исходного прогона — сравнение определяется только по тому же набору данных.",
         "systemPromptLabel": "Системное сообщение",
         "systemPromptPlaceholder": "Необязательные инструкции, отправляемые перед каждой строкой.",
@@ -22434,7 +22436,7 @@
         "providerEndpointLabel": "Эндпоинт:",
         "providerDefaultModelLabel": "Модель по умолчанию:",
         "providerHelp": "Выберите LLM-провайдера, к которому обращается этот эксперимент. Управляйте провайдерами в {settingsLink}.",
-        "providerHelpLink": "Провайдеры LLM",
+        "providerHelpLink": "Поставщики LLM",
         "temperatureLabel": "Температура",
         "temperatureHelp": "0–2. Более высокое значение делает вывод более разнообразным.",
         "temperatureDeterministic": "0 — модель отвечает одинаково каждый раз.",
@@ -22442,13 +22444,13 @@
         "pageTitle": "Новый эксперимент",
         "nameLabel": "Название",
         "taskTypeLabel": "Тип задачи",
-        "taskTypeInline": "Инлайн-промпт",
+        "taskTypeInline": "Встроенный промпт",
         "taskTypeInlineHelp": "Выполните промпт, написанный здесь, на провайдере.",
         "taskTypePromptRef": "Управляемый промпт",
         "taskTypePromptRefHelp": "Зафиксируйте неизменяемую версию управляемого промпта.",
-        "taskTypeRemote": "Удаленная задача",
+        "taskTypeRemote": "Удалённая задача",
         "taskTypeRemoteHelp": "Вызывает ваш собственный HTTP-сервис для получения результатов.",
-        "remoteTaskLabel": "Удаленная задача",
+        "remoteTaskLabel": "Удалённая задача",
         "remoteTaskPlaceholder": "Выберите опубликованную задачу",
         "remoteTaskHelp": "Закреплено на этой версии. Публикация новой версии позже никогда не изменит этот запуск.",
         "remoteTaskEmpty": "Пока ни одна удаленная задача не имеет опубликованной версии. Опубликуйте задачу и пройдите проверку соединения, прежде чем эксперимент сможет её использовать.",
@@ -22467,7 +22469,7 @@
         "promptTemperatureOverrideActive": "Переопределяет параметры промпта.",
         "promptTemperatureOverrideInherited": "Используются параметры промпта.",
         "taskTimeoutLabel": "Тайм-аут (секунды)",
-        "taskConcurrencyLabel": "Максимальный параллелизм",
+        "taskConcurrencyLabel": "Максимальная параллельность",
         "taskOverrideHelp": "Переопределяет опубликованное значение задачи для этого запуска."
       },
       "columns": {
@@ -22479,17 +22481,17 @@
         "created": "Создано",
         "actions": "Действия"
       },
-      "datasetFilterPlaceholder": "Все датасеты",
-      "nameSearchPlaceholder": "Поиск по названию",
-      "toggleGroup": "Переключить группу датасетов",
+      "datasetFilterPlaceholder": "Все наборы данных",
+      "nameSearchPlaceholder": "Поиск по имени",
+      "toggleGroup": "Переключить группу наборов данных",
       "addToDataset": "Добавить",
       "detail": {
         "by": "от {user}",
-        "p50Latency": "P50 задержка задачи",
+        "p50Latency": "P50 задержки задачи",
         "totalCost": "Общая стоимость",
-        "costBreakdown": "Задача {task} · Оценка {scoring}",
-        "partialCostBreakdown": "Задача {task} · Оценка {scoring} · Частично",
-        "highDispersion": "Случаи с высокой дисперсией",
+        "costBreakdown": "Задача {task} · оценка {scoring}",
+        "partialCostBreakdown": "Задача {task} · оценка {scoring} · частично",
+        "highDispersion": "Случаи с высоким разбросом",
         "highDispersionHint": "Строки, где испытания расходятся",
         "scoredRows": "Оценено строк: {scored}/{total}",
         "columns": {
@@ -22498,7 +22500,7 @@
           "trials": "Прогоны",
           "dispersion": "Разброс",
           "latency": "Задержка",
-          "p50Latency": "Задержка P50",
+          "p50Latency": "P50 задержки",
           "error": "Ошибка"
         },
         "failureBanner": {
@@ -22506,7 +22508,7 @@
           "cause": "Основная причина, {count} слотов: {message}",
           "moreCauses": "+ ещё {count} причин",
           "noMessage": "сообщение об ошибке не было записано",
-          "openProviders": "Открыть «Провайдеры»"
+          "openProviders": "Открыть поставщиков"
         },
         "failureKinds": {
           "provider_auth": "провайдер отклонил учётные данные",
@@ -22521,7 +22523,7 @@
         },
         "saveAsPrompt": "Сохранить как промпт",
         "openPrompt": "Открыть промпт",
-        "retryFailed": "Повторить неудачные слоты",
+        "retryFailed": "Повторить неудавшиеся слоты",
         "loadError": "Не удалось загрузить эксперимент",
         "skippedCount": "{count} пропущено",
         "datasetVersion": "{dataset} v{version}",
@@ -22551,7 +22553,7 @@
         "clientScoreFooter": "{count} оценка · ключ {key} | {count} оценок · ключ {key}",
         "compare": "Сравнить",
         "comparePicker": {
-          "title": "Сравнить с эталоном",
+          "title": "Сравнить с базовым уровнем",
           "hint": "Этот запуск становится кандидатом. Выберите эталон, с которым он будет сравниваться — сравнивать можно только запуски на одном и том же наборе данных.",
           "baselineLabel": "Эталон",
           "baselinePlaceholder": "Выберите эталонный запуск",
@@ -22578,7 +22580,7 @@
         "nextRow": "Следующая строка",
         "rowPosition": "Строка {index} из {total}",
         "input": "Вход",
-        "expectedOutput": "Ожидаемый выход",
+        "expectedOutput": "Ожидаемый вывод",
         "output": "Выход",
         "notProvided": "Не указано",
         "trials": "Попытки",
@@ -22594,8 +22596,8 @@
         "outputTokens": "Выходные токены",
         "cost": "Стоимость",
         "noDataAvailable": "Нет доступных данных",
-        "copyInput": "Копировать вход",
-        "copyOutput": "Копировать выход",
+        "copyInput": "Копировать входные данные",
+        "copyOutput": "Копировать вывод",
         "copyExpected": "Копировать ожидаемый вывод",
         "copied": "Скопировано в буфер обмена: {type}",
         "copyFailed": "Не удалось скопировать в буфер обмена",
@@ -22628,10 +22630,10 @@
           "oneSidedCoverage": "{baseline} только в базовом · {candidate} только в кандидате",
           "oneSided": "Односторонний",
           "noRows": "В этом сегменте нет строк",
-          "bucketUncompared": "Не сравнивается",
+          "bucketUncompared": "Не сравнивалось",
           "tileCost": "Стоимость",
           "tileLatency": "Задержка",
-          "tileScoreDimensionsRegressed": "Ухудшившиеся измерения оценки",
+          "tileScoreDimensionsRegressed": "Измерения оценки ухудшились",
           "tileWeakestScoreDimension": "Самое слабое измерение оценки",
           "ofScoreDimensions": "всего агрегированных измерений оценки: {total}",
           "noScoreDimensionMoved": "Ни одно измерение оценки не изменилось",
@@ -22663,8 +22665,8 @@
           "fallbackTitle": "Строка сравнения",
           "input": "Вход",
           "expectedOutput": "Ожидаемый вывод",
-          "fromDataset": "Из набора данных",
-          "outputHeading": "Вывод · Базовый против кандидата",
+          "fromDataset": "Из датасета",
+          "outputHeading": "Вывод · базовый уровень и кандидат",
           "scores": "Оценки",
           "dimension": "Измерение",
           "change": "Изменение",
@@ -22672,17 +22674,34 @@
           "noContent": "Не указано",
           "noOutput": "Нет вывода",
           "absentSide": "Отсутствует в этом запуске",
-          "enterFullscreen": "На весь экран",
+          "enterFullscreen": "Перейти в полноэкранный режим",
           "exitFullscreen": "Выйти из полноэкранного режима"
         }
       },
       "selectionCount": "{count} из 2 выбрано",
-      "clearBaseline": "Очистить базовый уровень"
+      "clearBaseline": "Очистить базовый уровень",
+      "statusLabel": {
+        "pending": "Ожидает",
+        "queued": "В очереди",
+        "running": "Выполняется",
+        "in_progress": "В процессе",
+        "scoring": "Оценивается",
+        "completed": "Завершено",
+        "ok": "OK",
+        "skipped": "Пропущено",
+        "error": "Ошибка",
+        "failed": "Сбой",
+        "cancelled": "Отменено",
+        "execution_failed": "Сбой выполнения",
+        "scoring_failed": "Сбой оценки",
+        "task_failed": "Сбой задачи",
+        "score_failed": "Сбой балла"
+      }
     },
     "datasets": {
       "searchPlaceholder": "Поиск датасетов...",
       "newButton": "Новый датасет",
-      "importButton": "Импортировать набор данных",
+      "importButton": "Импортировать датасет",
       "loadError": "Не удалось загрузить датасеты",
       "columns": {
         "name": "Название",
@@ -22699,7 +22718,7 @@
         "annotation": "аннотация",
         "manual": "вручную"
       },
-      "editTitle": "Изменить датасет",
+      "editTitle": "Редактировать датасет",
       "editSuccess": "Датасет обновлен",
       "editError": "Не удалось обновить датасет",
       "deleteTitle": "Удалить датасет",
@@ -22707,7 +22726,7 @@
       "deleteSuccess": "Датасет удален",
       "deleteError": "Не удалось удалить датасет",
       "import": {
-        "title": "Импорт набора данных",
+        "title": "Импортировать датасет",
         "submit": "Импортировать",
         "itemsError": "Набор данных создан, но импорт CSV не выполнен. Чтобы повторить, используйте «Импорт элементов».",
         "errors": {
@@ -22733,7 +22752,7 @@
         "fallbackTitle": "Датасет",
         "meta": "Элементов: {count} · обновлено {updated}",
         "loadError": "Не удалось загрузить датасет",
-        "tryInPlayground": "Попробовать в Playground",
+        "tryInPlayground": "Попробовать в песочнице",
         "tabs": {
           "items": "Элементы",
           "experiments": "Эксперименты"
@@ -22741,8 +22760,7 @@
         "searchPlaceholder": "Поиск элементов...",
         "csvImport": {
           "button": "Импортировать элементы",
-          "title": "Импорт элементов набора данных",
-          "description": "Импортировать элементы набора данных из CSV-файла.",
+          "title": "Импортировать элементы датасета",
           "fileLabel": "CSV-файл",
           "placeholder": "Выберите CSV-файл",
           "help": "Обязательный столбец: input. Необязательные столбцы: expected_output и tags (разделитель — вертикальная черта или JSON-массив). Максимальный размер: 10 МиБ.",
@@ -22751,11 +22769,11 @@
           "sizeError": "CSV-файл должен быть размером 10 МиБ или меньше."
         },
         "columns": {
-          "input": "Ввод (очищенный)",
-          "expectedOutput": "Ожидаемый результат",
+          "input": "Входные данные (очищенные)",
+          "expectedOutput": "Ожидаемый вывод",
           "source": "Источник",
           "tags": "Теги",
-          "version": "Версия набора данных",
+          "version": "Версия датасета",
           "actions": "Действия"
         },
         "deleteItemTitle": "Удалить элемент",
@@ -22763,27 +22781,25 @@
         "deleteItemSuccess": "Элемент удалён",
         "deleteItemError": "Не удалось удалить элемент",
         "itemDetail": {
-          "eyebrow": "Элемент набора данных",
+          "eyebrow": "Элемент датасета",
           "versionLabel": "v{version}",
           "tabs": {
             "item": "Элемент",
             "versions": "Версии"
           },
-          "versionPill": "Версий: {count} | Версий: {count}",
           "sourceSection": "Источник",
           "sourceTrace": "Трейс",
           "sourceSpan": "Спан",
-          "sourceReview": "Проверка отправки",
+          "sourceReview": "Отправка из проверки",
           "sourceImport": "Импортировано из",
           "inputSection": "Входные данные",
-          "expectedSection": "Ожидаемый результат",
-          "editNewVersion": "Редактировать · Новая версия",
+          "expectedSection": "Ожидаемый вывод",
+          "editNewVersion": "Редактировать · новая версия",
           "tagsSection": "Теги",
           "noTags": "Нет тегов",
           "metadataSection": "Метаданные",
           "metadataNote": "измерения фильтра подмножества",
           "deleteButton": "Удалить элемент",
-          "versionsIntro": "Каждое изменение добавляет неизменяемую версию. Новейшая версия является действующим элементом.",
           "versionCurrent": "Текущая",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "Нет истории версий",
@@ -22795,7 +22811,7 @@
           "editTitle": "Редактировать элемент",
           "inputLabel": "Входные данные",
           "inputPlaceholder": "Входные данные, переданные модели...",
-          "expectedLabel": "Ожидаемый результат",
+          "expectedLabel": "Ожидаемый вывод",
           "expectedPlaceholder": "Эталонный ответ, который должны выдавать эти входные данные...",
           "versionNote": "Изменение ожидаемого результата создаёт новую версию этого элемента.",
           "errors": {
@@ -22812,43 +22828,38 @@
       "agent": "Агент",
       "version": "Версия",
       "stream": "Поток",
-      "streamHint": "Количество потоков, в которые эта версия агента отправляет трейсы: {count}. Показан поток, который использовался дольше всего, если вы не выберете другой.",
-      "agentIdHint": "ID агента: {ids}",
       "noAgentIdentity": "Идентичность агента не найдена",
       "noAgentIdentityDescription": "Эти спаны LLM не содержат имени агента, поэтому они показаны по потоку. Сопоставьте атрибут, задающий имя вашего агента, чтобы просматривать их по агенту.",
-      "noAgentIdentityAction": "Открыть сопоставление агентов GenAI"
+      "noAgentIdentityAction": "Открыть сопоставление агентов",
+      "allAgents": "Все агенты",
+      "allEnvs": "Все окружения"
     },
     "agentGraph": {
-      "stream": "Поток",
-      "agent": "Агент",
       "noAgentsTitle": "Агенты не найдены",
       "noAgentsDescription": "В этом временном диапазоне агенты не обнаружены. Попробуйте расширить временной диапазон или проверьте, что ваши трейсы содержат атрибуты агентов gen_ai.",
       "versionAgnosticHint": "Топология одинакова во всех версиях — график привязан к окружению, а не к версии. Используйте сравнение версий, чтобы сравнивать версии."
     },
     "panels": {
       "costTrend": {
-        "title": "Тенденция стоимости",
-        "subtitle": "USD по модели"
+        "title": "Стоимость по моделям",
+        "axis": "Стоимость"
       },
       "tokenTrend": {
-        "title": "Тенденция токенов",
-        "subtitle": "токены по модели",
+        "title": "Входные и выходные токены",
         "input": "Входные",
         "output": "Выходные"
       },
       "latencyByModel": {
-        "title": "Задержка по модели",
-        "subtitle": "p50 / p90 / p95 / p99"
+        "title": "Задержка P95 по моделям",
+        "axis": "Задержка P95"
       },
       "tracesOverTime": {
         "title": "Запросы с течением времени",
-        "subtitle": "количество запросов по сервису",
         "ok": "OK",
         "errored": "С ошибками"
       },
       "topErrors": {
         "title": "Топ ошибок",
-        "subtitle": "10 самых частых сообщений об ошибках по числу затронутых трейсов",
         "empty": "В этом окне ошибок нет",
         "loadFailed": "Не удалось загрузить ошибки",
         "noMessage": "Нет сообщения об ошибке",
@@ -22861,7 +22872,6 @@
       },
       "failingTools": {
         "title": "Инструменты со сбоями",
-        "subtitle": "10 инструментов с наибольшим числом неудачных вызовов",
         "empty": "В этом окне не было неудачных вызовов инструментов",
         "loadFailed": "Не удалось загрузить инструменты со сбоями",
         "columns": {
@@ -22929,6 +22939,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "Сравнение {a} и {b}",
+      "charts": {
+        "errorRate": "Доля ошибок во времени",
+        "p95": "Задержка P95 во времени",
+        "cost": "Затраты во времени"
+      },
       "datePickerDisabled": "В этом режиме окна задаются для каждой версии",
       "sampledNote": "Интервалы задержки и стоимости вычисляются по случайной выборке трейсов (не более {cap} для каждой версии).",
       "bar": {
@@ -22938,19 +22954,20 @@
         "alignSinceRollout": "С каждого развертывания",
         "alignSameWallClock": "Одинаковое реальное время",
         "alignManual": "Вручную",
-        "exit": "Выйти из сравнения",
-        "samePickHint": "Выберите две разные версии для сравнения",
-        "autoWindow": "авто: {duration}"
+        "samePickHint": "Выберите две разные версии для сравнения"
       },
       "banner": {
         "smallSample": "Слишком мало данных для сравнения — в A {nA}, в B {nB}. Расширьте окно или подождите больше трафика.",
+        "smallSampleShort": "Слишком мало данных для оценки",
+        "disjointShort": "Работали в разное время",
+        "partialShort": "Работали частично одновременно",
         "disjoint": "Эти версии работали в разное время — различия могут отражать изменения трафика, а не саму версию.",
         "partial": "Эти версии работали частично одновременно — различия могут частично объясняться тем, когда каждая из них работала."
       },
       "windowCard": {
-        "label": "{env} · {version} — {window} · трейсов: {count}",
+        "label": "{env} · {version} · {count} трейсов · {window}",
         "clamp": "Базовая версия работала только {duration} — сравниваются первые {duration} каждой версии.",
-        "labelNoEnv": "{version} — {window} · трейсов: {count}"
+        "labelNoEnv": "{version} · {count} трейсов · {window}"
       }
     },
     "remoteTasks": {
@@ -22965,7 +22982,7 @@
         "auth": "Аутентификация",
         "signing": "Подпись",
         "status": "Статус",
-        "referencedBy": "Используется в",
+        "referencedBy": "Где используется",
         "updated": "Обновлено",
         "actions": "Действия"
       },
@@ -22990,21 +23007,21 @@
       "referencedBy": "{count} эксперимент | Экспериментов: {count}",
       "edit": "Редактировать",
       "delete": {
-        "title": "Удалить удаленную задачу",
+        "title": "Удалить внешнюю задачу",
         "message": "Удалить удалённую задачу {name}? Её опубликованные версии останутся для истории, но на них больше нельзя будет ссылаться, поэтому любой эксперимент, привязанный к такой версии, не сможет запуститься.",
         "success": "Удаленная задача удалена",
         "error": "Не удалось удалить удаленную задачу"
       },
       "form": {
-        "createTitle": "Новая удаленная задача",
-        "editTitle": "Редактирование удаленной задачи",
-        "backTo": "Удаленные задачи",
+        "createTitle": "Новая внешняя задача",
+        "editTitle": "Редактировать внешнюю задачу",
+        "backTo": "Внешние задачи",
         "identitySection": "Основные сведения",
         "endpointSection": "Конечная точка",
         "authSection": "Аутентификация",
         "contractSection": "Контракт запроса",
         "limitsSection": "Лимиты",
-        "signingSection": "Подпись запроса",
+        "signingSection": "Подпись запросов",
         "nameLabel": "Название",
         "namePlaceholder": "например, rag-pipeline-staging",
         "descriptionLabel": "Описание",
@@ -23026,15 +23043,15 @@
         "headerValuePlaceholder": "поиск",
         "addHeader": "Добавить заголовок",
         "removeHeader": "Удалить заголовок",
-        "templateLabel": "Шаблон тела",
+        "templateLabel": "Шаблон тела запроса",
         "templateHelp": "Преобразуется в JSON для каждой строки. Распознаются только указанные ниже плейсхолдеры; всё остальное будет отклонено при сохранении.",
         "templateVariables": "Плейсхолдеры",
         "insertPlaceholder": "Вставить {name}",
-        "responsePathLabel": "Путь вывода",
+        "responsePathLabel": "Путь к результату",
         "responsePathHelp": "Откуда читать результат из JSON-ответа вашего сервиса. Корень, поля через точку, шаги в кавычках и числовые индексы.",
         "timeoutLabel": "Таймаут (секунды)",
-        "attemptsLabel": "Максимум попыток",
-        "concurrencyLabel": "Максимальный параллелизм",
+        "attemptsLabel": "Макс. попыток",
+        "concurrencyLabel": "Макс. параллельных запросов",
         "limitsHelp": "Можно переопределить для каждого эксперимента.",
         "signingToggle": "Подписывать каждый запрос",
         "signingKeyLabel": "Ключ подписи",
@@ -23080,13 +23097,13 @@
         "keyLabel": "Ключ",
         "copy": "Скопировать ключ",
         "copied": "Скопировано",
-        "done": "Я сохранил"
+        "done": "Я сохранил его"
       },
       "testPanel": {
-        "title": "Проверка соединения",
+        "title": "Проверка подключения",
         "storedCredentialsHint": "Проверяет опубликованную версию v{version} ({endpoint}) с её сохранёнными учётными данными. Несохранённые изменения проверяются при публикации.",
         "unpublishedSecretHint": "Эта задача ещё не опубликована, поэтому нет сохранённой версии для проверки. «Опубликовать изменения» проверяет сохранённый черновик с его сохранёнными учётными данными и публикует его, если проверка пройдёт.",
-        "sourceLabel": "Пример ввода",
+        "sourceLabel": "Пример входных данных",
         "sourceDataset": "Из набора данных",
         "sourceManual": "Вручную",
         "datasetLabel": "Набор данных",
@@ -23097,13 +23114,13 @@
         "inputPlaceholder": "Текст или JSON-значение",
         "metadataLabel": "Метаданные",
         "metadataPlaceholder": "JSON-объект",
-        "run": "Проверить соединение",
+        "run": "Проверить подключение",
         "running": "Вызов конечной точки…",
         "passed": "Соединение подтверждено",
         "failed": "Соединение не удалось",
         "statusCode": "Статус",
         "latency": "Задержка",
-        "output": "Извлеченный результат",
+        "output": "Извлечённый результат",
         "rawRequest": "Отправленный запрос",
         "idle": "Отправленный запрос и извлечённый результат появятся здесь после запуска теста.",
         "disabledHint": "Сначала укажите название и конечную точку.",
@@ -23117,13 +23134,13 @@
         }
       },
       "detail": {
-        "backTo": "Удаленные задачи",
+        "backTo": "Внешние задачи",
         "loadError": "Не удалось загрузить удаленную задачу",
         "tabs": {
           "overview": "Обзор",
           "versions": "Версии",
           "signing": "Подпись",
-          "usedBy": "Используется"
+          "usedBy": "Используется в"
         },
         "taskRefLabel": "Ссылка",
         "taskRefHint": "Эксперименты закрепляют именно эту строку.",
@@ -23131,28 +23148,28 @@
         "copyRef": "Скопировать ссылку",
         "copied": "Скопировано",
         "configTitle": "Конфигурация",
-        "headersTitle": "Настраиваемые заголовки",
+        "headersTitle": "Пользовательские заголовки",
         "headersNone": "Нет настраиваемых заголовков.",
         "headerSecret": "Секрет",
-        "templateTitle": "Шаблон тела",
+        "templateTitle": "Шаблон тела запроса",
         "templateDefault": "Используется тело по умолчанию.",
         "verificationError": "Последняя проверка соединения не удалась",
         "fields": {
           "endpoint": "Конечная точка",
           "method": "Метод",
           "auth": "Аутентификация",
-          "contentType": "Тип контента",
-          "responsePath": "Выходной путь",
+          "contentType": "Тип содержимого",
+          "responsePath": "Путь к результату",
           "timeout": "Тайм-аут",
           "attempts": "Макс. попыток",
-          "concurrency": "Макс. параллелизм",
+          "concurrency": "Макс. параллельных запросов",
           "signing": "Подпись",
           "verifiedAt": "Проверено",
           "createdAt": "Создано",
           "name": "Название",
           "description": "Описание",
           "url": "URL",
-          "requestSigning": "Подпись запроса"
+          "requestSigning": "Подпись запросов"
         },
         "versionsColumns": {
           "version": "Версия",
@@ -23161,8 +23178,8 @@
           "endpoint": "Конечная точка",
           "verifiedAt": "Проверено"
         },
-        "discardDraft": "Удалить черновик",
-        "discardDraftTitle": "Удалить черновик",
+        "discardDraft": "Отменить черновик",
+        "discardDraftTitle": "Отменить черновик",
         "discardDraftMessage": "Отменить неопубликованный черновик удалённой задачи {name}? Опубликованные версии не затрагиваются.",
         "discardDraftSuccess": "Черновик удалён",
         "discardDraftError": "Не удалось удалить черновик",
@@ -23178,9 +23195,9 @@
         },
         "sections": {
           "identity": "Идентификация",
-          "endpoint": "Конечная точка и метод",
+          "endpoint": "Эндпоинт и метод",
           "authentication": "Аутентификация",
-          "headers": "Настраиваемые заголовки",
+          "headers": "Пользовательские заголовки",
           "body": "Тело запроса",
           "contract": "Ответ и ограничения",
           "reference": "Ссылка"
@@ -23241,7 +23258,7 @@
         "graceExpiresAt": "Окончание льготного периода",
         "neverVerified": "Никогда не проверялся",
         "rotate": "Создать кандидата",
-        "newKeyIdLabel": "Новый идентификатор ключа",
+        "newKeyIdLabel": "ID нового ключа",
         "newKeyIdPlaceholder": "k2",
         "rotateSuccess": "Ключ-кандидат создан. Скопируйте его сейчас, затем протестируйте.",
         "rotateError": "Не удалось создать ключ-кандидат",
@@ -23268,7 +23285,7 @@
       "title": "Песочница",
       "runAll": "Запустить все",
       "runAllTooltip": "Запустить каждый вариант",
-      "recentDrafts": "Последние черновики",
+      "recentDrafts": "Недавние черновики",
       "recentDraftsSection": "Этот браузер · последние 10",
       "draftVersus": "против",
       "draftDatasetSample": "Образец {dataset}",
@@ -23278,7 +23295,7 @@
       "noVariables": "В сообщениях нет {token} — добавьте его, чтобы параметризовать ввод.",
       "unusedSampledValue": "Пока не упоминается в сообщении: {tokens}. Введите его в сообщение, чтобы использовать.",
       "variablePlaceholder": "Значение для {name}",
-      "addExpected": "+ Ожидаемый результат",
+      "addExpected": "+ Ожидаемый вывод",
       "expectedLabel": "Ожидаемый",
       "expectedPlaceholder": "Ответ, к которому должны привести эти промпты",
       "expectedHint": "Оценщики сравнивают каждый ответ с этим эталоном",
@@ -23292,7 +23309,7 @@
       "variant": "Вариант {label}",
       "variantLimit": "Максимальное число вариантов на стенде — {max}.",
       "duplicateVariant": "Дублировать вариант",
-      "resetVariant": "Сбросить бенчмарк",
+      "resetVariant": "Сбросить стенд",
       "removeVariant": "Удалить вариант",
       "runVariant": "Запустить",
       "createExperiment": "Создать эксперимент",
@@ -23309,7 +23326,7 @@
       "tools": "Инструменты",
       "toolsCount": "Инструменты · {count}",
       "toolsIntro": "Определите инструменты, передаваемые модели. Песочница никогда не выполняет инструменты — когда модель делает вызов, сам вызов является результатом, и запуск на этом заканчивается.",
-      "toolName": "Название инструмента",
+      "toolName": "Имя инструмента",
       "toolNamePlaceholder": "lookup_order",
       "toolDescription": "Описание",
       "toolDescriptionPlaceholder": "Что делает этот инструмент",
@@ -23329,7 +23346,7 @@
       "toolSetupRequired": "Выберите инструмент и укажите его аргументы, чтобы продолжить.",
       "toolInvalidJson": "Параметры должны быть корректным JSON.",
       "schema": "Схема",
-      "schemaOn": "Схема · Вкл",
+      "schemaOn": "Схема · вкл.",
       "schemaTitle": "Структурированный вывод",
       "schemaToggle": "Ограничить вывод JSON-схемой",
       "schemaHelp": "При заданной схеме вывод отображается в формате JSON.",
@@ -23346,11 +23363,11 @@
       "usageCost": "${cost}",
       "copyOutput": "Скопировать вывод",
       "copied": "Скопировано в буфер обмена.",
-      "addToMessages": "Продолжить разговор",
+      "addToMessages": "Продолжить диалог",
       "addToMessagesTooltip": "Сохраняет этот ответ как сообщение ассистента и открывает под ним пустое сообщение пользователя.",
       "addedToMessages": "Вывод добавлен как сообщение ассистента — добавьте следующее сообщение пользователя и запустите снова.",
-      "sampleFromDataset": "Выборка из набора данных",
-      "sampleTitle": "Выборка из набора данных",
+      "sampleFromDataset": "Выбрать пример из набора данных",
+      "sampleTitle": "Пример из набора данных",
       "sampleDataset": "Набор данных",
       "sampleDatasetPlaceholder": "Выберите набор данных",
       "sampleSubmit": "Выборка",
@@ -23366,7 +23383,7 @@
       "windowCount": "Окна: {count} из {max}",
       "output": "Вывод",
       "reset": "Сбросить",
-      "resetTitle": "Сброс Playground",
+      "resetTitle": "Сбросить песочницу",
       "resetMessage": "Очистить все варианты, строки и вывод и начать заново? Это действие нельзя отменить.",
       "resetVariantTitle": "Сбросить стенд",
       "resetVariantMessage": "Очистить промпт и вывод этого стенда? Это действие нельзя отменить.",
@@ -23380,8 +23397,8 @@
       "samplePosition": "{dataset} · элемент {index} из {total}",
       "samplePrev": "Предыдущий элемент",
       "sampleNext": "Следующий элемент",
-      "sampleClear": "Очистить выборку",
-      "sampleAgain": "Повторить выборку",
+      "sampleClear": "Очистить пример",
+      "sampleAgain": "Выбрать другой пример",
       "variantSettings": "Настройки модели",
       "messageToolPlaceholder": "Выберите инструмент",
       "variablesCount": "Переменные · {count}",
@@ -23409,12 +23426,12 @@
       "shareCopyFailed": "Не удалось скопировать ссылку на снимок",
       "score": "Оценка",
       "scoreCount": "Оценка · {count}",
-      "scorersLatest": "Оценщики · Последняя версия",
+      "scorersLatest": "Оценщики · последняя версия",
       "scorersEmpty": "В этой организации еще нет оценщиков. Создайте их в разделе Оценивание → Оценщики.",
       "scorerReferenceBased": "На основе эталона",
       "scorerNeedsReference": "Будет пропущен, так как в этом наборе нет ожидаемого вывода",
       "scorerNeedsTrace": "Читает span'ы выполнения, которые прогон в Playground никогда не создает",
-      "autoScore": "Автооценка после прогона",
+      "autoScore": "Автооценка после запуска",
       "autoScoreSaved": "Сохраняется с черновиком",
       "scoreCaveat": "Диагностические оценки на одном примере — не вердикт. Оценщик запускается повторно, только если изменилось то, что он оценивает.",
       "scoreNow": "Оценить",
@@ -23425,13 +23442,13 @@
       "scorerLoadError": "Не удалось загрузить оценщиков",
       "scoreNoScorers": "Выберите оценщика, чтобы оценить результаты.",
       "changeRole": "Нажмите, чтобы изменить роль",
-      "dragMessage": "Перетащите, чтобы изменить порядок",
+      "dragMessage": "Перетащите для изменения порядка",
       "systemRoleFixed": "Системное сообщение задает контекст беседы, поэтому его роль нельзя изменить.",
       "readonlyRoleFixed": "Импортировано из трейса, поэтому его роль нельзя изменить.",
       "sampleShowing": "Показано {from}–{to} из {total}",
       "sampleNoExpected": "Нет ожидаемого вывода",
       "sampleItem": "Элемент для загрузки",
-      "sampleFullView": "Полный просмотр",
+      "sampleFullView": "Полный вид",
       "sampleBack": "Назад к списку",
       "sampleInput": "Входные данные",
       "sampleExpected": "Ожидаемый вывод",
@@ -23457,7 +23474,9 @@
       "noReasoning": "Для этой оценки не зафиксировано рассуждений.",
       "scoredAt": "Оценено {time}",
       "moreCount": "+{count} ещё",
-      "allScores": "Все оценки ({count})"
+      "allScores": "Все оценки ({count})",
+      "loadFailed": "Не удалось загрузить оценки",
+      "forThisAnswer": "Оценки судьи для этого ответа"
     },
     "importNameRequired": "Имя *",
     "importNewNameRequired": "Новое имя *",
@@ -23531,9 +23550,9 @@
         "session": "сессия"
       },
       "description": "Выберите задание оценки для запуска против этой цели. Исполнитель оценки загрузит исходную телеметрию из временного диапазона этой страницы.",
-      "jobLabel": "Задание оценки",
-      "jobPlaceholder": "Выберите задание оценки",
-      "jobRequired": "Выберите задание оценки",
+      "jobLabel": "Задача оценки",
+      "jobPlaceholder": "Выберите задачу оценки",
+      "jobRequired": "Выберите задачу оценки",
       "noCompatibleJobs": "Ни одно задание оценки {scope} не использует поток трейсов {stream}.",
       "loadJobsError": "Не удалось загрузить задания оценки.",
       "run": "Запустить оценку",
@@ -23542,9 +23561,9 @@
     },
     "tabs": {
       "quality": "Качество",
-      "jobs": "Задания оценки",
+      "jobs": "Задачи оценки",
       "scorers": "Оценщики",
-      "scoreConfigs": "Конфигурации оценок"
+      "scoreConfigs": "Конфигурации оценки"
     },
     "quality": {
       "allAgents": "Все агенты",
@@ -23571,12 +23590,9 @@
         "session": "сессий"
       },
       "tiles": {
-        "attention": "Конфигурации, требующие внимания",
-        "ofTotal": "из {total}",
-        "attentionNote": "Показать их",
+        "attention": "Требует внимания",
         "attentionTooltip": "Конфигурации, у которых есть хотя бы одна оценка вне нормы",
-        "withoutResult": "Конфигурации без результата",
-        "withoutResultTooltip": "Конфигурации без оценок в этом диапазоне времени или без порога нормы. Нажмите, чтобы показать их.",
+        "withoutResult": "Нет результата",
         "noScores": "У {count} нет оценок | У {count} нет оценок",
         "noThreshold": "У {count} нет порога | У {count} нет порога",
         "allGiveResult": "Каждая конфигурация даёт результат"
@@ -23584,11 +23600,11 @@
       "table": {
         "searchPlaceholder": "Фильтр конфигураций…",
         "openUnhealthy": "Открыть оценки вне нормы",
-        "configLink": "Конфигурация",
+        "configLink": "Просмотреть конфигурацию оценки",
         "averageRange": "среднее, от {min} до {max}",
         "mostCommon": "чаще всего · {count} из {total}",
         "columns": {
-          "scoreConfig": "Конфигурация оценок",
+          "scoreConfig": "Конфигурация оценки",
           "health": "Норма",
           "typicalScore": "Типичная оценка",
           "unhealthy": "Вне нормы",
@@ -23625,8 +23641,7 @@
           "count": "Оценки"
         },
         "legendAvg": "Сред",
-        "legendThreshold": "порог {direction} {value}",
-        "markLineHealthy": "здоров {direction} {value}",
+        "legendThreshold": "В норме: {direction} {value}",
         "filterRange": "от {from} до {to}",
         "filterBelow": "Ниже {to}",
         "filterAtLeast": "{from} и более",
@@ -23668,7 +23683,7 @@
     "singular": {
       "jobs": "Задача оценки",
       "scorers": "Оценщик",
-      "scoreConfigs": "Конфиг оценки",
+      "scoreConfigs": "Конфигурация оценки",
       "providers": "Провайдер"
     },
     "jobStatus": {
@@ -23688,20 +23703,17 @@
       "testConnection": "Проверить подключение"
     },
     "scorerTypeDialog": {
-      "title": "Создать новый оценщик",
+      "title": "Создать нового оценщика",
       "intro": "Выберите тип оценщика. Оба варианта являются полноценными — выберите тот, который соответствует тому, как вы хотите его создавать и запускать.",
-      "llmJudgeTitle": "LLM-судья",
+      "llmJudgeTitle": "LLM-оценщик",
       "llmJudgeDescription": "Используйте языковую модель — через настроенный вами провайдер — для семантической оценки.",
-      "llmJudgeCta": "Настроить судью",
       "remoteTitle": "Удалённый",
-      "remoteDescription": "Вызывайте свой собственный HTTP-эндпоинт — сохраняйте логику оценки внутри вашей среды.",
-      "remoteCta": "Настроить эндпоинт"
+      "remoteDescription": "Вызывайте свой собственный HTTP-эндпоинт — сохраняйте логику оценки внутри вашей среды."
     },
     "provider": {
       "backTo": "Провайдеры",
       "createTitle": "Создать LLM-провайдера",
       "editTitle": "Редактировать LLM-провайдера",
-      "subtitle": "Настройте эндпоинт модели, используемый оценщиками-судьями LLM.",
       "sectionTitle": "Провайдер",
       "nameLabel": "Имя",
       "typeLabel": "Тип провайдера",
@@ -23732,7 +23744,7 @@
       "ellipsis": "…",
       "booleanValues": "true / false",
       "detail": {
-        "eyebrow": "Конфиг оценки",
+        "eyebrow": "Конфигурация оценки",
         "statusActive": "Активен",
         "statusInactive": "Неактивен",
         "tabs": {
@@ -23750,7 +23762,6 @@
         "thresholdHint": "Считает оценку здоровой",
         "noThreshold": "Не объявлен",
         "noThresholdHint": "Не объявлен порог — оценки по этому измерению не будут влиять на сигналы статуса качества.",
-        "usedByIntro": "Любой оценщик, который выдает значение с этим именем измерения.",
         "usedByEmpty": "Ни один оценщик пока не ссылается на этот конфиг.",
         "versionsIntro": "Каждое изменение диапазона, категорий или порога здоровья создает новую версию. Исторические оценки остаются привязанными к версии, которая их создала.",
         "activeVersionChip": "Активен",
@@ -23803,7 +23814,7 @@
       "categoriesLabel": "Категории",
       "addCategoryPlaceholder": "Добавить категорию",
       "booleanInfo": "Булевы конфигурации принимают значения {trueLabel} / {falseLabel}. Дополнительная настройка не требуется.",
-      "healthyThresholdTitle": "Порог здоровья",
+      "healthyThresholdTitle": "Порог нормы",
       "optional": "Необязательно",
       "healthyThresholdIntro": "Определите, когда оценки по этому измерению считаются нормальными. Оценки вне этого диапазона будут вызывать проблемы с качеством в списках трейсов, сеансах и других представлениях.",
       "healthyWhenValueIs": "Здоров, когда значение:",
@@ -23826,36 +23837,34 @@
         "maxNotGreaterThanMin": "Максимум должен быть больше минимума."
       },
       "import": {
-        "title": "Импортировать конфигурацию оценки",
+        "title": "Импорт конфигурации оценки",
         "button": "Импортировать",
         "customLabel": "Пользовательский",
         "customSubtitle": "Импортировать из JSON-файла или URL",
         "libraryLabel": "Библиотека",
         "librarySubtitle": "Просмотреть и импортировать из каталога",
-        "libraryDrawerTitle": "Библиотека конфигураций оценок",
+        "libraryDrawerTitle": "Библиотека конфигураций оценки",
         "outputMessages": "Выходные сообщения",
         "creation": "Создание конфигурации оценки",
         "errors": {
-          "title": "Ошибки проверки"
+          "title": "Ошибки валидации"
         }
       }
     },
     "scorer": {
       "detail": {
         "eyebrow": "Оценщик",
-        "refresh": "Обновить",
         "scorerTypeLabel": "Тип оценщика",
         "providerLabel": "Провайдер",
         "providerUnknown": "Неизвестно",
         "modelLabel": "Модель",
         "endpointLabel": "Конечная точка",
-        "producesSection": "Создает конфигурацию оценки",
+        "producesSection": "Создаёт конфигурацию оценки",
         "producesEmpty": "Этот оценщик не записывает ни в одну конфигурацию оценки.",
-        "promptSection": "Подсказка судьи",
+        "promptSection": "Промпт LLM-судьи",
         "requestTemplateSection": "Шаблон запроса",
         "variablesSuffix": "переменная | переменных",
         "outputSchemaSection": "Схема вывода",
-        "usedByIntro": "Задания и эксперименты, которые ссылаются на этого оценщика.",
         "usedByEmpty": "Пока нет заданий или экспериментов, ссылающихся на этого оценщика.",
         "usedByExperiment": "Эксперимент",
         "versions": {
@@ -23884,7 +23893,7 @@
         },
         "kpis": {
           "totalRuns": "Всего запусков (24ч)",
-          "successRate": "Успешность",
+          "successRate": "Доля успеха",
           "avgLatency": "Средняя задержка",
           "usedBy": "Используется"
         },
@@ -23918,7 +23927,7 @@
         "description": "Для работы оценщиков требуется LLM-провайдер (OpenAI, Anthropic и т.д.). Добавьте провайдера в настройках перед созданием оценщиков."
       },
       "import": {
-        "title": "Импортировать оценщика",
+        "title": "Импорт оценщика",
         "button": "Импорт",
         "customLabel": "Пользовательский",
         "customSubtitle": "Импорт из JSON-файла или URL",
@@ -23946,15 +23955,14 @@
       "backTo": "Оценщики",
       "badgeRemote": "Удаленный",
       "badgeLlm": "LLM-судья",
-      "createTitleRemote": "Новый удаленный оценщик",
-      "createTitleLlm": "Новый LLM оценщик",
-      "editTitleRemote": "Обновить удаленный оценщик",
-      "editTitleLlm": "Обновить LLM оценщик",
+      "createTitleRemote": "Новый удалённый оценщик",
+      "createTitleLlm": "Новый оценщик с LLM-судьёй",
+      "editTitleRemote": "Обновить удалённый оценщик",
+      "editTitleLlm": "Обновить оценщик с LLM-судьёй",
       "descriptionPlaceholder": "Краткое описание того, что измеряет этот оценщик.",
       "providerHelp": "Выберите LLM-провайдера, к которому обращается этот судья. Управляйте провайдерами в {settingsLink}.",
-      "providerHelpLink": "Провайдеры LLM",
+      "providerHelpLink": "LLM-провайдеры",
       "refreshProviders": "Обновить провайдеров",
-      "selectedPrefix": "Выбрано:",
       "endpointLabel": "Эндпоинт:",
       "defaultModelPreviewLabel": "Модель по умолчанию:",
       "authLabel": "Авторизация:",
@@ -23978,10 +23986,10 @@
       "temperaturePlaceholder": "0",
       "temperatureHelp": "От 0 до 2. Оставьте пустым, чтобы оценщик использовал 0.",
       "promptLabel": "Подсказка судьи",
-      "includeReasoningLabel": "Включить объяснение",
+      "includeReasoningLabel": "Включать рассуждения",
       "includeReasoningHint": "Судья объясняет, почему он поставил эту оценку; сохраняется с каждым результатом.",
       "decisionProviderNote": "Модели решений возвращают только оценку и обоснование, поэтому дополнительные поля недоступны.",
-      "extraFieldsLabel": "Дополнительные поля метаданных (необязательно)",
+      "extraFieldsLabel": "Дополнительные поля метаданных",
       "extraFieldsHint": "Попросите судью возвращать дополнительные значения с каждой оценкой — например, категорию или уверенность.",
       "extraFields": {
         "colName": "Имя поля",
@@ -23990,7 +23998,7 @@
         "namePlaceholder": "field_name",
         "descriptionPlaceholder": "Что LLM должен поместить в это поле?",
         "addButton": "+ Добавить поле",
-        "previewSchema": "Просмотреть сгенерированную схему",
+        "previewSchema": "Посмотреть сгенерированную схему",
         "schemaTitle": "Сгенерированная JSON-схема",
         "schemaLoading": "Вывод схемы…",
         "schemaCopy": "Копировать",
@@ -24006,7 +24014,7 @@
       "remoteUrlLabel": "URL",
       "remoteEndpointPlaceholder": "https://eval.internal.corp/check",
       "remoteTimeoutLabel": "Тайм-аут (мс)",
-      "remoteRetriesLabel": "Макс. повторных попыток",
+      "remoteRetriesLabel": "Макс. повторов",
       "remoteBackoffLabel": "Задержка",
       "remoteBackoff": {
         "exponential": "Экспоненциальная",
@@ -24016,9 +24024,9 @@
       "remoteAuthLabel": "Тип аутентификации",
       "remoteAuth": {
         "placeholder": "Выберите тип аутентификации",
-        "bearer": "Токен Bearer",
+        "bearer": "Bearer-токен",
         "basic": "Базовая аутентификация",
-        "apiKey": "API-ключ",
+        "apiKey": "Ключ API",
         "tokenLabel": "Токен",
         "usernameLabel": "Имя пользователя",
         "passwordLabel": "Пароль",
@@ -24081,23 +24089,21 @@
       "detail": {
         "secondsSuffix": "с",
         "versionPrefix": "В",
-        "eyebrow": "Задача оценки",
-        "refresh": "Обновить",
-        "targetSection": "Цель оценки",
+        "eyebrow": "Задание оценки",
+        "targetSection": "Объект оценки",
         "streamLabel": "Поток",
         "streamTypeLabel": "Тип потока",
         "targetScopeLabel": "Оценивать каждый",
-        "idleWindowLabel": "Окно бездействия",
+        "idleWindowLabel": "Окно простоя",
         "maxAgeLabel": "Максимальный возраст",
         "filterLabel": "Фильтр",
         "filterEmpty": "Фильтра нет — оценивается каждый спан",
         "scorersSection": "Оценщики",
         "scorersEmpty": "К этому заданию ещё не прикреплено оценщиков.",
         "scorerUnknown": "(удалённый оценщик)",
-        "scorerTypeLlmJudge": "LLM-судья",
+        "scorerTypeLlmJudge": "LLM-оценщик",
         "scorerTypeRemote": "Удалённый",
         "producesPrefix": "Производит",
-        "viewScorerHint": "Просмотр",
         "samplingSection": "Выборка",
         "samplingModeLabel": "Режим",
         "samplingValueLabel": "Значение",
@@ -24116,7 +24122,7 @@
         },
         "kpis": {
           "totalRuns": "Всего запусков",
-          "successRate": "Коэффициент успеха",
+          "successRate": "Доля успешных",
           "avgLatency": "Средняя задержка",
           "scorers": "Оценщики"
         },
@@ -24175,7 +24181,7 @@
         "executionError": "Ошибка выполнения"
       },
       "empty": {
-        "title": "Пока нет заданий оценки"
+        "title": "Заданий оценки пока нет"
       },
       "descriptionPlaceholder": "Что отслеживает это задание?",
       "samplingValueHelp": "Введите коэффициент от 0 до 1.",
@@ -24193,7 +24199,7 @@
       "filteringSection": "Фильтрация",
       "scorersSection": "Оценщики и сопоставление",
       "nameLabel": "Имя",
-      "namePlaceholder": "Монитор точности продуктивной среды",
+      "namePlaceholder": "Мониторинг достоверности в продакшене",
       "streamLabel": "Поток",
       "streamPlaceholder": "Выберите поток",
       "targetScopeLabel": "Оценивать каждый",
@@ -24252,7 +24258,7 @@
         }
       },
       "endSignal": {
-        "title": "Сигнал завершения (необязательно)",
+        "title": "Сигнал завершения",
         "hint": {
           "trace": "Задайте условие для спана, которое немедленно закрывает трейс, когда любой спан ему соответствует.",
           "session": "Задайте условие для спана, которое немедленно закрывает сессию, когда любой спан ему соответствует."
@@ -24313,7 +24319,7 @@
         }
       },
       "spanSelector": {
-        "select": "Выбрать селектор спанов",
+        "select": "Выберите селектор спанов",
         "bindingHelp": "Трейсы могут содержать сотни спанов. Выберите те, которые должен просматривать этот оценщик.",
         "createForScorer": "Создать для оценщика",
         "createForScorerTitle": "Создать селектор спанов для этого оценщика",
@@ -24341,26 +24347,22 @@
         "scopes": {
           "span": {
             "title": "Совпавшие спаны",
-            "hint": "После выбора потока и фильтра эта панель покажет, сколько спанов будет соответствовать вашему заданию.",
             "matchedSuffix": "спанов совпало · за последний 1 ч",
             "matchedLoading": "Подсчёт совпавших спанов…"
           },
           "trace": {
             "title": "Совпавшие трейсы",
-            "hint": "После выбора потока и фильтра эта панель покажет, сколько трейсов будет соответствовать вашему заданию.",
             "matchedSuffix": "трейсов совпало · за последний 1 ч",
             "matchedLoading": "Подсчёт совпавших трейсов…"
           },
           "session": {
-            "title": "Совпавшие сеансы",
-            "hint": "После выбора потока и фильтра эта панель покажет, сколько сеансов будет соответствовать вашей задаче.",
+            "title": "Совпавшие сессии",
             "matchedSuffix": "Совпавшие сессии · за последний 1h",
             "matchedLoading": "Подсчёт совпавших сеансов…"
           }
         },
         "matchedError": "Не удалось загрузить количество совпадений",
         "noSessionColumn": "В этом потоке нет столбца идентификатора сессии (session_id или gen_ai_conversation_id), поэтому сессии нельзя подсчитать или оценить.",
-        "matchedIncomplete": "Завершите условие фильтра, чтобы обновить счётчик.",
         "summaryTitle": "Сводка",
         "summaryName": "Имя",
         "summaryType": "Тип",
@@ -24416,8 +24418,7 @@
   },
   "llmProviders": {
     "tabLabel": "LLM-провайдеры",
-    "title": "LLM-провайдеры",
-    "subtitle": "Провайдеры LLM для онлайн-оценок",
+    "title": "Провайдеры LLM",
     "newButton": "Новый провайдер",
     "searchPlaceholder": "Поиск провайдеров",
     "defaultBadge": "По умолчанию",
@@ -24436,14 +24437,14 @@
   "genAiAgentMapping": {
     "tabLabel": "Сопоставление агентов",
     "title": "Сопоставление агентов",
-    "subtitle": "Как из телеметрии считываются идентичность агента, отнесение затрат и заголовки сессий",
     "identity": {
       "title": "Поля идентичности агента",
       "help": "Как OpenObserve называет каждого агента и считывает его окружение и версию. Сначала считывается стандартный атрибут. Если в спане его нет, используется первое из присутствующих в нём резервных полей.",
       "agentName": "Имя агента",
       "agentId": "ID агента",
       "env": "Окружение",
-      "version": "Версия"
+      "version": "Версия",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Резервные поля имени агента",
     "agentNameHelp": "Входящие атрибуты, используемые как резервные для gen_ai.agent.name.",
@@ -26882,7 +26883,8 @@
       "synthetics": "Синтетика",
       "fleet": "Парк",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "Мониторинг ИИ"
     },
     "pages": {
       "global": "Общие",
@@ -26947,7 +26949,18 @@
       "securityRecord": "Безопасность — открыть запись",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "Поле ввода {product}",
-      "queryEditor": "Редактор запросов"
+      "queryEditor": "Редактор запросов",
+      "aiPrompts": "Промпты",
+      "aiDatasets": "Наборы данных",
+      "aiDatasetItems": "Элементы набора данных",
+      "aiQueues": "Очереди аннотаций",
+      "aiQueueItems": "Элементы очереди",
+      "aiExperiments": "Эксперименты",
+      "aiExperimentResults": "Результаты эксперимента",
+      "aiRemoteTasks": "Удаленные задачи",
+      "aiPage": "AI Observability",
+      "aiDrawer": "Панель сведений",
+      "modelPricingGaps": "Пробелы в ценах"
     },
     "actions": {
       "openCheatsheet": "Открыть шпаргалку по клавиатурным сокращениям",
@@ -27097,7 +27110,18 @@
       "assistantOpen": "Открыть {product}",
       "editorTabFocusMode": "Разрешить Tab выходить из редактора",
       "threadsBarOpen": "Открыть чаты",
-      "homeFocusAsk": "Сфокусироваться на поле Ask"
+      "homeFocusAsk": "Сфокусироваться на поле Ask",
+      "aiPromptsRefresh": "Обновить список",
+      "aiDatasetsRefresh": "Обновить список",
+      "aiDatasetItemsRefresh": "Обновить список",
+      "aiQueuesRefresh": "Обновить список",
+      "aiQueueItemsRefresh": "Обновить список",
+      "aiExperimentsRefresh": "Обновить список",
+      "aiExperimentResultsRefresh": "Обновить список",
+      "aiRemoteTasksRefresh": "Обновить список",
+      "aiPageRefresh": "Обновить данные",
+      "aiDrawerRefresh": "Обновить данные",
+      "modelPricingGapsRefresh": "Обновить список"
     }
   },
   "components": {
@@ -27341,8 +27365,8 @@
         "true": "Нормализовано"
       },
       "scorerType": {
-        "llmjudge": "LLM-судья",
-        "llm": "LLM-судья",
+        "llmjudge": "LLM-оценщик",
+        "llm": "LLM-оценщик",
         "remote": "Удалённый",
         "code": "Код"
       },
@@ -28643,10 +28667,10 @@
     "aiPromptCreate": "Новый промпт",
     "aiPromptVersionCreate": "Новая версия промпта",
     "aiExperimentCreate": "Новый эксперимент",
-    "aiExperimentCompare": "Сравнение экспериментов",
+    "aiExperimentCompare": "Сравнить эксперименты",
     "aiExperimentDetail": "Эксперимент",
     "aiRemoteTaskCreate": "Новая удалённая задача",
-    "aiRemoteTaskEdit": "Редактирование удалённой задачи",
+    "aiRemoteTaskEdit": "Редактировать удалённую задачу",
     "aiRemoteTaskDetail": "Удалённая задача",
     "notFound": "404 - Не найдено",
     "createReport": "Создать отчёт",
@@ -28655,7 +28679,7 @@
     "groups": "Группы",
     "editGroup": "Редактировать группу",
     "editRole": "Редактировать роль",
-    "modelPricingEditor": "Редактор цен на модели",
+    "modelPricingEditor": "Редактор цен моделей",
     "storageSettings": "Настройки хранилища",
     "domainManagement": "Управление доменами",
     "orgDomainMapping": "Управление доменами",
@@ -34549,7 +34573,8 @@
       "fallbacks": "Резервные поля, через запятую",
       "fallbacksFor": "Резервные поля для {dim}",
       "coverage": "Трейсы со значением, за последние 24 часа",
-      "note": "Резервные поля применяются к спанам, принятым после сохранения. Уже сохранённые спаны сохраняют свои атрибуты."
+      "note": "Резервные поля применяются к спанам, принятым после сохранения. Уже сохранённые спаны сохраняют свои атрибуты.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Сопоставить атрибуты",
     "title": "Затраты по",
@@ -34580,16 +34605,11 @@
     },
     "users": {
       "title": "Пользователи",
-      "subtitle": "Кто использует ваших агентов и во сколько это обходится",
       "stream": "Поток",
-      "agent": "Агент",
       "search": "Поиск по id пользователя",
       "empty": "В этом окне нет спанов с user.id",
-      "sessions": "Сессии",
       "sessionsCol": "Сессии",
       "lastSeen": "Последняя активность",
-      "count": "{n} пользователь · по стоимости | {n} пользователей · по стоимости",
-      "capped": "Топ {n} пользователей по стоимости. Найдите остальных с помощью поиска или фильтра.",
       "loadFailed": "Не удалось загрузить пользователей",
       "noStream": "Трейсов LLM пока нет",
       "noStreamHint": "Отправьте трейсы из LLM-приложения в эту организацию, чтобы увидеть здесь его пользователей.",
@@ -34599,14 +34619,13 @@
     }
   },
   "aiBudgets": {
-    "title": "Бюджеты",
-    "subtitle": "Лимиты расходов по агенту, возможности и пользователю с сигналом, который сможет применять ваш шлюз",
-    "new": "Новый бюджет",
-    "create": "Создать бюджет",
-    "edit": "Изменить бюджет",
-    "save": "Сохранить бюджет",
-    "nameTaken": "Бюджет с именем {name} уже существует",
-    "budget": "Бюджет",
+    "title": "Оповещения",
+    "new": "Новое оповещение о затратах",
+    "create": "Создать оповещение о затратах",
+    "edit": "Редактировать оповещение о затратах",
+    "save": "Сохранить оповещение о затратах",
+    "nameTaken": "Оповещение о затратах с именем {name} уже существует",
+    "budget": "Оповещение",
     "spentLimit": "Израсходовано / лимит",
     "state": "Состояние",
     "states": {
@@ -34617,15 +34636,14 @@
     },
     "readFailed": "Не удалось прочитать расходы",
     "noAccess": "Нет доступа к {stream}",
-    "legacyEdit": "Создан до появления бюджетов с одним оповещением. Удалите и создайте заново, чтобы отредактировать.",
-    "empty": "Бюджетов пока нет. Бюджет предупреждает при 80% и подаёт сигнал при 100%.",
-    "noStream": "В этой организации пока нет потока трейсов LLM. Бюджет считывает расходы из него: сначала отправьте трейсы LLM.",
-    "signalNote": "Бюджет — это одно оповещение: предупреждение при 80%, критическое при 100%. Направьте его на вебхук вашего шлюза (LiteLLM, Portkey) и останавливайте вызовы при критическом уровне. OpenObserve никогда не блокирует вызов.",
-    "unpriced": "{n} вызов без цены в этом месяце. Он не учитывается ни в одном бюджете. | {n} вызовов без цены в этом месяце. Они не учитываются ни в одном бюджете.",
+    "legacyEdit": "Создано в старом формате. Удалите и создайте заново, чтобы редактировать.",
+    "empty": "Оповещений о затратах пока нет. Каждое предупреждает при 80% и переходит в критическое состояние при 100%.",
+    "noStream": "В этой организации пока нет потока трейсов LLM. Оповещение о затратах считывает расходы из него: сначала отправьте трейсы LLM.",
+    "unpriced": "У {n} вызова нет цены в этом месяце. Он не учитывается ни в одном оповещении о затратах. | У {n} вызовов нет цены в этом месяце. Они не учитываются ни в одном оповещении о затратах.",
     "name": "Название",
     "limits": "Что ограничивает",
-    "noValues": "За последние 30 дней в этом потоке ничего не найдено. Введите значение, чтобы задать по нему бюджет.",
-    "fieldMissing": "В потоке {stream} пока нет поля {field}. Бюджеты можно привязывать только к полям, которые есть в потоке.",
+    "noValues": "За последние 30 дней в этом потоке ничего не найдено. Введите значение, чтобы создать по нему оповещение.",
+    "fieldMissing": "В потоке {stream} пока нет поля {field}. Оповещения о затратах можно ограничить только полями, которые есть в потоке.",
     "limit": "Лимит (USD)",
     "period": "Период",
     "periods": {
@@ -34645,14 +34663,14 @@
     "valueScope": "{scope} = {value} · в {period} · {stream}",
     "spentOf": "{spent} / {limit} · {pct}%",
     "spentEach": "{limit} на каждого · {over} из {keys} превышено · наибольший {largest}",
-    "destination": "Получатель",
+    "destination": "Уведомлять через",
     "destinationHelp": "Получает оба уровня: предупреждение при 80%, критическое при 100%. Вебхук шлюза останавливает вызовы при критическом уровне.",
-    "folderDescription": "Оповещения о бюджете (предупреждение при 80%, критическое при 100%)",
-    "created": "Бюджет {name} создан: одно оповещение в бюджетах ИИ",
-    "updated": "Бюджет {name} обновлён",
-    "deleteTitle": "Удалить бюджет {name}?",
-    "deleteMessage": "Его оповещение тоже будет удалено, поэтому шлюз, ожидающий его, больше не получит сигналов. | Его {count} оповещений тоже будут удалены, поэтому шлюз, ожидающий их, больше не получит сигналов.",
-    "deleted": "Бюджет {name} удалён"
+    "folderDescription": "Оповещения о затратах (предупреждение при 80%, критическое при 100%)",
+    "created": "Создано оповещение о затратах {name}",
+    "updated": "Обновлено оповещение о затратах {name}",
+    "deleteTitle": "Удалить оповещение о затратах {name}?",
+    "deleteMessage": "Шлюз, ожидающий это оповещение, больше не будет получать сигналы. | Шлюз, ожидающий его {count} оповещений, больше не будет получать сигналы.",
+    "deleted": "Удалено оповещение о затратах {name}"
   },
   "releaseWatch": {
     "title": "Наблюдение за релизом · {agent} {version}",
@@ -34679,33 +34697,38 @@
     "unmute": "Снять заглушение"
   },
   "aiAlertPack": {
-    "open": "Обнаруживать циклы и ошибки",
-    "title": "Установить оповещения для ИИ-агентов",
-    "subtitle": "Пакет оповещений ai-agents · читает спаны gen_ai из выбранного потока",
+    "open": "Создать оповещения для ИИ-агентов",
+    "title": "Создать оповещения для ИИ-агентов",
+    "subtitle": "Читает спаны gen_ai выбранного потока",
     "stream": "Поток трейсов",
     "noTraceStream": "Потока трейсов пока нет. Отправьте спаны gen_ai в поток трейсов, затем установите оповещения, которые его читают.",
-    "destination": "Получатель",
+    "destination": "Уведомлять через",
     "noDestination": "Нет получателя (добавить позже)",
-    "reliabilityRules": "Правила надёжности · одна строка на трейс, агента и инструмент",
-    "templates": "Шаблоны ИИ · одна строка на агента, модель или конфигурацию",
+    "reliabilityRules": "Оповещения о надёжности · по одной строке на трейс, агента и инструмент",
+    "templates": "Оповещения ИИ · по одной строке на агента, модель или конфигурацию",
     "runsNow": "Запускается сейчас",
-    "install": "Установить {n} оповещение | Установить {n} оповещений",
-    "summary": "Добавит {n} оповещение в папку {folder}. Остальные {waiting} ждут своих данных и пока не установлены. | Добавит {n} оповещений в папку {folder}. Остальные {waiting} ждут своих данных и пока не установлены.",
-    "installed": "Установлено",
-    "allInstalled": "Все установлены",
-    "skipped": "{n} уже установлено и пропущено. | {n} уже установлены и пропущены.",
-    "nothingToAdd": "Все оповещения, которые могут запускаться, уже установлены. Остальные {waiting} ждут своих данных.",
-    "folderDescription": "Оповещения из пакета ai-agents",
-    "installedAll": "Установлено {n} оповещение в {folder} | Установлено {n} оповещений в {folder}",
-    "installedSome": "Установлено {n} оповещение. Не установлено: {failed} | Установлено {n} оповещений. Не установлено: {failed}",
-    "installFailed": "Не удалось установить оповещения: {reason}",
+    "install": "Создать {n} оповещение | Создать {n} оповещений",
+    "summary": "Создаёт {n} оповещение в папке {folder}. Остальные ({waiting}) ждут своих данных и ещё не созданы. | Создаёт {n} оповещений в папке {folder}. Остальные ({waiting}) ждут своих данных и ещё не созданы.",
+    "installed": "Создано",
+    "allInstalled": "Все созданы",
+    "outdated": "Устарело",
+    "update": "Обновить {n} оповещение | Обновить {n} оповещения",
+    "installAndUpdate": "Создать {n}, обновить {m}",
+    "updatedAll": "Обновлено {n} оповещение | Обновлено {n} оповещения",
+    "skipped": "{n} уже существует и пропущено. | {n} уже существуют и пропущены.",
+    "nothingToAdd": "Все оповещения, которые могут работать, уже существуют. Остальные ({waiting}) ждут своих данных.",
+    "folderDescription": "Оповещения для ИИ-агентов",
+    "installedAll": "Создано {n} оповещение в папке {folder} | Создано {n} оповещений в папке {folder}",
+    "installedSome": "Создано {n} оповещение. Не создано: {failed} | Создано {n} оповещений. Не создано: {failed}",
+    "installFailed": "Не удалось создать оповещения: {reason}",
     "waits": {
       "trustabl": "Ожидает поля trustabl.*",
       "binding": "Ожидает событие привязки",
       "scores": "Ожидает оценки",
       "traceStream": "Ожидает поток трейсов",
       "evaluator": "Ожидает спаны оценщика",
-      "perConfig": "Настраивается для каждой конфигурации в разделе Quality"
+      "perConfig": "Настраивается для каждой конфигурации в разделе Quality",
+      "scoreRules": "Ожидает конфигурацию оценки с правилом нормы"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34746,11 +34769,11 @@
       },
       "scoreDrop": {
         "title": "Падение оценки",
-        "when": "Доля успешных оценок для конфигурации опускается ниже целевого значения"
+        "when": "LLM-судья признаёт неудачными более 25% запусков за день (10+ запусков)"
       },
       "evaluatorLag": {
         "title": "Задержка оценщика",
-        "when": "Оценки поступают более чем через 10 мин после целевых событий (p95)"
+        "when": "Оценки приходят более чем через 30 мин после целевых записей (p95)"
       }
     }
   },
@@ -34758,7 +34781,6 @@
     "title": "Оценить {agent}",
     "titleAll": "Оценить трейсы",
     "noStream": "В этой организации пока нет потока LLM-трейсов. Отправьте LLM-трейсы, а затем оцените их здесь.",
-    "subtitle": "Создаёт оценщика, конфигурацию оценки и задание с выборкой",
     "start": "Начать оценку",
     "fullForm": "Открыть полную форму задания",
     "what": "Что проверять",
@@ -34795,10 +34817,12 @@
   },
   "llmInsightsDrill": {
     "all": "Все",
-    "searchPlaceholder": "Фильтруйте трейсы по полям спанов, например gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1', затем нажмите Enter",
+    "searchPlaceholder": "Фильтр по полю спана, например user_id = 'u_1'",
+    "searchRemoveClause": "Удалить {clause}",
     "searchApply": "Применить",
     "searchClear": "Очистить фильтр",
     "searchFailed": "Этот фильтр не выполнился: {reason}",
+    "searchDottedField": "Нет поля с именем {field}. Используйте {name}.",
     "title": "{panel} · {series}",
     "window": "с {from} по {to}",
     "trace": "Трейс",
@@ -34806,7 +34830,7 @@
     "duration": "Длительность",
     "empty": "Нет трейсов, соответствующих этому выбору",
     "loadFailed": "Не удалось загрузить соответствующие трейсы",
-    "capped": "Показаны последние {n} трейсов. Откройте раздел «Трейсы», чтобы увидеть все.",
+    "capped": "Последние {n} · {window}",
     "filterToThis": "Отфильтровать Insights по этому"
   },
   "requestTimeline": {
@@ -34821,6 +34845,8 @@
     "selfModel": "Всё это время занял вызов модели.",
     "selfWork": "Время занял сам шаг, а не дочерний спан.",
     "sameSteps": "{count} одинаковых шагов, каждый: {sentence}",
+    "sameStepsRange": "{count} шагов {step} заняли от {min} до {max}.",
+    "sameStepsRangeOf": "{count} из {total} шагов {step} заняли от {min} до {max}.",
     "logsAndMetrics": "Логи и метрики",
     "locked": "Для коррелированных логов, метрик и состояния пода требуется корпоративная лицензия.",
     "lanesEmpty": "Для этих сервисов нет коррелированных логов или метрик.",
@@ -34901,10 +34927,8 @@
     "clientScoreTooltip": "Передаётся вашим собственным кодом (ключ клиента {key}), по шкале этой конфигурации оценки и оценивается согласно её политике работоспособности."
   },
   "codeScorer": {
-    "typeDialogIntro": "Выберите тип оценщика. Все три — полноценные варианты.",
     "typeTitle": "Код",
     "typeDescription": "Запускайте короткую функцию JavaScript внутри OpenObserve. Без провайдера и без затрат на токены.",
-    "typeCta": "Написать код",
     "createTitle": "Новый оценщик кода",
     "editTitle": "Обновить оценщик кода",
     "codeSection": "Код",
@@ -34998,7 +35022,6 @@
       }
     },
     "preview": {
-      "note": "Обновляется при изменении фильтра, выборки или оценщиков.",
       "estimating": "Оценка стоимости…",
       "cannot": "Невозможно оценить стоимость",
       "perDay": "≈ {amount} в день"
@@ -35076,6 +35099,7 @@
       "partial": "частично",
       "unknown": "стоимость неизвестна",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "Неполная стоимость. Нет цены для {models}: количество токенов в этой области ({scope}) — {tokens} — не учитывается.",
       "unknownTooltip": "Стоимость неизвестна. Нет цены для {models}: ни один токен в этой области ({scope}) не имеет стоимости; всего токенов: {tokens}.",
       "scopeSession": "сессия",
@@ -35089,7 +35113,8 @@
       "unpricedTooltip": "Стоимость — это нижняя граница: для {tokens} токенов в {models} нет цены. Откройте вкладку «Без цены» в разделе «Цены моделей LLM».",
       "pricedSinceTooltip": "Стоимость — это нижняя граница: {tokens} токенов в {models} были записаны до добавления цены и остаются без стоимости.",
       "unpricedWindow": "{tokens} без цены в этом диапазоне времени",
-      "unpricedWindowTooltip": "{tokens} токенов на {models} не имеют цены в этом диапазоне времени. Этот подсчёт не учитывает фильтры, поэтому отфильтрованная стоимость может включать их, а может и нет. Откройте вкладку «Без цены» в разделе «Цены моделей LLM»."
+      "unpricedWindowTooltip": "{tokens} токенов на {models} не имеют цены в этом диапазоне времени. Этот подсчёт не учитывает фильтры, поэтому отфильтрованная стоимость может включать их, а может и нет. Откройте вкладку «Без цены» в разделе «Цены моделей LLM».",
+      "addPricing": "Добавить цены"
     },
     "health": {
       "title": "Состояние данных",

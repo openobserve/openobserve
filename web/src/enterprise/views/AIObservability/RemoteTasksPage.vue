@@ -27,7 +27,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OPageLayout
     data-test="ai-remote-tasks-page"
     :title="header?.title ?? t('aiObservability.nav.remoteTasks')"
-    :subtitle="header?.subtitle ?? t('aiObservability.subtitle.remoteTasks')"
     :icon="header?.icon ?? 'cloud-upload'"
     bleed
     :scroll="false"
@@ -88,13 +87,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #toolbar-trailing>
-          <ORefreshButton
-            layout="inline"
-            variant="outline"
+          <AiRefreshControls
+            shortcut-id="aiRemoteTasksRefresh"
+            data-test="ai-remote-tasks"
+            :is-loading="loading"
             :last-run-at="lastUpdatedAt"
-            :loading="loading"
-            data-test="ai-remote-tasks-refresh-btn"
-            @click="refresh(true)"
+            :cancellable="false"
+            @refresh="refresh(true)"
           />
         </template>
 
@@ -240,6 +239,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import AiSectionTabs from "@/enterprise/components/AIObservability/AiSectionTabs.vue";
 import { useAiSectionTabs } from "@/enterprise/components/AIObservability/aiSectionTabs";
 import { computed, onMounted, ref } from "vue";
@@ -248,7 +250,6 @@ import { useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -479,6 +480,15 @@ async function loadReferenceCounts(force = false) {
     referenceCounts.value = {};
   }
 }
+
+useShortcuts([
+  {
+    id: "aiRemoteTasksRefresh",
+    handler: () => {
+      if (!isInputFocused()) refresh(true);
+    },
+  },
+]);
 
 // `force` reaches the server: the mount may serve the cached list, but Refresh and the post-delete reload must not.
 async function refresh(force = false) {

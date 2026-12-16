@@ -308,6 +308,12 @@
       "action": "新建提示词",
       "actionDesc": "编写文本或对话提示词"
     },
+    "noPromptsInFolder": {
+      "title": "此文件夹中没有提示词",
+      "description": "此文件夹为空。在此处添加提示词，或从其他文件夹移动一个过来。",
+      "action": "新建提示词",
+      "actionDesc": "在此文件夹中创建提示词"
+    },
     "noDatasets": {
       "title": "创建你的第一个数据集",
       "description": "黄金数据集收集带注释的追踪和审核，形成版本化的评估集。创建一个以开始整理。",
@@ -404,7 +410,7 @@
       "actionDesc": "编写黄金输入及其预期输出"
     },
     "noDiscoveryItems": {
-      "title": "这里没有不健康项",
+      "title": "这里没有异常",
       "description": "此时间窗口内没有不健康条目。请扩大时间范围，或切换标注队列过滤器以查看您已分类处理的条目。"
     },
     "noTraces": {
@@ -651,6 +657,11 @@
       "action": "运行查询",
       "actionDesc": "再次运行同一查询"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "无需归属人",
       "description": "所有已触发的告警都已送达团队。"
@@ -889,7 +900,6 @@
     "getStartedRUM": "开始使用 RUM",
     "beta": "测试版",
     "alpha": "Alpha 版",
-    "optional": "可选",
     "play": "播放",
     "pause": "暂停",
     "close": "关闭",
@@ -951,6 +961,7 @@
     "filters": "过滤器",
     "more": "更多",
     "sidePanel": "侧边面板",
+    "showSections": "显示分区",
     "selectFilter": "过滤器",
     "confirm": "确认",
     "json": "JSON",
@@ -6895,6 +6906,7 @@
       "openInLogs": "在日志中打开",
       "openInMetrics": "在指标中打开",
       "openInTraces": "在追踪中打开",
+      "openInAiObservability": "在 AI 可观测性中打开",
       "openInProfiles": "在性能分析中打开",
       "setupAnother": "设置另一个数据源",
       "connectSource": "连接你的真实数据源",
@@ -19035,9 +19047,6 @@
     "modelPricingEditor": {
       "copySuffix": "（副本）"
     },
-    "modelPricingList": {
-      "subtitle": "LLM 模型成本配置"
-    },
     "orgStorageSettings": {
       "subtitle": "将此组织的数据存储在您自己的桶中",
       "awsCredentials": "AWS 凭证",
@@ -20005,11 +20014,11 @@
       "matchAllEmpty": {
         "title": "未找到 Span",
         "description": "在所选时间窗口内没有匹配此查询的内容。该数据流可能没有已填充的全文检索字段，因此 match_all 可能没有可搜索的内容。",
+        "descriptionNoMatch": "在所选时间窗口内没有匹配此查询的内容。match_all 仅搜索全文检索字段，因此文本可能位于其他字段中。",
         "searchOneField": "改为搜索单个字段",
         "searchOneFieldDesc": "运行 {call}"
       },
       "strayKeyword": "服务器会忽略数据流名称与 WHERE 之间的 {word}。请将其移除，或将条件移入 WHERE。",
-      "joinLongRange": "超过 1 小时的 JOIN 可能导致内存不足。如果查询失败，请缩小时间范围。",
       "partialResults": "结果在行数上限处被截断，因此缺少部分行。请添加 LIMIT 或缩小查询范围。",
       "allFieldsNote": "数据流 schema 之外的字段存储在 {column} 中。使用 json_get_str({column}, 'field')。",
       "maybeInAll": "此字段可能存储在 {column} 中"
@@ -20056,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "外层 WHERE",
         "bothSidesWhere": "两侧的 WHERE",
+        "rightWhere": "关联表上的 WHERE",
         "join": "join"
       }
     },
@@ -20219,7 +20229,6 @@
     "viewFilters": "查看过滤器",
     "reviewAndApplyFilters": "查看筛选条件并将其应用于 Traces",
     "spansLabel": "Span",
-    "errorsLabel": "错误",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "错误 Span，最深优先"
@@ -20261,12 +20270,14 @@
       "templateBadge": "模板"
     },
     "sessionsList": {
-      "streamLabel": "数据流",
       "failedToLoad": "加载会话失败",
       "retry": "重试",
       "tokenTooltip": "输入：{input} · 输出：{output} · 总计：{total}",
       "durationNs": "ns",
       "unknownUser": "未知用户",
+      "errorCount": "{n} 个错误 span | {n} 个错误 span",
+      "copySessionId": "复制会话 ID",
+      "sessionIdCopied": "已复制会话 ID",
       "columns": {
         "lastActivity": "上次活动",
         "sessionId": "会话 ID",
@@ -20278,11 +20289,9 @@
         "cost": "成本",
         "status": "状态"
       },
-      "stream": "数据流",
-      "agent": "智能体",
-      "noAgentsTitle": "此范围内无智能体",
+      "noAgentsTitle": "此时间范围内没有智能体",
       "noAgentsDescription": "在选定的时间窗口内未检测到 GenAI 智能体。尝试更宽的范围或切换回流视图。",
-      "viewByStream": "按流查看",
+      "viewByStream": "按数据流查看",
       "search": {
         "noResultsTitle": "没有与搜索匹配的会话",
         "noResultsDescription": "请尝试其他过滤器或扩大时间范围。",
@@ -20308,20 +20317,21 @@
         "model": "模型",
         "all": "全部"
       },
-      "expandToView": "展开查看回复",
-      "noTurnsMatch": "没有符合筛选条件的回合",
+      "expandToView": "展开以查看响应",
+      "noTurnsMatch": "没有符合过滤条件的轮次",
       "olderTurnsNotice": "正在显示 {total} 轮中最新的 {loaded} 轮。总计、错误和热点仅涵盖已加载的轮次。",
       "loadOlderTurns": "加载更早的轮次",
       "loadOlderTurnsFailed": "加载更早轮次失败",
       "viewCollapsed": "折叠",
       "viewPretty": "格式化",
       "rail": {
-        "slowestTurns": "最慢回合",
+        "slowestTurns": "最慢轮次",
         "costHotspots": "成本热点",
         "toolHotspots": "工具热点",
         "call": "{n} 次调用 | {n} 次调用",
         "usedIn": "用于",
         "noTools": "此会话中没有工具调用",
+        "noCost": "此会话没有成本",
         "toolsFailed": "遗漏了 {n} 个 Span 加载失败的轮次 | 遗漏了 {n} 个 Span 加载失败的轮次"
       },
       "kpi": {
@@ -20334,31 +20344,31 @@
       },
       "kpiSub": {
         "turns": "完整会话 · {duration}",
-        "turnsLoaded": "已加载最新 {loaded} 轮 · {duration}",
-        "errorsLead": "{total} 个回合中有 {errors} 个错误 · 回合",
+        "turnsLoaded": "已加载最新 {loaded} · {duration}",
+        "errorsLead": "{errors}/{total} · 轮次",
         "errorsLeadLoaded": "{errors}/{total} · 已加载轮次",
-        "errorsLeadMany": "{total} 个回合中有 {errors} 个错误",
+        "errorsLeadMany": "{errors}/{total} 轮次",
         "errorsLeadManyLoaded": "{errors}/{total} 已加载轮次",
         "filterErrors": "筛选错误",
-        "resetFilters": "重置筛选条件",
-        "errorsNone": "无错误 · {total} 个回合",
-        "errorsNoneLoaded": "无错误 · {total} 个已加载轮次",
-        "latencyLead": "平均轮次 {avg} · 最慢 {slowest} ·",
-        "costLead": "峰值 {peak} ·",
+        "resetFilters": "重置过滤器",
+        "errorsNone": "无错误 · {total} 轮次 | 无错误 · {total} 轮次",
+        "errorsNoneLoaded": "无错误 · {total} 个已加载轮次 | 无错误 · {total} 个已加载轮次",
+        "latencyLead": "平均轮次 {avg} · 最慢 {slowest}",
+        "costLead": "峰值 {peak}",
         "tokens": "{ratio}% 已缓存",
-        "cacheImpact": "{ratio}% 复用 · 读取 {tokens} Token",
+        "cacheImpact": "{impact} · 读取 {tokens} tok",
         "cacheHits": "· {calls} 次调用中 {hits} 次命中",
         "cacheEstimate": "净影响包括缓存读取和缓存创建成本。",
         "cacheImpactTooltipTitle": "缓存成本明细",
         "actualCost": "实际成本",
-        "estimatedWithoutCache": "无缓存估算成本",
-        "grossCacheReadSavings": "缓存读取总节省量",
+        "estimatedWithoutCache": "未使用缓存的估算成本",
+        "grossCacheReadSavings": "缓存读取总节省",
         "cacheCreationCost": "缓存创建成本",
-        "netCacheImpact": "缓存净影响"
+        "netCacheImpact": "净缓存影响"
       },
       "ribbon": {
-        "title": "会话概览",
-        "subtitle": "每回合成本、持续时间和 Token"
+        "title": "会话时间条",
+        "subtitle": "每轮次的成本、时长与 token"
       },
       "conversation": "对话",
       "turnLabel": "回合",
@@ -20366,6 +20376,8 @@
       "statusError": "错误",
       "noUserMessage": "本回合未捕获任何用户消息。",
       "spansFailed": "此轮次的 Span 加载失败。",
+      "turnLoadFailed": "无法加载此轮次",
+      "noMessagesCaptured": "此轮次未捕获任何消息",
       "noAssistantMessage": "本回合未捕获助手回应。",
       "roles": {
         "user": "用户",
@@ -20523,20 +20535,16 @@
       "cost": "成本"
     },
     "lLMInsightsDashboard": {
-      "stream": "数据流",
-      "agent": "智能体",
       "compareEntry": "比较版本",
-      "compareEntryHint": "并排比较此智能体的两个版本",
       "failedToLoad": "加载 Insights 失败",
       "retry": "重试",
-      "cancelledDescription": "未加载任何结果。请刷新以加载洞察。",
-      "noAgentsInRange": "此范围内无智能体",
+      "noAgentsInRange": "此时间范围内没有智能体",
       "noAgentsDescription": "所选时间窗口内未检测到 GenAI 代理。请尝试扩大范围、切换到数据流标签页，或配置代理映射。",
-      "viewByStream": "按流查看",
+      "viewByStream": "按数据流查看",
       "totalCost": "总成本",
-      "totalTokens": "总令牌数",
-      "totalTraces": "总追踪数",
-      "p95Latency": "P95延迟",
+      "totalTokens": "总 token 数",
+      "totalTraces": "追踪总数",
+      "p95Latency": "P95 延迟",
       "errorRate": "错误率",
       "timeAxis": "时间"
     },
@@ -20628,6 +20636,7 @@
       "showCalls": "显示调用",
       "openSpanDetails": "打开 Span 详情",
       "arguments": "参数",
+      "errorType": "错误类型",
       "result": "结果",
       "empty": "(空)",
       "noResult": "未记录结果",
@@ -20642,6 +20651,7 @@
       "cost": "成本",
       "model": "模型",
       "errors": "错误",
+      "turnsWithoutErrorsHidden": "已隐藏 1 个无错误的轮次 | 已隐藏 {n} 个无错误的轮次",
       "noSpansLoaded": "此追踪未加载任何 Span。",
       "noLlmTurns": "未检测到LLM轮次。追踪不包含带有",
       "system": "系统",
@@ -20656,8 +20666,14 @@
       "cacheMiss": "缓存未命中",
       "cacheMissCount": "{n} 次缓存未命中",
       "cacheDetail": "缓存读取 {read} 个令牌，写入 {written} 个令牌",
+      "tokensDetail": "输入 {input} + 输出 {output} 个令牌",
+      "costDetail": "成本 {cost}",
+      "cacheReadDetail": "从缓存读取的输入令牌 {tokens}",
+      "cacheWriteDetail": "写入缓存的输入令牌 {tokens}",
       "error": "错误",
-      "viewSpan": "查看 Span"
+      "viewSpan": "查看 Span",
+      "showMore": "显示更多",
+      "showLess": "收起"
     },
     "traceHeader": {
       "operationName": "操作名称"
@@ -20669,10 +20685,18 @@
       "invalidParameters": "获取DAG的参数无效"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "服务",
-      "duration": "持续时间",
-      "start": "开始",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "输入 {input} / 输出 {output}",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "相对于追踪开始的起始偏移",
+      "copySpanId": "复制 span ID {id}",
+      "spanActions": "Span 操作",
+      "annotateSpan": "标注 span",
+      "addSpanToDataset": "将 span 添加到数据集",
+      "addSpanToQueue": "将 span 添加到队列",
+      "noOutputRecorded": "此 span 未记录输出",
+      "noInputRecorded": "此 span 未记录输入",
       "operationPercentileBand": "{operation} 的 {band}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} 个样本",
       "operationBandBelowP50": "< p50",
@@ -20681,15 +20705,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "请求已重发 {count} 次 | 请求已重发 {count} 次",
-      "resends": "重发",
       "spanIdTitle": "Span ID: {id}",
-      "inputTokens": "输入令牌",
-      "in": "入",
-      "outputTokens": "输出令牌",
-      "out": "出",
       "totalCost": "总成本",
-      "scores": "评分",
-      "notScoredYet": "尚未评分",
       "preview": "预览",
       "input": "输入",
       "output": "输出",
@@ -20698,7 +20715,6 @@
       "copyInput": "复制输入",
       "copyOutput": "复制输出",
       "systemInstructions": "系统指令",
-      "noDataAvailable": "无可用数据",
       "modelParameters": "模型参数",
       "table": "表格",
       "field": "字段",
@@ -20711,10 +20727,15 @@
       "copiedToClipboard": "{type} 已复制到剪贴板",
       "failedToCopyClipboard": "复制到剪贴板失败",
       "failedToCopyContent": "复制内容失败",
-      "contentCopied": "内容复制成功！"
+      "contentCopied": "内容复制成功！",
+      "notScoredYet": "尚未评分"
     },
     "traceDetails": {
       "sessionId": "会话ID",
+      "viewSession": "查看会话",
+      "evaluate": "评估",
+      "annotate": "标注",
+      "addToDataset": "添加到数据集",
       "copySessionId": "复制会话ID",
       "filterAdded": "已添加筛选：{field} {operator} '{value}'",
       "timeline": "时间轴",
@@ -21491,7 +21512,7 @@
     "fileUploadTab": "文件上传/JSON",
     "urlImportTab": "网址导入",
     "editTitle": "编辑模型定价",
-    "newTitle": "新车型定价",
+    "newTitle": "新建模型定价",
     "modelDetails": "模型详情",
     "modelDetailsDesc": "命名此规则并定义其匹配的模型",
     "modelNameField": "模型名称 *",
@@ -21514,7 +21535,6 @@
     "tokenPricesUnit": "— 每 100 万个令牌美元",
     "usageKeyCol": "用量键",
     "noPricesDefined": "尚未定义价格",
-    "noPricesDesc": "使用上面的快速设置或在下方添加价格",
     "usageType": "用量类型",
     "addTier": "添加层级",
     "cancel": "取消",
@@ -21583,7 +21603,7 @@
     "errUnknown": "未知错误",
     "modelEnabledNotif": "模型“{name}”已启用",
     "modelDisabledNotif": "模型“{name}”已禁用",
-    "confirmDeleteTitle": "删除模特定价",
+    "confirmDeleteTitle": "删除模型定价",
     "confirmDeleteMessage": "您确定要删除 {name} 模型定价吗？",
     "modelPricingDeleted": "模特定价已删除",
     "builtInPricesSynced": "内置价格已同步",
@@ -21716,7 +21736,7 @@
     "title": "LLM 可观测性",
     "deltaStrip": {
       "metricLabel": {
-        "volume": "数据量",
+        "volume": "追踪数 / 小时",
         "errorRate": "错误率",
         "p50": "P50 延迟",
         "p95": "P95 延迟",
@@ -21724,6 +21744,7 @@
         "cost": "成本 / 追踪"
       },
       "insufficientLabel": "参考性",
+      "vsValue": "对比 {value}",
       "tooltip": {
         "ciRange": "{level}% 置信区间：{lower} 到 {upper}",
         "method": "方法：{method}",
@@ -21757,9 +21778,6 @@
       "fixed": "已修复",
       "shared": "共享",
       "noData": "此时间窗口中没有可比较的故障数据。",
-      "subtitle": "每个故障类别如何从 {a} 变为 {b}。",
-      "introducedHint": "在 {b} 中新增",
-      "fixedHint": "在 {b} 中消失",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21776,7 +21794,7 @@
       "agentGraph": "智能体图",
       "agentBehavior": "智能体行为",
       "users": "用户",
-      "budgets": "预算",
+      "budgets": "告警",
       "discovery": "发现",
       "queues": "标注队列",
       "datasets": "数据集",
@@ -21784,17 +21802,15 @@
       "quality": "质量",
       "evalJobs": "评估任务",
       "scorers": "评分器",
-      "scoreConfigs": "分数配置",
+      "scoreConfigs": "评分配置",
       "remoteTasks": "远程任务",
       "playground": "试验场",
       "prompts": "提示词",
       "agents": "智能体",
       "costUsage": "成本与用量",
-      "evaluations": "评估",
-      "tools": "工具"
+      "evaluations": "评估"
     },
     "promptManagement": {
-      "subtitle": "创建、版本化并发布可复用的提示词。",
       "promptSubtitle": "{type} 提示词",
       "prompt": "提示词",
       "promptId": "提示词 ID",
@@ -21804,8 +21820,9 @@
       "promptVersionReference": "{name}{'@'}v{version}",
       "versionNumber": "v{version}",
       "deleted": "已删除",
-      "openInPlayground": "在 Playground 中打开",
-      "testInPlayground": "在 Playground 中测试",
+      "openInPlayground": "在演练场中打开",
+      "createExperiment": "创建实验",
+      "testInPlayground": "在演练场中测试",
       "newVersion": "新版本",
       "createNewVersion": "创建新版本",
       "createVersion": "创建 v{version}",
@@ -21934,7 +21951,6 @@
       "webhookUrlInvalid": "请输入有效的 HTTP 或 HTTPS 端点。",
       "webhookEventsRequired": "请为该 webhook 至少选择一个事件。",
       "secretSavePartial": "设置已保存，但签名密钥无法更新。请重试以应用该密钥。",
-      "settingsLoading": "正在加载提示词设置…",
       "selectActivePrompt": "选择一个具有相同提示词类型的活跃提示词。",
       "noCompatiblePrompts": "没有活跃提示词与此提示词类型匹配。请改为创建新提示词。",
       "savedPromptVersion": "已将 {name} 保存为 v{version}。",
@@ -21943,7 +21959,6 @@
       "protectedLabelMoveMessage": "将受保护的标签 {label} 移动到 v{version}？使用该标签的调用方将收到该版本。",
       "protectedLabelDeleteMessage": "从 v{version} 删除受保护的 {name} 标签？使用此标签的调用方将无法再解析到提示词。",
       "webhook": "Webhook",
-      "enabled": "已启用",
       "endpoint": "端点",
       "subscriptions": "订阅",
       "webhookEvent": {
@@ -21996,7 +22011,7 @@
       "settingsLoadError": "加载提示词设置失败。",
       "versionLoadError": "加载提示词版本失败。",
       "enterprisePlaygroundOnly": "Playground 仅在企业版中可用。",
-      "saveAsPrompt": "保存为提示词",
+      "saveAsPrompt": "另存为提示词",
       "destination": "目标",
       "nameInvalid": "请输入名称，仅可使用小写字母、数字、连字符或下划线。",
       "bodyRequired": "保存前请输入提示词内容。",
@@ -22012,30 +22027,8 @@
       "createDuplicate": "仍创建提示词",
       "tagsHelp": "标签用于组织提示词。诸如 production 之类的标签指向特定版本。",
       "settingsSaved": "提示词设置已保存。",
-      "settingsSaveError": "无法保存提示词设置。"
-    },
-    "itemSubtitle": {
-      "agents": "查看智能体调用了什么，以及在哪里循环或失败",
-      "costUsage": "查看谁在使用你的智能体、花费多少，并限制支出",
-      "evaluations": "对实时流量评分，并运行执行评分的任务",
-      "scorers": "为 LLM 输出评分的评分器及其评分所依据的评分标准",
-      "experiments": "在数据集上运行智能体，以及它们调用的 HTTP 服务"
-    },
-    "subtitle": {
-      "llmInsights": "跟踪 LLM 流量的延迟、错误、Token 和成本",
-      "sessions": "依次浏览和检查智能体会话",
-      "agentGraph": "查看您的智能体与工具、模型、服务和数据存储的交互",
-      "agentBehavior": "发现陷入循环的智能体以及导致它们失败的错误",
-      "discovery": "查找值得审核的不健康追踪",
-      "queues": "有状态的审核待办清单",
-      "datasets": "从带注释的追踪和审核中整理黄金数据集",
-      "experiments": "预览并创建不可变的离线评估运行",
-      "quality": "跟踪 Span、追踪和会话评估中的评分质量",
-      "evalJobs": "在会话中运行和监控评估任务",
-      "scorers": "创建和管理用于评判 LLM 输出的评分器",
-      "scoreConfigs": "配置评估时使用的评分标准",
-      "playground": "在开始实验前，并排试用提示词和模型",
-      "remoteTasks": "实验可调用的 HTTP 服务 — 发布一次，版本化，可复用"
+      "settingsSaveError": "无法保存提示词设置。",
+      "noTraffic": "所选时间范围内没有对此版本的调用"
     },
     "annotate": {
       "button": "标注",
@@ -22049,14 +22042,14 @@
       "addDimension": "添加评分维度",
       "addDimensionHint": "选择你想要的任意维度 — 在下方逐一填写，一起查看，然后一次全部保存。",
       "searchDimensions": "搜索维度...",
-      "toScore": "在此注释中评分",
-      "toScoreFilled": "在此注释中评分 · {filled}/{total} 已填写",
+      "toScore": "本次标注待评分项",
+      "toScoreFilled": "本次标注待评分项 · 已填 {filled}/{total}",
       "emptyTitle": "尚未添加维度。",
       "emptyBody": "在上方随意选择，保存前在此查看。",
       "version": "v{version}",
       "range": "{min} – {max}",
       "reasonPlaceholder": "为什么是这个分数？（可选）",
-      "save": "保存注释",
+      "save": "保存标注",
       "success": "注释已保存，包含 {count} 个分数 | 注释已保存，包含 {count} 个分数",
       "loadError": "加载评分配置失败",
       "error": "保存注释失败"
@@ -22074,9 +22067,7 @@
         "error": "添加此条目到标注队列失败"
       },
       "dataset": {
-        "button": "添加到数据集",
         "title": "添加到数据集",
-        "hint": "将 {ref} 变成黄金样本。输入从追踪中读回 — 你编写预期输出。",
         "errors": {
           "dataset": "选择数据集",
           "expectedOutput": "编写预期输出"
@@ -22085,8 +22076,7 @@
         "datasetPlaceholder": "选择数据集...",
         "noDatasets": "尚无数据集 — 请先从“数据集”页面创建一个。",
         "inputLabel": "输入",
-        "inputReadOnly": "从追踪中读取",
-        "expectedLabel": "预期输出",
+        "expectedLabel": "期望输出",
         "expectedPlaceholder": "编写本应产生的输出...",
         "confirm": "添加到数据集",
         "success": "已添加到数据集",
@@ -22129,7 +22119,7 @@
         "service": "服务",
         "input": "输入",
         "quality": "质量",
-        "inQueue": "是否在标注队列中？",
+        "inQueue": "队列",
         "actions": "操作"
       },
       "spanParent": "在 {trace} 中",
@@ -22137,8 +22127,9 @@
         "issue": "问题",
         "multiple": "多个",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value}（健康 {operator} {threshold}）",
-        "namedIssue": "{name}：{value}（健康：{rule}）",
+        "failsAtLeast": "{name} {value} · 未通过，需至少 {threshold}",
+        "failsAtMost": "{name} {value} · 未通过，需至多 {threshold}",
+        "namedIssue": "{name} {value} · 未通过，需要 {rule}",
         "failingScores": "未通过的评分",
         "failingCount": "{count} 项未通过",
         "failingScoresLabel": "{count} 项未通过的评分：{names} | {count} 项未通过的评分：{names}",
@@ -22151,6 +22142,8 @@
         "multiple": "在 {count} 个标注队列中"
       },
       "addToQueue": "添加到标注队列",
+      "addToQueueShort": "添加到队列",
+      "addSelectedToQueue": "将 {count} 项添加到队列",
       "addToQueueMenu": {
         "loading": "正在加载标注队列...",
         "noQueues": "尚无标注队列 — 请先从标注队列页面创建一个。",
@@ -22166,12 +22159,19 @@
     },
     "queues": {
       "searchPlaceholder": "搜索标注队列...",
-      "newButton": "新建标注队列",
+      "newButton": "新建队列",
       "loadError": "加载标注队列失败",
       "optionsLoadError": "加载评分配置失败",
       "review": "审核",
       "cleared": "已清除",
       "reviewedCount": "已审核 {reviewed} / {total}",
+      "editTitle": "编辑标注队列",
+      "editSuccess": "标注队列已更新",
+      "editError": "更新标注队列失败",
+      "deleteTitle": "删除标注队列",
+      "deleteMessage": "删除标注队列 {name} 及其条目？评审分数会保留。",
+      "deleteSuccess": "标注队列已删除",
+      "deleteError": "删除标注队列失败",
       "columns": {
         "name": "名称",
         "description": "描述",
@@ -22193,7 +22193,6 @@
         "descriptionPlaceholder": "说明此标注队列的用途以及由谁复核...",
         "scoreConfigsLabel": "评分配置",
         "scoreConfigsHint": "标注队列会从一个或多个维度为条目评分。每个评分配置是一个单一维度 — 选择要绑定的配置，并将每个配置固定到某个版本。",
-        "scoreConfigsEmpty": "选择要绑定的评分配置。",
         "addScoreConfig": "添加评分配置",
         "allScoreConfigsAdded": "所有评分配置均已添加。",
         "loadingScoreConfigs": "正在加载评分配置...",
@@ -22219,15 +22218,18 @@
         "fallbackTitle": "标注队列",
         "loadError": "加载标注队列条目失败",
         "startReviewing": "开始审核",
-        "scoreConfigs": "评分配置（{count}）",
+        "scoreConfigs": "评分配置 ({count})",
         "targetDataset": "目标数据集",
-        "noTargetDataset": "无目标数据集",
         "searchPlaceholder": "搜索项目...",
         "allItems": "全部",
-        "inTrace": "在追踪 {traceId} 中",
+        "inTrace": "追踪 {traceId} 中",
         "reviewAgain": "重新审核",
-        "emptyTitle": "没有可审核的内容",
+        "emptyTitle": "没有待审核的内容",
         "emptyBody": "从 Discovery 或追踪视图向此标注队列添加追踪、Span 或会话。",
+        "removeItemTitle": "移除条目",
+        "removeItemMessage": "从此标注队列中移除 {name}？其评审分数会保留。",
+        "removeItemSuccess": "条目已移除",
+        "removeItemError": "移除条目失败",
         "columns": {
           "refType": "参考",
           "refId": "参考",
@@ -22273,7 +22275,7 @@
         "commentPlaceholder": "给其他审核者的备注...",
         "dimensionsScored": "{scored}/{total} 个维度已评分",
         "skip": "跳过",
-        "submit": "完成并下一项",
+        "submit": "完成并继续下一个",
         "submitted": "审核已提交",
         "submitError": "提交审核失败",
         "distill": {
@@ -22283,7 +22285,7 @@
           "datasetLabel": "数据集",
           "datasetPlaceholder": "选择数据集...",
           "noDatasets": "尚无数据集 — 请先从“数据集”页面创建一个。",
-          "expectedLabel": "期望输出",
+          "expectedLabel": "预期输出",
           "expectedPlaceholder": "写出此项目本应产生的输出...",
           "useOutput": "使用模型输出",
           "confirm": "添加到数据集",
@@ -22343,7 +22345,7 @@
       "datasetFilter": "数据集",
       "nameSearch": "搜索实验",
       "emptyFiltered": "没有符合这些筛选条件的实验。",
-      "groupCount": "{count} 个实验",
+      "groupCount": "{count} 个实验 | {count} 个实验",
       "viewAll": "查看实验",
       "baseline": "基线",
       "setBaseline": "设置基线",
@@ -22384,7 +22386,7 @@
         "trialsHelp": "每行 1–10 次运行。成本成倍增加。",
         "cloneTitle": "克隆实验",
         "cloneSubmit": "创建克隆",
-        "cloneNameSuffix": "{name} (副本)",
+        "cloneNameSuffix": "{name}（副本）",
         "cloneDatasetLocked": "继承自源运行 — 比较仅在同一数据集上定义。",
         "systemPromptLabel": "系统消息",
         "systemPromptPlaceholder": "在每一行之前发送的可选说明。",
@@ -22526,7 +22528,7 @@
         "skippedCount": "已跳过 {count} 个",
         "datasetVersion": "{dataset} v{version}",
         "taskType": {
-          "inline_prompt": "内联提示",
+          "inline_prompt": "内联提示词",
           "prompt_ref": "托管提示词",
           "remote": "远程",
           "sdk": "SDK"
@@ -22551,7 +22553,7 @@
         "clientScoreFooter": "{count} 个分数 · 键 {key} | {count} 个分数 · 键 {key}",
         "compare": "比较",
         "comparePicker": {
-          "title": "与基线比较",
+          "title": "与基线对比",
           "hint": "此运行将成为候选。选择用于衡量它的基线——只有同一数据集上的运行才能进行比较。",
           "baselineLabel": "基线",
           "baselinePlaceholder": "选择基线运行",
@@ -22578,7 +22580,7 @@
         "nextRow": "下一行",
         "rowPosition": "第 {index} 行，共 {total} 行",
         "input": "输入",
-        "expectedOutput": "预期输出",
+        "expectedOutput": "期望输出",
         "output": "输出",
         "notProvided": "未提供",
         "trials": "试验",
@@ -22590,13 +22592,13 @@
         "unknownDimension": "未知维度",
         "aggregate": "聚合",
         "latency": "延迟",
-        "inputTokens": "输入令牌",
-        "outputTokens": "输出令牌",
+        "inputTokens": "输入 Token",
+        "outputTokens": "输出 Token",
         "cost": "成本",
         "noDataAvailable": "暂无数据",
         "copyInput": "复制输入",
         "copyOutput": "复制输出",
-        "copyExpected": "复制预期输出",
+        "copyExpected": "复制期望输出",
         "copied": "已将 {type} 复制到剪贴板",
         "copyFailed": "复制到剪贴板失败",
         "execution": "执行",
@@ -22628,11 +22630,11 @@
           "oneSidedCoverage": "仅基线 {baseline} · 仅候选 {candidate}",
           "oneSided": "单侧",
           "noRows": "此分桶中没有行",
-          "bucketUncompared": "未比较",
+          "bucketUncompared": "未对比",
           "tileCost": "成本",
           "tileLatency": "延迟",
-          "tileScoreDimensionsRegressed": "得分维度退步",
-          "tileWeakestScoreDimension": "最弱得分维度",
+          "tileScoreDimensionsRegressed": "回退的评分维度",
+          "tileWeakestScoreDimension": "最弱评分维度",
           "ofScoreDimensions": "在 {total} 个聚合得分维度中",
           "noScoreDimensionMoved": "没有得分维度发生变化",
           "unknownScoreDimension": "未知得分维度",
@@ -22660,9 +22662,9 @@
           "dimensionNoneComparedHint": "没有行在两侧均被测量。仅在单个实验中运行的行没有可比较的基准，因此不计入任何方向。"
         },
         "rowDrawer": {
-          "fallbackTitle": "比较行",
+          "fallbackTitle": "对比行",
           "input": "输入",
-          "expectedOutput": "预期输出",
+          "expectedOutput": "期望输出",
           "fromDataset": "来自数据集",
           "outputHeading": "输出 · 基线 vs 候选",
           "scores": "得分",
@@ -22677,7 +22679,24 @@
         }
       },
       "selectionCount": "{count} / 2 已选择",
-      "clearBaseline": "清除基线"
+      "clearBaseline": "清除基线",
+      "statusLabel": {
+        "pending": "等待中",
+        "queued": "排队中",
+        "running": "运行中",
+        "in_progress": "进行中",
+        "scoring": "评分中",
+        "completed": "已完成",
+        "ok": "正常",
+        "skipped": "已跳过",
+        "error": "错误",
+        "failed": "失败",
+        "cancelled": "已取消",
+        "execution_failed": "执行失败",
+        "scoring_failed": "评分失败",
+        "task_failed": "任务失败",
+        "score_failed": "得分失败"
+      }
     },
     "datasets": {
       "searchPlaceholder": "搜索数据集...",
@@ -22742,7 +22761,6 @@
         "csvImport": {
           "button": "导入条目",
           "title": "导入数据集条目",
-          "description": "从 CSV 文件导入数据集条目。",
           "fileLabel": "CSV 文件",
           "placeholder": "选择 CSV 文件",
           "help": "必填列：input。可选列：expected_output 和 tags（管道符分隔或 JSON 数组）。最大大小：10 MiB。",
@@ -22752,7 +22770,7 @@
         },
         "columns": {
           "input": "输入（已净化）",
-          "expectedOutput": "预期输出",
+          "expectedOutput": "期望输出",
           "source": "来源",
           "tags": "标签",
           "version": "数据集版本",
@@ -22769,21 +22787,19 @@
             "item": "条目",
             "versions": "版本"
           },
-          "versionPill": "{count} 个版本 | {count} 个版本",
           "sourceSection": "来源",
           "sourceTrace": "追踪",
           "sourceSpan": "Span",
-          "sourceReview": "审查提交",
+          "sourceReview": "审核提交",
           "sourceImport": "导入自",
           "inputSection": "输入",
-          "expectedSection": "预期输出",
+          "expectedSection": "期望输出",
           "editNewVersion": "编辑 · 新版本",
           "tagsSection": "标签",
           "noTags": "无标签",
           "metadataSection": "元数据",
           "metadataNote": "子集筛选维度",
           "deleteButton": "删除条目",
-          "versionsIntro": "每次编辑都会追加一个不可变版本。最新版本即为当前条目。",
           "versionCurrent": "当前",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "无版本历史",
@@ -22795,7 +22811,7 @@
           "editTitle": "编辑条目",
           "inputLabel": "输入",
           "inputPlaceholder": "提供给模型的输入...",
-          "expectedLabel": "预期输出",
+          "expectedLabel": "期望输出",
           "expectedPlaceholder": "该输入应产生的标准答案...",
           "versionNote": "更改预期输出会创建此条目的新版本。",
           "errors": {
@@ -22812,43 +22828,38 @@
       "agent": "智能体",
       "version": "版本",
       "stream": "数据流",
-      "streamHint": "此智能体版本将追踪发送到 {count} 个数据流。除非你选择其他数据流，否则显示其使用时间最长的那个。",
-      "agentIdHint": "Agent ID：{ids}",
       "noAgentIdentity": "未找到 Agent 身份",
       "noAgentIdentityDescription": "这些 LLM Span 没有 Agent 名称，因此按数据流显示。映射用于指定 Agent 名称的属性后，即可按 Agent 查看它们。",
-      "noAgentIdentityAction": "打开智能体映射"
+      "noAgentIdentityAction": "打开代理映射",
+      "allAgents": "所有智能体",
+      "allEnvs": "所有环境"
     },
     "agentGraph": {
-      "stream": "数据流",
-      "agent": "智能体",
       "noAgentsTitle": "未找到智能体",
       "noAgentsDescription": "在此时间范围内未发现任何智能体。请尝试扩大时间范围，或检查您的追踪是否包含 gen_ai 智能体属性。",
       "versionAgnosticHint": "拓扑在各版本中相同——图表按环境而非版本进行范围划分。请使用版本比较来比较各版本。"
     },
     "panels": {
       "costTrend": {
-        "title": "成本趋势",
-        "subtitle": "按模型统计的 USD"
+        "title": "按模型统计的成本",
+        "axis": "成本"
       },
       "tokenTrend": {
-        "title": "Token 趋势",
-        "subtitle": "输入和输出 token",
+        "title": "输入和输出 Token",
         "input": "输入",
         "output": "输出"
       },
       "latencyByModel": {
-        "title": "延迟趋势",
-        "subtitle": "按模型 p95"
+        "title": "按模型统计的 P95 延迟",
+        "axis": "P95 延迟"
       },
       "tracesOverTime": {
         "title": "追踪随时间变化",
-        "subtitle": "正常和出错的追踪",
         "ok": "正常",
         "errored": "出错"
       },
       "topErrors": {
         "title": "热门错误",
-        "subtitle": "按追踪命中数排名的前 10 条错误消息",
         "empty": "此时间窗口内没有错误",
         "loadFailed": "无法加载错误",
         "noMessage": "无错误消息",
@@ -22861,7 +22872,6 @@
       },
       "failingTools": {
         "title": "失败的工具",
-        "subtitle": "按失败调用数排名的前 10 个工具",
         "empty": "此时间窗口内没有工具调用失败",
         "loadFailed": "无法加载失败的工具",
         "columns": {
@@ -22929,6 +22939,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "比较 {a} 与 {b}",
+      "charts": {
+        "errorRate": "错误率随时间变化",
+        "p95": "P95 延迟随时间变化",
+        "cost": "成本随时间变化"
+      },
       "datePickerDisabled": "在此模式下，窗口按版本划分",
       "sampledNote": "延迟和成本区间是根据每个版本最多 {cap} 条随机采样追踪计算得出的。",
       "bar": {
@@ -22938,19 +22954,20 @@
         "alignSinceRollout": "自每次发布以来",
         "alignSameWallClock": "相同挂钟时间",
         "alignManual": "手动",
-        "exit": "退出比较",
-        "samePickHint": "选择两个不同的版本进行比较",
-        "autoWindow": "自动：{duration}"
+        "samePickHint": "选择两个不同的版本进行比较"
       },
       "banner": {
         "smallSample": "数据太少，无法比较——A 有 {nA}，B 有 {nB}。请扩大时间窗口或等待更多流量。",
+        "smallSampleShort": "数据太少，无法判断",
+        "disjointShort": "在不同时间运行",
+        "partialShort": "部分时间同时运行",
         "disjoint": "这些版本运行于不同时间——差异可能反映流量变化，而非版本本身。",
         "partial": "这些版本部分并发——差异可能部分由各自的运行时间解释。"
       },
       "windowCard": {
-        "label": "{env} · {version} — {window} · {count} 条追踪",
+        "label": "{env} · {version} · {count} 条追踪 · {window}",
         "clamp": "基线仅运行了 {duration}——比较每个版本的第一个 {duration}。",
-        "labelNoEnv": "{version} — {window} · {count} 条追踪"
+        "labelNoEnv": "{version} · {count} 条追踪 · {window}"
       }
     },
     "remoteTasks": {
@@ -22965,7 +22982,7 @@
         "auth": "认证",
         "signing": "签名",
         "status": "状态",
-        "referencedBy": "被引用",
+        "referencedBy": "引用方",
         "updated": "更新时间",
         "actions": "操作"
       },
@@ -23036,7 +23053,7 @@
         "attemptsLabel": "最大尝试次数",
         "concurrencyLabel": "最大并发数",
         "limitsHelp": "可在每个实验中覆盖。",
-        "signingToggle": "对每个请求签名",
+        "signingToggle": "为每个请求签名",
         "signingKeyLabel": "签名密钥",
         "signingKeyOnce": "在测试连接之前，将此项复制到你的服务中。你的服务将收到：",
         "regenerateKey": "生成新密钥",
@@ -23104,7 +23121,7 @@
         "statusCode": "状态",
         "latency": "延迟",
         "output": "提取的输出",
-        "rawRequest": "已发送的请求",
+        "rawRequest": "发送的请求",
         "idle": "运行测试后，发送的请求和提取的输出会显示在这里。",
         "disabledHint": "请先填写名称和端点。",
         "failure": {
@@ -23161,8 +23178,8 @@
           "endpoint": "端点",
           "verifiedAt": "已验证"
         },
-        "discardDraft": "丢弃草稿",
-        "discardDraftTitle": "丢弃草稿",
+        "discardDraft": "放弃草稿",
+        "discardDraftTitle": "放弃草稿",
         "discardDraftMessage": "丢弃 {name} 远程任务的未发布草稿？已发布版本不受影响。",
         "discardDraftSuccess": "草稿已丢弃",
         "discardDraftError": "无法丢弃草稿",
@@ -23172,7 +23189,7 @@
           "usedBySub": "实验",
           "versions": "版本",
           "versionsSub": "已发布",
-          "lastVerified": "最后验证",
+          "lastVerified": "上次验证",
           "lastVerifiedSub": "测试连接",
           "never": "从未"
         },
@@ -23237,7 +23254,7 @@
         "keyIdLabel": "密钥 ID",
         "noKeyId": "无密钥 ID",
         "createdAt": "创建时间",
-        "lastVerifiedAt": "最后验证",
+        "lastVerifiedAt": "上次验证",
         "graceExpiresAt": "宽限期结束",
         "neverVerified": "从未验证",
         "rotate": "创建候选密钥",
@@ -23278,7 +23295,7 @@
       "noVariables": "消息中没有 {token} — 添加一个以参数化输入。",
       "unusedSampledValue": "尚未在消息中引用：{tokens}。将其输入到某条消息中即可使用。",
       "variablePlaceholder": "{name} 的值",
-      "addExpected": "+ 预期输出",
+      "addExpected": "+ 期望输出",
       "expectedLabel": "预期",
       "expectedPlaceholder": "这些提示词应达到的答案",
       "expectedHint": "评分器会将每个答案与此比较",
@@ -23292,7 +23309,7 @@
       "variant": "变体 {label}",
       "variantLimit": "试验场最多容纳 {max} 个变体。",
       "duplicateVariant": "复制变体",
-      "resetVariant": "重置基准",
+      "resetVariant": "重置测试台",
       "removeVariant": "移除变体",
       "runVariant": "运行",
       "createExperiment": "创建实验",
@@ -23329,7 +23346,7 @@
       "toolSetupRequired": "请选择一个工具并提供其参数以继续。",
       "toolInvalidJson": "参数必须是有效的 JSON。",
       "schema": "模式",
-      "schemaOn": "模式 · 开启",
+      "schemaOn": "结构 · 开启",
       "schemaTitle": "结构化输出",
       "schemaToggle": "将输出限制为 JSON 模式",
       "schemaHelp": "设置模式后，输出将使用 JSON 格式呈现。",
@@ -23366,7 +23383,7 @@
       "windowCount": "{count} / {max} 个窗口",
       "output": "输出",
       "reset": "重置",
-      "resetTitle": "重置 Playground",
+      "resetTitle": "重置演练场",
       "resetMessage": "清除所有变体、行和输出并重新开始？此操作无法撤销。",
       "resetVariantTitle": "重置测试台",
       "resetVariantMessage": "清除此测试台的提示和输出？此操作无法撤销。",
@@ -23378,9 +23395,9 @@
       "systemMessageFixed": "系统消息始终位于第一条，且无法删除。",
       "toolUnnamed": "未命名工具",
       "samplePosition": "{dataset} · 第 {index} 项，共 {total} 项",
-      "samplePrev": "上一个条目",
-      "sampleNext": "下一个条目",
-      "sampleClear": "清除采样",
+      "samplePrev": "上一项",
+      "sampleNext": "下一项",
+      "sampleClear": "清除样本",
       "sampleAgain": "重新采样",
       "variantSettings": "模型设置",
       "messageToolPlaceholder": "选择工具",
@@ -23391,7 +23408,7 @@
       "addVariable": "添加变量",
       "variableNamePlaceholder": "new_variable",
       "variableValuePlaceholder": "值",
-      "removeVariable": "删除变量",
+      "removeVariable": "移除变量",
       "share": "分享",
       "shareTitle": "分享快照",
       "shareBody": "创建一个不可变的快照链接 — 后续编辑不会改变它。你所在组织中拥有该链接的任何人都可以查看。",
@@ -23430,7 +23447,7 @@
       "readonlyRoleFixed": "从追踪中带入，因此其角色无法更改。",
       "sampleShowing": "显示 {from}–{to}，共 {total} 条",
       "sampleNoExpected": "无预期输出",
-      "sampleItem": "要加载的项目",
+      "sampleItem": "要加载的项",
       "sampleFullView": "完整视图",
       "sampleBack": "返回列表",
       "sampleInput": "输入",
@@ -23457,7 +23474,9 @@
       "noReasoning": "未记录此评分的推理过程。",
       "scoredAt": "评分于 {time}",
       "moreCount": "+{count} 更多",
-      "allScores": "所有评分 ({count})"
+      "allScores": "所有评分 ({count})",
+      "loadFailed": "无法加载评分",
+      "forThisAnswer": "此回答的评审评分"
     },
     "importNameRequired": "名称 *",
     "importNewNameRequired": "新名称 *",
@@ -23531,9 +23550,9 @@
         "session": "session"
       },
       "description": "选择要针对此目标运行的 Eval Job。评估工作进程将从本页面的时间范围加载源遥测数据。",
-      "jobLabel": "Eval Job",
-      "jobPlaceholder": "选择 Eval Job",
-      "jobRequired": "选择 Eval Job",
+      "jobLabel": "评估任务",
+      "jobPlaceholder": "选择一个评估任务",
+      "jobRequired": "选择一个评估任务",
       "noCompatibleJobs": "没有 {scope} Eval Job 使用 {stream} trace 流。",
       "loadJobsError": "加载 Eval Job 失败。",
       "run": "运行评估",
@@ -23544,10 +23563,10 @@
       "quality": "质量",
       "jobs": "评估任务",
       "scorers": "评分器",
-      "scoreConfigs": "分数配置"
+      "scoreConfigs": "评分配置"
     },
     "quality": {
-      "allAgents": "全部智能体",
+      "allAgents": "所有智能体",
       "overview": {
         "relativeTime": {
           "daysAgo": "{day} 天前"
@@ -23571,12 +23590,9 @@
         "session": "会话"
       },
       "tiles": {
-        "attention": "需要关注的配置",
-        "ofTotal": "共 {total}",
-        "attentionNote": "查看",
+        "attention": "需要关注",
         "attentionTooltip": "至少有一个不健康评分的配置",
-        "withoutResult": "没有结果的配置",
-        "withoutResultTooltip": "此时间范围内没有评分的配置，或未设置健康阈值的配置。点击查看。",
+        "withoutResult": "无结果",
         "noScores": "{count} 个未获得评分 | {count} 个未获得评分",
         "noThreshold": "{count} 个未设置阈值 | {count} 个未设置阈值",
         "allGiveResult": "所有配置均有结果"
@@ -23584,7 +23600,7 @@
       "table": {
         "searchPlaceholder": "过滤配置…",
         "openUnhealthy": "查看不健康评分",
-        "configLink": "配置",
+        "configLink": "查看评分配置",
         "averageRange": "平均值，{min} 至 {max}",
         "mostCommon": "最常见 · {count} / {total}",
         "columns": {
@@ -23625,8 +23641,7 @@
           "count": "评分"
         },
         "legendAvg": "平均值",
-        "legendThreshold": "阈值 {direction} {value}",
-        "markLineHealthy": "健康 {direction} {value}",
+        "legendThreshold": "健康 {direction} {value}",
         "filterRange": "{from} 至 {to}",
         "filterBelow": "低于 {to}",
         "filterAtLeast": "{from} 及以上",
@@ -23668,7 +23683,7 @@
     "singular": {
       "jobs": "评估任务",
       "scorers": "评分器",
-      "scoreConfigs": "分数配置",
+      "scoreConfigs": "评分配置",
       "providers": "模型提供商"
     },
     "jobStatus": {
@@ -23688,20 +23703,17 @@
       "testConnection": "测试连接"
     },
     "scorerTypeDialog": {
-      "title": "创建新的评分器",
+      "title": "创建新评分器",
       "intro": "选择评分器类型。两者都是首选选项 — 选择最适合您编写和运行方式的一种。",
-      "llmJudgeTitle": "LLM评分器",
+      "llmJudgeTitle": "LLM 评判",
       "llmJudgeDescription": "使用配置的提供商进行语义评估。",
-      "llmJudgeCta": "配置评判器",
       "remoteTitle": "远程评分器",
-      "remoteDescription": "调用自己的 HTTP 端点进行评分。",
-      "remoteCta": "配置端点"
+      "remoteDescription": "调用自己的 HTTP 端点进行评分。"
     },
     "provider": {
       "backTo": "提供商",
       "createTitle": "创建 LLM 提供商",
       "editTitle": "编辑 LLM 提供商",
-      "subtitle": "配置 LLM 评分器使用的模型端点。",
       "sectionTitle": "提供商",
       "nameLabel": "姓名",
       "typeLabel": "提供商类型",
@@ -23750,7 +23762,6 @@
         "thresholdHint": "将评分计为健康",
         "noThreshold": "未声明",
         "noThresholdHint": "未声明阈值 — 此维度上的评分将不会影响质量状态信号。",
-        "usedByIntro": "任何使用此维度名称发出值的评分器。",
         "usedByEmpty": "尚无评分器引用此配置。",
         "versionsIntro": "对范围、类别或健康阈值的每次更改都会创建一个新版本。历史评分仍与产生它们的版本关联。",
         "activeVersionChip": "已激活",
@@ -23761,7 +23772,7 @@
         "createdLabel": "创建于",
         "updatedLabel": "更新于"
       },
-      "createTitle": "新建分数配置",
+      "createTitle": "新建评分配置",
       "searchPlaceholder": "搜索配置",
       "newButton": "新建评分配置",
       "columns": {
@@ -23834,28 +23845,26 @@
         "librarySubtitle": "浏览并从精选目录导入",
         "libraryDrawerTitle": "评分配置库",
         "outputMessages": "输出消息",
-        "creation": "评分配置创建",
+        "creation": "创建评分配置",
         "errors": {
-          "title": "验证错误"
+          "title": "校验错误"
         }
       }
     },
     "scorer": {
       "detail": {
         "eyebrow": "评分器",
-        "refresh": "刷新",
         "scorerTypeLabel": "评分器类型",
         "providerLabel": "提供商",
         "providerUnknown": "未知",
         "modelLabel": "模型",
         "endpointLabel": "端点",
-        "producesSection": "产生的评分配置",
+        "producesSection": "生成评分配置",
         "producesEmpty": "此评分器不写入任何评分配置。",
-        "promptSection": "评判提示词",
+        "promptSection": "评审提示词",
         "requestTemplateSection": "请求模板",
         "variablesSuffix": "个变量 | 个变量",
-        "outputSchemaSection": "输出架构",
-        "usedByIntro": "引用此评分器的作业和实验。",
+        "outputSchemaSection": "输出 Schema",
         "usedByEmpty": "尚无作业或实验引用此评分器。",
         "usedByExperiment": "实验",
         "versions": {
@@ -23867,26 +23876,26 @@
             "params": "参数",
             "producesScoreConfig": "评分配置",
             "referenceBased": "基于参考",
-            "outputSchema": "输出模式"
+            "outputSchema": "输出 Schema"
           }
         },
         "lastUpdated": "最后更新",
         "metadataSection": "元数据",
         "createdLabel": "创建于",
         "updatedLabel": "更新于",
-        "typeLlmJudge": "LLM 评判器",
+        "typeLlmJudge": "LLM 评审器",
         "typeRemote": "远程",
         "tabs": {
           "configuration": "配置",
           "versions": "版本",
           "runs": "运行",
-          "usedBy": "被使用于"
+          "usedBy": "使用方"
         },
         "kpis": {
           "totalRuns": "总运行次数（24 小时）",
           "successRate": "成功率",
           "avgLatency": "平均延迟",
-          "usedBy": "被使用于"
+          "usedBy": "使用方"
         },
         "runs": {
           "empty": "此窗口内无评分器运行。",
@@ -23926,9 +23935,9 @@
         "librarySubtitle": "浏览并从精选目录导入",
         "libraryDrawerTitle": "评分器库",
         "outputMessages": "输出消息",
-        "creation": "评分器创建",
+        "creation": "创建评分器",
         "errors": {
-          "title": "验证错误"
+          "title": "校验错误"
         },
         "validation": {
           "shape": "评分器 {index}: 必须是 JSON 对象",
@@ -23945,16 +23954,15 @@
       },
       "backTo": "评分器",
       "badgeRemote": "远程评分器",
-      "badgeLlm": "LLM评分器",
+      "badgeLlm": "LLM 评审器",
       "createTitleRemote": "新建远程评分器",
-      "createTitleLlm": "新建 LLM 评判评分器",
+      "createTitleLlm": "新建 LLM 评审型评分器",
       "editTitleRemote": "更新远程评分器",
-      "editTitleLlm": "更新 LLM 评判评分器",
+      "editTitleLlm": "更新 LLM 评审型评分器",
       "descriptionPlaceholder": "此评分器衡量内容的简短摘要。",
       "providerHelp": "选择此评判器调用的 LLM 提供商。在 {settingsLink} 中管理提供商。",
       "providerHelpLink": "LLM 提供商",
       "refreshProviders": "刷新提供商",
-      "selectedPrefix": "已选择：",
       "endpointLabel": "端点：",
       "defaultModelPreviewLabel": "默认模型：",
       "authLabel": "身份验证：",
@@ -23967,8 +23975,8 @@
       "judgeSection": "LLM配置",
       "endpointSection": "网址",
       "nameLabel": "名称",
-      "producesScoreConfigLabel": "生成分数配置",
-      "producesScoreConfigNone": "无",
+      "producesScoreConfigLabel": "评分配置",
+      "producesScoreConfigNone": "选择评分配置",
       "descriptionLabel": "描述",
       "providerLabel": "提供商",
       "providerPlaceholder": "选择提供商",
@@ -23978,10 +23986,10 @@
       "temperaturePlaceholder": "0",
       "temperatureHelp": "0 到 2。留空则按 0 进行评判。",
       "promptLabel": "评判提示词",
-      "includeReasoningLabel": "包含推理",
+      "includeReasoningLabel": "包含推理过程",
       "includeReasoningHint": "评估者解释为何给出该分数，并随每个结果一起保存。",
       "decisionProviderNote": "决策模型仅返回分数和推理说明，因此没有其他字段可用。",
-      "extraFieldsLabel": "额外元数据字段（可选）",
+      "extraFieldsLabel": "额外元数据字段",
       "extraFieldsHint": "要求评估者随每个分数返回额外值 — 例如类别或置信度。",
       "extraFields": {
         "colName": "字段名称",
@@ -23990,7 +23998,7 @@
         "namePlaceholder": "field_name",
         "descriptionPlaceholder": "LLM 应在此字段中放入什么？",
         "addButton": "+ 添加字段",
-        "previewSchema": "查看生成的架构",
+        "previewSchema": "查看生成的 Schema",
         "schemaTitle": "生成的 JSON Schema",
         "schemaLoading": "正在生成架构…",
         "schemaCopy": "复制",
@@ -24002,7 +24010,7 @@
       },
       "authSection": "身份验证",
       "headersSection": "自定义请求头",
-      "requestBodySection": "请求正文",
+      "requestBodySection": "请求体",
       "remoteUrlLabel": "URL",
       "remoteEndpointPlaceholder": "https://eval.internal.corp/check",
       "remoteTimeoutLabel": "超时（毫秒）",
@@ -24013,9 +24021,9 @@
         "linear": "线性",
         "fixed": "固定"
       },
-      "remoteAuthLabel": "身份验证类型",
+      "remoteAuthLabel": "认证类型",
       "remoteAuth": {
-        "placeholder": "选择身份验证类型",
+        "placeholder": "选择认证类型",
         "bearer": "Bearer 令牌",
         "basic": "Basic 认证",
         "apiKey": "API 密钥",
@@ -24082,11 +24090,10 @@
         "secondsSuffix": "秒",
         "versionPrefix": "v",
         "eyebrow": "评估任务",
-        "refresh": "刷新",
         "targetSection": "评估目标",
         "streamLabel": "数据流",
-        "streamTypeLabel": "流类型",
-        "targetScopeLabel": "评估每个",
+        "streamTypeLabel": "数据流类型",
+        "targetScopeLabel": "逐项评估",
         "idleWindowLabel": "空闲窗口",
         "maxAgeLabel": "最大时长",
         "filterLabel": "过滤器",
@@ -24094,10 +24101,9 @@
         "scorersSection": "评分器",
         "scorersEmpty": "尚无评分器附加到此任务。",
         "scorerUnknown": "（已移除的评分器）",
-        "scorerTypeLlmJudge": "LLM 评判器",
+        "scorerTypeLlmJudge": "LLM 评判",
         "scorerTypeRemote": "远程",
         "producesPrefix": "产生",
-        "viewScorerHint": "查看",
         "samplingSection": "采样",
         "samplingModeLabel": "模式",
         "samplingValueLabel": "值",
@@ -24182,7 +24188,7 @@
       "samplingValuePreview": "评估匹配目标的 {percent}%。",
       "samplingValueAllHelp": "每个匹配的目标都会被评估。",
       "samplingHelp": "过滤后运行，以控制成本。",
-      "backTo": "评估作业",
+      "backTo": "评估任务",
       "createTitle": "新建评估任务",
       "editTitle": "更新评估任务",
       "stepper": {
@@ -24193,9 +24199,9 @@
       "filteringSection": "筛选",
       "scorersSection": "评分器和制图",
       "nameLabel": "名称",
-      "namePlaceholder": "任务名称",
+      "namePlaceholder": "生产环境忠实度监控",
       "streamLabel": "数据流",
-      "streamPlaceholder": "选择流",
+      "streamPlaceholder": "选择数据流",
       "targetScopeLabel": "评估每个",
       "targetScopes": {
         "span": "Span",
@@ -24252,7 +24258,7 @@
         }
       },
       "endSignal": {
-        "title": "结束信号（可选）",
+        "title": "结束信号",
         "hint": {
           "trace": "定义一个 Span 条件，当任何 Span 匹配时立即关闭该追踪。",
           "session": "定义一个 Span 条件，当任何 Span 匹配时立即关闭该会话。"
@@ -24319,13 +24325,13 @@
         "createForScorerTitle": "为此评分器创建 Span 选择器",
         "editorTitle": "Span 选择器",
         "name": "选择器名称",
-        "schemaMode": "读取字段",
+        "schemaMode": "要读取的字段",
         "defaultSchema": "标准 GenAI 字段",
         "customSchema": "自定义字段",
         "defaultSchemaHelp": "这八个字段会从每个匹配的 Span 中读取。任何缺失的内容都会以空值形式传入。",
         "fields": "字段",
         "fieldsHelp": "仅读取这些字段——其他内容不会发送给评分器。",
-        "maximumSpans": "最大 Span 数",
+        "maximumSpans": "最大 Span 数量",
         "budget": "限制从追踪中选择多少个 Span。",
         "validation": {
           "name": "输入选择器名称。",
@@ -24341,26 +24347,22 @@
         "scopes": {
           "span": {
             "title": "匹配的 Span",
-            "hint": "选择数据流和过滤器后，此面板将显示任务会匹配多少个 Span。",
             "matchedSuffix": "匹配的 Span · 最近 1 小时",
             "matchedLoading": "正在统计匹配的 Span…"
           },
           "trace": {
             "title": "匹配的追踪",
-            "hint": "一旦您选择了流和过滤器，此面板将显示您的任务将匹配多少个追踪。",
             "matchedSuffix": "匹配的追踪 · 最近 1 小时",
             "matchedLoading": "正在统计匹配的追踪…"
           },
           "session": {
-            "title": "匹配的会话数",
-            "hint": "一旦您选择了流和过滤器，此面板将显示您的任务将匹配多少个会话。",
+            "title": "匹配的会话",
             "matchedSuffix": "匹配的会话 · 最近 1 小时",
             "matchedLoading": "正在计算匹配的会话数…"
           }
         },
         "matchedError": "无法加载匹配数量",
         "noSessionColumn": "此数据流没有会话 ID 列（session_id 或 gen_ai_conversation_id），因此无法统计或估算会话数。",
-        "matchedIncomplete": "完成筛选条件以更新计数。",
         "summaryTitle": "摘要",
         "summaryName": "名称",
         "summaryType": "类型",
@@ -24417,7 +24419,6 @@
   "llmProviders": {
     "tabLabel": "LLM 提供商",
     "title": "LLM 提供商",
-    "subtitle": "用于在线评估的 LLM 提供商",
     "newButton": "新建提供商",
     "searchPlaceholder": "搜索提供商",
     "defaultBadge": "默认",
@@ -24435,15 +24436,15 @@
   },
   "genAiAgentMapping": {
     "tabLabel": "智能体映射",
-    "title": "智能体映射",
-    "subtitle": "如何从遥测中读取智能体身份、成本归因和会话标题",
+    "title": "Agent 映射",
     "identity": {
       "title": "智能体身份字段",
       "help": "OpenObserve 如何命名每个智能体并读取其环境和版本。它首先读取标准属性。当 Span 没有该属性时，将使用该 Span 携带的第一个回退字段。",
       "agentName": "智能体名称",
       "agentId": "智能体 ID",
       "env": "环境",
-      "version": "版本"
+      "version": "版本",
+      "info": "{help}{fallbacks}"
     },
     "agentNameFields": "智能体名称回退字段",
     "agentNameHelp": "用作 gen_ai.agent.name 回退的传入属性。",
@@ -26882,7 +26883,8 @@
       "synthetics": "合成监控",
       "fleet": "Fleet",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "AI 监控"
     },
     "pages": {
       "global": "全局",
@@ -26947,7 +26949,18 @@
       "securityRecord": "安全 — 打开记录",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "{product} 输入框",
-      "queryEditor": "查询编辑器"
+      "queryEditor": "查询编辑器",
+      "aiPrompts": "提示词",
+      "aiDatasets": "数据集",
+      "aiDatasetItems": "数据集条目",
+      "aiQueues": "标注队列",
+      "aiQueueItems": "队列条目",
+      "aiExperiments": "实验",
+      "aiExperimentResults": "实验结果",
+      "aiRemoteTasks": "远程任务",
+      "aiPage": "AI Observability",
+      "aiDrawer": "详情面板",
+      "modelPricingGaps": "定价缺口"
     },
     "actions": {
       "openCheatsheet": "打开键盘快捷键备忘单",
@@ -27097,7 +27110,18 @@
       "assistantOpen": "打开 {product}",
       "editorTabFocusMode": "允许 Tab 离开编辑器",
       "threadsBarOpen": "打开聊天",
-      "homeFocusAsk": "聚焦提问框"
+      "homeFocusAsk": "聚焦提问框",
+      "aiPromptsRefresh": "刷新清单",
+      "aiDatasetsRefresh": "刷新清单",
+      "aiDatasetItemsRefresh": "刷新清单",
+      "aiQueuesRefresh": "刷新清单",
+      "aiQueueItemsRefresh": "刷新清单",
+      "aiExperimentsRefresh": "刷新清单",
+      "aiExperimentResultsRefresh": "刷新清单",
+      "aiRemoteTasksRefresh": "刷新清单",
+      "aiPageRefresh": "刷新数据",
+      "aiDrawerRefresh": "刷新数据",
+      "modelPricingGapsRefresh": "刷新清单"
     }
   },
   "components": {
@@ -27341,8 +27365,8 @@
         "true": "已规范化"
       },
       "scorerType": {
-        "llmjudge": "LLM 评估",
-        "llm": "LLM 评估",
+        "llmjudge": "LLM 评判",
+        "llm": "LLM 评判",
         "remote": "远程",
         "code": "代码"
       },
@@ -28638,7 +28662,7 @@
     "alertDetail": "告警详情",
     "editAlert": "编辑告警",
     "aiQueueDetail": "标注队列",
-    "aiQueueReview": "标注队列审核",
+    "aiQueueReview": "标注队列复核",
     "aiDatasetDetail": "数据集",
     "aiPromptCreate": "新建提示词",
     "aiPromptVersionCreate": "新建提示词版本",
@@ -34549,7 +34573,8 @@
       "fallbacks": "回退字段，以逗号分隔",
       "fallbacksFor": "{dim} 的回退字段",
       "coverage": "过去 24 小时内具有值的追踪",
-      "note": "回退字段适用于保存后摄取的 Span。已存储的 Span 会保留其属性。"
+      "note": "回退字段适用于保存后摄取的 Span。已存储的 Span 会保留其属性。",
+      "info": "{help}{fallbacks}{note}"
     },
     "mapAttributes": "映射属性",
     "title": "成本按",
@@ -34580,16 +34605,11 @@
     },
     "users": {
       "title": "用户",
-      "subtitle": "查看谁在使用您的 Agent 及其成本",
       "stream": "数据流",
-      "agent": "Agent",
       "search": "按用户 ID 搜索",
       "empty": "该时间窗口内没有带 user.id 的 Span",
-      "sessions": "会话",
       "sessionsCol": "会话",
       "lastSeen": "最近活跃",
-      "count": "{n} 个用户 · 按成本排序 | {n} 个用户 · 按成本排序",
-      "capped": "按成本排序的前 {n} 个用户。搜索或过滤以查找其他用户。",
       "loadFailed": "无法加载用户",
       "noStream": "暂无 LLM 追踪",
       "noStreamHint": "将 LLM 应用的追踪发送到该组织，即可在此查看其用户。",
@@ -34599,14 +34619,13 @@
     }
   },
   "aiBudgets": {
-    "title": "预算",
-    "subtitle": "按 Agent、功能和用户设置支出限额，并提供网关可执行的信号",
-    "new": "新建预算",
-    "create": "创建预算",
-    "edit": "编辑预算",
-    "save": "保存预算",
-    "nameTaken": "名为 {name} 的预算已存在",
-    "budget": "预算",
+    "title": "告警",
+    "new": "新建成本告警",
+    "create": "创建成本告警",
+    "edit": "编辑成本告警",
+    "save": "保存成本告警",
+    "nameTaken": "名为 {name} 的成本告警已存在",
+    "budget": "告警",
     "spentLimit": "已用 / 限额",
     "state": "状态",
     "states": {
@@ -34617,15 +34636,14 @@
     },
     "readFailed": "无法读取支出",
     "noAccess": "无权访问 {stream}",
-    "legacyEdit": "创建于单告警预算机制之前。如需编辑，请删除后重新创建。",
-    "empty": "尚无预算。预算在 80% 时警告，在 100% 时发出信号。",
-    "noStream": "此组织中尚无 LLM 追踪数据流。预算需要从数据流读取支出：请先发送 LLM 追踪。",
-    "signalNote": "预算是单个告警：80% 时警告，100% 时严重。将其指向网关的 webhook（LiteLLM、Portkey），并在严重时停止调用。OpenObserve 从不拦截调用。",
-    "unpriced": "{n} 次调用本月无定价，未计入任何预算。 | {n} 次调用本月无定价，未计入任何预算。",
+    "legacyEdit": "该告警以旧格式创建。请删除后重新创建以进行编辑。",
+    "empty": "尚无成本告警。每个成本告警会在达到 80% 时发出警告，并在达到 100% 时进入严重状态。",
+    "noStream": "此组织尚无 LLM 追踪数据流。成本告警从中读取支出：请先发送 LLM 追踪数据。",
+    "unpriced": "本月有 {n} 次调用没有价格，不会计入任何成本告警。 | 本月有 {n} 次调用没有价格，不会计入任何成本告警。",
     "name": "名称",
     "limits": "限制范围",
-    "noValues": "过去 30 天内此数据流中未出现任何内容。输入值以为其设置预算。",
-    "fieldMissing": "数据流 {stream} 尚无字段 {field}。预算只能限定为数据流中已存在的字段。",
+    "noValues": "最近 30 天内此数据流中未看到任何内容。输入一个值以对其设置告警。",
+    "fieldMissing": "数据流 {stream} 尚无字段 {field}。成本告警只能限定到数据流中已存在的字段。",
     "limit": "限额（USD）",
     "period": "周期",
     "periods": {
@@ -34645,14 +34663,14 @@
     "valueScope": "{scope} = {value} · 按{period} · {stream}",
     "spentOf": "{spent} / {limit} · {pct}%",
     "spentEach": "每个 {limit} · {keys} 个中 {over} 个超出 · 最大 {largest}",
-    "destination": "目标",
+    "destination": "通知我（目标）",
     "destinationHelp": "接收两个级别：80% 时警告，100% 时严重。网关 webhook 会在严重时停止调用。",
-    "folderDescription": "预算告警（80% 时警告，100% 时严重）",
-    "created": "已创建预算 {name}：AI 预算中的一个告警",
-    "updated": "已更新预算 {name}",
-    "deleteTitle": "删除预算 {name}？",
-    "deleteMessage": "其告警也会一并删除，监听该告警的网关将不再收到信号。 | 其 {count} 个告警也会一并删除，监听这些告警的网关将不再收到信号。",
-    "deleted": "已删除预算 {name}"
+    "folderDescription": "成本告警（80% 时警告，100% 时严重）",
+    "created": "已创建成本告警 {name}",
+    "updated": "已更新成本告警 {name}",
+    "deleteTitle": "删除成本告警 {name}？",
+    "deleteMessage": "监听它的网关将不再收到信号。 | 监听其 {count} 个告警的网关将不再收到信号。",
+    "deleted": "已删除成本告警 {name}"
   },
   "releaseWatch": {
     "title": "发布监控 · {agent} {version}",
@@ -34679,33 +34697,38 @@
     "unmute": "取消静默"
   },
   "aiAlertPack": {
-    "open": "捕获循环与错误",
-    "title": "安装 AI 智能体告警",
-    "subtitle": "告警包 ai-agents · 读取你所选数据流的 gen_ai Span",
+    "open": "创建 AI 智能体告警",
+    "title": "创建 AI 智能体告警",
+    "subtitle": "读取您所选数据流的 gen_ai Span",
     "stream": "追踪数据流",
     "noTraceStream": "尚无追踪数据流。将 gen_ai Span 发送到追踪数据流，然后安装读取该数据流的告警。",
-    "destination": "目标",
+    "destination": "通知我（目标）",
     "noDestination": "无目标（稍后添加）",
-    "reliabilityRules": "可靠性规则 · 每条追踪、智能体与工具一行",
-    "templates": "AI 模板 · 每个智能体、模型或配置一行",
+    "reliabilityRules": "可靠性告警 · 每个追踪、智能体和工具一行",
+    "templates": "AI 告警 · 每个智能体、模型或配置一行",
     "runsNow": "立即运行",
-    "install": "安装 {n} 条告警 | 安装 {n} 条告警",
-    "summary": "将 {n} 条告警添加到文件夹 {folder}。其余 {waiting} 条在等待其数据，暂未安装。 | 将 {n} 条告警添加到文件夹 {folder}。其余 {waiting} 条在等待其数据，暂未安装。",
-    "installed": "已安装",
-    "allInstalled": "全部已安装",
-    "skipped": "{n} 条已安装，已跳过。 | {n} 条已安装，已跳过。",
-    "nothingToAdd": "所有可运行的告警均已安装。其余 {waiting} 条在等待其数据。",
-    "folderDescription": "来自 ai-agents 告警包的告警",
-    "installedAll": "已在 {folder} 中安装 {n} 条告警 | 已在 {folder} 中安装 {n} 条告警",
-    "installedSome": "已安装 {n} 条告警。未安装：{failed} | 已安装 {n} 条告警。未安装：{failed}",
-    "installFailed": "无法安装告警：{reason}",
+    "install": "创建 {n} 条告警 | 创建 {n} 条告警",
+    "summary": "将在文件夹 {folder} 中创建 {n} 条告警。其余 {waiting} 条等待其数据，尚未创建。 | 将在文件夹 {folder} 中创建 {n} 条告警。其余 {waiting} 条等待其数据，尚未创建。",
+    "installed": "已创建",
+    "allInstalled": "全部已创建",
+    "outdated": "已过期",
+    "update": "更新 {n} 个告警 | 更新 {n} 个告警",
+    "installAndUpdate": "创建 {n} 个，更新 {m} 个",
+    "updatedAll": "已更新 {n} 个告警 | 已更新 {n} 个告警",
+    "skipped": "已存在 {n} 条并已跳过。 | 已存在 {n} 条并已跳过。",
+    "nothingToAdd": "所有可运行的告警均已存在。其余 {waiting} 条正在等待其数据。",
+    "folderDescription": "AI 智能体告警",
+    "installedAll": "已在 {folder} 中创建 {n} 条告警 | 已在 {folder} 中创建 {n} 条告警",
+    "installedSome": "已创建 {n} 条告警。未创建：{failed} | 已创建 {n} 条告警。未创建：{failed}",
+    "installFailed": "无法创建告警：{reason}",
     "waits": {
       "trustabl": "等待 trustabl.* 字段",
       "binding": "等待绑定事件",
       "scores": "等待评分",
       "traceStream": "等待追踪数据流",
       "evaluator": "等待评估器 Span",
-      "perConfig": "在质量页面按配置设置"
+      "perConfig": "在质量页面按配置设置",
+      "scoreRules": "等待带健康规则的评分配置"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34746,11 +34769,11 @@
       },
       "scoreDrop": {
         "title": "得分下降",
-        "when": "某评分配置的健康率低于其目标值"
+        "when": "评判器将一天中超过 25% 的运行判为失败（10+ 次运行）"
       },
       "evaluatorLag": {
         "title": "评估器延迟",
-        "when": "评分比目标晚超过 10 分钟到达（p95）"
+        "when": "评分到达时间比其目标晚超过 30 分钟（p95）"
       }
     }
   },
@@ -34758,7 +34781,6 @@
     "title": "评估 {agent}",
     "titleAll": "评估追踪",
     "noStream": "此组织尚无 LLM 追踪数据流。请发送 LLM 追踪，然后在此处评估。",
-    "subtitle": "创建评分器、评分配置和采样作业",
     "start": "开始评估",
     "fullForm": "打开完整作业表单",
     "what": "检查内容",
@@ -34795,10 +34817,12 @@
   },
   "llmInsightsDrill": {
     "all": "全部",
-    "searchPlaceholder": "按 Span 字段过滤追踪，例如 gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1'，然后按 Enter",
+    "searchPlaceholder": "按 Span 字段过滤，例如 user_id = 'u_1'",
+    "searchRemoveClause": "移除 {clause}",
     "searchApply": "应用",
     "searchClear": "清除过滤器",
     "searchFailed": "此过滤器未能运行：{reason}",
+    "searchDottedField": "没有名为 {field} 的字段。请使用 {name}。",
     "title": "{panel} · {series}",
     "window": "{from} 至 {to}",
     "trace": "追踪",
@@ -34806,7 +34830,7 @@
     "duration": "持续时间",
     "empty": "没有追踪匹配此选择",
     "loadFailed": "无法加载匹配的追踪",
-    "capped": "正在显示最新的 {n} 条追踪。若要查看全部，请在追踪中打开。",
+    "capped": "最新 {n} 条 · {window}",
     "filterToThis": "将洞察筛选为此项"
   },
   "requestTimeline": {
@@ -34821,6 +34845,8 @@
     "selfModel": "全部时间都花在模型调用上。",
     "selfWork": "耗时在步骤本身，而非子 Span。",
     "sameSteps": "{count} 个相同步骤，每个：{sentence}",
+    "sameStepsRange": "{count} 个 {step} 步骤耗时 {min} 至 {max}。",
+    "sameStepsRangeOf": "{total} 个 {step} 步骤中有 {count} 个耗时 {min} 至 {max}。",
     "logsAndMetrics": "日志和指标",
     "locked": "关联日志、指标和 Pod 状态需要企业版许可证。",
     "lanesEmpty": "这些服务没有关联的日志或指标。",
@@ -34901,10 +34927,8 @@
     "clientScoreTooltip": "由您自己的代码上报（客户端键 {key}），采用此评分配置的量表，并按其健康策略判定。"
   },
   "codeScorer": {
-    "typeDialogIntro": "选择评分器类型。三种类型均为一等选项。",
     "typeTitle": "代码",
     "typeDescription": "在 OpenObserve 内运行一段简短的 JavaScript 函数。无需模型提供商，不消耗 token。",
-    "typeCta": "编写代码",
     "createTitle": "新建代码评分器",
     "editTitle": "更新代码评分器",
     "codeSection": "代码",
@@ -34998,7 +35022,6 @@
       }
     },
     "preview": {
-      "note": "随您更改过滤器、采样或评分器而更新。",
       "estimating": "正在估算成本…",
       "cannot": "无法估算成本",
       "perDay": "≈ 每天 {amount}"
@@ -35076,6 +35099,7 @@
       "partial": "部分",
       "unknown": "成本未知",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "部分成本。没有 {models} 的价格：此 {scope} 中的 {tokens} 个 token 未计入。",
       "unknownTooltip": "成本未知。没有 {models} 的价格：此 {scope} 中的 {tokens} 个 token 均无成本。",
       "scopeSession": "会话",
@@ -35089,7 +35113,8 @@
       "unpricedTooltip": "成本是下限：{models} 上的 {tokens} 个 token 没有价格。请在 LLM 模型定价中打开“未定价”标签页。",
       "pricedSinceTooltip": "成本是下限：{models} 上的 {tokens} 个 token 记录于添加价格之前，因此没有成本。",
       "unpricedWindow": "此时间范围内有 {tokens} 个未定价",
-      "unpricedWindowTooltip": "此时间范围内 {models} 上的 {tokens} 个 token 没有价格。此计数忽略过滤器，因此过滤后的成本可能包含也可能不包含它们。请打开 LLM 模型定价中的“未定价”标签页。"
+      "unpricedWindowTooltip": "此时间范围内 {models} 上的 {tokens} 个 token 没有价格。此计数忽略过滤器，因此过滤后的成本可能包含也可能不包含它们。请打开 LLM 模型定价中的“未定价”标签页。",
+      "addPricing": "添加定价"
     },
     "health": {
       "title": "数据健康",

@@ -308,6 +308,12 @@
       "action": "Neuer Prompt",
       "actionDesc": "Text- oder Chat-Prompt schreiben"
     },
+    "noPromptsInFolder": {
+      "title": "Keine Prompts in diesem Ordner",
+      "description": "Dieser Ordner ist leer. Fügen Sie hier einen Prompt hinzu oder verschieben Sie einen aus einem anderen Ordner.",
+      "action": "Neuer Prompt",
+      "actionDesc": "Einen Prompt in diesem Ordner erstellen"
+    },
     "noDatasets": {
       "title": "Erstellen Sie Ihren ersten Datensatz",
       "description": "Goldene Datensätze sammeln annotierte Traces und Bewertungen in versionierte Evaluierungssätze. Erstellen Sie einen, um mit dem Kuratieren zu beginnen.",
@@ -404,7 +410,7 @@
       "actionDesc": "Geben Sie eine Golden-Eingabe und deren erwartete Ausgabe ein"
     },
     "noDiscoveryItems": {
-      "title": "Nichts Ungesundes hier",
+      "title": "Hier ist nichts fehlerhaft",
       "description": "Keine fehlerhaften Elemente in diesem Zeitfenster. Erweitern Sie den Zeitbereich oder wechseln Sie den Filter der Annotations-Warteschlange, um bereits triagierte Elemente zu sehen."
     },
     "noTraces": {
@@ -612,7 +618,7 @@
     "noRemoteTasks": {
       "title": "Noch keine Remote-Tasks",
       "description": "Ein Remote-Task ist ein HTTP-Dienst, den Ihre Experimente aufrufen, um Ausgaben zu erzeugen. Veröffentlichen Sie ihn einmal, verifizieren Sie, dass die Verbindung funktioniert, und jedes Experiment kann die exakte Version festlegen, gegen die es ausgeführt wurde.",
-      "action": "Neuer Task",
+      "action": "Neue Aufgabe",
       "actionDesc": "Richten Sie OpenObserve auf Ihren Endpunkt und testen Sie die Verbindung."
     },
     "noLinkedDomains": {
@@ -650,6 +656,11 @@
       "description": "Es wurden keine Ergebnisse geladen. Führen Sie die Abfrage aus, um Ereignisse zu laden.",
       "action": "Abfrage ausführen",
       "actionDesc": "Dieselbe Abfrage erneut ausführen"
+    },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
     },
     "noOncallUnrouted": {
       "title": "Nichts braucht einen Verantwortlichen",
@@ -889,7 +900,6 @@
     "getStartedRUM": "Erste Schritte mit RUM",
     "beta": "Beta",
     "alpha": "Alpha",
-    "optional": "optional",
     "play": "Abspielen",
     "pause": "Pause",
     "close": "Schließen",
@@ -951,6 +961,7 @@
     "filters": "Filter",
     "more": "Mehr",
     "sidePanel": "Seitenleiste",
+    "showSections": "Bereiche anzeigen",
     "selectFilter": "Filter auswählen",
     "confirm": "Bestätigen",
     "json": "JSON",
@@ -1105,7 +1116,7 @@
     "copied": "Kopiert",
     "couldntCopy": "Kopieren fehlgeschlagen",
     "copiedExclaim": "Kopiert!",
-    "clearAll": "Alle löschen",
+    "clearAll": "Alles löschen",
     "unknown": "Unbekannt",
     "totalFields": "Gesamtfelder: {count}",
     "providerLogo": "{name}-Logo",
@@ -6895,6 +6906,7 @@
       "openInLogs": "In Logs öffnen",
       "openInMetrics": "In Metriken öffnen",
       "openInTraces": "In Traces öffnen",
+      "openInAiObservability": "In KI-Beobachtbarkeit öffnen",
       "openInProfiles": "In Profilen öffnen",
       "setupAnother": "Weitere Quelle einrichten",
       "connectSource": "Ihre echte Quelle verbinden",
@@ -18775,7 +18787,7 @@
     "claimParserRecentErrors": "Letzte Fehler (letzte 24 Stunden)",
     "noRecentErrors": "In den letzten 24 Stunden wurden keine Fehler gefunden",
     "cipherKeys": "Chiffrierschlüssel",
-    "llmModelPricing": "LLM-Modellpreisgestaltung",
+    "llmModelPricing": "LLM-Modellpreise",
     "nodes": "Knoten",
     "organizationManagement": "Verwaltung der Organisation",
     "extendTrial": "Testversion verlängern",
@@ -19034,9 +19046,6 @@
     },
     "modelPricingEditor": {
       "copySuffix": " (Kopie)"
-    },
-    "modelPricingList": {
-      "subtitle": "LLM-Modellkostenkonfiguration"
     },
     "orgStorageSettings": {
       "subtitle": "Die Daten dieser Organisation in einem Bucket speichern, den Sie besitzen",
@@ -20005,11 +20014,11 @@
       "matchAllEmpty": {
         "title": "Keine Spans gefunden",
         "description": "Im ausgewählten Zeitfenster passte nichts zu dieser Abfrage. Möglicherweise hat der Stream keine befüllten Volltextfelder, sodass match_all nichts zu durchsuchen hat.",
+        "descriptionNoMatch": "Im ausgewählten Zeitraum hat nichts diese Abfrage getroffen. match_all durchsucht nur Volltextfelder, daher könnte der Text in einem anderen Feld stehen.",
         "searchOneField": "Stattdessen ein einzelnes Feld durchsuchen",
         "searchOneFieldDesc": "Führt {call} aus"
       },
       "strayKeyword": "Der Server ignoriert {word} zwischen dem Stream-Namen und WHERE. Entferne es oder verschiebe die Bedingung in die WHERE-Klausel.",
-      "joinLongRange": "Ein JOIN über mehr als 1 Stunde kann den Arbeitsspeicher erschöpfen. Verkleinere den Zeitraum, falls die Abfrage fehlschlägt.",
       "partialResults": "Das Ergebnis wurde am Zeilenlimit abgeschnitten, daher fehlen einige Zeilen. Füge ein LIMIT hinzu oder schränke die Abfrage ein.",
       "allFieldsNote": "Felder außerhalb des Stream-Schemas werden in {column} gespeichert. Verwende json_get_str({column}, 'field').",
       "maybeInAll": "Dieses Feld ist möglicherweise in {column} gespeichert"
@@ -20056,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "äußeres WHERE",
         "bothSidesWhere": "WHERE auf beiden Seiten",
+        "rightWhere": "WHERE auf der verbundenen Tabelle",
         "join": "Join"
       }
     },
@@ -20209,7 +20219,7 @@
     "filterByErrors": "Nach Fehlern filtern",
     "clearErrorFilter": "Fehlerfilter löschen",
     "error": "FEHLER",
-    "errorCount": "{n} FEHLER | {n} FEHLER",
+    "errorCount": "{n} Fehler | {n} Fehler",
     "success": "ERFOLG",
     "applyPendingFilters": "Ausstehende Filter anwenden und Traces suchen",
     "backToTraces": "Zurück zu Traces",
@@ -20219,7 +20229,6 @@
     "viewFilters": "Filter ansehen",
     "reviewAndApplyFilters": "Filter überprüfen und auf Traces anwenden",
     "spansLabel": "Spans",
-    "errorsLabel": "Fehler",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "Fehler-Spans, tiefste zuerst"
@@ -20261,12 +20270,14 @@
       "templateBadge": "Vorlage"
     },
     "sessionsList": {
-      "streamLabel": "Stream",
       "failedToLoad": "Sitzungen konnten nicht geladen werden",
       "retry": "Erneut versuchen",
       "tokenTooltip": "Eingabe: {input} · Ausgabe: {output} · Summe: {total}",
       "durationNs": "ns",
       "unknownUser": "Unbekannter Benutzer",
+      "errorCount": "{n} Fehler-Span | {n} Fehler-Spans",
+      "copySessionId": "Sitzungs-ID kopieren",
+      "sessionIdCopied": "Sitzungs-ID kopiert",
       "columns": {
         "lastActivity": "Letzte Aktivität",
         "sessionId": "Sitzungs-ID",
@@ -20278,8 +20289,6 @@
         "cost": "Kosten",
         "status": "Status"
       },
-      "stream": "Stream",
-      "agent": "Agent",
       "noAgentsTitle": "Keine Agenten in diesem Bereich",
       "noAgentsDescription": "Es wurden keine GenAI-Agenten für das ausgewählte Zeitfenster erkannt. Versuchen Sie einen größeren Bereich oder wechseln Sie zurück zur Stream-Ansicht.",
       "viewByStream": "Nach Stream anzeigen",
@@ -20293,7 +20302,7 @@
       "currencySymbol": "$",
       "tokensArrow": "→",
       "axisZeroLabel": "0",
-      "pageTitle": "Einzelheiten der Sitzung",
+      "pageTitle": "Sitzungsdetails",
       "failedToLoad": "Sitzung konnte nicht geladen werden",
       "retry": "Erneut versuchen",
       "sessionNotFound": "Sitzung nicht gefunden",
@@ -20308,20 +20317,21 @@
         "model": "Modell",
         "all": "Alle"
       },
-      "expandToView": "Erweitern, um die Antwort anzuzeigen",
-      "noTurnsMatch": "Keine Kurven entsprechen Ihren Filtern",
+      "expandToView": "Zum Anzeigen der Antwort erweitern",
+      "noTurnsMatch": "Keine Turns entsprechen Ihren Filtern",
       "olderTurnsNotice": "Es werden die neuesten {loaded} von {total} Turns angezeigt. Summen, Fehler und Hotspots beziehen sich auf die geladenen Turns.",
       "loadOlderTurns": "Ältere Turns laden",
       "loadOlderTurnsFailed": "Ältere Turns konnten nicht geladen werden",
       "viewCollapsed": "Eingeklappt",
       "viewPretty": "Hübsch",
       "rail": {
-        "slowestTurns": "Langsamste Kurven",
+        "slowestTurns": "Langsamste Turns",
         "costHotspots": "Kosten-Hotspots",
-        "toolHotspots": "Werkzeug-Hotspots",
+        "toolHotspots": "Tool-Hotspots",
         "call": "{n} Aufruf | {n} Aufrufe",
         "usedIn": "Verwendet in",
         "noTools": "Keine Tool-Aufrufe in dieser Sitzung",
+        "noCost": "Keine Kosten in dieser Sitzung",
         "toolsFailed": "Lässt {n} Turn aus, dessen Spans nicht geladen werden konnten | Lässt {n} Turns aus, deren Spans nicht geladen werden konnten"
       },
       "kpi": {
@@ -20330,35 +20340,35 @@
         "cost": "Kosten",
         "errors": "Fehler",
         "tokens": "Tokens",
-        "cacheImpact": "Auswirkung auf den Cache"
+        "cacheImpact": "Cache-Auswirkung"
       },
       "kpiSub": {
-        "turns": "Sitzung abschließen · {duration}",
+        "turns": "Vollständige Sitzung · {duration}",
         "turnsLoaded": "Neueste {loaded} geladen · {duration}",
-        "errorsLead": "{errors} von {total} · Spielzüge",
+        "errorsLead": "{errors} von {total} · Turns",
         "errorsLeadLoaded": "{errors} von {total} · geladene Turns",
-        "errorsLeadMany": "{errors} von {total} Runden",
+        "errorsLeadMany": "{errors} von {total} Turns",
         "errorsLeadManyLoaded": "{errors} von {total} geladenen Turns",
         "filterErrors": "Fehler filtern",
         "resetFilters": "Filter zurücksetzen",
-        "errorsNone": "Keine Fehler · {total} Umdrehungen",
-        "errorsNoneLoaded": "Keine Fehler · {total} geladene Turns",
-        "latencyLead": "Ø Turn {avg} · Langsamster {slowest} ·",
-        "costLead": "Gipfel {peak} ·",
-        "tokens": "{ratio}% Zwischengespeichert",
-        "cacheImpact": "{ratio}% Wiederverwendet · {tokens} Zu lesen",
+        "errorsNone": "Keine Fehler · {total} Turn | Keine Fehler · {total} Turns",
+        "errorsNoneLoaded": "Keine Fehler · {total} geladener Turn | Keine Fehler · {total} geladene Turns",
+        "latencyLead": "Ø Turn {avg} · langsamster {slowest}",
+        "costLead": "Höchstwert {peak}",
+        "tokens": "{ratio}% gecacht",
+        "cacheImpact": "{impact} · {tokens} Tok. gelesen",
         "cacheHits": "· {hits} von {calls} Aufrufen aus Cache",
         "cacheEstimate": "Zu den Nettoauswirkungen gehören Cache-Lesevorgänge und Kosten für die Cache-Erstellung.",
-        "cacheImpactTooltipTitle": "Aufschlüsselung der Cache-Kosten",
+        "cacheImpactTooltipTitle": "Cache-Kostenaufschlüsselung",
         "actualCost": "Tatsächliche Kosten",
         "estimatedWithoutCache": "Geschätzt ohne Cache",
-        "grossCacheReadSavings": "Bruttoeinsparungen beim Cache-Lesen",
-        "cacheCreationCost": "Kosten für die Cache-Erstellung",
-        "netCacheImpact": "Auswirkung auf den Net-Cache"
+        "grossCacheReadSavings": "Bruttoersparnis durch Cache-Lesezugriffe",
+        "cacheCreationCost": "Cache-Erstellungskosten",
+        "netCacheImpact": "Netto-Cache-Auswirkung"
       },
       "ribbon": {
-        "title": "Menüband „Sitzung“",
-        "subtitle": "Kosten, Dauer und Spielmarken pro Spielzug"
+        "title": "Sitzungsleiste",
+        "subtitle": "Kosten, Dauer & Tokens pro Turn"
       },
       "conversation": "Konversation",
       "turnLabel": "Runde",
@@ -20366,6 +20376,8 @@
       "statusError": "Fehler",
       "noUserMessage": "Für diesen Spielzug wurde keine Benutzernachricht erfasst.",
       "spansFailed": "Die Spans dieses Turns konnten nicht geladen werden.",
+      "turnLoadFailed": "Dieser Turn konnte nicht geladen werden",
+      "noMessagesCaptured": "Für diesen Turn wurden keine Nachrichten erfasst",
       "noAssistantMessage": "Für diesen Zug wurde keine Reaktion des Assistenten erfasst.",
       "roles": {
         "user": "Nutzer",
@@ -20523,19 +20535,15 @@
       "cost": "Kosten"
     },
     "lLMInsightsDashboard": {
-      "stream": "Stream",
-      "agent": "Agent",
       "compareEntry": "Versionen vergleichen",
-      "compareEntryHint": "Vergleichen Sie zwei Versionen dieses Agenten nebeneinander",
       "failedToLoad": "Fehler beim Laden der Einblicke",
       "retry": "Wiederholen",
-      "cancelledDescription": "Es wurden keine Ergebnisse geladen. Aktualisieren Sie, um Insights zu laden.",
       "noAgentsInRange": "Keine Agenten in diesem Bereich",
       "noAgentsDescription": "Für den ausgewählten Zeitraum wurden keine GenAI-Agenten erkannt. Versuchen Sie einen größeren Bereich, wechseln Sie zum Stream-Tab oder konfigurieren Sie das Agent-Mapping.",
       "viewByStream": "Nach Stream anzeigen",
       "totalCost": "Gesamtkosten",
-      "totalTokens": "Gesamttoken",
-      "totalTraces": "Traces insgesamt",
+      "totalTokens": "Tokens gesamt",
+      "totalTraces": "Traces gesamt",
       "p95Latency": "P95-Latenz",
       "errorRate": "Fehlerrate",
       "timeAxis": "Zeit"
@@ -20628,6 +20636,7 @@
       "showCalls": "Aufrufe anzeigen",
       "openSpanDetails": "Span-Details öffnen",
       "arguments": "Argumente",
+      "errorType": "Fehlertyp",
       "result": "Ergebnis",
       "empty": "(leer)",
       "noResult": "Kein Ergebnis aufgezeichnet",
@@ -20642,6 +20651,7 @@
       "cost": "Kosten",
       "model": "Modell",
       "errors": "Fehler",
+      "turnsWithoutErrorsHidden": "1 Schritt ohne Fehler ausgeblendet | {n} Schritte ohne Fehler ausgeblendet",
       "noSpansLoaded": "Keine Spans für diesen Trace geladen.",
       "noLlmTurns": "Keine LLM-Turns erkannt. Der Trace enthält keine Spans mit",
       "system": "System",
@@ -20656,8 +20666,14 @@
       "cacheMiss": "Cache-Fehlgriff",
       "cacheMissCount": "{n} Cache-Fehlgriffe",
       "cacheDetail": "{read} Tokens aus dem Cache gelesen, {written} Tokens geschrieben",
+      "tokensDetail": "Eingabe {input} + Ausgabe {output} Tokens",
+      "costDetail": "Kosten {cost}",
+      "cacheReadDetail": "{tokens} Eingabe-Tokens aus dem Cache gelesen",
+      "cacheWriteDetail": "{tokens} Eingabe-Tokens in den Cache geschrieben",
       "error": "Fehler",
-      "viewSpan": "Span anzeigen"
+      "viewSpan": "Span anzeigen",
+      "showMore": "Mehr anzeigen",
+      "showLess": "Weniger anzeigen"
     },
     "traceHeader": {
       "operationName": "Operationsname"
@@ -20669,10 +20685,18 @@
       "invalidParameters": "Ungültige Parameter für DAG-Abruf"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "Dienst",
-      "duration": "Dauer",
-      "start": "Start",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} ein / {output} aus",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "Startversatz ab Trace-Beginn",
+      "copySpanId": "Span-ID {id} kopieren",
+      "spanActions": "Span-Aktionen",
+      "annotateSpan": "Span annotieren",
+      "addSpanToDataset": "Span zum Datensatz hinzufügen",
+      "addSpanToQueue": "Span zur Warteschlange hinzufügen",
+      "noOutputRecorded": "Für diesen Span wurde keine Ausgabe erfasst",
+      "noInputRecorded": "Für diesen Span wurde keine Eingabe erfasst",
       "operationPercentileBand": "{band} von {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · {n} Stichproben",
       "operationBandBelowP50": "< p50",
@@ -20681,15 +20705,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "Anfrage erneut gesendet {count} Mal | Anfrage erneut gesendet {count} Mal",
-      "resends": "Erneute Sendungen",
       "spanIdTitle": "Span-ID: {id}",
-      "inputTokens": "Eingabe-Tokens",
-      "in": "Eingang",
-      "outputTokens": "Ausgabe-Tokens",
-      "out": "Ausgang",
       "totalCost": "Gesamtkosten",
-      "scores": "Bewertungen",
-      "notScoredYet": "Noch nicht bewertet",
       "preview": "Vorschau",
       "input": "Eingabe",
       "output": "Ausgabe",
@@ -20698,7 +20715,6 @@
       "copyInput": "Eingabe kopieren",
       "copyOutput": "Ausgabe kopieren",
       "systemInstructions": "Systemanweisungen",
-      "noDataAvailable": "Keine Daten verfügbar",
       "modelParameters": "Modellparameter",
       "table": "Tabelle",
       "field": "Feld",
@@ -20711,10 +20727,15 @@
       "copiedToClipboard": "{type} in die Zwischenablage kopiert",
       "failedToCopyClipboard": "Fehler beim Kopieren in die Zwischenablage",
       "failedToCopyContent": "Fehler beim Kopieren des Inhalts",
-      "contentCopied": "Inhalt erfolgreich kopiert!"
+      "contentCopied": "Inhalt erfolgreich kopiert!",
+      "notScoredYet": "Noch nicht bewertet"
     },
     "traceDetails": {
       "sessionId": "Sitzungs-ID",
+      "viewSession": "Sitzung anzeigen",
+      "evaluate": "Bewerten",
+      "annotate": "Annotieren",
+      "addToDataset": "Zum Datensatz hinzufügen",
       "copySessionId": "Sitzungs-ID kopieren",
       "filterAdded": "Filter hinzugefügt: {field} {operator} '{value}'",
       "timeline": "Zeitleiste",
@@ -21476,7 +21497,7 @@
   "modelPricing": {
     "openObserveLogoAlt": "OpenObserve",
     "currencySymbol": "$",
-    "header": "LLM-Modellpreisgestaltung",
+    "header": "LLM-Modellpreise",
     "matchingPriorityTooltip": "Priorität der Modellzuordnung: Ihre Organisation > Global > Integriert",
     "searchPlaceholder": "Modelle suchen...",
     "syncBuiltInPrices": "Integrierte Preise synchronisieren",
@@ -21490,7 +21511,7 @@
     "modelPricingCreation": "Erstellung von Modellpreisen",
     "fileUploadTab": "Datei hochladen//JSON",
     "urlImportTab": "URL-Import",
-    "editTitle": "Modellpreisgestaltung bearbeiten",
+    "editTitle": "Modellpreise bearbeiten",
     "newTitle": "Neue Modellpreise",
     "modelDetails": "Modelldetails",
     "modelDetailsDesc": "Benennen Sie diese Regel und definieren Sie, welchen Modellen sie entspricht",
@@ -21502,7 +21523,7 @@
     "patternExamplesTitle": "Beispiele für Übereinstimmungsmuster",
     "patternExamplesDesc": "Allgemeine Regex-Muster, die für beliebte Modelle verwendet werden",
     "patternExamplesModelCol": "Modell",
-    "patternExamplesPatternCol": "Muster abgleichen",
+    "patternExamplesPatternCol": "Übereinstimmungsmuster",
     "copyPattern": "Muster kopieren",
     "copied": "Kopiert!",
     "pricingTiers": "Preisstufen",
@@ -21514,7 +21535,6 @@
     "tokenPricesUnit": "— $ pro 1 Million Token",
     "usageKeyCol": "Nutzungsschlüssel",
     "noPricesDefined": "Noch keine Preise definiert",
-    "noPricesDesc": "Verwenden Sie die Schnelleinrichtung oben oder fügen Sie unten einen Preis hinzu",
     "usageType": "Nutzungstyp",
     "addTier": "Stufe hinzufügen",
     "cancel": "Stornieren",
@@ -21583,7 +21603,7 @@
     "errUnknown": "Unbekannter Fehler",
     "modelEnabledNotif": "Modell \"{name}\" aktiviert",
     "modelDisabledNotif": "Modell \"{name}\" deaktiviert",
-    "confirmDeleteTitle": "Modellpreisgestaltung löschen",
+    "confirmDeleteTitle": "Modellpreise löschen",
     "confirmDeleteMessage": "Sind Sie sicher, dass Sie die Modellpreise {name} löschen möchten?",
     "modelPricingDeleted": "Modellpreisgestaltung gelöscht",
     "builtInPricesSynced": "Integrierte Preise synchronisiert",
@@ -21716,7 +21736,7 @@
     "title": "LLM Beobachtbarkeit",
     "deltaStrip": {
       "metricLabel": {
-        "volume": "Volumen",
+        "volume": "Traces / Stunde",
         "errorRate": "Fehlerrate",
         "p50": "P50-Latenz",
         "p95": "P95-Latenz",
@@ -21724,6 +21744,7 @@
         "cost": "Kosten / Trace"
       },
       "insufficientLabel": "indikativ",
+      "vsValue": "vs. {value}",
       "tooltip": {
         "ciRange": "{level}%-KI: {lower} bis {upper}",
         "method": "Methode: {method}",
@@ -21757,9 +21778,6 @@
       "fixed": "Behoben",
       "shared": "Geteilt",
       "noData": "Keine Fehlerdaten zum Vergleich in diesem Zeitraum.",
-      "subtitle": "Wie sich jede Fehlerklasse von {a} zu {b} geändert hat.",
-      "introducedHint": "neu in {b}",
-      "fixedHint": "verschwunden in {b}",
       "legendA": "A",
       "legendB": "B"
     },
@@ -21776,25 +21794,23 @@
       "agentGraph": "Agenten-Graph",
       "agentBehavior": "Agentenverhalten",
       "users": "Benutzer",
-      "budgets": "Budgets",
+      "budgets": "Alarme",
       "discovery": "Entdeckung",
       "queues": "Annotations-Warteschlangen",
       "datasets": "Datensätze",
       "experiments": "Experimente",
       "quality": "Qualität",
-      "evalJobs": "Stellenangebote evaluieren",
+      "evalJobs": "Eval-Jobs",
       "scorers": "Scorer",
       "scoreConfigs": "Score-Konfigurationen",
-      "remoteTasks": "Remote-Tasks",
+      "remoteTasks": "Remote-Aufgaben",
       "playground": "Playground",
       "prompts": "Prompts",
       "agents": "Agenten",
       "costUsage": "Kosten & Nutzung",
-      "evaluations": "Evaluationen",
-      "tools": "Tools"
+      "evaluations": "Evaluationen"
     },
     "promptManagement": {
-      "subtitle": "Wiederverwendbare Prompts erstellen, versionieren und veröffentlichen.",
       "promptSubtitle": "{type}-Prompt",
       "prompt": "Prompt",
       "promptId": "Prompt-ID",
@@ -21805,6 +21821,7 @@
       "versionNumber": "v{version}",
       "deleted": "gelöscht",
       "openInPlayground": "Im Playground öffnen",
+      "createExperiment": "Experiment erstellen",
       "testInPlayground": "Im Playground testen",
       "newVersion": "Neue Version",
       "createNewVersion": "Neue Version erstellen",
@@ -21934,7 +21951,6 @@
       "webhookUrlInvalid": "Geben Sie einen gültigen HTTP- oder HTTPS-Endpunkt ein.",
       "webhookEventsRequired": "Wählen Sie mindestens ein Ereignis für diesen Webhook aus.",
       "secretSavePartial": "Die Einstellungen wurden gespeichert, aber das Signatur-Secret konnte nicht aktualisiert werden. Wiederholen Sie den Vorgang, um das Secret anzuwenden.",
-      "settingsLoading": "Prompt-Einstellungen werden geladen…",
       "selectActivePrompt": "Wählen Sie einen aktiven Prompt mit demselben Prompt-Typ aus.",
       "noCompatiblePrompts": "Keine aktiven Prompts entsprechen diesem Prompt-Typ. Erstellen Sie stattdessen einen neuen Prompt.",
       "savedPromptVersion": "{name} als v{version} gespeichert.",
@@ -21943,7 +21959,6 @@
       "protectedLabelMoveMessage": "Geschütztes Label {label} auf v{version} verschieben? Aufrufer, die dieses Label verwenden, erhalten diese Version.",
       "protectedLabelDeleteMessage": "Das geschützte Label {name} von v{version} löschen? Aufrufer, die dieses Label verwenden, können keinen Prompt mehr auflösen.",
       "webhook": "Webhook",
-      "enabled": "Aktiviert",
       "endpoint": "Endpunkt",
       "subscriptions": "Abonnements",
       "webhookEvent": {
@@ -22012,30 +22027,8 @@
       "createDuplicate": "Prompt trotzdem erstellen",
       "tagsHelp": "Tags organisieren Prompts. Labels wie production verweisen auf eine bestimmte Version.",
       "settingsSaved": "Prompt-Einstellungen gespeichert.",
-      "settingsSaveError": "Prompt-Einstellungen konnten nicht gespeichert werden."
-    },
-    "itemSubtitle": {
-      "agents": "Sehen Sie, was Ihre Agenten aufrufen und wo sie in Schleifen geraten oder fehlschlagen.",
-      "costUsage": "Sehen Sie, wer Ihre Agenten nutzt, was sie kosten, und begrenzen Sie die Ausgaben",
-      "evaluations": "Bewerten Sie Live-Traffic und führen Sie die Jobs aus, die ihn bewerten",
-      "scorers": "Die Scorer, die LLM-Ausgaben bewerten, und die Rubriken, mit denen sie bewerten",
-      "experiments": "Agenten über Datensätze ausführen und die HTTP-Dienste, die sie aufrufen"
-    },
-    "subtitle": {
-      "llmInsights": "Verfolgen Sie Latenz, Fehler, Tokens und Kosten in Ihrem gesamten LLM-Traffic",
-      "sessions": "Agentensitzungen nacheinander durchsuchen und überprüfen",
-      "agentGraph": "Sehen Sie, womit Ihre Agenten interagieren — Tools, Modelle, Dienste und Datenspeicher",
-      "agentBehavior": "Erkennen Sie Agenten, die in Schleifen stecken, und die Fehler, die zum Scheitern führen.",
-      "discovery": "Finden Sie auffällige Traces, die überprüft werden sollten",
-      "queues": "Zustandsbehaftete Review-Aufgabenlisten",
-      "datasets": "Kuratieren Sie goldene Datensätze aus annotierten Traces und Bewertungen",
-      "experiments": "Vorschau anzeigen und unveränderbare Offline-Bewertungsläufe erstellen",
-      "quality": "Verfolgen Sie die Bewertungsqualität bei Span-, Trace- und Sitzungsauswertungen",
-      "evalJobs": "Führen Sie Evaluierungsaufträge in Ihren Sitzungen aus und überwachen Sie sie",
-      "scorers": "Erstellen und verwalten Sie die Scorer, die LLM-Ergebnisse bewerten",
-      "scoreConfigs": "Konfigurieren Sie die Bewertungsrubriken, die für Ihre Bewertungen verwendet werden",
-      "playground": "Probieren Sie Prompts und Modelle nebeneinander aus, bevor Sie sich auf ein Experiment festlegen",
-      "remoteTasks": "HTTP-Dienste, die Experimente aufrufen können — einmal veröffentlicht, versioniert, wiederverwendet"
+      "settingsSaveError": "Prompt-Einstellungen konnten nicht gespeichert werden.",
+      "noTraffic": "Keine Aufrufe dieser Version im gewählten Zeitraum"
     },
     "annotate": {
       "button": "Annotieren",
@@ -22074,9 +22067,7 @@
         "error": "Das Element konnte nicht zur Annotations-Warteschlange hinzugefügt werden"
       },
       "dataset": {
-        "button": "Zum Dataset hinzufügen",
         "title": "Zum Dataset hinzufügen",
-        "hint": "Verwandeln Sie {ref} in ein Goldenes. Die Eingabe wird aus dem Trace zurückgelesen — Sie schreiben die erwartete Ausgabe.",
         "errors": {
           "dataset": "Wählen Sie ein Dataset aus",
           "expectedOutput": "Geben Sie die erwartete Ausgabe ein"
@@ -22085,7 +22076,6 @@
         "datasetPlaceholder": "Dataset auswählen...",
         "noDatasets": "Noch keine Datasets — erstellen Sie zuerst eines auf der Seite „Datasets“.",
         "inputLabel": "Eingabe",
-        "inputReadOnly": "aus dem Trace gelesen",
         "expectedLabel": "Erwartete Ausgabe",
         "expectedPlaceholder": "Die Ausgabe eingeben, die dies hätte erzeugen sollen...",
         "confirm": "Zum Dataset hinzufügen",
@@ -22129,7 +22119,7 @@
         "service": "Service",
         "input": "Eingabe",
         "quality": "Qualität",
-        "inQueue": "In einer Annotations-Warteschlange?",
+        "inQueue": "Warteschlange",
         "actions": "Aktionen"
       },
       "spanParent": "In {trace}",
@@ -22137,8 +22127,9 @@
         "issue": "Problem",
         "multiple": "Mehrere",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (gesund {operator} {threshold})",
-        "namedIssue": "{name}: {value} (gesund: {rule})",
+        "failsAtLeast": "{name} {value} · nicht bestanden, benötigt mindestens {threshold}",
+        "failsAtMost": "{name} {value} · nicht bestanden, benötigt höchstens {threshold}",
+        "namedIssue": "{name} {value} · schlägt fehl, benötigt {rule}",
         "failingScores": "Fehlgeschlagene Bewertungen",
         "failingCount": "{count} fehlgeschlagen",
         "failingScoresLabel": "{count} fehlgeschlagene Bewertung: {names} | {count} fehlgeschlagene Bewertungen: {names}",
@@ -22147,10 +22138,12 @@
       },
       "inQueue": {
         "none": "Nicht eingereiht",
-        "reviewed": "Bereits geprüft",
+        "reviewed": "Bereits überprüft",
         "multiple": "In {count} Annotations-Warteschlangen"
       },
       "addToQueue": "Zur Annotations-Warteschlange hinzufügen",
+      "addToQueueShort": "Zur Warteschlange",
+      "addSelectedToQueue": "{count} zur Warteschlange hinzufügen",
       "addToQueueMenu": {
         "loading": "Annotations-Warteschlangen werden geladen...",
         "noQueues": "Noch keine Annotations-Warteschlangen – erstellen Sie zuerst eine auf der Seite „Annotations-Warteschlangen“.",
@@ -22166,17 +22159,24 @@
     },
     "queues": {
       "searchPlaceholder": "Annotations-Warteschlangen durchsuchen...",
-      "newButton": "Neue Annotations-Warteschlange",
+      "newButton": "Neue Warteschlange",
       "loadError": "Annotations-Warteschlangen konnten nicht geladen werden",
       "optionsLoadError": "Fehler beim Laden der Score-Konfigurationen",
       "review": "Prüfen",
       "cleared": "Bereinigt",
       "reviewedCount": "{reviewed} / {total} geprüft",
+      "editTitle": "Annotations-Warteschlange bearbeiten",
+      "editSuccess": "Annotations-Warteschlange aktualisiert",
+      "editError": "Annotations-Warteschlange konnte nicht aktualisiert werden",
+      "deleteTitle": "Annotations-Warteschlange löschen",
+      "deleteMessage": "Die Annotations-Warteschlange {name} und ihre Elemente löschen? Review-Scores bleiben erhalten.",
+      "deleteSuccess": "Annotations-Warteschlange gelöscht",
+      "deleteError": "Annotations-Warteschlange konnte nicht gelöscht werden",
       "columns": {
         "name": "Name",
         "description": "Beschreibung",
         "scoreConfigs": "Score-Konfigurationen",
-        "targetDataset": "Zieldatensatz",
+        "targetDataset": "Ziel-Dataset",
         "progress": "Fortschritt",
         "updated": "Aktualisiert",
         "actions": "Aktionen"
@@ -22193,12 +22193,11 @@
         "descriptionPlaceholder": "Wofür diese Annotations-Warteschlange gedacht ist und wer sie überprüft...",
         "scoreConfigsLabel": "Score-Konfigurationen",
         "scoreConfigsHint": "Eine Annotations-Warteschlange bewertet Elemente anhand einer oder mehrerer Dimensionen. Jede Score-Konfiguration ist eine einzelne Dimension – wählen Sie die zu bindenden Konfigurationen aus und legen Sie jeweils eine Version fest.",
-        "scoreConfigsEmpty": "Wählen Sie die zu bindenden Score-Konfigurationen aus.",
         "addScoreConfig": "Score-Konfiguration hinzufügen",
         "allScoreConfigsAdded": "Alle Score-Konfigurationen sind hinzugefügt.",
         "loadingScoreConfigs": "Score-Konfigurationen werden geladen...",
         "noScoreConfigs": "Noch keine Score-Konfigurationen — erstellen Sie zuerst eine in Score-Konfigurationen.",
-        "targetDatasetLabel": "Zieldatensatz",
+        "targetDatasetLabel": "Ziel-Dataset",
         "targetDatasetNone": "Keine (nur Überprüfung)",
         "targetDatasetHint": "Ohne Ziel-Dataset werden Elemente in dieser Annotations-Warteschlange nur überprüft.",
         "autoRoutingLabel": "Automatische Weiterleitung",
@@ -22210,7 +22209,7 @@
         "operatorIsNot": "ist nicht",
         "conditionScorePlaceholder": "Score-Konfiguration",
         "conditionValuePlaceholder": "Wert",
-        "pin": "Version anheften",
+        "pin": "Version fixieren",
         "versionLatest": "v{version} (neueste)",
         "success": "Annotations-Warteschlange erstellt",
         "error": "Annotations-Warteschlange konnte nicht erstellt werden"
@@ -22220,14 +22219,17 @@
         "loadError": "Elemente der Annotations-Warteschlange konnten nicht geladen werden",
         "startReviewing": "Überprüfung starten",
         "scoreConfigs": "Score-Konfigurationen ({count})",
-        "targetDataset": "Zieldatensatz",
-        "noTargetDataset": "Kein Zieldatensatz",
+        "targetDataset": "Ziel-Dataset",
         "searchPlaceholder": "Elemente suchen...",
         "allItems": "Alle",
         "inTrace": "In Trace {traceId}",
-        "reviewAgain": "Erneut überprüfen",
-        "emptyTitle": "Nichts zu überprüfen",
+        "reviewAgain": "Erneut prüfen",
+        "emptyTitle": "Nichts zu prüfen",
         "emptyBody": "Fügen Sie dieser Annotations-Warteschlange Traces, Spans oder Sitzungen aus Discovery oder einer Trace-Ansicht hinzu.",
+        "removeItemTitle": "Element entfernen",
+        "removeItemMessage": "{name} aus dieser Annotations-Warteschlange entfernen? Die Review-Scores bleiben erhalten.",
+        "removeItemSuccess": "Element entfernt",
+        "removeItemError": "Element konnte nicht entfernt werden",
         "columns": {
           "refType": "Ref",
           "refId": "Referenz",
@@ -22267,29 +22269,29 @@
         "healthyLabel": "gesund ≥ {threshold}",
         "notScored": "Nicht bewertet",
         "dragToScore": "Zum Bewerten ziehen",
-        "priorScores": "Andere Prüfer",
+        "priorScores": "Weitere Prüfer",
         "priorScoresHint": "Wie andere Prüfer bewertet haben — öffnen Sie es erst, nachdem Sie sich Ihre eigene Meinung gebildet haben",
         "commentLabel": "Kommentar",
         "commentPlaceholder": "Notizen für andere Prüfer...",
         "dimensionsScored": "{scored}/{total} Dimensionen bewertet",
         "skip": "Überspringen",
-        "submit": "Abschließen & Weiter",
+        "submit": "Abschließen & weiter",
         "submitted": "Bewertung übermittelt",
         "submitError": "Bewertung konnte nicht übermittelt werden",
         "distill": {
-          "title": "In den Datensatz destillieren",
+          "title": "In Dataset destillieren",
           "action": "Datensatz",
           "hint": "Schreiben Sie die Antwort, die dieses Element hätte erzeugen sollen. Sie wird zur goldenen Ausgabe; die Eingabe wird aus dem überprüften Trace übernommen.",
           "datasetLabel": "Datensatz",
-          "datasetPlaceholder": "Datensatz auswählen...",
+          "datasetPlaceholder": "Dataset auswählen...",
           "noDatasets": "Noch keine Datensätze vorhanden — erstellen Sie zuerst einen auf der Seite Datensätze.",
           "expectedLabel": "Erwartete Ausgabe",
           "expectedPlaceholder": "Schreiben Sie die Ausgabe, die dieses Element hätte produzieren sollen...",
           "useOutput": "Modellausgabe verwenden",
-          "confirm": "Zum Datensatz hinzufügen",
+          "confirm": "Zum Dataset hinzufügen",
           "success": "In den Datensatz destilliert",
           "updated": "Goldene Ausgabe aktualisiert — dieses Element war bereits in diesem Datensatz",
-          "openDataset": "Datensatz öffnen",
+          "openDataset": "Dataset öffnen",
           "needsReview": "Schließen Sie zuerst die Überprüfung ab — ein goldenes Element benötigt ein begutachtetes Urteil",
           "sessionUnsupported": "Sitzungselemente können nicht destilliert werden — nur Traces und Spans",
           "loadError": "Fehler beim Laden der Datensätze",
@@ -22343,7 +22345,7 @@
       "datasetFilter": "Datensatz",
       "nameSearch": "Experimente suchen",
       "emptyFiltered": "Keine Experimente entsprechen diesen Filtern.",
-      "groupCount": "{count} Experiment(e)",
+      "groupCount": "{count} Experiment | {count} Experimente",
       "viewAll": "Experimente anzeigen",
       "baseline": "Basislinie",
       "setBaseline": "Basislinie festlegen",
@@ -22441,14 +22443,14 @@
         "trialsDeterministicWarning": "Bei Temperatur 0 liefert jeder Versuch dieselbe Antwort.",
         "pageTitle": "Neues Experiment",
         "nameLabel": "Name",
-        "taskTypeLabel": "Task-Typ",
+        "taskTypeLabel": "Aufgabentyp",
         "taskTypeInline": "Inline-Prompt",
         "taskTypeInlineHelp": "Führen Sie einen hier verfassten Prompt gegen einen Provider aus.",
         "taskTypePromptRef": "Verwalteter Prompt",
         "taskTypePromptRefHelp": "Eine unveränderliche verwaltete Prompt-Version fixieren.",
-        "taskTypeRemote": "Remote-Task",
+        "taskTypeRemote": "Remote-Aufgabe",
         "taskTypeRemoteHelp": "Rufen Sie Ihren eigenen HTTP-Dienst auf, um Ausgaben zu erzeugen.",
-        "remoteTaskLabel": "Remote-Task",
+        "remoteTaskLabel": "Remote-Aufgabe",
         "remoteTaskPlaceholder": "Veröffentlichten Task auswählen",
         "remoteTaskHelp": "An diese Version gebunden. Ein späteres Veröffentlichen einer neuen Version ändert diesen Lauf nicht.",
         "remoteTaskEmpty": "Noch hat kein Remote-Task eine veröffentlichte Version. Veröffentlichen Sie einen und bestehen Sie den Verbindungstest, bevor ein Experiment ihn verwenden kann.",
@@ -22467,7 +22469,7 @@
         "promptTemperatureOverrideActive": "Überschreibt die Prompt-Parameter.",
         "promptTemperatureOverrideInherited": "Verwendet die Prompt-Parameter.",
         "taskTimeoutLabel": "Timeout (Sekunden)",
-        "taskConcurrencyLabel": "Maximale Parallelität",
+        "taskConcurrencyLabel": "Max. Parallelität",
         "taskOverrideHelp": "Überschreibt den veröffentlichten Wert des Tasks für diesen Lauf."
       },
       "columns": {
@@ -22479,16 +22481,16 @@
         "created": "Erstellt",
         "actions": "Aktionen"
       },
-      "datasetFilterPlaceholder": "Alle Datensätze",
+      "datasetFilterPlaceholder": "Alle Datasets",
       "nameSearchPlaceholder": "Nach Namen suchen",
-      "toggleGroup": "Datensatzgruppe umschalten",
+      "toggleGroup": "Dataset-Gruppe umschalten",
       "addToDataset": "Hinzufügen",
       "detail": {
         "by": "von {user}",
         "p50Latency": "P50-Aufgabenlatenz",
         "totalCost": "Gesamtkosten",
         "costBreakdown": "Aufgabe {task} · Bewertung {scoring}",
-        "partialCostBreakdown": "Aufgabe {task} · Bewertung {scoring} · Teilweise",
+        "partialCostBreakdown": "Aufgabe {task} · Bewertung {scoring} · teilweise",
         "highDispersion": "Fälle mit hoher Streuung",
         "highDispersionHint": "Zeilen, in denen Versuche voneinander abweichen",
         "scoredRows": "{scored}/{total} Zeilen bewertet",
@@ -22506,7 +22508,7 @@
           "cause": "Häufigste Ursache, {count} Einträge: {message}",
           "moreCauses": "+ {count} weitere Ursachen",
           "noMessage": "keine Fehlermeldung wurde aufgezeichnet",
-          "openProviders": "Provider öffnen"
+          "openProviders": "Anbieter öffnen"
         },
         "failureKinds": {
           "provider_auth": "der Anbieter hat die Anmeldedaten abgelehnt",
@@ -22551,7 +22553,7 @@
         "clientScoreFooter": "{count} Score · Schlüssel {key} | {count} Scores · Schlüssel {key}",
         "compare": "Vergleichen",
         "comparePicker": {
-          "title": "Mit einer Basislinie vergleichen",
+          "title": "Mit einer Baseline vergleichen",
           "hint": "Dieser Lauf wird zum Kandidaten. Wählen Sie die Basislinie, gegen die er gemessen wird — nur Läufe auf demselben Datensatz können verglichen werden.",
           "baselineLabel": "Basislinie",
           "baselinePlaceholder": "Basislinienlauf auswählen",
@@ -22583,7 +22585,7 @@
         "notProvided": "Nicht angegeben",
         "trials": "Versuche",
         "trial": "Versuch {index}",
-        "retryFailedSlot": "Fehlgeschlagenen Slot wiederholen",
+        "retryFailedSlot": "Fehlgeschlagenen Slot erneut versuchen",
         "viewTrace": "Trace anzeigen",
         "scores": "Bewertungen",
         "dimension": "Dimension",
@@ -22664,7 +22666,7 @@
           "input": "Eingabe",
           "expectedOutput": "Erwartete Ausgabe",
           "fromDataset": "Aus dem Datensatz",
-          "outputHeading": "Ausgabe · Basislinie vs Kandidat",
+          "outputHeading": "Ausgabe · Baseline vs. Kandidat",
           "scores": "Bewertungen",
           "dimension": "Dimension",
           "change": "Änderung",
@@ -22672,17 +22674,34 @@
           "noContent": "Nicht angegeben",
           "noOutput": "Keine Ausgabe",
           "absentSide": "In diesem Lauf nicht vorhanden",
-          "enterFullscreen": "In Vollbild wechseln",
-          "exitFullscreen": "Vollbild verlassen"
+          "enterFullscreen": "Vollbild aktivieren",
+          "exitFullscreen": "Vollbild beenden"
         }
       },
       "selectionCount": "{count} von 2 ausgewählt",
-      "clearBaseline": "Basislinie löschen"
+      "clearBaseline": "Basislinie löschen",
+      "statusLabel": {
+        "pending": "Ausstehend",
+        "queued": "In Warteschlange",
+        "running": "Läuft",
+        "in_progress": "In Bearbeitung",
+        "scoring": "Bewertung läuft",
+        "completed": "Abgeschlossen",
+        "ok": "OK",
+        "skipped": "Übersprungen",
+        "error": "Fehler",
+        "failed": "Fehlgeschlagen",
+        "cancelled": "Abgebrochen",
+        "execution_failed": "Ausführung fehlgeschlagen",
+        "scoring_failed": "Bewertung fehlgeschlagen",
+        "task_failed": "Aufgabe fehlgeschlagen",
+        "score_failed": "Score fehlgeschlagen"
+      }
     },
     "datasets": {
-      "searchPlaceholder": "Datensätze suchen...",
+      "searchPlaceholder": "Datensätze durchsuchen...",
       "newButton": "Neuer Datensatz",
-      "importButton": "Dataset importieren",
+      "importButton": "Datensatz importieren",
       "loadError": "Fehler beim Laden der Datensätze",
       "columns": {
         "name": "Name",
@@ -22707,7 +22726,7 @@
       "deleteSuccess": "Datensatz gelöscht",
       "deleteError": "Datensatz konnte nicht gelöscht werden",
       "import": {
-        "title": "Dataset importieren",
+        "title": "Datensatz importieren",
         "submit": "Importieren",
         "itemsError": "Dataset erstellt, aber der CSV-Import ist fehlgeschlagen. Verwenden Sie Elemente importieren, um es erneut zu versuchen.",
         "errors": {
@@ -22733,16 +22752,15 @@
         "fallbackTitle": "Datensatz",
         "meta": "{count} Elemente · aktualisiert {updated}",
         "loadError": "Fehler beim Laden des Datensatzes",
-        "tryInPlayground": "Im Playground testen",
+        "tryInPlayground": "Im Playground ausprobieren",
         "tabs": {
           "items": "Elemente",
           "experiments": "Experimente"
         },
-        "searchPlaceholder": "Elemente suchen...",
+        "searchPlaceholder": "Elemente durchsuchen...",
         "csvImport": {
           "button": "Elemente importieren",
-          "title": "Elemente des Datensatzes importieren",
-          "description": "Dataset-Elemente aus einer CSV-Datei importieren.",
+          "title": "Datensatz-Elemente importieren",
           "fileLabel": "CSV-Datei",
           "placeholder": "CSV-Datei auswählen",
           "help": "Erforderliche Spalte: input. Optionale Spalten: expected_output und tags (durch Pipe getrennt oder JSON-Array). Maximale Größe: 10 MiB.",
@@ -22755,7 +22773,7 @@
           "expectedOutput": "Erwartete Ausgabe",
           "source": "Quelle",
           "tags": "Tags",
-          "version": "Dataset-Version",
+          "version": "Datensatzversion",
           "actions": "Aktionen"
         },
         "deleteItemTitle": "Element löschen",
@@ -22763,30 +22781,28 @@
         "deleteItemSuccess": "Element gelöscht",
         "deleteItemError": "Element konnte nicht gelöscht werden",
         "itemDetail": {
-          "eyebrow": "Datensatzelement",
+          "eyebrow": "Datensatz-Element",
           "versionLabel": "v{version}",
           "tabs": {
             "item": "Element",
             "versions": "Versionen"
           },
-          "versionPill": "{count} Version | {count} Versionen",
           "sourceSection": "Quelle",
           "sourceTrace": "Trace",
           "sourceSpan": "Span",
-          "sourceReview": "Einreichung überprüfen",
+          "sourceReview": "Review-Einreichung",
           "sourceImport": "Importiert von",
           "inputSection": "Eingabe",
           "expectedSection": "Erwartete Ausgabe",
-          "editNewVersion": "Bearbeiten · Neue Version",
+          "editNewVersion": "Bearbeiten · neue Version",
           "tagsSection": "Tags",
           "noTags": "Keine Tags",
           "metadataSection": "Metadaten",
           "metadataNote": "Teilmengen-Filterdimensionen",
           "deleteButton": "Element löschen",
-          "versionsIntro": "Jede Bearbeitung fügt eine unveränderliche Version hinzu. Die neueste ist das aktive Element.",
           "versionCurrent": "Aktuell",
           "versionMeta": "{user} · {time}",
-          "versionsEmpty": "Keine Versionshistorie",
+          "versionsEmpty": "Kein Versionsverlauf",
           "versionsError": "Elementversionen konnten nicht geladen werden"
         },
         "addItem": {
@@ -22812,43 +22828,38 @@
       "agent": "Agent",
       "version": "Version",
       "stream": "Stream",
-      "streamHint": "Diese Agent-Version sendet Traces an {count} Streams. Angezeigt wird der Stream, der am längsten genutzt wird, sofern Sie keinen anderen auswählen.",
-      "agentIdHint": "Agent-ID: {ids}",
       "noAgentIdentity": "Keine Agent-Identität gefunden",
       "noAgentIdentityDescription": "Diese LLM-Spans enthalten keinen Agent-Namen, daher werden sie nach Stream angezeigt. Ordnen Sie das Attribut zu, das Ihren Agent benennt, um sie nach Agent anzuzeigen.",
-      "noAgentIdentityAction": "Agent-Mapping öffnen"
+      "noAgentIdentityAction": "Agent-Zuordnung öffnen",
+      "allAgents": "Alle Agenten",
+      "allEnvs": "Alle Umgebungen"
     },
     "agentGraph": {
-      "stream": "Stream",
-      "agent": "Agent",
       "noAgentsTitle": "Keine Agenten gefunden",
       "noAgentsDescription": "In diesem Zeitraum wurden keine Agents erkannt. Versuchen Sie, den Zeitraum zu erweitern, oder prüfen Sie, ob Ihre Traces gen_ai-Agent-Attribute enthalten.",
       "versionAgnosticHint": "Die Topologie ist über Versionen hinweg gleich — der Graph wird nach Umgebung eingegrenzt, nicht nach Version. Verwenden Sie den Versionsvergleich, um Versionen zu vergleichen."
     },
     "panels": {
       "costTrend": {
-        "title": "Kostentrend",
-        "subtitle": "USD nach Modell"
+        "title": "Kosten nach Modell",
+        "axis": "Kosten"
       },
       "tokenTrend": {
-        "title": "Token-Trend",
-        "subtitle": "Eingabe- und Ausgabe-Token",
+        "title": "Eingabe- und Ausgabe-Tokens",
         "input": "Eingabe",
         "output": "Ausgabe"
       },
       "latencyByModel": {
-        "title": "Latenzverlauf",
-        "subtitle": "p95 nach Modell"
+        "title": "P95-Latenz nach Modell",
+        "axis": "P95-Latenz"
       },
       "tracesOverTime": {
         "title": "Traces im Zeitverlauf",
-        "subtitle": "OK- und fehlerhafte Traces",
         "ok": "OK",
         "errored": "Fehlerhaft"
       },
       "topErrors": {
         "title": "Top-Fehler",
-        "subtitle": "Top 10 Fehlermeldungen nach betroffenen Traces",
         "empty": "Keine Fehler in diesem Zeitfenster",
         "loadFailed": "Fehler konnten nicht geladen werden",
         "noMessage": "Keine Fehlermeldung",
@@ -22861,7 +22872,6 @@
       },
       "failingTools": {
         "title": "Fehlschlagende Tools",
-        "subtitle": "Top 10 Tools nach fehlgeschlagenen Aufrufen",
         "empty": "In diesem Zeitfenster ist kein Tool-Aufruf fehlgeschlagen",
         "loadFailed": "Fehlschlagende Tools konnten nicht geladen werden",
         "columns": {
@@ -22929,6 +22939,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "{a} mit {b} vergleichen",
+      "charts": {
+        "errorRate": "Fehlerrate im Zeitverlauf",
+        "p95": "P95-Latenz im Zeitverlauf",
+        "cost": "Kosten im Zeitverlauf"
+      },
       "datePickerDisabled": "In diesem Modus sind die Fenster pro Version.",
       "sampledNote": "Latenz- und Kostenintervalle werden aus bis zu {cap} zufällig ausgewählten Traces pro Version berechnet.",
       "bar": {
@@ -22938,19 +22954,20 @@
         "alignSinceRollout": "Seit jedem Rollout",
         "alignSameWallClock": "Gleiche Wanduhrzeit",
         "alignManual": "Manuell",
-        "exit": "Vergleich beenden",
-        "samePickHint": "Wählen Sie zwei verschiedene Versionen zum Vergleich aus.",
-        "autoWindow": "automatisch: {duration}"
+        "samePickHint": "Wählen Sie zwei verschiedene Versionen zum Vergleich aus."
       },
       "banner": {
         "smallSample": "Zu wenig Daten zum Vergleich — A hat {nA}, B hat {nB}. Erweitern Sie das Zeitfenster oder warten Sie auf mehr Datenverkehr.",
+        "smallSampleShort": "Zu wenig Daten für eine Bewertung",
+        "disjointShort": "Liefen zu unterschiedlichen Zeiten",
+        "partialShort": "Liefen teilweise gleichzeitig",
         "disjoint": "Diese Versionen liefen zu unterschiedlichen Zeiten — Unterschiede können auf Verkehrsänderungen zurückzuführen sein, nicht auf die Version selbst.",
         "partial": "Diese Versionen waren teilweise parallel — Unterschiede können teilweise durch den jeweiligen Ausführungszeitpunkt erklärt werden."
       },
       "windowCard": {
-        "label": "{env} · {version} — {window} · {count} Traces",
+        "label": "{env} · {version} · {count} Traces · {window}",
         "clamp": "Die Baseline lief nur {duration} — verglichen wird die erste {duration} jeder Version.",
-        "labelNoEnv": "{version} — {window} · {count} Traces"
+        "labelNoEnv": "{version} · {count} Traces · {window}"
       }
     },
     "remoteTasks": {
@@ -23037,7 +23054,7 @@
         "concurrencyLabel": "Maximale Parallelität",
         "limitsHelp": "Pro Experiment überschreibbar.",
         "signingToggle": "Jede Anfrage signieren",
-        "signingKeyLabel": "Signaturschlüssel",
+        "signingKeyLabel": "Signierschlüssel",
         "signingKeyOnce": "Kopieren Sie dies in Ihren Dienst, bevor Sie die Verbindung testen. Ihr Dienst empfängt:",
         "regenerateKey": "Neuen Schlüssel generieren",
         "submit": "Veröffentlichen",
@@ -23074,7 +23091,7 @@
         "signingKeyRegenerated": "Dies ist ein neuer Signaturschlüssel. Der in Ihrem Entwurf wurde nicht beibehalten."
       },
       "generatedSigning": {
-        "title": "Signaturschlüssel kopieren",
+        "title": "Signierschlüssel kopieren",
         "body": "Dieser Schlüssel wird nur einmal angezeigt und nie wieder. Ihr Dienst benötigt ihn, um den Signatur-Header zu verifizieren.",
         "keyIdLabel": "Schlüssel-ID",
         "keyLabel": "Schlüssel",
@@ -23083,7 +23100,7 @@
         "done": "Ich habe ihn gespeichert"
       },
       "testPanel": {
-        "title": "Verbindung testen",
+        "title": "Verbindungstest",
         "storedCredentialsHint": "Testet die veröffentlichte Version v{version} ({endpoint}) mit ihren gespeicherten Anmeldedaten. Ihre ungespeicherten Änderungen werden beim Veröffentlichen getestet.",
         "unpublishedSecretHint": "Diese Aufgabe wurde noch nicht veröffentlicht, daher gibt es keine gespeicherte Version zum Testen. Änderungen veröffentlichen testet den gespeicherten Entwurf mit den gespeicherten Anmeldedaten und veröffentlicht ihn, wenn der Test bestanden wird.",
         "sourceLabel": "Beispieleingabe",
@@ -23181,8 +23198,8 @@
           "endpoint": "Endpunkt & Methode",
           "authentication": "Authentifizierung",
           "headers": "Benutzerdefinierte Header",
-          "body": "Anfragebody",
-          "contract": "Antwort & Grenzen",
+          "body": "Anfrage-Body",
+          "contract": "Antwort & Limits",
           "reference": "Referenz"
         },
         "signingOn": "HMAC-SHA256 über",
@@ -23192,7 +23209,7 @@
         "usedByEmpty": "Noch kein Experiment verweist auf diese Aufgabe.",
         "usedByColumns": {
           "name": "Experiment",
-          "version": "Angeheftete Version",
+          "version": "Fixierte Version",
           "status": "Status",
           "created": "Erstellt"
         }
@@ -23201,10 +23218,10 @@
         "title": "Testlauf",
         "hint": "Führt die neueste veröffentlichte Version mit bis zu zehn Stichproben anhand ihres veröffentlichten Vertrags aus. Es wird nichts aufgezeichnet: kein Experiment, keine Ausführungsdatensätze, kein Verlauf.",
         "samplesLabel": "Stichproben",
-        "addSample": "Stichprobe hinzufügen",
-        "removeSample": "Stichprobe entfernen",
+        "addSample": "Beispiel hinzufügen",
+        "removeSample": "Beispiel entfernen",
         "samplePlaceholder": "Text oder ein JSON-Wert",
-        "run": "Stichproben ausführen",
+        "run": "Beispiele ausführen",
         "running": "Wird ausgeführt…",
         "error": "Der Testlauf ist fehlgeschlagen",
         "needsPublished": "Veröffentlichen Sie eine Version, bevor Sie Stichproben dagegen ausführen.",
@@ -23219,15 +23236,15 @@
         "resultsTitle": "Ergebnisse"
       },
       "credentialsDialog": {
-        "open": "Anmeldedaten ersetzen",
-        "title": "Anmeldedaten ersetzen",
+        "open": "Zugangsdaten ersetzen",
+        "title": "Zugangsdaten ersetzen",
         "body": "Der neue Wert ersetzt den gespeicherten Wert an Ort und Stelle. Die Task behält ihre Version, und der gespeicherte Wert wird nie angezeigt.",
         "submit": "Ersetzen",
         "success": "Anmeldedaten ersetzt",
         "error": "Die Anmeldedaten konnten nicht ersetzt werden"
       },
       "signingPanel": {
-        "title": "Signaturschlüssel",
+        "title": "Signierschlüssel",
         "hint": "Die Rotation ist eine Übergabe in vier Schritten: Erstellen Sie einen Kandidaten, beweisen Sie, dass Ihr Dienst ihn akzeptiert, aktivieren Sie ihn und lassen Sie dann den alten Schlüssel ablaufen.",
         "disabled": "Die Anforderungssignierung ist für diese Aufgabe deaktiviert. Aktivieren Sie sie, indem Sie eine neue Version mit aktivierter Signierung veröffentlichen.",
         "loadError": "Der Signaturstatus konnte nicht geladen werden",
@@ -23238,26 +23255,26 @@
         "noKeyId": "Keine Schlüssel-ID",
         "createdAt": "Erstellt",
         "lastVerifiedAt": "Zuletzt verifiziert",
-        "graceExpiresAt": "Gnadenfrist endet",
+        "graceExpiresAt": "Übergangsfrist endet",
         "neverVerified": "Nie verifiziert",
-        "rotate": "Kandidaten erstellen",
+        "rotate": "Kandidat erstellen",
         "newKeyIdLabel": "Neue Schlüssel-ID",
         "newKeyIdPlaceholder": "k2",
         "rotateSuccess": "Kandidatenschlüssel erstellt. Kopieren Sie ihn jetzt und testen Sie ihn.",
         "rotateError": "Der Kandidatenschlüssel konnte nicht erstellt werden",
-        "test": "Kandidaten testen",
+        "test": "Kandidat testen",
         "testPassed": "Der Kandidat wird akzeptiert. Sie können ihn aktivieren.",
         "testFailed": "Ihr Dienst hat den Kandidaten abgelehnt, daher wurde er nicht aktiviert.",
         "testError": "Der Kandidat konnte nicht getestet werden",
-        "activate": "Kandidaten aktivieren",
+        "activate": "Kandidat aktivieren",
         "activateSuccess": "Kandidat aktiviert. Der vorherige Schlüssel bleibt gültig, bis die Gnadenfrist endet.",
         "activateError": "Der Kandidat konnte nicht aktiviert werden",
-        "graceLabel": "Gnadenfrist",
+        "graceLabel": "Übergangsfrist",
         "graceHelp": "Wie lange der vorherige Schlüssel funktionsfähig bleibt. Bis zu 24 Stunden.",
         "graceHours": "{count} Stunde | {count} Stunden",
         "graceNone": "Keine Gnadenfrist",
-        "endGrace": "Gnadenfrist jetzt beenden",
-        "endGraceTitle": "Gnadenfrist beenden",
+        "endGrace": "Übergangsfrist jetzt beenden",
+        "endGraceTitle": "Übergangsfrist beenden",
         "endGraceMessage": "Den vorherigen Schlüssel sofort zurückziehen? Jede Anforderung, die Ihr Dienst noch damit verifiziert, schlägt dann fehl.",
         "endGraceSuccess": "Gnadenfrist beendet",
         "endGraceError": "Die Gnadenfrist konnte nicht beendet werden",
@@ -23292,7 +23309,7 @@
       "variant": "Variante {label}",
       "variantLimit": "Die Testumgebung fasst höchstens {max} Varianten.",
       "duplicateVariant": "Variante duplizieren",
-      "resetVariant": "Benchmark zurücksetzen",
+      "resetVariant": "Bench zurücksetzen",
       "removeVariant": "Variante entfernen",
       "runVariant": "Ausführen",
       "createExperiment": "Experiment erstellen",
@@ -23329,7 +23346,7 @@
       "toolSetupRequired": "Wählen Sie ein Tool aus und geben Sie dessen Argumente an, um fortzufahren.",
       "toolInvalidJson": "Parameter müssen gültiges JSON sein.",
       "schema": "Schema",
-      "schemaOn": "Schema · An",
+      "schemaOn": "Schema · an",
       "schemaTitle": "Strukturierte Ausgabe",
       "schemaToggle": "Ausgabe auf ein JSON-Schema beschränken",
       "schemaHelp": "Die Ausgabe wird im JSON-Format dargestellt, wenn ein Schema festgelegt ist.",
@@ -23346,11 +23363,11 @@
       "usageCost": "${cost}",
       "copyOutput": "Ausgabe kopieren",
       "copied": "In die Zwischenablage kopiert.",
-      "addToMessages": "Konversation fortsetzen",
+      "addToMessages": "Unterhaltung fortsetzen",
       "addToMessagesTooltip": "Behält diese Antwort als Assistenten-Nachricht bei und öffnet darunter eine leere Benutzer-Nachricht.",
       "addedToMessages": "Ausgabe als Assistenten-Nachricht angehängt — fügen Sie die nächste Benutzer-Nachricht hinzu und führen Sie erneut aus.",
-      "sampleFromDataset": "Stichprobe aus Datensatz",
-      "sampleTitle": "Stichprobe aus Datensatz",
+      "sampleFromDataset": "Aus Datensatz entnehmen",
+      "sampleTitle": "Beispiel aus Datensatz",
       "sampleDataset": "Datensatz",
       "sampleDatasetPlaceholder": "Datensatz auswählen",
       "sampleSubmit": "Stichprobe",
@@ -23374,16 +23391,16 @@
       "scrollRight": "Nach rechts scrollen",
       "addMessage": "Nachricht",
       "addMessageAs": "Fügen Sie eine {role}-Nachricht hinzu",
-      "addMessageChoose": "Wählen Sie eine Nachrichtenrolle",
+      "addMessageChoose": "Nachrichtenrolle auswählen",
       "systemMessageFixed": "Die Systemnachricht steht immer an erster Stelle und kann nicht entfernt werden.",
       "toolUnnamed": "Unbenanntes Werkzeug",
       "samplePosition": "{dataset} · Element {index} von {total}",
       "samplePrev": "Vorheriges Element",
       "sampleNext": "Nächstes Element",
-      "sampleClear": "Stichprobe löschen",
-      "sampleAgain": "Erneute Stichprobe",
+      "sampleClear": "Beispiel löschen",
+      "sampleAgain": "Erneut auswählen",
       "variantSettings": "Modelleinstellungen",
-      "messageToolPlaceholder": "Werkzeug auswählen",
+      "messageToolPlaceholder": "Tool auswählen",
       "variablesCount": "Variablen · {count}",
       "newValueTag": "Neu",
       "variableUsed": "Wird von dieser Variante referenziert",
@@ -23400,21 +23417,21 @@
       "shareCreate": "Snapshot-Link erstellen",
       "shareCopied": "Snapshot-Link in die Zwischenablage kopiert",
       "shareFailed": "Snapshot-Link konnte nicht erstellt werden",
-      "sharedTitle": "Geteilten Snapshot ansehen",
+      "sharedTitle": "Ansicht eines geteilten Snapshots",
       "sharedBody": "Bearbeitungen bleiben in Ihrem Browser und verändern diesen Link nicht.",
       "sharedBodyBy": "Geteilt von {user}. Bearbeitungen bleiben in Ihrem Browser und verändern diesen Link nicht.",
-      "sharedContinue": "Von hier fortfahren",
+      "sharedContinue": "Damit fortfahren",
       "sharedContinued": "Arbeiten mit einer Kopie des Snapshots",
       "sharedLoadError": "Der geteilte Snapshot konnte nicht geöffnet werden",
       "shareCopyFailed": "Snapshot-Link konnte nicht kopiert werden",
       "score": "Bewertung",
       "scoreCount": "Bewertung · {count}",
-      "scorersLatest": "Scorer · Neueste Version",
+      "scorersLatest": "Scorer · neueste Version",
       "scorersEmpty": "Noch keine Scorer in dieser Organisation. Erstellen Sie einen unter Evaluieren → Scorer.",
       "scorerReferenceBased": "Referenzbasiert",
       "scorerNeedsReference": "Wird übersprungen — dieser Benchmark hat keine erwartete Ausgabe",
       "scorerNeedsTrace": "Liest Ausführungs-Spans, die ein Playground-Lauf nie erzeugt",
-      "autoScore": "Automatische Bewertung nach dem Lauf",
+      "autoScore": "Nach dem Lauf automatisch bewerten",
       "autoScoreSaved": "Mit dem Entwurf gespeichert",
       "scoreCaveat": "Diagnose-Bewertungen für einen einzelnen Fall — kein Urteil. Ein Scorer wird nur erneut ausgeführt, wenn sich das Bewertete geändert hat.",
       "scoreNow": "Jetzt bewerten",
@@ -23424,8 +23441,8 @@
       "scoreFailed": "Ausgabe konnte nicht bewertet werden",
       "scorerLoadError": "Scorer konnten nicht geladen werden",
       "scoreNoScorers": "Wählen Sie einen Scorer, um die Ausgaben zu bewerten.",
-      "changeRole": "Klicken, um Rolle zu ändern",
-      "dragMessage": "Ziehen, um neu anzuordnen",
+      "changeRole": "Klicken, um die Rolle zu ändern",
+      "dragMessage": "Zum Neuordnen ziehen",
       "systemRoleFixed": "Die Systemnachricht bildet den Rahmen für das Gespräch, daher kann ihre Rolle nicht geändert werden.",
       "readonlyRoleFixed": "Aus einem Trace übernommen, daher kann ihre Rolle nicht geändert werden.",
       "sampleShowing": "Zeige {from}–{to} von {total}",
@@ -23457,7 +23474,9 @@
       "noReasoning": "Keine Begründung für diesen Score aufgezeichnet.",
       "scoredAt": "Bewertet {time}",
       "moreCount": "+{count} weitere",
-      "allScores": "Alle Bewertungen ({count})"
+      "allScores": "Alle Bewertungen ({count})",
+      "loadFailed": "Bewertungen konnten nicht geladen werden",
+      "forThisAnswer": "Judge-Bewertungen für diese Antwort"
     },
     "importNameRequired": "Name *",
     "importNewNameRequired": "Neuer Name *",
@@ -23486,13 +23505,13 @@
       "nameDuplicate": "Score-Konfiguration {index}: Name \"{name}\" wird in diesem Import mehr als einmal verwendet"
     },
     "scoreConfigLibrary": {
-      "searchPlaceholder": "Score-Konfigurationen suchen ...",
+      "searchPlaceholder": "Score-Konfigurationen suchen...",
       "scoreConfigsLabel": "{count} Score-Konfiguration | {count} Score-Konfigurationen",
       "selectedOfTotal": "{selected} von {total} ausgewählt"
     },
     "scorerLibrary": {
       "noProvidersMessage": "Erstellen Sie zuerst einen Anbieter, bevor Sie LLM-Judge-Scorer importieren.",
-      "searchPlaceholder": "Scorer suchen ...",
+      "searchPlaceholder": "Scorer suchen...",
       "scorerCountSuffix": "{count} Scorer | {count} Scorer",
       "selectedOfTotal": "{selected} von {total} ausgewählt"
     },
@@ -23542,12 +23561,12 @@
     },
     "tabs": {
       "quality": "Qualität",
-      "jobs": "Stellenangebote evaluieren",
+      "jobs": "Eval-Jobs",
       "scorers": "Scorer",
       "scoreConfigs": "Score-Konfigurationen"
     },
     "quality": {
-      "allAgents": "Alle Agents",
+      "allAgents": "Alle Agenten",
       "overview": {
         "relativeTime": {
           "daysAgo": "vor {day}T"
@@ -23571,12 +23590,9 @@
         "session": "Sitzung"
       },
       "tiles": {
-        "attention": "Konfigurationen mit Handlungsbedarf",
-        "ofTotal": "von {total}",
-        "attentionNote": "Anzeigen",
+        "attention": "Benötigt Aufmerksamkeit",
         "attentionTooltip": "Konfigurationen mit mindestens einem ungesunden Score",
-        "withoutResult": "Konfigurationen ohne Ergebnis",
-        "withoutResultTooltip": "Konfigurationen ohne Scores in diesem Zeitraum oder ohne gesunden Schwellenwert. Klicken, um sie anzuzeigen.",
+        "withoutResult": "Kein Ergebnis",
         "noScores": "{count} hat keine Scores erhalten | {count} haben keine Scores erhalten",
         "noThreshold": "{count} hat keinen Schwellenwert | {count} haben keinen Schwellenwert",
         "allGiveResult": "Jede Konfiguration liefert ein Ergebnis"
@@ -23584,7 +23600,7 @@
       "table": {
         "searchPlaceholder": "Konfigurationen filtern…",
         "openUnhealthy": "Ungesunde Scores öffnen",
-        "configLink": "Konfiguration",
+        "configLink": "Score-Konfiguration anzeigen",
         "averageRange": "Durchschnitt, {min} bis {max}",
         "mostCommon": "am häufigsten · {count} von {total}",
         "columns": {
@@ -23625,8 +23641,7 @@
           "count": "Bewertungen"
         },
         "legendAvg": "Durchschn.",
-        "legendThreshold": "Schwellenwert {direction} {value}",
-        "markLineHealthy": "gesund {direction} {value}",
+        "legendThreshold": "Gesund {direction} {value}",
         "filterRange": "{from} bis {to}",
         "filterBelow": "Unter {to}",
         "filterAtLeast": "{from} oder mehr",
@@ -23666,7 +23681,7 @@
       }
     },
     "singular": {
-      "jobs": "Job evaluieren",
+      "jobs": "Eval-Job",
       "scorers": "Scorer",
       "scoreConfigs": "Score-Konfiguration",
       "providers": "Anbieter"
@@ -23684,24 +23699,21 @@
       "remove": "Entfernen",
       "save": "Speichern",
       "saveAsDraft": "Als Entwurf speichern",
-      "createAndActivate": "Speichern & Aktivieren",
+      "createAndActivate": "Speichern & aktivieren",
       "testConnection": "Verbindung testen"
     },
     "scorerTypeDialog": {
-      "title": "Einen neuen Scorer erstellen",
+      "title": "Neuen Scorer erstellen",
       "intro": "Wählen Sie den Scorer-Typ. Beide sind Optionen erster Klasse – wählen Sie, was am besten dazu passt, wie Sie ihn erstellen und ausführen möchten.",
       "llmJudgeTitle": "LLM-Judge",
       "llmJudgeDescription": "Verwenden Sie einen konfigurierten Anbieter für die semantische Bewertung.",
-      "llmJudgeCta": "Judge konfigurieren",
       "remoteTitle": "Fernbedienung",
-      "remoteDescription": "Rufen Sie Ihren eigenen HTTP-Endpunkt für das Scoring auf.",
-      "remoteCta": "Endpunkt konfigurieren"
+      "remoteDescription": "Rufen Sie Ihren eigenen HTTP-Endpunkt für das Scoring auf."
     },
     "provider": {
       "backTo": "Provider",
       "createTitle": "LLM-Anbieter erstellen",
       "editTitle": "LLM-Anbieter bearbeiten",
-      "subtitle": "Konfigurieren Sie den Modellendpunkt, der von LLM-Judge Scorern verwendet wird.",
       "sectionTitle": "Anbieter",
       "nameLabel": "Name",
       "typeLabel": "Anbietertyp",
@@ -23750,7 +23762,6 @@
         "thresholdHint": "Wertet einen Score als gesund",
         "noThreshold": "Nicht angegeben",
         "noThresholdHint": "Kein Schwellenwert angegeben – Scores in dieser Dimension tragen nicht zu Qualitätsstatussignalen bei.",
-        "usedByIntro": "Jeder Scorer, der einen Wert mit diesem Dimensionsnamen ausgibt.",
         "usedByEmpty": "Noch kein Scorer verweist auf diese Konfiguration.",
         "versionsIntro": "Jede Änderung an Bereich, Kategorien oder dem Schwellenwert für Gesundheit erstellt eine neue Version. Historische Scores bleiben der Version zugeordnet, die sie erzeugt hat.",
         "activeVersionChip": "Aktiv",
@@ -23761,7 +23772,7 @@
         "createdLabel": "Erstellt",
         "updatedLabel": "Aktualisiert"
       },
-      "createTitle": "Neue Ergebnis-Konfiguration",
+      "createTitle": "Neue Score-Konfiguration",
       "searchPlaceholder": "Konfigurationen suchen",
       "newButton": "Neue Score-Konfiguration",
       "columns": {
@@ -23803,7 +23814,7 @@
       "categoriesLabel": "Kategorien JSON",
       "addCategoryPlaceholder": "Kategorie hinzufügen",
       "booleanInfo": "Boolesche Konfigurationen akzeptieren die Werte {trueLabel} / {falseLabel}. Keine weitere Konfiguration erforderlich.",
-      "healthyThresholdTitle": "Schwellenwert für Gesundheit",
+      "healthyThresholdTitle": "Schwellenwert für gesund",
       "optional": "Optional",
       "healthyThresholdIntro": "Definieren Sie, wann Bewertungen auf dieser Dimension als gesund gelten. Bewertungen außerhalb dieses Bereichs lösen Qualitätsprobleme in Trace-Listen, Sessions und anderen Ansichten aus.",
       "healthyWhenValueIs": "Gesund, wenn der Wert ist:",
@@ -23832,8 +23843,8 @@
         "customSubtitle": "Aus JSON-Datei oder URL importieren",
         "libraryLabel": "Bibliothek",
         "librarySubtitle": "Aus kuratiertem Katalog durchsuchen und importieren",
-        "libraryDrawerTitle": "Bibliothek für Score-Konfigurationen",
-        "outputMessages": "Ausgabemeldungen",
+        "libraryDrawerTitle": "Score-Konfigurationsbibliothek",
+        "outputMessages": "Ausgabenachrichten",
         "creation": "Erstellung der Score-Konfiguration",
         "errors": {
           "title": "Validierungsfehler"
@@ -23843,7 +23854,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "Scorer",
-        "refresh": "Aktualisieren",
         "scorerTypeLabel": "Scorer-Typ",
         "providerLabel": "Anbieter",
         "providerUnknown": "Unbekannt",
@@ -23855,7 +23865,6 @@
         "requestTemplateSection": "Anfragevorlage",
         "variablesSuffix": "Variable | Variablen",
         "outputSchemaSection": "Ausgabeschema",
-        "usedByIntro": "Jobs und Experimente, die auf diesen Scorer verweisen.",
         "usedByEmpty": "Bisher verweisen keine Jobs oder Experimente auf diesen Scorer.",
         "usedByExperiment": "Experiment",
         "versions": {
@@ -23874,7 +23883,7 @@
         "metadataSection": "Metadaten",
         "createdLabel": "Erstellt",
         "updatedLabel": "Aktualisiert",
-        "typeLlmJudge": "LLM Judge",
+        "typeLlmJudge": "LLM-Judge",
         "typeRemote": "Remote",
         "tabs": {
           "configuration": "Konfiguration",
@@ -23914,7 +23923,7 @@
         "actions": "Aktionen"
       },
       "noProviders": {
-        "title": "Fügen Sie zuerst einen Anbieter hinzu",
+        "title": "Zuerst einen Provider hinzufügen",
         "description": "Scorer benötigen einen LLM-Anbieter (OpenAI, Anthropic usw.), um zu laufen. Fügen Sie einen unter LLM-Anbieter hinzu, bevor Sie Scorer erstellen."
       },
       "import": {
@@ -23925,7 +23934,7 @@
         "libraryLabel": "Bibliothek",
         "librarySubtitle": "Aus kuratiertem Katalog durchsuchen und importieren",
         "libraryDrawerTitle": "Scorer-Bibliothek",
-        "outputMessages": "Ausgabemeldungen",
+        "outputMessages": "Ausgabenachrichten",
         "creation": "Scorer-Erstellung",
         "errors": {
           "title": "Validierungsfehler"
@@ -23952,9 +23961,8 @@
       "editTitleLlm": "LLM-Judge-Scorer aktualisieren",
       "descriptionPlaceholder": "Eine kurze Zusammenfassung dessen, was dieser Scorer misst.",
       "providerHelp": "Wählen Sie den LLM-Anbieter, den dieser Judge aufruft. Verwalten Sie Anbieter unter {settingsLink}.",
-      "providerHelpLink": "LLM-Anbieter",
-      "refreshProviders": "Anbieter aktualisieren",
-      "selectedPrefix": "Ausgewählt:",
+      "providerHelpLink": "LLM-Provider",
+      "refreshProviders": "Provider aktualisieren",
       "endpointLabel": "Endpunkt:",
       "defaultModelPreviewLabel": "Standardmodell:",
       "authLabel": "Auth:",
@@ -23967,7 +23975,7 @@
       "judgeSection": "Konfiguration des Richters",
       "endpointSection": "Endpunkt",
       "nameLabel": "Name",
-      "producesScoreConfigLabel": "Erzeugt eine Score-Konfiguration",
+      "producesScoreConfigLabel": "Score-Konfiguration",
       "producesScoreConfigNone": "Score-Konfiguration auswählen",
       "descriptionLabel": "Beschreibung",
       "providerLabel": "Anbieter",
@@ -23981,7 +23989,7 @@
       "includeReasoningLabel": "Begründung einbeziehen",
       "includeReasoningHint": "Der Judge erklärt, warum er diese Bewertung gegeben hat, gespeichert mit jedem Ergebnis.",
       "decisionProviderNote": "Entscheidungsmodelle geben nur einen Score und eine Begründung zurück, daher sind keine zusätzlichen Felder verfügbar.",
-      "extraFieldsLabel": "Zusätzliche Metadatenfelder (Optional)",
+      "extraFieldsLabel": "Zusätzliche Metadatenfelder",
       "extraFieldsHint": "Bitten Sie den Judge, mit jeder Bewertung zusätzliche Werte zurückzugeben — zum Beispiel eine Kategorie oder ein Konfidenzniveau.",
       "extraFields": {
         "colName": "Feldname",
@@ -24002,7 +24010,7 @@
       },
       "authSection": "Authentifizierung",
       "headersSection": "Benutzerdefinierte Header",
-      "requestBodySection": "Anfragetext",
+      "requestBodySection": "Anfragekörper",
       "remoteUrlLabel": "URL",
       "remoteEndpointPlaceholder": "https://eval.internal.corp/check",
       "remoteTimeoutLabel": "Timeout (ms)",
@@ -24013,11 +24021,11 @@
         "linear": "Linear",
         "fixed": "Fest"
       },
-      "remoteAuthLabel": "Auth-Typ",
+      "remoteAuthLabel": "Authentifizierungstyp",
       "remoteAuth": {
-        "placeholder": "Auth-Typ auswählen",
+        "placeholder": "Authentifizierungstyp auswählen",
         "bearer": "Bearer-Token",
-        "basic": "Basic Auth",
+        "basic": "Basic-Authentifizierung",
         "apiKey": "API-Schlüssel",
         "tokenLabel": "Token",
         "usernameLabel": "Benutzername",
@@ -24081,23 +24089,21 @@
       "detail": {
         "secondsSuffix": "s",
         "versionPrefix": "v",
-        "eyebrow": "Bewertungsauftrag",
-        "refresh": "Aktualisieren",
-        "targetSection": "Evaluierungsziel",
+        "eyebrow": "Eval-Job",
+        "targetSection": "Bewertungsziel",
         "streamLabel": "Stream",
         "streamTypeLabel": "Stream-Typ",
         "targetScopeLabel": "Jeweils bewerten",
         "idleWindowLabel": "Leerlauffenster",
-        "maxAgeLabel": "Maximales Alter",
+        "maxAgeLabel": "Max. Alter",
         "filterLabel": "Filter",
         "filterEmpty": "Kein Filter — jeder Span wird bewertet",
         "scorersSection": "Scorer",
         "scorersEmpty": "Diesem Auftrag sind noch keine Scorer zugeordnet.",
         "scorerUnknown": "(entfernter Scorer)",
-        "scorerTypeLlmJudge": "LLM Judge",
+        "scorerTypeLlmJudge": "LLM-Judge",
         "scorerTypeRemote": "Remote",
         "producesPrefix": "Erzeugt",
-        "viewScorerHint": "Anzeigen",
         "samplingSection": "Stichprobenentnahme",
         "samplingModeLabel": "Modus",
         "samplingValueLabel": "Wert",
@@ -24115,7 +24121,7 @@
           "failures": "Fehler"
         },
         "kpis": {
-          "totalRuns": "Gesamtausführungen",
+          "totalRuns": "Runs gesamt",
           "successRate": "Erfolgsrate",
           "avgLatency": "Durchschn. Latenz",
           "scorers": "Scorer"
@@ -24175,7 +24181,7 @@
         "executionError": "Ausführungsfehler"
       },
       "empty": {
-        "title": "Noch keine Bewertungsaufträge"
+        "title": "Noch keine Eval-Jobs"
       },
       "descriptionPlaceholder": "Was überwacht dieser Auftrag?",
       "samplingValueHelp": "Geben Sie einen Wert zwischen 0 und 1 ein.",
@@ -24193,10 +24199,10 @@
       "filteringSection": "Filterung",
       "scorersSection": "Scorer und Zuordnung",
       "nameLabel": "Name",
-      "namePlaceholder": "Überwachung der Produktionstreue",
+      "namePlaceholder": "Produktions-Treue-Monitor",
       "streamLabel": "Stream",
       "streamPlaceholder": "Stream auswählen",
-      "targetScopeLabel": "Jeweils bewerten",
+      "targetScopeLabel": "Jeweils evaluieren",
       "targetScopes": {
         "span": "Span",
         "trace": "Trace",
@@ -24246,13 +24252,13 @@
         }
       },
       "selector": {
-        "title": "Welche Spans (Optional)",
+        "title": "Welche Spans (optional)",
         "hint": {
           "trace": "Lassen Sie das Feld leer, um jeden Span im Trace einzubeziehen."
         }
       },
       "endSignal": {
-        "title": "Endsignal (optional)",
+        "title": "Endsignal",
         "hint": {
           "trace": "Definieren Sie eine Span-Bedingung, die den Trace sofort schließt, wenn ein Span sie erfüllt.",
           "session": "Definieren Sie eine Span-Bedingung, die die Session sofort schließt, wenn ein Span sie erfüllt."
@@ -24313,11 +24319,11 @@
         }
       },
       "spanSelector": {
-        "select": "Span-Selector auswählen",
+        "select": "Span-Selektor auswählen",
         "bindingHelp": "Traces können Hunderte von Spans haben. Wählen Sie die aus, die dieser Scorer betrachten soll.",
         "createForScorer": "Für Scorer erstellen",
         "createForScorerTitle": "Span-Selector für diesen Scorer erstellen",
-        "editorTitle": "Span-Selector",
+        "editorTitle": "Span-Selektor",
         "name": "Selector-Name",
         "schemaMode": "Zu lesende Felder",
         "defaultSchema": "Standard-GenAI-Felder",
@@ -24341,26 +24347,22 @@
         "scopes": {
           "span": {
             "title": "Passende Spans",
-            "hint": "Sobald Sie einen Stream und einen Filter ausgewählt haben, zeigt dieses Panel, wie viele Spans Ihr Job abgleichen wird.",
             "matchedSuffix": "passende Spans · letzte 1 Std.",
             "matchedLoading": "Passende Spans werden gezählt…"
           },
           "trace": {
             "title": "Passende Traces",
-            "hint": "Sobald Sie einen Stream und einen Filter ausgewählt haben, zeigt dieses Panel, wie viele Traces Ihr Job abgleichen wird.",
             "matchedSuffix": "passende Traces · letzte 1 Std.",
             "matchedLoading": "Passende Traces werden gezählt…"
           },
           "session": {
             "title": "Passende Sitzungen",
-            "hint": "Sobald Sie einen Stream und einen Filter ausgewählt haben, zeigt dieses Feld, wie viele Sitzungen Ihr Job abgleicht.",
             "matchedSuffix": "Sessions gefunden · letzte 1h",
             "matchedLoading": "Passende Sitzungen werden gezählt…"
           }
         },
         "matchedError": "Die Anzahl der Treffer konnte nicht geladen werden",
         "noSessionColumn": "Dieser Stream hat keine Spalte für die Session-ID (session_id oder gen_ai_conversation_id), daher können Sitzungen nicht gezählt oder geschätzt werden.",
-        "matchedIncomplete": "Schließen Sie die Filterbedingung ab, um die Anzahl zu aktualisieren.",
         "summaryTitle": "Zusammenfassung",
         "summaryName": "Name",
         "summaryType": "Typ",
@@ -24417,7 +24419,6 @@
   "llmProviders": {
     "tabLabel": "LLM-Anbieter",
     "title": "LLM-Anbieter",
-    "subtitle": "LLM-Anbieter für Online-Evaluierungen",
     "newButton": "Neuer Anbieter",
     "searchPlaceholder": "Anbieter suchen",
     "defaultBadge": "Standard",
@@ -24436,14 +24437,14 @@
   "genAiAgentMapping": {
     "tabLabel": "Agent-Zuordnung",
     "title": "Agent-Zuordnung",
-    "subtitle": "Wie Agent-Identität, Kostenzuordnung und Sitzungstitel aus der Telemetrie gelesen werden",
     "identity": {
       "title": "Felder für die Agent-Identität",
       "help": "Wie OpenObserve jeden Agent benennt und seine Umgebung und Version liest. Zuerst wird das Standardattribut gelesen. Wenn ein Span es nicht enthält, wird das erste Fallback-Feld verwendet, das der Span mitführt.",
       "agentName": "Agent-Name",
       "agentId": "Agent-ID",
       "env": "Umgebung",
-      "version": "Version"
+      "version": "Version",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "Fallback-Felder für Agent-Namen",
     "agentNameHelp": "Eingehende Attribute, die als Fallbacks für gen_ai.agent.name verwendet werden.",
@@ -26882,7 +26883,8 @@
       "synthetics": "Synthetics",
       "fleet": "Fleet",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "KI-Überwachung"
     },
     "pages": {
       "global": "Weltweit",
@@ -26947,7 +26949,18 @@
       "securityRecord": "Sicherheit — Datensatz öffnen",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "{product}-Eingabe",
-      "queryEditor": "Abfrage-Editor"
+      "queryEditor": "Abfrage-Editor",
+      "aiPrompts": "Prompts",
+      "aiDatasets": "Datensätze",
+      "aiDatasetItems": "Datensatzeinträge",
+      "aiQueues": "Annotations-Warteschlangen",
+      "aiQueueItems": "Warteschlangeneinträge",
+      "aiExperiments": "Experimente",
+      "aiExperimentResults": "Experimentergebnisse",
+      "aiRemoteTasks": "Remote-Tasks",
+      "aiPage": "AI Observability",
+      "aiDrawer": "Detailbereich",
+      "modelPricingGaps": "Preislücken"
     },
     "actions": {
       "openCheatsheet": "Cheatsheet mit Tastenkombinationen öffnen",
@@ -27097,7 +27110,18 @@
       "assistantOpen": "{product} öffnen",
       "editorTabFocusMode": "Tab verlässt den Editor",
       "threadsBarOpen": "Chats öffnen",
-      "homeFocusAsk": "Fokus auf das Fragefeld setzen"
+      "homeFocusAsk": "Fokus auf das Fragefeld setzen",
+      "aiPromptsRefresh": "Liste aktualisieren",
+      "aiDatasetsRefresh": "Liste aktualisieren",
+      "aiDatasetItemsRefresh": "Liste aktualisieren",
+      "aiQueuesRefresh": "Liste aktualisieren",
+      "aiQueueItemsRefresh": "Liste aktualisieren",
+      "aiExperimentsRefresh": "Liste aktualisieren",
+      "aiExperimentResultsRefresh": "Liste aktualisieren",
+      "aiRemoteTasksRefresh": "Liste aktualisieren",
+      "aiPageRefresh": "Daten aktualisieren",
+      "aiDrawerRefresh": "Daten aktualisieren",
+      "modelPricingGapsRefresh": "Liste aktualisieren"
     }
   },
   "components": {
@@ -34549,7 +34573,8 @@
       "fallbacks": "Fallback-Felder, durch Kommas getrennt",
       "fallbacksFor": "Fallback-Felder für {dim}",
       "coverage": "Traces mit einem Wert, letzte 24 Stunden",
-      "note": "Fallbacks gelten für Spans, die nach dem Speichern erfasst werden. Bereits gespeicherte Spans behalten ihre Attribute."
+      "note": "Fallbacks gelten für Spans, die nach dem Speichern erfasst werden. Bereits gespeicherte Spans behalten ihre Attribute.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "Attribute zuordnen",
     "title": "Kosten nach",
@@ -34580,16 +34605,11 @@
     },
     "users": {
       "title": "Benutzer",
-      "subtitle": "Sehen Sie, wer Ihre Agenten nutzt und was sie kosten",
       "stream": "Stream",
-      "agent": "Agent",
       "search": "Nach Benutzer-ID suchen",
       "empty": "Keine Spans mit user.id in diesem Zeitraum",
-      "sessions": "Sitzungen",
       "sessionsCol": "Sitzungen",
       "lastSeen": "Zuletzt gesehen",
-      "count": "{n} Benutzer · nach Kosten sortiert | {n} Benutzer · nach Kosten sortiert",
-      "capped": "Top {n} Benutzer nach Kosten. Suchen oder filtern Sie, um weitere zu finden.",
       "loadFailed": "Benutzer konnten nicht geladen werden",
       "noStream": "Noch keine LLM-Traces",
       "noStreamHint": "Senden Sie Traces aus einer LLM-App an diese Organisation, um deren Benutzer hier zu sehen.",
@@ -34599,14 +34619,13 @@
     }
   },
   "aiBudgets": {
-    "title": "Budgets",
-    "subtitle": "Ausgabenlimits pro Agent, Feature und Benutzer, mit einem Signal, das Ihr Gateway durchsetzen kann",
-    "new": "Neues Budget",
-    "create": "Budget erstellen",
-    "edit": "Budget bearbeiten",
-    "save": "Budget speichern",
-    "nameTaken": "Ein Budget mit dem Namen {name} existiert bereits",
-    "budget": "Budget",
+    "title": "Alarme",
+    "new": "Neuer Kostenalarm",
+    "create": "Kostenalarm erstellen",
+    "edit": "Kostenalarm bearbeiten",
+    "save": "Kostenalarm speichern",
+    "nameTaken": "Ein Kostenalarm mit dem Namen {name} existiert bereits",
+    "budget": "Alarm",
     "spentLimit": "Ausgegeben / Limit",
     "state": "Status",
     "states": {
@@ -34617,15 +34636,14 @@
     },
     "readFailed": "Ausgaben konnten nicht gelesen werden",
     "noAccess": "Kein Zugriff auf {stream}",
-    "legacyEdit": "Vor den Ein-Alarm-Budgets erstellt. Löschen und neu anlegen, um es zu bearbeiten.",
-    "empty": "Noch keine Budgets. Ein Budget warnt bei 80 % und signalisiert bei 100 %.",
-    "noStream": "Noch kein LLM-Trace-Stream in dieser Organisation. Ein Budget liest Ausgaben aus einem Stream: Senden Sie zuerst LLM-Traces.",
-    "signalNote": "Ein Budget ist ein Alarm: Warnung bei 80 %, kritisch bei 100 %. Richten Sie ihn auf den Webhook Ihres Gateways (LiteLLM, Portkey) und stoppen Sie Aufrufe bei kritisch. OpenObserve blockiert niemals einen Aufruf.",
-    "unpriced": "{n} Aufruf hat diesen Monat keinen Preis. Er wird in keinem Budget gezählt. | {n} Aufrufe haben diesen Monat keinen Preis. Sie werden in keinem Budget gezählt.",
+    "legacyEdit": "In einem älteren Format erstellt. Zum Bearbeiten löschen und neu erstellen.",
+    "empty": "Noch keine Kostenalarme. Jeder warnt bei 80 % und wird bei 100 % kritisch.",
+    "noStream": "Noch kein LLM-Trace-Stream in dieser Organisation. Ein Kostenalarm liest die Kosten aus einem solchen Stream: Senden Sie zuerst LLM-Traces.",
+    "unpriced": "{n} Aufruf hat in diesem Monat keinen Preis. Er wird in keinem Kostenalarm berücksichtigt. | {n} Aufrufe haben in diesem Monat keinen Preis. Sie werden in keinem Kostenalarm berücksichtigt.",
     "name": "Name",
     "limits": "Was es begrenzt",
-    "noValues": "In diesem Stream in den letzten 30 Tagen nichts gesehen. Geben Sie einen Wert ein, um ihn zu budgetieren.",
-    "fieldMissing": "Stream {stream} hat noch kein Feld {field}. Budgets können nur auf Felder beschränkt werden, die im Stream existieren.",
+    "noValues": "In diesem Stream wurde in den letzten 30 Tagen nichts gesehen. Geben Sie einen Wert ein, um darauf einen Alarm einzurichten.",
+    "fieldMissing": "Stream {stream} hat noch kein Feld {field}. Kostenalarme können nur auf Felder eingegrenzt werden, die im Stream vorhanden sind.",
     "limit": "Limit (USD)",
     "period": "Zeitraum",
     "periods": {
@@ -34645,14 +34663,14 @@
     "valueScope": "{scope} = {value} · pro {period} · {stream}",
     "spentOf": "{spent} / {limit} · {pct} %",
     "spentEach": "{limit} je · {over} von {keys} über Budget · größter {largest}",
-    "destination": "Ziel",
+    "destination": "Benachrichtigen über",
     "destinationHelp": "Erhält beide Stufen: Warnung bei 80 %, kritisch bei 100 %. Ein Gateway-Webhook stoppt die Aufrufe bei kritisch.",
-    "folderDescription": "Budget-Alarme (Warnung bei 80 %, kritisch bei 100 %)",
-    "created": "Budget {name} erstellt: ein Alarm in KI-Budgets",
-    "updated": "Budget {name} aktualisiert",
-    "deleteTitle": "Budget {name} löschen?",
-    "deleteMessage": "Der zugehörige Alarm wird ebenfalls gelöscht, sodass ein Gateway, das darauf wartet, keine Signale mehr erhält. | Die zugehörigen {count} Alarme werden ebenfalls gelöscht, sodass ein Gateway, das darauf wartet, keine Signale mehr erhält.",
-    "deleted": "Budget {name} gelöscht"
+    "folderDescription": "Kostenalarme (Warnung bei 80 %, kritisch bei 100 %)",
+    "created": "Kostenalarm {name} erstellt",
+    "updated": "Kostenalarm {name} aktualisiert",
+    "deleteTitle": "Kostenalarm {name} löschen?",
+    "deleteMessage": "Ein Gateway, das darauf lauscht, empfängt keine Signale mehr. | Ein Gateway, das auf seine {count} Alarme lauscht, empfängt keine Signale mehr.",
+    "deleted": "Kostenalarm {name} gelöscht"
   },
   "releaseWatch": {
     "title": "Release-Überwachung · {agent} {version}",
@@ -34679,33 +34697,38 @@
     "unmute": "Stummschaltung aufheben"
   },
   "aiAlertPack": {
-    "open": "Schleifen und Fehler abfangen",
-    "title": "KI-Agent-Alarme installieren",
-    "subtitle": "Alarm-Paket ai-agents · liest die gen_ai-Spans des ausgewählten Streams",
+    "open": "KI-Agent-Alarme erstellen",
+    "title": "KI-Agent-Alarme erstellen",
+    "subtitle": "Liest die gen_ai-Spans des Streams, den Sie auswählen",
     "stream": "Trace-Stream",
     "noTraceStream": "Noch kein Trace-Stream. Senden Sie gen_ai-Spans an einen Trace-Stream und installieren Sie dann die Alarme, die ihn lesen.",
-    "destination": "Ziel",
+    "destination": "Benachrichtigen über",
     "noDestination": "Kein Ziel (später hinzufügen)",
-    "reliabilityRules": "Zuverlässigkeitsregeln · eine Zeile pro Trace, Agent und Tool",
-    "templates": "KI-Vorlagen · eine Zeile pro Agent, Modell oder Konfiguration",
+    "reliabilityRules": "Zuverlässigkeitsalarme · eine Zeile pro Trace, Agent und Tool",
+    "templates": "KI-Alarme · eine Zeile pro Agent, Modell oder Konfiguration",
     "runsNow": "Läuft sofort",
-    "install": "{n} Alarm installieren | {n} Alarme installieren",
-    "summary": "Fügt {n} Alarm zum Ordner {folder} hinzu. Die übrigen {waiting} warten auf ihre Daten und werden noch nicht installiert. | Fügt {n} Alarme zum Ordner {folder} hinzu. Die übrigen {waiting} warten auf ihre Daten und werden noch nicht installiert.",
-    "installed": "Installiert",
-    "allInstalled": "Alle installiert",
-    "skipped": "{n} ist bereits installiert und wird übersprungen. | {n} sind bereits installiert und werden übersprungen.",
-    "nothingToAdd": "Jeder Alarm, der laufen kann, ist bereits installiert. Die übrigen {waiting} warten auf ihre Daten.",
-    "folderDescription": "Alarme aus dem Paket ai-agents",
-    "installedAll": "{n} Alarm in {folder} installiert | {n} Alarme in {folder} installiert",
-    "installedSome": "{n} Alarm installiert. Nicht installiert: {failed} | {n} Alarme installiert. Nicht installiert: {failed}",
-    "installFailed": "Die Alarme konnten nicht installiert werden: {reason}",
+    "install": "{n} Alarm erstellen | {n} Alarme erstellen",
+    "summary": "Erstellt {n} Alarm im Ordner {folder}. Die übrigen {waiting} warten auf ihre Daten und werden noch nicht erstellt. | Erstellt {n} Alarme im Ordner {folder}. Die übrigen {waiting} warten auf ihre Daten und werden noch nicht erstellt.",
+    "installed": "Erstellt",
+    "allInstalled": "Alle erstellt",
+    "outdated": "Veraltet",
+    "update": "{n} Alarm aktualisieren | {n} Alarme aktualisieren",
+    "installAndUpdate": "{n} erstellen, {m} aktualisieren",
+    "updatedAll": "{n} Alarm aktualisiert | {n} Alarme aktualisiert",
+    "skipped": "{n} existiert bereits und wird übersprungen. | {n} existieren bereits und werden übersprungen.",
+    "nothingToAdd": "Jeder Alarm, der ausgeführt werden kann, existiert bereits. Die übrigen {waiting} warten auf ihre Daten.",
+    "folderDescription": "KI-Agent-Alarme",
+    "installedAll": "{n} Alarm in {folder} erstellt | {n} Alarme in {folder} erstellt",
+    "installedSome": "{n} Alarm erstellt. Nicht erstellt: {failed} | {n} Alarme erstellt. Nicht erstellt: {failed}",
+    "installFailed": "Die Alarme konnten nicht erstellt werden: {reason}",
     "waits": {
       "trustabl": "Wartet auf trustabl.*-Felder",
       "binding": "Wartet auf ein Binding-Ereignis",
       "scores": "Wartet auf Scores",
       "traceStream": "Wartet auf einen Trace-Stream",
       "evaluator": "Wartet auf Evaluator-Spans",
-      "perConfig": "Pro Konfiguration unter Qualität einrichten"
+      "perConfig": "Pro Konfiguration unter Qualität einrichten",
+      "scoreRules": "Wartet auf eine Score-Konfiguration mit Healthy-Regel"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -34746,11 +34769,11 @@
       },
       "scoreDrop": {
         "title": "Score-Abfall",
-        "when": "Die Healthy-Rate einer Score-Konfiguration fällt unter ihr Ziel"
+        "when": "Ein LLM-Judge bewertet mehr als 25 % der Läufe eines Tages als fehlgeschlagen (10+ Läufe)"
       },
       "evaluatorLag": {
         "title": "Evaluator-Verzögerung",
-        "when": "Scores treffen mehr als 10 Min. nach ihren Zielen ein (p95)"
+        "when": "Scores kommen mehr als 30 Min. nach ihren Zielen an (p95)"
       }
     }
   },
@@ -34758,7 +34781,6 @@
     "title": "{agent} bewerten",
     "titleAll": "Traces bewerten",
     "noStream": "Noch kein LLM-Trace-Stream in dieser Organisation. Senden Sie LLM-Traces und bewerten Sie sie dann hier.",
-    "subtitle": "Erstellt einen Scorer, eine Score-Konfiguration und einen gesampelten Job",
     "start": "Bewertung starten",
     "fullForm": "Vollständiges Job-Formular öffnen",
     "what": "Was geprüft werden soll",
@@ -34795,10 +34817,12 @@
   },
   "llmInsightsDrill": {
     "all": "Alle",
-    "searchPlaceholder": "Traces nach Span-Feldern filtern, z. B. gen_ai_response_model = 'claude-opus-5-5' and user_id = 'u_1', dann Enter drücken",
+    "searchPlaceholder": "Nach Span-Feld filtern, z. B. user_id = 'u_1'",
+    "searchRemoveClause": "{clause} entfernen",
     "searchApply": "Anwenden",
     "searchClear": "Filter löschen",
     "searchFailed": "Dieser Filter wurde nicht ausgeführt: {reason}",
+    "searchDottedField": "Kein Feld namens {field}. Verwenden Sie {name}.",
     "title": "{panel} · {series}",
     "window": "{from} bis {to}",
     "trace": "Trace",
@@ -34806,7 +34830,7 @@
     "duration": "Dauer",
     "empty": "Keine Traces entsprechen dieser Auswahl",
     "loadFailed": "Die passenden Traces konnten nicht geladen werden",
-    "capped": "Die neuesten {n} Traces werden angezeigt. Alle in Traces öffnen.",
+    "capped": "Neueste {n} · {window}",
     "filterToThis": "Insights darauf filtern"
   },
   "requestTimeline": {
@@ -34821,6 +34845,8 @@
     "selfModel": "Alles davon war der Modellaufruf.",
     "selfWork": "Die Zeit steckte im Schritt selbst, nicht in einem untergeordneten Span.",
     "sameSteps": "{count} identische Schritte, jeweils: {sentence}",
+    "sameStepsRange": "{count} {step}-Schritte dauerten {min} bis {max}.",
+    "sameStepsRangeOf": "{count} von {total} {step}-Schritten dauerten {min} bis {max}.",
     "logsAndMetrics": "Logs und Metriken",
     "locked": "Korrelierte Logs, Metriken und Pod-Status erfordern eine Enterprise-Lizenz.",
     "lanesEmpty": "Keine korrelierten Logs oder Metriken für diese Dienste.",
@@ -34901,10 +34927,8 @@
     "clientScoreTooltip": "Von Ihrem eigenen Code gemeldet (Client-Schlüssel {key}), auf der Skala dieser Score-Konfiguration und nach ihrer Health-Richtlinie bewertet."
   },
   "codeScorer": {
-    "typeDialogIntro": "Wählen Sie den Scorer-Typ. Alle drei sind vollwertige Optionen.",
     "typeTitle": "Code",
     "typeDescription": "Führen Sie eine kurze JavaScript-Funktion in OpenObserve aus. Kein Anbieter, keine Token-Kosten.",
-    "typeCta": "Code schreiben",
     "createTitle": "Neuer Code-Scorer",
     "editTitle": "Code-Scorer aktualisieren",
     "codeSection": "Code",
@@ -34998,7 +35022,6 @@
       }
     },
     "preview": {
-      "note": "Aktualisiert sich, wenn Sie Filter, Sampling oder Scorer ändern.",
       "estimating": "Kosten werden geschätzt…",
       "cannot": "Kosten können nicht geschätzt werden",
       "perDay": "≈ {amount} pro Tag"
@@ -35076,6 +35099,7 @@
       "partial": "teilweise",
       "unknown": "Kosten unbekannt",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "Teilweise Kosten. Kein Preis für {models}: {tokens} Tokens in dieser {scope} werden nicht gezählt.",
       "unknownTooltip": "Kosten unbekannt. Kein Preis für {models}: Keines der {tokens} Tokens in dieser {scope} hat Kosten.",
       "scopeSession": "Session",
@@ -35089,7 +35113,8 @@
       "unpricedTooltip": "Die Kosten sind eine Untergrenze: Für {tokens} Tokens auf {models} liegt kein Preis vor. Öffnen Sie den Tab „Ohne Preis“ in den LLM-Modellpreisen.",
       "pricedSinceTooltip": "Die Kosten sind eine Untergrenze: {tokens} Tokens auf {models} wurden vor dem Hinterlegen eines Preises erfasst und haben keine Kosten.",
       "unpricedWindow": "{tokens} ohne Preis in diesem Zeitraum",
-      "unpricedWindowTooltip": "{tokens} Tokens auf {models} haben in diesem Zeitraum keinen Preis. Diese Anzahl ignoriert die Filter, daher können die gefilterten Kosten sie enthalten oder auch nicht. Öffnen Sie die Registerkarte „Ohne Preis“ in der LLM-Modellpreisgestaltung."
+      "unpricedWindowTooltip": "{tokens} Tokens auf {models} haben in diesem Zeitraum keinen Preis. Diese Anzahl ignoriert die Filter, daher können die gefilterten Kosten sie enthalten oder auch nicht. Öffnen Sie die Registerkarte „Ohne Preis“ in der LLM-Modellpreisgestaltung.",
+      "addPricing": "Preise hinzufügen"
     },
     "health": {
       "title": "Datenzustand",

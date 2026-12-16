@@ -16,17 +16,22 @@
 /** What one _search_stream reply does to the rows held so far. */
 export type HitsStep = "append" | "replace" | "keep";
 
-/** Reads a _search_stream reply by reply: under streaming_aggs every batch with rows is the running answer, so it replaces, as in Logs. */
+/** Reads a _search_stream reply by reply: under streaming_aggs each partition carries the running answer, so it replaces. */
 export function createStreamingHits() {
   let streamingAggs = false;
+  let partitionOpen = false;
   return (response: any): HitsStep => {
     const content = response?.content;
     streamingAggs ||= !!(content?.streaming_aggs ?? content?.results?.streaming_aggs);
+    // Each partition sends one metadata reply, then its rows split into as many hits chunks as their size needs.
+    if (response?.type === "search_response_metadata") partitionOpen = true;
     if (response?.type !== "search_response_hits") return "keep";
     const batch = content?.results?.hits ?? content?.hits ?? [];
     // An empty batch under streaming_aggs means no change, so the last answer stays.
     if (!batch.length) return "keep";
-    return streamingAggs ? "replace" : "append";
+    if (!streamingAggs || !partitionOpen) return "append";
+    partitionOpen = false;
+    return "replace";
   };
 }
 
