@@ -23,7 +23,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         'promql-mode': language === 'promql',
         [queryEditorClass]: language === 'sql' || language === 'promql',
         'o2-fa': filterAssistList.on,
-        'o2-fa-list': filterAssistList.assisted,
         'o2-fa-entered': filterAssistList.entered,
         'o2-fa-ticks': filterAssistList.ticks,
       }"
@@ -671,7 +670,7 @@ export default defineComponent({
 
     let filterAssist: FilterAssist | null = null;
     let runQueryNow: (() => void) | null = null;
-    const filterAssistList = reactive({ on: false, assisted: false, entered: false, ticks: false });
+    const filterAssistList = reactive({ on: false, entered: false, ticks: false });
     const filterAssistFields = computed(() =>
       fieldEntriesOf(offeredKeywords.value, offeredSuggestions.value).map((entry) => {
         const name = String(entry.name ?? entry.label);
@@ -2788,10 +2787,6 @@ export default defineComponent({
 .logs-query-editor.o2-fa :deep(.lines-content) {
   overflow: visible !important;
   contain: size layout style !important;
-}
-/* Kind icons tell a filter list nothing; only a tick list keeps its check boxes. */
-.logs-query-editor.o2-fa-list:not(.o2-fa-ticks) :deep(.suggest-widget .suggest-icon) {
-  display: none !important;
 }
 /* Tick lists draw the Constant and EnumMember icons as ticked and empty check boxes (codicon \eab2 is the check).
    Other rows keep an empty slot of the same width, so every label starts in one column. */
