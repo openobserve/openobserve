@@ -16691,9 +16691,6 @@
         "equalWords": "Cada comprobación analiza el último {period}, igual que el tiempo entre comprobaciones: sin huecos ni solapamiento.",
         "gapsWords": "Cada comprobación analiza el último {period}, por lo que hay huecos de {minutes} entre comprobaciones."
       },
-      "header": {
-        "backToFolder": "Volver a las alertas en {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} de {alerts} alertas potenciales en las últimas 24 h fueron picos de una sola comprobación. ¿Alertar solo si dura al menos {minutes} min?",
         "keepFiring": "Se disparó, se despejó y se volvió a disparar en dos comprobaciones {count} vez en las últimas 24 h. ¿Mantener disparada durante {minutes} min para evitar el parpadeo? | Se disparó, se despejó y se volvió a disparar en dos comprobaciones {count} veces en las últimas 24 h. ¿Mantener disparada durante {minutes} min para evitar el parpadeo?",

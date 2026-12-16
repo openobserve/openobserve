@@ -16691,9 +16691,6 @@
         "equalWords": "Cada verificação analisa o último {period}, igual ao tempo entre verificações: sem lacunas, sem sobreposição.",
         "gapsWords": "Cada verificação analisa o último {period}, pelo que há lacunas de {minutes} entre verificações."
       },
-      "header": {
-        "backToFolder": "Voltar aos alertas em {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} de {alerts} alertas potenciais nas últimas 24 h foram picos de uma única verificação. Alertar apenas se durar pelo menos {minutes} min?",
         "keepFiring": "Disparou, resolveu e disparou novamente em duas verificações {count} vez nas últimas 24 h. Manter disparado durante {minutes} min para evitar oscilações? | Disparou, resolveu e disparou novamente em duas verificações {count} vezes nas últimas 24 h. Manter disparado durante {minutes} min para evitar oscilações?",

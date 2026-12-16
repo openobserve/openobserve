@@ -16691,9 +16691,6 @@
         "equalWords": "Elke controle bekijkt de laatste {period}, gelijk aan de tijd tussen controles: geen gaten, geen overlap.",
         "gapsWords": "Elke controle bekijkt de laatste {period}, dus er zijn gaten van {minutes} tussen controles."
       },
-      "header": {
-        "backToFolder": "Terug naar alarmen in {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} van de {alerts} potentiële alarmen in de laatste 24 u waren eenmalige pieken. Alleen alarmeren als het minstens {minutes} min aanhoudt?",
         "keepFiring": "Het ging af, herstelde en ging binnen twee controles weer af, {count} keer in de laatste 24 u. Afgaan {minutes} min aanhouden om flapperen te stoppen? | Het ging af, herstelde en ging binnen twee controles weer af, {count} keer in de laatste 24 u. Afgaan {minutes} min aanhouden om flapperen te stoppen?",

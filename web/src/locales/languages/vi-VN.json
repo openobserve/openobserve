@@ -16691,9 +16691,6 @@
         "equalWords": "Mỗi lần kiểm tra xem xét {period} gần nhất, bằng với khoảng thời gian giữa các lần kiểm tra: không có khoảng trống, không chồng lấn.",
         "gapsWords": "Mỗi lần kiểm tra xem xét {period} gần nhất, nên có khoảng trống {minutes} giữa các lần kiểm tra."
       },
-      "header": {
-        "backToFolder": "Quay lại cảnh báo trong {folder}"
-      },
       "suggest": {
         "holdFor": "Trong 24 giờ qua, {spikes}/{alerts} cảnh báo tiềm năng là đợt tăng đột biến chỉ trong một lần kiểm tra. Chỉ cảnh báo nếu nó kéo dài ít nhất {minutes} phút?",
         "keepFiring": "Nó đã kích hoạt, hết rồi kích hoạt lại trong vòng hai lần kiểm tra {count} lần trong 24 giờ qua. Giữ kích hoạt trong {minutes} phút để ngừng dao động? | Nó đã kích hoạt, hết rồi kích hoạt lại trong vòng hai lần kiểm tra {count} lần trong 24 giờ qua. Giữ kích hoạt trong {minutes} phút để ngừng dao động?",

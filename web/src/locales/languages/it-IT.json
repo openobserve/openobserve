@@ -16691,9 +16691,6 @@
         "equalWords": "Ogni controllo esamina gli ultimi {period}, pari all'intervallo tra un controllo e l'altro: nessuna lacuna, nessuna sovrapposizione.",
         "gapsWords": "Ogni controllo esamina gli ultimi {period}, quindi ci sono lacune di {minutes} tra un controllo e l'altro."
       },
-      "header": {
-        "backToFolder": "Torna agli avvisi in {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} su {alerts} avvisi potenziali nelle ultime 24 h erano picchi di un solo controllo. Generare l'avviso solo se dura almeno {minutes} min?",
         "keepFiring": "Si è attivato, è rientrato e si è attivato di nuovo entro due controlli {count} volta nelle ultime 24 h. Mantenere attivo per {minutes} min per evitare oscillazioni? | Si è attivato, è rientrato e si è attivato di nuovo entro due controlli {count} volte nelle ultime 24 h. Mantenere attivo per {minutes} min per evitare oscillazioni?",

@@ -16686,9 +16686,6 @@
         "equalWords": "每次檢查會查看最近 {period}，與檢查間隔相同：沒有缺口，也沒有重疊。",
         "gapsWords": "每次檢查會查看最近 {period}，因此檢查之間有 {minutes} 的缺口。"
       },
-      "header": {
-        "backToFolder": "返回 {folder} 中的警示"
-      },
       "suggest": {
         "holdFor": "過去 24 小時內，{alerts} 個可能警示中有 {spikes} 個是單次檢查的尖峰。只在持續至少 {minutes} 分鐘時才發出警示？",
         "keepFiring": "過去 24 小時內，它在兩次檢查內觸發、解除又再次觸發了 {count} 次。維持觸發 {minutes} 分鐘以停止抖動？ | 過去 24 小時內，它在兩次檢查內觸發、解除又再次觸發了 {count} 次。維持觸發 {minutes} 分鐘以停止抖動？",

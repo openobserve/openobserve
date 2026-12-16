@@ -16691,9 +16691,6 @@
         "equalWords": "Każde sprawdzenie obejmuje {period} wstecz, tyle samo co czas między sprawdzeniami: bez luk i bez nakładania.",
         "gapsWords": "Każde sprawdzenie obejmuje {period} wstecz, więc między sprawdzeniami występują luki po {minutes}."
       },
-      "header": {
-        "backToFolder": "Wróć do alertów w folderze {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} z {alerts} potencjalnych alertów w ciągu ostatnich 24 h to skoki widoczne tylko w jednym sprawdzeniu. Alertować tylko wtedy, gdy trwa co najmniej {minutes} min?",
         "keepFiring": "W ciągu ostatnich 24 h wyzwolił się, wygasł i ponownie wyzwolił w ciągu dwóch sprawdzeń {count} raz. Utrzymywać wyzwolenie przez {minutes} min, aby zatrzymać migotanie? | W ciągu ostatnich 24 h wyzwolił się, wygasł i ponownie wyzwolił w ciągu dwóch sprawdzeń {count} razy. Utrzymywać wyzwolenie przez {minutes} min, aby zatrzymać migotanie?",

@@ -16691,9 +16691,6 @@
         "equalWords": "Her denetim son {period} aralığına bakar; bu, denetimler arasındaki süreyle aynıdır: boşluk yok, çakışma yok.",
         "gapsWords": "Her denetim son {period} aralığına bakar, bu yüzden denetimler arasında {minutes} boşluk vardır."
       },
-      "header": {
-        "backToFolder": "{folder} içindeki uyarılara dön"
-      },
       "suggest": {
         "holdFor": "Son 24 saatte {alerts} olası uyarının {spikes} tanesi tek denetimlik sıçramaydı. Yalnızca en az {minutes} dk sürdüğünde mi uyarı verilsin?",
         "keepFiring": "Son 24 saat içinde iki denetim aralığında {count} kez tetiklendi, temizlendi ve tekrar tetiklendi. Dalgalanmayı durdurmak için {minutes} dk tetiklenmiş kalsın mı? | Son 24 saat içinde iki denetim aralığında {count} kez tetiklendi, temizlendi ve tekrar tetiklendi. Dalgalanmayı durdurmak için {minutes} dk tetiklenmiş kalsın mı?",

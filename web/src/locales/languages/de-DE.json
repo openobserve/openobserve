@@ -16691,9 +16691,6 @@
         "equalWords": "Jede Prüfung betrachtet den letzten {period}, genau wie der Abstand zwischen den Prüfungen: keine Lücken, keine Überlappung.",
         "gapsWords": "Jede Prüfung betrachtet den letzten {period}, daher gibt es Lücken von {minutes} zwischen den Prüfungen."
       },
-      "header": {
-        "backToFolder": "Zurück zu den Alarmen in {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} von {alerts} potenziellen Alarmen in den letzten 24 h waren Spitzen, die nur eine Prüfung lang auftraten. Nur alarmieren, wenn es mindestens {minutes} Min. anhält?",
         "keepFiring": "Er wurde ausgelöst, hat sich zurückgesetzt und wurde innerhalb von zwei Prüfungen erneut ausgelöst: {count} Mal in den letzten 24 h. {minutes} Min. weiter ausgelöst bleiben, um Flapping zu stoppen? | Er wurde ausgelöst, hat sich zurückgesetzt und wurde innerhalb von zwei Prüfungen erneut ausgelöst: {count} Mal in den letzten 24 h. {minutes} Min. weiter ausgelöst bleiben, um Flapping zu stoppen?",

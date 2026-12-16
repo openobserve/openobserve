@@ -16691,9 +16691,6 @@
         "equalWords": "Chaque vérification examine les dernières {period}, soit la même durée que l'intervalle entre les vérifications : aucune lacune, aucun chevauchement.",
         "gapsWords": "Chaque vérification examine les dernières {period}, il y a donc des lacunes de {minutes} entre les vérifications."
       },
-      "header": {
-        "backToFolder": "Retour aux alertes dans {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} sur {alerts} alertes potentielles au cours des dernières 24 h étaient des pics sur une seule vérification. Alerter uniquement si cela dure au moins {minutes} min ?",
         "keepFiring": "Elle s'est déclenchée, s'est rétablie puis s'est déclenchée à nouveau en l'espace de deux vérifications {count} fois au cours des dernières 24 h. Maintenir le déclenchement pendant {minutes} min pour arrêter les oscillations ? | Elle s'est déclenchée, s'est rétablie puis s'est déclenchée à nouveau en l'espace de deux vérifications {count} fois au cours des dernières 24 h. Maintenir le déclenchement pendant {minutes} min pour arrêter les oscillations ?",

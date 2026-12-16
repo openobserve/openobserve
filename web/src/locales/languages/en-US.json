@@ -16696,9 +16696,6 @@
         "equalWords": "Each check looks at the last {period}, the same as the time between checks: no gaps, no overlap.",
         "gapsWords": "Each check looks at the last {period}, so there are gaps of {minutes} between checks."
       },
-      "header": {
-        "backToFolder": "Back to alerts in {folder}"
-      },
       "suggest": {
         "holdFor": "{spikes} of {alerts} would-be alerts in the last 24 h were single-check spikes. Only alert if it lasts at least {minutes} min?",
         "keepFiring": "It fired, cleared and fired again within two checks {count} time in the last 24 h. Keep firing for {minutes} min to stop flapping? | It fired, cleared and fired again within two checks {count} times in the last 24 h. Keep firing for {minutes} min to stop flapping?",

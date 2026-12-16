@@ -16691,9 +16691,6 @@
         "equalWords": "每次检查查看最近 {period}，与检查间隔相同：无间隙、无重叠。",
         "gapsWords": "每次检查查看最近 {period}，因此检查之间存在 {minutes} 的间隙。"
       },
-      "header": {
-        "backToFolder": "返回 {folder} 中的告警"
-      },
       "suggest": {
         "holdFor": "过去 24 小时的 {alerts} 个潜在告警中，有 {spikes} 个是单次检查的尖峰。是否仅在持续至少 {minutes} 分钟时才告警？",
         "keepFiring": "它在过去 24 小时内于两次检查内触发、恢复并再次触发，共 {count} 次。保持触发 {minutes} 分钟以防止反复波动？ | 它在过去 24 小时内于两次检查内触发、恢复并再次触发，共 {count} 次。保持触发 {minutes} 分钟以防止反复波动？",

@@ -29,9 +29,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default [container-type:inline-size] shrink-0 border-b [container-name:topbar]"
           :back="{
             label: activeFolderName || t('alerts.header'),
-            ariaLabel: activeFolderName
-              ? t('alerts.form.header.backToFolder', { folder: activeFolderName })
-              : undefined,
             onClick: goBackToAlertsList,
             dataTest: 'add-alert-back-btn',
           }"
