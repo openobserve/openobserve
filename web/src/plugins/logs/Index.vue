@@ -23,16 +23,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="logs-page-container"
   >
     <h1 class="sr-only">{{ t("menu.search") }}</h1>
-    <OEmptyState
-      v-if="firstDataArrival && firstDataPanelFailed"
-      class="mx-2.5 mt-2.5 shrink-0"
-      size="block"
-      preset="load-error"
-      data-test="logs-first-data-load-error"
-      @action="firstDataPanelFailed = false"
-    />
     <FirstDataPanel
-      v-else-if="firstDataArrival"
+      v-if="firstDataArrival"
       signal="logs"
       variant="full"
       :arrived="firstDataArrival"
@@ -45,7 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="block"
       preset="load-error"
       data-test="logs-anomaly-origin-load-error"
-      @action="anomalyBannerFailed = false"
+      @action="retryPart('anomalyBanner')"
     />
     <AnomalyOriginBanner
       v-else-if="openedFromAnomaly"
@@ -191,7 +183,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         size="block"
                         preset="load-error"
                         data-test="logs-first-data-load-error"
-                        @action="firstDataPanelFailed = false"
+                        @action="retryPart('firstData')"
                       />
                       <FirstDataPanel
                         v-else
@@ -552,7 +544,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="block"
               preset="load-error"
               data-test="logs-visualize-load-error"
-              @action="visualizeFailed = false"
+              @action="retryPart('visualize')"
             />
             <VisualizeLogsQuery
               v-else-if="visualizeMounted"
@@ -899,7 +891,7 @@ import { featureState, streamTypeFeature } from "@/utils/featureGate";
 import { inheritedRetentionDays } from "@/utils/dataRetention";
 import { isUserDataStream } from "@/utils/internalStreams";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
-import { verifyOrganizationStatus, deepCopy } from "@/utils/zincutils";
+import { verifyOrganizationStatus, deepCopy, b64EncodeUnicode } from "@/utils/zincutils";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 import useLogs from "@/composables/useLogs";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
@@ -971,6 +963,7 @@ import { takeRecentLanding } from "@/utils/queryHistory/routes";
 import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
 import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
 import { parseAnomalyLink } from "@/utils/alerts/anomalyLinkParams";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
 import { buildConditionsFilter, type FieldFirstSearch } from "@/utils/logs/fieldFirstSearch";
@@ -1085,8 +1078,13 @@ const FirstDataPanel = defineAsyncComponent(
   () => import("@/components/ingestion/FirstDataPanel.vue"),
 );
 // The chart editor loads when Visualize is first opened; the blank chart box holds its place meanwhile.
+let visualizeLoaded = false;
 const VisualizeLogsQuery = defineAsyncComponent({
-  loader: () => import("@/plugins/logs/VisualizeLogsQuery.vue"),
+  loader: () =>
+    import("@/plugins/logs/VisualizeLogsQuery.vue").then((module) => {
+      visualizeLoaded = true;
+      return module;
+    }),
   loadingComponent: PanelChartPlaceholder,
   delay: 0,
 });
@@ -1479,17 +1477,32 @@ export default defineComponent({
     const firstDataPanelFailed = ref(false);
     const anomalyBannerFailed = ref(false);
     const visualizeFailed = ref(false);
+    const partRetry = lazyPartRetry();
     onErrorCaptured((_err, instance) => {
       const type = instance?.$.type;
       if (type === FirstDataPanel) firstDataPanelFailed.value = true;
       if (type === AnomalyOriginBanner) anomalyBannerFailed.value = true;
       if (type === VisualizeLogsQuery) {
         visualizeFailed.value = true;
-        // No chart will start a query, so end the run or the toolbar stays on Cancel.
+        // No chart will start a query, so the toolbar must go back from Cancel to Run.
         cancelFieldExtraction();
-        cancelPanelLoad();
       }
+      partRetry.failed(type);
     });
+    const retryPart = (part: "firstData" | "anomalyBanner" | "visualize") => {
+      if (part === "firstData") {
+        partRetry.retry(FirstDataPanel);
+        firstDataPanelFailed.value = false;
+      } else if (part === "anomalyBanner") {
+        partRetry.retry(AnomalyOriginBanner);
+        anomalyBannerFailed.value = false;
+      } else {
+        partRetry.retry(VisualizeLogsQuery);
+        visualizeFailed.value = false;
+        // The failure stopped the field extraction, so the view has no query until a new run.
+        void handleRunQueryFn();
+      }
+    };
     const openedFromAnomaly = computed(() => !!parseAnomalyLink(router.currentRoute.value.query));
     const visualizeChartData = ref({});
     // The Visualize view mounts on first entry (a deep link enters at once), then stays mounted so its chart is kept.
@@ -1610,6 +1623,11 @@ export default defineComponent({
         query.type === "rca_evidence_query"
       ) {
         delete query.type;
+      }
+      // The URL describes the last run; text typed since then would be lost with the page.
+      if (searchObj.data.query?.trim()) {
+        query.sql_mode = searchObj.meta.sqlMode;
+        query.query = b64EncodeUnicode(searchObj.data.query);
       }
       await router.replace({ query });
     };
@@ -4736,10 +4754,7 @@ export default defineComponent({
 
         await copyDashboardDataToVisualize();
 
-        if (visualizeFailed.value) {
-          cancelFieldExtraction();
-          cancelPanelLoad();
-        }
+        if (visualizeFailed.value) cancelFieldExtraction();
         // Don't clear fieldsExtractionLoading here - let the watcher handle it.
         // The watcher will clear it when:
         // 1. Trace IDs appear (API call started) - existing watcher at line ~2630
@@ -4763,7 +4778,11 @@ export default defineComponent({
     };
 
     // Listen to global cancelQuery event (fired by useCancelQuery composable)
-    const cancelPanelLoad = () => autoRun.cancelPanelLoad();
+    const cancelPanelLoad = () => {
+      autoRun.cancelPanelLoad();
+      // No chart listens for Cancel while its code downloads, so take its query away or it runs on arrival.
+      if (!visualizeLoaded) visualizeChartData.value = {};
+    };
     onMounted(() => {
       window.addEventListener("cancelQuery", cancelFieldExtraction);
       window.addEventListener("cancelQuery", cancelPanelLoad);
@@ -5294,6 +5313,7 @@ export default defineComponent({
       firstDataPanelFailed,
       anomalyBannerFailed,
       visualizeFailed,
+      retryPart,
       onFirstDataDetected,
       refreshData,
       setQuery,

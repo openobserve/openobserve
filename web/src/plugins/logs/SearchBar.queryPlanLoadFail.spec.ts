@@ -20,6 +20,11 @@ import store from "@/test/unit/helpers/store";
 import { createRouter, createMemoryHistory } from "vue-router";
 import SearchBar from "@/plugins/logs/SearchBar.vue";
 
+const showErrorNotification = vi.hoisted(() => vi.fn());
+vi.mock("@/composables/useNotifications", async (importOriginal) => {
+  const { default: original } = await importOriginal<any>();
+  return { default: () => ({ ...original(), showErrorNotification }) };
+});
 const chunk = vi.hoisted(() => ({ tries: 0 }));
 vi.mock("@/components/QueryPlanDialog.vue", () => {
   chunk.tries++;
@@ -78,5 +83,34 @@ describe("SearchBar - Explain query dialog that fails to load", () => {
     wrapper.vm.openExplainDialog();
     await vi.waitFor(() => expect(chunk.tries).toBeGreaterThan(tries));
     wrapper.unmount();
+  });
+
+  it("shows one error for two clicks, and none after the user left the page", async () => {
+    const errors = document.createElement("div");
+    const wrapper: any = mount(SearchBar, {
+      attachTo: document.body.appendChild(errors),
+      global: {
+        provide: { store },
+        plugins: [i18n, router],
+        stubs: { QueryEditor: true },
+        config: { errorHandler: vi.fn() },
+      },
+    });
+    wrapper.vm.searchObj.data.query = 'SELECT * FROM "app_logs"';
+    await flushPromises();
+    showErrorNotification.mockClear();
+
+    wrapper.vm.openExplainDialog();
+    wrapper.vm.openExplainDialog();
+    await vi.waitFor(() => expect(wrapper.vm.queryPlanMounted).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(showErrorNotification).toHaveBeenCalledTimes(1);
+
+    const tries = chunk.tries;
+    wrapper.vm.openExplainDialog();
+    wrapper.unmount();
+    await vi.waitFor(() => expect(chunk.tries).toBeGreaterThan(tries));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(showErrorNotification).toHaveBeenCalledTimes(1);
   });
 });

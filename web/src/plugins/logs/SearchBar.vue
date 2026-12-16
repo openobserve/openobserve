@@ -2696,6 +2696,7 @@ export default defineComponent({
     const showExplainDialog = ref(false);
     const queryPlanMounted = ref(false);
     const queryPlanDialogRef = ref(null);
+    onBeforeUnmount(() => (queryPlanMounted.value = false));
     const confirmDelete = ref(false);
     const confirmOverwrite = ref(false);
     const overwriteViewId = ref("");
@@ -5468,9 +5469,11 @@ export default defineComponent({
         // A failed chunk closes the dialog state and refocuses the menu once Vue has reported it; the next Explain retries.
         loadQueryPlanDialog().catch(() =>
           setTimeout(() => {
+            // A second click, or leaving the page, already dealt with this failure.
+            if (!queryPlanMounted.value) return;
             showExplainDialog.value = false;
             queryPlanMounted.value = false;
-            showErrorNotification(t("common.errorOccurred"));
+            showErrorNotification(t("emptyState.loadError.reloadPage"));
             document
               .querySelector<HTMLElement>('[data-test="logs-search-bar-more-options-btn"]')
               ?.focus();

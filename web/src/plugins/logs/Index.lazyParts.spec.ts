@@ -232,6 +232,14 @@ describe("Logs Index: anomaly deep link", { timeout: 30000 }, () => {
 
     expect(wrapper.findComponent({ name: "AnomalyOriginBanner" }).exists()).toBe(true);
     expect(wrapper.find('[data-test="logs-anomaly-origin-banner"]').exists()).toBe(true);
+
+    // The banner follows the address bar after the page opened.
+    await linkRouter.replace({ path: "/logs", query: {} });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AnomalyOriginBanner" }).exists()).toBe(false);
+    await linkRouter.replace({ path: "/logs", query: { from_anomaly: "an-2" } });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AnomalyOriginBanner" }).exists()).toBe(true);
     wrapper.unmount();
     vi.restoreAllMocks();
   });

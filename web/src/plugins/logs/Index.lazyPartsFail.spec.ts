@@ -27,6 +27,8 @@ import router from "@/test/unit/helpers/router";
 import { createRouter, createMemoryHistory } from "vue-router";
 
 const chunk = vi.hoisted(() => ({ fail: true }));
+const partRetry = vi.hoisted(() => ({ failed: vi.fn(), retry: vi.fn() }));
+vi.mock("@/utils/lazyPartRetry", () => ({ lazyPartRetry: () => partRetry }));
 
 vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
   if (chunk.fail) throw new Error("chunk failed");
@@ -141,6 +143,15 @@ describe("Logs Index: a lazy part that fails to load", { timeout: 30000 }, () =>
       expect(wrapper.find('[data-test="logs-visualize-load-error"]').exists()).toBe(true),
     );
     expect(loadingState.fieldsExtractionLoading).toBe(false);
+
+    // A second failure counts against the same part, which then reloads the page.
+    const retryButton =
+      '[data-test="logs-visualize-load-error"] [data-test="o2-empty-state-action-retry"]';
+    partRetry.failed.mockClear();
+    await wrapper.get(retryButton).trigger("click");
+    await vi.waitFor(() => expect(partRetry.failed).toHaveBeenCalled());
+    expect(partRetry.retry).toHaveBeenLastCalledWith(partRetry.failed.mock.calls[0][0]);
+    await vi.waitFor(() => expect(wrapper.find(retryButton).exists()).toBe(true));
     chunk.fail = false;
     await wrapper
       .get('[data-test="logs-visualize-load-error"] [data-test="o2-empty-state-action-retry"]')
