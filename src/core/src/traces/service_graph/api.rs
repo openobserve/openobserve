@@ -31,12 +31,14 @@ use config::meta::service_graph::{
 };
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::stream::StreamType;
+#[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::alerts::incident_links::view::{Listed, services_of};
 use serde::Deserialize;
 
 #[cfg(feature = "enterprise")]
 use super::v4::read::{Fetched, ReadBudget, ReadFilter, Source, TooManySeries};
 #[cfg(feature = "enterprise")]
-use crate::alerts::incident_links::{Listed, listed_in_window, overlay, services_of};
+use crate::alerts::incident_links::{listed_in_window, overlay};
 #[cfg(any(feature = "enterprise", test))]
 use crate::authz::{
     StreamAccessChecker, check_each,

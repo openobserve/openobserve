@@ -25,6 +25,7 @@ use config::meta::{
     promql::value::{InstantValue, Labels, LabelsExt, RangeValue, Sample, Value},
     service_graph::{
         EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
+        slices::{EdgeKey, EdgeSeries, EdgeSlices, Grid, SLICE_MICROS},
     },
 };
 use promql_service::search::CallerKind;
@@ -35,7 +36,6 @@ use super::{
         CLIENT_TYPE_USER, CLIENT_USER, REASON_AMBIGUOUS, REASON_CARDINALITY, REASON_IP_ONLY,
         REASON_NO_PEER,
     },
-    slices::{EdgeKey, EdgeSeries, EdgeSlices, Grid, SLICE_MICROS},
     writer::{
         LABEL_TRACE_STREAM, M_AGENT_INSTANCES, M_CLIENT_SECONDS, M_REQUEST_FAILED_TOTAL,
         M_REQUEST_TOTAL, M_SERVER_FAILED_TOTAL, M_SERVER_SECONDS, M_UNRESOLVED_TOTAL,

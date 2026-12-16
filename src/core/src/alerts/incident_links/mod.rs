@@ -15,11 +15,8 @@
 
 //! Links between incidents on services one call apart, drawn from the service graph's calls.
 
-mod evidence;
 mod job;
-mod linker;
-mod rules;
 mod view;
 
 pub use job::{LINK_INTERVAL_SECS, run_links};
-pub use view::{Listed, detail_links, listed_in_window, overlay, services_of};
+pub use view::{detail_links, listed_in_window, overlay};
