@@ -267,7 +267,7 @@ pub async fn organizations(
     tag = "Organizations",
     operation_id = "GetAllOrganizations",
     summary = "Get all organizations (meta only)",
-    description = "Lists organizations for authorized _meta operators. Enterprise returns names and identifiers. Cloud includes billing and trial details unless simple=true.",
+    description = "Lists organizations for _meta operators with Organizations List and Update in _meta (root or a _meta Admin when RBAC is off). Enterprise returns names and identifiers. Cloud includes billing and trial details unless simple=true.",
     security(
         ("Authorization"= [])
     ),
@@ -278,7 +278,7 @@ pub async fn organizations(
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(AdminOrganizationResponse)),
-        (status = 403, description = "The caller is neither the root user nor a member of '_meta'", content_type = "application/json", body = Object),
+        (status = 403, description = "The caller lacks Organizations Update in '_meta'", content_type = "application/json", body = Object),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "list"})), 
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -292,12 +292,11 @@ pub async fn all_organizations(
     if org_id != config::META_ORG_ID {
         return MetaHttpResponse::unauthorized("not authorized to access this resource");
     }
-    let allowed = is_root_user(&user_email.user_id)
-        || openobserve_core::users::get_user(Some(config::META_ORG_ID), &user_email.user_id)
-            .await
-            .is_some();
-    if !allowed {
-        return MetaHttpResponse::forbidden("Not allowed");
+    if let Err(res) = unavailable::require_permission(
+        may_read_all_organizations(&user_email.user_id).await,
+        "Listing all organizations needs Organizations Update in _meta",
+    ) {
+        return res;
     }
 
     let limit = query
@@ -1926,6 +1925,30 @@ async fn detailed_organizations(
     let org_response = AllOrganizationResponse { data: orgs };
 
     MetaHttpResponse::json(AdminOrganizationList::Detailed(org_response))
+}
+
+/// Cross-org reads need Organizations Update in `_meta` on top of the route's LIST.
+/// When OpenFGA does not decide, only root and a `_meta` Admin qualify.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn may_read_all_organizations(
+    user_id: &str,
+) -> Result<bool, unavailable::AuthzUnavailable> {
+    let ofga = o2_openfga::config::get_config();
+    if !ofga.enabled || (cfg!(feature = "cloud") && ofga.cloud_ofga_check_disabled) {
+        return Ok(openobserve_core::users::is_org_admin(config::META_ORG_ID, user_id).await);
+    }
+    try_check_permissions(
+        config::META_ORG_ID,
+        config::META_ORG_ID,
+        user_id,
+        "organizations",
+        "PUT",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await
 }
 
 /// Root, or an Admin of the org being deleted; the path org plays no part.

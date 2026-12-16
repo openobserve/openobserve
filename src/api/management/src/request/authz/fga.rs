@@ -344,7 +344,7 @@ pub async fn get_roles(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     if let Some(target) = query.target_org.as_deref() {
-        return list_target_org_roles(&org_id, target).await;
+        return list_target_org_roles(&org_id, target, &user_email.user_id).await;
     }
 
     let mut permitted;
@@ -1520,17 +1520,23 @@ fn hide_slack_unless_enabled<'a, 'b>(
 }
 
 #[cfg(feature = "enterprise")]
-async fn list_target_org_roles(org_id: &str, target: &str) -> Response {
+async fn list_target_org_roles(org_id: &str, target: &str, user_id: &str) -> Response {
     if org_id != config::META_ORG_ID {
         return MetaHttpResponse::forbidden(
             "Cross-organization roles can only be listed from _meta",
         );
     }
-    if target.trim().is_empty() || target.eq_ignore_ascii_case("global_rules") || target == ".*" {
-        return MetaHttpResponse::bad_request("A target organization is required");
-    }
     if !o2_openfga::config::get_config().enabled {
         return MetaHttpResponse::forbidden("RBAC is disabled");
+    }
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        crate::request::organization::org::may_read_all_organizations(user_id).await,
+        "Cross-organization roles need Organizations Update in _meta",
+    ) {
+        return res;
+    }
+    if target.trim().is_empty() || target.eq_ignore_ascii_case("global_rules") || target == ".*" {
+        return MetaHttpResponse::bad_request("A target organization is required");
     }
     match infra::table::organizations::get_status_uncached(target).await {
         Ok(Some(status)) if status != infra::coordinator::org_status::STATUS_DELETED => {}

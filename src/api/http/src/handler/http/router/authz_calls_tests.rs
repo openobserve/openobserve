@@ -140,7 +140,10 @@ async fn list_services_counts_the_route_check_with_handler_calls() {
 
     // The fake checker, OpenFGA config and route histogram are process-wide.
     if std::env::var_os(OPENFGA_CHILD).is_none() {
-        run_openfga_child("list_services_counts_the_route_check_with_handler_calls");
+        run_openfga_child(
+            "list_services_counts_the_route_check_with_handler_calls",
+            &[],
+        );
         return;
     }
 
@@ -207,7 +210,7 @@ async fn list_services_counts_the_route_check_with_handler_calls() {
 
 #[cfg(feature = "enterprise")]
 #[tokio::test]
-async fn quota_discovery_requires_meta_access_and_reads_the_selected_organization() {
+async fn quota_discovery_requires_list_and_organizations_update_in_meta() {
     use o2_openfga::{
         authorizer::test_support::{Reply, mock_openfga},
         config::{OFGA, OFGA_STORE_ID},
@@ -215,7 +218,8 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
 
     if std::env::var_os(OPENFGA_CHILD).is_none() {
         run_openfga_child(
-            "quota_discovery_requires_meta_access_and_reads_the_selected_organization",
+            "quota_discovery_requires_list_and_organizations_update_in_meta",
+            &[],
         );
         return;
     }
@@ -231,22 +235,28 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
         .unwrap();
     let operator = seed_user(config::META_ORG_ID, UserRole::User);
     let denied = seed_named_user("denied", config::META_ORG_ID, UserRole::User);
+    let list_only = seed_named_user("list_only", config::META_ORG_ID, UserRole::User);
+    let update_only = seed_named_user("update_only", config::META_ORG_ID, UserRole::User);
     let outsider = seed_user("TargetX", UserRole::User);
-    let operator_id = format!("user:{operator}");
-    let outsider_id = format!("user:{outsider}");
+    let grants = [
+        (operator.clone(), "LIST", "org:_all__meta"),
+        (operator.clone(), "LIST", "role:_all__meta"),
+        (operator.clone(), "PUT", "org:_all__meta"),
+        (list_only.clone(), "LIST", "org:_all__meta"),
+        (list_only.clone(), "LIST", "role:_all__meta"),
+        (update_only.clone(), "PUT", "org:_all__meta"),
+        (outsider.clone(), "LIST", "role:_all_TargetX"),
+        (outsider.clone(), "PUT", "org:_all_TargetX"),
+    ];
     let mock = mock_openfga(move |path, body| {
         if path.ends_with("/check") {
             let parsed: Value = serde_json::from_str(body).unwrap_or_default();
             let tuple = &parsed["tuple_key"];
-            let allowed = (tuple["user"] == operator_id
-                && tuple["relation"] == "LIST"
-                && matches!(
-                    tuple["object"].as_str(),
-                    Some("org:_all__meta" | "role:_all__meta")
-                ))
-                || (tuple["user"] == outsider_id
-                    && tuple["relation"] == "LIST"
-                    && tuple["object"] == "role:_all_TargetX");
+            let allowed = grants.iter().any(|(user, relation, object)| {
+                tuple["user"] == format!("user:{user}")
+                    && tuple["relation"] == *relation
+                    && tuple["object"] == *object
+            });
             return Reply::allowed(allowed);
         }
         if path.ends_with("/read") && body.contains("org:TargetX") {
@@ -288,11 +298,13 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
             "{path}: {}",
             response.status()
         );
-        assert_eq!(
-            get(&denied, path).await.unwrap().status(),
-            StatusCode::FORBIDDEN,
-            "{path}"
-        );
+        for user in [&denied, &list_only, &update_only] {
+            assert_eq!(
+                get(user, path).await.unwrap().status(),
+                StatusCode::FORBIDDEN,
+                "{user} {path}"
+            );
+        }
     }
     assert_eq!(
         get_in("TargetX", &outsider, "roles?target_org=_meta")
@@ -337,9 +349,54 @@ async fn quota_discovery_requires_meta_access_and_reads_the_selected_organizatio
 }
 
 #[cfg(feature = "enterprise")]
-fn run_openfga_child(test: &str) {
+#[tokio::test]
+async fn quota_discovery_without_rbac_admits_only_meta_admins() {
+    if std::env::var_os(OPENFGA_CHILD).is_none() {
+        run_openfga_child(
+            "quota_discovery_without_rbac_admits_only_meta_admins",
+            &[("O2_OPENFGA_ENABLED", "false")],
+        );
+        return;
+    }
+
+    meta_store().await;
+    for org in [config::META_ORG_ID, "TargetX"] {
+        organizations::add(org, org, OrganizationType::Custom)
+            .await
+            .unwrap();
+    }
+    let admin = seed_user(config::META_ORG_ID, UserRole::Admin);
+    let editor = seed_user(config::META_ORG_ID, UserRole::Editor);
+    let viewer = seed_user(config::META_ORG_ID, UserRole::Viewer);
+    let target_admin = seed_user("TargetX", UserRole::Admin);
+    let app = create_app_router(|_| Router::new());
+    let status = async |user: &str, path: &str| {
+        let credentials = BASE64_STANDARD.encode(format!("{user}:{PASSWORD}"));
+        let request = Request::get(format!("/api/{}/{path}", config::META_ORG_ID))
+            .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    };
+    let orgs = "organizations?simple=true";
+    assert_eq!(status(&admin, orgs).await, StatusCode::OK);
+    for user in [&editor, &viewer] {
+        assert_eq!(status(user, orgs).await, StatusCode::FORBIDDEN, "{user}");
+    }
+    assert!(matches!(
+        status(&target_admin, orgs).await,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ));
+    assert_eq!(
+        status(&admin, "roles?target_org=TargetX").await,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[cfg(feature = "enterprise")]
+fn run_openfga_child(test: &str, env: &[(&str, &str)]) {
     let dir = std::env::temp_dir().join(format!(
-        "o2-service-streams-authz-{}-{}",
+        "o2-authz-{test}-{}-{}",
         std::process::id(),
         now_micros()
     ));
@@ -363,6 +420,7 @@ fn run_openfga_child(test: &str) {
         .env("O2_OPENFGA_AUTH_METHOD", "")
         .env("O2_OPENFGA_LIST_AUTHZ_MODE", "on")
         .env("O2_CLOUD_OPENFGA_CHECK_DISABLED", "false")
+        .envs(env.iter().copied())
         .output();
     std::fs::remove_dir_all(&dir).unwrap();
     let output = output.unwrap();
