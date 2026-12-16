@@ -637,6 +637,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
 
             // A window is cached as one row per group, so the merge must not stop at memory limits.
             let input = merge_states(
+                &self.id,
                 node,
                 Arc::clone(&self.cache_point.final_aggregate),
                 self.target_partitions,

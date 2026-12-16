@@ -42,6 +42,7 @@ use super::{merge_phase::GroupedHashAggregateStream, no_grouping_merge_phase::Ag
 /// it ignores the DataFusion memory pool, so it never emits a group twice.
 #[derive(Debug)]
 pub struct AggregateStateMergeExec {
+    streaming_id: String,
     input: Arc<dyn ExecutionPlan>,
     /// Cache holding plan properties like equivalences, output partitioning etc.
     cache: Arc<PlanProperties>,
@@ -51,7 +52,11 @@ pub struct AggregateStateMergeExec {
 
 impl AggregateStateMergeExec {
     /// `aggregate` is the Final aggregate whose input schema `input` emits.
-    pub fn new(input: Arc<dyn ExecutionPlan>, aggregate: Arc<AggregateExec>) -> Self {
+    pub fn new(
+        streaming_id: String,
+        input: Arc<dyn ExecutionPlan>,
+        aggregate: Arc<AggregateExec>,
+    ) -> Self {
         // Merging keeps every group in its input partition, so the partitioning still holds.
         let mut eq_properties = input.equivalence_properties().clone();
         eq_properties.clear_orderings();
@@ -62,6 +67,7 @@ impl AggregateStateMergeExec {
             Boundedness::Bounded,
         ));
         Self {
+            streaming_id,
             input,
             cache,
             aggregate,
@@ -117,6 +123,7 @@ impl ExecutionPlan for AggregateStateMergeExec {
             );
         };
         Ok(Arc::new(Self::new(
+            self.streaming_id.clone(),
             Arc::clone(input),
             Arc::clone(&self.aggregate),
         )))
@@ -132,9 +139,14 @@ impl ExecutionPlan for AggregateStateMergeExec {
             baseline: BaselineMetrics::new(&self.metrics, partition),
             input_rows: MetricBuilder::new(&self.metrics).counter("input_rows", partition),
         };
-        let merged = stream::once(merge_partition(Arc::clone(&self.aggregate), input, metrics))
-            .map_ok(|batches| stream::iter(batches.into_iter().map(Ok)))
-            .try_flatten();
+        let merged = stream::once(merge_partition(
+            self.streaming_id.clone(),
+            Arc::clone(&self.aggregate),
+            input,
+            metrics,
+        ))
+        .map_ok(|batches| stream::iter(batches.into_iter().map(Ok)))
+        .try_flatten();
         Ok(Box::pin(RecordBatchStreamAdapter::new(
             self.input.schema(),
             merged,
@@ -158,6 +170,7 @@ struct MergeMetrics {
 
 /// Puts `input`'s states into one row per group across `partitions` hash partitions.
 pub fn merge_states(
+    streaming_id: &str,
     input: Arc<dyn ExecutionPlan>,
     aggregate: Arc<AggregateExec>,
     partitions: usize,
@@ -179,10 +192,15 @@ pub fn merge_states(
             Partitioning::Hash(keys, partitions),
         )?)
     };
-    Ok(Arc::new(AggregateStateMergeExec::new(input, aggregate)))
+    Ok(Arc::new(AggregateStateMergeExec::new(
+        streaming_id.to_string(),
+        input,
+        aggregate,
+    )))
 }
 
 async fn merge_partition(
+    streaming_id: String,
     aggregate: Arc<AggregateExec>,
     mut input: SendableRecordBatchStream,
     metrics: MergeMetrics,
@@ -219,7 +237,7 @@ async fn merge_partition(
         batch.record_output(&metrics.baseline);
     }
     log::info!(
-        "[AggregateStateMergeExec] merged {} rows into {} groups in {} ms",
+        "[streaming_id {streaming_id}] AggregateStateMergeExec merged {} rows into {} groups in {} ms",
         metrics.input_rows.value(),
         metrics.baseline.output_rows().value(),
         elapsed_compute.value() / 1_000_000,
@@ -299,7 +317,7 @@ mod tests {
             final_agg.input().schema(),
             None,
         )?;
-        let plan = merge_states(input, Arc::clone(final_agg), 3)?;
+        let plan = merge_states("test", input, Arc::clone(final_agg), 3)?;
         Ok((collect(Arc::clone(&plan), ctx.task_ctx()).await?, plan))
     }
 
