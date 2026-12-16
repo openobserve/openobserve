@@ -384,6 +384,10 @@ export const MODULE_COPY: Record<string, ModuleCopy> = {
     labelKey: "iam.modules.labels.ai_chat_share",
     descKey: "iam.modules.descriptions.ai_chat_share",
   },
+  ai_memory: {
+    labelKey: "iam.modules.labels.ai_memory",
+    descKey: "iam.modules.descriptions.ai_memory",
+  },
   ai_toolsets: {
     labelKey: "iam.modules.labels.ai_toolsets",
     descKey: "iam.modules.descriptions.ai_toolsets",

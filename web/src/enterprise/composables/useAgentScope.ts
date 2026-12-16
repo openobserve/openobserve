@@ -451,6 +451,9 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // With allOption, an "All" level matches every agent and the unset bucket is not offered.
   const levelMatches = (selected: string, value: string) =>
     (allOption && selected === ALL_AGENTS_VALUE) || selected === value;
+  // "All" envs scopes the picked agent across every env on every page.
+  const envMatches = (selected: string, value: string) =>
+    selected === ALL_AGENTS_VALUE || selected === value;
   // Version also starts on "All" without allOption: pinning one version may hit a sparse value that scans the whole stream.
   const withAll = (options: SelectOption[], allKey: string, always = false): SelectOption[] =>
     allOption
@@ -467,6 +470,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
       ? withAll(
           distinctOptions(agents.value.map(agentEnv), opts.t("traces.agentNoEnv")),
           "common.all",
+          true,
         )
       : [],
   );
@@ -474,7 +478,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // Each name carries its agent ids, so a name never hides which agent it is and a typed id still finds it.
   const agentNames = computed<SelectOption[]>(() => {
     if (!cascade) return [];
-    const inEnv = agents.value.filter((a) => levelMatches(selectedEnv.value, agentEnv(a)));
+    const inEnv = agents.value.filter((a) => envMatches(selectedEnv.value, agentEnv(a)));
     const idsByName = new Map<string, string[]>();
     for (const a of inEnv) {
       if (!a.id || a.id === a.name) continue;
@@ -496,7 +500,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
             agents.value
               .filter(
                 (a) =>
-                  levelMatches(selectedEnv.value, agentEnv(a)) &&
+                  envMatches(selectedEnv.value, agentEnv(a)) &&
                   levelMatches(selectedAgentName.value, a.name),
               )
               .map(agentVersion),
@@ -514,7 +518,9 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     }
     return agents.value.filter(
       (a) =>
-        agentEnv(a) === selectedEnv.value &&
+        (allOption
+          ? agentEnv(a) === selectedEnv.value
+          : envMatches(selectedEnv.value, agentEnv(a))) &&
         a.name === selectedAgentName.value &&
         (selectedVersion.value === ALL_AGENTS_VALUE || agentVersion(a) === selectedVersion.value),
     );
@@ -544,7 +550,9 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     const reconcile = () => {
       const envVals = envs.value.map((o) => o.value as string);
       if (!envVals.includes(selectedEnv.value)) {
-        selectedEnv.value = envVals.length ? envVals[0] : "";
+        // Pages open on the first real env; only a filter page (allOption) opens on "All".
+        selectedEnv.value =
+          (allOption ? envVals[0] : envVals.find((v) => v !== ALL_AGENTS_VALUE)) ?? "";
       }
       const nameVals = agentNames.value.map((o) => o.value as string);
       if (!nameVals.includes(selectedAgentName.value)) {
@@ -592,7 +600,8 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // still lands on the named agent rather than on the first one in the list.
   function selectAgentByScope(env: string, name: string, version: string, stream = ""): boolean {
     if (!cascade || (!env && !name && !version)) return false;
-    const envOk = (a: GenAiAgentListItem) => !env || agentEnv(a) === env;
+    const envOk = (a: GenAiAgentListItem) =>
+      !env || env === ALL_AGENTS_VALUE || agentEnv(a) === env;
     const nameOk = (a: GenAiAgentListItem) => !name || a.name === name;
     const match =
       agents.value.find(
@@ -601,7 +610,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
       agents.value.find((a) => envOk(a) && nameOk(a)) ??
       (name ? agents.value.find((a) => a.name === name) : undefined);
     if (!match) return false;
-    selectedEnv.value = agentEnv(match);
+    selectedEnv.value = env === ALL_AGENTS_VALUE ? env : agentEnv(match);
     selectedAgentName.value = match.name;
     // No version given, or one gone from this window, means every version.
     selectedVersion.value = version && agentVersion(match) === version ? version : ALL_AGENTS_VALUE;
@@ -628,10 +637,13 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     if (cascade) {
       const stream = selectedAgentStream.value || agentStreams.value[0]?.value;
       const rows = variantRows.value.filter((a) => a.source_stream === stream);
-      if (selectedVersion.value !== ALL_AGENTS_VALUE) return rows[0] ?? null;
+      // "All" envs: the env field carries ALL_AGENTS_VALUE so filters leave env open.
+      const anyEnv = !allOption && selectedEnv.value === ALL_AGENTS_VALUE;
+      const env = (row: GenAiAgentListItem) => (anyEnv ? { ...row, env: ALL_AGENTS_VALUE } : row);
+      if (selectedVersion.value !== ALL_AGENTS_VALUE) return rows[0] ? env(rows[0]) : null;
       // Every version: the newest row stands for the agent, with no version to filter on.
       const latest = [...rows].sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))[0];
-      return latest ? { ...latest, version: null } : null;
+      return latest ? { ...env(latest), version: null } : null;
     }
     // Single-dropdown mode (unchanged).
     if (allAgents && activeAgent.value === ALL_AGENTS_VALUE) return null;
