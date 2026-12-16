@@ -384,11 +384,12 @@ pub fn wrap_partial_reduce_for_aggregate(
         return Ok(input);
     }
 
-    // PartialReduce receives Partial's output, so group expressions must be
-    // simple Column refs into that schema rather than the original scan-level exprs.
+    // Partial output is already expanded per grouping set; re-applying the sets would
+    // double the subtotals, so merge on the group columns plus `__grouping_id` like Final.
     let partial_schema = input.schema();
     let group_exprs: Vec<(Arc<dyn PhysicalExpr>, String)> = agg
         .group_expr()
+        .as_final()
         .expr()
         .iter()
         .map(|(_, name)| {
@@ -399,19 +400,11 @@ pub fn wrap_partial_reduce_for_aggregate(
             ))
         })
         .collect::<Result<_>>()?;
-    // null_expr entries are schema-independent NULL literals used by GROUPING SETS
-    let null_exprs: Vec<(Arc<dyn PhysicalExpr>, String)> = agg.group_expr().null_expr().to_vec();
-    // Reuse the group-key Column refs as the hash-partition keys.
     let hash_exprs: Vec<Arc<dyn PhysicalExpr>> = group_exprs
         .iter()
         .map(|(expr, _)| Arc::clone(expr))
         .collect();
-    let new_group_by = PhysicalGroupBy::new(
-        group_exprs,
-        null_exprs,
-        agg.group_expr().groups().to_vec(),
-        !agg.group_expr().is_single(),
-    );
+    let new_group_by = PhysicalGroupBy::new_single(group_exprs);
     let reduce_input: Arc<dyn ExecutionPlan> = if !hash_exprs.is_empty() {
         let num_partitions = input.output_partitioning().partition_count();
         Arc::new(RepartitionExec::try_new(
@@ -531,8 +524,13 @@ impl<'n> TreeNodeVisitor<'n> for NewEmptyExecCountVisitor {
 #[cfg(test)]
 mod tests {
     use datafusion::{
-        arrow::datatypes::{DataType, Field, Schema},
+        arrow::{
+            array::{Int64Array, RecordBatch, StringArray},
+            datatypes::{DataType, Field, Schema},
+            util::pretty::pretty_format_batches,
+        },
         common::{JoinType, ScalarValue},
+        datasource::MemTable,
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         functions_aggregate::count::count_udaf,
         physical_expr::{
@@ -541,7 +539,7 @@ mod tests {
         },
         physical_optimizer::{PhysicalOptimizerRule, sanity_checker::check_plan_tree_sanity},
         physical_plan::{
-            displayable,
+            collect, displayable,
             empty::EmptyExec,
             expressions::{col, lit},
             sorts::sort::SortExec,
@@ -840,11 +838,9 @@ mod tests {
         Ok(())
     }
 
-    // Regression test: null_exprs (GROUPING SETS placeholders) must be carried over
-    // unchanged.  The original code remapped them to Column refs, which would replace
-    // the NULL sentinel with the actual column value during ROLLUP/CUBE aggregation.
+    // Re-expanding the sets in PartialReduce doubles subtotals and adds fake NULL groups.
     #[test]
-    fn test_wrap_partial_reduce_null_exprs_preserved_for_grouping_sets() -> Result<()> {
+    fn test_wrap_partial_reduce_grouping_sets_merge_on_grouping_id() -> Result<()> {
         let schema = Arc::new(Schema::new(vec![
             Field::new("a", DataType::Int64, false),
             Field::new("b", DataType::Utf8, false),
@@ -881,15 +877,16 @@ mod tests {
         let result_agg = result.downcast_ref::<AggregateExec>().unwrap();
         assert_eq!(*result_agg.mode(), AggregateMode::PartialReduce);
 
-        let null_exprs = result_agg.group_expr().null_expr();
-        assert_eq!(null_exprs.len(), 2);
-        // Both must still be Literal(NULL), NOT remapped to Column refs.
-        for (expr, _) in null_exprs {
-            assert!(
-                expr.is::<Literal>(),
-                "null_expr must remain a Literal, not be replaced with a Column ref"
-            );
-        }
+        let reduce_group_by = result_agg.group_expr();
+        assert!(!reduce_group_by.has_grouping_set());
+        assert!(reduce_group_by.null_expr().is_empty());
+        assert_eq!(reduce_group_by.groups(), &[vec![false; 3]]);
+        let names: Vec<&str> = reduce_group_by
+            .expr()
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "b", "__grouping_id"]);
         Ok(())
     }
 
@@ -1342,5 +1339,99 @@ mod tests {
                 }
             }
         }
+    }
+
+    async fn grouping_set_rows_with_partial_reduce(sql: &str) -> Vec<String> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("k", DataType::Utf8, false),
+            Field::new("v", DataType::Int64, false),
+        ]));
+        let batch = |k: Vec<&str>, v: Vec<i64>| {
+            RecordBatch::try_new(
+                Arc::clone(&schema),
+                vec![
+                    Arc::new(StringArray::from(k)),
+                    Arc::new(Int64Array::from(v)),
+                ],
+            )
+            .unwrap()
+        };
+        let partitions = vec![
+            vec![batch(vec!["a", "b"], vec![1, 2])],
+            vec![batch(vec!["c"], vec![4])],
+        ];
+        let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(2));
+        ctx.register_table(
+            "t",
+            Arc::new(MemTable::try_new(Arc::clone(&schema), partitions).unwrap()),
+        )
+        .unwrap();
+        let plan = ctx
+            .sql(sql)
+            .await
+            .unwrap()
+            .create_physical_plan()
+            .await
+            .unwrap();
+        let plan = plan
+            .transform_up(|node| match node.downcast_ref::<AggregateExec>() {
+                Some(agg) if agg.mode() == &AggregateMode::Partial => Ok(Transformed::yes(
+                    wrap_partial_reduce_for_aggregate(agg, Arc::clone(&node))?,
+                )),
+                _ => Ok(Transformed::no(node)),
+            })
+            .unwrap()
+            .data;
+        assert!(
+            displayable(plan.as_ref())
+                .indent(false)
+                .to_string()
+                .contains("PartialReduce")
+        );
+        let batches = collect(plan, ctx.task_ctx()).await.unwrap();
+        let mut rows: Vec<String> = pretty_format_batches(&batches)
+            .unwrap()
+            .to_string()
+            .lines()
+            .filter(|l| l.starts_with("| "))
+            .skip(1)
+            .map(String::from)
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    #[tokio::test]
+    async fn test_partial_reduce_rollup_keeps_one_total() {
+        let rows = grouping_set_rows_with_partial_reduce(
+            "SELECT k, count(*) AS c, sum(v) AS sv FROM t GROUP BY ROLLUP(k)",
+        )
+        .await;
+        assert_eq!(
+            rows,
+            vec![
+                "|   | 3 | 7  |",
+                "| a | 1 | 1  |",
+                "| b | 1 | 2  |",
+                "| c | 1 | 4  |",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_partial_reduce_grouping_sets_keep_subtotals() {
+        let rows = grouping_set_rows_with_partial_reduce(
+            "SELECT k, grouping(k) AS g, count(*) AS c FROM t GROUP BY GROUPING SETS ((), (k))",
+        )
+        .await;
+        assert_eq!(
+            rows,
+            vec![
+                "|   | 1 | 3 |",
+                "| a | 0 | 1 |",
+                "| b | 0 | 1 |",
+                "| c | 0 | 1 |",
+            ]
+        );
     }
 }
