@@ -43,6 +43,12 @@ export const RULE_OPERATORS = [
   "is_not_empty",
 ] as const;
 export type RuleOperator = (typeof RULE_OPERATORS)[number];
+type SymbolOperator = "=" | "!=" | ">" | ">=" | "<" | "<=";
+/** An operator shown by its translated name rather than its symbol. */
+export type WordOperator = Exclude<RuleOperator, SymbolOperator>;
+const SYMBOLS: readonly string[] = ["=", "!=", ">", ">=", "<", "<="];
+export const isWordOperator = (op: string): op is WordOperator =>
+  (RULE_OPERATORS as readonly string[]).includes(op) && !SYMBOLS.includes(op);
 
 const NO_VALUE: RuleOperator[] = ["is_null", "is_not_null", "is_empty", "is_not_empty"];
 const LIST: RuleOperator[] = ["in", "not_in"];

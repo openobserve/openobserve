@@ -51,13 +51,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="telemetry-advisor-rule-rerun"
               @click="rerun"
             >
-              {{ t("telemetryAdvisor.rule.runAgain") }}
+              {{
+                needsCondition
+                  ? t("telemetryAdvisor.rule.preview")
+                  : t("telemetryAdvisor.rule.runAgain")
+              }}
             </OButton>
           </template>
         </AdvisorConditionEditor>
       </section>
 
-      <div v-if="previewQuery.isPending.value" class="flex flex-col gap-3">
+      <OText v-if="needsCondition" variant="meta" as="p" data-test="telemetry-advisor-rule-write">{{
+        t("telemetryAdvisor.rule.writeConditionHelp")
+      }}</OText>
+      <div v-else-if="previewQuery.isPending.value" class="flex flex-col gap-3">
         <OSkeleton class="rounded-default h-16 w-full" />
         <OSkeleton class="rounded-default h-32 w-full" />
       </div>
@@ -251,7 +258,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ raw(preview.pipeline.not_offered) }}
             </OBanner>
-            <template v-else-if="preview.pipeline.kept_text || preview.pipeline.auto">
+            <template v-else-if="preview.pipeline.kept_condition || preview.pipeline.auto">
               <OBanner
                 v-if="preview.pipeline.auto"
                 variant="info"
@@ -268,29 +275,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       })
                 }}
               </OBanner>
-              <OText
-                v-else-if="preview.pipeline.auto_blocked"
-                variant="meta"
-                as="p"
-                data-test="telemetry-advisor-rule-pipeline-blocked"
-              >
-                {{ raw(preview.pipeline.auto_blocked) }}
-              </OText>
-              <OText variant="meta" as="p">{{
-                preview.pipeline.auto
-                  ? t("telemetryAdvisor.rule.pipelineAutoNote")
-                  : t("telemetryAdvisor.rule.pipelineNote")
+              <OText v-if="preview.pipeline.auto" variant="meta" as="p">{{
+                t("telemetryAdvisor.rule.pipelineAutoNote")
               }}</OText>
-              <OCodeBlock
-                :code="
-                  (preview.pipeline.auto
-                    ? (preview.pipeline.auto_text ?? preview.pipeline.kept_text)
-                    : preview.pipeline.kept_text) ?? ''
-                "
-                lang="sql"
-                copyable
-                data-test="telemetry-advisor-rule-kept"
-              />
+              <template v-else>
+                <OText
+                  v-if="preview.pipeline.auto_blocked"
+                  variant="meta"
+                  as="p"
+                  data-test="telemetry-advisor-rule-pipeline-blocked"
+                >
+                  {{ raw(preview.pipeline.auto_blocked) }}
+                </OText>
+                <OText variant="body" as="p">{{ t("telemetryAdvisor.rule.pipelineNote") }}</OText>
+                <OTable
+                  :data="keptTerms"
+                  :columns="keptColumns"
+                  row-key="key"
+                  :fill-height="false"
+                  pagination="none"
+                  :show-global-filter="false"
+                  data-test="telemetry-advisor-rule-kept"
+                />
+              </template>
             </template>
             <template v-else-if="preview.pipeline.vrl">
               <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.vrlNote") }}</OText>
@@ -323,7 +330,9 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useOrgId } from "@/composables/query";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import OTable from "@/lib/core/Table/OTable.vue";
+import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { formatBytes, formatCount, formatOrgTime } from "@/utils/formatters";
 import {
   serverMessage,
@@ -351,6 +360,7 @@ import {
   dropRequest,
   fromCondition,
   isComplete,
+  isWordOperator,
   toCondition,
   type EditableTerm,
 } from "./advisorRule";
@@ -386,7 +396,8 @@ watch(
   (next) => {
     if (!next) return;
     body.value = { target: next, keys: {} };
-    terms.value = fromCondition(next.condition);
+    const given = fromCondition(next.condition);
+    terms.value = given.length ? given : [{ column: "", operator: "=", value: "" }];
     path.value = "collector_manual";
     pathDefaulted.value = false;
     fleetReady.value = null;
@@ -396,9 +407,14 @@ watch(
   { immediate: true },
 );
 
+/** A rows rule opened without a condition waits for the user to write one. */
+const needsCondition = computed(
+  () => body.value?.target.kind === "rows" && !body.value.target.condition?.conditions.length,
+);
+
 const previewQuery = useQuery(() =>
   Object.assign(advisorRulePreviewQuery(orgId.value, body.value as PreviewBody), {
-    enabled: !!orgId.value && !!body.value && dropRequest.open,
+    enabled: !!orgId.value && !!body.value && dropRequest.open && !needsCondition.value,
     retry: false,
   }),
 );
@@ -549,6 +565,29 @@ const countLine = computed(() => {
       })
     : t("telemetryAdvisor.rule.countLineNoBytes", params);
 });
+type KeptTerm = { key: string; column: string; operator: I18nText; value: string };
+/** The terms of the condition node a hand-written pipeline needs; any one keeps a record. */
+const keptTerms = computed<KeptTerm[]>(() =>
+  (preview.value?.pipeline.kept_condition?.conditions ?? []).map((c, i) => ({
+    key: String(i),
+    column: c.column,
+    operator: isWordOperator(c.operator)
+      ? t(`telemetryAdvisor.rule.operators.${c.operator}`)
+      : raw(c.operator),
+    value: Array.isArray(c.value) ? c.value.join(", ") : String(c.value ?? ""),
+  })),
+);
+const keptColumns = computed<OTableColumnDef<KeptTerm>[]>(() => [
+  { id: "column", header: t("telemetryAdvisor.rule.field"), accessorKey: "column", size: 160 },
+  {
+    id: "operator",
+    header: t("telemetryAdvisor.rule.operator"),
+    accessorKey: "operator",
+    size: 160,
+  },
+  { id: "value", header: t("telemetryAdvisor.rule.value"), accessorKey: "value", size: 320 },
+]);
+
 const formatTime = (micros: number | null) => (micros ? formatOrgTime(micros / 1000) : "—");
 
 const title = computed(() =>
