@@ -177,13 +177,12 @@ fn slice_request(req: &Request, [start, end]: [i64; 2], size: i64, sql: Option<&
 }
 
 /// The adjusted interval of the first `histogram()`, read over the query's whole time range.
-fn full_range_histogram_interval(
-    query: &Query,
-) -> Result<Option<i64>, sqlparser::parser::ParserError> {
-    use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
+fn full_range_histogram_interval(query: &Query) -> Result<Option<i64>, Error> {
+    use sqlparser::ast::VisitMut;
 
     use crate::sql::{
         histogram::mentions_histogram,
+        parse_statement,
         visitor::histogram_interval::{
             HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
         },
@@ -194,11 +193,7 @@ fn full_range_histogram_interval(
     }
     let time_range = (query.start_time, query.end_time);
     let mut visitor = HistogramIntervalVisitor::new(time_range);
-    for mut stmt in Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)? {
-        if stmt.visit(&mut visitor).is_break() {
-            break;
-        }
-    }
+    let _ = parse_statement(&query.sql)?.visit(&mut visitor);
     Ok(visitor
         .interval
         .map(|interval| validate_and_adjust_histogram_interval(interval, time_range)))

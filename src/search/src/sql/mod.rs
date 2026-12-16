@@ -122,12 +122,7 @@ impl Sql {
     pub fn prepare_query(query: &mut Query) -> Result<(), Error> {
         histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)?;
         if query.track_total_hits {
-            let mut statement = Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)
-                .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?
-                .pop()
-                .ok_or_else(|| {
-                    Error::ErrorCode(ErrorCodes::SearchSQLNotValid("empty sql".to_string()))
-                })?;
+            let mut statement = parse_statement(&query.sql)?;
             let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
             query.sql = statement.to_string();
         }
@@ -176,12 +171,7 @@ impl Sql {
             total_schemas.insert(stream.clone(), Arc::new(SchemaCache::new(schema)));
         }
 
-        let mut statement = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
-            .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?
-            .pop()
-            .ok_or_else(|| {
-                Error::ErrorCode(ErrorCodes::SearchSQLNotValid("empty sql".to_string()))
-            })?;
+        let mut statement = parse_statement(&sql)?;
 
         // Search is read-only: reject non-SELECT (e.g. COPY ... TO) that could write files.
         if !is_read_only_sql_statement(&statement) {
@@ -372,6 +362,21 @@ impl std::fmt::Display for Sql {
     }
 }
 
+/// A search runs exactly one statement; several are refused instead of all but one dropped.
+pub fn parse_statement(sql: &str) -> Result<Statement, Error> {
+    let mut statements = Parser::parse_sql(&PostgreSqlDialect {}, sql)
+        .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?;
+
+    let reason = match statements.len() {
+        1 => return Ok(statements.remove(0)),
+        0 => "empty sql",
+        _ => "only one SQL statement is supported",
+    };
+    Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
+        reason.to_string(),
+    )))
+}
+
 /// The refusal for the first of `names` that `reader` may not search, worded by its owner.
 pub fn protected_stream_refusal<'a>(
     names: impl IntoIterator<Item = &'a str>,
@@ -527,6 +532,13 @@ mod tests {
         Sql::prepare_query(&mut query).unwrap();
         assert!(query.sql.contains("'+05:30'"), "{}", query.sql);
         assert_eq!(query.timezone.as_deref(), Some("+05:30"));
+    }
+
+    #[test]
+    fn parse_statement_takes_exactly_one_statement() {
+        assert!(parse_statement("SELECT a FROM t").is_ok());
+        assert!(parse_statement("").is_err());
+        assert!(parse_statement("SELECT a FROM t; SELECT b FROM u").is_err());
     }
 
     #[test]
