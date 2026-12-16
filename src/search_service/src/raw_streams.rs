@@ -16,6 +16,7 @@
 //! Which protected streams a search may read unredacted, resolved once where the request arrives.
 
 use config::meta::{search, stream::StreamType};
+use infra::errors::Error;
 
 use crate::input::SearchInput;
 
@@ -26,9 +27,12 @@ const RAW_READ_AUDIT_PATH: &str = "search/unredacted";
 /// How one user's permission to read protected streams unredacted is answered.
 #[cfg(feature = "enterprise")]
 trait RawAccess {
+    /// Why OpenFGA could not answer a raw-read Check.
+    type Unavailable;
+
     fn is_root(&self) -> bool;
     fn rbac_enabled(&self) -> bool;
-    async fn may_read_raw_logs(&self, stream: &str) -> bool;
+    async fn may_read_raw_logs(&self, stream: &str) -> Result<bool, Self::Unavailable>;
 }
 
 /// Answers [`RawAccess`] from the user cache and OpenFGA.
@@ -57,6 +61,8 @@ impl<'a> OpenFgaAccess<'a> {
 
 #[cfg(feature = "enterprise")]
 impl RawAccess for OpenFgaAccess<'_> {
+    type Unavailable = o2_openfga::authorizer::decision::Unavailable;
+
     fn is_root(&self) -> bool {
         db::user::is_root_user(self.user_id)
     }
@@ -65,17 +71,17 @@ impl RawAccess for OpenFgaAccess<'_> {
         o2_openfga::config::get_config().enabled
     }
 
-    async fn may_read_raw_logs(&self, stream: &str) -> bool {
+    async fn may_read_raw_logs(&self, stream: &str) -> Result<bool, Self::Unavailable> {
         use o2_openfga::meta::mapping::LOGS_UNREDACTED_KEY;
 
         let Some(role) = self.role.as_deref() else {
-            return false;
+            return Ok(false);
         };
         let object = format!(
             "{LOGS_UNREDACTED_KEY}:{}",
             config::utils::str::into_ofga_supported_format(stream)
         );
-        o2_openfga::authorizer::authz::is_allowed_fail_closed(
+        o2_openfga::authorizer::authz::try_is_allowed_fail_closed(
             self.org_id,
             self.user_id,
             "GET",
@@ -87,9 +93,9 @@ impl RawAccess for OpenFgaAccess<'_> {
 }
 
 /// Fills `input.raw_streams` unless a caller already did, and audits the raw reads it grants.
-pub(crate) async fn resolve_input(input: &mut SearchInput) {
+pub(crate) async fn resolve_input(input: &mut SearchInput) -> Result<(), Error> {
     if input.raw_streams.is_some() {
-        return;
+        return Ok(());
     }
     let raw = resolve_and_audit(
         &input.trace_id,
@@ -98,8 +104,9 @@ pub(crate) async fn resolve_input(input: &mut SearchInput) {
         input.user_id.as_deref(),
         &input.req.query.sql,
     )
-    .await;
+    .await?;
     input.raw_streams = Some(raw);
+    Ok(())
 }
 
 /// [`resolve`] for a request that returns data, so each raw stream it reads is audited.
@@ -109,30 +116,33 @@ pub async fn resolve_and_audit(
     stream_type: StreamType,
     user_id: Option<&str>,
     sql: &str,
-) -> search::RawStreams {
-    let raw = resolve(org_id, stream_type, sql, user_id).await;
+) -> Result<search::RawStreams, Error> {
+    let raw = resolve(org_id, stream_type, sql, user_id).await?;
     audit_raw_read(trace_id, org_id, user_id, &raw, sql);
-    raw
+    Ok(raw)
 }
 
-/// The protected streams `sql` reads that `user_id` may read unredacted. A stream that cannot
-/// be confirmed is left out, so the scanning node redacts it.
+/// The protected streams `sql` reads that `user_id` may read unredacted; a refused stream is
+/// left out so the scanning node redacts it, and an authorization outage is a 503.
 #[cfg(feature = "enterprise")]
 pub async fn resolve(
     org_id: &str,
     stream_type: StreamType,
     sql: &str,
     user_id: Option<&str>,
-) -> search::RawStreams {
+) -> Result<search::RawStreams, Error> {
     let Some(user_id) = user_id else {
-        return search::RawStreams::default();
+        return Ok(search::RawStreams::default());
     };
     let protected = protected_streams(org_id, stream_type, sql).await;
     if protected.is_empty() {
-        return search::RawStreams::default();
+        return Ok(search::RawStreams::default());
     }
     let access = OpenFgaAccess::load(org_id, user_id).await;
-    raw_for(&protected, &access).await
+    raw_for(&protected, &access).await.map_err(|e| {
+        log::warn!("[RAW_STREAMS] org {org_id}: raw-read check unavailable: {e}");
+        Error::ErrorCode(infra::errors::ErrorCodes::AuthzUnavailable(outage_label(e)))
+    })
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -141,37 +151,37 @@ pub async fn resolve(
     _stream_type: StreamType,
     _sql: &str,
     _user_id: Option<&str>,
-) -> search::RawStreams {
-    search::RawStreams::default()
+) -> Result<search::RawStreams, Error> {
+    Ok(search::RawStreams::default())
 }
 
 /// Whether `user_id` may read every protected stream `sql` reads unredacted. Stored results such
 /// as a search job's may hold raw values; protection that cannot be determined denies.
 #[cfg(feature = "enterprise")]
-pub async fn may_read_unredacted(
+pub async fn try_may_read_unredacted(
     org_id: &str,
     stream_type: StreamType,
     sql: &str,
     user_id: &str,
-) -> bool {
+) -> Result<bool, o2_openfga::authorizer::decision::Unavailable> {
     let Some(protected) = protected_streams_checked(org_id, stream_type, sql).await else {
-        return false;
+        return Ok(false);
     };
     if protected.is_empty() {
-        return true;
+        return Ok(true);
     }
     let access = OpenFgaAccess::load(org_id, user_id).await;
-    covers(&raw_for(&protected, &access).await, &protected)
+    raw_covers(&protected, &access).await
 }
 
 #[cfg(not(feature = "enterprise"))]
-pub async fn may_read_unredacted(
+pub async fn try_may_read_unredacted(
     _org_id: &str,
     _stream_type: StreamType,
     _sql: &str,
     _user_id: &str,
-) -> bool {
-    true
+) -> Result<bool, std::convert::Infallible> {
+    Ok(true)
 }
 
 /// Streams `sql` reads that carry search-time patterns, including ones whose patterns fail
@@ -212,33 +222,63 @@ async fn protected_streams_checked(
 
 /// Root reads every protected stream raw; anyone else only logs streams OpenFGA grants.
 #[cfg(feature = "enterprise")]
-async fn raw_for(
+async fn raw_for<A: RawAccess>(
     protected: &[(StreamType, String)],
-    access: &impl RawAccess,
-) -> search::RawStreams {
+    access: &A,
+) -> Result<search::RawStreams, A::Unavailable> {
     let mut raw = search::RawStreams::default();
     if access.is_root() {
         for (stype, name) in protected {
             raw.insert(*stype, name);
         }
-        return raw;
+        return Ok(raw);
     }
     if !access.rbac_enabled() {
-        return raw;
+        return Ok(raw);
     }
     for (stype, name) in protected {
-        if *stype == StreamType::Logs && access.may_read_raw_logs(name).await {
+        if *stype == StreamType::Logs && access.may_read_raw_logs(name).await? {
             raw.insert(*stype, name);
         }
     }
-    raw
+    Ok(raw)
 }
 
+/// Whether `access` reads every one of `protected` raw; a refusal wins over an outage.
 #[cfg(feature = "enterprise")]
-fn covers(raw: &search::RawStreams, protected: &[(StreamType, String)]) -> bool {
-    protected
-        .iter()
-        .all(|(stype, name)| raw.contains(*stype, name))
+async fn raw_covers<A: RawAccess>(
+    protected: &[(StreamType, String)],
+    access: &A,
+) -> Result<bool, A::Unavailable> {
+    if access.is_root() {
+        return Ok(true);
+    }
+    if !access.rbac_enabled() {
+        return Ok(protected.is_empty());
+    }
+    let mut outage = None;
+    for (stype, name) in protected {
+        if *stype != StreamType::Logs {
+            return Ok(false);
+        }
+        match access.may_read_raw_logs(name).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(err) => outage = outage.or(Some(err)),
+        }
+    }
+    outage.map_or(Ok(true), Err)
+}
+
+/// The reason label [`infra::errors::ErrorCodes::AuthzUnavailable`] carries to the HTTP layer.
+#[cfg(feature = "enterprise")]
+fn outage_label(err: o2_openfga::authorizer::decision::Unavailable) -> String {
+    use o2_openfga::authorizer::decision::Unavailable;
+
+    match err {
+        Unavailable::Server(status) => format!("server:{status}"),
+        other => other.as_str().to_string(),
+    }
 }
 
 /// Records each stream read unredacted; detached so the query never waits on the audit.
@@ -315,10 +355,13 @@ mod tests {
         root: bool,
         rbac: bool,
         granted: HashSet<&'static str>,
+        failing: HashSet<&'static str>,
     }
 
     #[cfg(feature = "enterprise")]
     impl RawAccess for Fake {
+        type Unavailable = &'static str;
+
         fn is_root(&self) -> bool {
             self.root
         }
@@ -327,8 +370,11 @@ mod tests {
             self.rbac
         }
 
-        async fn may_read_raw_logs(&self, stream: &str) -> bool {
-            self.granted.contains(stream)
+        async fn may_read_raw_logs(&self, stream: &str) -> Result<bool, &'static str> {
+            if self.failing.contains(stream) {
+                return Err("timeout");
+            }
+            Ok(self.granted.contains(stream))
         }
     }
 
@@ -347,20 +393,23 @@ mod tests {
             root: false,
             rbac: true,
             granted: granted.iter().copied().collect(),
+            failing: HashSet::new(),
         }
     }
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_single_stream_grant_opens_only_that_stream() {
-        let raw = raw_for(&protected(), &user(&["app"])).await;
+        let raw = raw_for(&protected(), &user(&["app"])).await.unwrap();
         assert_eq!(raw.to_vec(), vec!["logs/app".to_string()]);
     }
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_grant_on_every_stream_opens_only_logs() {
-        let raw = raw_for(&protected(), &user(&["app", "billing"])).await;
+        let raw = raw_for(&protected(), &user(&["app", "billing"]))
+            .await
+            .unwrap();
         assert!(raw.contains(StreamType::Logs, "app"));
         assert!(raw.contains(StreamType::Logs, "billing"));
         assert!(!raw.contains(StreamType::Traces, "app"));
@@ -369,7 +418,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn without_a_grant_everything_is_redacted() {
-        assert!(raw_for(&protected(), &user(&[])).await.is_empty());
+        assert!(raw_for(&protected(), &user(&[])).await.unwrap().is_empty());
     }
 
     #[cfg(feature = "enterprise")]
@@ -379,8 +428,9 @@ mod tests {
             root: true,
             rbac: false,
             granted: HashSet::new(),
+            failing: HashSet::new(),
         };
-        let raw = raw_for(&protected(), &root).await;
+        let raw = raw_for(&protected(), &root).await.unwrap();
         assert_eq!(raw.to_vec().len(), 3);
         assert!(raw.contains(StreamType::Traces, "app"));
     }
@@ -390,32 +440,57 @@ mod tests {
     async fn with_rbac_off_only_root_reads_raw() {
         let mut admin = user(&["app", "billing"]);
         admin.rbac = false;
-        assert!(raw_for(&protected(), &admin).await.is_empty());
+        assert!(raw_for(&protected(), &admin).await.unwrap().is_empty());
     }
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn stored_results_need_raw_access_to_every_protected_stream() {
-        let partial = raw_for(&protected(), &user(&["app", "billing"])).await;
-        assert!(!covers(&partial, &protected()));
+        let partial = raw_covers(&protected(), &user(&["app", "billing"])).await;
+        assert_eq!(partial, Ok(false));
         let root = Fake {
             root: true,
             rbac: true,
             granted: HashSet::new(),
+            failing: HashSet::new(),
         };
-        assert!(covers(&raw_for(&protected(), &root).await, &protected()));
+        assert_eq!(raw_covers(&protected(), &root).await, Ok(true));
         let logs_only = &protected()[..2];
-        assert!(covers(
-            &raw_for(logs_only, &user(&["app", "billing"])).await,
-            logs_only
-        ));
+        assert_eq!(
+            raw_covers(logs_only, &user(&["app", "billing"])).await,
+            Ok(true)
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_outage_on_a_raw_read_check_is_an_error_unless_a_refusal_decides() {
+        let logs_only = &protected()[..2];
+        let mut flaky = user(&["app"]);
+        flaky.failing.insert("billing");
+        assert_eq!(raw_covers(logs_only, &flaky).await, Err("timeout"));
+        let mut refused = user(&[]);
+        refused.failing.insert("billing");
+        assert_eq!(raw_covers(logs_only, &refused).await, Ok(false));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_outage_on_a_raw_read_check_fails_the_resolve_while_a_refusal_redacts() {
+        let logs_only = &protected()[..2];
+        let mut flaky = user(&["app"]);
+        flaky.failing.insert("billing");
+        assert_eq!(raw_for(logs_only, &flaky).await, Err("timeout"));
+        let raw = raw_for(logs_only, &user(&["app"])).await.unwrap();
+        assert!(!raw.contains(StreamType::Logs, "billing"));
+        assert!(raw.contains(StreamType::Logs, "app"));
     }
 
     #[tokio::test]
     async fn a_request_without_a_user_is_redacted() {
         let req = search::Request::new("SELECT * FROM app", 0, 1);
         let mut input = SearchInput::new("t", "org", StreamType::Logs, req);
-        resolve_input(&mut input).await;
+        resolve_input(&mut input).await.unwrap();
         assert_eq!(input.raw_streams, Some(search::RawStreams::default()));
     }
 
@@ -426,7 +501,7 @@ mod tests {
         let mut input = SearchInput::new("t", "org", StreamType::Logs, search::Request::default())
             .with_user_id(Some("root@x"))
             .with_raw_streams(given.clone());
-        resolve_input(&mut input).await;
+        resolve_input(&mut input).await.unwrap();
         assert_eq!(input.raw_streams, Some(given));
     }
 
@@ -443,5 +518,14 @@ mod tests {
             && a.response_meta.http_body == "SELECT * FROM app"
             && a.response_meta.trace_id.as_deref() == Some("trace-1")));
         assert!(raw_read_audits("t", "org", "bob@x", &Default::default(), "q").is_empty());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_outage_label_keeps_the_reason_and_the_server_status() {
+        use o2_openfga::authorizer::decision::Unavailable;
+
+        assert_eq!(outage_label(Unavailable::Timeout), "timeout");
+        assert_eq!(outage_label(Unavailable::Server(502)), "server:502");
     }
 }

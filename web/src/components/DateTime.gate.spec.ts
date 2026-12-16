@@ -415,6 +415,30 @@ describe("DateTime validity gate", () => {
     expect(el("date-time-gate-message")!.textContent).toContain("Start must be before end.");
   });
 
+  it("disables Apply and says why for an end equal to the start", async () => {
+    create({ autoApply: false, queryRangeRestrictionInHour: 0 });
+    await openMenu(wrapper!);
+    await setAbsolute("2026/10/07 16:00:00", "2026/10/07 16:00:00");
+
+    expect(wrapper!.vm.gateReason).toBe("order");
+    expect(el<HTMLButtonElement>("date-time-apply-btn")!.disabled).toBe(true);
+    expect(el("date-time-gate-message")!.textContent).toContain("Start must be before end.");
+  });
+
+  it("keeps the applied range and its label when a selected time ends before it starts", async () => {
+    create({ autoApply: true, queryRangeRestrictionInHour: 0 });
+    await openMenu(wrapper!);
+    await setAbsolute("2026/10/07 16:00:00", "2026/10/07 18:00:00");
+    const applied = changes(wrapper!).length;
+
+    wrapper!.vm.selectedTime = { startTime: "16:00:00", endTime: "10:00:00" };
+    await flushPromises();
+
+    expect(changes(wrapper!).length).toBe(applied);
+    expect(wrapper!.vm.triggerLabel).toBe("2026/10/07 16:00:00 - 2026/10/07 18:00:00");
+    expect(el("date-time-gate-message")!.textContent).toContain("Start must be before end.");
+  });
+
   it("emits nothing for a reversed range on an auto host", async () => {
     create({ autoApply: true, queryRangeRestrictionInHour: 0 });
     await openMenu(wrapper!);

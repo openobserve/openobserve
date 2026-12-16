@@ -26,7 +26,7 @@ use crate::authz::{
     Denial, StreamAccessChecker, StreamAccessDenied,
     list::{
         AuthzUnavailable, OrgWideCheck, SITE_SECURITY_SOURCES, Scope, StreamSet, answer_in_mode,
-        security_sources_query, stream_outcomes_for_query,
+        security_sources_query, stream_outcomes_for_query, unavailable,
     },
 };
 
@@ -34,8 +34,13 @@ use crate::authz::{
 pub const INTEL_LIST_REFUSED: &str = "Threat-intel lists need the Security write permission";
 
 /// True when the user holds `method` on the org's `security` module; always true without RBAC.
-pub async fn security_allowed(org_id: &str, user_id: &str, method: &str) -> bool {
-    crate::auth::check_permissions(
+/// An OpenFGA outage is `Err`.
+pub async fn try_security_allowed(
+    org_id: &str,
+    user_id: &str,
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
+    crate::auth::try_check_permissions(
         org_id, org_id, user_id, "security", method, None, true, false, false,
     )
     .await
@@ -47,10 +52,15 @@ pub fn security_licensed() -> bool {
 }
 
 /// Security read covers a logs stream someone chose as a Security source, without a stream grant.
-pub async fn security_source_readable(org_id: &str, user_id: &str, stream_name: &str) -> bool {
+/// An OpenFGA outage is `Err`.
+pub async fn try_security_source_readable(
+    org_id: &str,
+    user_id: &str,
+    stream_name: &str,
+) -> Result<bool, AuthzUnavailable> {
     let licensed = security_licensed();
     if !licensed {
-        return false;
+        return Ok(false);
     }
     let settings =
         infra::schema::get_settings(org_id, stream_name, config::meta::stream::StreamType::Logs)
@@ -59,34 +69,33 @@ pub async fn security_source_readable(org_id: &str, user_id: &str, stream_name: 
         licensed,
         settings.as_ref().and_then(|s| s.security.as_ref()),
     ) {
-        return false;
+        return Ok(false);
     }
-    security_allowed(org_id, user_id, "GET").await
+    try_security_allowed(org_id, user_id, "GET").await
 }
 
 /// Drops the stream denials Security read covers, so only streams outside the sources remain.
+/// An outage on a Security check keeps the stream denied as unanswered, never admitted.
 pub async fn admit_security_sources(
     user_id: &str,
     denied: StreamAccessDenied,
 ) -> Result<(), StreamAccessDenied> {
-    let mut left = Vec::with_capacity(denied.denials.len());
+    let mut left = StreamAccessDenied::refused(Vec::with_capacity(denied.denials.len()));
     for denial in denied.denials {
-        let covered = match &denial {
-            Denial::Stream(s) => {
-                s.stream_type == config::meta::stream::StreamType::Logs
-                    && security_source_readable(&s.org_id, user_id, &s.name).await
-            }
-            _ => false,
-        };
-        if !covered {
-            left.push(denial);
+        match security_covers(user_id, &denial).await {
+            Ok(true) => {}
+            Ok(false) => left.denials.push(denial),
+            Err(err) => left.unanswered.push((denial, err)),
         }
     }
-    if left.is_empty() {
-        Ok(())
-    } else {
-        Err(StreamAccessDenied { denials: left })
+    for (denial, outage) in denied.unanswered {
+        match security_covers(user_id, &denial).await {
+            Ok(true) => {}
+            Ok(false) => left.unanswered.push((denial, outage)),
+            Err(err) => left.unanswered.push((denial, err)),
+        }
     }
+    if left.is_empty() { Ok(()) } else { Err(left) }
 }
 
 pub async fn admit_security_sources_once(
@@ -113,7 +122,7 @@ pub async fn admit_security_sources_once(
 /// The Security Sources answer for the streams `scope` shows: stream grants first, then Security
 /// admission for the streams they deny. An error fails it only on a stream it still hides.
 pub async fn readable_sources_in_mode<
-    LF: Future<Output = Option<StreamSet>>,
+    LF: Future<Output = Result<Option<StreamSet>, AuthzUnavailable>>,
     SF: Future<Output = Result<HashSet<String>, AuthzUnavailable>>,
 >(
     checker: &dyn StreamAccessChecker,
@@ -124,13 +133,26 @@ pub async fn readable_sources_in_mode<
     legacy: impl FnOnce(StreamSet) -> LF,
     admit: impl FnOnce(Vec<String>) -> SF,
 ) -> Result<Option<StreamSet>, AuthzUnavailable> {
+    // Every mode that runs the legacy answer also serves it, so its outage fails the request.
+    let legacy_outage = std::sync::Mutex::new(None);
     let (readable, _) = answer_in_mode(
         checker,
         SITE_SECURITY_SOURCES,
         user_id,
         requested,
         scope,
-        legacy,
+        |requested| {
+            let answer = legacy(requested);
+            let legacy_outage = &legacy_outage;
+            async move {
+                answer.await.unwrap_or_else(|err| {
+                    *legacy_outage
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(err);
+                    Some(StreamSet::new())
+                })
+            }
+        },
         |requested| async move {
             let query = security_sources_query(org_id, user_id);
             let (mut readable, denials, answers) =
@@ -157,24 +179,31 @@ pub async fn readable_sources_in_mode<
         },
     )
     .await?;
-    Ok(readable)
+    let legacy_outage = legacy_outage
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match legacy_outage {
+        Some(err) => Err(unavailable(SITE_SECURITY_SOURCES, err)),
+        None => Ok(readable),
+    }
 }
 
 /// A threat-intel list write (`POST`) or delete (`DELETE`) also needs that Security grant.
-pub async fn intel_list_write_allowed(
+/// An OpenFGA outage is `Err`.
+pub async fn try_intel_list_write_allowed(
     org_id: &str,
     user_id: &str,
     table: &str,
     method: &str,
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     if !is_intel_list(table) {
-        return true;
+        return Ok(true);
     }
-    if !security_allowed(org_id, user_id, method).await {
-        return false;
+    if !try_security_allowed(org_id, user_id, method).await? {
+        return Ok(false);
     }
     audit::mark();
-    true
+    Ok(true)
 }
 
 /// [`admit_security_sources_once`] with the license and each stream's setting supplied.
@@ -210,6 +239,15 @@ pub async fn admit_security_sources_once_with<F: Future<Output = Option<Security
         admitted.clear();
     }
     Ok(admitted)
+}
+
+async fn security_covers(user_id: &str, denial: &Denial) -> Result<bool, AuthzUnavailable> {
+    match denial {
+        Denial::Stream(s) if s.stream_type == config::meta::stream::StreamType::Logs => {
+            try_security_source_readable(&s.org_id, user_id, &s.name).await
+        }
+        _ => Ok(false),
+    }
 }
 
 fn source_admitted(
@@ -483,7 +521,13 @@ mod tests {
     #[tokio::test]
     async fn test_only_intel_lists_need_the_security_grant() {
         let stranger = format!("{}@example.com", config::ider::ksuid());
-        assert!(intel_list_write_allowed("org", &stranger, "geo_lookup", "POST").await);
-        assert!(!intel_list_write_allowed("org", &stranger, "ioc_bad_ips", "POST").await);
+        assert_eq!(
+            try_intel_list_write_allowed("org", &stranger, "geo_lookup", "POST").await,
+            Ok(true)
+        );
+        assert_eq!(
+            try_intel_list_write_allowed("org", &stranger, "ioc_bad_ips", "POST").await,
+            Ok(false)
+        );
     }
 }

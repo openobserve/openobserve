@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { escapeRegExp } from "lodash-es";
+import { gt } from "@/types/i18n";
 import { CUSTOM_VALUE, SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { escapeSingleQuotes, splitQuotedString } from "@/utils/zincutils";
 import {
@@ -123,6 +124,19 @@ export type PromVariableQuery =
 export interface PromSeriesResult {
   metric?: Record<string, string>;
   value?: [number | string, string];
+}
+
+interface QueryVariableErrorFields {
+  content?: { error_detail?: unknown; message?: unknown };
+  response?: { data?: { error_detail?: unknown; error?: unknown; message?: unknown } };
+  error_detail?: unknown;
+  error?: unknown;
+  message?: unknown;
+}
+
+/** A Prometheus HTTP API answer as axios returns it. */
+export interface PromApiResponse {
+  data?: { status?: string; data?: unknown };
 }
 
 const LABEL_NAME_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -739,4 +753,32 @@ export const formatPromSeries = (series: PromSeriesResult): string => {
   const [timestamp, value] = series?.value ?? [];
   const timestampMs = Math.round(Number(timestamp) * 1000);
   return `${name}{${labelText}} ${value ?? ""} ${Number.isFinite(timestampMs) ? timestampMs : ""}`.trim();
+};
+
+/** Pulls the readable message out of a stream error, a server error body or an axios error. */
+export const getQueryVariableErrorMessage = (thrown: unknown): string => {
+  const error = thrown as QueryVariableErrorFields | null | undefined;
+  const candidates = [
+    error?.content?.error_detail,
+    error?.content?.message,
+    error?.response?.data?.error_detail,
+    error?.response?.data?.error,
+    error?.response?.data?.message,
+    error?.error_detail,
+    error?.error,
+    error?.message,
+  ];
+  const message = candidates.find(
+    (value): value is string => typeof value === "string" && value.trim() !== "",
+  );
+  return message ?? gt("dashboard.queryVariable.unknownError");
+};
+
+/** The values of a Prometheus API answer; a non-success status throws its message. */
+export const promValues = (response: PromApiResponse): unknown[] => {
+  const body = response?.data;
+  if (body?.status && body.status !== "success") {
+    throw new Error(getQueryVariableErrorMessage(body));
+  }
+  return Array.isArray(body?.data) ? body.data : [];
 };

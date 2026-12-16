@@ -102,7 +102,9 @@ test.describe('Composite alerts — live preview', {
     await expect(steps).toHaveCount(3);
     await expect(steps.nth(0)).toContainText(a.name);
     await expect(steps.nth(1)).toContainText(b.name);
-    await expect(steps.nth(2)).toContainText('A && B');
+    // The preview spells operators as words since 083f0a41f1 (operatorWord), as the builder does.
+    await expect(steps.nth(2)).toContainText('A AND B');
+    await pm.compositeAlertsPage.expectPreviewResultOfAnd('A AND B');
   });
 
   test('D2 · a never-evaluated child raises its warning', async ({ page }) => {
@@ -194,7 +196,7 @@ test.describe('Composite alerts — live preview', {
     // The component turns a thrown request into a synthetic invalid preview
     // rather than leaving the last good result on screen.
     await expect(pm.compositeAlertsPage.previewError('validation_unavailable')).toBeVisible();
-    await expect(pm.compositeAlertsPage.save()).toBeDisabled();
+    await pm.compositeAlertsPage.expectSaveHeldWithReason(pm.compositeAlertsPage.previewError('validation_unavailable'));
   });
 
   test('D8 · a slow validation never overwrites a newer one', async ({ page }) => {

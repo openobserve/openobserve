@@ -63,7 +63,7 @@ use futures::{StreamExt, future::join_all};
 #[cfg(feature = "enterprise")]
 use o2_openfga::config::get_config as get_openfga_config;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::auth::try_check_permissions;
 #[cfg(feature = "enterprise")]
 use openobserve_core::db_monitoring::chains;
 use openobserve_core::db_monitoring::{

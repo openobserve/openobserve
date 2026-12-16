@@ -60,7 +60,8 @@
       "alerts-ui-operations.spec.js",
       "alerts-vrl-encoding.spec.js",
       "alertsPagination.spec.js",
-      "list-quick-filter-cards.spec.js"
+      "list-quick-filter-cards.spec.js",
+      "alerts-list-tag-filter.spec.js"
     ],
     "disabled": [
       {
@@ -76,6 +77,24 @@
         "reason": ""
       }
     ]
+  },
+  {
+    "testfolder": "Alerts-Form",
+    "_comment": "The sectioned Add Alert form (#17703): sections, chips, dry runs, library drawer, Edit JSON, Logs entry point and one real delivery. alerts-form-library-anomaly-ent.spec.js runs only through the ENT overlay.",
+    "actual_folder": "Alerts",
+    "group": "Alerts",
+    "browser": "chrome",
+    "paths": [
+      "web/src/plugins/logs/**"
+    ],
+    "run_files": [
+      "alerts-form-dry-run.spec.js",
+      "alerts-form-edit-json.spec.js",
+      "alerts-form-flows.spec.js",
+      "alerts-form-library-drawer.spec.js",
+      "alerts-form-sections.spec.js"
+    ],
+    "disabled": []
   },
   {
     "testfolder": "Dashboards-Charts",
@@ -108,6 +127,7 @@
       "dashboard-config-legends.spec.js",
       "dashboard-config-line-style.spec.js",
       "dashboard-config-markline.spec.js",
+      "dashboard-config-tooltip-time-format.spec.js",
       "dashboard-config-unit-locale.spec.js",
       "dashboard-legends-copy.spec.js",
       "dashboard-multi-y-axis.spec.js",
@@ -417,7 +437,8 @@
       "logspage.spec.js",
       "logsquickmode.spec.js",
       "searchPatternsMultiStream.spec.js",
-      "streamsExploreLogsTypePersistence.spec.js"
+      "streamsExploreLogsTypePersistence.spec.js",
+      "logsDefaultStreamPreselect.spec.js"
     ],
     "disabled": [
       {
@@ -698,7 +719,8 @@
       "enrichment.spec.js",
       "schema.spec.js",
       "first-event-status.spec.js",
-      "ingestion-setup-card-tracing.spec.js"
+      "ingestion-setup-card-tracing.spec.js",
+      "ingestion-network-devices.spec.js"
     ],
     "disabled": []
   },
@@ -760,7 +782,8 @@
       "diagnosis.spec.js",
       "first-event.spec.js",
       "legacy-pages.spec.js",
-      "token-picker.spec.js"
+      "token-picker.spec.js",
+      "empty-org-first-run.spec.js"
     ],
     "disabled": []
   },

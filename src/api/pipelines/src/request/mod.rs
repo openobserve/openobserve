@@ -38,14 +38,14 @@ pub(crate) async fn allowed(
     object_type: &str,
     target: Target<'_>,
     method: &str,
-) -> bool {
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     #[cfg(test)]
     if let Some(allowed) = tests::granted(user_id, object_type, target, method) {
-        return allowed;
+        return Ok(allowed);
     }
     match target {
         Target::One(id) => {
-            openobserve_core::auth::check_permissions(
+            openobserve_core::auth::try_check_permissions(
                 id,
                 org_id,
                 user_id,
@@ -59,7 +59,7 @@ pub(crate) async fn allowed(
             .await
         }
         Target::All => {
-            openobserve_core::auth::check_permissions(
+            openobserve_core::auth::try_check_permissions(
                 org_id,
                 org_id,
                 user_id,

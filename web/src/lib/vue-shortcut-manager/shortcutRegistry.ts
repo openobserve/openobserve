@@ -155,6 +155,7 @@ export const SHORTCUT_MODULES: ShortcutModule[] = [
     titleKey: "shortcuts.modules.alerts",
     pages: [
       "shortcuts.pages.alerts",
+      "createStarter.shortcuts.page",
       "shortcuts.pages.alertDestinations",
       "shortcuts.pages.alertSources",
       "shortcuts.pages.alertTemplates",
@@ -719,6 +720,20 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         id: "alertsRowDelete",
         display: "del / ⌫",
         descriptionKey: "shortcuts.actions.tableRowDelete",
+      },
+    ],
+  },
+
+  // ── New-item starter (open popover only) ────────────────────────────────
+  {
+    pageKey: "createStarter.shortcuts.page",
+    scope: "create-starter",
+    shortcuts: [
+      {
+        id: "createStarterSwitchPane",
+        keyForWindows: "ctrl+.",
+        keyForMac: "meta+.",
+        descriptionKey: "createStarter.shortcuts.switchPane",
       },
     ],
   },
