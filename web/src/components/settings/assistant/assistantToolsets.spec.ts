@@ -19,7 +19,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   agentNameOf,
-  clashingNames,
   hasToolsetHealth,
   healthOf,
   matchesToolset,
@@ -96,8 +95,15 @@ describe("assistantToolsets", () => {
     expect(parseToolsetRows([{ ...RAW[0], status: "ok" }])[0].health).toBeUndefined();
   });
 
-  it("flags both toolsets that reach the agent under one name", () => {
-    expect([...clashingNames(parseToolsetRows(RAW))]).toEqual(["my-tool"]);
+  it("keeps the server's rename flag and agent name, folding the name when it sends none", () => {
+    const rows = parseToolsetRows([
+      RAW[0],
+      { ...RAW[1], rename_needed: true, agent_name: "my-tool-type-1" },
+    ]);
+    expect(rows.map((row) => [row.agentName, row.renameNeeded])).toEqual([
+      ["my-tool", undefined],
+      ["my-tool-type-1", true],
+    ]);
   });
 
   it("searches the displayed kind label, name and description", () => {

@@ -5132,6 +5132,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "在组织内共享对话，并打开他人共享的对话。未授权前仅限管理员使用。",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "针对您自己的 LLM 应用的追踪、评估和提示词。并非 {product}。",
         "mcp": "通过 MCP 将外部 AI 客户端（{clients}）连接到此组织。"
@@ -5143,6 +5144,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "对话共享",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "工具集",
         "mcp": "MCP 访问"
       }
@@ -40515,7 +40517,7 @@
     "toolsets": {
       "add": "新建工具集",
       "clash": "名称冲突",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "操作",
         "kind": "类型",
@@ -40546,6 +40548,7 @@
         "maskValue": "保留的密钥会以 *** 发送。请输入真实值。",
         "mcpSection": "MCP 服务器",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "新建工具集",
         "reenterDestination": "保存更改后的 URL 前，请重新输入所有密钥。",
         "reenterRefused": "服务器因本次更改丢弃了已存储的密钥。请重新输入所有密钥，然后保存。",

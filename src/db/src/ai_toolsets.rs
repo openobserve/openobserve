@@ -72,12 +72,26 @@ pub fn put_message(row: &OrgToolset) -> Option<AiToolsetMessage> {
         created_at: row.created_at,
         updated_at: row.updated_at,
         region: row.origin_region.clone().unwrap_or_else(local_region),
+        previous_name: None,
     })
 }
 
 /// Publishes a toolset just created or updated here.
 pub async fn published_put(row: &OrgToolset) {
     if let Some(msg) = put_message(row) {
+        publish(&msg).await;
+    }
+}
+
+/// Publishes a toolset renamed here from `previous_name`, so other regions rename it in place.
+pub async fn published_rename(row: &OrgToolset, previous_name: &str) {
+    if let Some(mut msg) = put_message(row) {
+        if let AiToolsetMessage::Put {
+            previous_name: p, ..
+        } = &mut msg
+        {
+            *p = Some(previous_name.to_string());
+        }
         publish(&msg).await;
     }
 }
@@ -158,6 +172,7 @@ async fn apply_put(msg: AiToolsetMessage) -> Result<Applied> {
         created_at,
         updated_at,
         region,
+        previous_name,
     } = msg
     else {
         return Ok(Applied::Ignored);
@@ -172,7 +187,11 @@ async fn apply_put(msg: AiToolsetMessage) -> Result<Applied> {
         return Ok(Applied::Ignored);
     }
     for _ in 0..UPDATE_ATTEMPTS {
-        let Some(row) = local_row(&org, &key, &name).await? else {
+        let row = match local_row(&org, &key, &name).await? {
+            Some(row) => Some(row),
+            None => renamed_row(&org, previous_name.as_deref()).await?,
+        };
+        let Some(row) = row else {
             // The unique name can't be taken over, and a failed insert would be redelivered.
             if table::get_by_name(&org, &name)
                 .await?
@@ -278,6 +297,16 @@ async fn local_row(org: &str, key: &str, name: &str) -> Result<Option<OrgToolset
         log::warn!("[SUPER_CLUSTER:sync] org '{org}' has several toolsets named like '{key}'");
     }
     Ok(rows.pop())
+}
+
+/// The known-kind row a rename elsewhere replaced, by its exact old name.
+async fn renamed_row(org: &str, previous_name: Option<&str>) -> Result<Option<OrgToolset>> {
+    let Some(previous_name) = previous_name else {
+        return Ok(None);
+    };
+    Ok(table::get_by_name(org, previous_name)
+        .await?
+        .filter(has_known_kind))
 }
 
 fn delete_message(t: Tombstone) -> AiToolsetMessage {
@@ -560,6 +589,7 @@ mod tests {
             created_at: 1,
             updated_at: 10,
             region: "zz-1".into(),
+            previous_name: None,
         };
         assert_eq!(
             apply_replicated(received).await.unwrap(),
@@ -631,6 +661,7 @@ mod tests {
             created_at: 1,
             updated_at,
             region: "zz-1".into(),
+            previous_name: None,
         }
     }
 
@@ -754,6 +785,50 @@ mod tests {
             apply_replicated(put(&org, 50, json!({}))).await.unwrap(),
             Applied::Created
         );
+    }
+
+    #[tokio::test]
+    async fn a_renamed_put_renames_the_row_of_its_previous_name_in_place() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("r1_rename_{}", config::utils::time::now_micros());
+        let named = |at: i64, raw: &str, previous: Option<&str>| {
+            let mut msg = put(&org, at, json!({"url": "https://a", "headers": {"K": ""}}));
+            if let AiToolsetMessage::Put {
+                key,
+                name,
+                previous_name,
+                ..
+            } = &mut msg
+            {
+                *key = normalize_tool_name(raw);
+                *name = raw.to_string();
+                *previous_name = previous.map(str::to_string);
+            }
+            msg
+        };
+        let legacy = named(10, "DD", None);
+        assert_eq!(apply_replicated(legacy).await.unwrap(), Applied::Created);
+        let before = table::get_by_name(&org, "DD").await.unwrap().unwrap();
+        edit_here(&org, 11, |r| {
+            r.data = Some(r#"{"url":"https://a","headers":{"K":"mine"}}"#.into())
+        })
+        .await;
+        let renamed = named(20, "dd-eu", Some("DD"));
+        let applied = apply_replicated(renamed).await.unwrap();
+        assert!(matches!(applied, Applied::Replaced { .. }), "{applied:?}");
+        let rows = table::list(&org, ListFilter::default(), None)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].id.as_str(), rows[0].name.as_str()),
+            (before.id.as_str(), "dd-eu")
+        );
+        let data: serde_json::Value =
+            serde_json::from_str(rows[0].data.as_deref().unwrap()).unwrap();
+        assert_eq!(data["headers"]["K"], "mine", "the local secret stays");
     }
 
     #[test]

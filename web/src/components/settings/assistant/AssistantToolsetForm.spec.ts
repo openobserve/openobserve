@@ -345,6 +345,39 @@ describe("AssistantToolsetForm", () => {
     await save(w);
     expect(aiToolsets.update).toHaveBeenCalledTimes(1);
     expect(w.text()).not.toContain("Another toolset already reaches the assistant");
+    expect(
+      w.find('[data-test="ai-toolset-name-input"] input').attributes("disabled"),
+    ).toBeDefined();
+    expect(w.find('[data-test="ai-toolset-name-clash"]').exists()).toBe(false);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).not.toHaveProperty("name");
+  });
+
+  it("lets a colliding toolset be renamed, warns about its memory and sends the new name", async () => {
+    const flagged = {
+      ...STORED,
+      name: "My_Tool",
+      rename_needed: true,
+      agent_name: "my-tool-type-1",
+    };
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: flagged } as never);
+    const existing = [
+      { id: "ts_1", name: "My_Tool", agentName: "my-tool-type-1", renameNeeded: true },
+      { id: "ts_9", name: "my-tool", agentName: "my-tool" },
+    ];
+    const w = (wrapper = await mountForm({ editId: "ts_1", existing }));
+    expect(w.find('[data-test="ai-toolset-name-clash"]').text()).toBe("Name collision");
+    expect(w.find('[data-test="ai-toolset-agent-name"]').text()).toContain("my-tool-type-1");
+    expect(w.find('[data-test="ai-toolset-rename-warning"]').exists()).toBe(false);
+    const input = w.find('[data-test="ai-toolset-name-input"] input');
+    expect(input.attributes("disabled")).toBeUndefined();
+    await input.setValue("other-tool");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-agent-name"]').text()).toContain("other-tool");
+    expect(w.find('[data-test="ai-toolset-rename-warning"]').text()).toContain(
+      "Memories might need to be updated",
+    );
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toMatchObject({ name: "other-tool" });
   });
 
   it("offers no Keep current on a header refused for a changed URL, until the URL is put back", async () => {

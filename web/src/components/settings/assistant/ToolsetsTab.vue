@@ -140,12 +140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :saved-at="toolsetDrafts.savedAt(row.id)"
               :data-test="`ai-toolsets-${row.name}-draft-dot`"
             />
-            <AssistantToolsetStatus
-              v-if="!health"
-              :row="row"
-              :clash="clashes.has(row.agentName)"
-              tags-only
-            />
+            <AssistantToolsetStatus v-if="!health" :row="row" :clash="row.renameNeeded" tags-only />
             <template v-for="note in notesOf(row)" :key="note.kind">
               <span
                 class="inline-flex shrink-0"
@@ -178,7 +173,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :result="
               typeof tests[row.id] === 'object' ? (tests[row.id] as ToolsetTestOutcome) : undefined
             "
-            :clash="clashes.has(row.agentName)"
+            :clash="row.renameNeeded"
           />
         </template>
         <template #cell-last_used="{ row }">
@@ -254,7 +249,6 @@ import AssistantToolsetForm from "./AssistantToolsetForm.vue";
 import AssistantToolsetStatus, { type ToolsetTestOutcome } from "./AssistantToolsetStatus.vue";
 import {
   KIND_LABEL_KEYS,
-  clashingNames,
   hasToolsetHealth,
   matchesToolset,
   parseToolsetRows,
@@ -322,7 +316,6 @@ const view = reactive(useListViewState("ai-toolsets", { filterQuery: "", pageSiz
 const state = computed(() => readStateOf(list));
 const rows = computed(() => parseToolsetRows(list.data.value?.toolsets));
 const health = computed(() => hasToolsetHealth(rows.value));
-const clashes = computed(() => clashingNames(rows.value));
 // The server enforces the Toolsets permission; a refused write turns the page read-only.
 const writeForbidden = ref(false);
 const canEdit = computed(() => !writeForbidden.value && state.value !== "forbidden");
