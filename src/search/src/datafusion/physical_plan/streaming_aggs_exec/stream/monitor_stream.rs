@@ -82,10 +82,6 @@ impl MonitorStream {
         self.root_cache_buf.lock().append_data(record_batch);
     }
 
-    pub fn check_and_add_partition(&mut self) -> bool {
-        self.root_cache_buf.lock().check_and_add_partition()
-    }
-
     fn has_remote_partial_err(&self) -> bool {
         self.remote_partial_errs
             .iter()
@@ -94,7 +90,7 @@ impl MonitorStream {
 
     /// Counts this partition as done; the last one writes the window to the cache.
     fn finish_partition(&mut self) -> Result<()> {
-        let partition_done = self.check_and_add_partition();
+        let partition_done = self.root_cache_buf.lock().finish_partition();
         // A failed remote node ends its stream cleanly; keep its window query-local (_tmp)
         // so later windows of this query still add it, but no other query reuses it.
         let missing_remote_data = partition_done && self.has_remote_partial_err();
@@ -221,7 +217,7 @@ mod tests {
         ) = mpsc::channel(1);
 
         // Create a dummy cache buffer for MonitorStream
-        let cache_buf = Arc::new(parking_lot::Mutex::new(CacheBuf::new(1, 0)));
+        let cache_buf = Arc::new(parking_lot::Mutex::new(CacheBuf::new(1)));
 
         // Test MonitorStream::new
         let monitor_stream = MonitorStream::new(
@@ -243,7 +239,7 @@ mod tests {
     #[tokio::test]
     async fn test_failed_partition_does_not_complete_cache() {
         let schema = Arc::new(Schema::empty());
-        let cache = Arc::new(Mutex::new(CacheBuf::new(1, 0)));
+        let cache = Arc::new(Mutex::new(CacheBuf::new(1)));
         let input = Box::pin(RecordBatchStreamAdapter::new(
             schema.clone(),
             futures::stream::iter([Err(DataFusionError::Execution(
@@ -261,14 +257,15 @@ mod tests {
         );
         assert!(stream.next().await.unwrap().is_err());
         assert!(stream.next().await.is_none());
-        assert_eq!(cache.lock().cached_partition_num, 0);
+        // The failed partition was not counted, so the only partition is still pending.
+        assert!(cache.lock().finish_partition());
     }
 
     #[tokio::test]
     async fn test_remote_partial_err_keeps_window_query_local() {
         async fn run(label: &str, partial_err: &str) -> (String, String, String) {
             let schema = Arc::new(Schema::empty());
-            let cache = Arc::new(Mutex::new(CacheBuf::new(1, 0)));
+            let cache = Arc::new(Mutex::new(CacheBuf::new(1)));
             let id = format!("monitor_{label}_{}", config::ider::generate());
             let (start, end) = (0, 60_000_000);
             let dir = format!("org_t/logs/{id}/1");

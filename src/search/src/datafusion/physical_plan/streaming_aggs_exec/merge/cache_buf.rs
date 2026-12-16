@@ -20,16 +20,14 @@ use arrow::array::RecordBatch;
 /// Collects a window's states from every input partition until the last one finishes. The
 /// partitions hold disjoint, fully merged groups, so concatenating them is the window's state.
 pub(crate) struct CacheBuf {
-    pub(crate) total_partition_num: usize,
-    pub(crate) cached_partition_num: usize,
-    pub(crate) data: Vec<Arc<RecordBatch>>,
+    pending_partitions: usize,
+    data: Vec<Arc<RecordBatch>>,
 }
 
 impl CacheBuf {
-    pub(crate) fn new(total_partition_num: usize, cached_partition_num: usize) -> Self {
+    pub(crate) fn new(input_partitions: usize) -> Self {
         Self {
-            total_partition_num,
-            cached_partition_num,
+            pending_partitions: input_partitions,
             data: Vec::new(),
         }
     }
@@ -40,9 +38,10 @@ impl CacheBuf {
         }
     }
 
-    pub(crate) fn check_and_add_partition(&mut self) -> bool {
-        self.cached_partition_num += 1;
-        self.cached_partition_num >= self.total_partition_num
+    /// Returns whether the finished partition was the last one.
+    pub(crate) fn finish_partition(&mut self) -> bool {
+        self.pending_partitions = self.pending_partitions.saturating_sub(1);
+        self.pending_partitions == 0
     }
 
     pub(crate) fn take_data(&mut self) -> Vec<Arc<RecordBatch>> {

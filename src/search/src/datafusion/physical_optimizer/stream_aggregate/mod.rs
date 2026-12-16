@@ -647,9 +647,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
                 self.end_time,
                 cached_files,
                 input,
-                self.target_partitions,
                 *self.is_complete_cache_hit.lock(),
-                Arc::clone(&self.cache_point.final_aggregate),
                 self.overwrite_cache,
                 self.slice_only,
             )) as _;
