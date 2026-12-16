@@ -73,6 +73,12 @@ describe("llmAgentFilter", () => {
     expect(where).toContain("gen_ai_agent_version = '1.3.0'");
   });
 
+  it("leaves env open when the agent is scoped to All envs", () => {
+    const where = buildAgentTraceFilter({ ...agentWithId, env: ALL_AGENTS_VALUE }, "default");
+    expect(where).toContain("gen_ai_agent_name = 'support-agent'");
+    expect(where).not.toContain("gen_ai_agent_env");
+  });
+
   it("adds an env predicate when the agent has an env", () => {
     const where = buildAgentTraceFilter({ ...agentWithId, env: "production" }, "default");
     expect(where).toContain("gen_ai_agent_env = 'production'");

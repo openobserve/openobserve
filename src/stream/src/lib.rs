@@ -26,7 +26,8 @@ use common::meta::{
 #[cfg(feature = "enterprise")]
 use config::meta::stream::{PatternAssociation, UpdateSettingsWrapper};
 use config::{
-    META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config, is_local_disk_storage,
+    ALL_VALUES_COL_NAME, META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config,
+    is_local_disk_storage,
     meta::{
         promql,
         promql::get_metadata_from_schema as get_prom_metadata_from_schema,
@@ -539,7 +540,13 @@ pub async fn update_stream_settings(
     ) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
+    // `_all_values` is a derived FTS field, so turning it on is an FTS add
     if let Some(v) = new_settings.index_all_values {
+        if v && !settings.index_all_values {
+            settings
+                .index_fields_updated_at
+                .insert(ALL_VALUES_COL_NAME.to_string(), now_micros());
+        }
         settings.index_all_values = v;
     }
     if let Some(v) = new_settings.enable_log_patterns_extraction {

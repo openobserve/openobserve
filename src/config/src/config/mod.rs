@@ -3513,7 +3513,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_INDEX_ALL_MAX_VALUE_LENGTH",
         default = 0,
-        help = "Maximum length of a value in the index all feature."
+        help = "Maximum string length in bytes for _all_values (0 = unlimited). Longer strings are omitted entirely, even from full-text fields, so match_all may miss them."
     )]
     pub index_all_max_value_length: usize,
     #[env_config(

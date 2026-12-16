@@ -5132,6 +5132,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "Share chats inside the organization and open chats others shared. Admin-only until granted.",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "Tracing, evaluation and prompts for your own LLM applications. Not {product}.",
         "mcp": "Connect external AI clients ({clients}) to this organization through MCP."
@@ -5143,6 +5144,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Chat sharing",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "Toolsets",
         "mcp": "MCP access"
       }
@@ -20012,11 +20014,11 @@
       "matchAllEmpty": {
         "title": "No spans found",
         "description": "Nothing matched this query in the selected window. The stream may have no populated full-text fields, so match_all may have nothing to search.",
+        "descriptionNoMatch": "Nothing matched this query in the selected window. match_all searches full-text fields only, so the text may be in another field.",
         "searchOneField": "Search one field instead",
         "searchOneFieldDesc": "Runs {call}"
       },
       "strayKeyword": "The server ignores {word} between the stream name and WHERE. Remove it, or move the condition into the WHERE.",
-      "joinLongRange": "A JOIN over more than 1 hour can run out of memory. Narrow the time range if the query fails.",
       "partialResults": "The result was cut at the row limit, so some rows are missing. Add a LIMIT or narrow the query.",
       "allFieldsNote": "Fields outside the stream schema are stored in {column}. Use json_get_str({column}, 'field').",
       "maybeInAll": "This field may be stored in {column}"
@@ -20063,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "outer WHERE",
         "bothSidesWhere": "WHERE across both sides",
+        "rightWhere": "WHERE on the joined table",
         "join": "join"
       }
     },
@@ -40511,8 +40514,8 @@
     },
     "toolsets": {
       "add": "New toolset",
-      "clash": "Name clash",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clash": "Name collision",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "Actions",
         "kind": "Kind",
@@ -40543,6 +40546,7 @@
         "maskValue": "*** is how a kept secret is sent. Enter the real value.",
         "mcpSection": "MCP server",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "New toolset",
         "reenterDestination": "Enter every secret again before saving a changed URL.",
         "reenterRefused": "The server dropped the stored secrets for this change. Enter every secret again, then save.",
