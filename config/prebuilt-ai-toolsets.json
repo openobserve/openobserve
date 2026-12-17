@@ -1,5 +1,5 @@
 {
-  "revision": 5,
+  "revision": 6,
   "presets": [
     {
       "id": "datadog",
@@ -151,7 +151,11 @@
           "type": "oauth_authorization_code",
           "authorize_url": "https://github.com/login/oauth/authorize",
           "token_url": "https://github.com/login/oauth/access_token",
-          "scope": "repo"
+          "scope": "repo",
+          "error_codes": {
+            "bad_refresh_token": "reconnect_required",
+            "incorrect_client_credentials": "failed"
+          }
         }
       ],
       "help": "Enter the Authorization value as Bearer <token>. Use a fine-grained personal access token from a dedicated bot account, limited to the repositories Autobot should see: Contents, Metadata, Commit statuses, Checks, Actions and Pull requests read, Issues and Pull requests write. For GitHub Enterprise Cloud with data residency, set the host to copilot-api.<subdomain>.ghe.com. GitHub Enterprise Server has no hosted MCP endpoint. Copilot Business and Enterprise organizations must enable the \"MCP servers in Copilot\" policy. To connect with OAuth instead, register an OAuth App in GitHub (Settings, Developer settings) with the callback URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one), paste its client ID and secret, then Connect as a dedicated bot account. The URLs are for github.com; GHE.com customers should use the token method. The scope is repo, because OAuth Apps have no narrower scope for private repositories, so use the fine-grained token above to limit the repositories. Turn on expiring user tokens for the app: an access token then lasts 8 hours and OpenObserve renews it, and the refresh token lasts 6 months. If GitHub rejects the refresh token, the toolset shows \"Reconnect required\". Organizations that restrict OAuth Apps must approve it first.",
@@ -511,7 +515,12 @@
           "type": "oauth_authorization_code",
           "authorize_url": "https://slack.com/oauth/v2_user/authorize",
           "token_url": "https://slack.com/api/oauth.v2.user.access",
-          "scope": "search:read.public,search:read.users,channels:history,channels:read,users:read,chat:write"
+          "scope": "search:read.public,search:read.users,channels:history,channels:read,users:read,chat:write",
+          "error_codes": {
+            "invalid_refresh_token": "reconnect_required",
+            "invalid_client_id": "failed",
+            "bad_client_secret": "failed"
+          }
         }
       ],
       "help": "Slack's MCP server accepts only apps internal to your workspace or listed on the Slack Marketplace, so register an internal app in your own workspace. Give it the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and these user scopes: search:read.public, search:read.users, channels:history, channels:read, users:read, chat:write. Search and history cover public channels only; an approved message can still go to any conversation the connected user may post in. Turn on the Slack MCP server for the app, paste its client ID and secret, then Connect as a dedicated Slack user: the agent acts as that user for the whole organization.",
