@@ -624,6 +624,8 @@ export class ProfilesPage {
   async rowMenuAction(kind, position, action) {
     const prefix = await this.openRowMenu(kind, position);
     await this.page.locator(`[data-test="${prefix}-${action}"]`).click();
+    // The closing menu's popper layer swallows the next click until the menu is gone.
+    await expect(this.page.locator(`[data-test="${prefix}-copy"]`)).toBeHidden();
   }
 
   treeRow(position) {
