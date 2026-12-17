@@ -1905,19 +1905,6 @@ pub static TANTIVY_RESULT_CACHE_REREAD_MISS_TOTAL: Lazy<IntCounterVec> = Lazy::n
     .expect("Metric created")
 });
 
-pub static QUERY_AGGREGATION_CACHE_BYTES: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_bytes",
-            "Total number of aggregation cache bytes",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
 // metrics for generic bytes cache
 pub static BYTES_CACHE_MEMORY_SIZE: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
@@ -3887,9 +3874,6 @@ pub(crate) fn register(registry: &Registry) {
     registry
         .register(Box::new(PIPELINE_EXEC_BATCH_SIZE.clone()))
         .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_BYTES.clone()))
-        .expect("Metric registered");
 
     // metrics for tantivy result cache
     registry
@@ -4279,7 +4263,6 @@ mod tests {
         let _ = QUERY_PARQUET_METADATA_CACHE_GC_TIME.clone();
         let _ = QUERY_DISK_CACHE_HIT_COUNT.clone();
         let _ = QUERY_DISK_CACHE_MISS_COUNT.clone();
-        let _ = QUERY_AGGREGATION_CACHE_BYTES.clone();
     }
 
     #[test]
