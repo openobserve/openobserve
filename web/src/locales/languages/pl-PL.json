@@ -17058,6 +17058,7 @@
       "alsoMatch": "Dopasuj też {values}",
       "lead": "Co warto wiedzieć",
       "loading": {
+        "metric": "Odczytywanie etykiet {stream}.",
         "field": "Odczytywanie ostatnich zdarzeń w strumieniu {stream} w celu zasugerowania pola. Możesz też wybrać jedno teraz.",
         "label": "Odczytywanie ostatnich serii w strumieniu {stream} w celu zasugerowania etykiety. Możesz też wybrać jedną teraz.",
         "value": "Odczytywanie ostatnich wartości {field} w celu zasugerowania jednej. Możesz też wybrać jedną teraz."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "Najpierw wybierz pole i wartość w {row}",
         "waitsLabelValue": "Najpierw wybierz etykietę i wartość w {row}",
         "waitsValue": "Najpierw wybierz wartość w {row}",
+        "fieldsFailed": "Nie udało się wczytać etykiet {stream}. Wybierz ponownie {chip}, aby spróbować jeszcze raz.",
         "waitsMeasure": "Najpierw wybierz pole w {row}",
         "aggOfMeasure": "{agg} dla {measure}",
         "aggOfRate": "{agg} dla {metric} na sekundę"

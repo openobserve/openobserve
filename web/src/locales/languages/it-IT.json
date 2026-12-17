@@ -17058,6 +17058,7 @@
       "alsoMatch": "Abbina anche {values}",
       "lead": "Cosa sapere",
       "loading": {
+        "metric": "Lettura delle etichette di {stream}.",
         "field": "Lettura degli eventi recenti in {stream} per suggerire un campo. Puoi anche sceglierne uno ora.",
         "label": "Lettura delle serie recenti di {stream} per suggerire un'etichetta. Puoi anche sceglierne una ora.",
         "value": "Lettura dei valori recenti di {field} per suggerirne uno. Puoi anche sceglierne uno ora."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "Seleziona prima un campo e un valore in {row}",
         "waitsLabelValue": "Seleziona prima un'etichetta e un valore in {row}",
         "waitsValue": "Seleziona prima un valore in {row}",
+        "fieldsFailed": "Impossibile caricare le etichette di {stream}. Seleziona di nuovo {chip} per riprovare.",
         "waitsMeasure": "Seleziona prima un campo in {row}",
         "aggOfMeasure": "{agg} di {measure}",
         "aggOfRate": "{agg} di {metric} al secondo"

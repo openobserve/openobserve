@@ -17058,6 +17058,7 @@
       "alsoMatch": "Coincidir también con {values}",
       "lead": "Qué debes saber",
       "loading": {
+        "metric": "Leyendo las etiquetas de {stream}.",
         "field": "Leyendo eventos recientes en {stream} para sugerir un campo. También puedes elegir uno ahora.",
         "label": "Leyendo series recientes de {stream} para sugerir una etiqueta. También puedes elegir una ahora.",
         "value": "Leyendo valores recientes de {field} para sugerir uno. También puedes elegir uno ahora."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "Seleccione primero un campo y un valor en {row}",
         "waitsLabelValue": "Seleccione primero una etiqueta y un valor en {row}",
         "waitsValue": "Seleccione primero un valor en {row}",
+        "fieldsFailed": "No se pudieron cargar las etiquetas de {stream}. Selecciona {chip} de nuevo para reintentarlo.",
         "waitsMeasure": "Seleccione primero un campo en {row}",
         "aggOfMeasure": "{agg} de {measure}",
         "aggOfRate": "{agg} de {metric} por segundo"

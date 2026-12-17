@@ -17053,6 +17053,7 @@
       "alsoMatch": "也符合 {values}",
       "lead": "重點說明",
       "loading": {
+        "metric": "正在讀取 {stream} 的標籤。",
         "field": "正在讀取 {stream} 中的最近事件，以建議欄位。您現在也可以自行選擇。",
         "label": "正在讀取 {stream} 的最近序列，以建議標籤。您現在也可以自行選擇。",
         "value": "正在讀取 {field} 的最近值，以建議一個值。您現在也可以自行選擇。"
@@ -17079,6 +17080,7 @@
         "waitsFieldValue": "請先在 {row} 中選擇欄位和值",
         "waitsLabelValue": "請先在 {row} 中選擇標籤和值",
         "waitsValue": "請先在 {row} 中選擇值",
+        "fieldsFailed": "無法載入 {stream} 的標籤。請再次選擇 {chip} 重試。",
         "waitsMeasure": "請先在 {row} 中選擇欄位",
         "aggOfMeasure": "{measure} 的 {agg}",
         "aggOfRate": "每秒 {metric} 的 {agg}"

@@ -17058,6 +17058,7 @@
       "alsoMatch": "Cũng khớp {values}",
       "lead": "Những điều cần biết",
       "loading": {
+        "metric": "Đang đọc các nhãn của {stream}.",
         "field": "Đang đọc các sự kiện gần đây trong {stream} để gợi ý một trường. Bạn cũng có thể chọn một trường ngay bây giờ.",
         "label": "Đang đọc các chuỗi gần đây của {stream} để gợi ý một nhãn. Bạn cũng có thể chọn một nhãn ngay bây giờ.",
         "value": "Đang đọc các giá trị gần đây của {field} để gợi ý một giá trị. Bạn cũng có thể chọn một giá trị ngay bây giờ."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "Chọn một trường và giá trị trong {row} trước",
         "waitsLabelValue": "Chọn một nhãn và giá trị trong {row} trước",
         "waitsValue": "Chọn một giá trị trong {row} trước",
+        "fieldsFailed": "Không thể tải các nhãn của {stream}. Chọn lại {chip} để thử lại.",
         "waitsMeasure": "Chọn một trường trong {row} trước",
         "aggOfMeasure": "{agg} của {measure}",
         "aggOfRate": "{agg} của {metric} mỗi giây"

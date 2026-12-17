@@ -17058,6 +17058,7 @@
       "alsoMatch": "Match ook {values}",
       "lead": "Wat je moet weten",
       "loading": {
+        "metric": "Labels van {stream} worden gelezen.",
         "field": "Recente gebeurtenissen in {stream} lezen om een veld voor te stellen. Je kunt er nu ook een kiezen.",
         "label": "Recente reeksen van {stream} lezen om een label voor te stellen. Je kunt er nu ook een kiezen.",
         "value": "Recente waarden van {field} lezen om er een voor te stellen. Je kunt er nu ook een kiezen."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "Kies eerst een veld en waarde in {row}",
         "waitsLabelValue": "Kies eerst een label en waarde in {row}",
         "waitsValue": "Kies eerst een waarde in {row}",
+        "fieldsFailed": "De labels van {stream} konden niet worden geladen. Selecteer {chip} opnieuw om het nog eens te proberen.",
         "waitsMeasure": "Kies eerst een veld in {row}",
         "aggOfMeasure": "{agg} van {measure}",
         "aggOfRate": "{agg} van {metric} per seconde"
