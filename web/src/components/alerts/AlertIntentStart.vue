@@ -764,8 +764,8 @@ const measureCandidates = computed(() =>
 // Defaults come only from a ranking over the data, so a chip waits for its searches to answer.
 const rankingSettled = computed(() => {
   if (orgAlerts.isPending.value && orgAlerts.fetchStatus.value !== "idle") return false;
-  if (isMetrics.value) return !props.streamName || !!series.value[props.streamName];
   if (props.columnsLoading) return false;
+  if (isMetrics.value) return !props.streamName || !!series.value[props.streamName];
   const sample = sampleSearch.state.value;
   if (!props.columns.length || sample === "failed") return true;
   if (sample !== "ready") return false;
@@ -1373,7 +1373,8 @@ const seedValues = async (id: IntentId) => {
     alternative.value = starterAlternative(labelValues.value);
     return;
   }
-  const field = slots.field;
+  const { field } = slots;
+  const { stream } = state;
   if (!field) return;
   // Which one kind of event alerts is the user's pick; any value of ours would be a guess.
   if (id === "anyEvent") {
@@ -1385,29 +1386,35 @@ const seedValues = async (id: IntentId) => {
     { ...valueContext.value, windowUs: QUICK_WINDOW_US },
     field,
   );
-  if (slots.field !== field || slots.values?.length) return;
+  if (state.stream !== stream || slots.field !== field || slots.values?.length) return;
   const value = starterValue(recent);
   slots.values = value ? withCaseVariants([value], recent) : [];
   seeded.value = [...(slots.values ?? [])];
   alternative.value = starterAlternative(recent);
 };
 
-const choose = async (id: IntentId) => {
+/** `restored`: a new stream fills the chip again, which is no press of the user's. */
+const choose = async (id: IntentId, restored = false) => {
   // Pressing the chip already applied keeps what the user set; only another chip starts over.
   if (id === props.active && props.applied) return;
   state.scratch = false;
-  analytics.track("alert_intent_applied", { intent: id, stream_type: props.streamType });
-  if (!props.active || props.defaultPick) typeAtPick.value = props.howItChecks;
+  if (!restored) {
+    analytics.track("alert_intent_applied", { intent: id, stream_type: props.streamType });
+    if (!props.active || props.defaultPick) typeAtPick.value = props.howItChecks;
+  }
   choosing.value = id;
+  const stream = state.stream;
+  const outdated = () => choosing.value !== id || state.stream !== stream;
   // The chip and its sentence show at once; what the searches suggest fills in after.
-  if (missingFor(id)) {
+  // A metric's fields say whether it is a histogram, which decides the query.
+  if (missingFor(id) || props.columnsLoading) {
     emit("pending", { intent: id, label: intentLabel(id) });
     await whenRanked();
   }
-  if (choosing.value !== id) return;
+  if (outdated()) return;
   seedSlots(id);
   await Promise.all([seedValues(id), ...(id === "ratio" ? siblings.value.map(loadSeries) : [])]);
-  if (choosing.value !== id) return;
+  if (outdated()) return;
   choosing.value = null;
   apply(id);
 };

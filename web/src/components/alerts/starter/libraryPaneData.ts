@@ -223,7 +223,7 @@ export function prefillSummary(prefill: AlertPrefill): { per: string[]; conditio
 }
 
 /** Server dry runs for the rows in view: three at a time, cached per entry and stream, cancelled on unmount. */
-export function useLibraryDryRun(org: ComputedRef<string>) {
+export function useLibraryDryRun(org: ComputedRef<string>, folder: () => string | undefined) {
   const verdicts = shallowRef<Record<string, DayVerdict>>({});
   const queue: Array<{ key: string; body: () => Promise<EvaluateAlertBody | null> }> = [];
   const running = new Map<string, AbortController>();
@@ -262,7 +262,8 @@ export function useLibraryDryRun(org: ComputedRef<string>) {
           const response = await alertsService.evaluate(
             org.value,
             { alert: body },
-            undefined,
+            // A role may create alerts in this folder only, and the server checks the folder it is sent.
+            folder(),
             controller.signal,
             { track: false },
           );

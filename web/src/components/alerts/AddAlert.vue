@@ -413,7 +413,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             :dropdown-style="STREAM_MENU"
                             class="w-80! max-w-full min-w-0"
                             :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
-                            @update:model-value="updateStreamFields($event)"
+                            @update:model-value="onStreamPick"
                           >
                             <template #option="{ option }">
                               <AlertStreamOption :option="option" />
@@ -1235,6 +1235,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :selected="[]"
       pick-only
       fill-here
+      :folder="activeFolderId as string"
       :note-to="libraryDetail ? null : libraryNote"
       v-model:scope="libraryScope"
       @pick="pickFromLibrary"
@@ -3066,7 +3067,7 @@ export default defineComponent({
       pendingIntent.value = intent;
     };
     const intentStartRef = ref<{
-      choose: (id: IntentId) => Promise<void>;
+      choose: (id: IntentId, restored?: boolean) => Promise<void>;
       loadingText: I18nText | null;
       needsChoice: boolean;
     } | null>(null);
@@ -3154,6 +3155,27 @@ export default defineComponent({
         alertForm.setF("query_condition.sql", starterSql);
       },
     );
+    // The chip the user pressed, while the form is still the query it wrote; a query of the user's own has none.
+    const pressedIntent = (): IntentId | null => {
+      if (pendingIntent.value) return pendingIntent.value;
+      const fill = showsSentence.value ? currentIntent.value?.fill : undefined;
+      const query = alertForm.formData.value.query_condition;
+      return fill && holdsFill(fill, { query, aggregated: alertForm.isAggregationEnabled.value })
+        ? fill.intent
+        : null;
+    };
+    // Another stream picked in the list keeps the chip and fills it afresh; the watcher above drops the old picks.
+    const onStreamPick = async (stream: unknown) => {
+      const chip = pressedIntent();
+      const byHand = builtByHand.value;
+      const fields = alertForm.updateStreamFields(stream);
+      const keepChip = async () => {
+        await nextTick();
+        if (chip) await intentStartRef.value?.choose(chip, true);
+        else if (byHand) builtByHand.value = true;
+      };
+      await Promise.all([fields, keepChip()]);
+    };
     // Whether a metric is a counter or a histogram decides what its query reads as, so an edit waits for both lists.
     const savedQueryReady = computed(() => {
       const fd = alertForm.formData.value;
@@ -3229,6 +3251,7 @@ export default defineComponent({
       setLookBack,
       onIntentPending,
       onAlertTypePick,
+      onStreamPick,
       startFromScratch,
       openExistingAlert,
       ...alertForm,

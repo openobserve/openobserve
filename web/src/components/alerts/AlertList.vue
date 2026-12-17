@@ -1079,12 +1079,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alerts.searchAllFoldersAction") }}
                     </OButton>
                     <OButton
+                      v-if="!stateFilters.length && alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="md"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
+                    </OButton>
+                    <OButton
                       v-if="!stateFilters.length"
                       variant="outline"
                       size="md"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="showAddUpdateFn({})"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
@@ -1164,9 +1174,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       size="lg"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="startNewAlert"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
+                    </OButton>
+                    <OButton
+                      v-if="alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="lg"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
                     </OButton>
                     <OButton
                       variant="outline"
@@ -1183,7 +1203,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       size="lg"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="startNewAlert"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
@@ -4622,6 +4642,9 @@ export default defineComponent({
     // New alert opens the starter; with the button locked away, the form opens as before.
     const startNewAlert = () =>
       alertStarterRef.value ? alertStarterRef.value.openStarter() : showAddUpdateFn({});
+    // The empty state already lists the other ways to start, so its New alert goes straight to the form.
+    const startFromEmptyState = () =>
+      anomalyTabLicenseLocked.value ? showAddUpdateFn({}) : openNewAlertForm();
 
     let justAddedTimer: ReturnType<typeof setTimeout> | undefined;
     // Client paging: the first marked row's page is found in the table's own sort order.
@@ -5572,6 +5595,7 @@ export default defineComponent({
       alertStarterRef,
       openNewAlertForm,
       startNewAlert,
+      startFromEmptyState,
       editFolderId,
       editorKey,
       handleActionQuery,

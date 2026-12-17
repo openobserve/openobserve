@@ -2990,6 +2990,87 @@ describe("AddAlert (OForm owner)", () => {
         expect(sql()).toContain('FROM "third_logs" WHERE a = 1');
       });
 
+      describe("another stream keeps the picked chip", () => {
+        const pickStream = async (stream: string) => {
+          wrapper
+            .findAllComponents({ name: "OSelect" })
+            .find((c: any) => c.vm.$attrs["data-test"] === "add-alert-stream-name-select-dropdown")!
+            .vm.$emit("update:modelValue", stream);
+          await flushPromises();
+        };
+        const pressed = (id: string) =>
+          wrapper.find(`[data-test="add-alert-intent-${id}"]`).attributes("aria-pressed");
+        const query = () => wrapper.vm.form.state.values.query_condition;
+
+        it.each([
+          ["percentile", { measure: "field2" }],
+          ["countWhere", { field: "field1", values: ["error"], groups: ["field2"] }],
+          ["compareLastWeek", { field: "field1", values: ["error"] }],
+          ["anyEvent", { field: "field1", values: ["error"] }],
+        ])("%s on logs", async (id, slots) => {
+          await open();
+          await apply(event(id, slots));
+          await pickStream("other_logs");
+          expect(wrapper.vm.form.state.values.stream_name).toBe("other_logs");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+          expect(wrapper.vm.showsSentence).toBe(true);
+        });
+
+        it.each([
+          ["percentile", {}],
+          ["metricAbove", { agg: "max" }],
+          ["ratio", { label: "status", values: ["500"] }],
+        ])("%s on a metric", async (id: any, slots) => {
+          await open("metrics");
+          wrapper.vm.schemaList = ["cpu", "mem"].map((name) => ({
+            name,
+            metrics_meta: { metric_type: "gauge" },
+          }));
+          await apply(buildMetricFill(id, { metric: "cpu", ...slots }, { periodMinutes: 10 }));
+          await pickStream("mem");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+        });
+
+        it("reads a histogram's percentile from its buckets, once its fields have loaded", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          const waiting: ((stream: unknown) => void)[] = [];
+          getStreamMock.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          waiting.forEach((answer) => answer({ schema: [{ name: "le", type: "Utf8" }] }));
+          await vi.waitFor(() =>
+            expect(query().promql).toContain("histogram_quantile(0.95, sum by (le)"),
+          );
+          expect(query().promql).toContain("latency_bucket");
+        });
+
+        it("Build It Myself stays picked", async () => {
+          await open();
+          await scratch();
+          await pickStream("other_logs");
+          expect(wrapper.vm.builtByHand).toBe(true);
+          expect(wrapper.vm.intentActive).toBeNull();
+        });
+
+        it("a query the user wrote over the chip's is left alone", async () => {
+          await open();
+          await apply(event("percentile", { measure: "field2" }));
+          set("query_condition.type", "sql");
+          set("query_condition.sql", "SELECT 1");
+          await flushPromises();
+          await pickStream("other_logs");
+          expect(query()).toMatchObject({ type: "sql", sql: "SELECT 1" });
+        });
+      });
+
       it("a default count waits for its filter in words, and saves with no red message", async () => {
         await open();
         expect(wrapper.find('[data-test="add-alert-intent-threshold-waits"]').text()).toBe(
