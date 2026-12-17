@@ -85,6 +85,17 @@ interface TrellisCellLayout {
   labelGap: number;
   tickFormat: TickFormat;
   fit: TrellisLabelFit;
+  // A shared label column widened past main's narrows every plot, so neighbouring time labels can meet.
+  narrowedPlots?: boolean;
+}
+
+// How far a cell's time labels may reach past its plot: not at all, or half the gap to a neighbour.
+type TimeLabelFit = "none" | "plot" | "gap";
+
+// Room past each plot edge, in px.
+interface PlotOverhang {
+  left: number;
+  right: number;
 }
 
 // The tick ECharts passes a time axis label formatter; a level above 0 is drawn bold.
@@ -140,10 +151,16 @@ const timeAxisExtent = (axis: any, series: any[]): [number, number] => {
   return [bound(axis.min, lo), bound(axis.max, hi)];
 };
 
-// Keeps a label only where it fits inside the plot. Bars widen the drawn span, which only moves ticks
-// away from the edges, so a kept label still fits.
+// Keeps a label only where it fits the plot and its overhang. Bars widen the drawn span, which only
+// moves ticks away from the edges, so a kept label still fits.
 const fitTimeLabel =
-  (lo: number, hi: number, plotWidth: number, fontSize: number) =>
+  (
+    lo: number,
+    hi: number,
+    plotWidth: number,
+    fontSize: number,
+    overhang: PlotOverhang = { left: 0, right: 0 },
+  ) =>
   (value: number, _index: number, tick?: TimeLabelTick) => {
     const template =
       TIME_LABEL_TEMPLATES[tick?.time?.lowerTimeUnit ?? ""] ?? TIME_LABEL_TEMPLATES.minute;
@@ -151,7 +168,7 @@ const fitTimeLabel =
     const text = echartsTime.format(value, template, false);
     const half = calculateWidthText(text, `${fontSize}px`, primary ? "bold" : undefined) / 2;
     const x = ((value - lo) / (hi - lo)) * plotWidth;
-    if (x < half || x > plotWidth - half) return "";
+    if (x - half < -overhang.left || x + half > plotWidth + overhang.right) return "";
     return primary ? `{primary|${template}}` : template;
   };
 
@@ -176,8 +193,8 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     largestLabel,
   } = deps;
 
-  // The time converter runs after the layout and needs to know whether value labels sit inside the plots.
-  let labelsInsidePlots = false;
+  // The time converter runs after the layout and needs to know how far time labels may leave their plots.
+  let timeLabelFit: TimeLabelFit = "none";
 
   const getYAxisNameGap = () => {
     const yAxisLabel = isHorizontalChart ? xAxisKeys[0] : yAxisKeys[0];
@@ -349,7 +366,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
         (parseFloat(sharedGrid.gridArray[0]?.left ?? "0") * chartPanelRef.value.offsetWidth) / 100;
       return sharedGap <= labelColumnPx
         ? full(sharedGrid, yAxisNameGap)
-        : full(layOut(sharedGap), sharedGap);
+        : { ...full(layOut(sharedGap), sharedGap), narrowedPlots: true };
     }
     const fits = (gridData: TrellisGrid, labelGap: number) =>
       gridData.gridArray.every(
@@ -518,6 +535,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
         labelGap: valueLabelGap,
         tickFormat,
         fit,
+        narrowedPlots,
       } = layOutCells(
         group_by_y_axis ? options.series.length / yAxisKeys.length : options.series.length,
         customCols,
@@ -640,7 +658,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
 
       updateYAxisOption(valueLabelGap, gridData, tickFormat, fit);
       updateXAxisOption(yAxisNameGap, gridData);
-      labelsInsidePlots = fit === "inside";
+      timeLabelFit = fit === "inside" ? "plot" : narrowedPlots ? "gap" : "none";
 
       options.legend.show = false;
     } catch (err: any) {
@@ -658,19 +676,41 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     }
   };
 
-  // Cells with value labels inside sit one gap apart, so a time label centred near a cell edge meets the
-  // next cell's; after the time conversion, only labels that fit inside their plot show.
+  // Half the gap to the nearest plot in the same row on each side; a row's outer edges stay unbounded.
+  const neighbourOverhang = (index: number, panelWidth: number): PlotOverhang => {
+    const cell = options.grid[index];
+    const [left, top] = [parseFloat(cell.left), parseFloat(cell.top)];
+    const right = left + parseFloat(cell.width);
+    const gaps = { left: Infinity, right: Infinity };
+    options.grid.forEach((other: any, otherIndex: number) => {
+      if (otherIndex === index || Math.abs(parseFloat(other.top) - top) > 0.01) return;
+      const otherLeft = parseFloat(other.left);
+      const otherRight = otherLeft + parseFloat(other.width);
+      if (otherRight <= left) gaps.left = Math.min(gaps.left, left - otherRight);
+      if (otherLeft >= right) gaps.right = Math.min(gaps.right, otherLeft - right);
+    });
+    return { left: (gaps.left * panelWidth) / 200, right: (gaps.right * panelWidth) / 200 };
+  };
+
+  // Cells one gap apart let a time label near a cell edge meet the next cell's, so after the time
+  // conversion a label shows only within its plot, or its half of the gap in a widened shared layout.
   const fitTimeAxisLabels = () => {
-    if (!labelsInsidePlots) return;
+    if (timeLabelFit === "none") return;
     const panelWidth = chartPanelRef.value.offsetWidth;
     options.xAxis.forEach((axis: any, index: number) => {
       if (axis.type !== "time" || !axis.axisLabel?.show || axis.axisLabel.rotate) return;
       const series = options.series.filter((item: any) => item.xAxisIndex === index);
       const [lo, hi] = timeAxisExtent(axis, series);
       if (!(hi > lo)) return;
-      const plotWidth =
-        (parseFloat(options.grid[axis.gridIndex ?? index].width) * panelWidth) / 100;
-      axis.axisLabel.formatter = fitTimeLabel(lo, hi, plotWidth, axis.axisLabel.fontSize ?? 12);
+      const cellIndex = axis.gridIndex ?? index;
+      const plotWidth = (parseFloat(options.grid[cellIndex].width) * panelWidth) / 100;
+      axis.axisLabel.formatter = fitTimeLabel(
+        lo,
+        hi,
+        plotWidth,
+        axis.axisLabel.fontSize ?? 12,
+        timeLabelFit === "gap" ? neighbourOverhang(cellIndex, panelWidth) : undefined,
+      );
     });
   };
 

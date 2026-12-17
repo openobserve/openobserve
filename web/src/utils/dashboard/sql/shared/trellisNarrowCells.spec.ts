@@ -151,7 +151,15 @@ const timePanel = async (
     x = "time",
     width = 650,
     columns = 8,
-  }: { custom?: boolean; rotate?: number; x?: string; width?: number; columns?: number } = {},
+    mode = "independent",
+  }: {
+    custom?: boolean;
+    rotate?: number;
+    x?: string;
+    width?: number;
+    columns?: number;
+    mode?: string;
+  } = {},
 ) => {
   const keys = Array.from({ length: 15 }, (_, i) =>
     x === "time"
@@ -198,7 +206,7 @@ const timePanel = async (
     ],
     config: {
       axis_label_rotate: rotate,
-      trellis: { layout: "custom", num_of_columns: columns, y_axis_mode: "independent" },
+      trellis: { layout: "custom", num_of_columns: columns, y_axis_mode: mode },
     },
   };
   const style = { height: "130px" };
@@ -536,6 +544,60 @@ describe("time labels under narrow independent cells", () => {
         expect(axis.axisLabel[key], key).toBeUndefined();
       }
     });
+  });
+});
+
+describe("time labels under a widened shared label column", () => {
+  // Half the gap to the plot on each side in the row; the row's outer edges have no neighbour.
+  const halfGaps = (plots: any[], cell: number) => ({
+    left: cell > 0 ? (plots[cell].left - plots[cell - 1].right) / 2 : Infinity,
+    right: cell < plots.length - 1 ? (plots[cell + 1].left - plots[cell].right) / 2 : Infinity,
+  });
+
+  it.each([606, 620, 650, 711, 811, 1300])(
+    "%i px: each time label stays within its plot and half the gap, clear of the next cell's",
+    async (width) => {
+      const { labels, plots } = drawnTimeLabels(await timePanel("line", { width, mode: "shared" }));
+      plots.forEach((_plot: unknown, cell: number) => {
+        expect(
+          labels.some((label: any) => label.cell === cell),
+          `cell ${cell}`,
+        ).toBe(true);
+      });
+      labels.forEach((label: any, i: number) => {
+        const plot = plots[label.cell];
+        const gaps = halfGaps(plots, label.cell);
+        expect(label.left, label.text).toBeGreaterThanOrEqual(plot.left - gaps.left - 0.5);
+        expect(label.right, label.text).toBeLessThanOrEqual(plot.right + gaps.right + 0.5);
+        if (i > 0) expect(label.left - labels[i - 1].right, label.text).toBeGreaterThan(0);
+      });
+    },
+  );
+
+  it.each([411, 474, 536, 600, 1000])(
+    "%i px: where no labels meet, each cell keeps as many as without the fit",
+    async (width) => {
+      const drawn = await timePanel("line", { width, mode: "shared" });
+      const perCell = () => {
+        const { labels, plots } = drawnTimeLabels(drawn);
+        return plots.map(
+          (_plot: unknown, cell: number) =>
+            labels.filter((label: any) => label.cell === cell).length,
+        );
+      };
+      const fitted = perCell();
+      drawn.options.xAxis.forEach((axis: any) => delete axis.axisLabel.formatter);
+      expect(fitted).toEqual(perCell());
+    },
+  );
+
+  it.each([
+    [650, 8],
+    [1300, 16],
+  ])("%i px, %i columns: a label column that fits leaves time labels as on main", (width, n) => {
+    const trellis = { layout: "custom", num_of_columns: n, y_axis_mode: "shared" };
+    const options = render(width, trellis, {}, SERIES, "line", true);
+    options.xAxis.forEach((axis: any) => expect(axis.axisLabel.formatter).toBeUndefined());
   });
 });
 
