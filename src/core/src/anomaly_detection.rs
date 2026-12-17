@@ -1269,7 +1269,7 @@ pub async fn update_config(
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     if let Some((from, to)) = moved_folders {
-        repoint_folder(anomaly_id, &from, &to).await;
+        repoint_folder(org_id, anomaly_id, &from, &to).await;
     }
 
     // After the save, so the training it queues reads the repaired config, even over a claim.
@@ -1399,7 +1399,7 @@ pub async fn update_config(
 }
 
 /// Moves the config's folder grants from `from` to `to`, as an alert move does. [no-fail]
-async fn repoint_folder(anomaly_id: &str, from: &str, to: &str) {
+async fn repoint_folder(org_id: &str, anomaly_id: &str, from: &str, to: &str) {
     use o2_openfga::authorizer::authz::{
         get_ofga_type, remove_parent_relation, set_parent_relation,
     };
@@ -1407,8 +1407,8 @@ async fn repoint_folder(anomaly_id: &str, from: &str, to: &str) {
         return;
     }
     let (alerts, folders) = (get_ofga_type("alerts"), get_ofga_type("alert_folders"));
-    set_parent_relation(anomaly_id, &alerts, to, &folders).await;
-    remove_parent_relation(anomaly_id, &alerts, from, &folders).await;
+    set_parent_relation(org_id, anomaly_id, &alerts, to, &folders).await;
+    remove_parent_relation(org_id, anomaly_id, &alerts, from, &folders).await;
 }
 
 /// Delete an anomaly detection configuration
