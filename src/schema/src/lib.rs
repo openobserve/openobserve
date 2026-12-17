@@ -1982,5 +1982,8 @@ mod tests {
         );
         assert!(infra::schema::unwrap_stream_start_dt(&latest).unwrap() > now);
         assert_eq!(map["widening"].schema().as_ref(), &latest);
+        let key = infra::schema::mk_key(&org, StreamType::Logs, "widening");
+        let versions = infra::db::get_db().await.list_primary(&key).await.unwrap();
+        assert_eq!(versions.len(), 2);
     }
 }
