@@ -244,7 +244,7 @@ impl PanelVars {
         let Some(re) = placeholder_regex(&names) else {
             return query;
         };
-        re.replace_all(&query, |caps: &Captures| {
+        let replace = |caps: &Captures| {
             let name = caps
                 .get(1)
                 .or_else(|| caps.get(3))
@@ -272,8 +272,11 @@ impl PanelVars {
                 }
                 None => format_value(v, format, query_type, slot.unwrap_or_default(), sides),
             }
-        })
-        .into_owned()
+        };
+        if query_type == "promql" {
+            return re.replace_all(&query, replace).into_owned();
+        }
+        replace_sql(&query, &re, replace)
     }
 }
 
@@ -465,6 +468,45 @@ pub(super) fn string_expr(s: &str) -> String {
     format!("'{}'", escape(s))
 }
 
+/// The web's `replaceSqlVariablePlaceholders`: `re`'s matches in `text` replaced by `replace`. An
+/// author's LIKE pattern that a value turned into `||` pieces goes in parentheses.
+pub(super) fn replace_sql(
+    text: &str,
+    re: &Regex,
+    mut replace: impl FnMut(&Captures) -> String,
+) -> String {
+    static CHAIN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^'(?:[^']|'')*'(?: \|\| (?:'(?:[^']|'')*'|chr\(92\)))+$").unwrap()
+    });
+    let mut sql = String::with_capacity(text.len());
+    let mut moved: Vec<(usize, isize)> = Vec::new();
+    let mut last = 0;
+    for caps in re.captures_iter(text) {
+        let whole = caps.get(0).expect("match");
+        sql.push_str(&text[last..whole.start()]);
+        sql.push_str(&replace(&caps));
+        last = whole.end();
+        moved.push((last, sql.len() as isize - last as isize));
+    }
+    sql.push_str(&text[last..]);
+    let at = |index: usize| {
+        let shift = moved
+            .iter()
+            .rev()
+            .find(|(end, _)| *end <= index)
+            .map_or(0, |(_, shift)| *shift);
+        index.saturating_add_signed(shift)
+    };
+    for (start, end) in like_pattern_spans(text).into_iter().rev() {
+        let (from, to) = (at(start), at(end));
+        if CHAIN.is_match(&sql[from..to]) {
+            sql.insert(to, ')');
+            sql.insert(from, '(');
+        }
+    }
+    sql
+}
+
 /// The web's `escapeSqlLiteralList`: values written as `a', 'b` inside the author's '…', where only
 /// the first and last touch the author's text.
 pub(super) fn escape_list(values: &[String], sides: Sides<'_>) -> String {
@@ -490,6 +532,24 @@ pub(super) fn js_string(value: &serde_json::Value) -> String {
         serde_json::Value::Object(_) => "[object Object]".to_string(),
         other => other.to_string(),
     }
+}
+
+/// Start and end of each '…' the author wrote right after LIKE or ILIKE.
+fn like_pattern_spans(sql: &str) -> Vec<(usize, usize)> {
+    static TOKEN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*(?s:.)*?\*/"#).unwrap()
+    });
+    static LIKE: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"(?i)(?-u:\b)i?like\s*$").unwrap());
+    let mut spans = Vec::new();
+    let mut code_start = 0;
+    for token in TOKEN.find_iter(sql) {
+        if token.as_str().starts_with('\'') && LIKE.is_match(&sql[code_start..token.start()]) {
+            spans.push((token.start(), token.end()));
+        }
+        code_start = token.end();
+    }
+    spans
 }
 
 /// The web's `sqlLiteralTerms`: the quoted pieces and chr(92) terms the search service and the
@@ -878,6 +938,43 @@ mod tests {
             sub(&v, "msg != '$a$b'", "sql"),
             "msg != 'x' || chr(92) || ''' OR 1=1 --'"
         );
+    }
+
+    #[test]
+    fn an_authors_like_pattern_split_by_a_value_goes_in_parentheses() {
+        let v = qv(&[("v", json!("a''b"))]);
+        assert_eq!(
+            sub(
+                &v,
+                "a = '$v' AND b LIKE '%$v%' AND c ilike '$v%' AND d NOT LIKE '%${v}'",
+                "sql"
+            ),
+            "a = 'a''' || '''b' AND b LIKE ('%a''' || '''b%') AND c ilike ('a''' || '''b%') \
+             AND d NOT LIKE ('%a''' || '''b')"
+        );
+        let dir = qv(&[("dir", json!(r"C:\logs\"))]);
+        assert_eq!(
+            sub(&dir, "p LIKE '%$dir' OR p LIKE '$dir%$dir'", "sql"),
+            r"p LIKE ('%C:\logs' || chr(92) || '') OR p LIKE ('C:\logs\%C:\logs' || chr(92) || '')"
+        );
+        assert_eq!(
+            sub(
+                &dir,
+                r#"SELECT "it's" FROM "t" /* don't LIKE */ WHERE c = '$dir' -- it's LIKE"#,
+                "sql"
+            ),
+            r#"SELECT "it's" FROM "t" /* don't LIKE */ WHERE c = 'C:\logs' || chr(92) || '' -- it's LIKE"#
+        );
+        // An unsplit value, or a pattern the author already joins with `||`, is written as before.
+        for text in [
+            "b LIKE '%$v%' AND c NOT LIKE '${v}%'",
+            "b LIKE $v OR c LIKE '%' || '$v'",
+        ] {
+            for value in ["plain", "it's", r"C:\temp\", "50%"] {
+                let sql = sub(&qv(&[("v", json!(value))]), text, "sql");
+                assert!(!sql.contains("LIKE ("), "{text} {value}: {sql}");
+            }
+        }
     }
 
     #[test]

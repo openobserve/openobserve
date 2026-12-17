@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use super::variables::{
     DateSpec, SELECT_ALL_VALUE, Sides, escape, escape_at, escape_list, js_string, normalize_syntax,
-    placeholder_regex, string_expr,
+    placeholder_regex, replace_sql, string_expr,
 };
 
 /// The picker's page size when the variable sets none.
@@ -640,7 +640,7 @@ fn substitute_context(
     let Some(re) = placeholder_regex(&names) else {
         return text;
     };
-    re.replace_all(&text, |c: &Captures| {
+    replace_sql(&text, &re, |c: &Captures| {
         let whole = c.get(0).expect("match");
         let name = c
             .get(1)
@@ -674,7 +674,6 @@ fn substitute_context(
             Some(v) => escape_at(&js_string(v), sides),
         }
     })
-    .into_owned()
 }
 
 /// `substituteQueryVariables` for SQL: a custom query's `$var` filled as the live loader fills it.
@@ -685,7 +684,7 @@ fn substitute_query(text: &str, scope: &BTreeMap<String, Value>) -> String {
     let Some(re) = placeholder_regex(&names) else {
         return text;
     };
-    re.replace_all(&text, |c: &Captures| {
+    replace_sql(&text, &re, |c: &Captures| {
         let whole = c.get(0).expect("match");
         let name = c
             .get(1)
@@ -719,7 +718,6 @@ fn substitute_query(text: &str, scope: &BTreeMap<String, Value>) -> String {
             sides,
         )
     })
-    .into_owned()
 }
 
 /// `formatSqlValues`: a format joins the values its way; a list is quoted unless `'$var'` is.
@@ -1282,6 +1280,15 @@ mod tests {
         for (text, want) in cases {
             assert_eq!(substitute_query(text, &scope), want, "{text}");
         }
+        let dir = BTreeMap::from([("dir".to_string(), json!(r"C:\logs\"))]);
+        assert_eq!(
+            substitute_query("path LIKE '%$dir' AND p = '$dir'", &dir),
+            r"path LIKE ('%C:\logs' || chr(92) || '') AND p = 'C:\logs' || chr(92) || ''"
+        );
+        assert_eq!(
+            substitute_context(r#""path" LIKE '%$dir'"#, &dir, &BTreeMap::new()),
+            r#""path" LIKE ('%C:\logs' || chr(92) || '')"#
+        );
     }
 
     #[test]
