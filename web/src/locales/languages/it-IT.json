@@ -20533,7 +20533,7 @@
       "cancel": "Annulla",
       "changeStreamMessage": "Questo aggiornerà anche lo stream nella scheda Tracce/Span e reimposterà la query esistente.",
       "errorGettingFunctions": "Errore durante il recupero delle funzioni",
-      "errorPullingIndex": "Errore durante il recupero dell'indice per l'organizzazione selezionata{message}",
+      "errorPullingIndex": "Errore durante il recupero dell'indice per l'organizzazione selezionata: {message}",
       "linkQueryUnreadable": "Impossibile leggere la query in questo link",
       "errorGettingStreams": "Errore durante il recupero degli stream",
       "errorLoadingStreams": "Errore durante il caricamento degli stream",

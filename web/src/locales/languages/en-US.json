@@ -20531,7 +20531,7 @@
       "cancel": "Cancel",
       "changeStreamMessage": "This will also update the stream in the Traces/Spans tab and reset existing query.",
       "errorGettingFunctions": "Error while getting functions",
-      "errorPullingIndex": "Error while pulling index for selected organization{message}",
+      "errorPullingIndex": "Error while pulling index for selected organization: {message}",
       "linkQueryUnreadable": "The query in this link could not be read",
       "errorGettingStreams": "Error while getting streams",
       "errorLoadingStreams": "Error while loading streams",
