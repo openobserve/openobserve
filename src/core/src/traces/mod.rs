@@ -150,12 +150,13 @@ const ATTR_STATUS_MESSAGE: &str = "status_message";
 // Gen-AI semantic-convention column names produced by the OTEL processor after
 // dot→underscore flattening. Must stay in sync with GEN_AI_SCHEMA_FIELDS in
 // service/db/schema.rs.
-const GEN_AI_INT64_FIELDS: [&str; 5] = [
+const GEN_AI_INT64_FIELDS: [&str; 6] = [
     "gen_ai_usage_input_tokens",
     "gen_ai_usage_output_tokens",
     "gen_ai_usage_total_tokens",
     "gen_ai_usage_cache_read_input_tokens",
     "gen_ai_usage_cache_creation_input_tokens",
+    "gen_ai_usage_reasoning_output_tokens",
 ];
 const GEN_AI_FLOAT64_FIELDS: [&str; 9] = [
     "gen_ai_response_time_to_first_chunk",
@@ -184,6 +185,7 @@ type AgentObservationBuffer = Option<std::convert::Infallible>;
 struct CanonicalAgentFields {
     agent_name: Option<String>,
     agent_id: Option<String>,
+    root_agent: Option<String>,
     env: Option<String>,
     version: Option<String>,
 }
@@ -309,9 +311,17 @@ fn collect_gen_ai_agent_observation(
                 record_val,
                 mapping_config,
             )?;
+        // The observation names the root agent; the span keeps its own name and id.
+        let span_field = |field: &str| {
+            record_val
+                .get(field)
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        };
         let canonical_fields = CanonicalAgentFields {
-            agent_name: observation.agent_name.clone(),
-            agent_id: observation.agent_id.clone(),
+            agent_name: span_field("gen_ai_agent_name"),
+            agent_id: span_field("gen_ai_agent_id"),
+            root_agent: span_field(config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN),
             env: observation.env.clone(),
             version: observation.version.clone(),
         };
@@ -358,6 +368,12 @@ fn restore_canonical_agent_fields(
     }
     if let Some(agent_id) = fields.agent_id {
         record_val.insert("gen_ai_agent_id".to_string(), json::json!(agent_id));
+    }
+    if let Some(root_agent) = fields.root_agent {
+        record_val.insert(
+            config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN.to_string(),
+            json::json!(root_agent),
+        );
     }
     if let Some(env) = fields.env {
         record_val.insert("gen_ai_agent_env".to_string(), json::json!(env));
@@ -977,7 +993,7 @@ pub async fn handle_otlp_request(
                 }
 
                 let scope_name = inst_span.scope.as_ref().map(|s| s.name.as_str());
-                let is_llm_span = is_llm_trace(&span_att_map, scope_name);
+                let is_llm_span = is_llm_trace(&span_att_map, scope_name, &span.name);
                 let (service_name, service_att_map) =
                     service_scope.for_span(is_llm_span, &span_att_map, &otel_processor);
                 let service_stamp =
@@ -1640,7 +1656,9 @@ pub async fn ingest_json(
         service_identity.stamp_json_record(&mut record_val);
 
         // check if we have any LLM related attributes
-        if !is_llm_stream && detect_llm_stream(|k| record_val.contains_key(k)) {
+        if !is_llm_stream
+            && config::meta::gen_ai::has_llm_span_marker(|k| record_val.contains_key(k))
+        {
             is_llm_stream = true;
             need_mark_llm_stream = true;
         }
@@ -2126,34 +2144,6 @@ async fn write_traces(
     Ok(req_stats)
 }
 
-fn detect_llm_stream(contains_key: impl Fn(&str) -> bool) -> bool {
-    let keys = [
-        otel::attributes::GenAiAttributes::OPERATION_NAME,
-        "gen_ai_operation_name",
-        otel::attributes::GenAiAttributes::REQUEST_MODEL,
-        "gen_ai_request_model",
-        otel::attributes::GenAiAttributes::RESPONSE_MODEL,
-        "gen_ai_response_model",
-        otel::attributes::GenAiAttributes::AGENT_NAME,
-        "gen_ai_agent_name",
-        otel::attributes::GenAiAttributes::AGENT_ID,
-        "gen_ai_agent_id",
-        otel::attributes::GenAiAttributes::USAGE_INPUT_TOKENS,
-        "gen_ai_usage_input_tokens",
-        otel::attributes::GenAiAttributes::USAGE_OUTPUT_TOKENS,
-        "gen_ai_usage_output_tokens",
-        otel::attributes::GenAiAttributes::INPUT_MESSAGES,
-        "gen_ai_input_messages",
-        otel::attributes::GenAiAttributes::OUTPUT_MESSAGES,
-        "gen_ai_output_messages",
-        otel::attributes::LangfuseAttributes::INPUT,
-        "langfuse_observation_input",
-        otel::attributes::LangfuseAttributes::OUTPUT,
-        "langfuse_observation_output",
-    ];
-    keys.iter().any(|k| contains_key(k))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{HashMap, HashSet};
@@ -2314,6 +2304,7 @@ mod tests {
             Some(super::CanonicalAgentFields {
                 agent_name: Some("o2_ai_agent".to_string()),
                 agent_id: None,
+                root_agent: None,
                 env: Some("production".to_string()),
                 version: Some("0.1.0".to_string()),
             }),
@@ -3492,106 +3483,6 @@ mod tests {
             span_att_map.get(super::ATTR_STATUS_MESSAGE).unwrap(),
             "Internal server error"
         );
-    }
-
-    #[test]
-    fn test_detect_llm_stream_empty() {
-        let map: std::collections::HashMap<String, config::utils::json::Value> =
-            std::collections::HashMap::new();
-        assert!(!super::detect_llm_stream(|k| map.contains_key(k)));
-
-        let obj = config::utils::json::Map::new();
-        assert!(!super::detect_llm_stream(|k| obj.contains_key(k)));
-    }
-
-    #[test]
-    fn test_detect_llm_stream_no_match() {
-        let mut map: std::collections::HashMap<String, config::utils::json::Value> =
-            std::collections::HashMap::new();
-        map.insert("http.method".to_string(), json!("GET"));
-        map.insert("service.name".to_string(), json!("api"));
-        assert!(!super::detect_llm_stream(|k| map.contains_key(k)));
-    }
-
-    #[test]
-    fn test_detect_llm_stream_hashmap_gen_ai() {
-        use crate::traces::otel::attributes::GenAiAttributes;
-
-        let keys = [
-            GenAiAttributes::USAGE_INPUT_TOKENS,
-            GenAiAttributes::USAGE_OUTPUT_TOKENS,
-            GenAiAttributes::INPUT_MESSAGES,
-            GenAiAttributes::OUTPUT_MESSAGES,
-        ];
-        for key in keys {
-            let mut map: std::collections::HashMap<String, config::utils::json::Value> =
-                std::collections::HashMap::new();
-            map.insert(key.to_string(), json!("value"));
-            assert!(
-                super::detect_llm_stream(|k| map.contains_key(k)),
-                "expected detection for key {key}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_detect_llm_stream_hashmap_gen_ai_attrs() {
-        use crate::traces::otel::attributes::GenAiAttributes;
-
-        let mut map: std::collections::HashMap<String, config::utils::json::Value> =
-            std::collections::HashMap::new();
-        map.insert(GenAiAttributes::INPUT_MESSAGES.to_string(), json!("prompt"));
-        assert!(super::detect_llm_stream(|k| map.contains_key(k)));
-
-        let mut map: std::collections::HashMap<String, config::utils::json::Value> =
-            std::collections::HashMap::new();
-        map.insert(
-            GenAiAttributes::OUTPUT_MESSAGES.to_string(),
-            json!("completion"),
-        );
-        assert!(super::detect_llm_stream(|k| map.contains_key(k)));
-    }
-
-    #[test]
-    fn test_detect_llm_stream_hashmap_langfuse() {
-        use crate::traces::otel::attributes::LangfuseAttributes;
-
-        let mut map: std::collections::HashMap<String, config::utils::json::Value> =
-            std::collections::HashMap::new();
-        map.insert(LangfuseAttributes::INPUT.to_string(), json!("prompt"));
-        assert!(super::detect_llm_stream(|k| map.contains_key(k)));
-
-        let mut map: std::collections::HashMap<String, config::utils::json::Value> =
-            std::collections::HashMap::new();
-        map.insert(LangfuseAttributes::OUTPUT.to_string(), json!("completion"));
-        assert!(super::detect_llm_stream(|k| map.contains_key(k)));
-    }
-
-    #[test]
-    fn test_detect_llm_stream_json_map() {
-        use crate::traces::otel::attributes::GenAiAttributes;
-
-        let mut obj = config::utils::json::Map::new();
-        obj.insert("service.name".to_string(), json!("api"));
-        assert!(!super::detect_llm_stream(|k| obj.contains_key(k)));
-
-        obj.insert(GenAiAttributes::USAGE_INPUT_TOKENS.to_string(), json!(42));
-        assert!(super::detect_llm_stream(|k| obj.contains_key(k)));
-    }
-
-    #[test]
-    fn test_detect_llm_stream_mixed_attrs_match_first() {
-        use crate::traces::otel::attributes::GenAiAttributes;
-
-        let mut map: std::collections::HashMap<String, config::utils::json::Value> =
-            std::collections::HashMap::new();
-        map.insert("http.method".to_string(), json!("POST"));
-        map.insert("service.name".to_string(), json!("llm-api"));
-        map.insert(
-            GenAiAttributes::OUTPUT_MESSAGES.to_string(),
-            json!("response"),
-        );
-        assert!(super::detect_llm_stream(|k| map.contains_key(k)));
     }
 
     #[test]

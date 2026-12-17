@@ -24,9 +24,12 @@ use std::collections::HashMap;
 
 use config::utils::json;
 
-use crate::traces::otel::attributes::{
-    FrameworkAttributes, GenAiAttributes, LLMAttributes, LangfuseAttributes,
-    OpenInferenceAttributes, VercelAiSdkAttributes,
+use crate::traces::otel::{
+    attributes::{
+        FrameworkAttributes, GenAiAttributes, LLMAttributes, LangfuseAttributes,
+        OpenInferenceAttributes, VercelAiSdkAttributes,
+    },
+    emitter,
 };
 
 /// Scope and span identity used for mapping
@@ -62,22 +65,68 @@ pub fn map_to_gen_ai_operation_name(
     _resource_attributes: &HashMap<String, json::Value>,
     scope: Option<&ScopeInfo<'_>>,
 ) -> &'static str {
+    // Claude Code names the operation in the span name, which no attribute can override; a
+    // tool's child spans are plain spans.
+    if let Some(kind) = scope
+        .and_then(|s| s.span_name)
+        .and_then(emitter::claude_code_span_kind)
+    {
+        return match kind {
+            "llm_request" => "chat",
+            "tool" => "execute_tool",
+            "interaction" => "invoke_agent",
+            _ => "span",
+        };
+    }
+
     // Priority 0: Vercel AI SDK operation id, so a wrapper span is never classified as a call.
     if let Some(op) = vercel_operation_id(attributes, scope).and_then(map_vercel_operation_id) {
         return op;
     }
 
     // Priority 1: gen_ai.operation.name — pass through spec values directly
-    if let Some(operation) = attributes
+    let explicit_operation = attributes
         .get(GenAiAttributes::OPERATION_NAME)
-        .and_then(|v| v.as_str())
-    {
+        .and_then(|v| v.as_str());
+    if let Some(operation) = explicit_operation {
         let lowered = operation.to_lowercase();
         if let Some(wk) = KNOWN_GEN_AI_OPERATION_NAME_VALUES
             .iter()
             .find(|&&v| v == lowered)
         {
             return wk;
+        }
+        match lowered.as_str() {
+            // Strands multi-agent orchestration spans.
+            "invoke_swarm" | "invoke_graph" => return "invoke_workflow",
+            // A step of an agent loop: Strands cycle, Vercel `@ai-sdk/otel`, Mastra.
+            "execute_event_loop_cycle" | "agent_step" => return "task",
+            // Non-spec spellings of call operations (Langfuse treats them as generations).
+            "completion" => return "text_completion",
+            "generate" => return "generate_content",
+            "embedding" => return "embeddings",
+            // LiteLLM's otel callback names the operation by its `call_type`; Semantic Kernel
+            // writes `text_completions`.
+            "acompletion" | "responses" | "aresponses" | "anthropic_messages" => return "chat",
+            "atext_completion" | "text_completions" => return "text_completion",
+            "aembedding" => return "embeddings",
+            "agenerate_content" => return "generate_content",
+            _ => {}
+        }
+    }
+
+    // VoltAgent: `span.type` names the span's role; the agent root has none of its own.
+    if scope.and_then(|s| s.name) == Some(emitter::VOLTAGENT_SCOPE) {
+        match attributes.get("span.type").and_then(|v| v.as_str()) {
+            Some("llm") => return "chat",
+            Some("tool") => return "execute_tool",
+            Some("retriever") => return "retrieval",
+            None | Some("agent")
+                if attributes.get("entity.type").and_then(|v| v.as_str()) == Some("agent") =>
+            {
+                return "invoke_agent";
+            }
+            _ => {}
         }
     }
 
@@ -145,9 +194,14 @@ pub fn map_to_gen_ai_operation_name(
         }
     }
 
+    // An explicit operation that is not a call (`plan`, memory ops, …) is never one because
+    // the span also names a model.
+    let model_may_mean_call = explicit_operation.is_none();
+
     // Priority 6: Vercel AI SDK
     if let Some(scope_info) = scope
         && scope_info.name == Some("ai")
+        && model_may_mean_call
         && (attributes.contains_key(VercelAiSdkAttributes::MODEL_ID)
             || attributes.contains_key(GenAiAttributes::REQUEST_MODEL)
             || attributes.contains_key(GenAiAttributes::RESPONSE_MODEL))
@@ -179,94 +233,26 @@ pub fn map_to_gen_ai_operation_name(
         "model",
     ];
 
-    for key in &model_keys {
-        if attributes.contains_key(*key) {
-            return "chat";
-        }
+    if model_may_mean_call && model_keys.iter().any(|key| attributes.contains_key(*key)) {
+        return "chat";
     }
 
     // Default
     "span"
 }
 
-/// Detect if a span is an LLM trace based on attributes and scope.
-/// This function checks only a few key attributes FIRST to quickly identify LLM traces
-/// and avoid unnecessary processing overhead for non-LLM traces.
-pub fn is_llm_trace(attributes: &HashMap<String, json::Value>, scope_name: Option<&str>) -> bool {
-    // Fast path: Check the most common LLM indicators first
-
-    // 1. Gen-AI operation name
-    if attributes.contains_key(GenAiAttributes::OPERATION_NAME)
-        || attributes.contains_key(GenAiAttributes::REQUEST_MODEL)
-        || attributes.contains_key(GenAiAttributes::INPUT_MESSAGES)
-        || attributes.contains_key(GenAiAttributes::AGENT_NAME)
-        || attributes.contains_key(GenAiAttributes::AGENT_ID)
-    {
-        return true;
-    }
-
-    // 2. LLM request type
-    if attributes.contains_key(LLMAttributes::REQUEST_TYPE) {
-        return true;
-    }
-
-    // 3. Vercel AI SDK model id
-    if attributes.contains_key(VercelAiSdkAttributes::MODEL_ID)
-        || attributes.contains_key(VercelAiSdkAttributes::PROMPT)
-        || attributes.contains_key(VercelAiSdkAttributes::PROMPT_MESSAGES)
-    {
-        return true;
-    }
-
-    // 4. OpenInference LLM model name
-    if attributes.contains_key(OpenInferenceAttributes::LLM_MODEL_NAME) {
-        return true;
-    }
-
-    // 5. Langfuse model name
-    if attributes.contains_key(LangfuseAttributes::TYPE) {
-        return true;
-    }
-
-    // 5b. OpenInference span kind. WITHOUT this, only the LLM-kind span (which
-    // carries llm.model_name) passes the gate — the sibling AGENT and TOOL spans
-    // fail it and never get gen_ai processing, so their agent/tool names are lost.
-    // This is what made OpenAI Agents / Google ADK render model-only.
-    if attributes.contains_key(OpenInferenceAttributes::SPAN_KIND) {
-        return true;
-    }
-
-    // 5c. Framework agent/tool identity keys — a span carrying any of these is a
-    // GenAI span even if it lacks a model attribute (CrewAI task span, LangChain
-    // tool span, Google ADK agent span, OpenInference tool/agent span).
-    if attributes.contains_key(OpenInferenceAttributes::AGENT_NAME)
-        || attributes.contains_key(OpenInferenceAttributes::TOOL_NAME)
-        || attributes.contains_key(OpenInferenceAttributes::TOOL_CALL_FUNCTION_NAME)
-        || attributes.contains_key(FrameworkAttributes::GCP_VERTEX_AGENT_NAME)
-        || attributes.contains_key(FrameworkAttributes::CREWAI_TASK_AGENT)
-        || attributes.contains_key(FrameworkAttributes::CREWAI_TASK_TOOLS)
-        || attributes.contains_key(FrameworkAttributes::LANGCHAIN_TOOL_NAME)
-    {
-        return true;
-    }
-
-    // 6. Most common model attributes (very common in LLM traces)
-    if attributes.contains_key(FrameworkAttributes::GCP_VERTEX_AGENT_LLM_REQUEST)
-        || attributes.contains_key(FrameworkAttributes::LOGFIRE_PROMPT)
-        || attributes.contains_key(FrameworkAttributes::MLFLOW_SPAN_INPUTS)
-        || attributes.contains_key(FrameworkAttributes::TRACELOOP_SPAN_KIND)
-        || attributes.contains_key(FrameworkAttributes::INPUT)
-        || attributes.contains_key(FrameworkAttributes::INPUT_VALUE)
-    {
-        return true;
-    }
-
-    // 7. Scope name check
-    if scope_name == Some("ai") {
-        return true;
-    }
-
-    false
+/// Whether a span is an LLM span: a dotted marker key (raw OTLP attributes are never
+/// flattened), or an emitter identified by its scope or span name alone.
+pub fn is_llm_trace(
+    attributes: &HashMap<String, json::Value>,
+    scope_name: Option<&str>,
+    span_name: &str,
+) -> bool {
+    config::meta::gen_ai::LLM_SPAN_MARKER_KEYS
+        .iter()
+        .any(|key| attributes.contains_key(*key))
+        || matches!(scope_name, Some("ai" | emitter::VOLTAGENT_SCOPE))
+        || emitter::claude_code_span_kind(span_name).is_some()
 }
 
 /// Check if a gen_ai.operation.name value represents a generation (chat/completion)
@@ -293,7 +279,8 @@ fn vercel_operation_id<'a>(
     scope.span_name.filter(|name| name.starts_with("ai."))
 }
 
-/// Wrapper operations (`ai.generateText`, …) sum their children's usage, so stay unpriced.
+/// Wrapper operations (`ai.generateText`, …) carry the last step's or the summed usage of their
+/// provider-call children, so they are never counted or priced.
 fn map_vercel_operation_id(operation_id: &str) -> Option<&'static str> {
     match operation_id {
         "ai.generateText" | "ai.streamText" | "ai.generateObject" | "ai.streamObject"
@@ -719,36 +706,6 @@ mod tests {
     // ---- is_llm_trace ----
 
     #[test]
-    fn test_is_llm_trace_gen_ai_operation() {
-        let attrs = make_attributes(vec![("gen_ai.operation.name", "chat")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_llm_request_type() {
-        let attrs = make_attributes(vec![("llm.request.type", "completion")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_model_attribute() {
-        let attrs = make_attributes(vec![("gen_ai.request.model", "gpt-4")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_vercel_ai_sdk() {
-        let attrs = make_attributes(vec![("ai.model.id", "gpt-4")]);
-        assert!(is_llm_trace(&attrs, Some("ai")));
-    }
-
-    #[test]
-    fn test_is_llm_trace_gen_ai_events() {
-        let attrs = HashMap::new();
-        assert!(!is_llm_trace(&attrs, None));
-    }
-
-    #[test]
     fn test_is_llm_trace_openinference_tool_and_agent_spans() {
         // Regression: OpenInference TOOL/AGENT spans carry no model attribute, so
         // without recognising openinference.span.kind they failed the LLM gate and
@@ -757,111 +714,76 @@ mod tests {
         for kind in ["AGENT", "TOOL", "LLM"] {
             let attrs = make_attributes(vec![("openinference.span.kind", kind)]);
             assert!(
-                is_llm_trace(&attrs, None),
+                is_llm_trace(&attrs, None, ""),
                 "openinference.span.kind={kind} must be an LLM span"
             );
         }
     }
 
     #[test]
-    fn test_is_llm_trace_framework_identity_keys() {
-        // A span carrying a framework agent/tool key is a GenAI span even without
-        // a model attribute (CrewAI task, LangChain tool, Google ADK agent).
-        for key in [
-            "tool.name",
-            "tool_call.function.name",
-            "agent.name",
-            "gcp.vertex.agent.name",
-            "crewai.task.agent",
-            "crewai.task.tools",
-            "langchain.tool.name",
-        ] {
-            let attrs = make_attributes(vec![(key, "x")]);
-            assert!(is_llm_trace(&attrs, None), "{key} must be an LLM span");
-        }
-    }
-
-    #[test]
-    fn test_is_llm_trace_input_output_attributes() {
-        let attrs = make_attributes(vec![("gen_ai.input.messages", r#"[{"role":"user"}]"#)]);
-        assert!(is_llm_trace(&attrs, None));
+    fn test_is_llm_trace_emitters_known_by_scope_or_span_name() {
+        let empty = HashMap::new();
+        assert!(is_llm_trace(&empty, Some("ai"), ""));
+        assert!(is_llm_trace(&empty, Some(emitter::VOLTAGENT_SCOPE), ""));
+        // Claude Code's `span.type` is the bare kind (`tool`), so only the name identifies it.
+        let tool = make_attributes(vec![("span.type", "tool")]);
+        assert!(is_llm_trace(&tool, None, "claude_code.tool"));
+        assert!(!is_llm_trace(&tool, None, "tool"));
     }
 
     #[test]
     fn test_is_llm_trace_non_llm() {
-        let attrs = make_attributes(vec![("http.method", "GET"), ("http.status_code", "200")]);
-        assert!(!is_llm_trace(&attrs, None));
+        // Generic keys (`input`, `prompt`) alone do not make a span an LLM span.
+        let attrs = make_attributes(vec![
+            ("http.method", "GET"),
+            ("input", "x"),
+            ("prompt", "y"),
+        ]);
+        assert!(!is_llm_trace(&attrs, None, "GET /"));
     }
 
     #[test]
-    fn test_is_llm_trace_scope_ai_no_attrs() {
-        let attrs = HashMap::new();
-        assert!(is_llm_trace(&attrs, Some("ai")));
+    fn test_is_llm_trace_ignores_stored_forms_of_marker_keys() {
+        // `tool.name` is stored as `tool_name`; on a raw span that key is any app's own.
+        for key in ["tool_name", "agent_name", "input_value"] {
+            let attrs = make_attributes(vec![(key, "x")]);
+            assert!(!is_llm_trace(&attrs, None, "GET /"), "{key}");
+        }
     }
 
     #[test]
-    fn test_is_llm_trace_langfuse_type() {
-        let attrs = make_attributes(vec![("langfuse.observation.type", "GENERATION")]);
-        assert!(is_llm_trace(&attrs, None));
+    fn test_explicit_call_type_spellings_map_to_their_call() {
+        for (operation, expected) in [
+            ("acompletion", "chat"),
+            ("aresponses", "chat"),
+            ("anthropic_messages", "chat"),
+            ("atext_completion", "text_completion"),
+            ("text_completions", "text_completion"),
+            ("aembedding", "embeddings"),
+            ("agenerate_content", "generate_content"),
+        ] {
+            let attrs = make_attributes(vec![
+                ("gen_ai.operation.name", operation),
+                ("llm.request.type", operation),
+                ("gen_ai.request.model", "gpt-4o"),
+            ]);
+            assert_eq!(
+                map_to_gen_ai_operation_name(&attrs, &HashMap::new(), None),
+                expected,
+                "{operation}"
+            );
+        }
     }
 
     #[test]
-    fn test_is_llm_trace_traceloop_span_kind() {
-        let attrs = make_attributes(vec![("traceloop.span.kind", "llm")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_vercel_ai_model_id_no_scope() {
-        let attrs = make_attributes(vec![("ai.model.id", "gpt-4")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_vercel_prompt() {
-        let attrs = make_attributes(vec![("ai.prompt", "hello world")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_vercel_prompt_messages() {
-        let attrs = make_attributes(vec![("ai.prompt.messages", "[{\"role\":\"user\"}]")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_openinference_llm_model_name() {
-        let attrs = make_attributes(vec![("llm.model_name", "llama3")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_gcp_vertex() {
-        let attrs = make_attributes(vec![("gcp.vertex.agent.llm_request", "{}")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_logfire_prompt() {
-        let attrs = make_attributes(vec![("prompt", "some prompt text")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_mlflow_span_inputs() {
-        let attrs = make_attributes(vec![("mlflow.spanInputs", "{\"question\": \"test\"}")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_framework_input() {
-        let attrs = make_attributes(vec![("input", "some text")]);
-        assert!(is_llm_trace(&attrs, None));
-    }
-
-    #[test]
-    fn test_is_llm_trace_framework_input_value() {
-        let attrs = make_attributes(vec![("input.value", "some text")]);
-        assert!(is_llm_trace(&attrs, None));
+    fn test_explicit_non_call_operation_is_not_a_call_because_of_its_model() {
+        let attrs = make_attributes(vec![
+            ("gen_ai.operation.name", "plan"),
+            ("gen_ai.request.model", "gpt-4o"),
+        ]);
+        assert_eq!(
+            map_to_gen_ai_operation_name(&attrs, &HashMap::new(), None),
+            "span"
+        );
     }
 }
