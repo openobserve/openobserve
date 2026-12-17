@@ -134,7 +134,7 @@ pub fn run_agg_without_cache(
 }
 
 /// Plans the slices of a streaming aggregation over the cached windows, or returns `None` when
-/// the disk cache is off or the cardinality leaves no cache interval.
+/// the cardinality leaves no cache interval.
 pub(crate) async fn prepare_streaming_aggregate(
     trace_id: &str,
     input: &SearchInput,
@@ -142,11 +142,6 @@ pub(crate) async fn prepare_streaming_aggregate(
     agg_cache_fields: &[String],
     raw_streams: &RawStreams,
 ) -> Result<Option<StreamingAggsRun>, Error> {
-    // Later slices read each window back from the disk cache.
-    if !config::get_config().disk_cache.enabled {
-        return Ok(None);
-    }
-
     let req = &input.req;
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
