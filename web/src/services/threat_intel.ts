@@ -4,7 +4,7 @@
 
 import analytics from "@/services/product_analytics";
 import jsTransformService from "@/services/jstransform";
-import { runSql } from "@/composables/security/useSecurityStreamPlans";
+import { runSql, type SqlResult } from "@/composables/security/useSecurityStreamPlans";
 import streamService from "@/services/stream";
 import { classifyValues } from "@/services/securityIntel";
 import {
@@ -34,6 +34,14 @@ export interface IntelTable {
 /** Most rows read from one table. Past this the page says the list is partial. */
 export const INTEL_READ_LIMIT = 10_000;
 
+/** A list read past this is reported unread instead of holding the whole page on loading. */
+export const INTEL_READ_TIMEOUT_MS = 30_000;
+
+export interface ReadTableOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 const threatIntel = {
   async listTables(orgId: string): Promise<IntelTable[]> {
     const [streams, statuses] = await Promise.all([
@@ -62,18 +70,38 @@ const threatIntel = {
   },
 
   /** Uncached, since the result cache is not invalidated when a table is replaced. */
-  async readTable(orgId: string, table: string): Promise<IntelTableRead> {
+  async readTable(
+    orgId: string,
+    table: string,
+    { signal, timeoutMs = INTEL_READ_TIMEOUT_MS }: ReadTableOptions = {},
+  ): Promise<IntelTableRead> {
+    // The window spans all time: removals rewrite the table from this read, so it must miss no row.
     const end = Date.now() * 1000 + 3_600_000_000;
     const name = `"${table.replace(/"/g, '""')}"`;
+    const ctrl = new AbortController();
+    const stop = () => ctrl.abort();
+    const timer = setTimeout(stop, timeoutMs);
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
     const run = (sql: string, size: number) =>
       runSql(orgId, sql, 1_000_000, end, size, {
         pageType: "enrichment_tables",
         useCache: false,
+        signal: ctrl.signal,
       });
-    const [rows, count] = await Promise.all([
-      run(`SELECT * FROM ${name}`, INTEL_READ_LIMIT),
-      run(`SELECT COUNT(*) AS zo_n FROM ${name}`, 1),
-    ]);
+    let rows: SqlResult;
+    let count: SqlResult;
+    try {
+      [rows, count] = await Promise.all([
+        run(`SELECT * FROM ${name}`, INTEL_READ_LIMIT),
+        run(`SELECT COUNT(*) AS zo_n FROM ${name}`, 1),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      // Cancels the sibling query when one failed; a no-op once both completed.
+      stop();
+    }
     const raw: Record<string, unknown>[] = rows.hits;
     const classified = await classifyValues(
       orgId,

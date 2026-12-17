@@ -81,3 +81,57 @@ describe("threatIntel analytics", () => {
     });
   });
 });
+
+describe("threatIntel.readTable", () => {
+  /** A search that only ends when its signal aborts, as a stalled stream does. */
+  const hangUntilAborted = (...args: Parameters<typeof runSql>) =>
+    new Promise<never>((_resolve, reject) => {
+      args[5]?.signal?.addEventListener("abort", () =>
+        reject(new DOMException("The search was aborted", "AbortError")),
+      );
+    });
+
+  it("reads every row and the true count over the whole history", async () => {
+    vi.mocked(runSql)
+      .mockResolvedValueOnce({ hits: [{ indicator: "1.2.3.4", type: "ip" }] } as never)
+      .mockResolvedValueOnce({ hits: [{ zo_n: 1 }] } as never);
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.rowCount).toBe(1);
+    expect(read.indicators.map((i) => i.indicator)).toEqual(["1.2.3.4"]);
+    for (const call of vi.mocked(runSql).mock.calls) {
+      expect(call[2]).toBe(1_000_000);
+      expect(call[5]).toMatchObject({ pageType: "enrichment_tables", useCache: false });
+      expect(call[5]?.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it("gives up on a read that outlives its timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(runSql).mockImplementation(hangUntilAborted);
+      const read = threatIntel.readTable("org1", "ioc_list", { timeoutMs: 5_000 });
+      const settled = expect(read).rejects.toMatchObject({ name: "AbortError" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await settled;
+      expect(vi.mocked(runSql).mock.calls.every((c) => c[5]?.signal?.aborted)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops when the caller aborts", async () => {
+    vi.mocked(runSql).mockImplementation(hangUntilAborted);
+    const ctrl = new AbortController();
+    const read = threatIntel.readTable("org1", "ioc_list", { signal: ctrl.signal });
+    ctrl.abort();
+    await expect(read).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("cancels the row read when the count fails", async () => {
+    vi.mocked(runSql)
+      .mockImplementationOnce(hangUntilAborted)
+      .mockRejectedValueOnce(new Error("count failed"));
+    await expect(threatIntel.readTable("org1", "ioc_list")).rejects.toThrow("count failed");
+    expect(vi.mocked(runSql).mock.calls[0][5]?.signal?.aborted).toBe(true);
+  });
+});

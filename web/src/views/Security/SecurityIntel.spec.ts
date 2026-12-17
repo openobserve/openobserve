@@ -131,6 +131,16 @@ const sighting = (stream: string, column: string, count: number) => ({
   last: nowMicros() - HOUR_US,
 });
 
+const torExitsRead = {
+  raw: [{}, {}],
+  indicators: [attacker, c2],
+  rowCount: 2,
+  skipped: 0,
+  blank: 0,
+  columns: ["indicator", "type", "severity", "confidence", "source", "description"],
+  hasIndicatorColumn: true,
+};
+
 let wrapper: VueWrapper | null = null;
 let router: Router;
 
@@ -161,15 +171,7 @@ beforeEach(() => {
   vi.mocked(threatIntel.listTables).mockResolvedValue([
     { name: "intel_tor_exits", docs: 2, createdAt: Date.now() - 86_400_000, feed: null },
   ]);
-  vi.mocked(threatIntel.readTable).mockResolvedValue({
-    raw: [{}, {}],
-    indicators: [attacker, c2],
-    rowCount: 2,
-    skipped: 0,
-    blank: 0,
-    columns: ["indicator", "type", "severity", "confidence", "source", "description"],
-    hasIndicatorColumn: true,
-  });
+  vi.mocked(threatIntel.readTable).mockResolvedValue(torExitsRead);
   vi.mocked(threatIntel.removeIndicator).mockResolvedValue({ removed: 1 } as never);
   vi.mocked(securityIntel.sightings).mockResolvedValue(okResponse({ series: [] }) as never);
   sweepRun.mockResolvedValue(undefined);
@@ -238,6 +240,39 @@ describe("SecurityIntel", () => {
     await flushPromises();
     expect(threatIntel.removeIndicator).toHaveBeenCalledWith("default", attacker);
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+  });
+});
+
+describe("SecurityIntel list loading", () => {
+  it("shows the readable lists and flags an unreadable one instead of loading forever", async () => {
+    vi.mocked(threatIntel.listTables).mockResolvedValue([
+      { name: "intel_tor_exits", docs: 2, createdAt: Date.now() - 86_400_000, feed: null },
+      { name: "ioc_stuck", docs: 9, createdAt: Date.now() - 86_400_000, feed: null },
+    ]);
+    vi.mocked(threatIntel.readTable).mockImplementation(async (_org, table) => {
+      if (table === "ioc_stuck") throw new DOMException("The search was aborted", "AbortError");
+      return torExitsRead;
+    });
+    const w = await mountView("/security/intel?tab=indicators");
+    expect(rowOf(w, "security-intel-indicators-table", C2_IP)).toBeDefined();
+    expect(w.find('[data-test="security-intel-unread-tables"]').text()).toContain("ioc_stuck");
+    expect(w.find('[data-test="security-intel-run-sweep"]').attributes("disabled")).toBeUndefined();
+    expect(threatIntel.readTable).toHaveBeenCalledWith("default", "ioc_stuck", {
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it("aborts list reads still in flight when the page closes", async () => {
+    let signal: AbortSignal | undefined;
+    vi.mocked(threatIntel.readTable).mockImplementation((_org, _table, opts) => {
+      signal = opts?.signal;
+      return new Promise(() => {});
+    });
+    await mountView();
+    expect(signal?.aborted).toBe(false);
+    wrapper!.unmount();
+    wrapper = null;
+    expect(signal?.aborted).toBe(true);
   });
 });
 
