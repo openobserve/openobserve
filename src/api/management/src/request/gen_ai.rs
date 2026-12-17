@@ -79,8 +79,11 @@ pub struct GenAiAgentListItem {
     pub version: Option<String>,
     pub first_seen: Option<i64>,
     pub last_seen: Option<i64>,
+    /// The source stream stores root agents, so this agent's filter can include its subagents.
     pub tracks_subagents: bool,
+    /// The source stream has `gen_ai_agent_name`; a destination of subagent spans alone may not.
     pub has_owner_column: bool,
+    /// The source stream has `gen_ai_agent_env`; a destination may lack it, independently.
     pub has_env_column: bool,
 }
 

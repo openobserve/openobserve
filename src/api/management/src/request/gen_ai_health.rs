@@ -78,8 +78,9 @@ pub struct DataHealthQuery {
     /// ignored when `agent_id` is set.
     #[serde(default)]
     pub agent: Option<String>,
-    /// Only spans of this agent id (`gen_ai_agent_id`). Agents that emit only an id are
-    /// listed with the id as their name, so the id is the filter that matches their spans.
+    /// Only spans of this agent id (`gen_ai_agent_id`), subagents included when the stream
+    /// stores a root agent id. Agents that emit only an id are listed with the id as their
+    /// name, so the id is the filter that matches their spans.
     #[serde(default)]
     pub agent_id: Option<String>,
     /// Only spans of this environment (`gen_ai_agent_env`).
