@@ -153,6 +153,7 @@ const timePanel = async (
     columns = 8,
     mode = "independent",
     config = {},
+    queries = 1,
   }: {
     custom?: boolean;
     rotate?: number;
@@ -161,6 +162,7 @@ const timePanel = async (
     columns?: number;
     mode?: string;
     config?: Record<string, unknown>;
+    queries?: number;
   } = {},
 ) => {
   const keys = Array.from({ length: 15 }, (_, i) =>
@@ -168,44 +170,52 @@ const timePanel = async (
       ? new Date(QUERY_START - 7_123 + (i + 1) * 60_000).toISOString().slice(0, 19)
       : `GET /${i}`,
   );
-  const rows = SERVICES.flatMap(([svc, [lo, hi]]) =>
-    keys.map((key, i) => ({
-      x_axis_1: key,
-      svc,
-      v1: (lo ?? 0) + (((hi ?? 0) - (lo ?? 0)) * i) / 14,
-    })),
+  // Each further query reads the same services at half the size of the one before.
+  const rows = Array.from({ length: queries }, (_, q) =>
+    SERVICES.flatMap(([svc, [lo, hi]]) =>
+      keys.map((key, i) => ({
+        x_axis_1: key,
+        svc,
+        [`v${q + 1}`]: ((lo ?? 0) + (((hi ?? 0) - (lo ?? 0)) * i) / 14) / 2 ** q,
+      })),
+    ),
   );
   const timestamp = !custom && x === "time";
+  const query = (q: number) => ({
+    query: "SELECT 1",
+    customQuery: custom,
+    fields: {
+      stream: "default",
+      stream_type: "logs",
+      x: [
+        {
+          label: "Time",
+          alias: "x_axis_1",
+          column: "x_axis_1",
+          ...(timestamp ? { functionName: "histogram", aggregationFunction: "histogram" } : {}),
+          args: timestamp ? [{ value: { field: "_timestamp" } }] : [],
+        },
+      ],
+      y: [
+        {
+          label: "Requests",
+          alias: `v${q + 1}`,
+          column: `v${q + 1}`,
+          aggregationFunction: "avg",
+          args: [],
+        },
+      ],
+      z: [],
+      breakdown: [{ label: "Service", alias: "svc", column: "svc", args: [] }],
+      filter: { conditions: [] },
+    },
+    config: {},
+  });
   const panel = {
     id: "p",
     type,
     queryType: "sql",
-    queries: [
-      {
-        query: "SELECT 1",
-        customQuery: custom,
-        fields: {
-          stream: "default",
-          stream_type: "logs",
-          x: [
-            {
-              label: "Time",
-              alias: "x_axis_1",
-              column: "x_axis_1",
-              ...(timestamp ? { functionName: "histogram", aggregationFunction: "histogram" } : {}),
-              args: timestamp ? [{ value: { field: "_timestamp" } }] : [],
-            },
-          ],
-          y: [
-            { label: "Requests", alias: "v1", column: "v1", aggregationFunction: "avg", args: [] },
-          ],
-          z: [],
-          breakdown: [{ label: "Service", alias: "svc", column: "svc", args: [] }],
-          filter: { conditions: [] },
-        },
-        config: {},
-      },
-    ],
+    queries: rows.map((_, q) => query(q)),
     config: {
       axis_label_rotate: rotate,
       trellis: { layout: "custom", num_of_columns: columns, y_axis_mode: mode },
@@ -215,7 +225,7 @@ const timePanel = async (
   const style = { height: "130px" };
   const result: any = await convertMultiSQLData(
     panel,
-    [rows],
+    rows,
     {
       state: {
         theme: "light",
@@ -226,17 +236,15 @@ const timePanel = async (
     },
     { value: { offsetWidth: width, offsetHeight: 130 } },
     { value: null },
-    { value: [[]] },
+    { value: rows.map(() => []) },
     {
-      queries: [
-        {
-          query: "SELECT 1",
-          startTime: QUERY_START * 1000,
-          endTime: (QUERY_START + 15 * 60_000) * 1000,
-          timeRangeGap: { seconds: 0, periodAsStr: "" },
-          panelQueryIndex: 0,
-        },
-      ],
+      queries: rows.map((_, q) => ({
+        query: "SELECT 1",
+        startTime: QUERY_START * 1000,
+        endTime: (QUERY_START + 15 * 60_000) * 1000,
+        timeRangeGap: { seconds: 0, periodAsStr: "" },
+        panelQueryIndex: q,
+      })),
     },
     style,
     { value: [] },
@@ -322,6 +330,12 @@ const drawnTimeLabels = (panel: { options: any; width: number; height: number })
     .sort((a: any, b: any) => a.left - b.left);
   return { labels, plots };
 };
+
+// Half the gap to the plot on each side in the row; the row's outer edges have no neighbour.
+const halfGaps = (plots: any[], cell: number) => ({
+  left: cell > 0 ? (plots[cell].left - plots[cell - 1].right) / 2 : Infinity,
+  right: cell < plots.length - 1 ? (plots[cell + 1].left - plots[cell].right) / 2 : Infinity,
+});
 
 const overlap = (a: any, b: any) =>
   a.x < b.x + b.width - 0.5 &&
@@ -608,12 +622,6 @@ describe("time labels under narrow independent cells", () => {
 });
 
 describe("time labels under a widened shared label column", () => {
-  // Half the gap to the plot on each side in the row; the row's outer edges have no neighbour.
-  const halfGaps = (plots: any[], cell: number) => ({
-    left: cell > 0 ? (plots[cell].left - plots[cell - 1].right) / 2 : Infinity,
-    right: cell < plots.length - 1 ? (plots[cell + 1].left - plots[cell].right) / 2 : Infinity,
-  });
-
   it.each([606, 620, 650, 711, 811, 1300])(
     "%i px: each time label stays within its plot and half the gap, clear of the next cell's",
     async (width) => {
@@ -659,6 +667,58 @@ describe("time labels under a widened shared label column", () => {
     const options = render(width, trellis, {}, SERIES, "line", true);
     options.xAxis.forEach((axis: any) => expect(axis.axisLabel.formatter).toBeUndefined());
   });
+});
+
+// Every query's series of one breakdown value share its cell, laid out as one query's Trellis.
+describe("two-query Trellis panels", () => {
+  it.each(narrow)(
+    "%s: bar value labels inside the plot draw above both queries' bars, gridlines below them",
+    async (_n, width, columns) => {
+      const panel = await timePanel("bar", { width, columns, queries: 2 });
+      const { grid, series } = panel.options;
+      expect(grid).toHaveLength(SERVICES.length);
+      grid.forEach((cell: any, index: number) => {
+        expect(px(cell.width, width)).toBeGreaterThanOrEqual(60);
+        expect(series.filter((s: any) => s.name && s.yAxisIndex === index)).toHaveLength(2);
+      });
+      paintOrder(panel).forEach(({ cell, gridlines, bars, labels }: any) => {
+        expect(bars.length * labels.length, `cell ${cell}`).toBeGreaterThan(0);
+        const lastGridline = Math.max(...gridlines.map(({ order }: any) => order));
+        expect(lastGridline, `cell ${cell}`).toBeLessThan(Math.min(...bars));
+        expect(Math.max(...bars), `cell ${cell}`).toBeLessThan(Math.min(...labels));
+      });
+    },
+  );
+
+  it("shared with a hard max: the max label sits left of the first plot, clear of its title", async () => {
+    const config = { y_axis_hard_max: 20_000_000 };
+    const panel = await timePanel("bar", { mode: "shared", queries: 2, config });
+    const { plots, texts } = drawPanel(panel);
+    const label = texts.find(({ text }: any) => /^20[,0]+(\.00)?$/.test(text));
+    const title = texts.find(({ text }: any) => text === panel.options.title[0].text);
+    expect(label.rect.x + label.rect.width, label.text).toBeLessThanOrEqual(plots[0].left);
+    expect(title.rect.x, label.text).toBeGreaterThanOrEqual(label.rect.x + label.rect.width);
+  });
+
+  it.each(["independent", "shared"])(
+    "%s: each cell's time labels stay within its plot and half the gap, clear of the next cell's",
+    async (mode) => {
+      const { labels, plots } = drawnTimeLabels(await timePanel("line", { mode, queries: 2 }));
+      plots.forEach((_plot: unknown, cell: number) => {
+        expect(
+          labels.some((label: any) => label.cell === cell),
+          `cell ${cell}`,
+        ).toBe(true);
+      });
+      labels.forEach((label: any, i: number) => {
+        const plot = plots[label.cell];
+        const gaps = halfGaps(plots, label.cell);
+        expect(label.left, label.text).toBeGreaterThanOrEqual(plot.left - gaps.left - 0.5);
+        expect(label.right, label.text).toBeLessThanOrEqual(plot.right + gaps.right + 0.5);
+        if (i > 0) expect(label.left - labels[i - 1].right, label.text).toBeGreaterThan(0);
+      });
+    },
+  );
 });
 
 describe("1 to 4 columns and Auto, as on main", () => {

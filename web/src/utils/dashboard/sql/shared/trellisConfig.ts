@@ -555,7 +555,9 @@ export function createTrellisHelpers(deps: TrellisDeps) {
         fit,
         narrowedPlots,
       } = layOutCells(
-        group_by_y_axis ? options.series.length / yAxisKeys.length : options.series.length,
+        group_by_y_axis
+          ? new Set(options.series.map((series: any) => series.originalSeriesName)).size
+          : options.series.length,
         customCols,
         Boolean(group_by_y_axis),
         yAxisNameGap,
