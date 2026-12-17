@@ -1048,12 +1048,27 @@ fn audits_itself(path: &str) -> bool {
         || path.ends_with("ai/toolsets/_discover")
         || path.ends_with("ai/memory/agent_edits")
         || sso_binding_write(path)
+        || toolset_sign_in_or_shared_app_write(path)
 }
 
 /// A `_meta/sso_bindings` write: its handler audits every outcome, naming the target.
 #[cfg(feature = "enterprise")]
 fn sso_binding_write(path: &str) -> bool {
     path.rsplit('/').nth(1) == Some("sso_bindings")
+}
+
+/// A toolset's OAuth sign-in step or a shared-app write: its handler audits every outcome.
+#[cfg(feature = "enterprise")]
+fn toolset_sign_in_or_shared_app_write(path: &str) -> bool {
+    let tail: Vec<&str> = path.rsplit('/').take(5).collect();
+    match tail.as_slice() {
+        [step, "oauth", _, "toolsets", "ai"] => {
+            matches!(*step, "start" | "exchange" | "disconnect")
+        }
+        [preset, "shared_apps", "toolsets", "ai", _] => *preset != "available",
+        ["shared_apps_settings", "toolsets", "ai", ..] => true,
+        _ => false,
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1136,8 +1151,11 @@ fn refusal_audit(
         .extensions
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
-    // The binding handlers never run on an auth-layer 403, so this row is the only one.
-    if skips_audit(&parts.method, &path, route) && !sso_binding_write(&path) {
+    // These handlers never run on an auth-layer 403, so this row is the only one.
+    if skips_audit(&parts.method, &path, route)
+        && !sso_binding_write(&path)
+        && !toolset_sign_in_or_shared_app_write(&path)
+    {
         return None;
     }
     let path_columns = path.split('/').collect::<Vec<&str>>();
@@ -5315,6 +5333,35 @@ mod tests {
         assert!(!audits_itself("_meta/sso_bindings"), "the list is no write");
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn toolset_sign_in_and_shared_app_writes_audit_themselves() {
+        for path in [
+            "acme/ai/toolsets/t1/oauth/start",
+            "acme/ai/toolsets/t1/oauth/exchange",
+            "acme/ai/toolsets/t1/oauth/disconnect",
+            "_meta/ai/toolsets/shared_apps/slack",
+            "_meta/ai/toolsets/shared_apps_settings",
+            "acme/ai/toolsets/shared_apps/slack",
+        ] {
+            assert!(audits_itself(path), "{path}");
+        }
+        for path in [
+            "acme/ai/toolsets/oauth/redirect_uri",
+            "acme/ai/toolsets/t1/oauth",
+            "acme/ai/toolsets/t1/test",
+            "acme/ai/toolsets/t1/memory",
+            "acme/ai/toolsets/t1",
+            "acme/ai/toolsets/start",
+            "_meta/ai/toolsets/shared_apps",
+            "_meta/ai/toolsets/shared_apps/available",
+            "acme/alerts/oauth/start",
+            "acme/x/toolsets/t1/oauth/start",
+        ] {
+            assert!(!audits_itself(path), "{path}");
+        }
+    }
+
     fn audited(method: Method, path: &str, body: &str) -> String {
         audit_body(&method, path, None, None, body.as_bytes().to_vec())
     }
@@ -5582,6 +5629,11 @@ mod tests {
         assert!(
             refusal_audit(&binding, "viewer@example.com", forbidden, "Forbidden", 7).is_some(),
             "a binding write refused before its handler is still audited"
+        );
+        let exchange = parts(Method::POST, "/default/ai/toolsets/t1/oauth/exchange");
+        assert!(
+            refusal_audit(&exchange, "viewer@example.com", forbidden, "Forbidden", 7).is_some(),
+            "a sign-in step refused before its handler is still audited"
         );
 
         let outage = AuthError::authz_unavailable(

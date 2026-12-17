@@ -22,7 +22,7 @@ use std::{
 use axum::{
     Json,
     body::Bytes,
-    extract::{Path, Query},
+    extract::{Path, Query, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -1286,42 +1286,58 @@ pub async fn oauth_start(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
-        return manage_refused();
-    }
-    match oauth_code::start(&org_id, &user_email.user_id, &id).await {
-        Ok(authorize_url) => Json(OAuthStartResponse { authorize_url }).into_response(),
-        Err(e) => oauth_failure(&org_id, &id, e),
-    }
+    let user = &user_email.user_id;
+    let outcome = if !capabilities::may_manage_autobot(&org_id, user).await {
+        WriteOutcome::Refused(manage_refused())
+    } else {
+        match oauth_code::start(&org_id, user, &id).await {
+            Ok(authorize_url) => {
+                WriteOutcome::Done(Json(OAuthStartResponse { authorize_url }).into_response())
+            }
+            Err(e) => WriteOutcome::OAuth(e),
+        }
+    };
+    audited_oauth(&org_id, user, &id, "start", outcome).await
 }
 
 pub async fn oauth_exchange(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
-    Json(body): Json<OAuthExchangeRequest>,
+    body: Result<Json<OAuthExchangeRequest>, JsonRejection>,
 ) -> Response {
-    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
-        return manage_refused();
-    }
-    let done =
-        oauth_code::exchange(&org_id, &user_email.user_id, &id, &body.code, &body.state).await;
-    match done {
-        Ok(connected_as) => Json(OAuthExchangeResponse { connected_as }).into_response(),
-        Err(e) => oauth_failure(&org_id, &id, e),
-    }
+    let user = &user_email.user_id;
+    let outcome = if !capabilities::may_manage_autobot(&org_id, user).await {
+        WriteOutcome::Refused(manage_refused())
+    } else {
+        match body {
+            Err(rejection) => WriteOutcome::BadBody(rejection),
+            Ok(Json(body)) => {
+                match oauth_code::exchange(&org_id, user, &id, &body.code, &body.state).await {
+                    Ok(connected_as) => WriteOutcome::Done(
+                        Json(OAuthExchangeResponse { connected_as }).into_response(),
+                    ),
+                    Err(e) => WriteOutcome::OAuth(e),
+                }
+            }
+        }
+    };
+    audited_oauth(&org_id, user, &id, "exchange", outcome).await
 }
 
 pub async fn oauth_disconnect(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
-        return manage_refused();
-    }
-    match oauth_code::disconnect(&org_id, &id).await {
-        Ok(()) => Json(OAuthDisconnectResponse {}).into_response(),
-        Err(e) => oauth_failure(&org_id, &id, e),
-    }
+    let user = &user_email.user_id;
+    let outcome = if !capabilities::may_manage_autobot(&org_id, user).await {
+        WriteOutcome::Refused(manage_refused())
+    } else {
+        match oauth_code::disconnect(&org_id, &id).await {
+            Ok(()) => WriteOutcome::Done(Json(OAuthDisconnectResponse {}).into_response()),
+            Err(e) => WriteOutcome::OAuth(e),
+        }
+    };
+    audited_oauth(&org_id, user, &id, "disconnect", outcome).await
 }
 
 pub async fn oauth_redirect_uri(Path(_org_id): Path<String>) -> Response {
@@ -1332,7 +1348,21 @@ pub async fn oauth_redirect_uri(Path(_org_id): Path<String>) -> Response {
 }
 
 fn oauth_failure(org_id: &str, id: &str, error: CodeError) -> Response {
-    let (status, code) = match &error {
+    if let CodeError::Store(detail) = &error {
+        log::error!("[org_id:{org_id}] toolset {id} OAuth failed: {detail}");
+    }
+    let (status, code) = oauth_status(&error);
+    DiscoverFailure {
+        status,
+        code,
+        message: error.to_string(),
+    }
+    .into_response()
+}
+
+/// The HTTP status and outcome code of a failed sign-in step.
+fn oauth_status(error: &CodeError) -> (StatusCode, &'static str) {
+    match error {
         CodeError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
         CodeError::NotAuthorizationCode => (StatusCode::BAD_REQUEST, "not_oauth"),
         CodeError::InvalidState => (StatusCode::BAD_REQUEST, "invalid_state"),
@@ -1344,17 +1374,8 @@ fn oauth_failure(org_id: &str, id: &str, error: CodeError) -> Response {
             (StatusCode::SERVICE_UNAVAILABLE, "renewing")
         }
         CodeError::Token(_) => (StatusCode::BAD_REQUEST, "token_request_failed"),
-        CodeError::Store(detail) => {
-            log::error!("[org_id:{org_id}] toolset {id} OAuth failed: {detail}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
-        }
-    };
-    DiscoverFailure {
-        status,
-        code,
-        message: error.to_string(),
+        CodeError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
     }
-    .into_response()
 }
 
 #[utoipa::path(
@@ -1395,28 +1416,53 @@ pub async fn shared_apps(
 pub async fn save_shared_app(
     Path((org_id, preset_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
-    Json(body): Json<SharedAppInput>,
+    body: Result<Json<SharedAppInput>, JsonRejection>,
 ) -> Response {
-    if let Err(refused) = meta_admin(&org_id, &user_email).await {
-        return refused;
-    }
-    match shared_app::save(&preset_id, body).await {
-        Ok(app) => Json(app).into_response(),
-        Err(e) => shared_app_failure(e),
-    }
+    let outcome = match (meta_admin(&org_id, &user_email).await, body) {
+        (Err(refused), _) => WriteOutcome::Refused(refused),
+        (Ok(()), Err(rejection)) => WriteOutcome::BadBody(rejection),
+        (Ok(()), Ok(Json(body))) => match shared_app::save(&preset_id, body).await {
+            Ok(app) => WriteOutcome::Done(Json(app).into_response()),
+            Err(e) => WriteOutcome::SharedApp(e),
+        },
+    };
+    let path = format!("/api/{org_id}/ai/toolsets/shared_apps/{preset_id}");
+    let target = serde_json::json!({ "preset_id": preset_id });
+    audited_write(
+        &org_id,
+        &user_email.user_id,
+        &preset_id,
+        "PUT",
+        path,
+        target,
+        outcome,
+    )
+    .await
 }
 
 pub async fn delete_shared_app(
     Path((org_id, preset_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if let Err(refused) = meta_admin(&org_id, &user_email).await {
-        return refused;
-    }
-    match shared_app::remove(&preset_id).await {
-        Ok(()) => Json(SharedAppDeleteResponse {}).into_response(),
-        Err(e) => shared_app_failure(e),
-    }
+    let outcome = match meta_admin(&org_id, &user_email).await {
+        Err(refused) => WriteOutcome::Refused(refused),
+        Ok(()) => match shared_app::remove(&preset_id).await {
+            Ok(()) => WriteOutcome::Done(Json(SharedAppDeleteResponse {}).into_response()),
+            Err(e) => WriteOutcome::SharedApp(e),
+        },
+    };
+    let path = format!("/api/{org_id}/ai/toolsets/shared_apps/{preset_id}");
+    let target = serde_json::json!({ "preset_id": preset_id });
+    audited_write(
+        &org_id,
+        &user_email.user_id,
+        &preset_id,
+        "DELETE",
+        path,
+        target,
+        outcome,
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -1447,15 +1493,31 @@ pub async fn delete_shared_app(
 pub async fn shared_apps_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
-    Json(body): Json<SharedAppsSettings>,
+    body: Result<Json<SharedAppsSettings>, JsonRejection>,
 ) -> Response {
-    if let Err(refused) = meta_admin(&org_id, &user_email).await {
-        return refused;
-    }
-    match shared_app::set_allow_override(body.allow_org_override).await {
-        Ok(settings) => Json(settings).into_response(),
-        Err(e) => shared_app_failure(e),
-    }
+    let mut target = serde_json::json!({});
+    let outcome = match (meta_admin(&org_id, &user_email).await, body) {
+        (Err(refused), _) => WriteOutcome::Refused(refused),
+        (Ok(()), Err(rejection)) => WriteOutcome::BadBody(rejection),
+        (Ok(()), Ok(Json(body))) => {
+            target["allow_org_override"] = body.allow_org_override.into();
+            match shared_app::set_allow_override(body.allow_org_override).await {
+                Ok(settings) => WriteOutcome::Done(Json(settings).into_response()),
+                Err(e) => WriteOutcome::SharedApp(e),
+            }
+        }
+    };
+    let path = format!("/api/{org_id}/ai/toolsets/shared_apps_settings");
+    audited_write(
+        &org_id,
+        &user_email.user_id,
+        "",
+        "PUT",
+        path,
+        target,
+        outcome,
+    )
+    .await
 }
 
 pub async fn available_shared_apps(Path(_org_id): Path<String>) -> Response {
@@ -1479,20 +1541,107 @@ async fn meta_admin(org_id: &str, user: &UserEmail) -> Result<(), Response> {
 }
 
 fn shared_app_failure(error: SharedAppError) -> Response {
-    let (status, code) = match &error {
-        SharedAppError::NotShareable => (StatusCode::NOT_FOUND, "not_found"),
-        SharedAppError::Invalid(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
-        SharedAppError::Store(detail) => {
-            log::error!("[AI_TOOLSETS] shared app store failed: {detail}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
-        }
-    };
+    if let SharedAppError::Store(detail) = &error {
+        log::error!("[AI_TOOLSETS] shared app store failed: {detail}");
+    }
+    let (status, code) = shared_app_status(&error);
     DiscoverFailure {
         status,
         code,
         message: error.to_string(),
     }
     .into_response()
+}
+
+fn shared_app_status(error: &SharedAppError) -> (StatusCode, &'static str) {
+    match error {
+        SharedAppError::NotShareable => (StatusCode::NOT_FOUND, "not_found"),
+        SharedAppError::Invalid(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
+        SharedAppError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+    }
+}
+
+/// How a sign-in step or shared-app write ended: its response and its audit entry's outcome.
+enum WriteOutcome {
+    Done(Response),
+    /// Refused before it ran: not an admin, or a shared-app route outside `_meta`.
+    Refused(Response),
+    BadBody(JsonRejection),
+    OAuth(CodeError),
+    SharedApp(SharedAppError),
+}
+
+impl WriteOutcome {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Done(_) => "ok",
+            Self::Refused(r) if r.status() == StatusCode::NOT_FOUND => "not_found",
+            Self::Refused(_) => "forbidden",
+            Self::BadBody(_) => "invalid_body",
+            Self::OAuth(e) => oauth_status(e).1,
+            Self::SharedApp(e) => shared_app_status(e).1,
+        }
+    }
+
+    fn into_response(self, org_id: &str, target_id: &str) -> Response {
+        match self {
+            Self::Done(r) | Self::Refused(r) => r,
+            Self::BadBody(rejection) => rejection.into_response(),
+            Self::OAuth(e) => oauth_failure(org_id, target_id, e),
+            Self::SharedApp(e) => shared_app_failure(e),
+        }
+    }
+}
+
+/// The audit body of a sign-in step or shared-app write: what it acted on and how it ended. A
+/// token endpoint's refusal adds its HTTP status and `error` code, never its description; the
+/// code, state, verifier, tokens and secrets never reach this function.
+fn write_audit_body(mut target: serde_json::Value, outcome: &WriteOutcome) -> String {
+    target["outcome"] = outcome.code().into();
+    if let WriteOutcome::OAuth(CodeError::Token(TokenError::Refused { status, detail })) = outcome {
+        target["vendor_status"] = (*status).into();
+        if let Some(code) = vendor_error_code(detail) {
+            target["vendor_error"] = code.into();
+        }
+    }
+    target.to_string()
+}
+
+/// The token endpoint's `error` (`invalid_grant`): a lowercase word, or nothing.
+fn vendor_error_code(detail: &str) -> Option<&str> {
+    let code = detail.split(':').next()?.trim();
+    (!code.is_empty()
+        && code.len() <= 64
+        && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+    .then_some(code)
+}
+
+async fn audited_oauth(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    step: &str,
+    outcome: WriteOutcome,
+) -> Response {
+    let path = format!("/api/{org_id}/ai/toolsets/{id}/oauth/{step}");
+    let target = serde_json::json!({ "toolset_id": id });
+    audited_write(org_id, user_id, id, "POST", path, target, outcome).await
+}
+
+/// The router skips these writes (`audits_itself`), so every outcome is recorded here.
+async fn audited_write(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    method: &str,
+    path: String,
+    target: serde_json::Value,
+    outcome: WriteOutcome,
+) -> Response {
+    let body = write_audit_body(target, &outcome);
+    let response = outcome.into_response(org_id, id);
+    audit_entry(org_id, user_id, method, path, response.status(), body).await;
+    response
 }
 
 /// A toolset on the installation's app must use a shareable preset's own URL; an own app may be
@@ -1982,6 +2131,25 @@ async fn audit_discovery(
     outcome: &str,
     tool_count: Option<usize>,
 ) {
+    audit_entry(
+        org_id,
+        user_id,
+        "POST",
+        format!("/api/{org_id}/ai/toolsets/_discover"),
+        status,
+        discover_audit_body(target, outcome, tool_count),
+    )
+    .await;
+}
+
+async fn audit_entry(
+    org_id: &str,
+    user_id: &str,
+    method: &str,
+    path: String,
+    status: StatusCode,
+    body: String,
+) {
     if !get_o2_config().common.audit_enabled {
         return;
     }
@@ -1993,10 +2161,10 @@ async fn audit_discovery(
         _timestamp: now_micros(),
         protocol: Protocol::Http,
         response_meta: ResponseMeta {
-            http_method: "POST".to_string(),
-            http_path: format!("/api/{org_id}/ai/toolsets/_discover"),
+            http_method: method.to_string(),
+            http_path: path,
             http_query_params: String::new(),
-            http_body: discover_audit_body(target, outcome, tool_count),
+            http_body: body,
             http_response_code: status.as_u16(),
             error_msg: None,
             trace_id: None,
@@ -2446,13 +2614,13 @@ mod tests {
         let org = || Path("acme".to_string());
         let slack = || Path(("acme".to_string(), "slack".to_string()));
         let settings = || {
-            Json(SharedAppsSettings {
+            Ok(Json(SharedAppsSettings {
                 allow_org_override: false,
-            })
+            }))
         };
         let outside = [
             shared_apps(org(), a_member()).await,
-            save_shared_app(slack(), a_member(), Json(shared_input())).await,
+            save_shared_app(slack(), a_member(), Ok(Json(shared_input()))).await,
             delete_shared_app(slack(), a_member()).await,
             shared_apps_settings(org(), a_member(), settings()).await,
         ];
@@ -2463,7 +2631,7 @@ mod tests {
         let in_meta = || Path((config::META_ORG_ID.to_string(), "slack".to_string()));
         let inside = [
             shared_apps(meta(), a_member()).await,
-            save_shared_app(in_meta(), a_member(), Json(shared_input())).await,
+            save_shared_app(in_meta(), a_member(), Ok(Json(shared_input()))).await,
             delete_shared_app(in_meta(), a_member()).await,
             shared_apps_settings(meta(), a_member(), settings()).await,
         ];
@@ -4128,10 +4296,10 @@ mod tests {
             oauth_exchange(
                 path(),
                 member(),
-                Json(OAuthExchangeRequest {
+                Ok(Json(OAuthExchangeRequest {
                     code: "c".to_string(),
                     state: "s".to_string(),
-                }),
+                })),
             )
             .await,
             oauth_disconnect(path(), member()).await,
@@ -4198,6 +4366,48 @@ mod tests {
                 json!({"code": code, "message": message})
             );
         }
+    }
+
+    #[test]
+    fn a_refused_sign_in_is_audited_with_its_outcome_and_no_code_state_token_or_secret() {
+        let (code, state) = ("auth-code-123", "state-xyz");
+        let toolset = || json!({ "toolset_id": "t1" });
+        let audited = write_audit_body(toolset(), &WriteOutcome::OAuth(CodeError::InvalidState));
+        assert_eq!(
+            serde_json::from_str::<Value>(&audited).unwrap(),
+            json!({"toolset_id": "t1", "outcome": "invalid_state"})
+        );
+        // The vendor's description may echo what was sent; only its `error` code is kept.
+        let refused = CodeError::Token(TokenError::Refused {
+            status: 400,
+            detail: format!("invalid_grant: code {code} for state {state}, token tok-1, secret s3"),
+        });
+        let audited = write_audit_body(toolset(), &WriteOutcome::OAuth(refused));
+        assert_eq!(
+            serde_json::from_str::<Value>(&audited).unwrap(),
+            json!({
+                "toolset_id": "t1", "outcome": "token_request_failed",
+                "vendor_status": 400, "vendor_error": "invalid_grant"
+            })
+        );
+        for leaked in [code, state, "tok-1", "s3"] {
+            assert!(!audited.contains(leaked), "{audited}");
+        }
+        let unusable = CodeError::Token(TokenError::Refused {
+            status: 401,
+            detail: format!("{code}: {state}"),
+        });
+        let audited = write_audit_body(toolset(), &WriteOutcome::OAuth(unusable));
+        assert!(
+            !audited.contains(code) && !audited.contains(state),
+            "{audited}"
+        );
+        let preset = json!({ "preset_id": "slack" });
+        let invalid = WriteOutcome::SharedApp(SharedAppError::Invalid("bad".into()));
+        assert_eq!(
+            serde_json::from_str::<Value>(&write_audit_body(preset, &invalid)).unwrap(),
+            json!({"preset_id": "slack", "outcome": "invalid_request"})
+        );
     }
 
     #[test]
