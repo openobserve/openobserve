@@ -41,10 +41,10 @@ use o2_enterprise::enterprise::{
     ai::{
         client::{DiscoverError, DiscoveredTool, McpEntry, get_agent_client},
         toolsets::{
-            DestinationChanged, McpAuth, McpData, ToolsetCreateRequest, ToolsetKind,
-            ToolsetListResponse, ToolsetResponse, ToolsetState, ToolsetStatus,
-            ToolsetUpdateRequest, drop_write_header_names, keep_stored_write_headers,
-            merge_update_data, needs_credentials,
+            DestinationChanged, McpAuth, McpData, REENTER_FOR_NEW_APP, REENTER_FOR_NEW_URL,
+            ToolsetCreateRequest, ToolsetKind, ToolsetListResponse, ToolsetResponse, ToolsetState,
+            ToolsetStatus, ToolsetUpdateRequest, drop_write_header_names,
+            keep_stored_write_headers, merge_update_data, needs_credentials,
             oauth::{TokenError, admit_oauth_url, tokens},
             oauth_code::{self, CodeError},
             push::{agent_names, normalize_tool_name, rename_needed},
@@ -923,7 +923,7 @@ pub async fn list_for_agent(
                    unless it carries `\"schema\": 2`, which replaces the config wholesale. \
                    A secret value of `***` keeps the stored value; when the MCP URL \
                    changes every secret must be sent again, and so must `auth`'s when \
-                   `auth.token_url` does, and when a `headers` entry is added or removed next to a \
+                   `auth.token_url` or `auth.client_id` does, and when a `headers` entry is added or removed next to a \
                    kept `***` (400 `invalid_request`, `error_code: destination_changed`, `fields`). \
                    `auth` is replaced whole when sent. A merge update that omits the MCP \
                    limits (`allowed_tools`, `blocked_tools`, `write_tools`) keeps the stored ones; \
@@ -943,7 +943,7 @@ pub async fn list_for_agent(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Toolset updated", content_type = "application/json", body = ToolsetResponse),
-        (status = 400, description = "Invalid request, or a `***` secret kept while the URL or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
+        (status = 400, description = "Invalid request, or a `***` secret kept while the URL, the OAuth app or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
         (status = 409, description = "`base_updated_at` no longer matches the stored toolset's `updated_at`", content_type = "application/json"),
     ),
@@ -1779,8 +1779,10 @@ impl From<String> for UpdateRefusal {
     fn from(message: String) -> Self {
         let fields = if message.contains("gains or loses an entry") {
             vec!["headers"]
-        } else if message.starts_with("re-enter secrets when the URL changes") {
+        } else if message.starts_with(REENTER_FOR_NEW_URL) {
             vec!["url"]
+        } else if message.starts_with(REENTER_FOR_NEW_APP) {
+            vec!["auth"]
         } else {
             Vec::new()
         };
@@ -3442,7 +3444,7 @@ mod tests {
         let mut auth = json!({
             "type": "oauth_client_credentials",
             "token_url": "https://SSO.example.com:443/token",
-            "client_id": "id-2",
+            "client_id": "id-1",
             "client_secret": "***"
         });
         let overrides = json!({"auth": auth});
@@ -3451,10 +3453,13 @@ mod tests {
 
         let mut other_path = auth.clone();
         other_path["token_url"] = json!("https://sso.example.com/v2/token");
+        let mut other_client = auth.clone();
+        other_client["client_id"] = json!("id-2");
         auth["token_url"] = json!("https://attacker.example/token");
         for overrides in [
             json!({"auth": auth}),
             json!({"auth": other_path}),
+            json!({"auth": other_client}),
             json!({"url": "https://attacker.example/mcp"}),
         ] {
             let err = discover_entry(Some(&stored), by_id(Some(overrides))).unwrap_err();
@@ -3665,6 +3670,60 @@ mod tests {
         }
         let other = update_refused("o", "t1", "invalid mcp data: x".to_string());
         assert!(body_of(other).await.get("error_code").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_kept_client_secret_for_another_oauth_app_is_a_typed_400() {
+        let stored = json!({
+            "url": "https://mcp.example.com/mcp",
+            "auth": {
+                "type": "oauth_client_credentials",
+                "token_url": "https://sso.example.com/token",
+                "client_id": "id-1",
+                "client_secret": "c-secret"
+            }
+        })
+        .to_string();
+        let kept = |change: Value| {
+            let mut incoming = json!({
+                "url": "https://mcp.example.com/mcp",
+                "auth": {
+                    "type": "oauth_client_credentials",
+                    "token_url": "https://sso.example.com/token",
+                    "client_id": "id-1",
+                    "client_secret": "***"
+                }
+            });
+            for (key, value) in change.as_object().unwrap() {
+                incoming["auth"][key] = value.clone();
+            }
+            incoming
+        };
+        for change in [
+            json!({"token_url": "https://other.example.com/token"}),
+            json!({"client_id": "id-2"}),
+        ] {
+            let error = merge_secrets(Some(&stored), kept(change.clone())).unwrap_err();
+            assert!(
+                error.message.starts_with(REENTER_FOR_NEW_APP),
+                "{change}: {error:?}"
+            );
+            let body = body_of(update_refused("o", "t1", error)).await;
+            assert_eq!(body["error_code"], "destination_changed", "{change}");
+            assert_eq!(body["fields"], json!(["auth"]), "{change}");
+            assert!(!body.to_string().contains("c-secret"), "{change}");
+        }
+        let mut moved = kept(json!({}));
+        moved["url"] = json!("https://other.example.com/mcp");
+        let body = body_of(update_refused(
+            "o",
+            "t1",
+            merge_secrets(Some(&stored), moved).unwrap_err(),
+        ))
+        .await;
+        assert_eq!(body["fields"], json!(["url"]));
+        let same = merge_secrets(Some(&stored), kept(json!({}))).unwrap();
+        assert_eq!(same["auth"]["client_secret"], "c-secret");
     }
 
     /// Answers each request in turn with the next of `replies`, then closes.

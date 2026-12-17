@@ -239,6 +239,28 @@ describe("toolset form schema and payload", () => {
       ]);
     });
 
+    it("asks for the auth secrets again when the client ID changes, as for a new token URL", () => {
+      const loaded = toolsetFormOf(OAUTH, true);
+      const values = structuredClone(loaded);
+      values.mcp.auth.client_id = " id-1 ";
+      expect(reenterReason(values, loaded, true)).toBeNull();
+      values.mcp.auth.client_id = "id-2";
+      expect(reenterReason(values, loaded, true)).toBe("destination");
+      expect(refusedSecretPaths(values, loaded, true)).toEqual([
+        "mcp.auth.secret",
+        "mcp.auth.params[0]",
+      ]);
+      expect(keepRefusedForUrl(values, loaded, true, false)).toEqual({
+        headers: false,
+        auth: true,
+        writeHeaders: false,
+      });
+      // Every auth secret typed again is a new app's own, so the save goes ahead.
+      values.mcp.auth.secret = { key: "client_secret", value: "s2", state: "replacing" };
+      values.mcp.auth.params[0] = { ...values.mcp.auth.params[0], value: "r2", state: "replacing" };
+      expect(reenterReason(values, loaded, true)).toBeNull();
+    });
+
     it("loads extra params as kept rows and sends new, kept, replaced and removed ones", () => {
       const values = toolsetFormOf(OAUTH, true);
       expect(values.mcp.auth.params).toEqual([
@@ -465,6 +487,16 @@ describe("toolset form schema and payload", () => {
         params: [{ key: "audience", value: "api", state: "new" }],
       });
       expect(JSON.stringify(auth)).not.toMatch(/access_token|refresh_token|bot@example|expires_at/);
+    });
+
+    it("asks for the client secret again when the client ID changes", () => {
+      const loaded = toolsetFormOf(CONNECTED, true);
+      const values = structuredClone(loaded);
+      values.mcp.auth.client_id = "app-2";
+      expect(reenterReason(values, loaded, true)).toBe("destination");
+      expect(refusedSecretPaths(values, loaded, true)).toEqual(["mcp.auth.secret"]);
+      values.mcp.auth.secret = { key: "client_secret", value: "s2", state: "replacing" };
+      expect(reenterReason(values, loaded, true)).toBeNull();
     });
 
     it("saves an edit without the server-owned fields, so the connection stays", () => {

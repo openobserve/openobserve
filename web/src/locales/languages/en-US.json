@@ -21094,7 +21094,7 @@
     "clientSecretRequired": "Client secret is required with a client ID",
     "scope": "Scope",
     "authorizationWithOauth": "Remove the Authorization header; the client credentials set it",
-    "reenterSecretForUrl": "Enter this again: a URL it is sent to has changed",
+    "reenterSecretForUrl": "Enter this again: several related inputs have been modified",
     "regionOnly": "This region only",
     "regionOnlyHint": "Don't copy this toolset to other regions or take their changes to it",
     "setupGuide": "Setup guide",

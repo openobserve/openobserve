@@ -471,6 +471,10 @@ function mcpDataOf(
 export type ReenterReason = "destination" | "secret";
 
 const isKept = (row: SecretRow) => !!row.key.trim() && row.state === "unchanged";
+/** A client secret belongs to one client ID at one token URL, so a change to either is another OAuth app. */
+const oauthAppChanged = (a: ToolsetFormValues["mcp"], b: ToolsetFormValues["mcp"]) =>
+  a.auth.token_url.trim() !== b.auth.token_url.trim() ||
+  a.auth.client_id.trim() !== b.auth.client_id.trim();
 const replaces = (rows: SecretRow[]) =>
   rows.some((row) => !!row.key.trim() && row.state !== "unchanged" && !!row.value);
 
@@ -493,9 +497,8 @@ export function reenterReason(
   const keptWrite = writeHeaders && values.mcp.writeHeaders.some(isKept);
   if (!keptHeader && !authKept && !keptWrite) return null;
   if (values.mcp.url.trim() !== loaded.mcp.url.trim()) return "destination";
-  // A client secret is sent to the token URL, so a new one counts as a changed destination.
-  if (authKept && values.mcp.auth.token_url.trim() !== loaded.mcp.auth.token_url.trim())
-    return "destination";
+  // A client secret is kept only for the same OAuth app, so another one counts as a changed destination.
+  if (authKept && oauthAppChanged(values.mcp, loaded.mcp)) return "destination";
   const headerRefused = (keptHeader || authKept) && replaces(values.mcp.headers);
   const writeRefused = keptWrite && replaces(values.mcp.writeHeaders);
   return headerRefused || writeRefused ? "secret" : null;
@@ -512,10 +515,9 @@ export function refusedSecretPaths(
   const loaded = stored && activeValues(stored);
   const reason = reenterReason(values, loaded, mergeSecrets, writeHeaders);
   if (!reason || !loaded || values.kind !== "mcp") return [];
-  // As the server: headers go to the MCP URL only; `auth` secrets also to the token URL.
+  // As the server: headers go to the MCP URL only; `auth` secrets also to their OAuth app.
   const urlMoved = values.mcp.url.trim() !== loaded.mcp.url.trim();
-  const authMoved =
-    urlMoved || values.mcp.auth.token_url.trim() !== loaded.mcp.auth.token_url.trim();
+  const authMoved = urlMoved || oauthAppChanged(values.mcp, loaded.mcp);
   const refused = (field: "headers" | "writeHeaders", on: boolean) =>
     on && (urlMoved || replaces(values.mcp[field]))
       ? values.mcp[field].flatMap((row, i) =>
@@ -542,10 +544,9 @@ export function keepRefusedForUrl(
   const loaded = stored && activeValues(stored);
   if (!loaded || values.kind !== "mcp") return { headers: false, auth: false, writeHeaders: false };
   const urlMoved = values.mcp.url.trim() !== loaded.mcp.url.trim();
-  const tokenMoved = values.mcp.auth.token_url.trim() !== loaded.mcp.auth.token_url.trim();
   return {
     headers: mergeSecrets && urlMoved,
-    auth: mergeSecrets && (urlMoved || tokenMoved),
+    auth: mergeSecrets && (urlMoved || oauthAppChanged(values.mcp, loaded.mcp)),
     writeHeaders: writeHeaders && urlMoved,
   };
 }

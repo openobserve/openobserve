@@ -824,38 +824,44 @@ describe("AssistantToolsetForm OAuth extra parameters", () => {
     expect(savedAuth()).not.toHaveProperty("extra_params");
   });
 
-  it("flags the client secret and every masked param in one pass when the token URL changes", async () => {
-    vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
-    const w = (wrapper = await mountForm({ editId: "ts_1" }));
-    await w.find('[data-test="ai-toolset-token-url"] input').setValue("https://sso2.example/token");
-    await settle();
-    await save(w);
-    expect(aiToolsets.update).not.toHaveBeenCalled();
-    const flagged = ['[data-test="ai-toolset-client-secret"]', P(0), P(1)];
-    for (const field of flagged) {
-      expect(w.find(field).attributes("data-state")).toBe("replacing");
-      expect(w.find(field).text()).toContain(en.aiToolset.reenterSecretForUrl);
-      expect(w.find(field).text()).not.toContain(en.assistant.toolsets.secret.keep);
-    }
-    const typed = {
-      "ai-toolset-client-secret": "s3cret",
-      "ai-toolset-extra-param-0": "aud-2",
-      "ai-toolset-extra-param-1": "urn:2",
-    };
-    for (const [test, value] of Object.entries(typed))
-      await w.find(`[data-test="${test}-input"] input`).setValue(value);
-    await settle();
-    expect(w.text()).not.toContain(en.aiToolset.reenterSecretForUrl);
-    await save(w);
-    expect(aiToolsets.update).toHaveBeenCalledTimes(1);
-    const body = vi.mocked(aiToolsets.update).mock.calls[0][2];
-    expect(JSON.stringify(body)).not.toContain("***");
-    expect(savedAuth()).toMatchObject({
-      token_url: "https://sso2.example/token",
-      client_secret: "s3cret",
-      extra_params: { audience: "aud-2", resource: "urn:2" },
-    });
-  });
+  it.each([
+    ["token URL", "ai-toolset-token-url", "token_url", "https://sso2.example/token"],
+    ["client ID", "ai-toolset-client-id", "client_id", "id-2"],
+  ])(
+    "flags the client secret and every masked param in one pass when the %s changes",
+    async (_, test, key, value) => {
+      vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
+      const w = (wrapper = await mountForm({ editId: "ts_1" }));
+      await w.find(`[data-test="${test}"] input`).setValue(value);
+      await settle();
+      await save(w);
+      expect(aiToolsets.update).not.toHaveBeenCalled();
+      const flagged = ['[data-test="ai-toolset-client-secret"]', P(0), P(1)];
+      for (const field of flagged) {
+        expect(w.find(field).attributes("data-state")).toBe("replacing");
+        expect(w.find(field).text()).toContain(en.aiToolset.reenterSecretForUrl);
+        expect(w.find(field).text()).not.toContain(en.assistant.toolsets.secret.keep);
+      }
+      const typed = {
+        "ai-toolset-client-secret": "s3cret",
+        "ai-toolset-extra-param-0": "aud-2",
+        "ai-toolset-extra-param-1": "urn:2",
+      };
+      for (const [test, value] of Object.entries(typed))
+        await w.find(`[data-test="${test}-input"] input`).setValue(value);
+      await settle();
+      expect(w.text()).not.toContain(en.aiToolset.reenterSecretForUrl);
+      await save(w);
+      expect(aiToolsets.update).toHaveBeenCalledTimes(1);
+      const body = vi.mocked(aiToolsets.update).mock.calls[0][2];
+      expect(JSON.stringify(body)).not.toContain("***");
+      expect(savedAuth()).toMatchObject({
+        [key]: value,
+        client_secret: "s3cret",
+        extra_params: { audience: "aud-2", resource: "urn:2" },
+      });
+    },
+  );
 
   it("keeps Save blocked while any flagged value is still empty", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
