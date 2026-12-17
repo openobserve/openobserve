@@ -332,8 +332,8 @@ const statusPagesService = {
         return res;
       }),
 
-  // Root and `_meta` admins only: the 403 every other user gets is the answer, not an access
-  // refusal to report.
+  // Users who may not create status pages in the org get 403: the answer, not an access refusal
+  // to report.
   getDomainInstallation: (orgIdentifier: string) =>
     http().get<DomainInstallation>(`/api/${orgIdentifier}/status_pages/domains/installation`, {
       silentForbidden: true,
