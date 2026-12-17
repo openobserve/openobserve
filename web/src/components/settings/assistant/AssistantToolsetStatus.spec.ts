@@ -36,9 +36,23 @@ describe("AssistantToolsetStatus", () => {
     expect(shown({ state: "failing", since: 5, connection: "failed" })).toBe("Failed");
   });
 
+  it("labels a missing sign-in over the health the list would show", () => {
+    expect(
+      shown({
+        state: "failing",
+        since: 5,
+        last_error: "reconnect required",
+        connection: "reconnect_required",
+      }),
+    ).toBe("Reconnect required");
+    // A disconnected toolset reads as the form says, not as never used.
+    expect(shown({ state: "never_used", connection: "not_connected" })).toBe("Not connected");
+    expect(shown({ state: "ok", connection: "not_connected" })).toBe("Not connected");
+  });
+
   it("keeps OK, the never-used state and disabled as they were", () => {
     expect(shown({ state: "ok", connection: "ok" })).toBe("OK");
-    expect(shown({ state: "never_used", connection: "not_connected" })).toBe("Never used");
+    expect(shown({ state: "never_used" })).toBe("Never used");
     expect(shown({ state: "disabled", connection: "failed" }, false)).toBe("Disabled");
   });
 

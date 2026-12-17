@@ -30,7 +30,11 @@ export type ToolsetKindId = ToolsetKind;
 /** An OAuth sign-in's token refresh that is running, retrying after a failure, or has failed. */
 export type ToolsetRefresh = "refreshing" | "retrying" | "failed";
 
-export type ToolsetHealth = "ok" | "failing" | "never" | "disabled" | ToolsetRefresh;
+/** An OAuth sign-in that is gone: rejected by the vendor, or never made or disconnected. */
+export type ToolsetSignIn = "reconnect" | "unconnected";
+
+export type ToolsetHealth =
+  "ok" | "failing" | "never" | "disabled" | ToolsetRefresh | ToolsetSignIn;
 
 /** One toolset as the list shows it; the health fields are present only on a server that reports them. */
 export interface ToolsetRow {
@@ -46,6 +50,8 @@ export interface ToolsetRow {
   health?: "ok" | "failing" | "never";
   /** Shown instead of the health while the sign-in's refresh is not OK. */
   refresh?: ToolsetRefresh;
+  /** Shown instead of the health while the OAuth sign-in is missing. */
+  signIn?: ToolsetSignIn;
   failingSince?: number;
   lastError?: string;
   lastUsedAt?: number;
@@ -75,6 +81,17 @@ const REFRESH_STATES: Record<string, ToolsetRefresh> = {
   refreshing: "refreshing",
   retrying: "retrying",
   failed: "failed",
+};
+
+const SIGN_IN_STATES: Record<string, ToolsetSignIn> = {
+  reconnect_required: "reconnect",
+  not_connected: "unconnected",
+};
+
+/** How the list shows a missing sign-in. */
+export const SIGN_IN_TAGS: Record<ToolsetSignIn, { variant: BadgeVariant; key: I18nKey }> = {
+  reconnect: { variant: "error-soft", key: "assistant.toolsets.status.reconnectRequired" },
+  unconnected: { variant: "default-outline", key: "aiToolset.oauth.notConnected" },
 };
 
 /** How the list and the sign-in panel show each refresh state. */
@@ -168,6 +185,8 @@ function readStatus(row: ToolsetRow, status: unknown): void {
   }
   const refresh = refreshOf(status);
   if (refresh) row.refresh = refresh;
+  const signIn = signInOf(status);
+  if (signIn) row.signIn = signIn;
   const health = SERVER_STATES[status.state];
   if (!health) return;
   row.health = health;
@@ -184,6 +203,14 @@ export function refreshOf(status: unknown): ToolsetRefresh | undefined {
     : undefined;
 }
 
+/** The missing sign-in in a toolset's `status.connection`: reconnect required or not connected. */
+export function signInOf(status: unknown): ToolsetSignIn | undefined {
+  if (!isRecord(status) || typeof status.connection !== "string") return undefined;
+  return Object.hasOwn(SIGN_IN_STATES, status.connection)
+    ? SIGN_IN_STATES[status.connection]
+    : undefined;
+}
+
 /** The server reports health when any record carries its status or its enable flag. */
 export function hasToolsetHealth(rows: ToolsetRow[]): boolean {
   return rows.some((row) => row.enabled !== undefined || row.health !== undefined);
@@ -192,7 +219,7 @@ export function hasToolsetHealth(rows: ToolsetRow[]): boolean {
 /** Never inferred from `last_used_at`: a used toolset may be failing now. */
 export function healthOf(row: ToolsetRow): ToolsetHealth {
   if (row.enabled === false) return "disabled";
-  return row.refresh ?? row.health ?? "never";
+  return row.refresh ?? row.signIn ?? row.health ?? "never";
 }
 
 /** Search covers the label a person reads for the kind, not its raw id. */

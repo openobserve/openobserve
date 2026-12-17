@@ -1070,9 +1070,7 @@ pub async fn test(
         None => HealthOutcome::Ok,
         Some(error) => HealthOutcome::Failing(&error.message),
     };
-    // A toolset nobody connected yet is not failing, as on a turn.
-    let unconnected = error.as_ref().is_some_and(|e| e.code == "not_connected");
-    if !unconnected
+    if records_health(error.as_ref())
         && let Err(e) =
             infra::table::org_ai_toolsets::record_health(&org_id, &id, outcome, now_micros()).await
     {
@@ -2279,15 +2277,7 @@ async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), T
                 .await
                 .map_err(|e| {
                     log::info!("[toolset test] token not available: {}", e.reason());
-                    match e {
-                        CodeError::ReconnectRequired => {
-                            ToolsetTestError::new("reconnect_required", e.reason())
-                        }
-                        CodeError::NotConnected => {
-                            ToolsetTestError::new("not_connected", e.reason())
-                        }
-                        _ => ToolsetTestError::new("failed", TEST_FAILED),
-                    }
+                    token_test_error(e)
                 })?;
             mcp.headers
                 .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
@@ -2308,6 +2298,28 @@ async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), T
     mcp.headers
         .insert("Authorization".to_string(), token.bearer());
     Ok(())
+}
+
+/// Test error codes for a state the background refresh records itself.
+const REFRESH_OWNED: [&str; 2] = ["refreshing", "refresh_failed"];
+
+/// A Test's result for an authorization-code token it did not get.
+fn token_test_error(e: CodeError) -> ToolsetTestError {
+    match e {
+        CodeError::ReconnectRequired => ToolsetTestError::new("reconnect_required", e.reason()),
+        CodeError::NotConnected => ToolsetTestError::new("not_connected", e.reason()),
+        CodeError::Renewing | CodeError::BackingOff => {
+            ToolsetTestError::new("refreshing", e.reason())
+        }
+        CodeError::RefreshFailed => ToolsetTestError::new("refresh_failed", e.reason()),
+        _ => ToolsetTestError::new("failed", TEST_FAILED),
+    }
+}
+
+/// Whether a Test stores its result: a toolset nobody connected is not failing, as on a turn,
+/// and a running, retrying or failed refresh records its own state, not the Test that waited.
+fn records_health(error: Option<&ToolsetTestError>) -> bool {
+    error.is_none_or(|e| e.code != "not_connected" && !REFRESH_OWNED.contains(&e.code.as_str()))
 }
 
 /// [`list_tools_with`] after the SSRF policy admits the URL; private addresses need the allowlist.
@@ -3923,6 +3935,40 @@ mod tests {
             json!({"url": url, "headers": {"Authorization": "Bearer real-token"}}),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_test_records_no_state_the_refresh_owns() {
+        let code = |e: CodeError| token_test_error(e).code;
+        for (error, expected) in [
+            (CodeError::Renewing, "refreshing"),
+            (CodeError::BackingOff, "refreshing"),
+            (CodeError::RefreshFailed, "refresh_failed"),
+            (CodeError::NotConnected, "not_connected"),
+            (CodeError::ReconnectRequired, "reconnect_required"),
+            (CodeError::Token(TokenError::TimedOut), "failed"),
+        ] {
+            assert_eq!(code(error.clone()), expected, "{error:?}");
+        }
+        let held = token_test_error(CodeError::BackingOff);
+        assert_eq!(held.message, CodeError::BackingOff.reason());
+        for owned in [
+            CodeError::Renewing,
+            CodeError::BackingOff,
+            CodeError::RefreshFailed,
+            CodeError::NotConnected,
+        ] {
+            let error = token_test_error(owned.clone());
+            assert!(!records_health(Some(&error)), "{owned:?}");
+        }
+        for recorded in [
+            CodeError::ReconnectRequired,
+            CodeError::Token(TokenError::TimedOut),
+        ] {
+            let error = token_test_error(recorded.clone());
+            assert!(records_health(Some(&error)), "{recorded:?}");
+        }
+        assert!(records_health(None));
     }
 
     #[tokio::test]

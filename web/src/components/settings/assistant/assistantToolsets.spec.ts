@@ -27,6 +27,7 @@ import {
   presetOAuthClientCredentials,
   presetOAuthCode,
   sharedAppUrl,
+  signInOf,
   storedAuthMethod,
 } from "./assistantToolsets";
 import type { Preset } from "@/components/ai_toolsets/presets";
@@ -105,10 +106,15 @@ describe("assistantToolsets", () => {
     expect(healthOf(row("retrying"))).toBe("retrying");
     expect(healthOf(row("failed"))).toBe("failed");
     expect(row("failed").refresh).toBe("failed");
-    for (const other of ["ok", "not_connected", "reconnect_required", "weird", 3, undefined]) {
+    expect(healthOf(row("reconnect_required"))).toBe("reconnect");
+    expect(healthOf(row("not_connected"))).toBe("unconnected");
+    for (const other of ["ok", "weird", 3, undefined]) {
       expect(healthOf(row(other))).toBe("ok");
     }
     expect(healthOf(row("failed", false))).toBe("disabled");
+    expect(healthOf(row("not_connected", false))).toBe("disabled");
+    expect(signInOf({ state: "never_used", connection: "not_connected" })).toBe("unconnected");
+    expect(signInOf({ state: "ok", connection: "refreshing" })).toBeUndefined();
     expect(refreshOf({ state: "ok", connection: "retrying" })).toBe("retrying");
     expect(refreshOf("retrying")).toBeUndefined();
   });

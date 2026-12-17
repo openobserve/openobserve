@@ -1076,6 +1076,25 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     );
   });
 
+  it("asks to reconnect when the sign-in's own state says so", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...CODE, status: { state: "ok", connection: "reconnect_required" } },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
+  });
+
+  it("does not ask to reconnect from a stale health text once the sign-in is OK", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: {
+        ...CODE,
+        status: { state: "failing", since: 1, last_error: "reconnect required", connection: "ok" },
+      },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(false);
+  });
+
   it("blocks Connect while changes are unsaved", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: NOT_CONNECTED } as never);
     const w = (wrapper = await mountForm({ editId: "ts_1" }));

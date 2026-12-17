@@ -568,6 +568,7 @@ import {
   oauthRedirectUriQuery,
   sharedAppsAvailableQuery,
 } from "@/services/ai_toolsets.queries";
+import { aiToolsetKeys } from "@/services/ai_toolsets.querykeys";
 import {
   createToolsetMutation,
   toolsetQuery,
@@ -806,8 +807,13 @@ const storedData = computed(
 const connection = computed(() => connectionOf(storedData.value?.auth));
 // A rejected refresh is reported through the toolset's status, the same field the list shows.
 const reconnectRequired = computed(() => {
-  const status = (record.data.value as { status?: { state?: unknown; last_error?: unknown } })
-    ?.status;
+  const status = (
+    record.data.value as {
+      status?: { state?: unknown; last_error?: unknown; connection?: unknown };
+    }
+  )?.status;
+  // The sign-in's own state when the server reports it; the health text on an older server.
+  if (typeof status?.connection === "string") return status.connection === "reconnect_required";
   return status?.state === "failing" && status.last_error === RECONNECT_REQUIRED;
 });
 // The token refresh as the row stores it, which the list shows too.
@@ -1315,6 +1321,8 @@ async function disconnect() {
   disconnecting.value = true;
   try {
     await aiToolsetsService.oauthDisconnect(org, props.editId);
+    // The list shows the sign-in state too; without this it keeps the cached one.
+    void queryClient.invalidateQueries({ queryKey: aiToolsetKeys.list(org), exact: true });
     toast({ variant: "success", message: t("aiToolset.oauth.disconnectedToast") });
   } catch (err) {
     disconnecting.value = false;

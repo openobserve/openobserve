@@ -40670,6 +40670,7 @@
         "never": "Never used",
         "ok": "OK",
         "okIn": "OK · {ms} ms",
+        "reconnectRequired": "Reconnect required",
         "refreshFailed": "Failed",
         "refreshRetrying": "Failed refresh - retrying with backoff",
         "refreshing": "Refreshing"
