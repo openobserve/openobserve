@@ -41,7 +41,9 @@ use usage_reporting::report_request_usage_stats;
 use crate::super_cluster::leader;
 use crate::{
     LeaderInfo, QueryTracker, SEARCH_SERVER,
-    datafusion::{physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request},
+    datafusion::{
+        physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::PartitionRequest,
+    },
     input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
@@ -92,7 +94,7 @@ impl ClusterScope {
     /// `SEARCH_SERVER` first.
     async fn search(
         self,
-        mut req: Request,
+        mut req: PartitionRequest,
         query_tracker: &QueryTracker,
         sql: Arc<Sql>,
     ) -> Result<SearchResult, Error> {
@@ -180,7 +182,7 @@ pub(crate) async fn search(
 
 /// Leads `query` outside the engine, for a caller that reads the record batches itself.
 pub async fn search_batches(
-    mut req: Request,
+    mut req: PartitionRequest,
     query: &SearchQuery,
     scope: ClusterScope,
 ) -> Result<SearchResult, Error> {
@@ -261,8 +263,8 @@ fn partition_request(
     req: &search::Request,
     sql: &Sql,
     streaming: Option<StreamingAggsSlice>,
-) -> Request {
-    let mut request = Request::new(
+) -> PartitionRequest {
+    let mut request = PartitionRequest::new(
         trace_id.to_string(),
         input.org_id.clone(),
         input.stream_type,

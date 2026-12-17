@@ -42,7 +42,7 @@ use sqlparser::{
 };
 
 use crate::{
-    datafusion::request::Request,
+    datafusion::request::PartitionRequest,
     sql::{
         rewriter::track_total_hits::TrackTotalHitsVisitor,
         schema::{
@@ -101,7 +101,7 @@ pub struct Sql {
 }
 
 impl Sql {
-    pub async fn new_from_req(req: &Request, query: &SearchQuery) -> Result<Sql, Error> {
+    pub async fn new_from_req(req: &PartitionRequest, query: &SearchQuery) -> Result<Sql, Error> {
         let search_event_type = req
             .search_event_type
             .as_ref()

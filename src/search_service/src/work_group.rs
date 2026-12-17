@@ -38,7 +38,7 @@ use {
 };
 
 use super::{QueryTracker, utils::AsyncDefer};
-use crate::datafusion::request::Request;
+use crate::datafusion::request::PartitionRequest;
 
 /// Guard that automatically releases work group lock when dropped
 pub struct DeferredLock {
@@ -116,7 +116,7 @@ impl Admission {
     /// group to `req`.
     pub async fn acquire(
         query_tracker: &QueryTracker,
-        req: &mut Request,
+        req: &mut PartitionRequest,
         deadline: Instant,
         nodes: &[Node],
         files: &[&FileId],
@@ -370,7 +370,7 @@ pub async fn work_group_checking(
 #[cfg(not(feature = "enterprise"))]
 pub async fn acquire_work_group_lock(
     query_tracker: &QueryTracker,
-    _req: &Request,
+    _req: &PartitionRequest,
     deadline: Instant,
     caller: &str,
     _nodes: &[Node],
@@ -382,7 +382,7 @@ pub async fn acquire_work_group_lock(
 #[cfg(feature = "enterprise")]
 pub async fn acquire_work_group_lock(
     query_tracker: &QueryTracker,
-    req: &Request,
+    req: &PartitionRequest,
     deadline: Instant,
     caller: &str,
     nodes: &[Node],

@@ -231,7 +231,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         datafusion::{
-            context::SearchContextBuilder, datasource::empty_table::NewEmptyTable, request::Request,
+            context::SearchContextBuilder, datasource::empty_table::NewEmptyTable,
+            request::PartitionRequest,
         },
         sql::Sql,
     };
@@ -331,7 +332,7 @@ pub(crate) mod tests {
             raw_streams: Default::default(),
         });
         SearchContextBuilder::new()
-            .build(&Request::default(), &sql)
+            .build(&PartitionRequest::default(), &sql)
             .await
             .unwrap()
     }

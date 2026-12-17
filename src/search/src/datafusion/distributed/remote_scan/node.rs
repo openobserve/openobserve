@@ -20,11 +20,11 @@ use datafusion::common::TableReference;
 use hashbrown::HashMap;
 use proto::cluster_rpc::{IndexInfo, KvItem, QueryIdentifier, SearchInfo, SuperClusterInfo};
 
-use crate::datafusion::request::{FlightSearchRequest, Request};
+use crate::datafusion::request::{FlightSearchRequest, PartitionRequest};
 
 #[derive(Debug, Clone)]
 pub struct RemoteScanNodes {
-    pub req: Request,
+    pub req: PartitionRequest,
     pub nodes: Vec<Arc<dyn NodeInfo>>,
     pub file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
     pub equal_keys: HashMap<TableReference, Vec<KvItem>>,
@@ -34,7 +34,7 @@ pub struct RemoteScanNodes {
 
 impl RemoteScanNodes {
     pub fn new(
-        req: Request,
+        req: PartitionRequest,
         nodes: Vec<Arc<dyn NodeInfo>>,
         file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
         equal_keys: HashMap<TableReference, Vec<KvItem>>,
@@ -232,7 +232,7 @@ mod tests {
     fn test_get_remote_node_keeps_raw_start_time_for_histogram() {
         // the scan window must match the requested range exactly; widening it
         // to a bucket boundary makes bucket sums exceed count(*) (#13946)
-        let req = Request {
+        let req = PartitionRequest {
             time_range: Some((1_700_000_017_000_000, 1_700_000_900_000_000)),
             histogram_interval: 30,
             ..Default::default()
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn test_get_remote_node_carries_use_index() {
         for use_index in [true, false] {
-            let req = Request {
+            let req = PartitionRequest {
                 use_index,
                 ..Default::default()
             };
@@ -267,7 +267,7 @@ mod tests {
             );
             let info = nodes.get_remote_node(&TableReference::from("logs"));
             assert_eq!(info.index_info.use_index, use_index);
-            let flight = Request::from(info.get_flight_search_request(0));
+            let flight = PartitionRequest::from(info.get_flight_search_request(0));
             assert_eq!(flight.use_index, use_index);
         }
     }
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn raw_streams_reach_every_follower_request() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         req.raw_streams
             .insert(config::meta::stream::StreamType::Logs, "app");
         let nodes = RemoteScanNodes::new(

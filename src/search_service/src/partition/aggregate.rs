@@ -43,7 +43,7 @@ use crate::{
         physical_plan::streaming_aggs_exec::state::{
             SliceSource, StreamingAggsSlice, StreamingAggsState,
         },
-        request::Request,
+        request::PartitionRequest,
     },
     input::{CacheMode, SearchInput},
     partition::sql_context::PartitionSqlContext,
@@ -234,7 +234,7 @@ async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     }
     let sql = Arc::new(sql.clone());
     let ctx = SearchContextBuilder::new()
-        .build(&Request::default(), &sql)
+        .build(&PartitionRequest::default(), &sql)
         .await?;
     register_table(&ctx, &sql).await?;
     let plan = ctx.state().create_logical_plan(&sql.sql).await?;

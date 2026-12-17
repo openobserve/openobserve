@@ -54,7 +54,7 @@ use crate::{
         memory_pool::get_peak_memory_from_ctx,
         optimizer::create_physical_plan,
         physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
-        request::Request,
+        request::PartitionRequest,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     searcher::{abort_signal, report_file_stats},
@@ -72,7 +72,7 @@ use crate::{
 pub async fn search(
     query_tracker: &QueryTracker,
     sql: Arc<Sql>,
-    mut req: Request,
+    mut req: PartitionRequest,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
     let start = Instant::now();
@@ -426,7 +426,7 @@ async fn load_file_lists(
 async fn pick_nodes(
     trace_id: &str,
     sql: &Sql,
-    req: &Request,
+    req: &PartitionRequest,
 ) -> Result<(Vec<Node>, Option<RoleGroup>)> {
     let start = Instant::now();
     let is_local_mode = req.local_mode.unwrap_or_default();
@@ -504,7 +504,7 @@ async fn assign_files(
 #[tracing::instrument(name = "service:search:cluster:flight:run_datafusion", skip_all)]
 async fn run_datafusion(
     trace_id: &str,
-    req: Request,
+    req: PartitionRequest,
     sql: Arc<Sql>,
     nodes: Vec<Arc<dyn NodeInfo>>,
     partitioned_file_lists: HashMap<TableReference, Vec<Vec<i64>>>,

@@ -23,7 +23,7 @@ use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClus
 use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice;
 
 #[derive(Debug, Clone)]
-pub struct Request {
+pub struct PartitionRequest {
     pub trace_id: String,
     pub org_id: String,
     pub stream_type: StreamType,
@@ -48,7 +48,7 @@ pub struct Request {
     pub raw_streams: RawStreams,
 }
 
-impl Default for Request {
+impl Default for PartitionRequest {
     fn default() -> Self {
         Self {
             trace_id: "".to_string(),
@@ -73,7 +73,7 @@ impl Default for Request {
     }
 }
 
-impl Request {
+impl PartitionRequest {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         trace_id: String,
@@ -141,7 +141,7 @@ impl Request {
     }
 }
 
-impl From<FlightSearchRequest> for Request {
+impl From<FlightSearchRequest> for PartitionRequest {
     fn from(req: FlightSearchRequest) -> Self {
         Self {
             trace_id: req.query_identifier.trace_id,
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn test_from_flight_request_to_request_maps_fields() {
         let flight = make_flight_request();
-        let req = Request::from(flight);
+        let req = PartitionRequest::from(flight);
         assert_eq!(req.trace_id, "trace-1");
         assert_eq!(req.org_id, "myorg");
         assert_eq!(req.timeout, 30);
@@ -284,17 +284,17 @@ mod tests {
         wire.raw_streams.clear();
         let old_bytes = wire.encode_to_vec();
         let decoded = cluster_rpc::FlightSearchRequest::decode(old_bytes.as_slice()).unwrap();
-        let req = Request::from(FlightSearchRequest::from(decoded));
+        let req = PartitionRequest::from(FlightSearchRequest::from(decoded));
         assert!(req.raw_streams.is_empty());
     }
 
     #[test]
     fn test_from_flight_request_maps_use_index() {
         let mut flight = make_flight_request();
-        assert!(Request::from(flight.clone()).use_index);
+        assert!(PartitionRequest::from(flight.clone()).use_index);
         flight.index_info.use_index = false;
-        assert!(!Request::from(flight).use_index);
-        assert!(Request::default().use_index);
+        assert!(!PartitionRequest::from(flight).use_index);
+        assert!(PartitionRequest::default().use_index);
     }
 
     #[test]
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn test_add_work_group_sets_field() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         assert!(req.work_group.is_none());
         req.add_work_group(Some("my_group".to_string()));
         assert_eq!(req.work_group, Some("my_group".to_string()));
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn test_add_work_group_clears_field() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         req.add_work_group(Some("group".to_string()));
         req.add_work_group(None);
         assert!(req.work_group.is_none());
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn test_set_local_mode_sets_field() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         assert!(req.local_mode.is_none());
         req.set_local_mode(Some(true));
         assert_eq!(req.local_mode, Some(true));
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn test_set_use_cache_overrides_default() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         req.set_use_cache(true);
         assert!(req.use_cache);
         req.set_use_cache(false);

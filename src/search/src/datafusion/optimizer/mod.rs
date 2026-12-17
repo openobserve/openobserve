@@ -95,7 +95,7 @@ use crate::{
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
         },
-        request::Request,
+        request::PartitionRequest,
     },
     sql::Sql,
 };
@@ -109,7 +109,7 @@ pub fn generate_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
 }
 
 pub fn generate_optimizer_rules(
-    req: &Request,
+    req: &PartitionRequest,
     sql: &Sql,
 ) -> Vec<Arc<dyn OptimizerRule + Send + Sync>> {
     let cfg = config::get_config();
@@ -218,7 +218,7 @@ pub fn generate_optimizer_rules(
 }
 
 pub fn generate_physical_optimizer_rules(
-    req: &Request,
+    req: &PartitionRequest,
     sql: &Sql,
     contexts: Vec<PhysicalOptimizerContext>,
 ) -> Vec<Arc<dyn PhysicalOptimizerRule + Send + Sync>> {
@@ -481,9 +481,9 @@ mod tests {
 
     // Each case is (query run with OO rules, query run with DataFusion defaults).
     async fn assert_same_rows_as_datafusion(sql: &Sql, limit: i64, cases: &[(&str, &str)]) {
-        let req = Request {
+        let req = PartitionRequest {
             limit,
-            ..Request::default()
+            ..PartitionRequest::default()
         };
         let state = SessionStateBuilder::new()
             .with_default_features()
@@ -503,7 +503,7 @@ mod tests {
     async fn optimized_plan(sql: &Sql, query: &str) -> String {
         let state = SessionStateBuilder::new()
             .with_default_features()
-            .with_optimizer_rules(generate_optimizer_rules(&Request::default(), sql))
+            .with_optimizer_rules(generate_optimizer_rules(&PartitionRequest::default(), sql))
             .build();
         let ctx = SessionContext::new_with_state(state);
         register_tables(&ctx);
@@ -527,7 +527,7 @@ mod tests {
             "DataFusion's default logical rules changed; review generate_optimizer_rules, then update this list"
         );
 
-        let ours = generate_optimizer_rules(&Request::default(), &test_sql())
+        let ours = generate_optimizer_rules(&PartitionRequest::default(), &test_sql())
             .iter()
             .map(|rule| rule.name().to_string())
             .collect::<std::collections::HashSet<_>>();
@@ -637,7 +637,7 @@ mod tests {
         let state = SessionStateBuilder::new()
             .with_config(SessionConfig::new().with_target_partitions(4))
             .with_runtime_env(Arc::new(RuntimeEnvBuilder::new().build().unwrap()))
-            .with_optimizer_rules(generate_optimizer_rules(&Request::default(), &sql))
+            .with_optimizer_rules(generate_optimizer_rules(&PartitionRequest::default(), &sql))
             .with_physical_optimizer_rule(Arc::new(RemoteScanRule::new_test(file_id_lists, false)))
             .with_default_features()
             .build();
@@ -685,7 +685,8 @@ mod tests {
             .iter()
             .map(|rule| format!("{rule:?}"))
             .collect::<Vec<_>>();
-        let rules = generate_physical_optimizer_rules(&Request::default(), &test_sql(), vec![]);
+        let rules =
+            generate_physical_optimizer_rules(&PartitionRequest::default(), &test_sql(), vec![]);
         // Debug, not name(): both OutputRequirements modes share one name.
         let ours = rules[..upstream.len()]
             .iter()
@@ -727,7 +728,7 @@ mod tests {
         .unwrap();
         let table = Arc::new(MemTable::try_new(batch.schema(), vec![vec![batch]]).unwrap());
         for (use_index, expected) in [(true, "str_match"), (false, "LIKE")] {
-            let req = Request {
+            let req = PartitionRequest {
                 use_index,
                 ..Default::default()
             };
@@ -757,22 +758,22 @@ mod tests {
 
     #[test]
     fn test_leader_index_rule_follows_use_index() {
-        let has_leader_index_rule = |req: &Request| {
+        let has_leader_index_rule = |req: &PartitionRequest| {
             generate_physical_optimizer_rules(req, &test_sql(), vec![])
                 .iter()
                 .any(|rule| rule.name() == "LeaderIndexOptimizerRule")
         };
-        let no_index_req = Request {
+        let no_index_req = PartitionRequest {
             use_index: false,
             ..Default::default()
         };
-        assert!(has_leader_index_rule(&Request::default()));
+        assert!(has_leader_index_rule(&PartitionRequest::default()));
         assert!(!has_leader_index_rule(&no_index_req));
     }
 
     #[tokio::test]
     async fn test_effective_physical_rule_order() {
-        let req = Request::default();
+        let req = PartitionRequest::default();
         let sql = Arc::new(test_sql());
         let ctx = SearchContextBuilder::new()
             .target_partitions(2)
@@ -841,7 +842,7 @@ mod tests {
     // Plans the query as the partition admission does, without the remote scan rules.
     async fn admits_streaming_aggregate(sql: &str) -> bool {
         let ctx = SearchContextBuilder::new()
-            .build(&Request::default(), &Arc::new(test_sql()))
+            .build(&PartitionRequest::default(), &Arc::new(test_sql()))
             .await
             .unwrap();
         let partitions = ctx.state().config().target_partitions();
@@ -874,12 +875,12 @@ mod tests {
                 slice_only: false,
             }
         });
-        let req = Request {
+        let req = PartitionRequest {
             use_index,
             time_range: Some((0, 1)),
             streaming_aggs,
             limit: 21,
-            ..Request::default()
+            ..PartitionRequest::default()
         };
         let streaming = req.streaming_aggs.clone();
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();

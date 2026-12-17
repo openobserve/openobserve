@@ -50,7 +50,7 @@ use crate::{
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::remote_scan::wrap_partial_reduce_for_aggregate,
         physical_plan::{aggregate_topk_exec::AggregateTopkExec, empty_exec::NewEmptyExecVisitor},
-        request::{FlightSearchRequest, Request},
+        request::{FlightSearchRequest, PartitionRequest},
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     work_group::DeferredLock,
@@ -76,7 +76,7 @@ pub async fn search(
     let start = Instant::now();
 
     let cfg = config::get_config();
-    let mut req: Request = (*flight_request).clone().into();
+    let mut req: PartitionRequest = (*flight_request).clone().into();
     let trace_id = query_tracker.trace_id().to_string();
 
     // create datafusion context, just used for decode plan, the params can use default

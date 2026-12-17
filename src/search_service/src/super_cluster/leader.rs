@@ -43,7 +43,7 @@ use crate::{
         memory_pool::get_peak_memory_from_ctx,
         optimizer::create_physical_plan,
         physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
-        request::Request,
+        request::PartitionRequest,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     searcher::abort_signal,
@@ -61,7 +61,7 @@ use crate::{
 pub async fn search(
     query_tracker: &QueryTracker,
     sql: Arc<Sql>,
-    mut req: Request,
+    mut req: PartitionRequest,
     req_regions: Vec<String>,
     req_clusters: Vec<String>,
 ) -> Result<SearchResult> {
@@ -144,7 +144,7 @@ pub async fn search(
 
 async fn run_datafusion(
     trace_id: &str,
-    req: Request,
+    req: PartitionRequest,
     sql: Arc<Sql>,
     clusters: Vec<Arc<dyn NodeInfo>>,
 ) -> Result<SearchResult> {

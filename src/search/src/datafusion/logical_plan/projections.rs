@@ -27,7 +27,7 @@ use hashbrown::HashSet;
 use crate::{
     datafusion::{
         context::{SearchContextBuilder, register_table},
-        request::Request,
+        request::PartitionRequest,
     },
     sql::{Sql, histogram::handle_histogram},
 };
@@ -496,7 +496,7 @@ pub async fn get_result_schema(
 
     let sql_arc = Arc::new(sql.clone());
     let ctx = SearchContextBuilder::new()
-        .build(&Request::default(), &sql_arc)
+        .build(&PartitionRequest::default(), &sql_arc)
         .await?;
     register_table(&ctx, &sql_arc).await?;
     let plan = ctx.state().create_logical_plan(&sql_arc.sql).await?;
