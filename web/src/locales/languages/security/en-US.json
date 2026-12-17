@@ -275,7 +275,8 @@
           "host": "Host",
           "action": "Action",
           "outcome": "Outcome",
-          "message": "Message"
+          "message": "Message",
+          "url": "URL or path"
         }
       }
     },

@@ -157,7 +157,10 @@ function onPage({ page: p, size }: { page: number; size: number }) {
 }
 
 function onSort({ column, order }: { column: string; order: "asc" | "desc" }) {
-  sort.value = { column: column as HuntColumn, order };
+  // A cleared sort arrives as an empty column; the server only knows real ones.
+  sort.value = HUNT_COLUMNS.includes(column as HuntColumn)
+    ? { column: column as HuntColumn, order }
+    : { column: "time", order: "desc" };
   page.value = 1;
   void run({ recount: false });
 }
@@ -190,6 +193,7 @@ const COLUMN_SIZE: Partial<Record<HuntColumn, number>> = {
   dstIp: 140,
   outcome: 100,
   message: 360,
+  url: 260,
 };
 const columns = computed<OTableColumnDef<HuntRow>[]>(() =>
   HUNT_COLUMNS.map((col) => ({
@@ -333,6 +337,9 @@ function onRow(row: HuntRow) {
     </template>
     <template #cell-dstIp="{ row }">
       <span class="truncate font-mono text-xs">{{ row.dstIp || "—" }}</span>
+    </template>
+    <template #cell-url="{ row }">
+      <span class="truncate font-mono text-xs">{{ row.url || "—" }}</span>
     </template>
 
     <template #empty>
