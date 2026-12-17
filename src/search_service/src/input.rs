@@ -158,7 +158,7 @@ pub(crate) enum Usage {
 }
 
 impl Usage {
-    pub(crate) fn reports(self, search_type: Option<SearchEventType>) -> bool {
+    pub(crate) fn should_report(self, search_type: Option<SearchEventType>) -> bool {
         match self {
             Self::Always => true,
             Self::ByType => search_type.is_some_and(|t| {
@@ -217,13 +217,13 @@ mod tests {
     #[test]
     fn usage_by_type_skips_types_an_outer_caller_reports() {
         use config::meta::search::SearchEventType as T;
-        assert!(Usage::ByType.reports(Some(T::SearchJob)));
-        assert!(Usage::ByType.reports(Some(T::RUM)));
-        assert!(!Usage::ByType.reports(Some(T::UI)));
-        assert!(!Usage::ByType.reports(Some(T::Alerts)));
-        assert!(!Usage::ByType.reports(None));
-        assert!(Usage::Always.reports(Some(T::Alerts)));
-        assert!(Usage::Always.reports(None));
+        assert!(Usage::ByType.should_report(Some(T::SearchJob)));
+        assert!(Usage::ByType.should_report(Some(T::RUM)));
+        assert!(!Usage::ByType.should_report(Some(T::UI)));
+        assert!(!Usage::ByType.should_report(Some(T::Alerts)));
+        assert!(!Usage::ByType.should_report(None));
+        assert!(Usage::Always.should_report(Some(T::Alerts)));
+        assert!(Usage::Always.should_report(None));
     }
 
     #[test]

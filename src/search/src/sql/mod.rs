@@ -116,7 +116,7 @@ impl Sql {
     }
 
     /// This query over `window`, paged by `size` and `from`; nothing is parsed again.
-    pub fn for_window(&self, window: (i64, i64), size: i64, from: i64) -> Self {
+    pub fn for_partition(&self, window: (i64, i64), size: i64, from: i64) -> Self {
         Self {
             time_range: window,
             limit: self.limit_clause.unwrap_or(size),
@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn for_window_rebinds_the_window_and_a_size_the_sql_does_not_limit() {
+    fn for_partition_rebinds_the_window_and_a_size_the_sql_does_not_limit() {
         let base = Sql {
             sql: "SELECT * FROM t".to_string(),
             is_complex: false,
@@ -596,7 +596,7 @@ mod tests {
         };
 
         for (sql, want_limit) in [(&base, 50), (&limited, 10)] {
-            let part = sql.for_window((20, 40), 50, 0);
+            let part = sql.for_partition((20, 40), 50, 0);
             assert_eq!(part.time_range, (20, 40));
             assert_eq!((part.limit, part.offset), (want_limit, 0));
             assert_eq!(part.histogram_interval, Some(60));

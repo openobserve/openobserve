@@ -71,7 +71,7 @@ pub enum ClusterScope {
 impl ClusterScope {
     /// The super cluster when it is on, unless the request names only this cluster.
     #[cfg(feature = "enterprise")]
-    pub fn new(regions: Vec<String>, clusters: Vec<String>) -> Self {
+    pub fn from_regions(regions: Vec<String>, clusters: Vec<String>) -> Self {
         let this_cluster =
             clusters == vec!["local"] || clusters == vec![config::get_cluster_name()];
         let local_only = regions == vec!["local"] && this_cluster;
@@ -82,7 +82,7 @@ impl ClusterScope {
     }
 
     #[cfg(not(feature = "enterprise"))]
-    pub fn new(_regions: Vec<String>, _clusters: Vec<String>) -> Self {
+    pub fn from_regions(_regions: Vec<String>, _clusters: Vec<String>) -> Self {
         Self::Local
     }
 
@@ -133,8 +133,8 @@ pub(crate) async fn search(
     let started_at = now_micros();
     let query = &req.query;
     let window = (query.start_time, query.end_time);
-    let sql = Arc::new(sql.for_window(window, query.size, query.from));
-    let request = leader_request(input, trace_id, req, &sql, streaming);
+    let sql = Arc::new(sql.for_partition(window, query.size, query.from));
+    let request = partition_request(input, trace_id, req, &sql, streaming);
 
     // Callers may share one trace_id across concurrent requests, e.g. Grafana via traceparent.
     let registration = SEARCH_SERVER.register_leader(
@@ -151,7 +151,7 @@ pub(crate) async fn search(
         },
     );
 
-    let scope = ClusterScope::new(req.regions.clone(), req.clusters.clone());
+    let scope = ClusterScope::from_regions(req.regions.clone(), req.clusters.clone());
     let result = scope
         .search(request, registration.tracker(), sql.clone())
         .await;
@@ -171,7 +171,7 @@ pub(crate) async fn search(
     );
 
     let res = response::build(trace_id, result?, &sql, start)?;
-    if input.usage.reports(req.search_type) {
+    if input.usage.should_report(req.search_type) {
         report_search_usage(input, trace_id, req, &sql, &res, started_at).await;
     }
     Ok(res)
@@ -227,7 +227,7 @@ pub(crate) fn search_role() -> String {
 }
 
 /// The usage row fields every search of `input` fills, from its request and response.
-pub(crate) fn usage_stats(
+pub(crate) fn request_stats(
     input: &SearchInput,
     trace_id: &str,
     req: &search::Request,
@@ -252,7 +252,7 @@ pub(crate) fn usage_stats(
 }
 
 /// The request a leader sends its nodes for one partition `req` of `sql`.
-fn leader_request(
+fn partition_request(
     input: &SearchInput,
     trace_id: &str,
     req: &search::Request,
@@ -296,7 +296,7 @@ async fn report_search_usage(
         took_wait_in_queue: Some(res.took_detail.wait_in_queue),
         work_group: res.work_group.clone(),
         peak_memory_usage: res.peak_memory_usage,
-        ..usage_stats(input, trace_id, req, res)
+        ..request_stats(input, trace_id, req, res)
     };
     let num_fn = u16::from(stats.function.is_some());
     report_request_usage_stats(
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn test_oss_runs_every_search_on_the_local_cluster() {
         assert!(matches!(
-            ClusterScope::new(vec![], vec!["other".to_string()]),
+            ClusterScope::from_regions(vec![], vec!["other".to_string()]),
             ClusterScope::Local
         ));
     }

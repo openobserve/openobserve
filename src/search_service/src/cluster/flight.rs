@@ -79,7 +79,7 @@ pub async fn search(
     log::info!("[trace_id {trace_id}] flight->search: start {sql}");
 
     let (file_lists, file_stats) = load_file_lists(trace_id, &sql).await?;
-    let (nodes, role_group) = leader_nodes(trace_id, &sql, &req).await?;
+    let (nodes, role_group) = pick_nodes(trace_id, &sql, &req).await?;
 
     let files = file_lists.values().flatten().collect::<Vec<_>>();
     let admission = Admission::acquire(query_tracker, &mut req, deadline, &nodes, &files).await?;
@@ -422,7 +422,7 @@ async fn load_file_lists(
 
 /// The nodes a leader search calls and the querier group they were picked from; local mode
 /// calls one querier, this node when it is one, from any group.
-async fn leader_nodes(
+async fn pick_nodes(
     trace_id: &str,
     sql: &Sql,
     req: &Request,

@@ -50,7 +50,7 @@ use self::{
 pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
     cache::rows::RowsCacheKey,
-    cluster::{self, search_role, usage_stats},
+    cluster::{self, request_stats, search_role},
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -174,7 +174,7 @@ impl<'a> PartitionedSearch<'a> {
 
             self.cut_to_page(&mut res)?;
             if let Some(started_at) = cache_hit_at
-                && input.usage.reports(part_req.search_type)
+                && input.usage.should_report(part_req.search_type)
             {
                 let streams = &self.finish.all_streams;
                 report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at).await;
@@ -434,7 +434,7 @@ async fn report_cache_hit(
     res: &Response,
     started_at: i64,
 ) {
-    let stats = usage_stats(input, trace_id, req, res);
+    let stats = request_stats(input, trace_id, req, res);
     let num_fn = u16::from(stats.function.is_some());
     report_request_usage_stats(
         stats,

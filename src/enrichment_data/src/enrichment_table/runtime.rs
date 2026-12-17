@@ -139,7 +139,7 @@ pub async fn get_enrichment_table_data(
 
     log::info!("get enrichment table {org_id}/{name} data req start time: {start_time}");
 
-    let scope = ClusterScope::new(regions, vec![]);
+    let scope = ClusterScope::from_regions(regions, vec![]);
     let result = search_batches(request, &search_query, scope).await;
 
     match result {

@@ -67,11 +67,11 @@ impl QueryGauge {
 
     pub fn running(org_id: &str) -> Self {
         let mut gauge = Self::pending(org_id);
-        gauge.start_running();
+        gauge.mark_running();
         gauge
     }
 
-    pub fn start_running(&mut self) {
+    pub fn mark_running(&mut self) {
         if self.running {
             return;
         }
@@ -136,7 +136,7 @@ impl Admission {
         let waited = lock.took_wait + slot_wait;
         log::info!("[trace_id {trace_id}] flight->search: total wait in queue took: {waited} ms");
 
-        gauge.start_running();
+        gauge.mark_running();
         Ok(Self {
             waited,
             #[cfg(feature = "enterprise")]
