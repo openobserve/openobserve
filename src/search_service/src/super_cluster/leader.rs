@@ -22,7 +22,7 @@ use async_recursion::async_recursion;
 use config::{
     cluster::LOCAL_NODE,
     get_config,
-    meta::{cluster::NodeInfo, sql::TableReferenceExt},
+    meta::{cluster::NodeInfo, plan::generate_plan_string, sql::TableReferenceExt},
     utils::json,
 };
 use datafusion::physical_plan::{collect, visit_execution_plan};
@@ -168,10 +168,7 @@ async fn run_datafusion(
     let physical_plan = create_physical_plan(&ctx, &sql.sql, req.analyze_profile).await?;
     if cfg.common.print_key_sql {
         log::info!("[trace_id {trace_id}] super cluster leader: physical plan");
-        log::info!(
-            "{}",
-            config::meta::plan::generate_plan_string(trace_id, physical_plan.as_ref())
-        );
+        log::info!("{}", generate_plan_string(trace_id, physical_plan.as_ref()));
     }
 
     let start = Instant::now();

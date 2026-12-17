@@ -24,6 +24,7 @@ use config::{
     get_config,
     meta::{
         cluster::{IntoArcVec, Node, NodeInfo, Role, RoleGroup},
+        plan::generate_plan_string,
         search::ScanStats,
         sql::TableReferenceExt,
         stream::{QueryPartitionStrategy, StreamType},
@@ -536,10 +537,7 @@ async fn run_datafusion(
         })?;
     if cfg.common.print_key_sql {
         log::info!("[trace_id {trace_id}] flight->search: physical plan");
-        log::info!(
-            "{}",
-            config::meta::plan::generate_plan_string(trace_id, physical_plan.as_ref())
-        );
+        log::info!("{}", generate_plan_string(trace_id, physical_plan.as_ref()));
     }
 
     let start = Instant::now();

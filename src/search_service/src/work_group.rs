@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use config::{get_config, meta::cluster::Node, metrics};
 use infra::{
+    dist_lock,
     errors::{Error, Result},
     file_list::FileId,
 };
@@ -24,7 +25,7 @@ use infra::{
 use {
     crate::QueryPhase,
     config::meta::search::SearchEventType,
-    infra::{dist_lock, errors::ErrorCodes},
+    infra::errors::ErrorCodes,
     o2_enterprise::enterprise::{
         common::config::get_config as get_o2_config,
         search::{
@@ -237,7 +238,7 @@ pub async fn check_work_group(
         None
     } else {
         let secs = secs_left(deadline).unwrap_or(1);
-        infra::dist_lock::lock_with_trace_id(trace_id, &locker_key, secs)
+        dist_lock::lock_with_trace_id(trace_id, &locker_key, secs)
             .await
             .map_err(|e| Error::Message(e.to_string()))?
     };
@@ -249,7 +250,7 @@ pub async fn check_work_group(
     let trace_id_owned = trace_id.to_string();
     let caller_owned = caller.to_string();
     let guard = AsyncDefer::new(async move {
-        if let Err(e) = infra::dist_lock::unlock_with_trace_id(&trace_id_owned, &locker).await {
+        if let Err(e) = dist_lock::unlock_with_trace_id(&trace_id_owned, &locker).await {
             log::error!(
                 "[trace_id {trace_id_owned}] {caller_owned}->search: failed to unlock: {e:?}"
             );

@@ -37,6 +37,8 @@ use proto::cluster_rpc::SearchQuery;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use usage_reporting::report_request_usage_stats;
 
+#[cfg(feature = "enterprise")]
+use crate::super_cluster::leader;
 use crate::{
     LeaderInfo, QueryTracker, SEARCH_SERVER,
     datafusion::{physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request},
@@ -95,7 +97,7 @@ impl ClusterScope {
         sql: Arc<Sql>,
     ) -> Result<SearchResult, Error> {
         if req.timeout <= 0 {
-            req.timeout = config::get_config().limit.query_timeout as _;
+            req.timeout = get_config().limit.query_timeout as _;
         }
         if sql.schemas.values().any(|s| s.schema().fields().is_empty()) {
             return Ok(SearchResult::default());
@@ -110,8 +112,7 @@ impl ClusterScope {
             Self::Local => flight::search(query_tracker, sql, req).await?,
             #[cfg(feature = "enterprise")]
             Self::SuperCluster { regions, clusters } => {
-                crate::super_cluster::leader::search(query_tracker, sql, req, regions, clusters)
-                    .await?
+                leader::search(query_tracker, sql, req, regions, clusters).await?
             }
         };
         res.scan_stats.aggs_cache_ratio = if cache_hit { 100 } else { 0 };
