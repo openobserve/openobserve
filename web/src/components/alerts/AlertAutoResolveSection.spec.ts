@@ -59,11 +59,14 @@ const SCALE = autoresolveSaved({
   name: "Scale checkout workers",
   goal: "Add checkout workers until the queue drains.",
 });
+const NAME = "Roll back last deploy";
 const TYPED: AlertAutoResolvePending = {
+  ...noAlertAutoResolvePending(),
   goal: GOAL,
   connectionIds: ["c1"],
-  saved: null,
+  name: NAME,
 };
+const DRAFT = { goal: GOAL, connectionIds: ["c1"], name: NAME };
 
 type Section = VueWrapper<InstanceType<typeof AlertAutoResolveSection>>;
 
@@ -117,6 +120,7 @@ const emitSelect = async (w: Section, name: string, value: unknown) => {
 };
 const typeFix = async (w: Section) => {
   await w.find(BOX).setValue(GOAL);
+  await w.find('[data-test="alert-autoresolve-add-name"] input').setValue(NAME);
   await emitSelect(w, "connections", ["c1"]);
 };
 const held = (w: Section) => w.props("pending");
@@ -140,13 +144,15 @@ describe("AlertAutoResolveSection on a new alert", () => {
     expect(w.vm.saveLine).toBeNull();
 
     await w.find(BOX).setValue(GOAL);
+    await w.find('[data-test="alert-autoresolve-add-name"] input').setValue(NAME);
     await flushPromises();
 
     expect(held(w)).toEqual(TYPED);
     expect(w.find(sel("note")).text()).toBe("Saves with the alert");
-    expect(w.vm.saveLine).toBe("AutoResolve Gateway 5xx saves with the alert");
+    expect(w.vm.saveLine).toBe(`AutoResolve ${NAME} saves with the alert`);
 
     await w.find(BOX).setValue("  ");
+    await w.find('[data-test="alert-autoresolve-add-name"] input').setValue("");
     await flushPromises();
 
     expect(held(w)).toEqual(noAlertAutoResolvePending());
@@ -157,33 +163,40 @@ describe("AlertAutoResolveSection on a new alert", () => {
     const w = await mountSection({ pending: TYPED });
 
     expect(w.find(BOX).element).toHaveProperty("value", GOAL);
-    expect(w.vm.saveLine).toBe("AutoResolve Gateway 5xx saves with the alert");
+    expect(w.vm.saveLine).toBe(`AutoResolve ${NAME} saves with the alert`);
   });
 
-  it("a saved one that is picked is held in place of the typed fix, and writes nothing", async () => {
+  it("a saved one that is picked is held for Save, alone or beside the typed fix", async () => {
     saved = [SCALE];
     const w = await mountSection();
-    await typeFix(w);
+    const pick = {
+      id: "s-scale",
+      name: "Scale checkout workers",
+      connections: [{ id: "c1", name: "Cluster" }],
+    };
 
-    await emitSelect(w, "saved", "s-scale");
+    await emitSelect(w, "saved", ["s-scale"]);
 
-    expect(held(w)).toEqual({
-      ...noAlertAutoResolvePending(),
-      saved: {
-        id: "s-scale",
-        name: "Scale checkout workers",
-        connections: [{ id: "c1", name: "Cluster" }],
-      },
-    });
-    expect(service.addSavedTrigger).not.toHaveBeenCalled();
-    expect(w.find(BOX).element).toHaveProperty("value", SCALE.goal);
+    expect(held(w)).toEqual({ ...noAlertAutoResolvePending(), saved: [pick] });
     expect(w.find(sel("note")).text()).toBe("Saves with the alert");
     expect(w.vm.saveLine).toBe("AutoResolve Scale checkout workers attaches when you save");
+
+    await typeFix(w);
+
+    expect(held(w)).toEqual({ ...TYPED, saved: [pick] });
+    expect(w.find(sel("note")).text()).toBe("2 save with the alert");
+    expect(w.vm.saveLine).toBe("2 AutoResolves save with the alert");
     expect(w.vm.holdsSave()).toBe(false);
+    expect(service.addSavedTrigger).not.toHaveBeenCalled();
+  });
 
-    await emitSelect(w, "saved", undefined);
+  it("opens a draft stored before several were allowed", async () => {
+    const old = { goal: GOAL, connectionIds: ["c1"], saved: null };
+    const w = await mountSection({ pending: old as unknown as AlertAutoResolvePending });
 
-    expect(held(w)).toEqual(TYPED);
+    // That draft has no name, so Save waits for one.
+    expect(w.find(BOX).element).toHaveProperty("value", GOAL);
+    expect(w.vm.holdsSave()).toBe(true);
   });
 
   it("with the alert's new id, creates the typed AutoResolve attached to it", async () => {
@@ -197,7 +210,7 @@ describe("AlertAutoResolveSection on a new alert", () => {
       [
         "default",
         {
-          name: "Gateway 5xx",
+          name: NAME,
           goal: GOAL,
           connection_ids: ["c1"],
           triggers: [{ alert_id: "a-new", kind: "alert" }],
@@ -215,7 +228,7 @@ describe("AlertAutoResolveSection on a new alert", () => {
     const w = await mountSection({
       pending: {
         ...noAlertAutoResolvePending(),
-        saved: { id: "s-scale", name: "Scale", connections: [] },
+        saved: [{ id: "s-scale", name: "Scale", connections: [] }],
       },
     });
 
@@ -245,8 +258,8 @@ describe("AlertAutoResolveSection on a new alert", () => {
 
     expect(takeAutoResolveNotSaved("a-new")).toEqual({
       alertId: "a-new",
-      pending: TYPED,
-      refusal: REFUSAL,
+      fixes: [{ draft: DRAFT, refusal: REFUSAL }],
+      picks: [],
     });
   });
 
@@ -293,11 +306,15 @@ describe("AlertAutoResolveSection on a saved alert", () => {
   });
 
   it("after a save that could not write the typed fix, shows why and puts the text back to retry", async () => {
-    holdAutoResolveNotSaved({ alertId: "a-5xx", pending: TYPED, refusal: raw(REFUSAL) });
+    holdAutoResolveNotSaved({
+      alertId: "a-5xx",
+      fixes: [{ draft: DRAFT, refusal: raw(REFUSAL) }],
+      picks: [],
+    });
     const w = await mountSection({ alertId: "a-5xx" });
 
     expect(w.vm.needsLook).toBe(true);
-    expect(w.find(sel("not-saved")).text()).toContain("Gateway 5xx");
+    expect(w.find(sel("not-saved")).text()).toContain(NAME);
     expect(w.find(sel("not-saved")).text()).toContain("Not saved");
     expect(w.find(sel("not-saved-refusal")).text()).toBe(REFUSAL);
     expect(w.find(BOX).element).toHaveProperty("value", "");
@@ -312,14 +329,15 @@ describe("AlertAutoResolveSection on a saved alert", () => {
   it("after a save that could not attach the picked one, lists it as not attached with Retry", async () => {
     holdAutoResolveNotSaved({
       alertId: "a-5xx",
-      pending: {
-        ...noAlertAutoResolvePending(),
-        saved: { id: "s-scale", name: "Scale checkout workers", connections: [] },
-      },
-      refusal: raw(REFUSAL),
+      fixes: [],
+      picks: [{ saved: { id: "s-scale", name: "Scale checkout workers" }, refusal: raw(REFUSAL) }],
     });
     service.addSavedTrigger.mockResolvedValue(axiosReply(SCALE));
-    const w = await mountSection({ alertId: "a-5xx" });
+    // The edit page learns the alert's id only after it has mounted.
+    const w = await mountSection();
+    await w.setProps({ alertId: "a-5xx" });
+    await flushPromises();
+    await w.setProps({ name: "Gateway 5xx, EU" });
 
     const row = w.find('[data-test="alert-autoresolve-block-not-attached"]');
     expect(row.text()).toContain("Scale checkout workers");

@@ -95,6 +95,7 @@ const BOX = '[data-test="alert-autoresolve-add-goal"] textarea';
 
 const typeFix = async (w: VueWrapper) => {
   await w.find(BOX).setValue(GOAL);
+  await w.find('[data-test="alert-autoresolve-add-name"] input').setValue("Roll back last deploy");
   w.findAllComponents(OSelect)
     .find((one) => one.attributes("data-test") === "alert-autoresolve-add-connections")
     ?.vm.$emit("update:modelValue", ["c1"]);
@@ -243,11 +244,15 @@ describe("AddAlert saves the AutoResolve typed in How should we fix it?", () => 
     expect(router.currentRoute.value.params.alert_id).toBe("a-new");
     expect(vi.mocked(toast).mock.calls.map(([shown]) => shown)).toContainEqual({
       variant: "warning",
-      message: "Alert saved. Its AutoResolve was not saved.",
+      message: "Alert saved, but an AutoResolve was not saved.",
     });
     expect(takeAutoResolveNotSaved("a-new")).toMatchObject({
-      pending: { goal: GOAL, connectionIds: ["c1"], saved: null },
-      refusal: "Cluster was removed. Take it out of this AutoResolve.",
+      fixes: [
+        {
+          draft: { goal: GOAL, connectionIds: ["c1"], name: "Roll back last deploy" },
+          refusal: "Cluster was removed. Take it out of this AutoResolve.",
+        },
+      ],
     });
   });
 });

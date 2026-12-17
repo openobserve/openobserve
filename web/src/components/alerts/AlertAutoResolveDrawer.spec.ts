@@ -73,6 +73,14 @@ const inRow = (name: string) => `[data-test="alert-autoresolve-row-${name}"]`;
 const picker = (name: string) => `[data-test="alert-autoresolve-picker-${name}"]`;
 const block = (name: string) => `[data-test="alert-autoresolve-block-${name}"]`;
 
+const typeFix = async (w: VueWrapper) => {
+  // The first fix's fields are open already.
+  const another = w.find('[data-test="alert-autoresolve-add-new"]');
+  if (another.exists()) await another.trigger("click");
+  await w.find('[data-test="alert-autoresolve-add-goal"] textarea').setValue("Restart it");
+  await w.find('[data-test="alert-autoresolve-add-name"] input').setValue("Restart");
+  await flushPromises();
+};
 const selectOf = (w: VueWrapper, name: string) =>
   w
     .findAllComponents(OSelect)
@@ -118,7 +126,7 @@ afterEach(() => {
 });
 
 describe("AlertAutoResolveDrawer", () => {
-  it("lists what is attached to the alert, with the text box behind Add another", async () => {
+  it("lists what is attached to the alert, with Add another below", async () => {
     attached = [RESTART];
     saved = [RESTART, SCALE];
     const w = await mountDrawer();
@@ -128,11 +136,7 @@ describe("AlertAutoResolveDrawer", () => {
     expect(service.listSaved).toHaveBeenCalledWith("default", { alertId: "a-5xx" });
     expect(w.find(block("count")).text()).toBe("Attached · 1");
     expect(w.find(row("s1")).find(inRow("name")).text()).toBe("Restart payments pods");
-    // With a row above, the box waits behind one button.
-    expect(w.find(block("add-another")).exists()).toBe(false);
-    await w.find(block("add-another-open")).trigger("click");
-    expect(w.find(block("add-another-open")).exists()).toBe(false);
-    expect(w.find(block("add-another")).text()).toBe("Add another");
+    expect(w.find('[data-test="alert-autoresolve-add-new"]').text()).toBe("Add another");
     expect(w.find('[data-test="overlay-secondary"]').text()).toBe("Close");
     expect(w.find(ADD).text()).toBe("Add");
     expect(w.find(ADD).attributes("disabled")).toBeDefined();
@@ -151,18 +155,24 @@ describe("AlertAutoResolveDrawer", () => {
     const w = await mountDrawer();
     expect(w.find(block("count")).exists()).toBe(false);
 
-    await w.find('[data-test="alert-autoresolve-add-goal"] textarea').setValue("Restart it");
-    // Two MCPs and no last choice: Add waits for one.
     expect(w.find(ADD).attributes("disabled")).toBeDefined();
+    await typeFix(w);
+    expect(w.find(ADD).attributes("disabled")).toBeUndefined();
+    // Add can be pressed with no MCP chosen, and then says what is missing.
+    await w.find(ADD).trigger("click");
+    await flushPromises();
+    expect(service.createSaved).not.toHaveBeenCalled();
+    expect(w.find('[data-test="alert-autoresolve-add-connections-help"]').text()).toBe(
+      "Choose at least one MCP.",
+    );
     selectOf(w, "connections")?.vm.$emit("update:modelValue", ["c1"]);
     await flushPromises();
-    expect(w.find(ADD).attributes("disabled")).toBeUndefined();
 
     await w.find(ADD).trigger("click");
     await flushPromises();
 
     expect(service.createSaved.mock.calls[0][1]).toMatchObject({
-      name: "Gateway 5xx",
+      name: "Restart",
       goal: "Restart it",
       connection_ids: ["c1"],
       triggers: [{ alert_id: "a-5xx", kind: "alert" }],
@@ -178,7 +188,7 @@ describe("AlertAutoResolveDrawer", () => {
     expect(w.find('[data-test="alert-autoresolve-add-approval"]').text()).toBe(
       "Approvals show on the run page in OpenObserve. Set up Slack to get them in Slack too.",
     );
-    await w.find('[data-test="alert-autoresolve-add-goal"] textarea').setValue("Restart it");
+    await typeFix(w);
     selectOf(w, "connections")?.vm.$emit("update:modelValue", ["c1"]);
     await flushPromises();
     expect(w.find(ADD).attributes("disabled")).toBeUndefined();
@@ -208,7 +218,7 @@ describe("AlertAutoResolveDrawer", () => {
     });
     const w = await mountDrawer();
 
-    selectOf(w, "saved")?.vm.$emit("update:modelValue", "s-scale");
+    selectOf(w, "saved")?.vm.$emit("update:modelValue", ["s-scale"]);
     await flushPromises();
     expect(service.addSavedTrigger).not.toHaveBeenCalled();
     await w.find(ADD).trigger("click");
@@ -226,7 +236,7 @@ describe("AlertAutoResolveDrawer", () => {
     saved = [RESTART, SCALE];
     const w = await mountDrawer();
     const goal = '[data-test="alert-autoresolve-add-goal"] textarea';
-    await w.find(goal).setValue("Restart it");
+    await typeFix(w);
 
     await w.find(row("s1")).find(inRow("swap")).trigger("click");
     await w.find(picker("cancel")).trigger("click");
@@ -498,7 +508,7 @@ describe("AlertAutoResolveDrawer", () => {
       await flushPromises();
 
       expect(w.emitted("update:notAttached")).toEqual([
-        [{ saved: SCALE, refusal: "Cluster was removed. Take it out of this AutoResolve." }],
+        [[{ saved: SCALE, refusal: "Cluster was removed. Take it out of this AutoResolve." }]],
       ]);
       expect(w.emitted("update:open")).toEqual([[false]]);
     });

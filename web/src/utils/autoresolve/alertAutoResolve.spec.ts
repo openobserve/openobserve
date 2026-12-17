@@ -24,7 +24,6 @@ import {
   holdAutoResolveNotSaved,
   incidentRunner,
   linkedAlerts,
-  noAlertAutoResolvePending,
   takeAutoResolveNotSaved,
   linkForAlert,
   mayChangeThroughAll,
@@ -153,8 +152,13 @@ describe("alertAutoResolve", () => {
   it("what a save could not write is handed to its own alert's edit page, once", () => {
     const held = {
       alertId: "a-new",
-      pending: { ...noAlertAutoResolvePending(), goal: "Restart it", connectionIds: ["c1"] },
-      refusal: raw("Cluster was removed."),
+      fixes: [
+        {
+          draft: { goal: "Restart it", connectionIds: ["c1"], name: "Restart it" },
+          refusal: raw("Cluster was removed."),
+        },
+      ],
+      picks: [],
     };
     holdAutoResolveNotSaved(held);
 

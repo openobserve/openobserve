@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- A new alert has no id, so the section holds one AutoResolve for its save; a saved alert's rows write at once. -->
+<!-- A new alert has no id, so the section holds its AutoResolves for its save; a saved alert's rows write at once. -->
 <template>
   <AlertFormSection
     id="autoresolve"
@@ -38,13 +38,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex flex-col gap-3 pt-3" data-snap-stop data-test="alert-autoresolve-section">
       <template v-if="alertId">
         <div
-          v-if="notSaved"
+          v-for="(failed, index) in notSaved"
+          :key="index"
           class="border-border-default rounded-surface flex flex-col gap-2 border border-dashed p-3"
           data-test="alert-autoresolve-section-not-saved"
         >
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="text-text-heading font-semibold wrap-anywhere">
-              {{ name }}
+              {{ failed.draft.name || name }}
             </span>
             <OTag variant="error-soft" size="sm">
               {{ t("alerts.autoresolve.form.notSaved") }}
@@ -53,15 +54,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OInlineNotice
             variant="error"
             wrap
-            :text="notSaved.refusal"
+            :text="failed.refusal"
             data-test="alert-autoresolve-section-not-saved-refusal"
           />
           <div class="flex flex-wrap items-center gap-2">
             <OButton
               variant="outline"
               size="sm"
+              :disabled="block?.pending"
               data-test="alert-autoresolve-section-edit-retry"
-              @click="editAndRetry"
+              @click="editAndRetry(failed)"
             >
               {{ t("alerts.autoresolve.form.editAndRetry") }}
             </OButton>
@@ -69,7 +71,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost"
               size="sm"
               data-test="alert-autoresolve-section-discard"
-              @click="notSaved = null"
+              @click="dropNotSaved(failed)"
             >
               {{ t("alerts.autoresolve.form.discard") }}
             </OButton>
@@ -83,12 +85,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :retrying="drawer?.retrying"
           @swap="(saved) => openDrawer({ mode: 'pick', swapping: saved })"
           @edit="(saved) => openDrawer({ mode: 'edit', saved })"
-          @retry="drawer?.retry()"
+          @retry="(failed) => drawer?.retry(failed)"
         />
-        <div v-if="block?.canAdd || block?.adding" class="flex justify-end">
+        <div v-if="block?.boxOpen" class="flex justify-end">
           <OButton
             variant="primary"
             size="sm-action"
+            :disabled="!block?.canTry && !block?.adding"
             :loading="block?.adding"
             data-test="alert-autoresolve-section-add"
             @click="block?.add()"
@@ -101,10 +104,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AlertAutoResolveAddBox
         v-else
         ref="addBox"
-        v-model:goal="goal"
-        v-model:connection-ids="connectionIds"
-        v-model:saved="picked"
+        :initial="pending"
         :alert="target"
+        @change="onHeldChange"
       />
     </div>
 
@@ -132,7 +134,6 @@ import AlertFormSection from "@/components/alerts/AlertFormSection.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   holdAutoResolveNotSaved,
-  noAlertAutoResolvePending,
   takeAutoResolveNotSaved,
   type AlertAutoResolveDrawerEntry,
   type AlertAutoResolveNotAttached,
@@ -169,24 +170,13 @@ const drawerAlert = computed(() => ({
   name: props.name || t("alerts.autoresolve.form.thisAlert"),
 }));
 
-// A typed fix or a pick is the person's edit of the form; chosen MCPs alone are not.
-const goal = ref(pending.value.goal);
-const connectionIds = ref([...pending.value.connectionIds]);
-const picked = ref(pending.value.saved);
-watch([goal, connectionIds, picked], () => {
+// A typed fix, its name or a pick is the person's edit of the form; chosen MCPs alone are not.
+const onHeldChange = (held: AlertAutoResolvePending) => {
   if (props.alertId) return;
-  // One AutoResolve waits for a new alert's save, so a pick stands in for what was typed.
-  let next = noAlertAutoResolvePending();
-  if (picked.value) next.saved = { ...picked.value };
-  else if (goal.value.trim()) {
-    next = {
-      goal: goal.value,
-      connectionIds: [...connectionIds.value],
-      saved: null,
-    };
-  }
+  const empty = !held.goal.trim() && !held.name.trim() && held.editing === null;
+  const next = empty ? { ...held, goal: "", connectionIds: [], name: "" } : held;
   if (!isEqual(next, pending.value)) pending.value = next;
-});
+};
 
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
 const block = ref<InstanceType<typeof AlertAutoResolveBlock> | null>(null);
@@ -199,60 +189,63 @@ const openDrawer = (next: AlertAutoResolveDrawerEntry) => {
   drawerOpen.value = true;
 };
 
-const notSaved = ref<AlertAutoResolveNotSaved | null>(null);
-const notAttached = ref<AlertAutoResolveNotAttached | null>(null);
+const notSaved = ref<AlertAutoResolveNotSaved[]>([]);
+const notAttached = ref<AlertAutoResolveNotAttached[]>([]);
 watch(
   () => props.alertId,
   (id) => {
     const held = id ? takeAutoResolveNotSaved(id) : null;
     if (!held) return;
     // A pick only needs its attach again, which the rows offer as Retry.
-    if (held.pending.saved)
-      notAttached.value = { saved: held.pending.saved, refusal: held.refusal };
-    else notSaved.value = held;
+    notAttached.value = held.picks;
+    notSaved.value = held.fixes;
   },
   { immediate: true },
 );
 
-const editAndRetry = () => {
-  if (!notSaved.value) return;
-  block.value?.fill(notSaved.value.pending);
-  notSaved.value = null;
+const dropNotSaved = (failed: AlertAutoResolveNotSaved) => {
+  notSaved.value = notSaved.value.filter((one) => one !== failed);
+};
+const editAndRetry = (failed: AlertAutoResolveNotSaved) => {
+  block.value?.fill(failed.draft);
+  dropNotSaved(failed);
 };
 
 /** Writes what the form holds for the alert its save just created; the sentence of a refusal, else null. */
 const saveWithAlert = async (alertId: string): Promise<I18nText | null> => {
-  const held: AlertAutoResolvePending = {
-    ...pending.value,
-    connectionIds: [...pending.value.connectionIds],
-    saved: pending.value.saved && { ...pending.value.saved },
-  };
-  const result = await addBox.value?.add(alertId);
-  const refusal = result && "refusal" in result ? result.refusal : null;
-  if (refusal) holdAutoResolveNotSaved({ alertId, pending: held, refusal });
-  return refusal;
+  const left = await addBox.value?.add(alertId);
+  const first = left?.fixes[0] ?? left?.picks[0];
+  if (!left || !first) return null;
+  holdAutoResolveNotSaved({ alertId, ...left });
+  return first.refusal;
 };
 
+// Only what Save will write: a fix still missing its MCP holds Save instead.
+const saveCount = computed(() => (!props.alertId && addBox.value?.canAdd ? addBox.value.count : 0));
 const saveLine = computed<I18nText | null>(() => {
-  // Only what Save will write: a fix still missing its MCP holds Save instead.
-  if (props.alertId || !addBox.value?.canAdd) return null;
-  return pending.value.saved
-    ? t("alerts.autoresolve.form.footerAttaches", { name: raw(pending.value.saved.name) })
-    : t("alerts.autoresolve.form.footerSaves", { name: raw(addBox.value.name) });
+  const count = saveCount.value;
+  if (!addBox.value || !count) return null;
+  if (count > 1) return t("alerts.autoresolve.form.footerSavesMany", { count });
+  const only = { name: raw(addBox.value.onlyName) };
+  return addBox.value.pickCount
+    ? t("alerts.autoresolve.form.footerAttaches", only)
+    : t("alerts.autoresolve.form.footerSaves", only);
 });
 
 const note = computed<I18nText | null>(() => {
   if (props.alertId) return t("alerts.autoresolve.drawer.subtitle");
-  return saveLine.value ? t("alerts.autoresolve.form.savesWithAlert") : null;
+  const count = saveCount.value;
+  if (count > 1) return t("alerts.autoresolve.form.manySaveWithAlert", { count });
+  return count ? t("alerts.autoresolve.form.savesWithAlert") : null;
 });
 
 defineExpose({
   saveWithAlert,
   /** A typed fix that cannot be written as it stands holds the alert's Save; the box says why. */
-  holdsSave: () => !props.alertId && !!addBox.value?.problem(),
+  holdsSave: () => !props.alertId && !!addBox.value?.holdsSave(),
   /** What the alert's Save also writes, for the line beside it; null when nothing. */
   saveLine,
   /** A save left something here unwritten, so the form opens on this section. */
-  needsLook: computed(() => !!notSaved.value || !!notAttached.value),
+  needsLook: computed(() => notSaved.value.length > 0 || notAttached.value.length > 0),
 });
 </script>

@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="alert-autoresolve-block-load-error"
     />
 
-    <section v-else-if="rows.length || notAttached" class="flex flex-col gap-2">
+    <section v-else-if="hasRows" class="flex flex-col gap-2">
       <h3
         class="text-text-secondary m-0 text-xs font-semibold tracking-wide uppercase"
         data-test="alert-autoresolve-block-count"
@@ -51,13 +51,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @swap="(view) => emit('swap', view)"
       />
       <div
-        v-if="notAttached"
+        v-for="failed in notAttached"
+        :key="failed.saved.id"
         class="border-border-default rounded-surface flex flex-col gap-2 border border-dashed p-3"
         data-test="alert-autoresolve-block-not-attached"
       >
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="text-text-heading font-semibold wrap-anywhere">
-            {{ notAttached.saved.name }}
+            {{ failed.saved.name }}
           </span>
           <OTag variant="error-soft" size="sm">
             {{ t("alerts.autoresolve.block.notAttached") }}
@@ -68,7 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="ms-auto"
             :loading="retrying"
             data-test="alert-autoresolve-block-retry"
-            @click="emit('retry')"
+            @click="emit('retry', failed)"
           >
             {{ t("common.retry") }}
           </OButton>
@@ -76,46 +77,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OInlineNotice
           variant="error"
           wrap
-          :text="notAttached.refusal"
+          :text="failed.refusal"
           data-test="alert-autoresolve-block-not-attached-refusal"
         />
       </div>
     </section>
 
-    <section
-      v-if="canAct"
-      :class="[
-        'flex flex-col gap-3',
-        hasRows && showsBox ? 'border-border-subtle border-t pt-4' : '',
-      ]"
-    >
-      <!-- With rows above, the box waits behind one button so the section stays short. -->
-      <OButton
-        v-if="!showsBox"
-        variant="outline"
-        size="sm"
-        icon-left="add"
-        class="self-start"
-        data-test="alert-autoresolve-block-add-another-open"
-        @click="expanded = true"
-      >
-        {{ t("alerts.autoresolve.block.addAnother") }}
-      </OButton>
-      <h3
-        v-else-if="hasRows"
-        class="text-text-heading m-0 text-sm font-semibold"
-        data-test="alert-autoresolve-block-add-another"
-      >
-        {{ t("alerts.autoresolve.block.addAnother") }}
-      </h3>
-      <AlertAutoResolveAddBox
-        v-show="showsBox"
-        ref="addBox"
-        :alert="alert"
-        :lead="nested"
-        @added="expanded = false"
-      />
-    </section>
+    <AlertAutoResolveAddBox v-if="canAct" ref="addBox" :alert="alert" :lead="nested" />
   </div>
 </template>
 
@@ -138,7 +106,7 @@ import { autoresolveSavedListQuery } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type {
   AlertAutoResolveNotAttached,
-  AlertAutoResolvePending,
+  AlertAutoResolveDraft,
   AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
 
@@ -150,16 +118,16 @@ const props = withDefaults(
     canAct: boolean;
     /** Shown inside a drawer, so a confirm does not dim the page again. */
     nested?: boolean;
-    notAttached?: AlertAutoResolveNotAttached | null;
+    notAttached?: AlertAutoResolveNotAttached[];
     retrying?: boolean;
   }>(),
-  { nested: false, notAttached: null, retrying: false },
+  { nested: false, notAttached: () => [], retrying: false },
 );
 
 const emit = defineEmits<{
   edit: [saved: AutoResolveSaved];
   swap: [saved: AutoResolveSaved];
-  retry: [];
+  retry: [failed: AlertAutoResolveNotAttached];
 }>();
 
 const { t } = useI18nTyped();
@@ -179,20 +147,20 @@ const loadError = computed<I18nText>(() => {
 
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
 
-const hasRows = computed(() => rows.value.length > 0 || !!props.notAttached);
-const expanded = ref(false);
-// Text in the box keeps it open, so nothing typed is hidden.
-const showsBox = computed(() => !hasRows.value || expanded.value || !!addBox.value?.pending);
+const hasRows = computed(() => rows.value.length > 0 || props.notAttached.length > 0);
 
 defineExpose({
   /** Saves what is typed in the text box as a new AutoResolve attached to the alert. */
   add: () => addBox.value?.add(),
-  canAdd: computed(() => addBox.value?.canAdd ?? false),
+  canTry: computed(() => addBox.value?.canTry ?? false),
+  /** A fix is open or a saved one picked, so the host offers Add. */
+  boxOpen: computed(() => addBox.value?.open ?? false),
   adding: computed(() => addBox.value?.adding ?? false),
   /** Puts a fix typed before back in the text box. */
-  fill: (held: Pick<AlertAutoResolvePending, "goal" | "connectionIds">) => {
-    expanded.value = true;
-    addBox.value?.fill(held);
+  fill: (draft: AlertAutoResolveDraft) => {
+    addBox.value?.fill(draft);
   },
+  /** The text box holds something, which a fill would replace. */
+  pending: computed(() => addBox.value?.pending ?? false),
 });
 </script>

@@ -47,38 +47,53 @@ export interface AlertAutoResolvePick {
   connections: { id: string; name: string }[];
 }
 
-/** What a new alert's form holds for its AutoResolve until Save: a typed fix, or a saved one picked. */
-export interface AlertAutoResolvePending {
+/** A fix written in the form. */
+export interface AlertAutoResolveDraft {
   goal: string;
   connectionIds: string[];
-  saved: AlertAutoResolvePick | null;
+  name: string;
+}
+
+/** What the form holds until it is written: the fix being typed, the finished ones and the saved ones picked. */
+export interface AlertAutoResolvePending extends AlertAutoResolveDraft {
+  written: AlertAutoResolveDraft[];
+  /** The place in `written` of the fix being changed; null while a new one is typed. */
+  editing: number | null;
+  saved: AlertAutoResolvePick[];
 }
 
 export const noAlertAutoResolvePending = (): AlertAutoResolvePending => ({
   goal: "",
   connectionIds: [],
-  saved: null,
+  name: "",
+  written: [],
+  editing: null,
+  saved: [],
 });
 
-/** What an add came to: the new AutoResolve, or the sentence that says why there is none. */
-export type AlertAutoResolveAddResult = { saved: AutoResolveSaved } | { refusal: I18nText };
-
-/** An AutoResolve its alert's save could not write: the alert was saved, this was not. */
+/** A fix that could not be written, and why. */
 export interface AlertAutoResolveNotSaved {
-  alertId: string;
-  pending: AlertAutoResolvePending;
+  draft: AlertAutoResolveDraft;
   refusal: I18nText;
 }
 
-let notSaved: AlertAutoResolveNotSaved | null = null;
+/** What an add could not write; both lists are empty when all of it was. */
+export interface AlertAutoResolveLeft {
+  fixes: AlertAutoResolveNotSaved[];
+  picks: AlertAutoResolveNotAttached[];
+}
+
+/** What an alert's save left unwritten: the alert was saved, these were not. */
+type HeldForAlert = AlertAutoResolveLeft & { alertId: string };
+let notSaved: HeldForAlert | null = null;
 
 /** Keeps it for the edit page of its alert, which the form opens next. */
-export const holdAutoResolveNotSaved = (held: AlertAutoResolveNotSaved): void => {
+export const holdAutoResolveNotSaved = (held: HeldForAlert): void => {
   notSaved = held;
 };
 
 /** Hands it to one reader, and only on its own alert. */
-export const takeAutoResolveNotSaved = (alertId: string): AlertAutoResolveNotSaved | null => {
+export const takeAutoResolveNotSaved = (alertId: string): HeldForAlert | null => {
   if (notSaved?.alertId !== alertId) return null;
   const held = notSaved;
   notSaved = null;

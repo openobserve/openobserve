@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :secondary-button-label="mode === 'list' ? t('common.close') : undefined"
     :primary-button-label="mode === 'list' && canAct ? t('common.add') : undefined"
     primary-button-data-test="alert-autoresolve-drawer-add"
-    :primary-button-disabled="!block?.canAdd"
+    :primary-button-disabled="!block?.canTry"
     :primary-button-loading="block?.adding"
     data-test="alert-autoresolve-drawer"
     @update:open="(value) => emit('update:open', value)"
@@ -172,9 +172,10 @@ const swapping = ref<AutoResolveSaved | null>(null);
 const editing = ref<AutoResolveSaved | null>(null);
 const pickRefusal = ref<I18nText | null>(null);
 /** A host that shows the rows binds this, so its list shows the pick that was not attached. */
-const notAttached = defineModel<AlertAutoResolveNotAttached | null>("notAttached", {
-  default: null,
+const notAttached = defineModel<AlertAutoResolveNotAttached[]>("notAttached", {
+  default: () => [],
 });
+const withoutPick = (id: string) => notAttached.value.filter((one) => one.saved.id !== id);
 const block = ref<InstanceType<typeof AlertAutoResolveBlock> | null>(null);
 
 const toList = () => {
@@ -210,7 +211,8 @@ watch(
     const entry = props.entry;
     if (!entry) {
       toList();
-      notAttached.value = null;
+      // A host's closed drawer shows no list of its own, so what the host holds is not its to clear.
+      if (props.open) notAttached.value = [];
       return;
     }
     // A closing drawer keeps what it shows until it is gone.
@@ -263,7 +265,7 @@ const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) =>
   }
   try {
     await attach.mutateAsync({ id: pick.id, alertId: props.alert.id, kind: "alert" });
-    notAttached.value = null;
+    notAttached.value = withoutPick(pick.id);
   } catch (err) {
     const refusal = savedRefusal(err, t);
     if (old && oldLink) {
@@ -271,7 +273,7 @@ const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) =>
       const back = { id: old.id, alertId: props.alert.id, kind: "alert" as const };
       const restored = await attach.mutateAsync(back).catch(() => null);
       if (!restored) {
-        notAttached.value = { saved: pick, refusal };
+        notAttached.value = [...withoutPick(pick.id), { saved: pick, refusal }];
         done();
         return;
       }
@@ -285,14 +287,15 @@ const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) =>
   done();
 };
 
-const retry = async () => {
-  const failed = notAttached.value;
-  if (!failed) return;
+const retry = async (failed: AlertAutoResolveNotAttached) => {
   try {
     await attach.mutateAsync({ id: failed.saved.id, alertId: props.alert.id, kind: "alert" });
-    notAttached.value = null;
+    notAttached.value = withoutPick(failed.saved.id);
   } catch (err) {
-    notAttached.value = { saved: failed.saved, refusal: savedRefusal(err, t) };
+    const refusal = savedRefusal(err, t);
+    notAttached.value = notAttached.value.map((one) =>
+      one.saved.id === failed.saved.id ? { saved: failed.saved, refusal } : one,
+    );
   }
 };
 
