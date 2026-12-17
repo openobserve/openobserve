@@ -292,14 +292,7 @@ async fn get_cardinality(
     let req = Request::new(sql, query_time - CACHE_EXPIRATION_MICROS, query_time);
     let input = SearchInput::internal(generate_trace_id(), org_id, stream_type, req);
 
-    let resp = searchService::cluster::search(
-        &input,
-        &input.trace_id,
-        &input.req,
-        None,
-        searchService::cluster::UsageReport::ByType,
-    )
-    .await?;
+    let resp = searchService::cluster::search(&input, &input.trace_id, &input.req, None).await?;
 
     let mut results = HashMap::new();
 

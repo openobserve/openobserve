@@ -37,7 +37,6 @@ use infra::{
 use itertools::Itertools;
 use o2_enterprise::enterprise::{search::WorkGroup, super_cluster::search::get_cluster_nodes};
 use parking_lot::Mutex;
-use proto::cluster_rpc;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -53,7 +52,7 @@ use crate::{
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
-    utils::{ScanStatsVisitor, check_query_default_limit_exceeded},
+    utils::ScanStatsVisitor,
     work_group::QueryGauge,
 };
 
@@ -67,7 +66,6 @@ pub async fn search(
     query_tracker: &QueryTracker,
     sql: Arc<Sql>,
     mut req: Request,
-    _query: cluster_rpc::SearchQuery,
     req_regions: Vec<String>,
     req_clusters: Vec<String>,
 ) -> Result<SearchResult> {
@@ -88,7 +86,7 @@ pub async fn search(
         .iter()
         .any(|(_, schema)| schema.schema().fields().is_empty())
     {
-        return Ok((vec![], ScanStats::new(), 0, false, "".to_string()));
+        return Ok(SearchResult::default());
     }
 
     // 2. get clusters
@@ -188,13 +186,12 @@ pub async fn search(
 
     let wait_in_queue = scan_stats.wait_in_queue as usize;
     scan_stats.format_to_mb();
-    Ok((
-        data,
+    Ok(SearchResult {
+        batches: data,
         scan_stats,
         wait_in_queue,
-        !partial_err.is_empty(),
         partial_err,
-    ))
+    })
 }
 
 async fn run_datafusion(
@@ -270,14 +267,7 @@ async fn run_datafusion(
             )
         );
         visit.scan_stats.aggs_cache_ratio = aggs_cache_ratio;
-        ret.map(|data| {
-            check_query_default_limit_exceeded(
-                data.iter().fold(0, |acc, batch| acc + batch.num_rows()),
-                &mut visit.partial_err,
-                &sql,
-            );
-            (data, visit.scan_stats, visit.partial_err)
-        })
-        .map_err(|e| e.into())
+        ret.map(|data| (data, visit.scan_stats, visit.partial_err))
+            .map_err(|e| e.into())
     }
 }

@@ -64,7 +64,7 @@ use crate::{
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
-    utils::{ScanStatsVisitor, check_query_default_limit_exceeded},
+    utils::ScanStatsVisitor,
     work_group::{QueryGauge, acquire_work_group_lock},
 };
 
@@ -96,7 +96,7 @@ pub async fn search(
         .iter()
         .any(|(_, schema)| schema.schema().fields().is_empty())
     {
-        return Ok((vec![], ScanStats::new(), 0, false, "".to_string()));
+        return Ok(SearchResult::default());
     }
 
     // 1. get file id list
@@ -348,13 +348,12 @@ pub async fn search(
 
     scan_stats.format_to_mb();
     scan_stats.file_list_took += file_id_list_took as i64;
-    Ok((
-        data,
+    Ok(SearchResult {
+        batches: data,
         scan_stats,
-        _took_wait,
-        !partial_err.is_empty(),
+        wait_in_queue: _took_wait,
         partial_err,
-    ))
+    })
 }
 
 #[tracing::instrument(name = "service:search:cluster:flight:run_datafusion", skip_all)]
@@ -436,15 +435,8 @@ pub async fn run_datafusion(
         );
         visit.scan_stats.aggs_cache_ratio = aggs_cache_ratio;
         visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
-        ret.map(|data| {
-            check_query_default_limit_exceeded(
-                data.iter().fold(0, |acc, batch| acc + batch.num_rows()),
-                &mut visit.partial_err,
-                &sql,
-            );
-            (data, visit.scan_stats, visit.partial_err)
-        })
-        .map_err(|e| e.into())
+        ret.map(|data| (data, visit.scan_stats, visit.partial_err))
+            .map_err(|e| e.into())
     }
 }
 
