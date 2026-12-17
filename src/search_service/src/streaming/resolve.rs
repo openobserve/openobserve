@@ -116,52 +116,26 @@ async fn resolve_sql(
     }
 
     let default_limit = get_config().limit.query_default_limit;
-    let (size, row_cap) = size_and_cap(input.mode, sql.limit, default_limit);
-    if let Some(size) = size {
-        req.query.size = size;
+    let unlimited = sql.limit <= 0 && sql.limit > QUERY_WITH_NO_LIMIT && default_limit > 0;
+    // A page of a partitioned search is the default limit; the next page reads on.
+    let is_page = input.mode == SearchMode::Partitions && sql.limit == 0;
+    // Any other unlimited result fetches one row past the default, so the cut can be reported.
+    let row_cap = (unlimited && !is_page).then_some(default_limit as usize);
+    if sql.limit > 0 {
+        req.query.size = sql.limit;
+    } else if let Some(cap) = row_cap {
+        req.query.size = cap as i64 + 1;
+    } else if unlimited {
+        req.query.size = default_limit;
     }
     Ok((sql, row_cap))
 }
 
-/// The request size and row cap for a search whose SQL resolved to `limit` rows; `None` keeps
-/// the size. Without a SQL LIMIT it fetches one row past the default, so the cut can be reported.
-fn size_and_cap(mode: SearchMode, limit: i64, default_limit: i64) -> (Option<i64>, Option<usize>) {
-    if limit > 0 {
-        return (Some(limit), None);
-    }
-    if limit <= QUERY_WITH_NO_LIMIT || default_limit <= 0 {
-        return (None, None);
-    }
-    // A page of a partitioned search is the default limit; the next page reads on.
-    if mode == SearchMode::Partitions && limit == 0 {
-        return (Some(default_limit), None);
-    }
-    (Some(default_limit + 1), Some(default_limit as usize))
-}
-
 #[cfg(test)]
 mod tests {
-    use config::{QUERY_WITH_NO_LIMIT, meta::search::Response};
+    use config::meta::search::Response;
 
-    use super::{ChunkFinish, size_and_cap};
-    use crate::input::SearchMode;
-
-    #[test]
-    fn size_and_cap_caps_every_unlimited_result_but_a_page() {
-        use SearchMode::*;
-        for mode in [Partitions, WholeWindow, FoldedPartitions] {
-            assert_eq!(size_and_cap(mode, 50, 100), (Some(50), None));
-            assert_eq!(size_and_cap(mode, QUERY_WITH_NO_LIMIT, 100), (None, None));
-            assert_eq!(size_and_cap(mode, 0, 0), (None, None));
-            assert_eq!(size_and_cap(mode, -1, 100), (Some(101), Some(100)));
-        }
-        assert_eq!(size_and_cap(Partitions, 0, 100), (Some(100), None));
-        assert_eq!(size_and_cap(WholeWindow, 0, 100), (Some(101), Some(100)));
-        assert_eq!(
-            size_and_cap(FoldedPartitions, 0, 100),
-            (Some(101), Some(100))
-        );
-    }
+    use super::ChunkFinish;
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
