@@ -448,8 +448,8 @@ pub async fn delete(org: &str, id: &str) -> Result<(), SavedError> {
     delete_with(infra::db::get_orm_client_rw().await, org, id).await
 }
 
-/// Starts a run of the AutoResolve as the caller; on an incident, it is the incident's one live
-/// run. `approval` is Slack when the caller clicked Run on a Slack proposal.
+/// Starts a run of the AutoResolve as the caller; on an incident, it is the one live run of its
+/// home case, as a new run is. `approval` is Slack when the caller clicked Run on a Slack proposal.
 pub async fn run_saved(
     org: &str,
     email: &str,
@@ -466,14 +466,15 @@ pub async fn run_saved(
     if let Some(c) = first_unlisted(org, &connections, permitted.as_deref()) {
         return Err(SavedError::NotListable(c.clone()));
     }
-    let context = match &incident_id {
+    let scoped = match &incident_id {
         Some(incident) => Some(
-            super::triggers::incident_context(org, incident)
+            super::triggers::person_scope(org, incident)
                 .await
                 .map_err(SavedError::Run)?,
         ),
         None => None,
     };
+    let (incident_id, context) = scoped.unzip();
     let started = start_run_for(
         org,
         &row.goal,
