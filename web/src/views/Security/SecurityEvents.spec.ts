@@ -413,6 +413,23 @@ describe("SecurityEvents", () => {
     });
   });
 
+  it("cycles Time to oldest first when its newest-first sort is cleared", async () => {
+    const w = await mountView(`?stream=__all__&period=1h&hunt_kind=ip&hunt=${ATTACKER_IP}`);
+    const table = w.findComponent({ name: "SecurityEventsHunt" }).findComponent({ name: "OTable" });
+    table.vm.$emit("sort-change", { column: "", order: "desc" });
+    await settle();
+    expect(vi.mocked(securityInvestigate.searchEvents).mock.calls.at(-1)![1].sort).toEqual({
+      column: "time",
+      order: "asc",
+    });
+    table.vm.$emit("sort-change", { column: "", order: "desc" });
+    await settle();
+    expect(vi.mocked(securityInvestigate.searchEvents).mock.calls.at(-1)![1].sort).toEqual({
+      column: "time",
+      order: "desc",
+    });
+  });
+
   it("opens a hunt row in its own stream", async () => {
     const w = await mountView(`?stream=__all__&period=1h&hunt_kind=ip&hunt=${ATTACKER_IP}`);
     w.findComponent({ name: "SecurityEventsHunt" }).vm.$emit(
