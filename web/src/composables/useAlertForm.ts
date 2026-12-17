@@ -1193,11 +1193,18 @@ export function useAlertForm(
 
     const run = ++streamFieldsRun;
     streamFieldsLoading.value = true;
-    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true).finally(
-      () => {
+    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true)
+      .catch((error: unknown) => {
+        // The last stream's fields would describe this one, such as a gauge read as a histogram.
+        if (run === streamFieldsRun) {
+          originalStreamFields.value = [];
+          filteredColumns.value = [];
+        }
+        throw error;
+      })
+      .finally(() => {
         if (run === streamFieldsRun) streamFieldsLoading.value = false;
-      },
-    );
+      });
     // A slower answer for a stream picked before this one is stale.
     if (run !== streamFieldsRun) return;
 

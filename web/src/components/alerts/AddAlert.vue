@@ -3171,8 +3171,15 @@ export default defineComponent({
       const fields = alertForm.updateStreamFields(stream);
       const keepChip = async () => {
         await nextTick();
-        if (chip) await intentStartRef.value?.choose(chip, true);
-        else if (byHand) builtByHand.value = true;
+        if (!chip) {
+          builtByHand.value = byHand || builtByHand.value;
+          return;
+        }
+        // The fields decide the query, so the chip waits for them and stays waiting if they fail.
+        await onIntentPending({ intent: chip });
+        await fields;
+        if (alertForm.form.state.values.stream_name === stream)
+          await intentStartRef.value?.choose(chip, true);
       };
       await Promise.all([fields, keepChip()]);
     };

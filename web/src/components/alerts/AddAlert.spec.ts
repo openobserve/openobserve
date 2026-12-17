@@ -3052,6 +3052,37 @@ describe("AddAlert (OForm owner)", () => {
           expect(query().promql).toContain("latency_bucket");
         });
 
+        it("a stream whose fields fail to load is not read with the last stream's fields", async () => {
+          await open("metrics");
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          await apply(
+            buildMetricFill(
+              "percentile",
+              { metric: "latency_bucket", bucket: true },
+              { periodMinutes: 10 },
+            ),
+          );
+          getStreamMock.mockImplementation(() => Promise.reject(new Error("down")));
+          set("stream_name", "mem");
+          await wrapper.vm.onStreamPick("mem").catch(() => undefined);
+          await flushPromises();
+          // Whether it is a histogram is unknown, so the chip waits and nothing can be saved for it.
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          await wrapper.get('[data-test="add-alert-submit-btn"]').trigger("click");
+          await flushPromises();
+          expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+          await wrapper.vm.intentStartRef.choose("percentile");
+          await vi.waitFor(() => expect(wrapper.vm.appliedIntent?.fill.intent).toBe("percentile"));
+          expect(query().type).toBe("custom");
+        });
+
         it("Build It Myself stays picked", async () => {
           await open();
           await scratch();

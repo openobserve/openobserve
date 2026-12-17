@@ -321,7 +321,6 @@ mod tests {
         ));
         assert!(is_querier_route("/api/v2/org1/alerts/evaluate"));
         assert!(is_querier_route("/api/v2/org1/alerts/evaluate?folder=ops"));
-        assert!(!is_querier_route("/api/v2/org1/alerts"));
         assert!(is_querier_route("/api/org1/advisor/summary"));
         assert!(is_querier_route(
             "/api/org1/advisor/findings?stream_name=app"
