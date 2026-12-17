@@ -1140,6 +1140,7 @@ struct StatusPagePaths;
     o2_enterprise::enterprise::ai::toolsets::ToolsetListResponse,
     o2_enterprise::enterprise::ai::toolsets::ToolsetStatus,
     o2_enterprise::enterprise::ai::toolsets::ToolsetState,
+    o2_enterprise::enterprise::ai::toolsets::oauth_code::ToolsetConnection,
     o2_enterprise::enterprise::ai::toolsets::ToolsetKind,
     openobserve_api_management::request::ai::toolsets::ToolsetPatch,
     o2_enterprise::enterprise::ai::toolsets::shared_app::SharedAppsView,
@@ -2534,7 +2535,12 @@ mod tests {
         assert!(op.is_object(), "PATCH toolsets/{{id}} is not documented");
         assert_eq!(op["x-o2-mcp"]["enabled"], false);
         let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in ["ToolsetResponse", "ToolsetStatus", "ToolsetState"] {
+        for name in [
+            "ToolsetResponse",
+            "ToolsetStatus",
+            "ToolsetState",
+            "ToolsetConnection",
+        ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
     }

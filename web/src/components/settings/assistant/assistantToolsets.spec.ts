@@ -21,6 +21,7 @@ import {
   agentNameOf,
   hasToolsetHealth,
   healthOf,
+  refreshOf,
   matchesToolset,
   parseToolsetRows,
   presetOAuthClientCredentials,
@@ -93,6 +94,23 @@ describe("assistantToolsets", () => {
     ]);
     expect(healthOf(unknown)).toBe("never");
     expect(parseToolsetRows([{ ...RAW[0], status: "ok" }])[0].health).toBeUndefined();
+  });
+
+  it("shows a sign-in's refresh state over its health, and disabled over both", () => {
+    const row = (connection: unknown, enabled = true) =>
+      parseToolsetRows([
+        { ...RAW[0], enabled, status: { state: enabled ? "ok" : "disabled", connection } },
+      ])[0];
+    expect(healthOf(row("refreshing"))).toBe("refreshing");
+    expect(healthOf(row("retrying"))).toBe("retrying");
+    expect(healthOf(row("failed"))).toBe("failed");
+    expect(row("failed").refresh).toBe("failed");
+    for (const other of ["ok", "not_connected", "reconnect_required", "weird", 3, undefined]) {
+      expect(healthOf(row(other))).toBe("ok");
+    }
+    expect(healthOf(row("failed", false))).toBe("disabled");
+    expect(refreshOf({ state: "ok", connection: "retrying" })).toBe("retrying");
+    expect(refreshOf("retrying")).toBeUndefined();
   });
 
   it("keeps the server's rename flag and agent name, folding the name when it sends none", () => {

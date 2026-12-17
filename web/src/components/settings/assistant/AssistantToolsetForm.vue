@@ -305,6 +305,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :hide-redirect-uri="appMode === 'shared'"
                       :connection="connection"
                       :reconnect-required="reconnectRequired"
+                      :refresh="refresh"
                       :connecting="oauthConnect.connecting.value"
                       :can-manage="!readOnly"
                       :can-connect="canConnect"
@@ -605,6 +606,7 @@ import {
   presetAuthOptions,
   presetOAuthClientCredentials,
   presetOAuthCode,
+  refreshOf,
   type ToolsetRow,
 } from "./assistantToolsets";
 import { pushToolsetForm, replaceToolsetForm } from "./toolsetFormHistory";
@@ -808,6 +810,8 @@ const reconnectRequired = computed(() => {
     ?.status;
   return status?.state === "failing" && status.last_error === RECONNECT_REQUIRED;
 });
+// The token refresh as the row stores it, which the list shows too.
+const refresh = computed(() => refreshOf((record.data.value as { status?: unknown })?.status));
 const connectBlockedReason = computed<I18nKey | undefined>(() => {
   if (!props.editId) return "aiToolset.oauth.saveFirst";
   return unchanged.value ? undefined : "aiToolset.oauth.saveChangesFirst";

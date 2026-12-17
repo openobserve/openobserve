@@ -40669,7 +40669,10 @@
         "failingSince": "Failing since {when}",
         "never": "Never used",
         "ok": "OK",
-        "okIn": "OK · {ms} ms"
+        "okIn": "OK · {ms} ms",
+        "refreshFailed": "Failed",
+        "refreshRetrying": "Failed refresh - retrying with backoff",
+        "refreshing": "Refreshing"
       },
       "test": "Test",
       "testFailed": "Test failed for {name}: {cause}",

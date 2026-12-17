@@ -67,7 +67,7 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 
-import { healthOf, type ToolsetHealth, type ToolsetRow } from "./assistantToolsets";
+import { healthOf, REFRESH_TAGS, type ToolsetHealth, type ToolsetRow } from "./assistantToolsets";
 
 export interface ToolsetTestOutcome {
   ok: boolean;
@@ -80,6 +80,9 @@ const HEALTH_VARIANT: Record<ToolsetHealth, BadgeVariant> = {
   failing: "error-soft",
   never: "default-outline",
   disabled: "default-soft",
+  refreshing: REFRESH_TAGS.refreshing.variant,
+  retrying: REFRESH_TAGS.retrying.variant,
+  failed: REFRESH_TAGS.failed.variant,
 };
 
 const HEALTH_KEY: Record<ToolsetHealth, I18nKey> = {
@@ -87,6 +90,9 @@ const HEALTH_KEY: Record<ToolsetHealth, I18nKey> = {
   failing: "assistant.toolsets.status.failing",
   never: "assistant.toolsets.status.never",
   disabled: "assistant.toolsets.status.disabled",
+  refreshing: REFRESH_TAGS.refreshing.key,
+  retrying: REFRESH_TAGS.retrying.key,
+  failed: REFRESH_TAGS.failed.key,
 };
 
 const props = withDefaults(

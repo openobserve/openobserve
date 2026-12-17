@@ -36,6 +36,12 @@
               : t("aiToolset.oauth.connected")
           }}
         </span>
+        <OTag
+          v-if="refresh"
+          :variant="REFRESH_TAGS[refresh].variant"
+          :label="t(REFRESH_TAGS[refresh].key)"
+          data-test="ai-toolset-oauth-refresh-state"
+        />
         <OButton
           v-if="canManage"
           variant="outline"
@@ -100,10 +106,13 @@
 </template>
 
 <script setup lang="ts">
+import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
+
+import { REFRESH_TAGS, type ToolsetRefresh } from "./assistantToolsets";
 
 const props = defineProps<{
   /** This region's callback URL; `undefined` until loaded or when it could not be. */
@@ -115,6 +124,8 @@ const props = defineProps<{
   connection: { connectedAs: string | null } | null;
   /** The vendor rejected the saved connection, so only Reconnect helps. */
   reconnectRequired: boolean;
+  /** The token refresh, while it is running, retrying or has failed. */
+  refresh?: ToolsetRefresh;
   connecting: boolean;
   /** Connecting changes the toolset, so only a caller who may update it gets the buttons. */
   canManage: boolean;

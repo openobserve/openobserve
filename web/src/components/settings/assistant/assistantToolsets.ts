@@ -21,12 +21,16 @@ import {
   type Preset,
   type PresetAuthOption,
 } from "@/components/ai_toolsets/presets";
+import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import type { ToolsetKind } from "@/services/ai_toolsets";
 import type { I18nKey } from "@/types/i18n";
 
 export type ToolsetKindId = ToolsetKind;
 
-export type ToolsetHealth = "ok" | "failing" | "never" | "disabled";
+/** An OAuth sign-in's token refresh that is running, retrying after a failure, or has failed. */
+export type ToolsetRefresh = "refreshing" | "retrying" | "failed";
+
+export type ToolsetHealth = "ok" | "failing" | "never" | "disabled" | ToolsetRefresh;
 
 /** One toolset as the list shows it; the health fields are present only on a server that reports them. */
 export interface ToolsetRow {
@@ -40,6 +44,8 @@ export interface ToolsetRow {
   renameNeeded?: boolean;
   enabled?: boolean;
   health?: "ok" | "failing" | "never";
+  /** Shown instead of the health while the sign-in's refresh is not OK. */
+  refresh?: ToolsetRefresh;
   failingSince?: number;
   lastError?: string;
   lastUsedAt?: number;
@@ -63,6 +69,19 @@ const SERVER_STATES: Record<string, ToolsetRow["health"]> = {
   ok: "ok",
   failing: "failing",
   never_used: "never",
+};
+
+const REFRESH_STATES: Record<string, ToolsetRefresh> = {
+  refreshing: "refreshing",
+  retrying: "retrying",
+  failed: "failed",
+};
+
+/** How the list and the sign-in panel show each refresh state. */
+export const REFRESH_TAGS: Record<ToolsetRefresh, { variant: BadgeVariant; key: I18nKey }> = {
+  refreshing: { variant: "default-outline", key: "assistant.toolsets.status.refreshing" },
+  retrying: { variant: "warning-soft", key: "assistant.toolsets.status.refreshRetrying" },
+  failed: { variant: "error-soft", key: "assistant.toolsets.status.refreshFailed" },
 };
 
 export const KIND_LABEL_KEYS: Record<ToolsetKindId, I18nKey> = {
@@ -147,12 +166,22 @@ function readStatus(row: ToolsetRow, status: unknown): void {
     row.enabled ??= false;
     return;
   }
+  const refresh = refreshOf(status);
+  if (refresh) row.refresh = refresh;
   const health = SERVER_STATES[status.state];
   if (!health) return;
   row.health = health;
   if (health !== "failing") return;
   row.failingSince = time(status.since);
   row.lastError = text(status.last_error);
+}
+
+/** The refresh state in a toolset's `status.connection`; OK and the sign-in states are not one. */
+export function refreshOf(status: unknown): ToolsetRefresh | undefined {
+  if (!isRecord(status) || typeof status.connection !== "string") return undefined;
+  return Object.hasOwn(REFRESH_STATES, status.connection)
+    ? REFRESH_STATES[status.connection]
+    : undefined;
 }
 
 /** The server reports health when any record carries its status or its enable flag. */
@@ -163,7 +192,7 @@ export function hasToolsetHealth(rows: ToolsetRow[]): boolean {
 /** Never inferred from `last_used_at`: a used toolset may be failing now. */
 export function healthOf(row: ToolsetRow): ToolsetHealth {
   if (row.enabled === false) return "disabled";
-  return row.health ?? "never";
+  return row.refresh ?? row.health ?? "never";
 }
 
 /** Search covers the label a person reads for the kind, not its raw id. */

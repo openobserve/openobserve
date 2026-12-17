@@ -1373,6 +1373,7 @@ fn oauth_status(error: &CodeError) -> (StatusCode, &'static str) {
         CodeError::Renewing | CodeError::BackingOff => {
             (StatusCode::SERVICE_UNAVAILABLE, "renewing")
         }
+        CodeError::RefreshFailed => (StatusCode::BAD_REQUEST, "refresh_failed"),
         CodeError::Token(_) => (StatusCode::BAD_REQUEST, "token_request_failed"),
         CodeError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
     }
