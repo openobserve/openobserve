@@ -92,6 +92,14 @@ function entryVisible(id: string, caps: ShortcutCapabilities): boolean {
 }
 
 const GATED_IN_OSS = [
+  "shortcuts.pages.aiDatasets",
+  "shortcuts.pages.aiDatasetItems",
+  "shortcuts.pages.aiQueues",
+  "shortcuts.pages.aiQueueItems",
+  "shortcuts.pages.aiPrompts",
+  "shortcuts.pages.aiExperiments",
+  "shortcuts.pages.aiExperimentResults",
+  "shortcuts.pages.aiRemoteTasks",
   "shortcuts.pages.searchSchedulers",
   "shortcuts.pages.alertSources",
   "shortcuts.pages.alertIncidents",
@@ -486,5 +494,13 @@ describe("cheatsheet with the assistant", () => {
     expect(keys).toHaveLength(3);
     expect(row()!.textContent).not.toContain("then");
     wrapper.unmount();
+  });
+});
+
+describe("alert editor paging entries", () => {
+  it("are gone, since the alert form does not snap", () => {
+    expect(SHORTCUT_REGISTRY.find((g) => g.scope === "sectioned-form")).toBeUndefined();
+    expect(getShortcutDef("sectionedFormNextStop")).toBeUndefined();
+    expect(SHORTCUT_MODULES.flatMap((m) => m.pages)).not.toContain("shortcuts.pages.alertEditor");
   });
 });

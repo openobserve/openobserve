@@ -19,16 +19,15 @@ use std::collections::BTreeMap;
 
 use config::{
     meta::{
-        alerts::{ConditionGroup, ConditionList},
+        alerts::{ConditionGroup, ConditionItem, LogicalOperator},
         pipeline::{
             Pipeline, PipelineKind,
             components::{ConditionParams, Edge, Node, NodeData, PipelineSource},
         },
         stream::{StreamParams, StreamType},
-        telemetry_advisor::RefRole,
+        telemetry_advisor::{LogPattern, RefRole, StreamSample},
         telemetry_advisor_rules::{
-            DraftToken, RuleKind, RuleTarget, ValidTarget, advisor_pipeline_condition, describe,
-            describe_list, kept_condition,
+            DraftToken, RuleKind, RuleTarget, ValidTarget, describe, kept_condition,
         },
     },
     utils::{
@@ -129,8 +128,6 @@ pub struct PipelineView {
     pub auto: Option<PipelinePlan>,
     /// Why the Advisor does not write the pipeline itself.
     pub auto_blocked: Option<String>,
-    /// The condition the Advisor's own pipeline gets for this rule, `NOT (rule)`.
-    pub auto_text: Option<String>,
 }
 
 /// `create` a pipeline for the stream, or `extend` the Advisor's own.
@@ -297,11 +294,66 @@ pub struct EffectQueries {
     pub daily: CountQuery,
 }
 
+/// One log stream's patterns from its latest sample, with the searches the page runs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct PatternsView {
+    pub sampled: bool,
+    pub sample: Option<StreamSample>,
+    /// The stream's rows per day over the preview span; an estimate is a share of them.
+    pub total: Option<CountQuery>,
+    pub patterns: Vec<PatternView>,
+}
+
+/// A stored pattern with an exact condition, with its count search and rule.
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct PatternView {
+    #[serde(flatten)]
+    pub pattern: LogPattern,
+    pub count: CountQuery,
+    /// The same filter for the Logs page.
+    pub logs_filter: String,
+    pub target: RuleTarget,
+}
+
 /// Matched and total rows per day over the preview span.
 pub fn count_query(stream: &str, condition_sql: &str, now: i64) -> CountQuery {
     CountQuery {
         sql: format!(
             "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total, SUM(CASE WHEN {condition_sql} THEN 1 ELSE 0 END) AS matched FROM {} GROUP BY day ORDER BY day",
+            quote_identifier(stream)
+        ),
+        start_time: now - day_micros(PREVIEW_DAYS),
+        end_time: now,
+    }
+}
+
+/// One `match_all` per word only narrows what the index hands the scan; the condition decides.
+pub fn pattern_filter(words: &[&str], condition_sql: &str) -> String {
+    words
+        .iter()
+        .map(|word| format!("match_all('{}')", word.replace('\'', "''")))
+        .chain([condition_sql.to_string()])
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+/// Rows matching a pattern's filter per day over the preview span, the span Drop previews.
+pub fn pattern_count_query(stream: &str, filter: &str, now: i64) -> CountQuery {
+    CountQuery {
+        sql: format!(
+            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS matched FROM {} WHERE {filter} GROUP BY day ORDER BY day",
+            quote_identifier(stream)
+        ),
+        start_time: now - day_micros(PREVIEW_DAYS),
+        end_time: now,
+    }
+}
+
+/// The stream's rows per day over the preview span.
+pub fn total_query(stream: &str, now: i64) -> CountQuery {
+    CountQuery {
+        sql: format!(
+            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total FROM {} GROUP BY day ORDER BY day",
             quote_identifier(stream)
         ),
         start_time: now - day_micros(PREVIEW_DAYS),
@@ -358,7 +410,6 @@ pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
             PipelineView {
                 kept_text: kept.as_ref().map(describe),
                 kept_condition: kept,
-                auto_text: advisor_pipeline_condition(None, valid).as_ref().map(describe_list),
                 ..Default::default()
             }
         }
@@ -390,13 +441,13 @@ pub fn advisor_pipeline_id(org: &str, stream: &str) -> String {
 }
 
 /// Source stream, one condition, the same stream: the only shape the Advisor writes or extends.
-pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionList) -> Pipeline {
+pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionGroup) -> Pipeline {
     let params = || NodeData::Stream(StreamParams::new(org, stream, StreamType::Logs));
     let nodes = vec![
         Node::new("advisor-source".into(), params(), 0.0, 0.0, "input".into()),
         Node::new(
             "advisor-keep".into(),
-            NodeData::Condition(ConditionParams::V1 {
+            NodeData::Condition(ConditionParams::V2 {
                 conditions: condition,
             }),
             0.0,
@@ -432,7 +483,7 @@ pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionL
 }
 
 /// The condition of a pipeline that still has the Advisor's shape; `None` once a user changed it.
-pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option<ConditionList> {
+pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option<ConditionGroup> {
     let is_stream = |node: &Node| {
         matches!(&node.data, NodeData::Stream(p)
             if p.stream_name == stream && p.stream_type == StreamType::Logs
@@ -441,7 +492,7 @@ pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option
     let [source, keep, destination] = pipeline.nodes.as_slice() else {
         return None;
     };
-    let NodeData::Condition(ConditionParams::V1 { conditions }) = &keep.data else {
+    let NodeData::Condition(ConditionParams::V2 { conditions }) = &keep.data else {
         return None;
     };
     let wired = |from: &Node, to: &Node| {
@@ -450,8 +501,10 @@ pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option
             .iter()
             .any(|e| e.source == from.id && e.target == to.id)
     };
-    let groups_only = matches!(conditions, ConditionList::AndNode { and }
-        if and.iter().all(|c| matches!(c, ConditionList::NotNode { .. })));
+    let groups_only = conditions
+        .conditions
+        .iter()
+        .all(|c| matches!(c, ConditionItem::Group { logical_operator, .. } if *logical_operator == LogicalOperator::And));
     (pipeline.edges.len() == 2
         && is_stream(source)
         && is_stream(destination)
@@ -512,7 +565,7 @@ mod tests {
     use config::meta::{
         alerts::{ConditionItem, ConditionItemCondition, LogicalOperator, Operator},
         stream::StreamType,
-        telemetry_advisor_rules::{quoted_literal, validate_target},
+        telemetry_advisor_rules::{advisor_pipeline_condition, quoted_literal, validate_target},
     };
     use serde_json::{Map, Value, json};
 
@@ -667,6 +720,44 @@ mod tests {
         assert_eq!(old.after.end_time, now);
     }
 
+    #[tokio::test]
+    async fn a_pattern_count_adds_one_match_all_per_word_before_the_rule_regex() {
+        let target = config::meta::telemetry_advisor_rules::pattern_target(
+            "app",
+            "body",
+            r"(?s)^\s*it's\s+.*?\s+ms\s*$",
+        );
+        let valid = validate_target("acme", &target).unwrap();
+        let condition = valid
+            .target
+            .condition
+            .as_ref()
+            .unwrap()
+            .to_sql(&schema())
+            .await
+            .unwrap();
+        assert!(condition.contains("regexp_like("), "{condition}");
+        let filter = pattern_filter(&["it's", "ms"], &condition);
+        assert_eq!(
+            filter,
+            format!("match_all('it''s') AND match_all('ms') AND {condition}")
+        );
+        let count = pattern_count_query("app", &filter, 10 * day_micros(1));
+        assert_eq!(
+            count.sql,
+            format!(
+                "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS matched FROM \"app\" WHERE {filter} GROUP BY day ORDER BY day"
+            )
+        );
+        assert_eq!(count.end_time - count.start_time, day_micros(PREVIEW_DAYS));
+        assert_eq!(pattern_filter(&[], &condition), condition);
+        let total = total_query("app", 10 * day_micros(1));
+        assert_eq!(
+            (total.start_time, total.end_time),
+            (count.start_time, count.end_time)
+        );
+    }
+
     #[test]
     fn a_field_rule_counts_rows_holding_the_field() {
         let field = validate_target(
@@ -700,15 +791,21 @@ mod tests {
 
     #[test]
     fn the_advisor_pipeline_keeps_what_no_rule_drops_and_is_recognised_until_changed() {
-        use crate::alerts::ConditionExt;
         let debug = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
         let timeout = rows(vec![term("body", Operator::Contains, json!("timeout"))]);
         let one = advisor_pipeline_condition(None, &debug).unwrap();
         let two = advisor_pipeline_condition(Some(&one), &timeout).unwrap();
         assert_eq!(
-            describe_list(&two),
-            "NOT (level = 'debug') AND NOT (body contains 'timeout')"
+            describe(&two),
+            "(level IS NULL OR level != 'debug') AND (body IS NULL OR body not contains 'timeout')"
         );
+        assert_eq!(
+            advisor_pipeline_condition(Some(&two), &debug),
+            Some(two.clone()),
+            "a rule already in the pipeline is not added twice"
+        );
+        let range = rows(vec![term("code", Operator::GreaterThanEquals, json!(500))]);
+        assert_eq!(advisor_pipeline_condition(Some(&two), &range), None);
         let id = advisor_pipeline_id("acme", "app");
         assert_eq!(id, advisor_pipeline_id("acme", "app"));
         assert_ne!(id, advisor_pipeline_id("acme", "app2"));
@@ -742,7 +839,6 @@ mod tests {
 
     #[test]
     fn a_value_of_another_type_is_kept_as_the_rule_skips_it() {
-        use crate::alerts::ConditionExt;
         let rule = rows(vec![term("body", Operator::Contains, json!("timeout"))]);
         let drops = rule.target.condition.clone().unwrap();
         let keeps = advisor_pipeline_condition(None, &rule).unwrap();
@@ -765,7 +861,6 @@ mod tests {
 
     #[test]
     fn a_number_is_compared_as_the_text_the_preview_reads() {
-        use crate::alerts::ConditionExt;
         let keeps = |op, value| {
             advisor_pipeline_condition(None, &rows(vec![term("body", op, value)])).unwrap()
         };
@@ -791,7 +886,6 @@ mod tests {
 
     #[test]
     fn a_case_insensitive_rule_folds_a_boolean_as_the_preview_does() {
-        use crate::alerts::ConditionExt;
         let folded = |op, value| {
             let mut item = term("body", op, json!(value));
             if let ConditionItem::Condition(c) = &mut item {

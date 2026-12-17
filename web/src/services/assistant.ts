@@ -765,8 +765,8 @@ const assistant = {
     } catch (err) {
       const status = statusOf(err);
       if (status === 403) return "no";
-      // A 401 proves nothing about the role, and no status means the network or the timeout failed.
-      return status === undefined || status === 401 ? "unknown" : "yes";
+      // 401 and 503 (authorization service down) prove nothing about the role; no status means the network or timeout failed.
+      return status === undefined || status === 401 || status === 503 ? "unknown" : "yes";
     }
   },
 

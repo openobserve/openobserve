@@ -34,4 +34,22 @@ describe("buildAgentSelectOptions", () => {
     expect(opts.filter((o: any) => o.header)).toHaveLength(1);
     expect(opts.filter((o: any) => !o.header)).toHaveLength(2);
   });
+
+  it("lists one row for variants that differ only by id", () => {
+    const base = {
+      name: "bot",
+      source_stream: "s",
+      source_stream_type: "traces",
+      env: "prod",
+      version: "1",
+    };
+    const options = buildAgentSelectOptions(
+      [
+        { ...base, id: "a" },
+        { ...base, id: "b" },
+      ],
+      (k) => k,
+    );
+    expect(options.filter((o) => !o.header)).toHaveLength(1);
+  });
 });

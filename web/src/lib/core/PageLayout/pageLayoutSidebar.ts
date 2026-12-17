@@ -19,6 +19,10 @@ import type { InjectionKey, Ref } from "vue";
 export interface PageLayoutSidebarContext {
   owner: Ref<symbol | null>;
   open: () => void;
+  /** The sidebar is the module's section navigation, so the page title opens it. */
+  nav: boolean;
+  /** The enclosing sidebar layout, e.g. a module rail around a page with its own folders. */
+  parent: PageLayoutSidebarContext | null;
 }
 
 export const PAGE_LAYOUT_SIDEBAR_KEY: InjectionKey<PageLayoutSidebarContext> =

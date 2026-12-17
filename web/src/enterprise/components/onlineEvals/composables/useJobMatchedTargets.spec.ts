@@ -1,5 +1,37 @@
-import { describe, expect, it } from "vitest";
-import { buildJobMatchedTargetsSql, buildJobMatchedTargetsTimeRange } from "./useJobMatchedTargets";
+import { describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
+import type { EvalTargetScope } from "@/services/online-evals.service";
+import {
+  buildJobMatchedTargetsSql,
+  buildJobMatchedTargetsTimeRange,
+  useJobMatchedTargets,
+} from "./useJobMatchedTargets";
+
+const mockExecuteQuery = vi.hoisted(() => vi.fn());
+vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
+  useLLMStreamQuery: () => ({ executeQuery: mockExecuteQuery }),
+}));
+
+// Partitions stream the count's running total; reading the first batch under-counted a long window.
+describe("useJobMatchedTargets", () => {
+  it("takes the count's last streamed batch", async () => {
+    vi.useFakeTimers();
+    try {
+      mockExecuteQuery.mockResolvedValue([{ cnt: 42 }]);
+      const { count } = useJobMatchedTargets(
+        ref("llm"),
+        ref(""),
+        ref(true),
+        ref<EvalTargetScope>("span"),
+        ref<readonly string[] | null>([]),
+      );
+      await vi.runAllTimersAsync();
+      expect(count.value).toBe(42);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("buildJobMatchedTargetsTimeRange", () => {
   it("builds a rolling one-hour preview window", () => {

@@ -20,6 +20,7 @@ import {
   searchFilterSql,
   traceListSql,
   traceRowTimeFormat,
+  type TraceListSelection,
 } from "./llmInsightsDrill";
 import { autoHistogramBucketMicros } from "./config/llmInsightsPanels";
 import { traceUsageSum } from "./llmAttribution";
@@ -92,8 +93,72 @@ describe("traceListSql", () => {
     expect(sql).toContain("HAVING max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) = 0");
   });
 
+  it("keeps only the traces that start in the clicked bucket, judged over the whole window", () => {
+    const sql = traceListSql(
+      "s",
+      { startTime: 0, endTime: 100, errored: true, startedFrom: 10, startedTo: 20 },
+      "",
+    );
+    expect(sql).toContain(
+      "HAVING max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) = 1 AND MIN(_timestamp) >= 10 AND MIN(_timestamp) < 20",
+    );
+  });
+
   it("has no HAVING for a whole-window list", () => {
     expect(traceListSql("s", { startTime: 0, endTime: 1 }, "")).not.toContain("HAVING");
+  });
+
+  // A panel that reads LLM spans only: the list has to judge each trace by those spans, or a
+  // mixed stream's other traces and a plain child span's error would list what the bar did not count.
+  describe("for a panel that counts LLM spans only", () => {
+    const llm = "gen_ai_operation_name IS NOT NULL";
+    const having = (sel: Partial<TraceListSelection>) =>
+      traceListSql("s", { startTime: 0, endTime: 100, llmSpans: true, ...sel }, "").match(
+        /HAVING (.*) ORDER BY/,
+      )?.[1];
+
+    it("lists the traces that hold an LLM span (a tokens bar)", () => {
+      expect(having({})).toBe(`max(CASE WHEN ${llm} THEN 1 ELSE 0 END) = 1`);
+    });
+
+    it("fails a trace only by an errored LLM span (the errored part of a traces bar)", () => {
+      expect(having({ errored: true })).toBe(
+        `max(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1`,
+      );
+    });
+
+    it("keeps an LLM trace whose only error is on a plain span in the OK part", () => {
+      expect(having({ errored: false })).toBe(
+        `max(CASE WHEN ${llm} THEN 1 ELSE 0 END) = 1 AND ` +
+          `max(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 0`,
+      );
+    });
+
+    it("dates a trace by its first LLM span, as the chart bins it", () => {
+      const first = `MIN(_timestamp) FILTER (WHERE ${llm})`;
+      expect(having({ errored: true, startedFrom: 10, startedTo: 20 })).toBe(
+        `max(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1 AND ` +
+          `${first} >= 10 AND ${first} < 20`,
+      );
+    });
+
+    // An LLM trace whose only error is on a plain span is listed as OK, so its row says OK too.
+    it("shows a row as failed only for an errored LLM span", () => {
+      const errorSpans = (sel: TraceListSelection) =>
+        traceListSql("s", sel, "").match(/, (sum\(.*\)) AS error_spans/)?.[1];
+      expect(errorSpans({ startTime: 0, endTime: 1, llmSpans: true })).toBe(
+        `sum(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END)`,
+      );
+      expect(errorSpans({ startTime: 0, endTime: 1 })).toBe(
+        "sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)",
+      );
+    });
+
+    it("needs the Top errors message on an errored LLM span, as the row counted", () => {
+      expect(having({ seriesSql: "msg", seriesValue: "timeout", errored: true })).toBe(
+        `max(CASE WHEN msg = 'timeout' AND ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1`,
+      );
+    });
   });
 
   // The drawer costs a trace as the tiles do, agent-only traces included.
@@ -120,10 +185,10 @@ describe("traceRowTimeFormat", () => {
   it("dates the rows when the window spans more than one calendar day", () => {
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + HOUR }, "UTC")).toBe("HH:mm:ss");
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + 3 * HOUR }, "UTC")).toBe(
-      "MMM d HH:mm:ss",
+      "MMM d, HH:mm",
     );
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + 7 * 24 * HOUR }, "UTC")).toBe(
-      "MMM d HH:mm:ss",
+      "MMM d, HH:mm",
     );
   });
 });

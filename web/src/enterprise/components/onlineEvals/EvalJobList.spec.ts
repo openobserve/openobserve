@@ -47,12 +47,27 @@ function mountList() {
 }
 
 describe("EvalJobList columns", () => {
-  it("gives the flex Name column a 160px floor so the fixed columns cannot squeeze it", () => {
+  it("gives the flex Name column a 100px floor so the fixed columns cannot squeeze it", () => {
     const columns = mountList().findComponent(OTableStub).props("columns") as any[];
     const name = columns.find((c) => c.id === "name");
     expect(name).toBeDefined();
     expect(name.meta.flex).toBe(true);
-    expect(name.minSize).toBe(160);
+    expect(name.minSize).toBe(100);
+  });
+
+  // 1440px leaves 1112px; the checkbox (44) and the pinned actions (120) take 164 of it.
+  it("fits every column beside the pinned actions at 1440px", () => {
+    const columns = mountList().findComponent(OTableStub).props("columns") as {
+      id: string;
+      size: number;
+      minSize?: number;
+      isAction?: boolean;
+      meta?: { flex?: boolean };
+    }[];
+    const width = columns
+      .filter((c) => !c.isAction)
+      .reduce((sum, c) => sum + (c.meta?.flex ? (c.minSize ?? 0) : c.size), 0);
+    expect(width).toBeLessThanOrEqual(1112 - 164);
   });
 });
 
@@ -136,5 +151,33 @@ describe("EvalJobList status strip", () => {
     const wrapper = mountWithToolbar({ search: "zzz" });
     expect(wrapper.find(summary).exists()).toBe(true);
     expect(wrapper.get('[data-test="eval-job-summary-all"]').text()).not.toContain("—");
+  });
+});
+
+describe("EvalJobList cancelled first load", () => {
+  const mountEmpty = (cancelled: boolean) =>
+    mount(EvalJobList, {
+      props: { rows: [], search: "", cancelled },
+      global: {
+        stubs: {
+          OTable: { template: "<div><slot name='empty' /></div>" },
+          EvalListShell: { template: "<div><slot name='table' /></div>" },
+        },
+      },
+    });
+
+  it("shows the cancelled state with its Refresh, not the first-run empty state", async () => {
+    const wrapper = mountEmpty(true);
+    const state = wrapper.findComponent('[data-test="eval-job-cancelled"]');
+    expect(state.props("preset")).toBe("page-cancelled");
+    expect(wrapper.find('[data-test="eval-job-empty-state"]').exists()).toBe(false);
+    state.vm.$emit("action", "refresh");
+    expect(wrapper.emitted("refresh")).toHaveLength(1);
+  });
+
+  it("keeps the first-run empty state when nothing was cancelled", () => {
+    const wrapper = mountEmpty(false);
+    expect(wrapper.find('[data-test="eval-job-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="eval-job-empty-state"]').exists()).toBe(true);
   });
 });

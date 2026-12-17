@@ -20,9 +20,7 @@ use arrow_flight::{
     HandshakeRequest, HandshakeResponse, PollInfo, PutResult, SchemaResult, Ticket,
     flight_service_server::FlightService,
 };
-use config::{
-    cluster::LOCAL_NODE, datafusion::request::FlightSearchRequest, meta::search::ScanStats,
-};
+use config::{cluster::LOCAL_NODE, meta::search::ScanStats};
 use datafusion::{
     common::{DataFusionError, Result},
     physical_plan::{ExecutionPlan, execute_stream_partitioned},
@@ -33,7 +31,7 @@ use futures::{StreamExt, stream::BoxStream};
 use futures_util::pin_mut;
 use prost::Message;
 use search::{
-    datafusion::distributed::analyze::profile,
+    datafusion::{distributed::analyze::profile, request::FlightSearchRequest},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 use search_service::{grpc::flight as grpcFlight, work_group::DeferredLock};

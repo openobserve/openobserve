@@ -410,6 +410,13 @@ mod tests {
         assert_eq!(d.event_id, "ev_1");
     }
 
+    #[test]
+    fn test_a_stored_id_5_reads_as_push() {
+        let mut r = row();
+        r.channel = Some(5);
+        assert_eq!(UserDelivery::from(r).channel, Some(Channel::Push));
+    }
+
     /// An undecodable state must not be reported as `triggered`: an inbox row
     /// claiming a resolved page is still firing sends somebody to a dead end.
     #[test]

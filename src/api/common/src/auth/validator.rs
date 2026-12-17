@@ -105,6 +105,8 @@ pub enum AuthError {
     RoleRefused {
         user_email: String,
         message: String,
+        /// The app session an `o2m.` token resolved to; taken from the token, before its proof.
+        mobile: Option<super::mobile::MobileCaller>,
     },
     NotFound(String),
     /// Refused by the failed-login lockout rather than by the credential itself. Only the seconds
@@ -225,6 +227,8 @@ pub struct AuthValidationResult {
     pub delegation: Option<super::delegation::DelegatedCaller>,
     /// Set only for an MCP OAuth access token that passed the grant check.
     pub mcp: Option<openobserve_core::mcp_oauth::McpCaller>,
+    /// Set only for an admitted `o2m.` token; `auth_middleware` checks its proof (A2b-R2).
+    pub mobile: Option<super::mobile::MobileAuth>,
 }
 
 /// What a password comparison decided, once the lockout policy has had its say.
@@ -363,6 +367,7 @@ async fn authorize_validated(
                 token_name: None,
                 mcp: None,
                 delegation: None,
+                mobile: None,
             });
         }
 
@@ -390,11 +395,13 @@ async fn authorize_validated(
                     token_name,
                     mcp: None,
                     delegation: None,
+                    mobile: None,
                 })
             }
             Ok(false) => Err(AuthError::RoleRefused {
                 user_email: res.user_email,
                 message: "Unauthorized Access".to_string(),
+                mobile: None,
             }),
             Err(err) => Err(AuthError::authz_unavailable(Some(res.user_email), err)),
         }
@@ -1045,6 +1052,7 @@ fn user_route_response(
         Err(AuthError::RoleRefused {
             user_email: user.email,
             message: "Not allowed".to_string(),
+            mobile: None,
         })
     }
 }
@@ -1174,6 +1182,7 @@ pub async fn validate_credentials_ext(
         Err(AuthError::RoleRefused {
             user_email: user.email,
             message: "Not allowed".to_string(),
+            mobile: None,
         })
     }
 }
@@ -1420,6 +1429,7 @@ pub async fn validator_aws(req_data: &RequestData) -> Result<AuthValidationResul
                                 token_name: None,
                                 mcp: None,
                                 delegation: None,
+                                mobile: None,
                             })
                         } else {
                             Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1474,6 +1484,7 @@ pub async fn validator_gcp(req_data: &RequestData) -> Result<AuthValidationResul
                             token_name: None,
                             mcp: None,
                             delegation: None,
+                            mobile: None,
                         })
                     } else {
                         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1558,6 +1569,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         token_name: None,
                         mcp: None,
                         delegation: None,
+                        mobile: None,
                     })
                 } else {
                     Ok(AuthValidationResult {
@@ -1567,6 +1579,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         token_name: None,
                         mcp: None,
                         delegation: None,
+                        mobile: None,
                     })
                 }
             }
@@ -1653,6 +1666,19 @@ async fn oo_validator_internal(
             return super::delegation::validate_mcp(req_data, auth_info, token, path_prefix).await;
         }
         let result = super::delegation::validate_delegated(
+            token,
+            req_data.uri.path(),
+            path_prefix,
+            &req_data.method,
+        )
+        .await?;
+        super::delegation::authorize(result, auth_info).await
+    } else if let Some(token) = auth_str
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|token| token.starts_with(config::meta::oncall::pairing::ACCESS_PREFIX))
+    {
+        let result = super::mobile::validate_mobile(
             token,
             req_data.uri.path(),
             path_prefix,
@@ -4156,6 +4182,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
             token_name: None,
             delegation: None,
             mcp: None,
+            mobile: None,
         };
         let (mcp, rest, person) = ("mcp_endpoint/mcp", "mcp_endpoint/streams", UserRole::Admin);
         for (path, on, (allow, sso), role, refused) in [
@@ -4455,6 +4482,25 @@ CN5lTowpVXP2OIiiNTGa75Fj
             Err(AuthError::Unauthorized(msg)) => assert_eq!(msg, "Unauthorized Access"),
             Err(other) => panic!("expected 401, got {other}"),
             Ok(_) => panic!("a forged delegated token was accepted"),
+        }
+    }
+
+    /// A2b-R2: without `enterprise` an `o2m.` bearer stays 401, even on an allow-listed route.
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn an_o2m_bearer_token_is_refused_without_enterprise() {
+        let req_data = RequestData {
+            route: None,
+            uri: "/api/default/oncall/my/devices".parse::<Uri>().unwrap(),
+            method: Method::GET,
+            headers: HeaderMap::new(),
+        };
+        let token = "Bearer o2m.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let auth_info = AuthExtractor::bypass(token.to_string(), String::new());
+        match oo_validator(&req_data, &auth_info).await {
+            Err(AuthError::Unauthorized(_)) => {}
+            Err(other) => panic!("expected 401, got {other}"),
+            Ok(_) => panic!("a mobile token opened an org route"),
         }
     }
 

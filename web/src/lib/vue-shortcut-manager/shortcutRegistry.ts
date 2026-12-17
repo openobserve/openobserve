@@ -155,6 +155,7 @@ export const SHORTCUT_MODULES: ShortcutModule[] = [
     titleKey: "shortcuts.modules.alerts",
     pages: [
       "shortcuts.pages.alerts",
+      "createStarter.shortcuts.page",
       "shortcuts.pages.alertDestinations",
       "shortcuts.pages.alertSources",
       "shortcuts.pages.alertTemplates",
@@ -202,6 +203,7 @@ export const SHORTCUT_MODULES: ShortcutModule[] = [
       "shortcuts.pages.cipherKeys",
       "shortcuts.pages.nodes",
       "shortcuts.pages.modelPricing",
+      "shortcuts.pages.modelPricingGaps",
       "shortcuts.pages.llmProviders",
       "shortcuts.pages.aiToolsets",
       "shortcuts.pages.orgManagement",
@@ -229,6 +231,19 @@ export const SHORTCUT_MODULES: ShortcutModule[] = [
       "shortcuts.pages.scorers",
       "shortcuts.pages.evalJobs",
       "shortcuts.pages.scoreConfigs",
+    ],
+  },
+  {
+    titleKey: "shortcuts.modules.aiObservability",
+    pages: [
+      "shortcuts.pages.aiPrompts",
+      "shortcuts.pages.aiDatasets",
+      "shortcuts.pages.aiDatasetItems",
+      "shortcuts.pages.aiQueues",
+      "shortcuts.pages.aiQueueItems",
+      "shortcuts.pages.aiExperiments",
+      "shortcuts.pages.aiExperimentResults",
+      "shortcuts.pages.aiRemoteTasks",
     ],
   },
   {
@@ -719,6 +734,20 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         id: "alertsRowDelete",
         display: "del / ⌫",
         descriptionKey: "shortcuts.actions.tableRowDelete",
+      },
+    ],
+  },
+
+  // ── New-item starter (open popover only) ────────────────────────────────
+  {
+    pageKey: "createStarter.shortcuts.page",
+    scope: "create-starter",
+    shortcuts: [
+      {
+        id: "createStarterSwitchPane",
+        keyForWindows: "ctrl+.",
+        keyForMac: "meta+.",
+        descriptionKey: "createStarter.shortcuts.switchPane",
       },
     ],
   },
@@ -1224,6 +1253,18 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
       },
     ],
   },
+  {
+    pageKey: "shortcuts.pages.modelPricingGaps",
+    scope: "model-pricing-gaps",
+    visible: modelPricing,
+    shortcuts: [
+      {
+        id: "modelPricingGapsRefresh",
+        key: "r",
+        descriptionKey: "shortcuts.actions.modelPricingGapsRefresh",
+      },
+    ],
+  },
 
   // ── Search Schedulers ───────────────────────────────────────────────────
   {
@@ -1315,6 +1356,114 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         id: "scoreConfigsRefresh",
         key: "r",
         descriptionKey: "shortcuts.actions.scoreConfigsRefresh",
+      },
+    ],
+  },
+
+  // ── AI Observability lists ───────────────────────────────────────────────
+  {
+    pageKey: "shortcuts.pages.aiDatasets",
+    scope: "ai-datasets",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      { id: "aiDatasetsRefresh", key: "r", descriptionKey: "shortcuts.actions.aiDatasetsRefresh" },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiDatasetItems",
+    scope: "ai-dataset-items",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      {
+        id: "aiDatasetItemsRefresh",
+        key: "r",
+        descriptionKey: "shortcuts.actions.aiDatasetItemsRefresh",
+      },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiQueues",
+    scope: "ai-queues",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      { id: "aiQueuesRefresh", key: "r", descriptionKey: "shortcuts.actions.aiQueuesRefresh" },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiQueueItems",
+    scope: "ai-queue-items",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      {
+        id: "aiQueueItemsRefresh",
+        key: "r",
+        descriptionKey: "shortcuts.actions.aiQueueItemsRefresh",
+      },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiPrompts",
+    scope: "ai-prompts",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      { id: "aiPromptsRefresh", key: "r", descriptionKey: "shortcuts.actions.aiPromptsRefresh" },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiExperiments",
+    scope: "ai-experiments",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      {
+        id: "aiExperimentsRefresh",
+        key: "r",
+        descriptionKey: "shortcuts.actions.aiExperimentsRefresh",
+      },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiExperimentResults",
+    scope: "ai-experiment-results",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      {
+        id: "aiExperimentResultsRefresh",
+        key: "r",
+        descriptionKey: "shortcuts.actions.aiExperimentResultsRefresh",
+      },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiRemoteTasks",
+    scope: "ai-remote-tasks",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      {
+        id: "aiRemoteTasksRefresh",
+        key: "r",
+        descriptionKey: "shortcuts.actions.aiRemoteTasksRefresh",
+      },
+    ],
+  },
+  {
+    pageKey: "shortcuts.pages.aiPage",
+    scope: "ai-page",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      { id: "aiPageRefresh", key: "r", descriptionKey: "shortcuts.actions.aiPageRefresh" },
+    ],
+  },
+  // An open detail drawer's scope sits above its page, so R refreshes the drawer while it is open.
+  {
+    pageKey: "shortcuts.pages.aiDrawer",
+    scope: "ai-drawer",
+    visible: enterpriseOrCloud,
+    shortcuts: [
+      {
+        id: "aiDrawerRefresh",
+        key: "r",
+        descriptionKey: "shortcuts.actions.aiDrawerRefresh",
+        allowInDialog: true,
       },
     ],
   },

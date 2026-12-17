@@ -46,6 +46,7 @@ import { flushPromises } from "@vue/test-utils";
 import { isRef } from "vue";
 import { useLLMInsights } from "./useLLMInsights";
 import { traceUsageSum } from "../llmAttribution";
+import { agentFallbackUsage, llmCallUsageSum } from "../config/llmInsightsPanels";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -57,7 +58,7 @@ beforeEach(() => {
  * Helper — drive a single-row response into a query's callbacks.
  * Matches the shape returned by the real streaming endpoint.
  */
-function driveKpiHits(callbacks: any, row: Record<string, number>) {
+function driveKpiHits(callbacks: any, row: Record<string, number | string>) {
   callbacks.data(null, { content: { results: { hits: [row] } } });
 }
 
@@ -162,29 +163,33 @@ describe("useLLMInsights — fetchAll early returns", () => {
 // fetchAll — happy path
 // ---------------------------------------------------------------------------
 
-describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
-  it("kicks off histogram, whole-window counts, usage totals + P95 in parallel", async () => {
+describe("useLLMInsights — fetchAll fires 5 parallel queries", () => {
+  it("kicks off histogram, whole-window counts, usage totals, agent-only usage + P95 in parallel", async () => {
     const { fetchAll } = useLLMInsights();
     fetchAll("default", 100, 200);
     await flushPromises();
-    // histogram (sparklines), trace/error counts, usage totals, P95 = 4 calls
-    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(4);
+    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(5);
   });
 
-  const countsSelect =
-    "SELECT approx_distinct(trace_id) as trace_count, " +
-    "approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as error_count ";
+  const llmSpans = "gen_ai_operation_name IS NOT NULL";
   const usageSpans = "(gen_ai_usage_total_tokens IS NOT NULL OR gen_ai_usage_cost IS NOT NULL)";
+  const agentAndFilterScope =
+    "(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
+    "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND service_name = 'checkout'";
 
   // Distinct counts aren't additive across buckets, so the tiles count over the whole window.
-  // Every span is counted: an errored span often has no gen_ai_operation_name and no usage.
-  it("counts traces and errored traces over every span, with no join or per-trace grouping", async () => {
+  // Agent attributes sit on every span of an agent trace, so its errored child span is an LLM span.
+  it("counts the traces that hold an LLM span, and the errored ones, in one flat read", async () => {
     const { fetchAll } = useLLMInsights();
     fetchAll("default", 100, 200);
     await flushPromises();
 
     const sql: string = mockFetchQueryDataWithHttpStream.mock.calls[1][0].queryReq.query.sql;
-    expect(sql).toBe(`${countsSelect}FROM "default"`);
+    expect(sql).toBe(
+      "SELECT approx_distinct(trace_id) as trace_count, " +
+        "approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as error_count " +
+        `FROM "default" WHERE ${llmSpans}`,
+    );
   });
 
   // A span without usage adds nothing to a trace's sums, so only usage spans reach the grouping.
@@ -211,11 +216,10 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
     );
     await flushPromises();
 
-    const scope =
-      "gen_ai_agent_name = 'support-agent' " +
-      "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND service_name = 'checkout'";
+    const scope = agentAndFilterScope;
     const { calls } = mockFetchQueryDataWithHttpStream.mock;
-    expect(calls[1][0].queryReq.query.sql).toBe(`${countsSelect}FROM "default" WHERE ${scope}`);
+    const countsSql: string = calls[1][0].queryReq.query.sql;
+    expect(countsSql.endsWith(`FROM "default" WHERE ${llmSpans} AND ${scope}`)).toBe(true);
     expect(calls[2][0].queryReq.query.sql).toContain(
       `FROM "default" WHERE ${usageSpans} AND ${scope} GROUP BY trace_id`,
     );
@@ -266,7 +270,7 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
 
     const totalsSqls = mockFetchQueryDataWithHttpStream.mock.calls
       .map(([p]: any) => p.queryReq.query.sql as string)
-      .filter((sql) => sql.includes("GROUP BY trace_id"));
+      .filter((sql) => sql.includes("as total_cost"));
     expect(totalsSqls).toHaveLength(2);
     expect(totalsSqls[1]).toContain("support-agent");
     for (const sql of totalsSqls) {
@@ -278,8 +282,8 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
     }
   });
 
-  // Each bucket's agent sums come from the same pass over its spans as the LLM-call sums.
-  it("applies the usage rule to each sparkline bucket in one aggregate over the scoped spans", async () => {
+  // Agent-only usage is judged per trace in its own query, so the histogram stays one scan with no subquery.
+  it("sums only LLM-call usage per sparkline bucket, over the LLM and usage spans in scope", async () => {
     const { fetchAll } = useLLMInsights();
     fetchAll(
       "default",
@@ -290,14 +294,42 @@ describe("useLLMInsights — fetchAll fires 4 parallel queries", () => {
     );
     await flushPromises();
 
-    const scope =
-      "gen_ai_agent_name = 'support-agent' " +
-      "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND service_name = 'checkout'";
     const sql: string = mockFetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.query.sql;
-    expect(sql).toContain(`${traceUsageSum("gen_ai_usage_total_tokens")} as total_tokens`);
-    expect(sql).toContain(`${traceUsageSum("gen_ai_usage_cost")} as total_cost`);
-    expect(sql).toContain(`FROM "default" WHERE ${scope} GROUP BY ts ORDER BY ts`);
-    expect(sql).not.toContain("JOIN");
+    expect(sql).toContain(`${llmCallUsageSum("gen_ai_usage_total_tokens")} as llm_tokens`);
+    expect(sql).toContain(`${llmCallUsageSum("gen_ai_usage_cost")} as llm_cost`);
+    expect(sql).toContain(`approx_distinct(trace_id) FILTER (WHERE ${llmSpans}) as trace_count`);
+    expect(sql).toContain(
+      `FROM "default" WHERE (${llmSpans} OR ${usageSpans}) AND ${agentAndFilterScope} ` +
+        "GROUP BY ts ORDER BY ts",
+    );
+    expect(sql).not.toContain("invoke_agent");
+    expect(sql).not.toContain("SELECT trace_id");
+  });
+
+  // Grouped per trace over usage spans only, never over every span of a bucket.
+  it("buckets agent-only usage per trace in its own query", async () => {
+    const { fetchAll } = useLLMInsights();
+    fetchAll(
+      "default",
+      100,
+      200,
+      { name: "support-agent", source_stream: "default", source_stream_type: "traces" },
+      "service_name = 'checkout'",
+    );
+    await flushPromises();
+
+    const scope = ` AND (${agentAndFilterScope})`;
+    const sql: string = mockFetchQueryDataWithHttpStream.mock.calls[3][0].queryReq.query.sql;
+    expect(sql).toContain(
+      "SELECT histogram(first_ts) as ts, SUM(tokens) as agent_tokens, SUM(cost) as agent_cost FROM (",
+    );
+    expect(sql).not.toMatch(/span_status|UNION ALL/);
+    expect(sql).toContain(`${agentFallbackUsage("gen_ai_usage_total_tokens")} as tokens`);
+    expect(sql).toContain(`${agentFallbackUsage("gen_ai_usage_cost")} as cost`);
+    expect(sql).toContain(
+      `FROM "default" WHERE trace_id IS NOT NULL AND ${usageSpans}${scope} GROUP BY trace_id HAVING`,
+    );
+    expect(sql).not.toMatch(/histogram\((_timestamp|first_ts),/);
   });
 });
 
@@ -310,24 +342,26 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     await flushPromises();
     const cbs = mockFetchQueryDataWithHttpStream.mock.calls.map(([, c]: any) => c);
 
-    // The newer call (calls 4..7) finishes.
-    cbs[4].complete();
-    driveKpiHits(cbs[5], { trace_count: 2, error_count: 0 });
+    // The newer call (calls 5..9) finishes.
     cbs[5].complete();
-    driveKpiHits(cbs[6], { total_tokens: 20, total_cost: 2 });
+    driveKpiHits(cbs[6], { trace_count: 2, error_count: 0 });
     cbs[6].complete();
-    driveKpiHits(cbs[7], { p95_duration: 222 });
+    driveKpiHits(cbs[7], { total_tokens: 20, total_cost: 2 });
     cbs[7].complete();
+    cbs[8].complete();
+    driveKpiHits(cbs[9], { p95_duration: 222 });
+    cbs[9].complete();
     const latest = await second;
 
-    // Responses of the older call (calls 0..3) that still arrive are ignored.
+    // Responses of the older call (calls 0..4) that still arrive are ignored.
     cbs[0].complete();
     driveKpiHits(cbs[1], { trace_count: 9, error_count: 9 });
     cbs[1].complete();
     driveKpiHits(cbs[2], { total_tokens: 90, total_cost: 9 });
     cbs[2].complete();
-    driveKpiHits(cbs[3], { p95_duration: 999 });
     cbs[3].complete();
+    driveKpiHits(cbs[4], { p95_duration: 999 });
+    cbs[4].complete();
     expect(await first).toBeNull();
 
     expect(kpi.value.traceCount).toBe(2);
@@ -344,12 +378,12 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     // Another instance (a version-compare arm) keeps its own queries.
     useLLMInsights().fetchAll("stream_c", 100, 200);
     await flushPromises();
-    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(8);
+    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(10);
     expect(mockCancelStreamQuery).not.toHaveBeenCalled();
 
     fetchAll("stream_b", 100, 200);
     expect(mockCancelStreamQuery.mock.calls.map((c) => c[0])).toEqual(
-      ["trace-1", "trace-2", "trace-3", "trace-4"].map((trace_id) => ({
+      ["trace-1", "trace-2", "trace-3", "trace-4", "trace-5"].map((trace_id) => ({
         trace_id,
         org_id: "test-org",
       })),
@@ -363,8 +397,8 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     expect(loading.value).toBe(true);
     expect(p95Loading.value).toBe(true);
     await flushPromises();
-    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(12);
-    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(4);
+    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(15);
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(5);
   });
 
   // The transport drops its callbacks on cancel, so cancelAll settles the queries itself.
@@ -372,11 +406,11 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     const { fetchAll, cancelAll, hasLoadedOnce, loading, p95Loading } = useLLMInsights();
     const inFlight = fetchAll("stream_a", 100, 200);
     await flushPromises();
-    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(4);
+    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(5);
 
     cancelAll();
     expect(await inFlight).toBeNull();
-    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(4);
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(5);
     expect(loading.value).toBe(false);
     expect(p95Loading.value).toBe(false);
     // The settled summary was not written.
@@ -396,7 +430,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     restore(cached);
     expect(loading.value).toBe(false);
     expect(p95Loading.value).toBe(false);
-    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(4);
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(5);
     await flushPromises();
 
     const cbs = mockFetchQueryDataWithHttpStream.mock.calls.map(([, c]: any) => c);
@@ -405,8 +439,9 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     cbs[1].complete();
     driveKpiHits(cbs[2], { total_tokens: 90, total_cost: 9 });
     cbs[2].complete();
-    driveKpiHits(cbs[3], { p95_duration: 999 });
     cbs[3].complete();
+    driveKpiHits(cbs[4], { p95_duration: 999 });
+    cbs[4].complete();
     expect(await inFlight).toBeNull();
 
     expect(kpi.value.totalCost).toBe(5);
@@ -417,7 +452,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
 });
 
 describe("useLLMInsights — fetchAll resolves and populates KPI on success", () => {
-  // call 0 = histogram (requests summed), call 1 = counts, call 2 = usage totals, call 3 = P95.
+  // call 0 = histogram (requests summed), 1 = counts, 2 = usage totals, 3 = per-trace parts, 4 = P95.
   it("sums histogram buckets for requests and takes the other totals and P95 from their own queries", async () => {
     const { fetchAll, kpi, hasLoadedOnce, error } = useLLMInsights();
     const promise = fetchAll("default", 100, 200);
@@ -435,18 +470,16 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
               ts: "1970-01-01T00:00:00",
               request_count: 60,
               trace_count: 15,
-              error_count: 2,
-              total_tokens: 30_000,
-              total_cost: 0.73,
+              llm_tokens: 30_000,
+              llm_cost: 0.73,
               p95_duration: 8_000,
             },
             {
               ts: "1970-01-01T00:00:10",
               request_count: 40,
               trace_count: 10,
-              error_count: 1,
-              total_tokens: 20_000,
-              total_cost: 0.5,
+              llm_tokens: 20_000,
+              llm_cost: 0.5,
               p95_duration: 9_000,
             },
           ],
@@ -462,10 +495,11 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     // Whole-window usage totals.
     driveKpiHits(allCallbacks[2], { total_tokens: 48_000, total_cost: 1.2 });
     allCallbacks[2].complete();
+    allCallbacks[3].complete();
 
     // P95 — its own whole-window aggregate.
-    driveKpiHits(allCallbacks[3], { p95_duration: 9_000 });
-    allCallbacks[3].complete();
+    driveKpiHits(allCallbacks[4], { p95_duration: 9_000 });
+    allCallbacks[4].complete();
 
     await promise;
 
@@ -475,6 +509,8 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
       errorCount: 2,
       totalTokens: 48_000,
       totalCost: 1.2,
+      approximateSpans: 0,
+      costStatusTracked: false,
       p95DurationMicros: 9_000,
     });
     expect(hasLoadedOnce.value).toBe(true);
@@ -491,21 +527,29 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
       ts,
       request_count: requests,
       trace_count: 1,
-      error_count: 0,
-      total_tokens: 10,
-      total_cost: 0.1,
+      llm_tokens: 10,
+      llm_cost: 0.1,
       p95_duration: 0,
     });
-    // Each partition sends every bucket merged so far.
-    allCallbacks[0].data(null, { content: { streaming_aggs: true, results: { hits: [] } } });
-    allCallbacks[0].data(null, { content: { results: { hits: [bucket("t0", 5)] } } });
-    allCallbacks[0].data(null, {
-      content: { results: { hits: [bucket("t0", 5), bucket("t1", 7)] } },
+    const meta = {
+      type: "search_response_metadata",
+      content: { streaming_aggs: true, results: {} },
+    };
+    const hits = (rows: unknown[]) => ({
+      type: "search_response_hits",
+      content: { results: { hits: rows } },
     });
+    // Each partition sends every bucket merged so far; the second one arrives in two chunks.
+    allCallbacks[0].data(null, meta);
+    allCallbacks[0].data(null, hits([bucket("t0", 5)]));
+    allCallbacks[0].data(null, meta);
+    allCallbacks[0].data(null, hits([bucket("t0", 5)]));
+    allCallbacks[0].data(null, hits([bucket("t1", 7)]));
     allCallbacks[0].complete();
     allCallbacks[1].complete();
     allCallbacks[2].complete();
     allCallbacks[3].complete();
+    allCallbacks[4].complete();
     await promise;
 
     expect(kpi.value.requestCount).toBe(12);
@@ -533,9 +577,8 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
               ts: "1970-01-01T00:00:00",
               request_count: 5,
               trace_count: 3,
-              error_count: 0,
-              total_tokens: 100,
-              total_cost: 0.5,
+              llm_tokens: 100,
+              llm_cost: 0.5,
               p95_duration: 0,
             },
           ],
@@ -545,6 +588,7 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     allCallbacks[0].complete();
     allCallbacks[1].complete();
     allCallbacks[2].complete();
+    allCallbacks[3].complete();
     // Flush the summary promise chain (executeQuery → .then → .finally).
     await new Promise((r) => setTimeout(r));
 
@@ -555,8 +599,8 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     expect(p95Loading.value).toBe(true);
 
     // Now P95 resolves.
-    driveKpiHits(allCallbacks[3], { p95_duration: 7_000 });
-    allCallbacks[3].complete();
+    driveKpiHits(allCallbacks[4], { p95_duration: 7_000 });
+    allCallbacks[4].complete();
     await promise;
 
     expect(p95Loading.value).toBe(false);
@@ -580,9 +624,8 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
               ts: "1970-01-01T00:00:00",
               request_count: 5,
               trace_count: 3,
-              error_count: 0,
-              total_tokens: 100,
-              total_cost: 0.5,
+              llm_tokens: 100,
+              llm_cost: 0.5,
               p95_duration: 0,
             },
           ],
@@ -592,8 +635,9 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     allCallbacks[0].complete();
     allCallbacks[1].complete();
     allCallbacks[2].complete();
+    allCallbacks[3].complete();
     // P95 fails.
-    failQuery(allCallbacks[3], { message: "boom" });
+    failQuery(allCallbacks[4], { message: "boom" });
     await promise;
 
     expect(kpi.value.requestCount).toBe(5);
@@ -621,8 +665,9 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     allCallbacks[1].complete();
     driveKpiHits(allCallbacks[2], { total_cost: "nope" } as any);
     allCallbacks[2].complete();
-    driveKpiHits(allCallbacks[3], { p95_duration: "nope" } as any);
     allCallbacks[3].complete();
+    driveKpiHits(allCallbacks[4], { p95_duration: "nope" } as any);
+    allCallbacks[4].complete();
 
     await promise;
     expect(kpi.value.requestCount).toBe(0);
@@ -647,6 +692,7 @@ describe("useLLMInsights — fetchAll error path", () => {
     allCallbacks[1].complete();
     allCallbacks[2].complete();
     allCallbacks[3].complete();
+    allCallbacks[4].complete();
 
     await promise;
     expect(error.value).toBe("Search field not found: no_such_col");
@@ -665,6 +711,7 @@ describe("useLLMInsights — fetchAll error path", () => {
     allCallbacks[1].complete();
     allCallbacks[2].complete();
     allCallbacks[3].complete();
+    allCallbacks[4].complete();
 
     await promise;
     // message picked up by executeQuery's "Failed to fetch query data"
@@ -685,6 +732,7 @@ describe("useLLMInsights — fetchAll error path", () => {
     allCallbacks[1].complete();
     allCallbacks[2].complete();
     allCallbacks[3].complete();
+    allCallbacks[4].complete();
 
     await promise;
     expect(hasLoadedOnce.value).toBe(false);
@@ -716,8 +764,8 @@ describe("useLLMInsights — sparklines accumulation", () => {
               request_count: 10,
               trace_count: 5,
               error_count: 1,
-              total_tokens: 1234,
-              total_cost: 0.12,
+              llm_tokens: 1234,
+              llm_cost: 0.12,
               p95_duration: 800,
             },
           ],
@@ -729,6 +777,7 @@ describe("useLLMInsights — sparklines accumulation", () => {
     allCallbacks[1].complete();
     allCallbacks[2].complete();
     allCallbacks[3].complete();
+    allCallbacks[4].complete();
 
     await promise;
     expect(sparklines.value.cost).toEqual([0.12]);
@@ -756,18 +805,17 @@ describe("useLLMInsights — sparklines accumulation", () => {
             {
               ts: "1970-01-01T00:00:00",
               request_count: 10,
-              error_count: 2,
-              total_tokens: 100,
-              total_cost: 1,
+              llm_tokens: 100,
+              llm_cost: 1,
               p95_duration: 1,
               trace_count: 10,
+              error_count: 2,
             },
             {
               ts: "1970-01-01T00:00:10",
               request_count: 20,
-              error_count: 0,
-              total_tokens: 200,
-              total_cost: 2,
+              llm_tokens: 200,
+              llm_cost: 2,
               p95_duration: 2,
               trace_count: 20,
             },
@@ -779,6 +827,7 @@ describe("useLLMInsights — sparklines accumulation", () => {
     cbs[1].complete();
     cbs[2].complete();
     cbs[3].complete();
+    cbs[4].complete();
 
     await promise;
     expect(sparklines.value.tokens).toEqual([100, 200]);
@@ -803,9 +852,8 @@ describe("useLLMInsights — sparklines accumulation", () => {
             {
               ts: "1970-01-01T00:00:00",
               request_count: 0,
-              error_count: 0,
-              total_tokens: 0,
-              total_cost: 0,
+              llm_tokens: 0,
+              llm_cost: 0,
               p95_duration: 0,
               trace_count: 0,
             },
@@ -817,26 +865,15 @@ describe("useLLMInsights — sparklines accumulation", () => {
     cbs[1].complete();
     cbs[2].complete();
     cbs[3].complete();
+    cbs[4].complete();
 
     await promise;
     expect(sparklines.value.errorRate).toEqual([0]);
   });
-});
 
-// ---------------------------------------------------------------------------
-// Error rate — regression tests for the > 100% bug
-// ---------------------------------------------------------------------------
-
-describe("useLLMInsights — error rate is always [0%, 100%]", () => {
-  // Regression: previously error_count = COUNT(*) FILTER (WHERE span_status='ERROR')
-  // counted ALL spans (including non-LLM tool/infra spans), while request_count
-  // only counted LLM spans. On real workloads this produced values like 104350%.
-  // Fix: error_count = approx_distinct(trace_id) FILTER (WHERE span_status='ERROR'),
-  // denominator = approx_distinct(trace_id).
-  // Since error_count ≤ trace_count by definition, rate is always ≤ 100%.
-
-  it("sparkline errorRate never exceeds 100 even when error_count equals trace_count", async () => {
-    const { fetchAll, sparklines } = useLLMInsights();
+  // T1 (chat, $1) and T2 (usage only on its agent span, $2) share a bucket: tile and sparkline both add up to $3.
+  it("adds an agent-only trace's usage to its bucket, so the sparkline sums to the tile", async () => {
+    const { fetchAll, kpi, sparklines } = useLLMInsights();
     const promise = fetchAll("default", 100, 200);
     await flushPromises();
 
@@ -845,28 +882,99 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
       content: {
         results: {
           hits: [
-            // All traces errored → 100%
-            {
-              ts: "1970-01-01T00:00:00",
-              request_count: 5,
-              trace_count: 10,
-              error_count: 10,
-              total_tokens: 0,
-              total_cost: 0,
-              p95_duration: 0,
-            },
+            { ts: "t0", request_count: 3, trace_count: 2, llm_tokens: 100, llm_cost: 1 },
+            { ts: "t1", request_count: 1, trace_count: 1, llm_tokens: 50, llm_cost: 0.5 },
           ],
         },
       },
     });
     cbs[0].complete();
     cbs[1].complete();
+    driveKpiHits(cbs[2], { total_tokens: 350, total_cost: 3.5 });
     cbs[2].complete();
+    driveKpiHits(cbs[3], { ts: "t0", agent_tokens: 200, agent_cost: 2 });
     cbs[3].complete();
+    cbs[4].complete();
 
     await promise;
-    expect(sparklines.value.errorRate[0]).toBe(100);
+    expect(sparklines.value.cost).toEqual([3, 0.5]);
+    expect(sparklines.value.tokens).toEqual([300, 50]);
+    expect(kpi.value.totalCost).toBe(3.5);
+    expect(kpi.value.totalTokens).toBe(350);
   });
+
+  // A bucket's agent-only usage can arrive in parts, or again as a later running answer.
+  it.each([
+    { streamingAggs: false, expected: 300 },
+    { streamingAggs: true, expected: 250 },
+  ])(
+    "adds up a bucket's agent-only usage across partitions, and replaces it under streaming_aggs ($streamingAggs)",
+    async ({ streamingAggs, expected }) => {
+      const { fetchAll, sparklines } = useLLMInsights();
+      const promise = fetchAll("default", 100, 200);
+      await flushPromises();
+
+      const cbs = mockFetchQueryDataWithHttpStream.mock.calls.map(([, c]: any) => c);
+      driveKpiHits(cbs[0], { ts: "t0", trace_count: 1, llm_tokens: 0, llm_cost: 0 });
+      const reply = (agentTokens: number) => {
+        cbs[3].data(null, {
+          type: "search_response_metadata",
+          content: { streaming_aggs: streamingAggs, results: {} },
+        });
+        cbs[3].data(null, {
+          type: "search_response_hits",
+          content: { results: { hits: [{ ts: "t0", agent_tokens: agentTokens, agent_cost: 0 }] } },
+        });
+      };
+      reply(50);
+      reply(250);
+      cbs.forEach((c) => c.complete());
+
+      await promise;
+      expect(sparklines.value.tokens).toEqual([expected]);
+    },
+  );
+
+  // 5 LLM traces among 10: the non-LLM traces and their errors stay out of tile and sparkline.
+  it("rates a mixed stream's errors over its LLM traces, bucket by bucket", async () => {
+    const { fetchAll, kpi, sparklines } = useLLMInsights();
+    const promise = fetchAll("default", 100, 200);
+    await flushPromises();
+
+    const cbs = mockFetchQueryDataWithHttpStream.mock.calls.map(([, c]: any) => c);
+    cbs[0].data(null, {
+      content: {
+        results: {
+          hits: [
+            { ts: "t0", request_count: 5, trace_count: 2, error_count: 0 },
+            { ts: "t1", request_count: 2, trace_count: 2, error_count: 1 },
+            { ts: "t2", request_count: 1, trace_count: 1, error_count: 1 },
+          ],
+        },
+      },
+    });
+    cbs[0].complete();
+    driveKpiHits(cbs[1], { trace_count: 5, error_count: 2 });
+    cbs[1].complete();
+    cbs[2].complete();
+    cbs[3].complete();
+    cbs[4].complete();
+
+    await promise;
+    expect(kpi.value.traceCount).toBe(5);
+    expect(kpi.value.errorCount).toBe(2);
+    expect(sparklines.value.traces).toEqual([2, 2, 1]);
+    expect(sparklines.value.errorRate).toEqual([0, 50, 100]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Error rate — regression tests for the > 100% bug
+// ---------------------------------------------------------------------------
+
+describe("useLLMInsights — error rate is always [0%, 100%]", () => {
+  // Regression: COUNT(*) FILTER (WHERE span_status='ERROR') counted every errored span against
+  // LLM-only requests (104350% on real workloads). Errors and traces are both distinct LLM traces now.
 
   it("sparkline errorRate is 0 when there are no error traces", async () => {
     const { fetchAll, sparklines } = useLLMInsights();
@@ -882,9 +990,8 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
               ts: "1970-01-01T00:00:00",
               request_count: 50,
               trace_count: 50,
-              error_count: 0,
-              total_tokens: 0,
-              total_cost: 0,
+              llm_tokens: 0,
+              llm_cost: 0,
               p95_duration: 0,
             },
           ],
@@ -895,43 +1002,24 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
     cbs[1].complete();
     cbs[2].complete();
     cbs[3].complete();
+    cbs[4].complete();
 
     await promise;
     expect(sparklines.value.errorRate[0]).toBe(0);
   });
 
-  it("whole-window counts SQL uses approx_distinct(trace_id) FILTER for error_count (not COUNT(*))", async () => {
+  it("counts and sparkline SQL count distinct errored traces, never errored spans", async () => {
     const { fetchAll } = useLLMInsights();
     fetchAll("default", 100, 200);
     await flushPromises();
 
-    // The Error Rate tile's query: call 1.
-    const sql: string = mockFetchQueryDataWithHttpStream.mock.calls[1][0].queryReq.query.sql;
-    expect(sql).toContain("as error_count");
-
-    // Must NOT use COUNT(*) FILTER for errors — that counted all spans and
-    // produced error rates of thousands of percent on real environments.
-    expect(sql).not.toMatch(/COUNT\(\*\)\s+FILTER\s*\(WHERE\s+span_status\s*=\s*'ERROR'\)/);
-    // Must use trace-level distinct count instead.
-    expect(sql).toMatch(
-      /approx_distinct\(trace_id\)\s+FILTER\s*\(WHERE\s+span_status\s*=\s*'ERROR'\)/,
-    );
-  });
-
-  it("sparkline SQL uses approx_distinct(trace_id) FILTER for error_count", async () => {
-    const { fetchAll } = useLLMInsights();
-    fetchAll("default", 100, 200);
-    await flushPromises();
-
-    const sparkCall = mockFetchQueryDataWithHttpStream.mock.calls.find(([p]: any) =>
-      p.queryReq.query.sql.includes("GROUP BY ts"),
-    );
-    const sql: string = (sparkCall as any)[0].queryReq.query.sql;
-
-    expect(sql).not.toMatch(/COUNT\(\*\)\s+FILTER\s*\(WHERE\s+span_status\s*=\s*'ERROR'\)/);
-    expect(sql).toMatch(
-      /approx_distinct\(trace_id\)\s+FILTER\s*\(WHERE\s+span_status\s*=\s*'ERROR'\)/,
-    );
+    // The Error Rate tile's query is call 1; its sparkline's is call 0.
+    for (const call of [0, 1]) {
+      const sql: string = mockFetchQueryDataWithHttpStream.mock.calls[call][0].queryReq.query.sql;
+      // COUNT(*) counted all errored spans: error rates of thousands of percent on real environments.
+      expect(sql).not.toMatch(/COUNT\(\*\)\s+FILTER\s*\(WHERE\s+span_status\s*=\s*'ERROR'\)/);
+      expect(sql).toMatch(/approx_distinct\(trace_id\) FILTER \(WHERE span_status = 'ERROR'/);
+    }
   });
 
   it("whole-window P95 SQL is a lean, LLM-scoped query (no histogram)", async () => {
@@ -974,7 +1062,7 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
       .find((s) => s.includes("p95_duration") && !s.includes("GROUP BY"))!;
     expect(sql).toBe(
       'SELECT COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration FROM "default" ' +
-        "WHERE gen_ai_operation_name IS NOT NULL AND gen_ai_agent_name = 'support-agent' " +
+        "WHERE gen_ai_operation_name IS NOT NULL AND (gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) " +
         "AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') " +
         'AND trace_id IN (SELECT trace_id FROM "default" WHERE (x = 1))',
     );
@@ -994,23 +1082,20 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
     );
   });
 
-  // Trace and error counts include non-LLM spans, so their queries must keep scanning every span.
-  it("histogram and counts queries keep non-LLM spans; only the usage totals narrow to usage spans", async () => {
+  // Agent attributes sit on every span of an agent trace, so errors count flat beside the traces.
+  it("counts errors flat over LLM spans; only the usage totals narrow to usage spans", async () => {
     const { fetchAll } = useLLMInsights();
     fetchAll("default", 100, 200);
     await flushPromises();
 
-    const { calls } = mockFetchQueryDataWithHttpStream.mock;
-    const histogramSql: string = calls[0][0].queryReq.query.sql;
-    const countsSql: string = calls[1][0].queryReq.query.sql;
-    const usageSql: string = calls[2][0].queryReq.query.sql;
-    expect(histogramSql).toContain('FROM "default" GROUP BY ts ORDER BY ts');
-    expect(countsSql).toMatch(/as error_count FROM "default"$/);
-    for (const sql of [histogramSql, countsSql]) {
-      // The LLM predicate may appear only in aggregate FILTERs; a top-level WHERE drops error spans.
-      expect(sql).not.toMatch(/[^(]WHERE gen_ai_operation_name IS NOT NULL/);
-      expect(sql).not.toMatch(/WHERE \(?gen_ai_usage_/);
-    }
+    const [histogramSql, countsSql, usageSql, agentSql]: string[] =
+      mockFetchQueryDataWithHttpStream.mock.calls.map(([p]: any) => p.queryReq.query.sql);
+    expect(histogramSql).toContain(
+      "approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR' AND gen_ai_operation_name IS NOT NULL) as error_count",
+    );
+    expect(countsSql).toContain("WHERE gen_ai_operation_name IS NOT NULL");
+    for (const sql of [histogramSql, countsSql, agentSql]) expect(sql).not.toContain("trace_id IN");
+    expect(agentSql).not.toContain("span_status");
     // The usage totals count no traces or errors, so spans without usage add nothing to them.
     expect(usageSql).toMatch(/FROM "default" WHERE \(gen_ai_usage_[^)]*\) GROUP BY trace_id\b/);
     expect(usageSql).not.toContain("trace_count");
@@ -1051,10 +1136,12 @@ describe("useLLMInsights — cancelAll", () => {
     await flushPromises();
 
     cancelAll();
-    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(4);
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(5);
     // Verify every trace ID was passed (order doesn't matter).
     const traceIds = mockCancelStreamQuery.mock.calls.map((c) => (c[0] as any).trace_id);
-    expect(traceIds).toEqual(expect.arrayContaining(["trace-1", "trace-2", "trace-3", "trace-4"]));
+    expect(traceIds).toEqual(
+      expect.arrayContaining(["trace-1", "trace-2", "trace-3", "trace-4", "trace-5"]),
+    );
     // Every cancel includes the org id from the (mocked) store.
     for (const [arg] of mockCancelStreamQuery.mock.calls) {
       expect((arg as any).org_id).toBe("test-org");
@@ -1072,6 +1159,7 @@ describe("useLLMInsights — cancelAll", () => {
     cbs[1].complete();
     cbs[2].complete();
     cbs[3].complete();
+    cbs[4].complete();
 
     cancelAll();
     expect(mockCancelStreamQuery).not.toHaveBeenCalled();
@@ -1089,6 +1177,7 @@ describe("useLLMInsights — cancelAll", () => {
     cbs[1].complete();
     cbs[2].complete();
     cbs[3].complete();
+    cbs[4].complete();
     await promise;
 
     cancelAll();
@@ -1118,12 +1207,6 @@ describe("useLLMInsights — SQL surface", () => {
     expect(sql).toContain("gen_ai_usage_total_tokens");
     expect(sql).toContain("gen_ai_usage_cost");
     expect(sql).toContain("approx_distinct(trace_id)");
-    // Error count is trace-level: approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR').
-    // Using COUNT(*) FILTER on all spans while dividing by LLM-only request_count
-    // produced values >> 100% (e.g. 104350%) on real workloads.
-    expect(sql).toMatch(
-      /approx_distinct\(trace_id\)\s+FILTER\s*\(WHERE\s+span_status\s*=\s*'ERROR'\)/,
-    );
   });
 
   // Sparkline query bins by `histogram(_timestamp)` (no explicit interval —
@@ -1173,9 +1256,9 @@ describe("useLLMInsights — SQL surface", () => {
     const sqls = mockFetchQueryDataWithHttpStream.mock.calls.map(
       ([p]: any) => p.queryReq.query.sql,
     );
-    expect(sqls).toHaveLength(4);
+    expect(sqls).toHaveLength(5);
     for (const sql of sqls) {
-      expect(sql).toContain(`gen_ai_agent_id = 'agent-123'`);
+      expect(sql).toContain(`gen_ai_agent_name = 'support-agent'`);
       expect(sql).not.toContain("trace_id IN (SELECT trace_id");
     }
   });

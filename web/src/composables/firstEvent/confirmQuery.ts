@@ -133,3 +133,17 @@ export function rangeRoute(
   }
   return { name: "logs", query: { org_identifier: org, stream, stream_type: "logs", ...time } };
 }
+
+/** AI Observability Insights on the stream and window the first AI traces arrived in. */
+export function aiInsightsRoute(
+  org: string,
+  stream: string,
+  range?: TimeWindowUs,
+): { name: string; query: Record<string, string> } {
+  const query: Record<string, string> = { org_identifier: org, type: "stream", stream };
+  if (range) {
+    query.from = String(range.startUs);
+    query.to = String(range.endUs);
+  }
+  return { name: "aiLLMInsights", query };
+}

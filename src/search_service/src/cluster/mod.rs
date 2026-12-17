@@ -39,7 +39,7 @@ use usage_reporting::report_request_usage_stats;
 
 use crate::{
     LeaderInfo, SEARCH_SERVER,
-    datafusion::physical_plan::streaming_aggs_exec,
+    datafusion::{physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request},
     input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
@@ -78,20 +78,12 @@ impl UsageReport<'_> {
     }
 }
 
-/// The streaming aggregation a partition search belongs to; only the engine sets it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct StreamingAggs<'a> {
-    pub(crate) id: &'a str,
-    /// The caller drops this slice's output, so a cache hit reads nothing.
-    pub(crate) slice_only: bool,
-}
-
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
     input: &SearchInput,
     trace_id: &str,
     in_req: &search::Request,
-    streaming: Option<StreamingAggs<'_>>,
+    streaming: Option<StreamingAggsSlice>,
     usage: UsageReport<'_>,
 ) -> Result<search::Response, Error> {
     let (org_id, stream_type) = (input.org_id.as_str(), input.stream_type);
@@ -127,7 +119,7 @@ pub(crate) async fn search(
 
     let query: SearchQuery = in_req.query.clone().try_into()?;
     let req_query = query.clone();
-    let mut request = config::datafusion::request::Request::new(
+    let mut request = Request::new(
         trace_id.clone(),
         org_id.to_string(),
         stream_type,
@@ -138,12 +130,7 @@ pub(crate) async fn search(
         in_req.query.histogram_interval,
         input.cache == CacheMode::Refresh,
     );
-    if let Some(streaming) = &streaming
-        && !in_req.query.track_total_hits
-    {
-        request.set_streaming_output(true, Some(streaming.id.to_string()));
-        request.streaming_slice_only = streaming.slice_only;
-    }
+    request.streaming_aggs = streaming;
     if let Some(v) = in_req.local_mode {
         request.set_local_mode(Some(v));
     }
@@ -160,21 +147,20 @@ pub(crate) async fn search(
                 user_id.as_deref(),
                 &in_req.query.sql,
             )
-            .await?
+            .await
         }
     };
     request.set_raw_streams(raw_streams);
-    partition::aggregate::check_streaming_owner(
-        request.streaming_id.as_deref(),
-        user_id.as_deref(),
-    )?;
     // Before the query is planned again in spawned tasks (cluster::http).
     request.mark_protected_reader();
     let meta = Sql::new_from_req(&request, &query).await?;
     partition::aggregate::check_streaming_redaction(
         org_id,
         stream_type,
-        request.streaming_id.as_deref(),
+        request
+            .streaming_aggs
+            .as_ref()
+            .map(|slice| slice.state.as_ref()),
         &meta.stream_names,
         &request.raw_streams,
     )?;
@@ -290,12 +276,7 @@ pub(crate) async fn search(
             }
             Ok(res)
         }
-        Err(e) => {
-            if let Some(streaming) = &streaming {
-                streaming_aggs_exec::registry::remove_cache(streaming.id)
-            }
-            Err(e)
-        }
+        Err(e) => Err(e),
     }
 }
 /// The id a leader search runs under: the caller's, else the span's, else a fresh one.

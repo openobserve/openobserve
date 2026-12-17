@@ -181,7 +181,7 @@ export const AI_OBSERVABILITY_SECTIONS: AiObservabilitySection[] = [
     path: "budgets",
     component: AIBudgetsPage,
     labelKey: "aiObservability.nav.budgets",
-    icon: "account-balance",
+    icon: "notifications",
     group: "Monitor",
     tabOf: "costUsage",
     dataTest: "ai-section-tab-budgets",
@@ -348,7 +348,7 @@ export const AI_OBSERVABILITY_SECTIONS: AiObservabilitySection[] = [
     routeName: "llmProviders",
     path: "llm-providers",
     component: AILlmProvidersPage,
-    labelKey: "llmProviders.tabLabel",
+    labelKey: "llmProviders.title",
     icon: "smart-toy",
     group: "Configure",
     dataTest: "ai-secondary-nav-llm-providers",
@@ -373,7 +373,7 @@ export const AI_OBSERVABILITY_SECTIONS: AiObservabilitySection[] = [
     routeName: "genAiAgentMapping",
     path: "agent-mapping",
     component: AIAgentMappingPage,
-    labelKey: "genAiAgentMapping.tabLabel",
+    labelKey: "genAiAgentMapping.title",
     icon: "account-tree",
     group: "Configure",
     dataTest: "ai-secondary-nav-agent-mapping",
@@ -561,6 +561,13 @@ export function useAIObservabilityRouteChildren(): RouteRecordRaw[] {
       } as RouteRecordRaw);
     }
   }
+  // Nested in the shell so the AI rail stays while drilling into a session; ungated like Sessions.
+  children.push({
+    path: "session-details",
+    name: "aiSessionDetails",
+    component: SessionDetails,
+    meta: { titleKey: "routeTitles.sessionDetails", keepAlive: false },
+  });
   return children;
 }
 
@@ -588,23 +595,9 @@ export function useAIObservabilityShellRoute(): RouteRecordRaw {
   };
 }
 
-/**
- * Siblings of the `ai` shell, not nested under it. `aiSessionDetails` is
- * ungated like Sessions itself (no FeatureKey — every edition that serves
- * Sessions serves its drill-down); the `online-evals` redirect is a legacy
- * URL kept working in every edition.
- */
+/** Siblings of the `ai` shell: the legacy `online-evals` URL, kept working in every edition. */
 export function useAIObservabilityExtraRoutes(): RouteRecordRaw[] {
   return [
-    {
-      path: "ai/session-details",
-      name: "aiSessionDetails",
-      component: SessionDetails,
-      meta: { titleKey: "routeTitles.sessionDetails", keepAlive: false },
-      beforeEnter(to: any, from: any, next: any) {
-        routeGuard(to, from, next);
-      },
-    },
     {
       path: "online-evals",
       redirect: { name: "aiEvaluations" },

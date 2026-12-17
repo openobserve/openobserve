@@ -210,7 +210,7 @@ pub(super) async fn query(
             .with_size(page_size as i64)
             .with_regions(vec!["local".to_string()], vec![config::get_cluster_name()]);
         record_query();
-        let input = SearchInput::internal(&config::ider::generate(), org, kind, request);
+        let input = SearchInput::internal(config::ider::generate(), org, kind, request);
         let response = search_service::search(input).await?;
         anyhow::ensure!(!response.is_partial, "partial service signals search");
         response

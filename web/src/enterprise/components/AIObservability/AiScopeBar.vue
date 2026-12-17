@@ -13,246 +13,317 @@ GNU Affero General Public License for more details.
 You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
-<!--
-  AiScopeBar — the ONE scope control (Stream/Agent toggle + stream picker +
-  agent-count badge + Env→Agent→Version cascade) shared by every AI
-  observability page (Sessions, Agent Graph, Agent Behavior, LLM Insights).
-
-  It reproduces today's per-page scope bar EXACTLY — same markup, same class
-  strings, same `data-test` pattern — and parameterizes only what differs
-  between pages:
-    - `labels`      — resolved i18n strings (each page owns its own keys).
-    - `dataTest`    — the page prefix, so every `${dataTest}-...` value is
-                      identical to what the page emitted before extraction.
-    - `allAgents`   — whether the empty-selection trigger falls back to the
-                      "All Agents" label (Sessions/LLM) or the plain agent
-                      label (Graph/Behavior, which have no All-Agents concept).
-    - skeleton/loading — Sessions/LLM gate the stream select behind an
-                      OSkeleton (`showStreamSkeleton`); Graph/Behavior don't.
-
-  Two-way state (`filterMode` / `activeStream` + the three cascade selections
-  `selectedEnv` / `selectedAgentName` / `selectedVersion`) is exposed via the
-  modelValue/update pattern used elsewhere in the codebase, plus dedicated
-  change events so each page can wire its own side-effects. Agent mode renders
-  the AgentScopeCascade (Env→Agent→Version dropdowns) driven by useAgentScope's
-  cascade state; the three dropdowns show the selection, so the former
-  env/version scope badges are gone.
--->
+<!-- AiScopeBar: the scope row shared by the AI pages: an Agent | Stream toggle and that mode's pickers, or with `modeToggle` off one Stream · Agent · Env · Version filter row. -->
 <template>
   <div
-    class="px-page-edge flex flex-wrap items-center gap-3 py-2"
-    :class="{ 'border-border-default border-b': bordered }"
+    class="px-page-edge flex flex-wrap items-center py-2"
+    :class="[modeToggle ? 'gap-3' : 'gap-2', { 'border-border-default border-b': bordered }]"
   >
-    <template v-if="showAgentToggle || agentToggleLockedMessage">
+    <template v-if="modeToggle">
       <OToggleGroup
-        :model-value="filterMode"
+        v-if="showAgentToggle || agentToggleLockedMessage"
+        :model-value="isAgentMode ? 'agent' : 'stream'"
         type="single"
         :data-test="`${dataTest}-filter-mode`"
-        @update:model-value="onFilterModeChange"
+        @update:model-value="onToggle"
       >
         <!-- An OSS build omits the toggle; a caller passing `agentToggleLockedMessage`
              (Cloud, RBAC off) shows it locked. -->
         <OToggleGroupItem
           value="agent"
           size="sm"
-          :icon-right="!showAgentToggle || aiObsLock.locked.value ? 'lock' : undefined"
+          :icon-right="agentLocked ? 'lock' : undefined"
           :disabled="aiObsLock.locked.value"
           :focusable-unavailable="aiObsLock.locked.value"
           :tooltip="aiObsLock.locked.value ? aiObsLock.lockedReason.value : undefined"
         >
-          {{ labels.agent }}
+          {{ t("aiObservability.scope.agent") }}
         </OToggleGroupItem>
-        <OToggleGroupItem value="stream" size="sm">{{ labels.stream }}</OToggleGroupItem>
+        <OToggleGroupItem value="stream" size="sm">
+          {{ t("aiObservability.scope.stream") }}
+        </OToggleGroupItem>
       </OToggleGroup>
+
+      <template v-if="!isAgentMode">
+        <div
+          v-if="showStream"
+          :data-test="`${dataTest}-stream-selector`"
+          class="w-64 flex-shrink-0"
+        >
+          <OSkeleton type="text" v-if="showStreamSkeleton && !streamsLoaded" class="h-8.5 w-full" />
+          <OSelect
+            v-else
+            :model-value="activeStream"
+            :label="t('aiObservability.scope.stream')"
+            label-position="inside"
+            :options="streamSelectOptions"
+            labelKey="label"
+            valueKey="value"
+            class="rounded-default w-full"
+            @update:model-value="onStreamPick"
+          />
+        </div>
+        <!-- Without Agent mode to switch into, the count has nothing to act on. -->
+        <StreamAgentCountBadge
+          v-if="showAgentToggle && activeStream"
+          :count="streamAgentCount"
+          :data-test="countDataTest ?? `${dataTest}-stream-count`"
+        />
+      </template>
+
+      <template v-else>
+        <OSkeleton v-if="agentSkeleton && !agentsLoaded" type="text" class="h-8.5 w-64" />
+        <template v-else>
+          <div class="w-40 flex-shrink-0">
+            <OSelect
+              :model-value="envValue"
+              :label="t('aiObservability.scope.env')"
+              label-position="inside"
+              :options="agentEnvOptions"
+              labelKey="label"
+              valueKey="value"
+              class="rounded-default w-full"
+              :data-test="`${dataTest}-cascade-env`"
+              @update:model-value="onEnvPick"
+            />
+          </div>
+          <div class="w-64 flex-shrink-0" :data-test="`${dataTest}-agent-selector`">
+            <OSelect
+              ref="agentSelectRef"
+              :model-value="pickedName"
+              :label="t('aiObservability.scope.agent')"
+              label-position="inside"
+              :options="agentModeOptions"
+              labelKey="label"
+              valueKey="value"
+              searchable
+              class="rounded-default w-full"
+              :data-test="`${dataTest}-cascade-agent`"
+              @update:model-value="onAgentPick"
+            />
+          </div>
+          <div v-if="showVersion" class="w-40 flex-shrink-0">
+            <OSelect
+              :model-value="selectedVersion"
+              :label="t('aiObservability.scope.version')"
+              label-position="inside"
+              :options="agentVersionOptions"
+              labelKey="label"
+              valueKey="value"
+              class="rounded-default w-full"
+              :data-test="`${dataTest}-cascade-version`"
+              @update:model-value="onVersionPick"
+            />
+          </div>
+          <div v-if="agentStreamOptions.length > 1" class="w-56 flex-shrink-0">
+            <OSelect
+              :model-value="shownStream"
+              :label="t('aiObservability.scope.stream')"
+              label-position="inside"
+              :options="agentStreamOptions"
+              labelKey="label"
+              valueKey="value"
+              class="rounded-default w-full"
+              :data-test="`${dataTest}-cascade-stream`"
+              @update:model-value="onAgentStreamPick"
+            />
+          </div>
+        </template>
+      </template>
     </template>
 
-    <!-- Explicit if/else on isStreamMode itself (not on a descendant's own
-         condition) — StreamAgentCountBadge below has its own separate
-         visibility rule, and chaining v-else off of IT rather than off this
-         stream/agent branch previously meant hiding the badge alone could
-         silently fall through to rendering the agent cascade. -->
-    <template v-if="isStreamMode">
-      <div :data-test="`${dataTest}-stream-selector`" class="w-64 flex-shrink-0">
+    <template v-else>
+      <div v-if="showStream" :data-test="`${dataTest}-stream-selector`" class="w-56 flex-shrink-0">
         <OSkeleton type="text" v-if="showStreamSkeleton && !streamsLoaded" class="h-8.5 w-full" />
         <OSelect
           v-else
-          v-model="activeStreamModel"
-          :label="raw(labels.streamLabel)"
+          :model-value="shownStream"
+          :label="t('aiObservability.scope.stream')"
           label-position="inside"
           :options="streamSelectOptions"
           labelKey="label"
           valueKey="value"
-          :option-tooltip="streamOptionTooltip"
           class="rounded-default w-full"
-          @update:model-value="onStreamChange"
+          @update:model-value="onStreamPick"
         />
       </div>
-      <!-- Meaningless without Agent mode to switch into — an OSS caller with
-           showAgentToggle false has nowhere to act on this count, so it would
-           just be an unexplained number next to the stream picker. -->
-      <StreamAgentCountBadge
-        v-if="showAgentToggle && activeStreamModel"
-        :count="selectedStreamCount"
-        :data-test="countDataTest ?? `${dataTest}-stream-count`"
-      />
+
+      <div class="w-64 flex-shrink-0" :data-test="`${dataTest}-agent-selector`">
+        <!-- A locked page never loads agents, so the lock goes before the loading skeleton. -->
+        <OTooltip
+          v-if="agentLocked"
+          :content="agentToggleLockedMessage ?? aiObsLock.lockedReason.value"
+        >
+          <OSelect
+            ref="lockedAgentSelectRef"
+            :model-value="ALL_AGENTS_VALUE"
+            :label="t('aiObservability.scope.agent')"
+            label-position="inside"
+            :options="[{ label: t('aiObservability.scope.allAgents'), value: ALL_AGENTS_VALUE }]"
+            :disabled="aiObsLock.locked.value"
+            class="rounded-default w-full"
+            :data-test="`${dataTest}-agent-locked`"
+            @open="onLockedAgentOpen"
+          />
+        </OTooltip>
+        <OSkeleton v-else-if="agentSkeleton && !agentsLoaded" type="text" class="h-8.5 w-full" />
+        <OSelect
+          v-else
+          ref="agentSelectRef"
+          :model-value="shownAgent"
+          :label="t('aiObservability.scope.agent')"
+          label-position="inside"
+          :options="controls.agentOptions"
+          labelKey="label"
+          valueKey="value"
+          searchable
+          class="rounded-default w-full"
+          :data-test="`${dataTest}-cascade-agent`"
+          @update:model-value="onAgentPick"
+        />
+      </div>
     </template>
 
-    <!-- Agent mode: the Env→Agent→Version cascade replaces the single grouped
-         agent dropdown. The three dropdowns themselves SHOW the current
-         selection, so the separate env/version scope badges are gone. The
-         skeleton gate is preserved (LLM gates until agents load). Never
-         reachable when `showAgentToggle` is false — there's no control to
-         switch into it and the parent never sets filterMode to "agent". -->
-    <template v-else>
-      <OSkeleton type="text" v-if="agentSkeleton && !agentsLoaded" class="h-8.5 w-44" />
-      <AgentScopeCascade
-        v-else
-        ref="cascadeRef"
-        :prefix="dataTest"
-        :envs="envs"
-        :agent-names="agentNames"
-        :versions="versions"
-        :selected-env="selectedEnv"
-        :selected-agent-name="selectedAgentName"
-        :selected-version="selectedVersion"
-        :show-version="showVersion"
-        :agent-streams="agentStreams"
-        :selected-stream="selectedAgentStream"
-        @update:selected-env="onSelectedEnvChange"
-        @update:selected-agent-name="onSelectedAgentNameChange"
-        @update:selected-version="onSelectedVersionChange"
-        @update:selected-stream="onSelectedAgentStreamChange"
+    <div v-if="envShown && !cascadeRow" class="w-40 flex-shrink-0">
+      <OSelect
+        :model-value="envValue"
+        :label="t('aiObservability.scope.env')"
+        label-position="inside"
+        :options="envOptions"
+        labelKey="label"
+        valueKey="value"
+        class="rounded-default w-full"
+        :data-test="`${dataTest}-cascade-env`"
+        @update:model-value="onEnvPick"
       />
-      <!-- Page-supplied affordance beside the cascade (agent mode only). Agent
-           Graph rides its version-agnostic hint here since it hides the Version
-           dropdown. -->
-      <slot name="badges" />
-    </template>
+    </div>
+
+    <div class="flex flex-shrink-0 items-center gap-1">
+      <div v-if="versionShown && !cascadeRow" class="w-40">
+        <OSelect
+          :model-value="selectedVersion"
+          :label="t('aiObservability.scope.version')"
+          label-position="inside"
+          :options="controls.versionOptions"
+          labelKey="label"
+          valueKey="value"
+          class="rounded-default w-full"
+          :data-test="`${dataTest}-cascade-version`"
+          @update:model-value="onVersionPick"
+        />
+      </div>
+      <slot name="version-action" />
+    </div>
+    <slot v-if="isAgentMode" name="badges" />
 
     <slot name="trailing" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { raw, type I18nText } from "@/types/i18n";
-import { computed, ref } from "vue";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { computed, inject, ref, watch } from "vue";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import OSelect from "@/lib/forms/Select/OSelect.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import StreamAgentCountBadge from "@/components/shared/StreamAgentCountBadge.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import AgentScopeCascade from "./AgentScopeCascade.vue";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
+import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
+import {
+  AGENT_SCOPE_CONTEXT,
+  rememberModeChoice,
+  rememberScope,
+  storedScope,
+} from "@/enterprise/composables/useAgentScope";
+import {
+  agentStreamFor,
+  envOf,
+  scopeAgents,
+  versionOf,
+  scopeControls,
+} from "@/enterprise/composables/aiScopeOptions";
 
 type FilterMode = "stream" | "agent";
-
-interface ScopeBarLabels {
-  /** Agent toggle item label. */
-  agent: string;
-  /** Stream toggle item label. */
-  stream: string;
-  /** Inside-label of the stream picker. */
-  streamLabel: string;
-  /** All-Agents label — retained for API compatibility across the 4 pages. */
-  allAgents: string;
-}
 
 const props = withDefaults(
   defineProps<{
     /** Page prefix — every emitted data-test is `${dataTest}-...`. */
     dataTest: string;
-    /** Resolved i18n strings (each page passes its own t(...) values). */
-    labels: ScopeBarLabels;
     /** Current scope mode (two-way via update:filterMode). */
     filterMode: FilterMode;
     /** Selected stream (two-way via update:activeStream). */
     activeStream: string;
     streamSelectOptions: SelectOption[];
-    /** Agent count for the selected stream (stream mode badge). */
-    selectedStreamCount: number;
     streamsLoaded: boolean;
     agentsLoaded: boolean;
-    /** All-Agents shape (Sessions/LLM) — retained for API compatibility. */
-    allAgents?: boolean;
-    // ── Env→Agent→Version cascade (agent mode) ─────────────────────────────
-    /** Distinct env options (useAgentScope.envs, cascade:true). */
-    envs: SelectOption[];
-    /** Agent-name options scoped to the selected env (useAgentScope.agentNames). */
-    agentNames: SelectOption[];
-    /** Version options scoped to env + name (useAgentScope.versions). */
-    versions: SelectOption[];
     /** Selected env (two-way via update:selectedEnv). */
     selectedEnv: string;
-    /** Selected agent name (two-way via update:selectedAgentName). */
     selectedAgentName: string;
     /** Selected version (two-way via update:selectedVersion). */
     selectedVersion: string;
-    /** Streams carrying the selected agent; two or more show the cascade's Stream dropdown. */
-    agentStreams?: SelectOption[];
     selectedAgentStream?: string;
-    /** Gate the stream select behind an OSkeleton until streams load
-        (Sessions/LLM). Graph/Behavior derive the stream from the agents API
-        and never skeleton it. */
+    /** Gate the stream select behind an OSkeleton until streams load. */
     showStreamSkeleton?: boolean;
-    /** Gate the agent cascade behind an OSkeleton until agents load (LLM).
-        When false the cascade renders immediately (Sessions/Graph/Behavior). */
+    /** Gate the agent select behind an OSkeleton until agents load. */
     agentSkeleton?: boolean;
-    /** data-test override for the stream-count badge. Sessions' original bar
-        used the `sessions-` prefix here (not its `sessions-list-` bar prefix),
-        so preserving byte-identical data-test values needs an explicit override.
-        Defaults to `${dataTest}-stream-count`. */
-    countDataTest?: string;
-    /** Draw the bottom divider on the bar root. Sessions/LLM place the bar in a
-        plain page div and own the divider here (true, the default). Graph/
-        Behavior place it in OPageLayout's `#subnav`, which already draws the
-        full-bleed divider, so they pass false to avoid a double border. */
+    /** Draw the bottom divider; a bar inside OPageLayout's `#subnav` passes false, as the layout draws one. */
     bordered?: boolean;
-    /** Enable the stream picker's per-option tooltip (Graph, whose stream names
-        can be long). Matches OSelect's own default (false) for the others. */
-    streamOptionTooltip?: boolean;
-    /** Show the cascade's Version dropdown. Defaults to true; Agent Graph passes
-        false because its topology is version-agnostic. Forwarded to
-        AgentScopeCascade. */
+    /** Agent Graph passes false: its topology is version-agnostic. */
     showVersion?: boolean;
-    /** Show the Stream/Agent toggle as interactive. Agent mode depends on the
-        enterprise-only agent-mapping API, so an OSS caller passes false — the
-        bar is pinned to Stream mode either way (see `isStreamMode` below),
-        and the parent must never set filterMode to "agent" in that case.
-        Defaults to true. */
+    /** Show the Stream select; a page whose API cannot filter by stream passes false and lists agents from every stream. */
+    showStream?: boolean;
+    /** Pages with a Stream/Agent mode show the toggle; a filter-only page (Users, Quality) passes false for one Stream · Agent row. */
+    modeToggle?: boolean;
+    /** data-test of the stream's agent-count badge; defaults to `${dataTest}-stream-count`. */
+    countDataTest?: string;
+    /** Agent scoping needs the enterprise agent-mapping API; false shows the Agent select locked. */
     showAgentToggle?: boolean;
     /** Set only where the toggle is offered but not allowed (Cloud, RBAC off):
         it renders locked with this tooltip. Unset omits it, as an OSS build does. */
     agentToggleLockedMessage?: I18nText;
   }>(),
   {
-    allAgents: false,
     showStreamSkeleton: false,
     agentSkeleton: false,
-    countDataTest: undefined,
     bordered: true,
-    streamOptionTooltip: false,
     showVersion: true,
+    showStream: true,
     showAgentToggle: true,
+    modeToggle: true,
+    countDataTest: undefined,
     agentToggleLockedMessage: undefined,
-    agentStreams: () => [],
     selectedAgentStream: "",
   },
 );
 
-const cascadeRef = ref<{ openAgentPicker: () => void } | null>(null);
-defineExpose({ openAgentPicker: () => cascadeRef.value?.openAgentPicker() });
+const { t } = useI18nTyped();
+const scope = inject(AGENT_SCOPE_CONTEXT, null);
+const agentSelectRef = ref<{ focus: () => void } | null>(null);
+defineExpose({ openAgentPicker: () => agentSelectRef.value?.focus() });
 
-// Stream mode is also the only mode once the Agent toggle is hidden — there's
-// no way for filterMode to legitimately be "agent" then.
-const isStreamMode = computed(() => props.filterMode === "stream" || !props.showAgentToggle);
+const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
+const aiObsLock = useLicenseLock("ai_observability");
+// A disabled select swallows clicks, so OSS keeps it live and turns opening it into the upgrade prompt.
+const lockedAgentSelectRef = ref<{ close: () => void } | null>(null);
+function onLockedAgentOpen() {
+  lockedAgentSelectRef.value?.close();
+  openUpgradeDialog();
+}
+const agentLocked = computed(() => !props.showAgentToggle || aiObsLock.locked.value);
+
+const isAgentMode = computed(() => props.filterMode === "agent" && !agentLocked.value);
+// Agent mode runs Env → Agent → Version → Stream, each narrowing the next.
+const cascadeRow = computed(() => props.modeToggle && isAgentMode.value);
 
 const emit = defineEmits<{
   (e: "update:filterMode", value: FilterMode): void;
   (e: "update:activeStream", value: string): void;
   (e: "update:selectedEnv", value: string): void;
-  (e: "update:selectedAgentName", value: string): void;
   (e: "update:selectedVersion", value: string): void;
   (e: "update:selectedAgentStream", value: string): void;
   (e: "filter-mode-change", value: FilterMode): void;
@@ -261,52 +332,221 @@ const emit = defineEmits<{
   (e: "agent-pick"): void;
 }>();
 
-// v-model bridge for the stream picker — read the prop, write both the model
-// update and the page-facing change event.
-const activeStreamModel = computed({
-  get: () => props.activeStream,
-  set: (value: string) => emit("update:activeStream", value),
+// In agent mode the page reads the agent's own stream, so that is the one shown.
+const shownStream = computed(() =>
+  isAgentMode.value
+    ? props.selectedAgentStream || scope?.selectedAgent.value?.source_stream || props.activeStream
+    : props.activeStream,
+);
+const envIndependent = computed(() => !!scope?.envIndependent);
+const pickedName = computed(() =>
+  isAgentMode.value && props.selectedAgentName && props.selectedAgentName !== ALL_AGENTS_VALUE
+    ? props.selectedAgentName
+    : "",
+);
+
+// Env is the page's filter, except on a page where a picked agent is one env's variant.
+const envValue = computed(() =>
+  isAgentMode.value && !envIndependent.value
+    ? props.selectedEnv || ALL_AGENTS_VALUE
+    : scope?.scopeEnv?.value || ALL_AGENTS_VALUE,
+);
+
+const optionLabels = () => ({
+  allAgents: t("aiObservability.scope.allAgents"),
+  allEnvs: t("llmInsightsDrill.all"),
+  allVersions: t("llmInsightsDrill.all"),
+  noEnv: t("traces.agentNoEnv"),
+  noVersion: t("traces.agentNoVersion"),
 });
 
-const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
-const aiObsLock = useLicenseLock("ai_observability");
+const controls = computed(() =>
+  scopeControls(
+    scope?.agents.value ?? [],
+    {
+      env: envValue.value,
+      agentName: pickedName.value,
+      agentStream: props.showStream ? shownStream.value : "",
+      independentLevels: envIndependent.value,
+    },
+    optionLabels(),
+  ),
+);
 
-// OToggleGroup is controlled (`:model-value`), so refusing to emit the mode
-// change here is what keeps the locked Agent toggle from actually switching —
-// clicking it opens the upgrade dialog instead.
-const onFilterModeChange = (value: unknown) => {
-  const mode = value as FilterMode;
-  if (mode === "agent" && !props.showAgentToggle) {
+// Without a page-level env filter (Graph, Behavior) env only re-picks an agent, so "All envs" has nothing to apply.
+const envOptions = computed(() =>
+  scope?.scopeEnv
+    ? controls.value.envOptions
+    : controls.value.envOptions.filter((o) => o.value !== ALL_AGENTS_VALUE),
+);
+// Shown even with one value or none, so the scope always reads the same way.
+const envShown = computed(() => isAgentMode.value || !!scope?.scopeEnv);
+const everyAgent = { env: ALL_AGENTS_VALUE, agentName: "", agentStream: "" };
+const agentEnvOptions = computed(
+  () => scopeControls(scope?.agents.value ?? [], everyAgent, optionLabels()).envOptions,
+);
+const envRows = computed(() =>
+  scopeAgents(scope?.agents.value ?? []).filter(
+    (a) => envValue.value === ALL_AGENTS_VALUE || envOf(a) === envValue.value,
+  ),
+);
+// Agent mode lists the env's agents on any customer stream; picking one moves the page to its stream.
+const agentModeOptions = computed(() =>
+  scopeControls(envRows.value, everyAgent, optionLabels()).agentOptions.filter(
+    (o) => o.value !== ALL_AGENTS_VALUE,
+  ),
+);
+const agentVersionOptions = computed(
+  () =>
+    scopeControls(
+      scope?.agents.value ?? [],
+      { env: envValue.value, agentName: pickedName.value, agentStream: "" },
+      optionLabels(),
+    ).versionOptions,
+);
+const streamAgentCount = computed(() => controls.value.agentOptions.length - 1);
+
+const versionShown = computed(() => props.showVersion && isAgentMode.value);
+
+const shownAgent = computed(() => pickedName.value || ALL_AGENTS_VALUE);
+
+const newest = (a: GenAiAgentListItem, b: GenAiAgentListItem) =>
+  (b.last_seen ?? 0) - (a.last_seen ?? 0);
+
+// Every row of the picked agent, newest first: one per env and version.
+const pickedRows = computed(() =>
+  scopeAgents(scope?.agents.value ?? [])
+    .filter(
+      (a) =>
+        a.name === pickedName.value && (!props.showStream || a.source_stream === shownStream.value),
+    )
+    .sort(newest),
+);
+
+function remember(stream: string, agent: string, env = "", version = "") {
+  rememberScope({ stream, agent, env, version });
+}
+
+// Streams the picked agent writes to in this env and version, newest first.
+const agentStreamOptions = computed(() => {
+  const version = props.selectedVersion;
+  const streams: string[] = [];
+  for (const a of envRows.value
+    .filter(
+      (r) =>
+        r.name === pickedName.value &&
+        (!version || version === ALL_AGENTS_VALUE || versionOf(r) === version),
+    )
+    .sort(newest)) {
+    if (!streams.includes(a.source_stream)) streams.push(a.source_stream);
+  }
+  return streams.map((s) => ({ label: raw(s), value: s }));
+});
+
+// A stream opened from a link or the page default is the one on screen, so the next page opens on it too.
+watch(
+  shownStream,
+  (stream) => {
+    if (!stream || !props.showStream || isAgentMode.value) return;
+    if (storedScope()?.stream !== stream) remember(stream, "");
+  },
+  { immediate: true },
+);
+
+function setMode(mode: FilterMode) {
+  if (mode === props.filterMode) return;
+  emit("update:filterMode", mode);
+  emit("filter-mode-change", mode);
+}
+
+// A single-choice toggle clicked on its active item emits no value: the mode stays.
+function onToggle(value: unknown) {
+  if (value !== "agent" && value !== "stream") return;
+  if (value === "agent" && !props.showAgentToggle) {
     openUpgradeDialog();
     return;
   }
-  emit("update:filterMode", mode);
-  emit("filter-mode-change", mode);
+  rememberModeChoice(value);
+  if (value === "stream") remember(props.activeStream, "");
+  setMode(value);
+}
+
+const onStreamPick = (value: unknown) => {
+  const stream = String(value ?? "");
+  // A new stream asks the whole-stream question again.
+  emit("update:activeStream", stream);
+  remember(stream, "");
+  if (props.filterMode === "agent") setMode("stream");
+  else emit("stream-change", stream);
 };
 
-const onStreamChange = (value: unknown) => {
-  emit("stream-change", value as string);
-};
-
-// Forward the cascade dropdown updates to the parent (which owns the
-// useAgentScope selection refs and re-derives the lower lists).
-const onSelectedEnvChange = (value: string) => {
-  emit("update:selectedEnv", value);
+function pickAgent(name: string, stream: string, env: string, version = "") {
+  const rows = scopeAgents(scope?.agents.value ?? [])
+    .filter((a) => a.name === name && a.source_stream === stream)
+    .sort(newest);
+  const inEnv = rows.filter((a) => env === ALL_AGENTS_VALUE || envOf(a) === env);
+  const latest = inEnv.find((a) => !version || versionOf(a) === version) ?? inEnv[0] ?? rows[0];
+  if (!latest) return;
+  scope?.selectAgentByScope(env === ALL_AGENTS_VALUE ? env : envOf(latest), name, version, stream);
+  if (envIndependent.value) {
+    // Env and version stay filters of their own: the agent pick narrows by name only.
+    if (scope?.scopeEnv) scope.scopeEnv.value = env;
+    emit("update:selectedVersion", ALL_AGENTS_VALUE);
+  }
+  emit("update:selectedAgentStream", stream);
+  remember(stream, name, env === ALL_AGENTS_VALUE ? env : envOf(latest), version);
   emit("agent-pick");
+  setMode("agent");
+}
+
+const onAgentPick = (value: unknown) => {
+  const name = String(value ?? "");
+  if (!name || name === ALL_AGENTS_VALUE) {
+    const stream = shownStream.value;
+    emit("update:activeStream", stream);
+    remember(stream, "");
+    setMode("stream");
+    return;
+  }
+  pickAgent(name, agentStreamFor(envRows.value, name, shownStream.value), envValue.value);
 };
 
-const onSelectedAgentNameChange = (value: string) => {
-  emit("update:selectedAgentName", value);
-  emit("agent-pick");
+const onAgentStreamPick = (value: unknown) => {
+  const stream = String(value ?? "");
+  const version = props.selectedVersion === ALL_AGENTS_VALUE ? "" : props.selectedVersion;
+  if (stream && pickedName.value) pickAgent(pickedName.value, stream, envValue.value, version);
 };
 
-const onSelectedVersionChange = (value: string) => {
-  emit("update:selectedVersion", value);
-  emit("agent-pick");
+const onEnvPick = (value: unknown) => {
+  const env = String(value ?? "") || ALL_AGENTS_VALUE;
+  const name = pickedName.value;
+  if (scope?.scopeEnv) scope.scopeEnv.value = env;
+  if (envIndependent.value || !isAgentMode.value) {
+    if (envIndependent.value) emit("update:selectedEnv", env);
+    // A picked agent with no spans in that env would leave the page empty.
+    const keepsAgent =
+      !!name && (env === ALL_AGENTS_VALUE || pickedRows.value.some((a) => envOf(a) === env));
+    if (name && !keepsAgent) setMode("stream");
+    remember(shownStream.value, keepsAgent ? name : "", env === ALL_AGENTS_VALUE ? "" : env);
+    return;
+  }
+  // The picked agent stays when it reports in that env, else the env's newest agent takes over.
+  const inEnv = scopeAgents(scope?.agents.value ?? []).filter(
+    (a) => env === ALL_AGENTS_VALUE || envOf(a) === env,
+  );
+  const next = inEnv.some((a) => a.name === name) ? name : [...inEnv].sort(newest)[0]?.name;
+  if (next) pickAgent(next, agentStreamFor(inEnv, next, shownStream.value), env);
 };
 
-const onSelectedAgentStreamChange = (value: string) => {
-  emit("update:selectedAgentStream", value);
+const onVersionPick = (value: unknown) => {
+  const version = String(value ?? "");
+  emit("update:selectedVersion", version);
+  remember(
+    shownStream.value,
+    props.selectedAgentName,
+    props.selectedEnv,
+    version === ALL_AGENTS_VALUE ? "" : version,
+  );
   emit("agent-pick");
 };
 </script>

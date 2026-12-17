@@ -26,11 +26,20 @@ use config::{
 };
 use futures::StreamExt;
 use infra::errors::Error;
+use sqlparser::ast::VisitMut;
 
 use crate::{
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
     raw_streams::resolve_and_audit,
+    sql::{
+        Sql,
+        histogram::mentions_histogram,
+        parse_statement,
+        visitor::histogram_interval::{
+            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+        },
+    },
     streaming,
 };
 
@@ -70,7 +79,7 @@ pub async fn extract(
     {
         req.query.histogram_interval = interval;
     }
-    crate::sql::Sql::normalize_query(&mut req.query)?;
+    Sql::prepare_query(&mut req.query)?;
     let raw_streams = resolve_and_audit(
         trace_id,
         org_id,
@@ -78,7 +87,7 @@ pub async fn extract(
         Some(user_id),
         &req.query.sql,
     )
-    .await?;
+    .await;
 
     let requested = (req.query.start_time, req.query.end_time);
     let max_query_range =
@@ -176,28 +185,13 @@ fn slice_request(req: &Request, [start, end]: [i64; 2], size: i64, sql: Option<&
 }
 
 /// The adjusted interval of the first `histogram()`, read over the query's whole time range.
-fn full_range_histogram_interval(
-    query: &Query,
-) -> Result<Option<i64>, sqlparser::parser::ParserError> {
-    use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
-
-    use crate::sql::{
-        histogram::mentions_histogram,
-        visitor::histogram_interval::{
-            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
-        },
-    };
-
+fn full_range_histogram_interval(query: &Query) -> Result<Option<i64>, Error> {
     if !mentions_histogram(&query.sql) {
         return Ok(None);
     }
     let time_range = (query.start_time, query.end_time);
     let mut visitor = HistogramIntervalVisitor::new(time_range);
-    for mut stmt in Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)? {
-        if stmt.visit(&mut visitor).is_break() {
-            break;
-        }
-    }
+    let _ = parse_statement(&query.sql)?.visit(&mut visitor);
     Ok(visitor
         .interval
         .map(|interval| validate_and_adjust_histogram_interval(interval, time_range)))

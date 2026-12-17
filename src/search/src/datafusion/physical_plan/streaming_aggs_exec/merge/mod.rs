@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub(crate) mod aggregate_state_merge_exec;
 pub(super) mod cache_buf;
 mod merge_phase;
 mod no_grouping_merge_phase;

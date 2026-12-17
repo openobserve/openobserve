@@ -71,13 +71,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <OContent class="flex flex-col gap-4 pt-1">
       <section class="flex flex-col gap-2">
-        <h4 :class="headingClass">
+        <OText variant="card-title" class="flex items-center gap-1.5">
           {{ t("onlineEvals.scorer.detail.versions.template") }}
           <span class="ms-auto inline-flex gap-2 text-xs font-normal tabular-nums">
             <span class="text-status-success-text">{{ raw(`+${stats.added}`) }}</span>
             <span class="text-status-error-text">{{ raw(`−${stats.removed}`) }}</span>
           </span>
-        </h4>
+        </OText>
         <DiffViewer
           :original="compared[0].template ?? ''"
           :modified="compared[1].template ?? ''"
@@ -89,7 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </section>
 
       <section class="flex flex-col gap-2">
-        <h4 :class="headingClass">
+        <OText variant="card-title" class="flex items-center gap-1.5">
           {{ t("onlineEvals.scorer.detail.tabs.configuration") }}
           <span v-if="changedFields" class="text-text-secondary ms-auto text-xs font-normal">{{
             t("aiObservability.promptManagement.form.fieldsChanged", {
@@ -97,7 +97,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               total: configRows.length,
             })
           }}</span>
-        </h4>
+        </OText>
         <div
           class="rounded-default border-border-default text-compact grid grid-cols-[10rem_minmax(0,1fr)_minmax(0,1fr)] overflow-hidden border"
           data-test="scorer-version-config-diff"
@@ -178,17 +178,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="text-text-secondary truncate">{{ row.description || raw("—") }}</span>
     </template>
     <template #cell-createdAt="{ row }">
-      <OTimeCell :value="createdAtOf(row)" unit="ms" mode="relative" />
+      <OTimeCell
+        :value="createdAtOf(row)"
+        unit="ms"
+        mode="relative"
+        :relative-cutoff-days="Infinity"
+        :timezone="store.state.timezone"
+      />
     </template>
   </OTable>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from "vue";
+import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OText from "@/lib/core/Typography/OText.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
@@ -210,6 +218,7 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
 
 const versions = toRef(props, "versions");
 const compareIds = ref<string[]>([]);
@@ -219,8 +228,6 @@ const compareHeadId = ref("");
 const diffMode = ref<"split" | "unified">("split");
 const stats = ref<DiffStats>({ added: 0, removed: 0 });
 
-const headingClass =
-  "text-compact text-text-heading border-b-text-secondary/12 m-0 flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold";
 const headerCellClass = "bg-surface-subtle text-text-secondary px-3 py-2 text-xs font-semibold";
 
 const versionLabel = (version: number) =>

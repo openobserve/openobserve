@@ -39,4 +39,6 @@ export const onlineEvalKeys = {
   /** Spans never change once written, so the read window stays out of the key. */
   qualitySpans: (org: string, streamType: string, stream: string, spanIds: string[]) =>
     orgKey(org, "onlineEvals", "quality", "spans", streamType, stream, spanIds),
+  judgeSpan: (org: string, evaluatorTraceId: string, scoreId: string) =>
+    orgKey(org, "onlineEvals", "quality", "judgeSpan", evaluatorTraceId, scoreId),
 };

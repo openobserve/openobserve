@@ -1,139 +1,167 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 <template>
-  <div class="flex flex-col gap-5" data-test="prompt-traffic-panel">
-    <div class="flex flex-wrap items-center justify-end gap-2">
-      <OSelect
-        v-model="streamName"
-        :options="streamOptions"
-        label-key="label"
-        value-key="value"
-        :placeholder="t('aiObservability.promptManagement.traceStream')"
-        searchable
-        width="sm"
-        data-test="prompt-traffic-stream"
-      />
-      <OSelect
-        v-model="window"
-        :options="windowOptions"
-        label-key="label"
-        value-key="value"
-        width="xs"
-        data-test="prompt-traffic-window"
-      />
-      <ORefreshButton :loading="loading" data-test="prompt-traffic-refresh" @click="refresh" />
-    </div>
-
-    <OEmptyState
-      v-if="error"
-      preset="load-error"
-      size="block"
-      :description="raw(error)"
-      @action="refresh"
-    />
-    <OEmptyState
-      v-else-if="!streamName"
-      size="block"
-      :title="t('aiObservability.promptManagement.selectTraceStream')"
-    />
-
-    <template v-else>
-      <OSkeleton v-if="loading && !isDesktop" class="h-20" />
-      <ODescriptionList v-else-if="!isDesktop" dense data-test="prompt-traffic-stats">
-        <ODescriptionItem v-for="card in cards" :key="card.key" :label="card.label">{{
-          card.value
-        }}</ODescriptionItem>
-      </ODescriptionList>
-      <OStatStrip
-        v-else
-        :items="cards"
-        :loading="loading"
-        inline
-        data-test="prompt-traffic-stats"
-      />
-
-      <section>
-        <h4 class="text-text-heading mb-2 text-sm font-semibold">
-          {{ t("aiObservability.promptManagement.byLabelAndModel") }}
-        </h4>
-        <OTable
-          :data="breakdown"
-          :columns="breakdownColumns"
-          :row-key="(row) => JSON.stringify([row.label, row.model])"
-          :show-global-filter="false"
-          pagination="none"
-          :fill-height="false"
-          :default-columns="false"
-          :loading="loading"
-          data-test="prompt-traffic-breakdown"
+  <AiCancelView
+    :is-loading="loading"
+    :view-key="[streamName, window, prompt.name, version.version]"
+    @refresh="refresh"
+  >
+    <div class="flex flex-col gap-5" data-test="prompt-traffic-panel">
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <OSelect
+          v-model="streamName"
+          :options="streamOptions"
+          label-key="label"
+          value-key="value"
+          :placeholder="t('aiObservability.promptManagement.traceStream')"
+          searchable
+          width="sm"
+          data-test="prompt-traffic-stream"
         />
-      </section>
+        <OSelect
+          v-model="window"
+          :options="windowOptions"
+          label-key="label"
+          value-key="value"
+          width="xs"
+          data-test="prompt-traffic-window"
+        />
+        <AiRefreshControls
+          data-test="prompt-traffic"
+          in-drawer
+          :is-loading="loading"
+          :last-run-at="lastRunAt"
+          @refresh="refresh"
+          @cancel="cancel"
+        />
+      </div>
 
-      <section>
-        <h4 class="text-text-heading mb-2 text-sm font-semibold">
-          {{ t("aiObservability.promptManagement.recentAttributedCalls") }}
-        </h4>
-        <OTable
-          :data="recent"
-          :columns="recentColumns"
-          row-key="id"
-          :show-global-filter="false"
-          :show-footer="false"
-          :page-size="20"
-          :loading="loading"
-          data-test="prompt-traffic-recent"
-        >
-          <template #cell-scores="{ row }">
-            <OTruncatedText
-              v-if="row.scores.length"
-              as="div"
-              class="flex flex-wrap gap-1"
-              :tooltip="scoresText(row.scores)"
+      <OEmptyState
+        v-if="error"
+        preset="load-error"
+        size="block"
+        :description="raw(error)"
+        @action="refresh"
+      />
+      <OEmptyState
+        v-else-if="!streamName"
+        size="block"
+        :title="t('aiObservability.promptManagement.selectTraceStream')"
+      />
+
+      <AiCancelGate v-else size="block" data-test="prompt-traffic-cancelled">
+        <OEmptyState
+          v-if="noTraffic"
+          size="block"
+          illustration="no-results"
+          :title="t('aiObservability.promptManagement.noTraffic')"
+          data-test="prompt-traffic-empty"
+        />
+        <template v-else>
+          <OSkeleton v-if="loading && !isDesktop" class="h-20" />
+          <ODescriptionList v-else-if="!isDesktop" dense data-test="prompt-traffic-stats">
+            <ODescriptionItem v-for="card in cards" :key="card.key" :label="card.label">{{
+              card.value
+            }}</ODescriptionItem>
+          </ODescriptionList>
+          <OStatStrip
+            v-else
+            :items="cards"
+            :loading="loading"
+            inline
+            data-test="prompt-traffic-stats"
+          />
+
+          <section>
+            <h4 class="text-text-heading mb-2 text-sm font-semibold">
+              {{ t("aiObservability.promptManagement.byLabelAndModel") }}
+            </h4>
+            <OTable
+              :data="breakdown"
+              :columns="breakdownColumns"
+              :row-key="(row) => JSON.stringify([row.label, row.model])"
+              :show-global-filter="false"
+              pagination="none"
+              :fill-height="false"
+              :default-columns="false"
+              :loading="loading"
+              data-test="prompt-traffic-breakdown"
+            />
+          </section>
+
+          <section>
+            <h4 class="text-text-heading mb-2 text-sm font-semibold">
+              {{ t("aiObservability.promptManagement.recentAttributedCalls") }}
+            </h4>
+            <OTable
+              :data="recent"
+              :columns="recentColumns"
+              row-key="id"
+              :show-global-filter="false"
+              :show-footer="false"
+              :page-size="20"
+              :loading="loading"
+              data-test="prompt-traffic-recent"
+              @row-click="openTrace"
             >
-              <OTag
-                v-for="score in row.scores"
-                :key="`${score.name}-${score.value}`"
-                variant="default-soft"
-              >
-                {{ score.name }}: {{ score.value }}
-              </OTag>
-            </OTruncatedText>
-            <span v-else class="text-text-secondary">{{ raw("—") }}</span>
-          </template>
-        </OTable>
-      </section>
+              <template #cell-scores="{ row }">
+                <OTruncatedText
+                  v-if="row.scores.length"
+                  as="div"
+                  class="flex flex-wrap gap-1"
+                  :tooltip="scoresText(row.scores)"
+                >
+                  <OTag
+                    v-for="score in row.scores"
+                    :key="`${score.name}-${score.value}`"
+                    variant="default-soft"
+                  >
+                    {{ score.name }}: {{ score.value }}
+                  </OTag>
+                </OTruncatedText>
+                <span v-else class="text-text-secondary">{{ raw("—") }}</span>
+              </template>
+            </OTable>
+          </section>
+        </template>
 
-      <section>
-        <h4 class="text-text-heading mb-2 text-sm font-semibold">
-          {{ t("aiObservability.promptManagement.experimentEvidence") }}
-        </h4>
-        <div v-if="!evidence.length" class="text-text-secondary text-xs">
-          {{ t("aiObservability.promptManagement.noExperimentEvidence") }}
-        </div>
-        <article
-          v-for="entry in evidence"
-          :key="entry.experiment.id"
-          class="border-b-border-default flex items-center gap-2 border-b py-2 text-xs"
-        >
-          <OTruncatedText class="text-text-heading flex-1 font-medium">{{
-            entry.experiment.name
-          }}</OTruncatedText>
-          <OTag v-if="entry.kind === 'content_match'" variant="default-soft">
-            {{ t("aiObservability.promptManagement.contentMatch") }}
-          </OTag>
-          <span class="text-text-secondary">{{ entry.experiment.status }}</span>
-        </article>
-        <p class="text-text-secondary text-2xs mt-2">
-          {{ t("aiObservability.promptManagement.contentMatchHelp") }}
-        </p>
-      </section>
-    </template>
-  </div>
+        <section>
+          <h4 class="text-text-heading mb-2 inline-flex items-center gap-1 text-sm font-semibold">
+            {{ t("aiObservability.promptManagement.experimentEvidence") }}
+            <span class="text-text-secondary inline-flex" data-test="prompt-traffic-evidence-info">
+              <OIcon name="info-outline" size="xs" />
+              <OTooltip :content="t('aiObservability.promptManagement.contentMatchHelp')" />
+            </span>
+          </h4>
+          <div v-if="!evidence.length" class="text-text-secondary text-xs">
+            {{ t("aiObservability.promptManagement.noExperimentEvidence") }}
+          </div>
+          <article
+            v-for="entry in evidence"
+            :key="entry.experiment.id"
+            class="border-b-border-default flex items-center gap-2 border-b py-2 text-xs"
+          >
+            <OTruncatedText class="text-text-heading flex-1 font-medium">{{
+              entry.experiment.name
+            }}</OTruncatedText>
+            <OTag v-if="entry.kind === 'content_match'" variant="default-soft">
+              {{ t("aiObservability.promptManagement.contentMatch") }}
+            </OTag>
+            <span class="text-text-secondary">{{ entry.experiment.status }}</span>
+          </article>
+        </section>
+      </AiCancelGate>
+    </div>
+  </AiCancelView>
 </template>
 
 <script setup lang="ts">
+import { formatCost, LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 import { computed, onMounted, ref, toRef, watch } from "vue";
 import { useStore } from "vuex";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import { useRouter } from "vue-router";
+import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
@@ -141,11 +169,17 @@ import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import useStreams from "@/composables/useStreams";
+import {
+  busiestAgentStream,
+  lastTrafficByStream,
+} from "@/enterprise/composables/useLlmTraceStreams";
 import { useI18nTyped, raw } from "@/types/i18n";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import type { Prompt, PromptVersion } from "@/services/llm-prompts.service";
@@ -162,6 +196,7 @@ const props = defineProps<{
 }>();
 
 const store = useStore();
+const router = useRouter();
 const { t } = useI18nTyped();
 const { isDesktop } = useBreakpoint();
 const { getStreams } = useStreams(t);
@@ -175,8 +210,23 @@ const isLlmStream = computed(() =>
       stream.name === streamName.value && stream.settings?.is_llm_stream === true,
   ),
 );
-const { kpis, breakdown, recent, evidence, loading, error, loadTraffic, loadExperimentEvidence } =
-  usePromptAnalytics(promptRef, versionRef, streamName, window, isLlmStream);
+const {
+  kpis,
+  breakdown,
+  recent,
+  evidence,
+  loading,
+  lastRunAt,
+  error,
+  loadTraffic,
+  loadExperimentEvidence,
+  cancel,
+} = usePromptAnalytics(promptRef, versionRef, streamName, window, isLlmStream);
+
+// One empty state instead of zero stats over two empty tables; experiment evidence stays below it.
+const noTraffic = computed(
+  () => !loading.value && lastRunAt.value !== null && kpis.value.calls === 0,
+);
 
 const streamOptions = computed(() =>
   (store.state.streams?.traces?.list ?? []).map((stream: { name: string }) => ({
@@ -213,7 +263,7 @@ const cards = computed(() => [
   {
     key: "cost",
     label: t("aiObservability.promptManagement.cost"),
-    value: kpis.value.cost == null ? "—" : `$${kpis.value.cost.toFixed(4)}`,
+    value: kpis.value.cost === null ? "—" : `$${formatCost(kpis.value.cost)}`,
   },
 ]);
 function displayMilliseconds(value: unknown): string {
@@ -224,7 +274,7 @@ function displayMilliseconds(value: unknown): string {
 function displayCost(value: unknown): string {
   if (value == null || value === "") return "—";
   const cost = Number(value);
-  return Number.isFinite(cost) ? `$${cost.toFixed(6)}` : "—";
+  return Number.isFinite(cost) ? `$${formatCost(cost)}` : "—";
 }
 // The chips hold no separators in their text, so the cut-cell tooltip spells them out.
 function scoresText(scores: PromptTrafficRow["scores"]) {
@@ -255,14 +305,11 @@ const recentColumns: OTableColumnDef[] = [
   {
     id: "timestamp",
     header: t("aiObservability.promptManagement.time"),
+    size: COL.eventTime,
     accessorFn: (row: PromptTrafficRow) => {
       const timestampUs = Number(row.timestamp);
       return Number.isFinite(timestampUs)
-        ? timestampToTimezoneDate(
-            timestampUs / 1_000,
-            store.state.timezone,
-            "yyyy-MM-dd HH:mm:ss.SSS",
-          )
+        ? timestampToTimezoneDate(timestampUs / 1_000, store.state.timezone, LLM_EVENT_TIME_FORMAT)
         : "—";
     },
   },
@@ -286,6 +333,25 @@ const recentColumns: OTableColumnDef[] = [
   },
 ];
 
+// A new tab keeps the drawer on this prompt version; the window only has to contain the trace.
+function openTrace(row: PromptTrafficRow) {
+  const timestampUs = Number(row.timestamp);
+  if (!row.traceId || !Number.isFinite(timestampUs)) return;
+  const padding = 3_600_000_000;
+  const { href } = router.resolve({
+    name: "traceDetails",
+    query: {
+      org_identifier: props.orgId,
+      stream: streamName.value,
+      trace_id: row.traceId,
+      ...(row.spanId ? { span_id: row.spanId } : {}),
+      from: String(timestampUs - padding),
+      to: String(timestampUs + padding),
+    },
+  });
+  globalThis.open(href, "_blank", "noopener,noreferrer");
+}
+
 async function refresh() {
   await getStreams("traces", false, false, true).catch(() => null);
   await Promise.all([loadTraffic(), loadExperimentEvidence(props.orgId)]);
@@ -293,8 +359,22 @@ async function refresh() {
 
 onMounted(async () => {
   await getStreams("traces", false, false).catch(() => null);
-  if (!streamName.value && streamOptions.value.length)
-    streamName.value = streamOptions.value[0].value;
+  if (!streamName.value && streamOptions.value.length) {
+    const llmStreams = (
+      (store.state.streams?.traces?.list ?? []) as Array<{
+        name: string;
+        settings?: { is_llm_stream?: boolean };
+        stats?: { doc_time_max?: number };
+      }>
+    ).filter((stream) => stream.settings?.is_llm_stream !== false);
+    const busiest = await busiestAgentStream(
+      props.orgId,
+      llmStreams.map((stream) => stream.name),
+      lastTrafficByStream(llmStreams),
+    );
+    // A stream the user picked while the busiest one was being looked up stays.
+    if (!streamName.value) streamName.value = busiest || streamOptions.value[0].value;
+  }
   await loadExperimentEvidence(props.orgId).catch(() => null);
 });
 watch(

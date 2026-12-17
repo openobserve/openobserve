@@ -456,6 +456,13 @@
         "action": "Eylem",
         "object": "Nesne",
         "host": "Ana bilgisayar"
+      },
+      "response": {
+        "inCase": "Vakada",
+        "waiting": "Yanıt onay bekliyor | {n} yanıt onay bekliyor",
+        "running": "Yanıt çalışıyor",
+        "unavailable": "Yanıt yüklenmedi",
+        "open": "Açık"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Genel bakış",
         "alerts": "Uyarılar",
         "timeline": "Zaman çizelgesi",
-        "analysis": "Analiz"
+        "analysis": "Analiz",
+        "response": "Yanıt"
       },
       "detections": "Bu vakadaki tespitler",
       "noDetections": "Henüz tespit kaydedilmedi",
@@ -868,7 +876,40 @@
       "showAllEntities": "Tüm {label} göster",
       "moreEntitiesHidden": "ve {n} tane daha",
       "showFewerEntities": "Daha az göster",
-      "linkedIncidentTip": "{n} vakaya eskalasyon yapıldı"
+      "linkedIncidentTip": "{n} vakaya eskalasyon yapıldı",
+      "response": {
+        "analyzing": "Analiz ediliyor",
+        "analyzingFor": "Analiz ediliyor · {elapsed}",
+        "analysisFailed": "Analiz başarısız oldu",
+        "needsApproval": "Onay bekliyor",
+        "responseRunning": "Yanıt çalışıyor",
+        "responseFailed": "Yanıt başarısız oldu",
+        "responseUnavailable": "Yanıt yüklenmedi",
+        "countFailed": "Onay bekleyen sayısı yüklenemedi.",
+        "statusFailed": "Yanıt durumları yüklenemedi.",
+        "waitingTip": "Onay bekleyen: {n}",
+        "closeWaiting": "Onay bekleyen yanıt reddedilecek.",
+        "closePlanning": "Planlanan yanıt, planı hazır olduğunda reddedilecek.",
+        "closeRunning": "Çalışan yanıt tamamlanacak."
+      },
+      "analysis": {
+        "off": "Analiz burada kullanılamıyor: {reason}",
+        "running": "Analiz çalışıyor · {elapsed}",
+        "runningNote": "Çalışmaya devam edebilirsiniz; sonuç burada görünecek.",
+        "stage": "Adım {n} / {total}: {stage}",
+        "stop": "Durdur",
+        "failed": "Analiz sonuç olmadan durdu.",
+        "earlier": "Önceki analizler",
+        "report": "Rapor",
+        "state": {
+          "running": "Çalışıyor",
+          "waiting_input": "Yanıt bekleniyor",
+          "completed": "Tamamlandı",
+          "failed": "Başarısız",
+          "cancelled": "İptal edildi"
+        },
+        "stepRunning": "çalışıyor"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

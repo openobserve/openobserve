@@ -18,13 +18,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <AiPageShell
     data-test="ai-sessions"
     :title="t('aiObservability.nav.sessions')"
-    :subtitle="t('aiObservability.subtitle.sessions')"
     icon="forum"
     :date-state="dateState"
     :last-run-at="sessionsLastRunAt"
     :is-loading="isLoading"
     @date-change="onDateChange"
     @refresh="refresh"
+    @cancel="cancel"
   >
     <SessionsList
       ref="sessionsRef"
@@ -49,13 +49,7 @@ defineOptions({ name: "AISessionsPage" });
 
 const { t } = useI18nTyped();
 
-// `aiSessionDetails` is registered by every edition (see
-// useAIObservabilityExtraRoutes in composables/shared/useAIObservabilityRoutes.ts,
-// consumed by both the OSS and enterprise routers) — it used to exist only on
-// the enterprise/cloud router, which forced this page to fall back to the
-// Traces module's plain `sessionDetails` route name in OSS. Sessions itself
-// ships in OSS, so its drill-down should too, under the SAME name, without an
-// edition check.
+// The AI shell registers `aiSessionDetails` ungated, like Sessions itself.
 const detailRouteName = "aiSessionDetails";
 
 // Sessions syncs its date to the URL so deep-links reproduce the exact view.
@@ -71,15 +65,12 @@ const {
 const streamName = ref("");
 const sessionsRef = ref<any>(null);
 
-// Last-refresh + loading state for the header's ORefreshButton. SessionsList
-// stamps `lastRunAt` when its fetch settles and exposes its own `loading`; the
-// composable ORs in a page-level `isRefreshing` so the icon spins from the
-// moment of click (covering the relative-window re-anchor before the list load
-// starts).
+// Loading starts at the click, covering the relative-window re-anchor before the list load starts.
 const {
   lastRunAt: sessionsLastRunAt,
   isLoading,
   refresh,
+  cancel,
 } = useChildRefresh(sessionsRef, {
   onBeforeRefresh: () => {
     if (dateState.value.valueType === "relative") {
@@ -100,11 +91,7 @@ async function onDateChange(value: any) {
   // the list with the resolved window.
   onDateStateChange(value);
   await nextTick();
-  // `userChangedValue` distinguishes a genuine user date pick from the
-  // programmatic window replay DateTime fires on every mount. Only the former
-  // forces a re-fetch and re-decides an auto mode for the new window; the mount
-  // replay lets SessionsList restore its cached list (so returning from a
-  // session detail doesn't re-hit the API).
+  // DateTime replays its window on every mount; only a user's own pick re-fetches and re-decides an auto mode, so a back-navigation keeps the cached list.
   const userPicked = value?.userChangedValue === true;
   sessionsRef.value?.refresh?.(
     timeRange.value.startTime,
