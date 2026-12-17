@@ -978,6 +978,33 @@ describe("stream picker", () => {
       ]);
     });
 
+    it("drops the chart fields of a join that follows the panel's type when that type changes", () => {
+      withJoin();
+      (query().joins as unknown[]).push({
+        stream: "app_logs",
+        streamAlias: "stream_1",
+        joinType: "inner",
+        conditions: [],
+      });
+      const fieldArg = (field: string, streamAlias?: string) => ({
+        type: "field",
+        value: { field, streamAlias },
+      });
+      fields().y = [
+        { alias: "y_axis_1", functionName: "count", args: [fieldArg("value", "stream_1")] },
+        { alias: "y_axis_2", functionName: "avg", args: [fieldArg("value", "stream_0")] },
+        { alias: "y_axis_3", functionName: "count", args: [fieldArg("_timestamp")] },
+      ];
+      const source = mountSource()();
+
+      source.changeStreamType("traces");
+
+      expect((fields().y as { alias: string }[]).map((item) => item.alias)).toEqual([
+        "y_axis_2",
+        "y_axis_3",
+      ]);
+    });
+
     it("clears them when the loaded list no longer holds the panel's stream", async () => {
       const clauses = withJoin();
       fields().stream = "deleted_logs";

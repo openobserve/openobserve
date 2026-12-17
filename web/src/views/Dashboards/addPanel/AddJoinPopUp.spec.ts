@@ -801,6 +801,122 @@ describe("AddJoinPopUp — the joined stream's type (#9945)", () => {
         ["host", "host"],
       ]);
     });
+
+    describe("and the chart fields that read it", () => {
+      interface ChartItem {
+        alias: string;
+      }
+      interface ChartFields {
+        x: ChartItem[];
+        y: ChartItem[];
+        breakdown: ChartItem[];
+        filter: { conditions: { column: { field: string } }[] };
+      }
+      const panelQuery = panelMock.dashboardPanelData.data.queries[0] as { fields: object };
+      const ownFields = panelQuery.fields;
+      const fieldArg = (name: string, streamAlias?: string) => ({
+        type: "field",
+        value: { field: name, streamAlias },
+      });
+      const condition = (name: string, streamAlias?: string) => ({
+        filterType: "condition",
+        type: "list",
+        values: ["ok"],
+        column: { field: name, streamAlias },
+      });
+      const ALL_FIELDS = {
+        x: ["x_axis_1"],
+        y: ["y_axis_1", "y_axis_2", "y_axis_3"],
+        breakdown: ["breakdown_1"],
+        filter: ["status", "level"],
+      };
+      const WITHOUT_STREAM_0 = {
+        x: ["x_axis_1"],
+        y: ["y_axis_2", "y_axis_3"],
+        breakdown: [],
+        filter: ["level"],
+      };
+      const chartFields = () => {
+        const fields = panelQuery.fields as ChartFields;
+        const aliases = (items: ChartItem[]) => items.map((item) => item.alias);
+        return {
+          x: aliases(fields.x),
+          y: aliases(fields.y),
+          breakdown: aliases(fields.breakdown),
+          filter: fields.filter.conditions.map((c) => c.column.field),
+        };
+      };
+
+      beforeEach(() => {
+        panelQuery.fields = {
+          ...ownFields,
+          x: [{ alias: "x_axis_1", functionName: "histogram", args: [fieldArg("_timestamp")] }],
+          y: [
+            { alias: "y_axis_1", functionName: "count", args: [fieldArg("value", "stream_0")] },
+            { alias: "y_axis_2", functionName: "count", args: [fieldArg("_timestamp")] },
+            { alias: "y_axis_3", functionName: "avg", args: [fieldArg("value", "stream_1")] },
+          ],
+          breakdown: [
+            { alias: "breakdown_1", functionName: null, args: [fieldArg("pod", "stream_0")] },
+          ],
+          filter: {
+            filterType: "group",
+            logicalOperator: "AND",
+            conditions: [condition("status", "stream_0"), condition("level")],
+          },
+        };
+      });
+
+      afterEach(() => {
+        panelQuery.fields = ownFields;
+      });
+
+      it("drops count(stream_0.value) and the join's other fields when another stream is picked, as removing it does", async () => {
+        mountPanelJoins({});
+        await flushPromises();
+
+        streamSelect()?.vm.$emit("update:modelValue", "aaa_metric");
+        await flushPromises();
+
+        expect(chartFields()).toEqual(WITHOUT_STREAM_0);
+      });
+
+      it("drops them when the join's stream type changes", async () => {
+        mountPanelJoins({});
+        await flushPromises();
+
+        await pickType("traces");
+
+        expect(chartFields()).toEqual(WITHOUT_STREAM_0);
+      });
+
+      it("keeps them when the join opens on a stream its type still lists", async () => {
+        mountPanelJoins({});
+        await flushPromises();
+
+        expect(chartFields()).toEqual(ALL_FIELDS);
+      });
+
+      it("keeps them when a type switch lands after the popup closed", async () => {
+        const land = holdStreamLists();
+        mountPanelJoins({});
+        await land("metrics");
+
+        await pickType("traces");
+        wrapper.unmount();
+        wrapper = null;
+        await land("traces");
+
+        expect(chartFields()).toEqual(ALL_FIELDS);
+      });
+
+      it("keeps them when a join without an alias gets its first stream", async () => {
+        mountPanelJoins({ stream: "", streamAlias: "", streamType: undefined });
+        await flushPromises();
+
+        expect(chartFields()).toEqual(ALL_FIELDS);
+      });
+    });
   });
 
   describe("outside dashboards (logs Build), as on main", () => {

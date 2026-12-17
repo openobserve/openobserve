@@ -43,7 +43,7 @@ export function clearJoinClauseFields(joins: any[] | null | undefined, alias: st
   }
 }
 
-/** Takes the builder fields and filters that read a removed join's `alias` off `query`, and clears join clauses on it. */
+/** Takes the builder fields and filters that read join `alias` off `query`, and clears join clauses on it. */
 export function dropJoinAliasFields(query: any, alias: string): void {
   // A join without an alias has nothing reading it, and "" would name the panel's own stream.
   if (!alias) return;

@@ -217,7 +217,7 @@ import { useStore } from "vuex";
 import useStreams from "@/composables/useStreams";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { joinStreamTypeOf } from "@/utils/dashboard/dashboardAutoQueryBuilder";
-import { clearJoinClauseFields } from "@/utils/dashboard/joinFieldRefs";
+import { dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import StreamFieldSelect from "@/components/dashboards/addPanel/StreamFieldSelect.vue";
 import LeftJoinSvg from "@/components/icons/LeftJoinSvg.vue";
 import LeftJoinTypeSvg from "@/components/icons/LeftJoinTypeSvg.vue";
@@ -588,14 +588,15 @@ export default defineComponent({
       if (streamType && streamType !== listType.value) switchStreamType(streamType);
     });
 
-    // Clause fields name this stream by alias, so on another stream they would read fields it may lack.
+    // Chart and clause fields name this stream by alias and may read columns the new one lacks.
+    // Its schema lands only after this change, so they all go, as when the join is removed.
     watch(
       () => [toRaw(props.modelValue), props.modelValue.stream, joinStreamType.value] as const,
       ([join], [previousJoin]) => {
         const alias = props.modelValue.streamAlias;
         if (join !== previousJoin || !alias) return;
         const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
-        clearJoinClauseFields(query?.joins, alias);
+        dropJoinAliasFields(query, alias);
       },
     );
 

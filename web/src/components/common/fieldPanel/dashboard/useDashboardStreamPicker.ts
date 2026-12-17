@@ -9,7 +9,7 @@ import useNotifications from "@/composables/useNotifications";
 import usePromqlSuggestions from "@/composables/usePromqlSuggestions";
 import { applyPromqlSeed, metricsStreamsOf } from "@/utils/dashboard/promqlSeed";
 import { pickDashboardPanelStream } from "@/utils/streamPersist";
-import { clearJoinClauseFields } from "@/utils/dashboard/joinFieldRefs";
+import { clearJoinClauseFields, dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import { isAutoSeededQuery } from "@/utils/metrics/metricPanelSeed";
 import { buildTypeFilterBuckets } from "@/utils/metrics/metricFamily";
 import { BADGE_LABEL_KEYS, getBadgeStyle } from "@/utils/metrics/metricPalette";
@@ -241,11 +241,12 @@ export function useDashboardStreamPicker(options: DashboardStreamPickerOptions) 
   const changeStreamType = (type: string) => {
     const fields = currentFields();
     if (!fields) return;
-    const joins = currentQuery()?.joins ?? [];
+    const query = currentQuery();
+    const joins = query?.joins ?? [];
     // A join saved without its own type reads the panel's, so the new type moves it to another stream.
     const following = type === fields.stream_type ? [] : joins.filter((join) => !join.streamType);
     for (const join of following) {
-      if (join.streamAlias) clearJoinClauseFields(joins, join.streamAlias);
+      if (join.streamAlias) dropJoinAliasFields(query, join.streamAlias);
     }
     fields.stream = "";
     fields.stream_type = type;
