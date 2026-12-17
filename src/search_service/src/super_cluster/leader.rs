@@ -23,11 +23,7 @@ use async_recursion::async_recursion;
 use config::{
     cluster::LOCAL_NODE,
     get_config,
-    meta::{
-        cluster::{NodeInfo, RoleGroup},
-        search::SearchEventType,
-        sql::TableReferenceExt,
-    },
+    meta::{cluster::NodeInfo, sql::TableReferenceExt},
     utils::json,
 };
 use datafusion::physical_plan::{collect, visit_execution_plan};
@@ -41,7 +37,7 @@ use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
-    QueryPhase, QueryTracker,
+    QueryTracker,
     cluster::SearchResult,
     datafusion::{
         context::{SearchContextBuilder, register_table},
@@ -51,6 +47,7 @@ use crate::{
         request::Request,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    searcher::abort_signal,
     sql::Sql,
     utils::ScanStatsVisitor,
     work_group::QueryGauge,
@@ -72,21 +69,8 @@ pub async fn search(
     let trace_id = query_tracker.trace_id();
     log::info!("[trace_id {trace_id}] super cluster leader: start {sql}");
 
-    if req.timeout <= 0 {
-        req.timeout = get_config().limit.query_timeout as _;
-    }
-    let no_fields = sql.schemas.values().any(|s| s.schema().fields().is_empty());
-    if no_fields {
-        return Ok(SearchResult::default());
-    }
-
     let get_cluster_start = Instant::now();
-    let role_group = req
-        .search_event_type
-        .as_ref()
-        .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-        .unwrap_or(Some(RoleGroup::Interactive));
-    let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, role_group).await?;
+    let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, req.role_group()).await?;
     log::info!(
         "{}",
         search_inspector_fields(
@@ -105,7 +89,7 @@ pub async fn search(
     );
 
     let gauge = QueryGauge::running(&sql.org_id);
-    let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
+    let Ok(abort) = abort_signal(query_tracker) else {
         let msg = format!(
             "[trace_id {trace_id}] super cluster leader: search canceled before execution plan"
         );
@@ -119,9 +103,6 @@ pub async fn search(
         WorkGroup::Short
     };
     req.add_work_group(Some(work_group.to_string()));
-    let abort = async {
-        let _ = abort_receiver.await;
-    };
     let res = execute(req, sql, clusters, abort).await;
     drop(gauge);
 

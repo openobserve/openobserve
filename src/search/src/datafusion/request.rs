@@ -14,7 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::meta::{
-    search::{RawStreams, default_use_cache},
+    cluster::RoleGroup,
+    search::{RawStreams, SearchEventType, default_use_cache},
     stream::StreamType,
 };
 use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
@@ -121,6 +122,14 @@ impl Request {
 
     pub fn set_raw_streams(&mut self, raw_streams: RawStreams) {
         self.raw_streams = raw_streams;
+    }
+
+    /// The querier group this search runs on; interactive when it names no event type.
+    pub fn role_group(&self) -> Option<RoleGroup> {
+        self.search_event_type
+            .as_ref()
+            .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
+            .unwrap_or(Some(RoleGroup::Interactive))
     }
 }
 

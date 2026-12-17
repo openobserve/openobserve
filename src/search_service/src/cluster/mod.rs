@@ -90,10 +90,17 @@ impl ClusterScope {
     /// `SEARCH_SERVER` first.
     async fn search(
         self,
-        req: Request,
+        mut req: Request,
         query_tracker: &QueryTracker,
         sql: Arc<Sql>,
     ) -> Result<SearchResult, Error> {
+        if req.timeout <= 0 {
+            req.timeout = config::get_config().limit.query_timeout as _;
+        }
+        if sql.schemas.values().any(|s| s.schema().fields().is_empty()) {
+            return Ok(SearchResult::default());
+        }
+
         match self {
             Self::Local => flight::search(query_tracker, sql, req).await,
             #[cfg(feature = "enterprise")]

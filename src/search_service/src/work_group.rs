@@ -23,7 +23,14 @@ use {
     crate::QueryPhase,
     config::meta::search::SearchEventType,
     infra::{dist_lock, errors::ErrorCodes},
-    o2_enterprise::enterprise::search::{WorkGroup, work_group::ConcurrencyStatus},
+    o2_enterprise::enterprise::{
+        common::config::get_config as get_o2_config,
+        search::{
+            WorkGroup,
+            admission::{NodeSlotGuard, acquire_node_slots},
+            work_group::ConcurrencyStatus,
+        },
+    },
     tokio::sync::oneshot,
 };
 
@@ -85,6 +92,59 @@ impl Drop for QueryGauge {
             &metrics::QUERY_PENDING_NUMS
         };
         gauge.with_label_values(&[&self.org_id]).dec();
+    }
+}
+
+/// A cluster leader search admitted to run: it holds its queue place and node slots and counts
+/// as running until dropped.
+pub struct Admission {
+    /// Milliseconds the search waited in the queue and for node slots.
+    pub waited: usize,
+    /// The work group the search runs in; only enterprise picks one.
+    pub work_group: Option<String>,
+    _lock: DeferredLock,
+    _gauge: QueryGauge,
+    #[cfg(feature = "enterprise")]
+    _node_slots: Option<NodeSlotGuard>,
+}
+
+impl Admission {
+    /// Waits in the work group queue, then for node slots, and adds the work group to `req`.
+    pub async fn acquire(
+        query_tracker: &QueryTracker,
+        req: &mut Request,
+        took_watch: &mut TookWatcher,
+        nodes: &[Node],
+        files: &[&FileId],
+    ) -> Result<Self> {
+        let trace_id = query_tracker.trace_id();
+        let mut gauge = QueryGauge::pending(&req.org_id);
+        let lock =
+            acquire_work_group_lock(query_tracker, req, took_watch, "logs", nodes, files).await?;
+        req.add_work_group(Some(lock.work_group_str.clone()));
+
+        #[cfg(feature = "enterprise")]
+        let work_group = lock.work_group.clone().unwrap_or(WorkGroup::Short);
+        #[cfg(feature = "enterprise")]
+        let (node_slots, slot_wait) =
+            reserve_node_slots(trace_id, nodes, &work_group, req.timeout, took_watch).await?;
+        #[cfg(not(feature = "enterprise"))]
+        let slot_wait = 0;
+        let waited = lock.took_wait + slot_wait;
+        log::info!("[trace_id {trace_id}] flight->search: total wait in queue took: {waited} ms");
+
+        gauge.start_running();
+        Ok(Self {
+            waited,
+            #[cfg(feature = "enterprise")]
+            work_group: Some(work_group.to_string()),
+            #[cfg(not(feature = "enterprise"))]
+            work_group: None,
+            _lock: lock,
+            _gauge: gauge,
+            #[cfg(feature = "enterprise")]
+            _node_slots: node_slots,
+        })
     }
 }
 
@@ -354,6 +414,27 @@ pub async fn acquire_work_group_lock(
         caller,
     )
     .await
+}
+
+/// Reserves the search's slots on its nodes when slot admission is on; returns the wait in ms.
+#[cfg(feature = "enterprise")]
+async fn reserve_node_slots(
+    trace_id: &str,
+    nodes: &[Node],
+    work_group: &WorkGroup,
+    timeout_secs: i64,
+    took_watch: &TookWatcher,
+) -> Result<(Option<NodeSlotGuard>, usize)> {
+    if get_o2_config().work_group.max_nodes_per_query == 0 {
+        return Ok((None, 0));
+    }
+
+    let start = std::time::Instant::now();
+    let remaining_ms = (timeout_secs as u64 * 1000).saturating_sub(took_watch.total_millis());
+    let guard = acquire_node_slots(trace_id, nodes, work_group, remaining_ms).await?;
+    let took = start.elapsed().as_millis() as usize;
+    log::info!("[trace_id {trace_id}] flight->search: wait in node slot queue took: {took} ms");
+    Ok((Some(guard), took))
 }
 
 /// Admits the search and returns its slot, which deletes the queue row when dropped.

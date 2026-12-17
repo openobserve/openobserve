@@ -25,7 +25,7 @@ use config::{
     get_config,
     meta::{
         cluster::{IntoArcVec, Node, NodeInfo, Role, RoleGroup},
-        search::SearchEventType,
+        search::ScanStats,
         sql::TableReferenceExt,
         stream::{QueryPartitionStrategy, StreamType},
     },
@@ -45,13 +45,6 @@ use infra::{
 use itertools::Itertools;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-#[cfg(feature = "enterprise")]
-use {
-    crate::QueryPhase,
-    config::meta::search::ScanStats,
-    o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    o2_enterprise::enterprise::search::{WorkGroup, admission},
-};
 
 use crate::{
     QueryTracker,
@@ -64,9 +57,10 @@ use crate::{
         request::Request,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    searcher::{abort_signal, report_file_stats},
     sql::Sql,
     utils::ScanStatsVisitor,
-    work_group::{QueryGauge, acquire_work_group_lock},
+    work_group::Admission,
 };
 
 #[async_recursion]
@@ -84,195 +78,32 @@ pub async fn search(
     let mut took_watch = TookWatcher::new();
     log::info!("[trace_id {trace_id}] flight->search: start {sql}");
 
-    if req.timeout <= 0 {
-        req.timeout = get_config().limit.query_timeout as _;
-    }
-    let no_fields = sql.schemas.values().any(|s| s.schema().fields().is_empty());
-    if no_fields {
-        return Ok(SearchResult::default());
-    }
+    let (file_lists, file_stats) = load_file_lists(trace_id, &sql, &mut took_watch).await?;
+    let (nodes, role_group) = leader_nodes(trace_id, &sql, &req, &mut took_watch).await?;
 
-    // 1. get file id list
-    let file_id_list = get_file_id_lists(
-        trace_id,
-        &sql.org_id,
-        sql.stream_type,
-        &sql.stream_names,
-        sql.time_range,
-    )
-    .await?;
-    let file_id_list_vec = file_id_list.values().flatten().collect::<Vec<_>>();
-    let file_id_list_num = file_id_list_vec.len();
-    let file_id_list_records = file_id_list_vec.iter().map(|v| v.records).sum::<i64>();
-    let file_id_list_took = took_watch.record_split("get_file_list").as_millis() as usize;
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] flight->search: get file_list time_range: {:?}, files: {}, records: {}, took: {} ms",
-                sql.time_range, file_id_list_num, file_id_list_records, file_id_list_took,
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("flight:leader get file id".to_string())
-                .search_role("leader".to_string())
-                .duration(file_id_list_took)
-                .desc(format!(
-                    "get files {file_id_list_num} ids, records {file_id_list_records}"
-                ))
-                .build()
-        )
-    );
+    let files = file_lists.values().flatten().collect::<Vec<_>>();
+    let admission =
+        Admission::acquire(query_tracker, &mut req, &mut took_watch, &nodes, &files).await?;
 
-    #[cfg(feature = "enterprise")]
-    let scan_stats = ScanStats {
-        files: file_id_list_num as i64,
-        original_size: file_id_list_vec.iter().map(|v| v.original_size).sum(),
-        file_list_took: file_id_list_took as i64,
-        ..Default::default()
-    };
+    let assigned = assign_files(trace_id, file_lists, &nodes, role_group).await?;
+    report_file_stats(query_tracker, &file_stats);
 
-    // Compute stream_key once — used for both work group prediction and slot
-    // node selection so both see the same node set.
-    let stream_key = sql.get_first_stream_key();
-
-    let is_local_mode = req.local_mode.unwrap_or_default();
-    let role_group = if is_local_mode {
-        None
-    } else {
-        req.search_event_type
-            .as_ref()
-            .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-            .unwrap_or(Some(RoleGroup::Interactive))
-    };
-    let nodes = leader_nodes(trace_id, &sql, &stream_key, role_group, is_local_mode).await?;
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] flight->search: get nodes num: {}",
-                nodes.len()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("flight:leader get nodes".to_string())
-                .search_role("leader".to_string())
-                .duration(took_watch.record_split("get_nodes").as_millis() as usize)
-                .desc(format!("get nodes num: {}", nodes.len()))
-                .build()
-        )
-    );
-
-    // 4. Wait in DB search queue (org/user concurrency check)
-    let mut gauge = QueryGauge::pending(&req.org_id);
-    let _lock = acquire_work_group_lock(
-        query_tracker,
-        &req,
-        &mut took_watch,
-        "logs",
-        &nodes,
-        &file_id_list_vec,
-    )
-    .await?;
-    let mut _took_wait = _lock.took_wait;
-
-    let work_group_str = _lock.work_group_str.clone();
-    #[cfg(feature = "enterprise")]
-    let work_group = _lock.work_group.clone().unwrap_or(WorkGroup::Short);
-
-    // add work_group
-    req.add_work_group(Some(work_group_str));
-
-    // 5a. Node-level slot admission (enterprise, O2_WORK_GROUP_SLOT_ENABLED=true).
-    //     Reuses stream_key so select_nodes picks the same node set as predict().
-    #[cfg(feature = "enterprise")]
-    let _node_slot_guard = {
-        if get_o2_config().work_group.max_nodes_per_query > 0 {
-            let start_time = std::time::Instant::now();
-            let elapsed_ms = took_watch.total_millis();
-            let remaining_ms = (req.timeout as u64 * 1000).saturating_sub(elapsed_ms);
-            let guard = Some(
-                admission::acquire_node_slots(trace_id, &nodes, &work_group, remaining_ms).await?,
-            );
-            let took_wait = start_time.elapsed().as_millis() as usize;
-            _took_wait += took_wait;
-            log::info!(
-                "[trace_id {trace_id}] flight->search: wait in node slot queue took: {took_wait} ms"
-            );
-            guard
-        } else {
-            None
-        }
-    };
-    log::info!("[trace_id {trace_id}] flight->search: total wait in queue took: {_took_wait} ms");
-
-    // A search still waiting on node slots is not running yet.
-    gauge.start_running();
-
-    // 5. partition file list
-    let partitioned_file_lists = partition_file_lists(file_id_list, &nodes, role_group).await?;
-    let mut need_ingesters = 0;
-    let mut need_queriers = 0;
-    for (i, node) in nodes.iter().enumerate() {
-        if node.is_ingester() {
-            need_ingesters += 1;
-            continue;
-        }
-        if node.is_querier()
-            && partitioned_file_lists
-                .values()
-                .any(|v| v.get(i).map(|v| !v.is_empty()).unwrap_or_default())
-        {
-            need_queriers += 1;
-        }
-    }
-    log::info!(
-        "[trace_id {trace_id}] flight->search: get files num: {file_id_list_num}, need ingester num: {need_ingesters}, need querier num: {need_queriers}",
-    );
-
-    #[cfg(feature = "enterprise")]
-    query_tracker.add_file_stats(&scan_stats);
-
-    #[cfg(feature = "enterprise")]
-    let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
-        log::info!(
+    let Ok(abort) = abort_signal(query_tracker) else {
+        let msg = format!(
             "[trace_id {trace_id}] flight->search: search canceled before call flight->search"
         );
-        return Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery(format!(
-            "[trace_id {trace_id}] flight->search: search canceled before call flight->search"
-        ))));
+        log::info!("{msg}");
+        return Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery(msg)));
     };
+    let mut res = execute(req, sql, nodes.into_arc_vec(), assigned, abort).await?;
 
-    #[cfg(feature = "enterprise")]
-    let abort = async {
-        let _ = abort_receiver.await;
-    };
-    #[cfg(not(feature = "enterprise"))]
-    let abort = std::future::pending::<()>();
-    let res = execute(
-        req,
-        sql,
-        nodes.into_arc_vec(),
-        partitioned_file_lists,
-        abort,
-    )
-    .await;
-    drop(_lock);
-    drop(gauge);
-
-    let mut res = res?;
     log::info!(
         "[trace_id {trace_id}] flight->search: search finished, {}",
         took_watch.get_summary()
     );
-    res.scan_stats.file_list_took += file_id_list_took as i64;
-    res.wait_in_queue = _took_wait;
-    #[cfg(feature = "enterprise")]
-    {
-        res.work_group = Some(work_group.to_string());
-    }
+    res.scan_stats.file_list_took += file_stats.file_list_took;
+    res.wait_in_queue = admission.waited;
+    res.work_group = admission.work_group;
     Ok(res)
 }
 
@@ -508,15 +339,68 @@ pub async fn get_file_id_lists(
     Ok(file_lists)
 }
 
-/// The nodes a leader search calls; in local mode only one querier, this node when it is one.
+/// The file ids each stream reads, and the file stats the query reports.
+async fn load_file_lists(
+    trace_id: &str,
+    sql: &Sql,
+    took_watch: &mut TookWatcher,
+) -> Result<(HashMap<TableReference, Vec<FileId>>, ScanStats)> {
+    let file_lists = get_file_id_lists(
+        trace_id,
+        &sql.org_id,
+        sql.stream_type,
+        &sql.stream_names,
+        sql.time_range,
+    )
+    .await?;
+    let files = file_lists.values().flatten().collect::<Vec<_>>();
+    let records = files.iter().map(|f| f.records).sum::<i64>();
+    let took = took_watch.record_split("get_file_list").as_millis() as usize;
+    let stats = ScanStats {
+        files: files.len() as i64,
+        original_size: files.iter().map(|f| f.original_size).sum(),
+        file_list_took: took as i64,
+        ..Default::default()
+    };
+
+    log::info!(
+        "{}",
+        search_inspector_fields(
+            format!(
+                "[trace_id {trace_id}] flight->search: get file_list time_range: {:?}, files: {}, records: {records}, took: {took} ms",
+                sql.time_range,
+                files.len(),
+            ),
+            SearchInspectorFieldsBuilder::new()
+                .trace_id(trace_id.to_string())
+                .node_name(LOCAL_NODE.name.clone())
+                .component("flight:leader get file id".to_string())
+                .search_role("leader".to_string())
+                .duration(took)
+                .desc(format!("get files {} ids, records {records}", files.len()))
+                .build()
+        )
+    );
+    Ok((file_lists, stats))
+}
+
+/// The nodes a leader search calls and the querier group they were picked from; local mode
+/// calls one querier, this node when it is one, from any group.
 async fn leader_nodes(
     trace_id: &str,
     sql: &Sql,
-    stream_key: &str,
-    role_group: Option<RoleGroup>,
-    is_local_mode: bool,
-) -> Result<Vec<Node>> {
-    let mut nodes = get_online_querier_nodes(trace_id, &sql.org_id, stream_key, role_group).await?;
+    req: &Request,
+    took_watch: &mut TookWatcher,
+) -> Result<(Vec<Node>, Option<RoleGroup>)> {
+    let is_local_mode = req.local_mode.unwrap_or_default();
+    let role_group = if is_local_mode {
+        None
+    } else {
+        req.role_group()
+    };
+    let stream_key = sql.get_first_stream_key();
+    let mut nodes =
+        get_online_querier_nodes(trace_id, &sql.org_id, &stream_key, role_group).await?;
     if is_local_mode {
         if LOCAL_NODE.is_querier() {
             nodes.retain(|n| n.name.eq(&LOCAL_NODE.name));
@@ -528,12 +412,56 @@ async fn leader_nodes(
                 .collect();
         }
     }
-
     if !nodes.iter().any(|node| node.is_querier()) {
         log::error!("[trace_id {trace_id}] flight->search: no querier node online");
         return Err(Error::Message("no querier node online".to_string()));
     }
-    Ok(nodes)
+
+    log::info!(
+        "{}",
+        search_inspector_fields(
+            format!(
+                "[trace_id {trace_id}] flight->search: get nodes num: {}",
+                nodes.len()
+            ),
+            SearchInspectorFieldsBuilder::new()
+                .trace_id(trace_id.to_string())
+                .node_name(LOCAL_NODE.name.clone())
+                .component("flight:leader get nodes".to_string())
+                .search_role("leader".to_string())
+                .duration(took_watch.record_split("get_nodes").as_millis() as usize)
+                .desc(format!("get nodes num: {}", nodes.len()))
+                .build()
+        )
+    );
+    Ok((nodes, role_group))
+}
+
+/// Splits each stream's files between the queriers in `nodes`, by position.
+async fn assign_files(
+    trace_id: &str,
+    file_lists: HashMap<TableReference, Vec<FileId>>,
+    nodes: &[Node],
+    role_group: Option<RoleGroup>,
+) -> Result<HashMap<TableReference, Vec<Vec<i64>>>> {
+    let files = file_lists.values().map(Vec::len).sum::<usize>();
+    let assigned = partition_file_lists(file_lists, nodes, role_group).await?;
+
+    let has_files = |i: usize| {
+        assigned
+            .values()
+            .any(|v| v.get(i).is_some_and(|f| !f.is_empty()))
+    };
+    let ingesters = nodes.iter().filter(|n| n.is_ingester()).count();
+    let queriers = nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| !n.is_ingester() && n.is_querier() && has_files(*i))
+        .count();
+    log::info!(
+        "[trace_id {trace_id}] flight->search: get files num: {files}, need ingester num: {ingesters}, need querier num: {queriers}",
+    );
+    Ok(assigned)
 }
 
 /// Runs the plan on the datafusion runtime until it ends, times out or `abort` fires.

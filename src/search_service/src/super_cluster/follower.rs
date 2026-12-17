@@ -17,12 +17,7 @@ use std::sync::Arc;
 
 use config::{
     cluster::LOCAL_NODE,
-    meta::{
-        cluster::{IntoArcVec, RoleGroup},
-        search::{ScanStats, SearchEventType},
-        sql::TableReferenceExt,
-        stream::StreamType,
-    },
+    meta::{cluster::IntoArcVec, search::ScanStats, sql::TableReferenceExt, stream::StreamType},
 };
 use datafusion::{
     common::{TableReference, tree_node::TreeNode},
@@ -155,11 +150,7 @@ pub async fn search(
 
     // get nodes
     let get_node_start = std::time::Instant::now();
-    let role_group = req
-        .search_event_type
-        .as_ref()
-        .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-        .unwrap_or(Some(RoleGroup::Interactive));
+    let role_group = req.role_group();
     let mut nodes =
         get_online_querier_nodes(&trace_id, &req.org_id, &stream_key, role_group).await?;
 
