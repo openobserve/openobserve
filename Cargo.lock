@@ -10862,9 +10862,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web"
-version = "11.4.1"
+version = "11.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc9de9fc1c7cb74c76c770e9ae5454c050aead66420ad59cdad7544e1a5d85fc"
+checksum = "52c77b02e0e17f68e7a63d7206fa669037afb117e96e4ad1684362167b57271a"
 dependencies = [
  "rust-embed-for-web-impl",
  "rust-embed-for-web-utils",
@@ -10873,9 +10873,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web-impl"
-version = "11.4.1"
+version = "11.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8527f04d3f734ff9ebab526fcc3e03d61d66386975b2cf898d6b2a221f7dee29"
+checksum = "804cb53a09b20ac25be1ea14d7ae1f5647ad868b789f0349ac7be57a0f3c58dd"
 dependencies = [
  "brotli 8.0.4",
  "flate2",
@@ -10890,9 +10890,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web-utils"
-version = "11.4.1"
+version = "11.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d05939009fc97b73cd5ccee07f5af565b2e3f676a60de30fe8c29419dd33b2c2"
+checksum = "b4c6bd59bd773394a56a20cdb9f6ab2ace8eb0c0138928738b039dc09ce65736"
 dependencies = [
  "base85rs",
  "chrono",
