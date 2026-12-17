@@ -260,7 +260,13 @@ mod tests {
         let found = discover_cache_files(dir, 0, 2 * hour, Interval::OneHour).await;
 
         paths.iter().for_each(|path| _ = std::fs::remove_file(path));
-        let found = found.iter().map(|e| e.file_path.as_str()).collect::<Vec<_>>();
-        assert_eq!(found, [format!("{STREAMING_AGGS_CACHE_DIR}/{dir}/{}", names[0])]);
+        let found = found
+            .iter()
+            .map(|e| e.file_path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [format!("{STREAMING_AGGS_CACHE_DIR}/{dir}/{}", names[0])]
+        );
     }
 }

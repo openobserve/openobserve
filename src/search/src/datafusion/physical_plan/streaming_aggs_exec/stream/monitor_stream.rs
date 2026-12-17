@@ -308,6 +308,10 @@ mod tests {
             run(WindowFile::Durable { read_later: true }).await,
             Some(Err(_))
         ));
-        assert!(run(WindowFile::Durable { read_later: false }).await.is_none());
+        assert!(
+            run(WindowFile::Durable { read_later: false })
+                .await
+                .is_none()
+        );
     }
 }

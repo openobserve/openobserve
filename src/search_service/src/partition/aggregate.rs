@@ -208,14 +208,13 @@ pub(crate) async fn prepare_streaming_aggregate(
         hashed_query,
     );
 
-    let cache_files = if input.cache != CacheMode::Use
-        || !crate::cache::is_time_range_cacheable(stream_type)
-    {
-        Vec::new()
-    } else {
-        let (start, end) = (req.query.start_time, req.query.end_time);
-        discover_cache_files(&cache_file_path, start, end, cache_interval).await
-    };
+    let cache_files =
+        if input.cache != CacheMode::Use || !crate::cache::is_time_range_cacheable(stream_type) {
+            Vec::new()
+        } else {
+            let (start, end) = (req.query.start_time, req.query.end_time);
+            discover_cache_files(&cache_file_path, start, end, cache_interval).await
+        };
     let cached_files = cache_files.len();
 
     // A window still taking late data must not be cached for other queries.

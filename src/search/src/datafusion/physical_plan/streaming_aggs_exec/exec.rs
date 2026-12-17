@@ -281,8 +281,8 @@ mod tests {
     #[tokio::test]
     async fn test_skipped_window_is_not_buffered() {
         let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
-        let batch =
-            RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))]).unwrap();
+        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))])
+            .unwrap();
         let input = MemorySourceConfig::try_new_exec(&[vec![batch]], schema, None).unwrap();
         let mut exec = exec(0, false);
         exec.input = input;
