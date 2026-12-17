@@ -818,6 +818,8 @@ function urlFilterSignature(query: LocationQuery | Record<string, unknown>): str
 const isEvidenceLink = (query: LocationQuery) => query.type === "service_versions";
 
 const datePickerKey = ref(0);
+// The remounted picker replays its dates rounded to seconds, which must not replace the link's range.
+let pickerRemounting = false;
 
 // The list's next URL write replaces the entry instead of adding one.
 let replaceNextUrlWrite = false;
@@ -842,6 +844,7 @@ function applyEvidenceLink() {
   syncDateTimeFromSession();
   // A mounted picker reads its dates only on mount, so a new key remounts it with the link's range.
   datePickerKey.value++;
+  pickerRemounting = true;
   runReplacingUrl();
 }
 
@@ -1489,6 +1492,9 @@ const fetchWindowAggregates = (baseReq: any, whereClause: string, signal?: Abort
 };
 
 const updateDateChange = (date: any) => {
+  const remountReplay = pickerRemounting && date.userChangedValue === false;
+  pickerRemounting = false;
+  if (remountReplay) return;
   if (JSON.stringify(date) === JSON.stringify(dateTime.value)) return;
   dateTime.value = {
     startTime: date.startTime,

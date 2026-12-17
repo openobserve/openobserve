@@ -1480,6 +1480,59 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(picker.setDateType).toHaveBeenCalledWith("absolute");
     });
 
+    it("cancels a search still streaming before it applies an evidence link", async () => {
+      mockSearchObj.meta.liveMode = false;
+      const current = ref({
+        query: { stream: "default", tab: "spans" } as Record<string, string>,
+        name: "traces",
+        path: "/traces",
+      });
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      mockFetchQueryDataWithHttpStream.mockClear();
+      wrapper.vm.searchData();
+      await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+      const running = mockFetchQueryDataWithHttpStream.mock.calls.at(-1)![0] as { traceId: string };
+      mockCancelStreamQueryBasedOnRequestId.mockClear();
+      // The stream list refresh holds the evidence run, the gap where the old run could still finish.
+      let releaseStreams: (v: unknown) => void = () => {};
+      mockGetStreams.mockImplementationOnce(() => new Promise((r) => (releaseStreams = r)));
+      current.value = {
+        ...current.value,
+        query: {
+          ...current.value.query,
+          from: "5",
+          to: "9",
+          query: btoa("span_status = 'ERROR'"),
+          type: "service_versions",
+          t: "6",
+        },
+      };
+      await flushPromises();
+      expect(mockGetStreams).toHaveBeenCalled();
+      expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledWith(
+        expect.objectContaining({ trace_id: running.traceId }),
+      );
+      releaseStreams(mockStreamList);
+      await flushPromises();
+    });
+
     it("runs a Service Versions link on first mount once and replaces its entry", async () => {
       mockSearchObj.meta.liveMode = false;
       routerCurrentRouteSpy.mockReturnValue(

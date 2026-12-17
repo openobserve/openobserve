@@ -2317,6 +2317,8 @@ const fromEvidence = () => router.currentRoute.value.query.type === "service_ver
 // The link runs even over a staged edit or an open Drill down, and its run replaces the link's history
 // entry, so Back leaves the page and Forward survives.
 async function applyEvidenceLink() {
+  // A search still streaming could finish with a server clamp and move the link's range to its own.
+  cancelMainSearch();
   drillDownHeldBySql.value = false;
   drillDownPending.value = false;
   if (drillDownActive.value) {

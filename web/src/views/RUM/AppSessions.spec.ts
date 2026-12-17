@@ -1685,6 +1685,7 @@ describe("AppSessions.vue", () => {
 describe("AppSessions.vue — re-applies a changed URL filter on activation (D-47, AC-35, AC-39)", () => {
   const show = ref(true);
   let pickerMounts = 0;
+  let pickerMountEmit: Record<string, unknown> | null = null;
 
   const mountKept = async () => {
     const router = createRouter({
@@ -1727,8 +1728,10 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
           OTable: { template: "<div />" },
           DateTime: {
             template: "<div />",
-            mounted: () => {
+            emits: ["on:date-change"],
+            mounted(this: any) {
               pickerMounts++;
+              if (pickerMountEmit) this.$emit("on:date-change", pickerMountEmit);
             },
           },
           SyntaxGuide: { template: "<div />" },
@@ -1848,6 +1851,25 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
     expect(mockSessionState.data.editorValue).toBe("version='p'");
     expect(pickerMounts).toBeGreaterThan(before);
     wrapper.unmount();
+  });
+
+  it("keeps the evidence range when the remounted picker replays rounded dates", async () => {
+    const { wrapper, router } = await mountKept();
+    pickerMountEmit = {
+      startTime: 999,
+      endTime: 1999,
+      relativeTimePeriod: "",
+      valueType: "absolute",
+      userChangedValue: false,
+    };
+    try {
+      await router.push({ name: "Sessions", query: evidence("700", "800", "version='r'", "6") });
+      await flushPromises();
+      expect(mockSessionState.data.datetime).toMatchObject({ startTime: 700, endTime: 800 });
+    } finally {
+      pickerMountEmit = null;
+      wrapper.unmount();
+    }
   });
 
   it("re-runs the list with a Service Versions link opened inside RUM", async () => {
