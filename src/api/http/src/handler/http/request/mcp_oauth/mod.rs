@@ -46,7 +46,7 @@ use openobserve_api_management::request::{
     public_rate_limit::{Counters, UNKNOWN_IP, oauth_too_many_requests},
 };
 use openobserve_core::{
-    authz::unavailable::{SITE_PERMISSION_CHECK, list_unavailable, unavailable_response},
+    authz::unavailable::{self as authz, SITE_PERMISSION_CHECK, list_unavailable},
     mcp_oauth::{
         self, Refusal,
         authorize::{self, AuthorizeQuery, Client, Outcome},
@@ -782,12 +782,15 @@ fn unavailable(e: impl std::fmt::Display) -> Response {
     busy()
 }
 
-/// An OpenFGA outage answers with the authz 503 headers; any other error is a store outage.
+/// An OpenFGA outage is the standard authz 503 plus OAuth's `error`, so OAuth clients can parse
+/// it; any other error is a store outage.
 fn failed(e: anyhow::Error) -> Response {
-    match list_unavailable(&e) {
-        Some(outage) => unavailable_response(SITE_PERMISSION_CHECK, outage),
-        None => unavailable(e),
-    }
+    let Some(outage) = list_unavailable(&e) else {
+        return unavailable(e);
+    };
+    let oauth = json::json!({ "error": "temporarily_unavailable" });
+    let extra = oauth.as_object().cloned().unwrap_or_default();
+    authz::authz_unavailable_response_with(authz::unavailable(SITE_PERMISSION_CHECK, outage), extra)
 }
 
 fn with_retry_after(mut response: Response) -> Response {
@@ -1235,5 +1238,34 @@ mod tests {
             location.starts_with("http://localhost:8123/cb?code="),
             "the first tab still connects: {location}"
         );
+    }
+
+    async fn oauth_body(response: Response) -> json::Value {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        json::from_slice(&body.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_openfga_outage_is_an_oauth_temporarily_unavailable() {
+        use openobserve_core::authz::unavailable::{
+            AUTHZ_HEADER, AuthzUnavailable, UnavailableReason,
+        };
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let response = failed(anyhow::Error::new(outage));
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
+        assert_eq!(response.headers()[AUTHZ_HEADER], "unavailable");
+        let body = oauth_body(response).await;
+        assert_eq!(body["error"], "temporarily_unavailable");
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["code"], 503);
+
+        let store = failed(anyhow::anyhow!("db down"));
+        assert_eq!(store.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(store.headers()[header::RETRY_AFTER], "1");
+        assert!(store.headers().get(AUTHZ_HEADER).is_none());
+        let body = oauth_body(store).await;
+        assert_eq!(body, json::json!({ "error": "temporarily_unavailable" }));
     }
 }

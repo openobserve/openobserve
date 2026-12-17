@@ -1248,6 +1248,10 @@ mod tests {
             ) -> Permission {
                 self.live.may_apply_fix(user_id, kind, target).await
             }
+
+            fn unavailable(&self) -> bool {
+                self.live.unavailable()
+            }
         }
 
         #[derive(Default)]
