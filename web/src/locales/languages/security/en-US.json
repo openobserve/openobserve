@@ -1836,6 +1836,7 @@
       },
       "importCsv": "Import a CSV",
       "unreadTables": "Could not read {lists}; its indicators are not shown or swept. | Could not read {lists}; their indicators are not shown or swept.",
+      "listsNotLoaded": "The lists have not loaded, so nothing can be added or imported yet. Reload the page and try again.",
       "incompleteTables": "{lists} was read only in part; some of its indicators may be missing here and from the sweep. | {lists} were read only in part; some of their indicators may be missing here and from the sweep.",
       "noIndicatorColumn": "{lists} has no indicator column, so none of its rows are used. | {lists} have no indicator column, so none of their rows are used.",
       "skippedRows": "Rows that are not recognisable indicators were skipped: {detail}.",

@@ -365,6 +365,29 @@ describe("SecurityIntel load lifecycle", () => {
     await settle();
   };
 
+  const writeButtons = (w: VueWrapper) =>
+    ["security-intel-add", "security-intel-import"].map(
+      (id) => w.find(`[data-test="${id}"]`).attributes("disabled") !== undefined,
+    );
+
+  it("keeps Add and Import off while the lists load and after loading them failed", async () => {
+    let fail!: (e: Error) => void;
+    vi.mocked(threatIntel.listTables).mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+    const w = await mountView();
+    expect(writeButtons(w)).toEqual([true, true]);
+    fail(new Error("streams unavailable"));
+    await settle();
+    expect(writeButtons(w)).toEqual([true, true]);
+    expect(dialogProp(w, "SecurityIntelAddDialog")).toEqual([]);
+    expect(w.findComponent({ name: "SecurityIntelAddDialog" }).vm.$attrs.ready).toBe(false);
+  });
+
+  it("turns Add and Import on once the lists load", async () => {
+    const w = await mountView();
+    expect(writeButtons(w)).toEqual([false, false]);
+    expect(w.findComponent({ name: "SecurityIntelAddDialog" }).vm.$attrs.ready).toBe(true);
+  });
+
   it("closes the drawer and keeps Remove off when a refresh loses the list inventory", async () => {
     const w = await mountView();
     await rowOf(w, "security-intel-matches-table", ATTACKER_IP)!.trigger("click");
