@@ -107,6 +107,9 @@ impl CreateAlertRequestBody {
         if self.alert.tz_offset != 0 {
             return Some("tz_offset");
         }
+        if self.alert.suppression.is_some() {
+            return Some("suppression");
+        }
         composite_trigger_unsupported_field(&self.alert.trigger_condition)
     }
     /// Return the anomaly config fields, combining `detection_function` +
@@ -302,6 +305,9 @@ impl UpdateAlertRequestBody {
         }
         if self.alert.tz_offset != 0 {
             return Some("tz_offset");
+        }
+        if self.alert.suppression.is_some() {
+            return Some("suppression");
         }
         composite_trigger_unsupported_field(&self.alert.trigger_condition)
     }

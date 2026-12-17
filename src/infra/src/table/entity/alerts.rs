@@ -98,6 +98,8 @@ pub struct Model {
     pub keep_firing_for_seconds: Option<i64>,
     /// NULL predates the feature, which is the same as `false`.
     pub suppress_repeats: Option<bool>,
+    /// JSON `SuppressionRule`. NULL = none.
+    pub suppression: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -187,6 +189,7 @@ mod tests {
             warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
+            suppression: None,
         };
         assert_eq!(m.id, "alert-1");
         assert_eq!(m.name, "High Error Rate");

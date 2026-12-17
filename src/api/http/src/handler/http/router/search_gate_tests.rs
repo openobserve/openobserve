@@ -22,7 +22,7 @@ use super::*;
 
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
-const GATED: [(&str, &str, &str); 60] = [
+const GATED: [(&str, &str, &str); 61] = [
     ("POST", "/{org_id}/_search_multi", "search::multi_streams::search_multi"),
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
     ("GET", "/{org_id}/{stream_name}/traces/{trace_id}/details", "traces::details::get_trace_details"),
@@ -31,6 +31,7 @@ const GATED: [(&str, &str, &str); 60] = [
     ("POST", "/v2/{org_id}/downtimes/values", "downtimes::downtime_values"),
     ("PATCH", "/v2/{org_id}/alerts/{alert_id}/trigger", "alerts::trigger_alert"),
     ("POST", "/v2/{org_id}/alerts/evaluate", "alerts::evaluate::evaluate_alert"),
+    ("POST", "/v2/{org_id}/alerts/suppression/evaluate", "alerts::suppression::evaluate_suppression"),
     ("PATCH", "/v2/{org_id}/alerts/{alert_id}/retrain", "alerts::retrain_alert"),
     ("GET", "/{org_id}/db_monitoring/databases", "db_monitoring::handler::get_dbm_databases"),
     ("GET", "/{org_id}/db_monitoring/queries", "db_monitoring::handler::get_dbm_queries"),
@@ -96,8 +97,9 @@ const FULLY_GATED_MODULES: [&str; 6] = [
 ];
 
 /// Modules that hold gated and ungated handlers side by side.
-const MIXED_MODULES: [&str; 11] = [
+const MIXED_MODULES: [&str; 12] = [
     "alerts",
+    "alerts::suppression",
     "eval_jobs",
     "search::search_job",
     "anomaly_detection",
@@ -129,6 +131,7 @@ const UNGATED_SIBLINGS: &[(&str, &str)] = &[
     ("alerts::list_alert_tags", "alert bookkeeping, no search"),
     ("alerts::list_alerts", "alert bookkeeping, no search"),
     ("alerts::move_alerts", "alert bookkeeping, no search"),
+    ("alerts::suppression::list_suppression_functions", "static function catalog, no search"),
     ("alerts::update_alert", "alert bookkeeping, no search"),
     ("alerts::validate_composite_alert", "evaluates stored child-alert states, no search"),
     ("annotation_queues::archive_annotation_queue_items", "queue bookkeeping, no search"),
@@ -284,7 +287,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -337,6 +340,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("core/src/alerts/notifications/chart/mod.rs", "fetch_anomaly_rows", Caller::Background("notification charts")),
     ("core/src/alerts/notifications/chart/mod.rs", "fetch_series", Caller::Background("notification charts")),
     ("core/src/alerts/prom_rule.rs", "evaluate", Caller::Background("alert evaluation of PromQL rules")),
+    ("core/src/alerts/suppression.rs", "run_query", Caller::Helper("alert suppression check; scheduler runs, and the Test route in the gated group")),
     ("core/src/anomaly_detection.rs", "execute_anomaly_query", Caller::Background("anomaly detection runs")),
     ("core/src/anomaly_detection/explore_state.rs", "search_hits", Caller::Exempt("the detector's own scored points for its explore state; its route stays open")),
     ("core/src/autoobserve/ports.rs", "promql", Caller::Background("AutoObserve engine runs")),

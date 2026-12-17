@@ -67,6 +67,8 @@ impl From<AlertError> for Response {
         match &value {
             AlertError::InfraError(err) => MetaHttpResponse::internal_error(err),
             AlertError::CreateDefaultFolderError => MetaHttpResponse::internal_error(value),
+            AlertError::Suppression(e) if e.is_internal() => MetaHttpResponse::internal_error(value),
+            AlertError::Suppression(_) => MetaHttpResponse::bad_request(value),
             AlertError::AlertNameMissing
             | AlertError::AlertNameOfgaUnsupported
             | AlertError::AlertNameContainsForwardSlash

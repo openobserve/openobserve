@@ -22,7 +22,10 @@ use utoipa::ToSchema;
 use crate::{
     meta::{
         alerts::{
-            Operator, QueryCondition, TriggerCondition, level::AlertLevel, priority::AlertPriority,
+            Operator, QueryCondition, TriggerCondition,
+            level::AlertLevel,
+            priority::AlertPriority,
+            suppression::{Suppression, SuppressionRule},
         },
         stream::StreamType,
         triggers::{ScheduledTriggerData, Trigger},
@@ -182,6 +185,12 @@ pub struct Alert {
     /// Notify once per state change; enterprise only, other builds ignore it.
     #[serde(default)]
     pub suppress_repeats: bool,
+
+    /// Withholds the notification while its rule holds; enterprise only, other builds keep it
+    /// inert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Suppression>)]
+    pub suppression: Option<SuppressionRule>,
 }
 
 /// Accept a runbook link, or say why not.
@@ -239,6 +248,10 @@ impl MemorySize for Alert {
             + self.workflows.mem_size()
             + self.tags.mem_size()
             + std::mem::size_of::<Option<AlertPriority>>()
+            + self
+                .suppression
+                .as_ref()
+                .map_or(0, SuppressionRule::mem_size)
     }
 }
 
@@ -287,6 +300,7 @@ impl Default for Alert {
             warning_destinations: vec![],
             keep_firing_for: 0,
             suppress_repeats: false,
+            suppression: None,
         }
     }
 }
@@ -295,6 +309,13 @@ impl Alert {
     /// Whether repeat notifications are withheld; other builds than enterprise ignore the switch.
     pub fn suppresses_repeats(&self) -> bool {
         cfg!(feature = "enterprise") && self.suppress_repeats
+    }
+
+    /// The suppression rule this build evaluates; other builds than enterprise ignore it.
+    pub fn active_suppression(&self) -> Option<&SuppressionRule> {
+        self.suppression
+            .as_ref()
+            .filter(|_| cfg!(feature = "enterprise"))
     }
 
     /// Where a send at `level` goes: WARNING to `warning_destinations` when set, else
@@ -1320,6 +1341,37 @@ mod tests {
             ..Default::default()
         };
         assert!(!alert.suppresses_repeats());
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[test]
+    fn suppression_is_inert_outside_enterprise() {
+        let alert: Alert = serde_json::from_value(serde_json::json!({
+            "suppression": { "query": { "sql": "SELECT 1" } }
+        }))
+        .unwrap();
+        assert!(alert.suppression.is_some());
+        assert!(alert.active_suppression().is_none());
+    }
+
+    #[test]
+    fn an_alert_with_a_suppression_function_from_a_newer_build_still_loads() {
+        let rule = serde_json::json!({
+            "conditions": { "items": [{ "fn": "from_the_future", "args": {} }] }
+        });
+        let raw = serde_json::json!({ "name": "a", "org_id": "o", "suppression": rule });
+        let alert: Alert = serde_json::from_slice(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        let stored = alert.suppression.as_ref().unwrap();
+        assert_eq!(stored.parsed().unwrap_err().code(), "UnknownFunction");
+        assert_eq!(serde_json::to_value(&alert).unwrap()["suppression"], rule);
+        let without: Alert = serde_json::from_value(serde_json::json!({ "name": "a" })).unwrap();
+        assert!(without.suppression.is_none());
+        assert!(
+            serde_json::to_value(&without)
+                .unwrap()
+                .get("suppression")
+                .is_none()
+        );
     }
 
     #[test]

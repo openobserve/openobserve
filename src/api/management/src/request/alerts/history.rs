@@ -58,7 +58,7 @@ const LIKE_PREDICATE_MAX_IDS: usize = 20;
 const MAX_END_TIME_MICROS: i64 = 253_402_300_799_999_999;
 
 /// Read after [HISTORY_COLUMNS], each only once the stream has it.
-const ALERT_HISTORY_COLUMNS: [&str; 19] = [
+const ALERT_HISTORY_COLUMNS: [&str; 20] = [
     "level",
     "actual_value",
     "threshold_value",
@@ -77,6 +77,7 @@ const ALERT_HISTORY_COLUMNS: [&str; 19] = [
     "ack_source",
     "taken_over_from",
     "repeat_suppressed",
+    "suppressed_by",
     "success_response",
 ];
 
@@ -190,6 +191,9 @@ pub struct AlertHistoryEntry {
     /// `suppress_repeats` withheld this run because it repeated the last delivered state.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repeat_suppressed: Option<bool>,
+    /// JSON text of the record the alert's suppression rule left when it withheld this run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppressed_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -506,6 +510,7 @@ pub async fn get_alert_history(
                     ack_source: None,
                     taken_over_from: None,
                     repeat_suppressed: None,
+                    suppressed_by: None,
                 }
             })
             .collect();
@@ -859,6 +864,7 @@ pub async fn get_alert_history(
             ack_source: hit_text(&hit, "ack_source"),
             taken_over_from: hit_text(&hit, "taken_over_from"),
             repeat_suppressed: hit.get("repeat_suppressed").and_then(|v| v.as_bool()),
+            suppressed_by: hit_text(&hit, "suppressed_by"),
         });
     }
 
@@ -1559,6 +1565,7 @@ mod tests {
             ack_source: None,
             taken_over_from: None,
             repeat_suppressed: None,
+            suppressed_by: None,
         };
 
         assert_eq!(entry.alert_name, "test_alert");
@@ -1621,6 +1628,7 @@ mod tests {
             ack_source: None,
             taken_over_from: None,
             repeat_suppressed: None,
+            suppressed_by: None,
         };
 
         let response = AlertHistoryResponse {
@@ -1672,6 +1680,7 @@ mod tests {
             ack_source: None,
             taken_over_from: None,
             repeat_suppressed: None,
+            suppressed_by: None,
         };
 
         assert_eq!(entry.status, "error");
@@ -1824,6 +1833,7 @@ mod tests {
             ack_source: None,
             taken_over_from: None,
             repeat_suppressed: None,
+            suppressed_by: None,
         };
 
         let json = serde_json::to_string(&entry).unwrap();
@@ -1871,6 +1881,7 @@ mod tests {
             ack_source: None,
             taken_over_from: None,
             repeat_suppressed: None,
+            suppressed_by: None,
         };
 
         let response = AlertHistoryResponse {
@@ -1925,6 +1936,7 @@ mod tests {
             ack_source: None,
             taken_over_from: None,
             repeat_suppressed: None,
+            suppressed_by: None,
         };
         let json = serde_json::to_value(&entry).unwrap();
         let obj = json.as_object().unwrap();
@@ -1969,6 +1981,7 @@ mod tests {
             ack_source: None,
             taken_over_from: None,
             repeat_suppressed: None,
+            suppressed_by: None,
         };
         let json = serde_json::to_value(&entry).unwrap();
         let obj = json.as_object().unwrap();
@@ -2127,6 +2140,17 @@ mod tests {
         assert!(!history_columns(&Schema::new(fields.clone())).contains("repeat_suppressed"));
         fields.push(Field::new("repeat_suppressed", DataType::Boolean, true));
         assert!(history_columns(&Schema::new(fields)).ends_with(", repeat_suppressed"));
+    }
+
+    #[test]
+    fn the_suppressed_by_column_is_read_once_the_stream_has_it() {
+        let mut fields: Vec<Field> = HISTORY_COLUMNS
+            .into_iter()
+            .map(|name| Field::new(name, DataType::Utf8, true))
+            .collect();
+        assert!(!history_columns(&Schema::new(fields.clone())).contains("suppressed_by"));
+        fields.push(Field::new("suppressed_by", DataType::Utf8, true));
+        assert!(history_columns(&Schema::new(fields)).ends_with(", suppressed_by"));
     }
 
     #[test]

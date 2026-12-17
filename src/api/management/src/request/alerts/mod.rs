@@ -103,6 +103,7 @@ pub mod mute;
 pub mod rca_runs_org;
 #[cfg(feature = "cloud")]
 pub mod slack_oauth;
+pub mod suppression;
 pub mod templates;
 
 /// Save warning for an alert that keeps a workflow the license does not grant.
@@ -245,13 +246,13 @@ async fn save_warnings(
         .oncall_team
         .as_deref()
         .is_some_and(|t| !t.trim().is_empty());
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
     let mut warnings = locked_target_warnings(
         !alert.workflows.is_empty(),
         has_oncall_team,
         workflows_locked,
         oncall_locked,
     );
+    warnings.extend(openobserve_core::alerts::suppression::save_warnings(alert));
     #[cfg(feature = "enterprise")]
     {
         if has_oncall_team {
@@ -711,7 +712,19 @@ async fn guard_alert_create(
     let prepared = alert::validate_save(org_id, Some(folder_id), alert, true, overwrite)
         .await
         .map_err(Response::from)?;
-    guard_write(org_id, user_id, &alert_sources(org_id, &prepared)).await
+    guard_write(org_id, user_id, &alert_sources(org_id, &prepared)).await?;
+    guard_suppression(org_id, user_id, &prepared).await
+}
+
+/// The referenced alerts and folders of a rule the save accepted must be readable by the saver.
+#[cfg(feature = "enterprise")]
+async fn guard_suppression(org_id: &str, user_id: &str, alert: &MetaAlert) -> Result<(), Response> {
+    match alert.suppression.as_ref().map(|stored| stored.parsed()) {
+        Some(Ok(rule)) => {
+            suppression::guard_references(org_id, user_id, rule, alert.stream_type).await
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1069,6 +1082,8 @@ fn composite_list_item(
         ack: None,
         leases: vec![],
         incident: None,
+        has_suppression: false,
+        suppression_summary: None,
         downtime_dimensions: Default::default(),
         context_attributes: None,
     })
@@ -2719,6 +2734,10 @@ pub async fn update_alert(
                 if let Err(resp) = guard_write(&org_id, &user_email.user_id, &sources).await {
                     return resp;
                 }
+                if let Err(resp) = guard_suppression(&org_id, &user_email.user_id, &prepared).await
+                {
+                    return resp;
+                }
             }
             // not an alert: the anomaly fallback guards its own stored config
             Err(AlertError::AlertNotFound) => {
@@ -3896,6 +3915,7 @@ pub async fn list_alerts(
     }
     crate::models::alerts::responses::fill_active_downtimes(&org_id, &mut list).await;
     crate::models::alerts::responses::fill_active_leases(&org_id, &mut list).await;
+    crate::models::alerts::responses::fill_suppression_summaries(&mut list).await;
 
     // Feature-scoped fields: keep destinations/template off the default list path
     // (bytes + module-scoped names) unless the dependency view explicitly opted in.

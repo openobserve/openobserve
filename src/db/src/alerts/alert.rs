@@ -887,6 +887,7 @@ mod tests {
             warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
+            suppression: None,
         }
     }
 

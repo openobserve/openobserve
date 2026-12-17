@@ -125,6 +125,10 @@ pub async fn get_with<C: sea_orm::ConnectionTrait>(
     )
 }
 
+/// Ids per statement: the bind-parameter limit is per statement, so a large batch is read as one
+/// query per chunk.
+const ALERT_ID_CHUNK: usize = 500;
+
 /// Fetch the rollup rows for a batch of alerts — what the alert list needs.
 /// One query, not N.
 pub async fn get_rollups(alert_ids: &[String]) -> Result<Vec<AlertState>, errors::Error> {
@@ -132,14 +136,16 @@ pub async fn get_rollups(alert_ids: &[String]) -> Result<Vec<AlertState>, errors
         return Ok(vec![]);
     }
     let client = get_orm_client_ro().await;
-    Ok(alert_states::Entity::find()
-        .filter(alert_states::Column::AlertId.is_in(alert_ids.to_vec()))
-        .filter(alert_states::Column::GroupKey.eq(ROLLUP_GROUP_KEY))
-        .all(client)
-        .await?
-        .into_iter()
-        .map(Into::into)
-        .collect())
+    let mut rollups = Vec::with_capacity(alert_ids.len());
+    for chunk in alert_ids.chunks(ALERT_ID_CHUNK) {
+        let rows = alert_states::Entity::find()
+            .filter(alert_states::Column::AlertId.is_in(chunk.iter().cloned()))
+            .filter(alert_states::Column::GroupKey.eq(ROLLUP_GROUP_KEY))
+            .all(client)
+            .await?;
+        rollups.extend(rows.into_iter().map(Into::into));
+    }
+    Ok(rollups)
 }
 
 /// Records on the rollup row which downtime suppressed the latest firing run, or clears it.
@@ -249,6 +255,114 @@ pub async fn last_downtime_ids_with<C: sea_orm::ConnectionTrait>(
         .await?
         .into_iter()
         .filter_map(|m| m.last_downtime_id.map(|id| (m.alert_id, id)))
+        .collect())
+}
+
+/// Records on the rollup row why the alert's suppression rule withheld the latest firing run.
+pub async fn set_last_suppression(
+    alert_id: &str,
+    summary: Option<&str>,
+) -> Result<u64, errors::Error> {
+    let client = get_orm_client_rw().await;
+    set_last_suppression_with(client, alert_id, summary).await
+}
+
+/// [`set_last_suppression`] against a caller-supplied connection; a clear skips rows without one.
+pub async fn set_last_suppression_with<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    alert_id: &str,
+    summary: Option<&str>,
+) -> Result<u64, errors::Error> {
+    let mut update = alert_states::Entity::update_many()
+        .col_expr(
+            alert_states::Column::LastSuppression,
+            sea_orm::sea_query::Expr::value(summary.map(str::to_string)),
+        )
+        .filter(alert_states::Column::AlertId.eq(alert_id))
+        .filter(alert_states::Column::GroupKey.eq(ROLLUP_GROUP_KEY));
+    if summary.is_none() {
+        update = update.filter(alert_states::Column::LastSuppression.is_not_null());
+    }
+    Ok(update.exec(conn).await?.rows_affected)
+}
+
+/// `alert_id -> last_suppression` for the alerts of a list page that carry one.
+pub async fn last_suppressions(
+    alert_ids: &[String],
+) -> Result<std::collections::HashMap<String, String>, errors::Error> {
+    let client = get_orm_client_ro().await;
+    last_suppressions_with(client, alert_ids).await
+}
+
+/// [`last_suppressions`] against a caller-supplied connection.
+pub async fn last_suppressions_with<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    alert_ids: &[String],
+) -> Result<std::collections::HashMap<String, String>, errors::Error> {
+    if alert_ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut found = std::collections::HashMap::new();
+    for chunk in alert_ids.chunks(ALERT_ID_CHUNK) {
+        let rows = alert_states::Entity::find()
+            .select_only()
+            .column(alert_states::Column::AlertId)
+            .column(alert_states::Column::LastSuppression)
+            .filter(alert_states::Column::AlertId.is_in(chunk.iter().cloned()))
+            .filter(alert_states::Column::GroupKey.eq(ROLLUP_GROUP_KEY))
+            .filter(alert_states::Column::LastSuppression.is_not_null())
+            .into_tuple::<(String, String)>()
+            .all(conn)
+            .await?;
+        found.extend(rows);
+    }
+    Ok(found)
+}
+
+/// What a suppression condition reads of a referenced alert's rollup row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SuppressionRefState {
+    pub alert_id: String,
+    pub last_outcome: Option<RunOutcome>,
+    pub last_outcome_at: Option<i64>,
+    /// The alert's own suppression rule held its latest run back.
+    pub held_by_rule: bool,
+}
+
+/// `(alert_id, last_outcome, last_outcome_at, last_suppression)`.
+type RefStateRow = (String, Option<i32>, Option<i64>, Option<String>);
+
+/// [`SuppressionRefState`] for each alert among `alert_ids` that has a rollup row, in one query.
+pub async fn suppression_ref_states_with<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    alert_ids: &[String],
+) -> Result<Vec<SuppressionRefState>, errors::Error> {
+    if alert_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut rows: Vec<RefStateRow> = Vec::new();
+    for chunk in alert_ids.chunks(ALERT_ID_CHUNK) {
+        let part: Vec<RefStateRow> = alert_states::Entity::find()
+            .select_only()
+            .column(alert_states::Column::AlertId)
+            .column(alert_states::Column::LastOutcome)
+            .column(alert_states::Column::LastOutcomeAt)
+            .column(alert_states::Column::LastSuppression)
+            .filter(alert_states::Column::AlertId.is_in(chunk.iter().cloned()))
+            .filter(alert_states::Column::GroupKey.eq(ROLLUP_GROUP_KEY))
+            .into_tuple()
+            .all(conn)
+            .await?;
+        rows.extend(part);
+    }
+    Ok(rows
+        .into_iter()
+        .map(|(alert_id, outcome, at, held)| SuppressionRefState {
+            alert_id,
+            last_outcome: outcome.and_then(RunOutcome::from_i32),
+            last_outcome_at: at,
+            held_by_rule: held.is_some(),
+        })
         .collect())
 }
 
@@ -1110,6 +1224,7 @@ where
         episode_incident_id: Set(state.episode_incident_id.clone()),
         recovering_since: Set(state.recovering_since),
         last_downtime_id: sea_orm::ActiveValue::NotSet,
+        last_suppression: sea_orm::ActiveValue::NotSet,
         firing_started_at: Set(state.firing_started_at),
         group_label_set: Set(state
             .group_label_set
@@ -1560,6 +1675,7 @@ mod tests {
             recovering_since: None,
             group_label_set: None,
             last_downtime_id: None,
+            last_suppression: None,
             firing_started_at: None,
         }
     }
@@ -1947,6 +2063,77 @@ mod tests {
             .await
             .unwrap();
         assert!(last_downtime_ids_with(&db, &ids).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn last_suppression_is_kept_by_state_writes_and_cleared_on_demand() {
+        let db = db().await;
+        persist_with(&db, &update_for("alert-1", ROLLUP_GROUP_KEY, 1_000), None)
+            .await
+            .unwrap();
+        let ids = vec!["alert-1".to_string(), "alert-2".to_string()];
+        assert_eq!(
+            set_last_suppression_with(&db, "alert-1", Some("Suppressed: x"))
+                .await
+                .unwrap(),
+            1
+        );
+        persist_with(&db, &update_for("alert-1", ROLLUP_GROUP_KEY, 2_000), None)
+            .await
+            .unwrap();
+        let found = last_suppressions_with(&db, &ids).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["alert-1"], "Suppressed: x");
+
+        assert_eq!(
+            set_last_suppression_with(&db, "alert-1", None)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            set_last_suppression_with(&db, "alert-1", None)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(last_suppressions_with(&db, &ids).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn suppression_ref_states_read_the_own_rule_hold_across_chunks() {
+        let db = db().await;
+        persist_with(&db, &update_for("alert-1", ROLLUP_GROUP_KEY, 1_000), None)
+            .await
+            .unwrap();
+        persist_with(&db, &update_for("alert-2", ROLLUP_GROUP_KEY, 1_000), None)
+            .await
+            .unwrap();
+        set_last_suppression_with(&db, "alert-1", Some("Suppressed: x"))
+            .await
+            .unwrap();
+        // More ids than SQLite binds in one statement (32766): one IN list over all of them fails,
+        // so only a query per chunk can read them. The two real ids sit in different chunks.
+        let mut ids: Vec<String> = (0..40_000).map(|i| format!("missing-{i}")).collect();
+        ids[0] = "alert-1".to_string();
+        ids[ALERT_ID_CHUNK + 1] = "alert-2".to_string();
+        let one_statement = alert_states::Entity::find()
+            .filter(alert_states::Column::AlertId.is_in(ids.iter().cloned()))
+            .all(&db)
+            .await;
+        assert!(
+            one_statement.is_err(),
+            "the bind limit no longer bites this test"
+        );
+        let mut got = suppression_ref_states_with(&db, &ids).await.unwrap();
+        got.sort_by(|a, b| a.alert_id.cmp(&b.alert_id));
+        let held: Vec<(&str, bool)> = got
+            .iter()
+            .map(|s| (s.alert_id.as_str(), s.held_by_rule))
+            .collect();
+        assert_eq!(held, [("alert-1", true), ("alert-2", false)]);
+        assert!(got.iter().all(|s| s.last_outcome.is_some()));
+        assert_eq!(last_suppressions_with(&db, &ids).await.unwrap().len(), 1);
     }
 
     /// ...and on the group. One evaluation writes every group's transition at

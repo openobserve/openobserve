@@ -179,6 +179,18 @@ pub fn alert_sources(org_id: &str, alert: &Alert) -> Vec<QuerySource> {
         alert.stream_type,
         &alert.query_condition,
     ));
+    let suppression_sql = alert
+        .suppression
+        .as_ref()
+        .and_then(|stored| stored.parsed().ok())
+        .and_then(|rule| rule.sql());
+    if let Some(sql) = suppression_sql {
+        sources.push(QuerySource::Sql {
+            org_id: org_id.to_string(),
+            sql: sql.to_string(),
+            default_type: alert.stream_type,
+        });
+    }
     sources
 }
 
@@ -1469,6 +1481,21 @@ mod tests {
         assert_eq!(
             resolved_names(&alert_sources("o1", &alert)),
             vec!["o1/logs/app", "o1/logs/audit", "o1/metrics/cpu"]
+        );
+    }
+
+    #[test]
+    fn alert_reads_the_streams_of_its_suppression_query() {
+        let mut alert = alert(QueryType::Custom);
+        alert.suppression = Some(
+            config::utils::json::from_str(
+                r#"{"query":{"sql":"SELECT 1 FROM deploys JOIN \"metrics\".up ON true"}}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            resolved_names(&alert_sources("o1", &alert)),
+            vec!["o1/logs/app", "o1/logs/deploys", "o1/metrics/up"]
         );
     }
 

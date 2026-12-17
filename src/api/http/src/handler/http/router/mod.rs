@@ -2471,6 +2471,7 @@ fn service_route_table() -> Router {
         // Alerts (v2)
         .route("/v2/{org_id}/alerts", get(alerts::list_alerts).post(alerts::create_alert))
         .route("/v2/{org_id}/alerts/composites/validate", post(alerts::validate_composite_alert))
+        .route("/v2/{org_id}/alerts/suppression/functions", get(alerts::suppression::list_suppression_functions))
         .route("/v2/{org_id}/alerts/{alert_id}/composite-references", get(alerts::get_composite_references))
         .route("/v2/{org_id}/alerts/{alert_id}/composite-timeline", get(alerts::get_composite_timeline))
         .route("/v2/{org_id}/alerts/{alert_id}", get(alerts::get_alert).put(alerts::update_alert).delete(alerts::delete_alert))
@@ -3558,6 +3559,7 @@ fn search_routes_with(llm_eval: bool) -> Router {
         // A manual trigger of an anomaly alert runs detection now, and a retrain trains now.
         .route("/v2/{org_id}/alerts/{alert_id}/trigger", patch(alerts::trigger_alert))
         .route("/v2/{org_id}/alerts/evaluate", post(alerts::evaluate::evaluate_alert))
+        .route("/v2/{org_id}/alerts/suppression/evaluate", post(alerts::suppression::evaluate_suppression))
         .route("/v2/{org_id}/alerts/{alert_id}/retrain", patch(alerts::retrain_alert))
 
         // Both builds register these so OSS answers 403, not 404; OFGA keys on this path segment.
