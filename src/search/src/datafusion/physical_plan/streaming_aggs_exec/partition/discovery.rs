@@ -46,18 +46,31 @@ pub async fn discover_cache_files(
     query_end: i64,
     query_interval: Interval,
 ) -> Vec<CacheEntry> {
-    // The disk cache root carries the bucket prefix, so the directory is not under data_cache_dir.
-    let dir = format!(
-        "{}{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}",
-        disk::get_dir().await
-    );
-    let Ok(mut read_dir) = tokio::fs::read_dir(&dir).await else {
+    // The disk cache root carries the bucket prefix; the reader resolves it without a bucket lock.
+    let Some(dir) = disk::get_file_path(&format!("{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}"))
+    else {
         return Vec::new();
+    };
+    let mut read_dir = match tokio::fs::read_dir(&dir).await {
+        Ok(read_dir) => read_dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            log::warn!("streaming aggregation discovery failed to list {dir}: {e}");
+            return Vec::new();
+        }
     };
 
     let mut entries = Vec::new();
     // Names only: a file renamed or deleted mid-scan must not fail the whole scan.
-    while let Ok(Some(file)) = read_dir.next_entry().await {
+    loop {
+        let file = match read_dir.next_entry().await {
+            Ok(Some(file)) => file,
+            Ok(None) => break,
+            Err(e) => {
+                log::warn!("streaming aggregation discovery stopped listing {dir}: {e}");
+                break;
+            }
+        };
         let file_name = file.file_name();
         // A `_tmp` file belongs to one running query.
         let Some(name) = file_name.to_str().filter(|name| !name.contains("_tmp")) else {
