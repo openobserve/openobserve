@@ -42243,6 +42243,8 @@
       "lastRun": "Last run finished {time}, took {took}, covered {covered} of {total} streams.",
       "storedNote": "Results are stored in this organization's own streams. The Advisor sends no notification and changes nothing by itself.",
       "rulesHeading": "How findings are decided",
+      "patternRuleLabel": "Log pattern",
+      "patternRule": "Logs. The 20 largest groups in the sampled full-text-search field holding the most text. Listed when its condition matches all of its own sampled rows, and other rows are at most 5% of its matches",
       "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding."
     },
     "rule": {
