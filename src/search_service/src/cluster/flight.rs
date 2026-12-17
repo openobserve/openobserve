@@ -29,7 +29,7 @@ use config::{
         sql::TableReferenceExt,
         stream::{QueryPartitionStrategy, StreamType},
     },
-    utils::{json, time::now_micros, took_watcher::TookWatcher},
+    utils::{json, time::now_micros},
 };
 use datafusion::{
     common::TableReference,
@@ -75,15 +75,15 @@ pub async fn search(
     mut req: Request,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
-    let mut took_watch = TookWatcher::new();
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(req.timeout as u64);
     log::info!("[trace_id {trace_id}] flight->search: start {sql}");
 
-    let (file_lists, file_stats) = load_file_lists(trace_id, &sql, &mut took_watch).await?;
-    let (nodes, role_group) = leader_nodes(trace_id, &sql, &req, &mut took_watch).await?;
+    let (file_lists, file_stats) = load_file_lists(trace_id, &sql).await?;
+    let (nodes, role_group) = leader_nodes(trace_id, &sql, &req).await?;
 
     let files = file_lists.values().flatten().collect::<Vec<_>>();
-    let admission =
-        Admission::acquire(query_tracker, &mut req, &mut took_watch, &nodes, &files).await?;
+    let admission = Admission::acquire(query_tracker, &mut req, deadline, &nodes, &files).await?;
 
     let assigned = assign_files(trace_id, file_lists, &nodes, role_group).await?;
     report_file_stats(query_tracker, &file_stats);
@@ -98,8 +98,10 @@ pub async fn search(
     let mut res = execute(req, sql, nodes.into_arc_vec(), assigned, abort).await?;
 
     log::info!(
-        "[trace_id {trace_id}] flight->search: search finished, {}",
-        took_watch.get_summary()
+        "[trace_id {trace_id}] flight->search: search finished, total: {} ms, file list: {} ms, wait in queue: {} ms",
+        start.elapsed().as_millis(),
+        file_stats.file_list_took,
+        admission.waited,
     );
     res.scan_stats.file_list_took += file_stats.file_list_took;
     res.wait_in_queue = admission.waited;
@@ -343,8 +345,8 @@ pub async fn get_file_id_lists(
 async fn load_file_lists(
     trace_id: &str,
     sql: &Sql,
-    took_watch: &mut TookWatcher,
 ) -> Result<(HashMap<TableReference, Vec<FileId>>, ScanStats)> {
+    let start = Instant::now();
     let file_lists = get_file_id_lists(
         trace_id,
         &sql.org_id,
@@ -355,7 +357,7 @@ async fn load_file_lists(
     .await?;
     let files = file_lists.values().flatten().collect::<Vec<_>>();
     let records = files.iter().map(|f| f.records).sum::<i64>();
-    let took = took_watch.record_split("get_file_list").as_millis() as usize;
+    let took = start.elapsed().as_millis() as usize;
     let stats = ScanStats {
         files: files.len() as i64,
         original_size: files.iter().map(|f| f.original_size).sum(),
@@ -390,8 +392,8 @@ async fn leader_nodes(
     trace_id: &str,
     sql: &Sql,
     req: &Request,
-    took_watch: &mut TookWatcher,
 ) -> Result<(Vec<Node>, Option<RoleGroup>)> {
+    let start = Instant::now();
     let is_local_mode = req.local_mode.unwrap_or_default();
     let role_group = if is_local_mode {
         None
@@ -429,7 +431,7 @@ async fn leader_nodes(
                 .node_name(LOCAL_NODE.name.clone())
                 .component("flight:leader get nodes".to_string())
                 .search_role("leader".to_string())
-                .duration(took_watch.record_split("get_nodes").as_millis() as usize)
+                .duration(start.elapsed().as_millis() as usize)
                 .desc(format!("get nodes num: {}", nodes.len()))
                 .build()
         )

@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use config::{
     cluster::LOCAL_NODE,
@@ -70,7 +73,7 @@ pub async fn search(
     DeferredLock,
     ScanStats,
 )> {
-    let mut took_watch = config::utils::took_watcher::TookWatcher::new();
+    let start = Instant::now();
 
     let cfg = config::get_config();
     let mut req: Request = (*flight_request).clone().into();
@@ -122,7 +125,7 @@ pub async fn search(
     let file_id_list_vec = file_id_list.iter().collect::<Vec<_>>();
     let file_id_list_num = file_id_list_vec.len();
 
-    let file_id_list_took = took_watch.record_split("get_file_list").as_millis() as usize;
+    let file_id_list_took = start.elapsed().as_millis() as usize;
     log::info!(
         "{}",
         search_inspector_fields(
@@ -200,7 +203,7 @@ pub async fn search(
     let _lock = crate::work_group::acquire_work_group_lock(
         query_tracker,
         &req,
-        &mut took_watch,
+        start + Duration::from_secs(req.timeout as u64),
         "super_cluster_follower",
         &nodes,
         &file_id_list_vec,
