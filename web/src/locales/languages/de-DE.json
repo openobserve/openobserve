@@ -13482,6 +13482,7 @@
       "createFailed": "Alarm - {index}: Erstellung von \"{name}\" fehlgeschlagen --> \n Grund: {reason}",
       "unknownError": "Unbekannter Fehler",
       "jsonStringEmpty": "JSON-String ist leer",
+      "nothingToImport": "Wählen Sie eine gültige JSON-Datei aus oder fügen Sie JSON zum Importieren ein",
       "invalidJsonFormat": "Ungültiges JSON-Format",
       "invalidSemanticGroupFormat": "Ungültiges Format der semantischen Gruppe",
       "v2ConditionFieldsRequired": "Alarm - {index}: Die V2-Bedingung muss Spalte, Operator und Wert enthalten.",

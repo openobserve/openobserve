@@ -13482,6 +13482,7 @@
       "createFailed": "Uyarı - {index}: \"{name}\" oluşturma başarısız oldu --> \n Neden: {reason}",
       "unknownError": "Bilinmeyen Hata",
       "jsonStringEmpty": "JSON dizesi boş",
+      "nothingToImport": "İçe aktarmak için geçerli bir JSON dosyası seçin veya JSON yapıştırın",
       "invalidJsonFormat": "Geçersiz JSON biçimi",
       "invalidSemanticGroupFormat": "Geçersiz anlamsal grup biçimi",
       "v2ConditionFieldsRequired": "Uyarı - {index}: V2 koşulu sütun, operatör ve değer içermelidir.",

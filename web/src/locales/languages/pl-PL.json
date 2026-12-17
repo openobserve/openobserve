@@ -13482,6 +13482,7 @@
       "createFailed": "Alert - {index}: Tworzenie \"{name}\" nie powiodło się --> \n Powód: {reason}",
       "unknownError": "Nieznany błąd",
       "jsonStringEmpty": "Ciąg JSON jest pusty.",
+      "nothingToImport": "Wybierz prawidłowy plik JSON lub wklej JSON do zaimportowania",
       "invalidJsonFormat": "Nieprawidłowy format JSON.",
       "invalidSemanticGroupFormat": "Nieprawidłowy format grupy semantycznej.",
       "v2ConditionFieldsRequired": "Alert - {index}: Warunek V2 musi zawierać kolumnę, operator i wartość.",
