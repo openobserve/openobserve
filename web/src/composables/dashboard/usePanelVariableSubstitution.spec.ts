@@ -359,6 +359,19 @@ describe("replaceQueryValue", () => {
     expect(query).toBe("SELECT * WHERE msg LIKE '%C:\\temp\\%'");
   });
 
+  it("puts the author's LIKE pattern in parentheses when its value is written in pieces", () => {
+    const inst = makeInstWithVar("tb", "C:\\logs\\", false);
+    const { query } = inst.replaceQueryValue(
+      "SELECT * WHERE path LIKE '%$tb' AND path != '$tb'",
+      0,
+      300_000_000,
+      "sql",
+    );
+    expect(query).toBe(
+      "SELECT * WHERE path LIKE ('%C:\\logs' || chr(92) || '') AND path != 'C:\\logs' || chr(92) || ''",
+    );
+  });
+
   // `=~"$host_name"` is a regex alternation, so a comma join would match nothing —
   // this is what keeps the host_metrics dashboard working for 2+ selected hosts.
   it("pipe-joins a multi-select variable for promql regex matching", () => {

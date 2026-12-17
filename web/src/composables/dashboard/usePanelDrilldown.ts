@@ -26,7 +26,9 @@ import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
 import {
   formatDateVariable,
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
+  type VariablePlaceholder,
 } from "@/utils/dashboard/variables/variablesUtils";
 import searchService from "@/services/search";
 import { isCrossLinkingEnabledForStream, supportsResultSchema } from "@/utils/crossLinking";
@@ -664,7 +666,7 @@ export function usePanelDrilldown({
       if (!variablesByName.has(variable.name)) variablesByName.set(variable.name, variable);
     });
 
-    return replaceVariablePlaceholders(query, variablesByName.keys(), ({ name, format, sides }) => {
+    const resolve = ({ name, format, sides }: VariablePlaceholder) => {
       const variable = variablesByName.get(name);
 
       if (!Array.isArray(variable.value)) {
@@ -691,7 +693,10 @@ export function usePanelDrilldown({
         default:
           return queryType === "sql" ? singleQuoted : variable.value.join("|");
       }
-    });
+    };
+    return queryType === "promql"
+      ? replaceVariablePlaceholders(query, variablesByName.keys(), resolve)
+      : replaceSqlVariablePlaceholders(query, variablesByName.keys(), resolve);
   };
 
   const constructLogsUrl = (

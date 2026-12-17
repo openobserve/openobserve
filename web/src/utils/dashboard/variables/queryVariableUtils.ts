@@ -35,8 +35,10 @@ import type {
 import type { SqlLabel, SqlLabelGroup } from "@/utils/query/sqlUtils";
 import {
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
   type VariableFormat,
+  type VariablePlaceholder,
 } from "./variablesUtils";
 
 export type QueryVariableLanguage = "sql" | "promql";
@@ -593,24 +595,23 @@ export const substituteQueryVariables = (
   }
 
   const text = normalizeVariableSyntax(query);
-  return replaceVariablePlaceholders(
-    text,
-    byName.keys(),
-    ({ name, format, quoted, offset, sides }) => {
-      const variable = byName.get(name);
-      if (!variable || variable.isVariablePartialLoaded === false) return undefined;
-      const resolved = resolveQueryVariableValue(variable);
-      const isArray = Array.isArray(resolved);
-      const rawValues: unknown[] = isArray ? resolved : [resolved];
-      const values = rawValues
-        .filter((value) => value !== null && value !== undefined)
-        .map(stripCustomSuffix);
-      if (!values.length) return undefined;
-      return language === "promql"
-        ? formatPromValues(values, format, variable, promqlStringContextAt(text, offset))
-        : formatSqlValues(values, isArray, quoted, format, sides);
-    },
-  );
+  const resolve = ({ name, format, quoted, offset, sides }: VariablePlaceholder) => {
+    const variable = byName.get(name);
+    if (!variable || variable.isVariablePartialLoaded === false) return undefined;
+    const resolved = resolveQueryVariableValue(variable);
+    const isArray = Array.isArray(resolved);
+    const rawValues: unknown[] = isArray ? resolved : [resolved];
+    const values = rawValues
+      .filter((value) => value !== null && value !== undefined)
+      .map(stripCustomSuffix);
+    if (!values.length) return undefined;
+    return language === "promql"
+      ? formatPromValues(values, format, variable, promqlStringContextAt(text, offset))
+      : formatSqlValues(values, isArray, quoted, format, sides);
+  };
+  return language === "promql"
+    ? replaceVariablePlaceholders(text, byName.keys(), resolve)
+    : replaceSqlVariablePlaceholders(text, byName.keys(), resolve);
 };
 
 const toOptionText = (value: unknown): string | null => {

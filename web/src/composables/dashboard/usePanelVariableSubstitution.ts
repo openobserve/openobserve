@@ -28,8 +28,10 @@ import {
   getTimeInSecondsBasedOnUnit,
   getVariablesReferencedInQueries,
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
   type VariableFormat,
+  type VariablePlaceholder,
 } from "@/utils/dashboard/variables/variablesUtils";
 import { escapeSqlLiteral, type SqlLiteralSides } from "@/utils/queryUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
@@ -560,30 +562,31 @@ export const usePanelVariableSubstitution = ({
     };
 
     const text = query;
-    query = replaceVariablePlaceholders(
-      text,
-      [...fixedValues.keys(), ...dependentVariables.keys()],
-      ({ name, format, offset, sides }) => {
-        // fixed variables shadow a dashboard variable of the same name
-        if (fixedValues.has(name)) {
-          if (format) return undefined;
-          report("fixed", name, fixedValues.get(name));
-          return fixedValues.get(name);
-        }
+    const names = [...fixedValues.keys(), ...dependentVariables.keys()];
+    const resolve = ({ name, format, offset, sides }: VariablePlaceholder) => {
+      // fixed variables shadow a dashboard variable of the same name
+      if (fixedValues.has(name)) {
+        if (format) return undefined;
+        report("fixed", name, fixedValues.get(name));
+        return fixedValues.get(name);
+      }
 
-        const variable = dependentVariables.get(name);
-        const context = queryType === "promql" ? promqlStringContextAt(text, offset) : null;
-        const isScalar = !Array.isArray(variable.value);
-        report(
-          "variable",
-          name,
-          isScalar
-            ? (variable.value ?? SELECT_ALL_VALUE)
-            : formatPanelVariableValue(variable, format, queryType, null),
-        );
-        return formatPanelVariableValue(variable, format, queryType, context, sides);
-      },
-    );
+      const variable = dependentVariables.get(name);
+      const context = queryType === "promql" ? promqlStringContextAt(text, offset) : null;
+      const isScalar = !Array.isArray(variable.value);
+      report(
+        "variable",
+        name,
+        isScalar
+          ? (variable.value ?? SELECT_ALL_VALUE)
+          : formatPanelVariableValue(variable, format, queryType, null),
+      );
+      return formatPanelVariableValue(variable, format, queryType, context, sides);
+    };
+    query =
+      queryType === "promql"
+        ? replaceVariablePlaceholders(text, names, resolve)
+        : replaceSqlVariablePlaceholders(text, names, resolve);
 
     return { query, metadata };
   };

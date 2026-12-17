@@ -641,6 +641,13 @@ describe("substituteQueryVariables", () => {
     );
   });
 
+  it("puts the author's LIKE pattern in parentheses when a SQL value is written in pieces", () => {
+    const dir = [{ name: "dir", value: "C:\\logs\\", isVariablePartialLoaded: true }];
+    expect(substituteQueryVariables("path LIKE '%$dir' AND p = '$dir'", dir, "sql")).toBe(
+      "path LIKE ('%C:\\logs' || chr(92) || '') AND p = 'C:\\logs' || chr(92) || ''",
+    );
+  });
+
   it("expands a multi-select SQL value inside or outside quotes", () => {
     expect(substituteQueryVariables("region IN ($regions)", variables, "sql")).toBe(
       "region IN ('eu', 'us')",

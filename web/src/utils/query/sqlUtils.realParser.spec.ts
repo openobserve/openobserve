@@ -16,7 +16,10 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCondition } from "@/utils/dashboard/dashboardAutoQueryBuilder";
-import { replaceVariablePlaceholders } from "@/utils/dashboard/variables/variablesUtils";
+import {
+  replaceSqlVariablePlaceholders,
+  replaceVariablePlaceholders,
+} from "@/utils/dashboard/variables/variablesUtils";
 import { escapeSqlLiteral } from "@/utils/queryUtils";
 
 import {
@@ -231,6 +234,22 @@ describe("LIKE patterns written in pieces, with the real SQL parser", () => {
       conditions: [{ name: "msg", operator, value }],
     });
     expect(grouped).toContain(`"msg" ${like}`);
+  });
+
+  it.each([
+    ["path LIKE '%$v'", "C:\\logs\\", "path LIKE ('%C:\\logs' || chr(92) || '')"],
+    ["msg LIKE '%$v%'", "a''b", "msg LIKE ('%a''' || '''b%')"],
+    ["msg NOT LIKE '$v%'", "a\\'b", "msg NOT LIKE ('a' || chr(92) || '''b%')"],
+  ])("keeps the author's %s with %j when an ad-hoc filter is added", async (where, value, like) => {
+    const query = replaceSqlVariablePlaceholders(
+      `SELECT * FROM "logs" WHERE ${where}`,
+      ["v"],
+      ({ sides }) => escapeSqlLiteral(value, sides),
+    );
+    expect(query).toBe(`SELECT * FROM "logs" WHERE ${like}`);
+    const sql = await addLabelsToSQlQuery(query, [{ name: "env", operator: "=", value: "prod" }]);
+    expect(sql).toContain(like);
+    expect(sql).toContain(`"env" = 'prod'`);
   });
 
   it.each(cases)(
