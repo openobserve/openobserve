@@ -942,6 +942,35 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     );
   });
 
+  it("leads Connect to the missing client ID with its error, scrolling only the form", async () => {
+    const withTokenUrl = {
+      ...PAGERDUTY,
+      auth_options: [
+        { ...PAGERDUTY.auth_options[0], token_url: "https://idp.example/oauth/token" },
+      ],
+    };
+    // The test before adds the same preset, whose draft would otherwise be offered back.
+    localStorage.clear();
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [withTokenUrl] },
+    } as never);
+    const blocks: unknown[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: (options: ScrollIntoViewOptions) => blocks.push(options?.block),
+      configurable: true,
+    });
+    try {
+      const w = (wrapper = await mountForm({}, {}, { action: "add", preset: "pagerduty" }));
+      await w.find('[data-test="ai-toolset-refresh-tools"]').trigger("click");
+      await settle();
+      const clientId = w.find('[data-test="ai-toolset-client-id"]');
+      expect(document.activeElement).toBe(clientId.find("input").element);
+      expect(clientId.text()).toContain(en.aiToolset.oauth.clientIdRequired);
+      expect(blocks).toEqual(["nearest"]);
+    } finally {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
   it("never offers the authorization-code fields on a custom MCP", async () => {
     const w = (wrapper = await mountForm({}, {}, MCP_CREATE));
     expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(false);

@@ -15,7 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section class="flex min-h-0 flex-1 flex-col" data-test="ai-toolset-form">
+  <section
+    class="flex min-h-0 flex-1 flex-col [&_button]:scroll-mt-20 [&_input]:scroll-mt-20"
+    data-test="ai-toolset-form"
+  >
     <div
       v-if="editId && record.isPending.value"
       class="px-page-edge flex max-w-5xl flex-col gap-3 pt-3"
@@ -693,24 +696,25 @@ const formError = ref<I18nText | string>("");
 // Kept once the kept secrets were turned into fields, so the reason stays next to them.
 const forced = ref<ReenterReason | "refused" | null>(null);
 
+const schema = makeToolsetFormSchema(t as never, {
+  isTaken: (agent) => taken.value.has(agent),
+  editing: isEdit,
+  storedName: () => loaded.value?.name,
+  mergeSecrets: props.mergeSecrets,
+  missingSecretOk: (): boolean => {
+    const stored = loaded.value?.mcp;
+    const mcp = (form.state.values as ToolsetFormValues).mcp;
+    return (
+      needsCredentials.value &&
+      !!stored &&
+      sameUrl(mcp.url, stored.url) &&
+      sameUrl(mcp.auth.token_url, stored.auth.token_url)
+    );
+  },
+});
 const form = useOForm<ToolsetFormValues>({
   defaultValues: toolsetFormDefaults(),
-  schema: makeToolsetFormSchema(t as never, {
-    isTaken: (agent) => taken.value.has(agent),
-    editing: isEdit,
-    storedName: () => loaded.value?.name,
-    mergeSecrets: props.mergeSecrets,
-    missingSecretOk: (): boolean => {
-      const stored = loaded.value?.mcp;
-      const mcp = (form.state.values as ToolsetFormValues).mcp;
-      return (
-        needsCredentials.value &&
-        !!stored &&
-        sameUrl(mcp.url, stored.url) &&
-        sameUrl(mcp.auth.token_url, stored.auth.token_url)
-      );
-    },
-  }),
+  schema,
   onSubmit: save,
 });
 
@@ -1231,26 +1235,58 @@ const connectionAnchor = ref<HTMLElement | null>(null);
 const toolPickerAnchor = ref<HTMLElement | null>(null);
 const formErrorAnchor = ref<HTMLElement | null>(null);
 
-function focusConnection() {
-  if (!connectionAnchor.value) {
-    // A token method has no connection block; its first header input is what is missing.
-    document.querySelector<HTMLElement>('[data-test^="ai-toolset-header-"] input')?.focus();
+// The connection fields in the order they show, each with the wrapper it is rendered in.
+const CONNECTION_FIELDS = [
+  ["mcp.auth.authorize_url", "ai-toolset-authorize-url"],
+  ["mcp.auth.token_url", "ai-toolset-token-url"],
+  ["mcp.auth.client_id", "ai-toolset-client-id"],
+  ["mcp.auth.secret.value", "ai-toolset-client-secret"],
+] as const;
+
+/**
+ * `nearest` scrolls only the form's own pane; `start` also scrolls the app's root and shifts the whole page up.
+ * The jump is instant: the form re-renders its errors straight after, which stops a smooth scroll partway.
+ */
+function reveal(el: HTMLElement | null | undefined) {
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  el.scrollIntoView?.({ block: "nearest" });
+}
+
+async function focusConnection() {
+  const anchor = connectionAnchor.value;
+  if (!anchor) {
+    // A token method has no connection block; its first empty header input is what is missing.
+    const inputs = [
+      ...document.querySelectorAll<HTMLInputElement>('[data-test^="ai-toolset-header-"] input'),
+    ];
+    reveal(inputs.find((input) => !input.value) ?? inputs[0]);
     return;
   }
-  connectionAnchor.value.scrollIntoView?.({ block: "start", behavior: "smooth" });
-  // The redirect URI input is read-only, so an unconnected authorization-code toolset focuses Connect.
-  const first =
-    authCode.value && !connection.value
-      ? '[data-test="ai-toolset-oauth-connect"]'
-      : "input, button, textarea";
-  connectionAnchor.value?.querySelector<HTMLElement>(first)?.focus();
+  // Connect goes to the first field that has to change, which then shows why.
+  const issues = schema.safeParse(values.value).error?.issues ?? [];
+  const wrong = CONNECTION_FIELDS.find(([name]) =>
+    issues.some((issue) => issue.path.join(".") === name),
+  );
+  if (wrong) void form.validateField(wrong[0] as never, "submit");
+  // The errors this shows move the fields, so the scroll waits for them.
+  await nextTick();
+  const target = wrong
+    ? anchor.querySelector<HTMLElement>(`[data-test="${wrong[1]}"] input`)
+    : // The redirect URI input is read-only, so an unconnected authorization-code toolset focuses Connect.
+      anchor.querySelector<HTMLElement>(
+        authCode.value && !connection.value
+          ? '[data-test="ai-toolset-oauth-connect"]'
+          : "input, button, textarea",
+      );
+  reveal(target);
 }
 
 /** Half-typed credentials can't be listed with, so Connect leads back to them. */
 function connect() {
   if (readyToDiscover(values.value.mcp, connection.value ? loaded.value?.mcp : null))
     void tools.discover();
-  else focusConnection();
+  else void focusConnection();
 }
 
 /** Refetches the one record, so the connection state updates; unsaved edits stay in the form. */
