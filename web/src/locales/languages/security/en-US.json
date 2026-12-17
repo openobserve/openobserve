@@ -1773,6 +1773,7 @@
         "done": "Removed {indicator} | Removed {n} rows holding {indicator}",
         "failed": "Could not remove the indicator",
         "tooLarge": "{table} has {n} rows, more than this page can read, so it cannot be rewritten safely. Edit it on the Enrichment Tables page.",
+        "unverified": "{table} could not be read completely, so it cannot be rewritten safely. Try again, or edit it on the Enrichment Tables page.",
         "feedHint": "This list is refreshed from a feed; remove the indicator at the feed.",
         "notFound": "{indicator} is no longer in {table}; it may have been removed already."
       },
@@ -1812,6 +1813,7 @@
         "defaultSeverity": "Severity for rows without one",
         "append": "Add to the list instead of replacing it",
         "noIndicatorColumn": "The file has no indicator column",
+        "unreadList": "{table} could not be read, so nothing can be added to it yet. Reload the page and try again.",
         "noValidRows": "No row in the file is a recognised indicator",
         "feedTitle": "Subscribe to a feed",
         "feedSubtitle": "The server fetches the CSV in the background and keeps the list in step with it.",

@@ -39,6 +39,8 @@ const props = defineProps<{
   existingKeys: Record<string, string[]>;
   /** Stored columns per list; an append must use exactly these. */
   tableColumns: Record<string, string[]>;
+  /** Lists this page could not read, so their columns and indicators are unknown. */
+  unreadTables: string[];
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean]; saved: [table: string] }>();
 
@@ -75,6 +77,11 @@ async function onSubmit(value: IntelImportForm) {
           variant: "error",
           message: t("siem.intel.form.fileTooLarge", { max: MAX_IMPORT_BYTES / 1024 / 1024 }),
         });
+        return;
+      }
+      // An append needs the list's columns and current indicators, which an unread list lacks.
+      if (value.append && props.unreadTables.includes(table)) {
+        toast({ variant: "error", message: t("siem.intel.form.unreadList", { table }) });
         return;
       }
       const already = new Set(value.append ? (props.existingKeys[table] ?? []) : []);
