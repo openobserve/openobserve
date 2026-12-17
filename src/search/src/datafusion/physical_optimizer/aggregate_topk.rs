@@ -496,14 +496,13 @@ mod tests {
         let mut out = Vec::new();
         for topk in [true, false] {
             // A plan holds RepartitionExec state, so each run needs its own.
-            let plan = ctx
+            let mut plan = ctx
                 .sql(sql)
                 .await
                 .unwrap()
                 .create_physical_plan()
                 .await
                 .unwrap();
-            let mut plan = with_partial_reduce(plan);
             if topk {
                 plan = AggregateTopkRule::new(10)
                     .optimize(plan, &ConfigOptions::default())
