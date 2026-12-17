@@ -14,8 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::future::Future;
-#[cfg(not(feature = "enterprise"))]
-use std::future::pending;
 
 use config::meta::search::{ScanStats, SearchEventContext};
 use infra::errors::Result;
@@ -181,7 +179,7 @@ pub fn abort_signal(query_tracker: &QueryTracker) -> Result<impl Future<Output =
 /// Without enterprise a query cannot be cancelled, so the signal never fires.
 #[cfg(not(feature = "enterprise"))]
 pub fn abort_signal(_query_tracker: &QueryTracker) -> Result<impl Future<Output = ()> + Send> {
-    Ok(pending())
+    Ok(std::future::pending())
 }
 
 /// Adds the files a query reads to its status; without enterprise there is no status.
