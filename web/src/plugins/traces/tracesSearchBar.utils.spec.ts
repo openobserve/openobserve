@@ -8,13 +8,14 @@
 // value (no real change). Without filtering, that mount-replay emits
 // a `searchdata` signal and triggers a redundant search.
 
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import {
   isDatetimeChanged,
   tracesEditorIsStaged,
   tracesRunIsStaged,
   tracesRunSignature,
   tracesSearchRunSignature,
+  tracesSqlExportRows,
   tracesToolbarLayout,
 } from "./tracesSearchBar.utils";
 
@@ -283,6 +284,14 @@ describe("tracesRunIsStaged", () => {
     expect(tracesRunIsStaged(searchObj("service_name = 'a'", false), false)).toBe(false);
   });
 
+  it("is staged in SQL Mode even when auto-run is on, since edited SQL waits for Run", () => {
+    const obj = searchObj("service_name = 'a'", true);
+    obj.meta.sqlMode = true;
+    obj.meta.lastRunSignature = tracesSearchRunSignature(obj);
+    obj.data.datetime = { ...obj.data.datetime, relativeTimePeriod: "2d" };
+    expect(tracesRunIsStaged(obj, true)).toBe(true);
+  });
+
   it("is not staged before the first Run", () => {
     const obj = searchObj("service_name = 'b'", false);
     obj.meta.lastRunSignature = null;
@@ -353,5 +362,35 @@ describe("tracesEditorIsStaged", () => {
 
   it("is not staged before anything was applied", () => {
     expect(tracesEditorIsStaged(obj("a = 1", undefined))).toBe(false);
+  });
+});
+
+describe("tracesSqlExportRows", () => {
+  let parser: any;
+  beforeAll(async () => {
+    const mod = await import("@openobserve/node-sql-parser/build/datafusionsql");
+    parser = new mod.default.Parser();
+  });
+
+  it("keeps only the shown columns, in order, with the exact-ns end_time", () => {
+    const sql = `SELECT trace_id, service_name AS svc, duration, end_time FROM "shop_traces" LIMIT 5`;
+    const hits = [
+      {
+        _timestamp: 1,
+        trace_id: "t1",
+        svc: "api",
+        duration: 7,
+        end_time: Number("1764000000123604922"),
+        _end_time_ns: "1764000000123604922",
+      },
+    ];
+    expect(tracesSqlExportRows(hits, sql, parser)).toEqual([
+      { trace_id: "t1", svc: "api", duration: 7, end_time: "1764000000123604922" },
+    ]);
+  });
+
+  it("leaves whole-span rows to the span export", () => {
+    const hits = [{ trace_id: "t1", span_id: "s1", _timestamp: 1 }];
+    expect(tracesSqlExportRows(hits, `SELECT * FROM "a"`, parser)).toBeNull();
   });
 });

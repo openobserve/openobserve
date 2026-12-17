@@ -5,7 +5,7 @@
 // Failures tab is active. A third small query rolls failures up by scorer so
 // the Failures tab can show which scorer is the culprit.
 
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, getCurrentScope, onScopeDispose, ref, watch, type Ref } from "vue";
 import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import {
@@ -186,9 +186,13 @@ export function useEvalJobRuns(
   tableEnabled: Ref<boolean>,
   agentFilter?: Ref<AgentFilterSelection | null | undefined>,
 ) {
-  const { executeQuery } = useLLMStreamQuery();
+  const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
   const isLoadingKpis = ref(false);
   const isLoading = ref(false);
+  const lastRunAt = ref<number | null>(null);
+  // Only the latest read of each kind lands, so a slower earlier window never overwrites a newer one.
+  let kpiSeq = 0;
+  let tableSeq = 0;
   const kpis = ref<JobRunKpis>({ ...EMPTY_KPIS });
   const runs = ref<JobRunRow[]>([]);
   const failures = ref<JobRunRow[]>([]);
@@ -279,12 +283,15 @@ export function useEvalJobRuns(
   async function refreshKpis() {
     if (!jobId.value || !kpiSql.value) return;
     const { startUs, endUs } = dateWindow.value;
+    const mine = ++kpiSeq;
     isLoadingKpis.value = true;
     try {
       const kpiHits = await executeQuery(kpiSql.value, startUs, endUs, "traces").catch((err) => {
         console.warn("[JobRuns:kpis] failed", err);
         return [] as KpiRow[];
       });
+      if (mine !== kpiSeq) return;
+      lastRunAt.value = Date.now();
       const k = (kpiHits as KpiRow[])[0] ?? null;
       if (k) {
         const total = toNumber(k.total_runs) ?? 0;
@@ -299,13 +306,14 @@ export function useEvalJobRuns(
         kpis.value = { ...EMPTY_KPIS };
       }
     } finally {
-      isLoadingKpis.value = false;
+      if (mine === kpiSeq) isLoadingKpis.value = false;
     }
   }
 
   async function refreshTables() {
     if (!tableEnabled.value || !jobId.value) return;
     const { startUs, endUs } = dateWindow.value;
+    const mine = ++tableSeq;
     isLoading.value = true;
     try {
       const [runHits, failureHits] = await Promise.all([
@@ -322,17 +330,28 @@ export function useEvalJobRuns(
             })
           : Promise.resolve([] as RawRunRow[]),
       ]);
+      if (mine !== tableSeq) return;
 
       runs.value = (runHits as RawRunRow[]).map(mapRunRow);
       failures.value = (failureHits as RawRunRow[]).map(mapRunRow);
     } finally {
-      isLoading.value = false;
+      if (mine === tableSeq) isLoading.value = false;
     }
   }
 
   async function refresh() {
     await Promise.all([refreshKpis(), refreshTables()]);
   }
+
+  // Cancelled streams never settle, so the loads are dropped and the rows on screen stay.
+  function cancel() {
+    kpiSeq++;
+    tableSeq++;
+    cancelAll();
+    isLoadingKpis.value = false;
+    isLoading.value = false;
+  }
+  if (getCurrentScope()) onScopeDispose(cancel);
 
   // KPIs are eager — fire whenever jobId or window changes, regardless of tab.
   watch(
@@ -359,12 +378,14 @@ export function useEvalJobRuns(
   );
 
   return {
+    lastRunAt,
     isLoading,
     isLoadingKpis,
     kpis,
     runs,
     failures,
     refresh,
+    cancel,
     refreshKpis,
     refreshTables,
   };

@@ -1153,14 +1153,6 @@ mod tests {
                 );
             }
         }
-        // superseded by GetDbMonitoringQueryInsights, or a UI-only aggregate
-        for name in [
-            "GetDbMonitoringQueryPlans",
-            "GetDbMonitoringQueryServerMetrics",
-            "GetDbMonitoringBadges",
-        ] {
-            assert!(tools.iter().all(|tool| tool.name != name), "{name}");
-        }
         // User changes are opted out of MCP in every edition.
         assert!(tools.iter().all(|tool| tool.name != "UserUpdate"));
         for (name, fields) in [

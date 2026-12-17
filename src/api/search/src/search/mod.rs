@@ -150,7 +150,7 @@ pub mod utils;
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: MCP defaults agent_options.mode to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop.",
+            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: agent_options.mode defaults to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop; mode 'default' searches the whole range at once.",
             "category": "search",
             "pinned": true
         }))
@@ -176,7 +176,9 @@ pub async fn search(
     let use_partition_mode = req
         .agent_options
         .as_ref()
-        .is_some_and(|o| o.mode == AgentSearchMode::Partition);
+        .map(|o| o.mode)
+        .unwrap_or_default()
+        == AgentSearchMode::Partition;
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;

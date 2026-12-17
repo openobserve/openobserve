@@ -5,7 +5,6 @@
     :open="open"
     side="right"
     size="xl"
-    bleed
     :title="
       raw(row?.logicalId) || t('aiObservability.experiments.comparePage.rowDrawer.fallbackTitle')
     "
@@ -13,7 +12,7 @@
     data-test="ai-experiment-comparison-row"
     @update:open="$emit('update:open', $event)"
   >
-    <div class="min-h-0 flex-1 space-y-5 overflow-auto px-5 py-4">
+    <div class="flex flex-col gap-5">
       <!-- Input and Expected Output come from the dataset row, so they are the
            same on both sides — shown once instead of duplicated per column. -->
       <ContentBox

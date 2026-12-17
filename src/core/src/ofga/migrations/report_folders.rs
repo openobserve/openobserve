@@ -119,6 +119,7 @@ pub async fn migrate_report_folders<C: ConnectionTrait>(db: &C) -> Result<(), an
                     &mut tuples,
                 );
                 authorizer::authz::get_parent_tuple(
+                    &report.org,
                     "default",
                     report_folders_ofga_type,
                     &object,
@@ -245,6 +246,7 @@ pub async fn repair_report_parents<C: ConnectionTrait>(db: &C) -> Result<(), any
                     continue;
                 };
                 let (write, stale) = report_parent_fix(
+                    &report.org,
                     report_type,
                     folder_type,
                     &report.id,
@@ -270,6 +272,7 @@ pub async fn repair_report_parents<C: ConnectionTrait>(db: &C) -> Result<(), any
 /// The correct parent tuple of a report, and the row-id parent to delete when it differs.
 #[cfg(not(feature = "cloud"))]
 fn report_parent_fix(
+    org: &str,
     report_type: &str,
     folder_type: &str,
     report_id: &str,
@@ -279,7 +282,7 @@ fn report_parent_fix(
     let object = format!("{report_type}:{report_id}");
     let parent = |folder: &str| {
         (
-            format!("{folder_type}:{folder}"),
+            authorizer::stored_object(org, folder_type, folder),
             "parent".to_string(),
             object.clone(),
         )
@@ -343,16 +346,23 @@ mod tests {
 
     #[test]
     fn a_report_parented_by_folder_row_id_moves_to_the_folder_key() {
-        let (write, stale) =
-            report_parent_fix("report", "rfolder", "r1", "2qXyKsuidRowId", "default");
-        assert_eq!(write, tuple("rfolder:default", "report:r1"));
+        let (write, stale) = report_parent_fix(
+            "acme",
+            "report",
+            "rfolder",
+            "r1",
+            "2qXyKsuidRowId",
+            "default",
+        );
+        assert_eq!(write, tuple("rfolder:acme/default", "report:r1"));
         assert_eq!(stale, Some(tuple("rfolder:2qXyKsuidRowId", "report:r1")));
     }
 
     #[test]
     fn a_folder_whose_row_id_is_its_key_deletes_nothing() {
-        let (write, stale) = report_parent_fix("report", "rfolder", "r1", "default", "default");
-        assert_eq!(write, tuple("rfolder:default", "report:r1"));
+        let (write, stale) =
+            report_parent_fix("acme", "report", "rfolder", "r1", "default", "default");
+        assert_eq!(write, tuple("rfolder:acme/default", "report:r1"));
         assert_eq!(stale, None);
     }
 }

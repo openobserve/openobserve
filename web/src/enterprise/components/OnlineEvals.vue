@@ -71,7 +71,6 @@ the Free Software Foundation, either version 3 of the License, or
       <OPageHeader
         v-if="hideTabBar && embeddedHeader && activeTab !== 'quality'"
         :title="sectionHeader?.title ?? raw(embeddedHeader.title)"
-        :subtitle="sectionHeader?.subtitle ?? raw(embeddedHeader.subtitle)"
         :icon="sectionHeader?.icon ?? embeddedHeader.icon"
         :tabs-below="hasTabs"
         class="border-border-default shrink-0 border-b"
@@ -163,60 +162,72 @@ the Free Software Foundation, either version 3 of the License, or
       </OPageHeader>
 
       <!-- Quality draws its own page header, so an open config can take it over as the detail header. -->
-      <QualityPage
+      <AiCancelView
         v-if="activeTab === 'quality'"
-        :score-configs="scoreConfigs"
-        :configs-loading="isLoading"
-        :configs-forbidden="!!scoreConfigsForbidden"
-        :date-window="qualityDateWindow"
-        :agent-params="qualityAgentParams"
-        :enabled="qualityScopeReady"
-        :agent="qualityOneClickAgent"
-        :agent-stream="qualityAgentStream"
-        :create-forbidden="!!(scorersForbidden || scoreConfigsForbidden || jobsForbidden)"
-        @status="(status) => (qualityStatus = status)"
-        @created="reloadLists(true)"
+        :is-loading="qualityBusy"
+        :view-key="qualityViewKey"
+        @refresh="onQualityRefresh"
       >
-        <template #header-actions>
-          <!-- Last-refreshed indicator + labeled primary Refresh button, matching the other AI pages. -->
-          <AiLastRefreshed
-            class="me-1 max-lg:hidden"
-            :last-run-at="qualityStatus.updatedAt"
-            :loading="qualityBusy"
-            data-test="quality-last-refreshed"
-          />
-          <DateTimePickerDashboard
-            ref="qualityDatePickerRef"
-            v-model="qualitySelectedDate"
-            :auto-apply-dashboard="true"
-            calendar-presets
-            class="max-lg:[&_.date-time-label]:hidden"
-            data-test="quality-time-range-picker"
-          />
-          <OButton
-            variant="primary"
-            size="sm-toolbar"
-            icon-left="refresh"
-            :disabled="qualityBusy"
-            :loading="qualityBusy"
-            data-test="quality-refresh-btn"
-            @click="onQualityRefresh"
-          >
-            {{ t("common.refresh") }}
-          </OButton>
-        </template>
-        <template #filters>
-          <AgentScopeCascade
-            prefix="quality"
-            :envs="qualityEnvs"
-            :agent-names="qualityAgentNames"
-            :versions="qualityVersions"
-            v-model:selected-env="qualitySelectedEnv"
-            v-model:selected-agent-name="qualitySelectedAgentName"
-            v-model:selected-version="qualitySelectedVersion"
-          />
-        </template>
-      </QualityPage>
+        <QualityPage
+          :score-configs="scoreConfigs"
+          :configs-loading="isLoading"
+          :configs-forbidden="!!scoreConfigsForbidden"
+          :date-window="qualityDateWindow"
+          :agent-params="qualityAgentParams"
+          :enabled="qualityScopeReady"
+          :agent="qualityOneClickAgent"
+          :agent-stream="qualityAgentStream"
+          :create-forbidden="!!(scorersForbidden || scoreConfigsForbidden || jobsForbidden)"
+          @status="(status) => (qualityStatus = status)"
+          @created="reloadLists(true)"
+        >
+          <template #header-actions>
+            <QualityRefreshControls
+              :is-loading="qualityBusy"
+              :last-run-at="qualityStatus.updatedAt"
+              @refresh="onQualityRefresh"
+              @cancel="cancelEvalReads"
+            >
+              <DateTime
+                auto-apply
+                menu-align="end"
+                calendar-presets
+                :default-type="qualitySelectedDate.valueType"
+                :default-absolute-time="{
+                  startTime: qualitySelectedDate.startTime ?? 0,
+                  endTime: qualitySelectedDate.endTime ?? 0,
+                }"
+                :default-relative-time="qualitySelectedDate.relativeTimePeriod ?? ''"
+                trigger-size="sm"
+                class="h-8.5"
+                data-test="quality-time-range-picker"
+                @on:date-change="onQualityDateChange"
+              />
+            </QualityRefreshControls>
+          </template>
+          <template #filters>
+            <AiScopeBar
+              data-test="quality"
+              :mode-toggle="false"
+              class="!px-0 !py-0"
+              :bordered="false"
+              :show-stream="false"
+              :filter-mode="qualityAgentPicked ? 'agent' : 'stream'"
+              :active-stream="qualityStream"
+              :stream-select-options="qualityStreamOptions"
+              :streams-loaded="qualityScopeReady"
+              :agents-loaded="qualityScopeReady"
+              :selected-env="qualitySelectedEnv"
+              :selected-agent-name="qualityAgentPicked ? qualitySelectedAgentName : ''"
+              :selected-version="qualitySelectedVersion"
+              @update:active-stream="(v: string) => (qualityStream = v)"
+              @update:filter-mode="(m: string) => m === 'stream' && clearQualityAgent()"
+              @update:selected-env="(v: string) => (qualitySelectedEnv = v)"
+              @update:selected-version="(v: string) => (qualitySelectedVersion = v)"
+            />
+          </template>
+        </QualityPage>
+      </AiCancelView>
 
       <section
         v-else
@@ -251,6 +262,7 @@ the Free Software Foundation, either version 3 of the License, or
             :scorers="scorers"
             :search="filterQuery"
             :loading="isLoading"
+            :cancelled="cancelledLists.includes('scoreConfigs')"
             @update:search="filterQuery = $event"
             @create="openCreateDialog"
             @view="(row) => openViewDialog(row)"
@@ -261,6 +273,7 @@ the Free Software Foundation, either version 3 of the License, or
             @export="exportScoreConfigRow"
             @export-bulk="exportScoreConfigBulk"
             @refresh="reloadLists()"
+            @cancel="cancelEvalReads"
           />
           <ScorerList
             v-else-if="activeTab === 'scorers'"
@@ -274,6 +287,7 @@ the Free Software Foundation, either version 3 of the License, or
             :providers="providers"
             :search="filterQuery"
             :loading="isLoading"
+            :cancelled="cancelledLists.includes('scorers')"
             @update:search="filterQuery = $event"
             @create="openCreateDialog"
             @view="(row: Scorer) => openScorerView(row)"
@@ -285,6 +299,7 @@ the Free Software Foundation, either version 3 of the License, or
             @export-bulk="exportScorerBulk"
             @add-provider="goToAddProvider"
             @refresh="reloadLists()"
+            @cancel="cancelEvalReads"
           />
           <EvalJobList
             v-else-if="activeTab === 'jobs'"
@@ -292,6 +307,7 @@ the Free Software Foundation, either version 3 of the License, or
             :rows="filteredRows as EvalJob[]"
             :search="filterQuery"
             :loading="isLoading"
+            :cancelled="cancelledLists.includes('jobs')"
             :action-loading="jobsBulkDeleting"
             :last-run-at="listsLastRunAt"
             :refreshing="listsRefreshing"
@@ -305,6 +321,7 @@ the Free Software Foundation, either version 3 of the License, or
             @delete="(row: EvalJob) => deleteRow(row)"
             @delete-bulk="(ids: string[]) => deleteJobsBulk(ids)"
             @refresh="reloadLists()"
+            @cancel="cancelEvalReads"
           />
         </div>
       </section>
@@ -479,21 +496,27 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OButton from "@/lib/core/Button/OButton.vue";
-import AiLastRefreshed from "@/enterprise/components/AIObservability/AiLastRefreshed.vue";
+import QualityRefreshControls from "./onlineEvals/quality/QualityRefreshControls.vue";
+import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import DateTimePickerDashboard from "@/components/DateTimePickerDashboard.vue";
-import AgentScopeCascade from "@/enterprise/components/AIObservability/AgentScopeCascade.vue";
-import { useAgentScope } from "@/enterprise/composables/useAgentScope";
+import DateTime from "@/components/DateTime.vue";
+import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
+import { isUserStream } from "@/enterprise/composables/aiScopeOptions";
+import { storedScope, useAgentScope } from "@/enterprise/composables/useAgentScope";
 import type { DateWindow } from "./onlineEvals/composables/useQualityList";
 import {
-  DEFAULT_QUALITY_RANGE,
   agentParamsFor,
   qualityRangeFromQuery,
   qualityRangeQuery,
 } from "./onlineEvals/utils/qualityFormat";
 import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
-import { resolveAiDateWindow, type AiDateState } from "@/enterprise/composables/useAiDateRange";
+import {
+  DEFAULT_AI_DATE_STATE,
+  resolveAiDateWindow,
+  useAiDateRange,
+  type AiDateState,
+} from "@/enterprise/composables/useAiDateRange";
 import { genAiAgentsQuery } from "@/services/gen-ai-agent-mapping.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { onlineEvalKeys } from "@/services/online-evals.service.querykeys";
@@ -605,13 +628,25 @@ const listsLastRunAt = ref<number | null>(null);
 // Separate from `isLoading`, which only rises on a cold read: without it the
 // refresh button never spins on a warm reload and a second click fires again.
 const listsRefreshing = ref(false);
+// Bumped by every reload and by Cancel, so a cancelled reload neither ends a newer one nor stamps its time.
+let listsRun = 0;
+// The list tabs whose first load a Cancel cut short.
+const cancelledLists = ref<RowTab[]>([]);
+const LIST_KEYS: Record<RowTab, (org: string) => readonly unknown[]> = {
+  jobs: onlineEvalKeys.jobs,
+  scorers: onlineEvalKeys.scorers,
+  scoreConfigs: onlineEvalKeys.scoreConfigs,
+};
 const reloadLists = async (force = true) => {
+  const mine = ++listsRun;
+  cancelledLists.value = [];
   listsRefreshing.value = true;
   try {
     await loadAll(orgId.value, force);
   } finally {
-    listsRefreshing.value = false;
+    if (mine === listsRun) listsRefreshing.value = false;
   }
+  if (mine !== listsRun) return;
   const org = orgId.value;
   const times = [
     onlineEvalKeys.scoreConfigs(org),
@@ -664,36 +699,29 @@ const tabs = computed<Array<{ value: ActiveTab; label: I18nText; badge?: string 
 // Header chrome shown only when embedded in the AI Observability shell —
 // mirrors the LLM Insights / Sessions pages so every section in the rail
 // shares the same title strip. Title + icon track the active rail item.
-const EMBEDDED_HEADER_META: Record<
-  ActiveTab,
-  { i18nKey: I18nKey; subtitleKey: I18nKey; icon: IconName }
-> = {
+const EMBEDDED_HEADER_META: Record<ActiveTab, { i18nKey: I18nKey; icon: IconName }> = {
   quality: {
     i18nKey: "aiObservability.nav.quality",
-    subtitleKey: "aiObservability.subtitle.quality",
     icon: "star-rate",
   },
   jobs: {
     i18nKey: "aiObservability.nav.evalJobs",
-    subtitleKey: "aiObservability.subtitle.evalJobs",
     icon: "event",
   },
   scorers: {
     i18nKey: "aiObservability.nav.scorers",
-    subtitleKey: "aiObservability.subtitle.scorers",
     icon: "rule",
   },
   scoreConfigs: {
     i18nKey: "aiObservability.nav.scoreConfigs",
-    subtitleKey: "aiObservability.subtitle.scoreConfigs",
     icon: "tune",
   },
 };
 
-const embeddedHeader = computed<{ title: string; subtitle: string; icon: IconName } | null>(() => {
+const embeddedHeader = computed<{ title: string; icon: IconName } | null>(() => {
   const meta = EMBEDDED_HEADER_META[activeTab.value];
   if (!meta) return null;
-  return { title: t(meta.i18nKey), subtitle: t(meta.subtitleKey), icon: meta.icon };
+  return { title: t(meta.i18nKey), icon: meta.icon };
 });
 
 // Per-tab "create" button label for the embedded OPageHeader. Quality has
@@ -718,34 +746,55 @@ const importI18nKey = computed<"scorer" | "scoreConfig">(() =>
   activeTab.value === "scorers" ? "scorer" : "scoreConfig",
 );
 
-// ── Quality tab: its own range (default Past 24 Hours, kept in the URL); LLM Insights and Sessions keep the shared AI range.
+// ── Quality tab: the URL range, else the range shared by every AI page.
+const { state: sharedAiDate } = useAiDateRange();
 const qualitySelectedDate = ref<AiDateState>(
-  qualityRangeFromQuery(route.query) ?? { ...DEFAULT_QUALITY_RANGE },
+  qualityRangeFromQuery(route.query) ??
+    (resolveAiDateWindow(sharedAiDate.value)
+      ? { ...sharedAiDate.value }
+      : { ...DEFAULT_AI_DATE_STATE }),
 );
+
+// The picker replays its range on mount; only a different selection moves the window.
+function onQualityDateChange(value: AiDateState) {
+  const current = qualitySelectedDate.value;
+  if (value.valueType === "relative") {
+    if (current.valueType === "relative" && current.relativeTimePeriod === value.relativeTimePeriod)
+      return;
+  } else if (
+    current.valueType === "absolute" &&
+    Math.abs(Number(value.startTime) - Number(current.startTime)) < 1_000_000 &&
+    Math.abs(Number(value.endTime) - Number(current.endTime)) < 1_000_000
+  ) {
+    return;
+  }
+  qualitySelectedDate.value = {
+    valueType: value.valueType,
+    startTime: value.startTime ?? null,
+    endTime: value.endTime ?? null,
+    relativeTimePeriod: value.relativeTimePeriod ?? null,
+  };
+  sharedAiDate.value = { ...qualitySelectedDate.value };
+}
 const initialQualityWindow =
-  resolveAiDateWindow(qualitySelectedDate.value) ?? resolveAiDateWindow(DEFAULT_QUALITY_RANGE)!;
+  resolveAiDateWindow(qualitySelectedDate.value) ?? resolveAiDateWindow(DEFAULT_AI_DATE_STATE)!;
 const qualityDateWindow = ref<DateWindow>({
   startUs: initialQualityWindow.startTime,
   endUs: initialQualityWindow.endTime,
 });
-const qualityDatePickerRef = ref<{
-  getConsumableDateTime: () => { startTime: number; endTime: number };
-} | null>(null);
+const qualityStream = ref(storedScope()?.stream ?? "");
 
 // Env, Agent and Version start at "All"; the selection is local to the page and mirrored in the URL.
 const {
   agents: qualityAgents,
   loadAgents: loadQualityAgentList,
-  envs: qualityEnvs,
-  agentNames: qualityAgentNames,
-  versions: qualityVersions,
   selectedEnv: qualitySelectedEnv,
   selectedAgentName: qualitySelectedAgentName,
   selectedVersion: qualitySelectedVersion,
   effectiveStream: qualityAgentStream,
 } = useAgentScope({
   filterMode: ref<"stream" | "agent">("agent"),
-  activeStream: ref(""),
+  activeStream: qualityStream,
   orgId: () => orgId.value,
   getWindow: () => ({
     start: qualityDateWindow.value.startUs,
@@ -754,6 +803,29 @@ const {
   cascade: true,
   allOption: true,
   t,
+});
+
+const qualityAgentPicked = computed(
+  () => !!qualitySelectedAgentName.value && qualitySelectedAgentName.value !== ALL_AGENTS_VALUE,
+);
+
+// Env is a filter of its own, so dropping the agent keeps it.
+function clearQualityAgent() {
+  qualitySelectedAgentName.value = ALL_AGENTS_VALUE;
+  qualitySelectedVersion.value = ALL_AGENTS_VALUE;
+}
+
+// Streams the window's agents report on, busiest first.
+const qualityStreamOptions = computed(() => {
+  const latest = new Map<string, number>();
+  for (const a of qualityAgents.value) {
+    const name = a.source_stream ?? "";
+    if (!isUserStream(name)) continue;
+    latest.set(name, Math.max(latest.get(name) ?? 0, a.last_seen ?? 0));
+  }
+  return [...latest.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name]) => ({ value: name, label: raw(name) }));
 });
 
 const qualityOneClickAgent = computed(() =>
@@ -779,6 +851,16 @@ const qualityStatus = ref<{ updatedAt: number | null; fetching: boolean }>({
   fetching: false,
 });
 const qualityBusy = computed(() => qualityRefreshing.value || qualityStatus.value.fetching);
+// A relative range moves on every Refresh, so its period, not its bounds, is the view; the hidden stream scopes no read.
+const qualityViewKey = computed(() => {
+  const date = qualitySelectedDate.value;
+  return [
+    date.valueType === "relative" ? date.relativeTimePeriod : [date.startTime, date.endTime],
+    qualitySelectedEnv.value,
+    qualitySelectedAgentName.value,
+    qualitySelectedVersion.value,
+  ];
+});
 
 // `?env=&type=agent&agent=&version=`, the same keys LLM Insights writes; old `?type=agent&agent=` links still apply.
 function applyQualityScopeFromUrl() {
@@ -831,11 +913,7 @@ async function loadQualityAgents(force = false) {
 }
 
 function syncQualityDateWindow() {
-  const picked = qualityDatePickerRef.value?.getConsumableDateTime();
-  const resolved =
-    picked && typeof picked.startTime === "number" && typeof picked.endTime === "number"
-      ? picked
-      : resolveAiDateWindow(qualitySelectedDate.value);
+  const resolved = resolveAiDateWindow(qualitySelectedDate.value);
   if (resolved) qualityDateWindow.value = { startUs: resolved.startTime, endUs: resolved.endTime };
 }
 
@@ -861,13 +939,16 @@ watch(
 );
 
 // Refresh moves a relative range to now and forces every read on the Quality view.
+let qualityRun = 0;
 async function onQualityRefresh() {
   if (qualityRefreshing.value) return;
+  const mine = ++qualityRun;
   qualityRefreshing.value = true;
   const startedAt = Date.now();
   try {
     syncQualityDateWindow();
     await Promise.all([reloadLists(true), loadQualityAgents(true)]);
+    if (mine !== qualityRun) return;
     // Once the moved window has reached the keys, expire every quality read the Refresh has not already fetched; the active ones refetch.
     await nextTick();
     await queryClient.invalidateQueries({
@@ -876,8 +957,24 @@ async function onQualityRefresh() {
         query.state.dataUpdatedAt < startedAt && query.state.fetchStatus !== "fetching",
     });
   } finally {
-    qualityRefreshing.value = false;
+    if (mine === qualityRun) qualityRefreshing.value = false;
   }
+}
+
+// Cancelled reads revert to the rows they had, so the view keeps what it showed.
+function cancelEvalReads() {
+  // A list with nothing cached never loaded, so its empty rows are not the org's.
+  if (listsRefreshing.value) {
+    const org = orgId.value;
+    cancelledLists.value = (Object.keys(LIST_KEYS) as RowTab[]).filter(
+      (tab) => queryClient.getQueryData(LIST_KEYS[tab](org)) === undefined,
+    );
+  }
+  listsRun++;
+  qualityRun++;
+  listsRefreshing.value = false;
+  qualityRefreshing.value = false;
+  void queryClient.cancelQueries({ queryKey: onlineEvalKeys.all(orgId.value) });
 }
 
 const pendingDeleteLabel = computed(() => {

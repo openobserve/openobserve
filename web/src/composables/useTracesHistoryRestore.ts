@@ -26,6 +26,8 @@ const SEARCH_PARAMS = [
   "period",
   "scope",
   "group_by",
+  "sort_by",
+  "sort_order",
   "page",
 ] as const;
 

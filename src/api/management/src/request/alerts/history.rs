@@ -391,7 +391,7 @@ pub async fn get_alert_history(
             .instrument(Span::current())
             .await
         {
-            Ok(r) => r.total,
+            Ok(r) => r.total_hits(),
             Err(e) => {
                 // Triggers stream doesn't exist yet — treat as empty.
                 let msg = e.to_string().to_lowercase();
@@ -711,7 +711,7 @@ pub async fn get_alert_history(
         .instrument(Span::current())
         .await
     {
-        Ok(result) => result.total,
+        Ok(result) => result.total_hits(),
         Err(e) => {
             // Triggers stream doesn't exist yet (no alert has ever fired in this org).
             let msg = e.to_string().to_lowercase();

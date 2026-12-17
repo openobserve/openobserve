@@ -114,6 +114,20 @@ function countPerMinuteQuery(stream, streamType) {
   );
 }
 
+/** max(`column`) per minute, one series per `breakdown` value. */
+function maxPerMinuteByQuery(stream, streamType, column, breakdown) {
+  return builderQuery(
+    stream,
+    streamType,
+    `SELECT histogram(_timestamp, '1 minute') as "x_axis_1", max(${column}) as "y_axis_1", ${breakdown} as "breakdown_1" FROM "${stream}" GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC`,
+    {
+      x: [builderField("x_axis_1", "_timestamp", "histogram")],
+      y: [builderField("y_axis_1", column, "max")],
+      breakdown: [builderField("breakdown_1", breakdown)],
+    },
+  );
+}
+
 function dailyCountQuery(stream, streamType) {
   const x = builderField("x_axis_1", "_timestamp", "histogram");
   x.args.push({ type: "histogramInterval", value: "1 day" });
@@ -163,6 +177,14 @@ function panel(
     queries,
     layout: { x: 0, y: (layoutSeq - 1) * h, w, h, i: layoutSeq },
   };
+}
+
+/** A full-width (w 192) line panel split into custom trellis cells; `trellis` adds num_of_columns and y_axis_mode. */
+function trellisLinePanel(id, query, trellis) {
+  return panel(id, `trellis ${trellis.y_axis_mode}`, "line", [query], {
+    config: { trellis: { layout: "custom", group_by_y_axis: false, ...trellis } },
+    w: 192,
+  });
 }
 
 function alertListPanel(id, title, config) {
@@ -375,10 +397,12 @@ module.exports = {
   builderQuery,
   customQuery,
   countPerMinuteQuery,
+  maxPerMinuteByQuery,
   dailyCountQuery,
   rawBoxQuery,
   flameGraphQuery,
   panel,
+  trellisLinePanel,
   alertListPanel,
   createDashboard,
   getDashboard,

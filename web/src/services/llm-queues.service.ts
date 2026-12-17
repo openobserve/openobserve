@@ -230,6 +230,21 @@ function normalizeQueue(q: any): LlmQueue {
   };
 }
 
+// A version the queue already pins resolves without the catalog, which may no longer list it.
+function resolveScoreConfigRowIds(
+  configs: { scoreConfigId: string; version: number }[],
+  pinned: Map<string, string> = new Map(),
+): string[] {
+  const rowIds = configs.map((config) => {
+    const key = `${config.scoreConfigId}@${config.version}`;
+    return rowIdIndex.get(key) ?? pinned.get(key);
+  });
+  if (rowIds.some((id) => !id)) {
+    throw new Error("A selected Score Config version is no longer available");
+  }
+  return rowIds as string[];
+}
+
 function normalizeItem(item: any): LlmQueueItem {
   return {
     id: item.id,
@@ -445,24 +460,47 @@ const llmQueuesService = {
   },
 
   async create(orgId: string, payload: LlmQueuePayload): Promise<LlmQueue> {
-    const requestedConfigs = payload.scoreConfigs ?? [];
-    const scoreConfigRowIds = requestedConfigs.map((config) =>
-      rowIdIndex.get(`${config.scoreConfigId}@${config.version}`),
-    );
-    if (scoreConfigRowIds.some((id) => !id)) {
-      throw new Error("A selected Score Config version is no longer available");
-    }
+    const scoreConfigRowIds = resolveScoreConfigRowIds(payload.scoreConfigs ?? []);
     const res = await http().post(base(orgId), {
       name: payload.name,
       description: payload.description ?? null,
       targetDatasetId: payload.targetDatasetId ?? null,
-      scoreConfigRowIds: scoreConfigRowIds as string[],
+      scoreConfigRowIds,
     });
     analytics.track("llm_queue_created", {
       score_config_count: scoreConfigRowIds.length,
       has_target_dataset: Boolean(payload.targetDatasetId),
     });
     return normalizeQueue(res.data);
+  },
+
+  /** The server applies the edit only while `current` is still the queue's binding set (409 otherwise). */
+  async update(
+    orgId: string,
+    queueId: string,
+    payload: LlmQueuePayload,
+    current: LlmQueueBinding[],
+  ): Promise<LlmQueue> {
+    const pinned = new Map(current.map((b) => [`${b.scoreConfigId}@${b.version}`, b.rowId]));
+    const res = await http().put(`${base(orgId)}/${queueId}`, {
+      name: payload.name,
+      description: payload.description ?? null,
+      targetDatasetId: payload.targetDatasetId ?? null,
+      expectedScoreConfigRowIds: current.map((b) => b.rowId),
+      scoreConfigRowIds: resolveScoreConfigRowIds(payload.scoreConfigs ?? [], pinned),
+    });
+    return normalizeQueue(res.data);
+  },
+
+  /** Deletes the queue and its items; review scores already written are kept. */
+  async remove(orgId: string, queueId: string): Promise<void> {
+    await http().delete(`${base(orgId)}/${queueId}`);
+  },
+
+  /** Deletes the item rows so the same targets can be queued again; their scores are kept. */
+  async removeItems(orgId: string, queueId: string, itemIds: string[]): Promise<number> {
+    const res = await http().delete(`${base(orgId)}/${queueId}/items`, { data: { itemIds } });
+    return Number(res.data?.cleared_count ?? res.data?.clearedCount ?? 0);
   },
 };
 

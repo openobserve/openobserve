@@ -45,7 +45,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</OTag
         >
 
-        <OTruncatedText>{{ span.operation_name }}</OTruncatedText>
+        <OTruncatedText class="text-text-heading font-medium">{{
+          span.operation_name
+        }}</OTruncatedText>
+        <OButton
+          variant="ghost"
+          size="icon-xs"
+          class="ms-0.5 shrink-0"
+          :aria-label="t('traces.traceDetailsSidebar.copySpanId', { id: span.span_id })"
+          data-test="trace-details-sidebar-header-toolbar-span-id"
+          @click.stop="copySpanId"
+        >
+          <OIcon name="content-copy" size="xs" />
+          <OTooltip
+            side="bottom"
+            :content="t('traces.traceDetailsSidebar.spanIdTitle', { id: span.span_id })"
+          />
+        </OButton>
       </div>
 
       <div class="flex shrink-0 items-center gap-0.5">
@@ -67,6 +83,72 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
         <AiEntryButton v-bind="spanDoor('explain')" appearance="toolbar-icon" />
         <AiEntryButton v-bind="spanDoor('add_to_chat')" appearance="toolbar-icon" />
+        <ODropdown v-if="hasSpanActions" align="end">
+          <template #trigger>
+            <OButton
+              variant="ghost"
+              size="icon"
+              :aria-label="t('traces.traceDetailsSidebar.spanActions')"
+              data-test="trace-details-sidebar-span-actions-btn"
+            >
+              <OIcon name="more-horiz" size="sm" />
+              <OTooltip side="bottom" :content="t('traces.traceDetailsSidebar.spanActions')" />
+            </OButton>
+          </template>
+          <ODropdownItem
+            v-if="showEvaluateButton && canPreviewSpan"
+            icon-left="rule"
+            data-test="trace-details-sidebar-evaluate-span-btn"
+            @select="evaluateSpan"
+          >
+            {{ t("onlineEvals.manualEvaluation.titles.span") }}
+          </ODropdownItem>
+          <ODropdownItem
+            v-if="showAnnotateButtons"
+            icon-left="fact-check"
+            data-test="trace-details-sidebar-annotate-span-btn"
+            @select="spanAnnotateOpen = true"
+          >
+            {{ t("traces.traceDetailsSidebar.annotateSpan") }}
+          </ODropdownItem>
+          <AddToQueueSubmenu
+            v-if="showAnnotateButtons"
+            scope="span"
+            :queues="spanQueues"
+            :loading="spanQueuesLoading"
+            :label="t('traces.traceDetailsSidebar.addSpanToQueue')"
+            data-test="trace-details-sidebar-queue-span-btn"
+            @open="loadSpanQueues"
+            @select="enqueueSpan"
+          />
+          <ODropdownItem
+            v-if="showAnnotateButtons"
+            icon-left="table-chart"
+            data-test="trace-details-sidebar-dataset-span-btn"
+            @select="addSpanToDataset"
+          >
+            {{ t("traces.traceDetailsSidebar.addSpanToDataset") }}
+          </ODropdownItem>
+          <ODropdownItem
+            v-if="showAskAi"
+            icon-left="chat"
+            data-test="trace-span-ask-ai-btn"
+            @select="askAiAboutSpan"
+          >
+            {{ t("traces.askAi.askAboutSpan") }}
+          </ODropdownItem>
+        </ODropdown>
+        <AnnotateDrawer
+          v-if="showAnnotateButtons"
+          :open="spanAnnotateOpen"
+          scope="span"
+          :target-id="String(span.span_id ?? '')"
+          :trace-id="String(span.trace_id ?? '')"
+          :ref-timestamp="spanStartTimeUs"
+          :source-stream="spanSourceStream"
+          @update:open="(value: boolean) => (spanAnnotateOpen = value)"
+          @annotated="onScoreAnnotated"
+        />
       </div>
       <OButton
         :aria-label="t('common.close')"
@@ -79,379 +161,118 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </div>
     <div
-      class="trace-details-toolbar-container bg-surface-panel/50 whitespace-nowrap"
+      class="trace-details-toolbar-container bg-surface-panel/50 px-page-edge flex h-7 items-center gap-3 whitespace-nowrap"
       data-test="trace-details-sidebar-header-toolbar"
     >
-      <!-- Row 1: Trace Details -->
-      <div class="flex flex-nowrap items-center justify-between overflow-x-auto p-1">
-        <div
-          class="flex min-w-0 flex-wrap items-center gap-y-1"
-          data-test="trace-details-sidebar-header-toolbar-chips"
-        >
-          <!-- Service Badge -->
-          <OTag
-            type="metricChip"
-            class="text-2xs bg-surface-base border-border-default border-s-badge-blue-ol-border hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="span.service_name"
-            data-test="trace-details-sidebar-header-toolbar-service"
-          >
-            <template #icon>
-              <img :src="serviceIconUrl" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" alt="" />
-            </template>
-            <span class="text-3xs text-text-secondary me-0.75 font-medium">{{
-              t("traces.traceDetailsSidebar.service")
-            }}</span>
-            <span
-              class="text-3xs text-text-body font-semibold"
-              data-test="trace-details-sidebar-header-toolbar-service-name"
-            >
-              {{ span.service_name }}
-            </span>
-          </OTag>
-
-          <!-- Duration Badge -->
-          <OTag
-            type="metricChip"
-            class="text-2xs bg-surface-base border-border-default border-s-badge-indigo-ol-border hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="getDuration"
-            data-test="trace-details-sidebar-header-toolbar-duration"
-          >
-            <template #icon><OIcon name="schedule" size="xs" /></template>
-            <span class="text-3xs text-text-secondary me-0.75 font-medium">{{
-              t("traces.traceDetailsSidebar.duration")
-            }}</span>
-            <span class="text-3xs text-text-body font-semibold">{{ getDuration }}</span>
-          </OTag>
-
-          <span v-if="operationPercentile" class="me-[0.325rem] inline-flex shrink-0">
-            <OTag
-              :variant="operationPercentile.variant"
-              size="sm"
-              data-test="trace-details-sidebar-header-toolbar-operation-percentile"
-              >{{
-                t("traces.traceDetailsSidebar.operationPercentileBand", {
-                  band: operationPercentile.band,
-                  operation: span.operation_name,
-                })
-              }}</OTag
-            >
-            <OTooltip
-              :content="operationPercentile.tooltip"
-              max-width="none"
-              content-class="whitespace-nowrap"
-            />
-          </span>
-
-          <!-- TTFT Badge -->
-          <OTag
-            v-if="getTTFT"
-            type="metricChip"
-            class="text-2xs bg-surface-base border-border-default border-s-badge-purple-ol-border hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="getTTFT"
-            data-test="trace-details-sidebar-header-toolbar-ttft"
-          >
-            <template #icon><OIcon name="speed" size="xs" /></template>
-            <span class="text-3xs text-text-secondary me-0.75 font-medium">{{
-              t("traces.traceDetailsSidebar.ttft")
-            }}</span>
-            <span class="text-3xs text-text-body font-semibold">{{ getTTFT }}</span>
-          </OTag>
-
-          <!-- Start Time Badge -->
-          <OTag
-            type="metricChip"
-            class="text-2xs bg-surface-base border-border-default border-s-badge-amber-ol-border hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="getStartTime"
-            data-test="trace-details-sidebar-header-toolbar-start-time"
-          >
-            <template #icon><OIcon name="access-time" size="xs" /></template>
-            <span class="text-3xs text-text-secondary me-0.75 font-medium">{{
-              t("traces.traceDetailsSidebar.start")
-            }}</span>
-            <span class="text-3xs text-text-body font-semibold">{{ getStartTime }}</span>
-          </OTag>
-
-          <!-- Resend Count Badge -->
-          <OTag
-            v-if="spanHttpResendCount"
-            type="metricChip"
-            class="text-2xs bg-surface-base border-border-default hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 border border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="t('traces.traceDetailsSidebar.requestResent', { count: spanHttpResendCount })"
-            data-test="trace-details-sidebar-header-toolbar-resend-count"
-          >
-            <template #icon><OIcon name="replay" size="xs" /></template>
-            <span class="text-3xs text-text-secondary me-0.75 font-medium">{{
-              t("traces.traceDetailsSidebar.resends")
-            }}</span>
-            <span class="text-3xs text-text-body font-semibold">{{ spanHttpResendCount }}</span>
-          </OTag>
-
-          <OTag
-            v-if="promptAttributionTarget"
-            type="metricChip"
-            clickable
-            class="text-2xs bg-surface-base border-border-default border-s-badge-purple-ol-border hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 cursor-pointer border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="promptAttributionText"
-            data-test="trace-details-sidebar-prompt-attribution"
-            @click.stop="openPromptAttribution"
-          >
-            <template #icon><OIcon name="edit" size="xs" /></template>
-            <span class="text-3xs text-text-body font-semibold">{{ promptAttributionText }}</span>
-          </OTag>
-        </div>
-
-        <div
-          class="flex shrink-0 items-center"
-          data-test="trace-details-sidebar-header-toolbar-actions"
-        >
-          <!-- Span ID Badge -->
-          <OTag
-            type="metricChip"
-            clickable
-            class="group text-2xs bg-surface-base border-border-default border-s-badge-teal-ol-border hover:bg-surface-panel me-[0.325rem] h-5.5 shrink-0 cursor-pointer border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="t('traces.traceDetailsSidebar.spanIdTitle', { id: span.span_id })"
-            @click="copySpanId"
-            data-test="trace-details-sidebar-header-toolbar-span-id"
-          >
-            <template #icon><OIcon name="tag" size="xs" /></template>
-            <span class="text-3xs text-text-body font-semibold">{{ span.span_id }}</span>
-            <OIcon
-              name="content-copy"
-              size="xs"
-              class="ms-1 opacity-60 transition-opacity duration-200 group-hover:opacity-100"
-              data-test="trace-details-sidebar-header-toolbar-span-id-copy-icon"
-            />
-          </OTag>
-
-          <!-- View Logs Button -->
-          <span v-if="parentMode === 'standalone'" class="shrink-0">
-            <OTooltip v-if="logsLocked" :content="logsLockedReason">
-              <span class="inline-flex">
-                <OButton
-                  variant="outline"
-                  size="xs"
-                  class="h-full text-xs!"
-                  disabled
-                  icon-left="lock"
-                  data-test="trace-details-sidebar-header-toolbar-view-logs-btn"
-                >
-                  {{ t("traces.viewLogs") }}
-                </OButton>
-              </span>
+      <div
+        class="text-2xs text-text-secondary flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden tabular-nums"
+        data-test="trace-details-sidebar-header-toolbar-chips"
+      >
+        <template v-for="(fact, index) in headerFacts" :key="fact.key">
+          <span v-if="index > 0" class="text-text-disabled shrink-0" aria-hidden="true">·</span>
+          <span
+            :class="[fact.truncate ? 'min-w-0 truncate' : 'shrink-0', fact.class]"
+            :data-test="`trace-details-sidebar-header-toolbar-${fact.key}`"
+            >{{ fact.value }}
+            <OTooltip v-if="fact.tooltip" max-width="none" content-class="whitespace-pre-line">
+              <template #content>
+                <div>{{ fact.tooltip }}</div>
+                <div v-if="fact.tooltipDetail">{{ fact.tooltipDetail }}</div>
+              </template>
             </OTooltip>
-            <span v-else class="inline-block" tabindex="0">
+          </span>
+        </template>
+        <OButton
+          v-if="promptAttributionTarget"
+          variant="link"
+          class="min-w-0 shrink-0"
+          data-test="trace-details-sidebar-prompt-attribution"
+          @click.stop="openPromptAttribution"
+        >
+          <span class="truncate">{{ promptAttributionText }}</span>
+        </OButton>
+      </div>
+
+      <div
+        class="flex shrink-0 items-center gap-1"
+        data-test="trace-details-sidebar-header-toolbar-actions"
+      >
+        <span v-if="parentMode === 'standalone'" class="flex shrink-0 items-center gap-1">
+          <OTooltip v-if="logsLocked" :content="logsLockedReason">
+            <span class="inline-flex">
               <OButton
-                ref="viewLogsBtnRef"
-                variant="outline"
+                variant="ghost"
                 size="xs"
-                class="h-full text-xs!"
-                :disabled="isViewLogsDisabled"
-                :loading="viewLogsBusy"
-                :spinner="false"
-                @click.stop="viewSpanLogs"
+                disabled
+                icon-left="lock"
                 data-test="trace-details-sidebar-header-toolbar-view-logs-btn"
               >
-                <span :class="['inline-flex items-center gap-1', !viewLogsSpinner && 'px-2']">
-                  <OIcon
-                    v-if="viewLogsSpinner"
-                    name="progress-activity"
-                    size="xs"
-                    class="o2-motion-keep shrink-0 animate-spin"
-                    aria-hidden="true"
-                    data-test="trace-details-sidebar-header-toolbar-view-logs-spinner"
-                  />
-                  {{ t("traces.viewLogs") }}
-                </span>
+                {{ t("traces.viewLogs") }}
               </OButton>
-              <OTooltip :content="viewLogsTooltipContent" />
             </span>
-            <OTooltip v-if="profilingLocked && spanProfileRequest" :content="profilingLockedReason">
-              <span class="ms-1 inline-flex">
-                <OButton
-                  variant="outline"
-                  size="xs"
-                  class="h-full text-xs!"
-                  disabled
-                  data-test="trace-details-sidebar-header-toolbar-view-profile-btn"
-                >
-                  <template #icon-left>
-                    <OIcon name="lock" class="lock-chip" size="sm" />
-                  </template>
-                  {{ t("traces.viewProfile") }}
-                </OButton>
-              </span>
-            </OTooltip>
+          </OTooltip>
+          <span v-else class="inline-block" tabindex="0">
             <OButton
-              v-else-if="spanProfileMatch"
-              variant="outline"
+              ref="viewLogsBtnRef"
+              variant="ghost"
               size="xs"
-              class="ms-1 h-full text-xs!"
-              data-test="trace-details-sidebar-header-toolbar-view-profile-btn"
-              @click.stop="viewSpanProfile"
+              :disabled="isViewLogsDisabled"
+              :loading="viewLogsBusy"
+              :spinner="false"
+              @click.stop="viewSpanLogs"
+              data-test="trace-details-sidebar-header-toolbar-view-logs-btn"
             >
-              {{ t("traces.viewProfile") }}
+              <span class="inline-flex items-center gap-1">
+                <OIcon
+                  v-if="viewLogsSpinner"
+                  name="progress-activity"
+                  size="xs"
+                  class="o2-motion-keep shrink-0 animate-spin"
+                  aria-hidden="true"
+                  data-test="trace-details-sidebar-header-toolbar-view-logs-spinner"
+                />
+                {{ t("traces.viewLogs") }}
+              </span>
             </OButton>
+            <OTooltip :content="viewLogsTooltipContent" />
           </span>
-
-          <!-- LLM workflow actions — icon-only, matching the trace header. The
-               row itself has no gap (its children carry their own margins), so
-               these three are grouped and spaced on the header's rhythm. -->
-          <div class="ms-2 flex items-center gap-2">
-            <OButton
-              v-if="showAskAi"
-              variant="outline"
-              size="icon-xs"
-              :aria-label="t('traces.askAi.askAboutSpan')"
-              data-test="trace-span-ask-ai-btn"
-              @click.stop="askAiAboutSpan"
-            >
-              <AssistantSpark :size="16" />
-              <OTooltip side="bottom" :content="t('traces.askAi.askAboutSpan')" />
-            </OButton>
-
-            <OButton
-              v-if="showEvaluateButton && canPreviewSpan"
-              variant="outline"
-              size="icon-xs"
-              :aria-label="t('onlineEvals.manualEvaluation.titles.span')"
-              data-test="trace-details-sidebar-evaluate-span-btn"
-              @click.stop="evaluateSpan"
-            >
-              <OIcon name="rule" size="sm" />
-              <OTooltip side="bottom" :content="t('onlineEvals.manualEvaluation.titles.span')" />
-            </OButton>
-
-            <TraceAnnotateMenu
-              v-if="showAnnotateButtons"
-              ref-type="span"
-              :ref-id="String(span.span_id ?? '')"
-              :ref-trace-id="String(span.trace_id ?? '')"
-              :ref-trace-start-time="spanStartTimeUs"
-              :source-stream="spanSourceStream"
-              compact
-              data-test="trace-details-sidebar-annotate-span-btn"
-              @annotated-target="onScoreAnnotated"
-            />
-
-            <OButton
-              v-if="showAnnotateButtons"
-              variant="outline"
-              size="icon-xs"
-              :aria-label="t('aiObservability.traceActions.dataset.button')"
-              data-test="trace-details-sidebar-dataset-span-btn"
-              @click.stop="addSpanToDataset"
-            >
-              <OIcon name="table-chart" size="sm" />
-              <OTooltip side="bottom" :content="t('aiObservability.traceActions.dataset.button')" />
-            </OButton>
-          </div>
-        </div>
-      </div>
-
-      <!-- Row 2: LLM Metrics (conditional) -->
-      <div
-        v-if="isLLMSpan && llmMetrics && span.gen_ai_response_model"
-        class="llm-metrics-row border-border-default flex flex-nowrap items-center justify-between overflow-x-auto border-t border-solid p-1"
-      >
-        <div class="flex flex-nowrap items-center">
-          <!-- Model Chip -->
-          <OTag
-            type="metricChip"
-            icon="psychology"
-            class="text-3xs bg-surface-base border-border-default border-s-badge-purple-ol-border h-5 shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="span.gen_ai_response_model"
+          <OTooltip v-if="profilingLocked && spanProfileRequest" :content="profilingLockedReason">
+            <span class="inline-flex">
+              <OButton
+                variant="ghost"
+                size="xs"
+                disabled
+                icon-left="lock"
+                data-test="trace-details-sidebar-header-toolbar-view-profile-btn"
+              >
+                {{ t("traces.viewProfile") }}
+              </OButton>
+            </span>
+          </OTooltip>
+          <OButton
+            v-else-if="spanProfileMatch"
+            variant="ghost"
+            size="xs"
+            data-test="trace-details-sidebar-header-toolbar-view-profile-btn"
+            @click.stop="viewSpanProfile"
           >
-            <span class="text-3xs text-badge-purple-ol-text font-semibold">{{
-              span.gen_ai_response_model
-            }}</span>
-          </OTag>
-
-          <!-- Token Usage Group -->
-          <div class="inline-flex shrink-0 gap-0.75">
-            <!-- Input Tokens -->
-            <OTag
-              type="metricChip"
-              class="text-3xs bg-surface-base border-border-default border-s-badge-blue-ol-border text-badge-blue-ol-text h-5 min-w-15 shrink-0 justify-center border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-              :title="t('traces.traceDetailsSidebar.inputTokens')"
-            >
-              <template #icon><OIcon name="arrow-upward" size="xs" /></template>
-              <span class="text-3xs me-0.5 font-medium">{{
-                t("traces.traceDetailsSidebar.in")
-              }}</span>
-              <span class="text-3xs font-medium">{{ llmMetrics.usage.input }}</span>
-            </OTag>
-
-            <!-- Output Tokens -->
-            <OTag
-              type="metricChip"
-              class="text-3xs bg-surface-base border-border-default border-s-badge-success-ol-border text-badge-success-ol-text h-5 min-w-15 shrink-0 justify-center border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-              :title="t('traces.traceDetailsSidebar.outputTokens')"
-            >
-              <template #icon><OIcon name="arrow-downward" size="xs" /></template>
-              <span class="text-3xs me-0.5 font-medium">{{
-                t("traces.traceDetailsSidebar.out")
-              }}</span>
-              <span class="text-3xs font-medium">{{ llmMetrics.usage.output }}</span>
-            </OTag>
-          </div>
-
-          <!-- Cost Chip -->
-          <OTag
-            type="metricChip"
-            icon="attach-money"
-            class="text-3xs bg-surface-base border-border-default border-s-badge-orange-ol-border h-5 shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-            :title="t('traces.traceDetailsSidebar.totalCost')"
-          >
-            <span class="text-3xs text-badge-orange-ol-text font-semibold"
-              >{{ t("traces.sessionDetail.currencySymbol")
-              }}{{ Number(llmMetrics.cost.total).toFixed(5) }}</span
-            >
-          </OTag>
-
-          <!-- Real evaluator scores for this exact span; nothing renders until one
-               resolves. Scoring itself (Score Configs, Eval Jobs, Annotate) is
-               enterprise/cloud-only, so `_llm_scores` never exists on OSS —
-               without this gate the query would run on every LLM span for a
-               stream that can never be written to there. -->
-          <template
-            v-if="isLLMSpan && (config.isEnterprise === 'true' || config.isCloud === 'true')"
-          >
-            <OSeparator vertical class="mx-1.5 h-3.5" />
-            <span class="text-3xs text-text-secondary me-1 shrink-0 font-medium">{{
-              t("traces.traceDetailsSidebar.scores")
-            }}</span>
-            <TraceScoreChips
-              ref="scoreChipsRef"
-              scope="span"
-              :target-id="String(span.span_id ?? '')"
-              :start-time-us="spanStartTimeUs"
-            >
-              <template v-if="showAnnotateButtons" #empty>
-                <OTag
-                  type="metricChip"
-                  class="text-3xs bg-surface-base border-border-default h-5 shrink-0 border border-solid px-1.5"
-                  data-test="trace-details-sidebar-scores-empty"
-                >
-                  <span class="text-3xs text-text-secondary font-medium">{{
-                    t("traces.traceDetailsSidebar.notScoredYet")
-                  }}</span>
-                </OTag>
-              </template>
-            </TraceScoreChips>
-          </template>
-        </div>
-
-        <div class="flex items-center">
-          <!-- Provider Badge -->
-          <OTag
-            v-if="span.gen_ai_provider_name"
-            type="metricChip"
-            class="text-3xs bg-badge-blue-solid-bg text-badge-blue-solid-text shrink-0 rounded-full px-2 py-0.75 font-semibold tracking-wide uppercase"
-            >{{ span.gen_ai_provider_name }}</OTag
-          >
-        </div>
+            {{ t("traces.viewProfile") }}
+          </OButton>
+        </span>
       </div>
     </div>
+    <OSeparator class="w-full" />
+
+    <StepJudgeScores
+      v-if="
+        isLLMSpan && span.trace_id && (config.isEnterprise === 'true' || config.isCloud === 'true')
+      "
+      ref="scoreChipsRef"
+      :trace-id="String(span.trace_id)"
+      :span-id="String(span.span_id ?? '')"
+      :start-time-us="traceScoresStartUs"
+      :show-not-scored="showAnnotateButtons"
+    />
 
     <div class="px-page-edge span_details_tabs flex min-w-0 items-center gap-2">
       <OTabs
@@ -577,16 +398,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTabPanel>
         <!-- LLM Preview Tab Panel -->
         <OTabPanel v-if="canPreviewSpan" name="preview" class="llm-preview-panel p-3">
-          <div class="llm-preview-container h-full! w-full overflow-hidden overflow-x-auto">
-            <!-- Input and Output Side by Side -->
+          <div
+            class="llm-preview-container flex h-full! w-full flex-col overflow-hidden overflow-x-auto"
+          >
             <div
-              class="io-container flex h-full! w-full!"
+              v-if="!previewHasInput"
+              class="text-2xs text-text-secondary mb-2 shrink-0"
+              data-test="trace-details-sidebar-preview-no-input"
+            >
+              {{ t("traces.traceDetailsSidebar.noInputRecorded") }}
+            </div>
+            <div
+              v-if="previewHasInput || previewHasOutput"
+              class="io-container flex min-h-0 w-full! flex-1"
               :class="isFullscreen ? 'bg-surface-panel' : ''"
               ref="ioContainerRef"
             >
               <!-- Input Section -->
               <div
-                class="io-section flex h-full w-1/2 shrink-0 grow-0 basis-[calc(50%-0.4rem)] flex-col pe-2"
+                v-if="previewHasInput"
+                class="io-section flex h-full shrink-0 grow-0 flex-col"
+                :class="
+                  previewHasOutput ? 'w-1/2 basis-[calc(50%-0.4rem)] pe-2' : 'w-full basis-full'
+                "
               >
                 <div
                   class="section-label text-text-heading mb-2 flex items-center justify-between text-sm font-bold"
@@ -597,7 +431,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OButton
                       variant="outline"
                       size="icon"
-                      :title="
+                      :aria-label="
                         isFullscreen
                           ? t('traces.traceDetailsSidebar.exitFullscreen')
                           : t('traces.traceDetailsSidebar.enterFullscreen')
@@ -605,20 +439,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="toggleFullscreen"
                     >
                       <OIcon :name="isFullscreen ? 'fullscreen-exit' : 'fullscreen'" size="xs" />
+                      <OTooltip
+                        :content="
+                          isFullscreen
+                            ? t('traces.traceDetailsSidebar.exitFullscreen')
+                            : t('traces.traceDetailsSidebar.enterFullscreen')
+                        "
+                      />
                     </OButton>
                     <OButton
                       variant="outline"
                       size="icon"
-                      :title="t('traces.traceDetailsSidebar.copyInput')"
+                      :aria-label="t('traces.traceDetailsSidebar.copyInput')"
                       @click="copyContent(previewInput, 'input')"
                       :disabled="!hasContent(previewInput)"
                     >
                       <OIcon name="content-copy" size="xs" />
+                      <OTooltip :content="t('traces.traceDetailsSidebar.copyInput')" />
                     </OButton>
                   </div>
                 </div>
                 <div
-                  class="llm-content-box border-card-glass-border rounded-default bg-code-bg h-full max-h-[calc(100%-1.625rem)] flex-1 overflow-x-hidden overflow-y-auto border border-solid p-3"
+                  class="llm-content-box h-full max-h-[calc(100%-1.625rem)] flex-1 overflow-x-hidden overflow-y-auto"
                 >
                   <!-- System Instructions (when available) -->
                   <div v-if="parsedSystemInstructions" class="mb-3">
@@ -639,12 +481,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </div>
                     </OCollapsible>
                   </div>
-                  <div
-                    v-if="!hasContent(previewInput) && !parsedSystemInstructions"
-                    class="text-text-secondary p-8 text-center text-sm italic"
-                  >
-                    {{ t("traces.traceDetailsSidebar.noDataAvailable") }}
-                  </div>
                   <LLMContentRenderer
                     v-if="hasContent(previewInput)"
                     :content="previewInput"
@@ -659,7 +495,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <!-- Output Section -->
               <div
-                class="io-section flex h-full w-1/2 shrink-0 grow-0 basis-[calc(50%-0.4rem)] flex-col"
+                v-if="previewHasOutput"
+                class="io-section flex h-full shrink-0 grow-0 flex-col"
+                :class="previewHasInput ? 'w-1/2 basis-[calc(50%-0.4rem)]' : 'w-full basis-full'"
               >
                 <div
                   class="section-label text-text-heading mb-2 flex items-center justify-between text-sm font-bold"
@@ -670,7 +508,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OButton
                       variant="outline"
                       size="icon"
-                      :title="
+                      :aria-label="
                         isFullscreen
                           ? t('traces.traceDetailsSidebar.exitFullscreen')
                           : t('traces.traceDetailsSidebar.enterFullscreen')
@@ -678,29 +516,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="toggleFullscreen"
                     >
                       <OIcon :name="isFullscreen ? 'fullscreen-exit' : 'fullscreen'" size="xs" />
+                      <OTooltip
+                        :content="
+                          isFullscreen
+                            ? t('traces.traceDetailsSidebar.exitFullscreen')
+                            : t('traces.traceDetailsSidebar.enterFullscreen')
+                        "
+                      />
                     </OButton>
                     <OButton
                       variant="outline"
                       size="icon"
-                      :title="t('traces.traceDetailsSidebar.copyOutput')"
+                      :aria-label="t('traces.traceDetailsSidebar.copyOutput')"
                       @click="copyContent(previewOutput, 'output')"
                       :disabled="!hasContent(previewOutput)"
                     >
                       <OIcon name="content-copy" size="xs" />
+                      <OTooltip :content="t('traces.traceDetailsSidebar.copyOutput')" />
                     </OButton>
                   </div>
                 </div>
                 <div
-                  class="llm-content-box border-card-glass-border rounded-default bg-code-bg h-full max-h-[calc(100%-1.625rem)] flex-1 overflow-x-hidden overflow-y-auto border border-solid p-3"
+                  class="llm-content-box h-full max-h-[calc(100%-1.625rem)] flex-1 overflow-x-hidden overflow-y-auto"
                 >
-                  <div
-                    v-if="!hasContent(previewOutput)"
-                    class="text-text-secondary p-8 text-center text-sm italic"
-                  >
-                    {{ t("traces.traceDetailsSidebar.noDataAvailable") }}
-                  </div>
                   <LLMContentRenderer
-                    v-else
                     :content="previewOutput"
                     :observation-type="previewOperationName"
                     content-type="output"
@@ -710,6 +549,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                 </div>
               </div>
+            </div>
+
+            <div
+              v-if="!previewHasOutput"
+              class="text-2xs text-text-secondary mt-2 shrink-0"
+              data-test="trace-details-sidebar-preview-no-output"
+            >
+              {{ t("traces.traceDetailsSidebar.noOutputRecorded") }}
             </div>
 
             <!-- Model Parameters (collapsible) -->
@@ -886,13 +733,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="absolute top-1/2 h-3 w-0.75 -translate-x-1/2 -translate-y-1/2 cursor-pointer p-0 before:absolute before:top-1/2 before:left-1/2 before:h-5 before:w-2.5 before:-translate-x-1/2 before:-translate-y-1/2 before:content-['']"
                   :class="SEVERITY_MARKER_CLASS[cluster.severity]"
                   :style="{ left: cluster.left + '%' }"
-                  :title="clusterLabel(cluster)"
                   :aria-label="clusterAriaLabel(cluster)"
                   :data-event-severity="cluster.severity"
                   :data-event-count="cluster.events.length"
                   data-test="span-event-timeline-marker"
                   @click="onEventMarkerClick(cluster.events[0])"
-                />
+                >
+                  <OTooltip :content="clusterLabel(cluster)" />
+                </button>
               </div>
             </div>
             <!-- Wrap toggle toolbar -->
@@ -965,46 +813,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTabPanel>
 
         <OTabPanel name="links">
-          <div v-if="spanLinks.length" class="max-h-80 overflow-auto">
-            <table
-              class="trace-detail-tab-table border-card-glass-border w-full border border-solid"
-              data-test="trace-details-sidebar-links-table"
-            >
-              <thead class="thead-sticky bg-surface-accent text-left">
-                <tr>
-                  <th
-                    v-for="(col, index) in linkColumns"
-                    :key="'result_' + index"
-                    :data-test="`trace-events-table-th-${col.label}`"
-                    class="bg-border-default"
-                  >
-                    {{ col.label }}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="(row, index) in spanLinks"
-                  :data-test="`trace-event-detail-link-${index}`"
-                  :key="'expand_' + index"
-                  tabindex="0"
-                  @click="openReferenceTrace('span', row)"
-                  @keydown="onLinkRowKeydown($event, row)"
-                  class="pointer focus-visible:bg-surface-accent cursor-pointer focus-visible:outline-none"
-                >
-                  <td
-                    v-for="column in linkColumns"
-                    :key="index + '-' + column.name"
-                    class="relative mb-0.5 cursor-pointer overflow-visible p-0"
-                  >
-                    <div class="flex flex-nowrap items-center">
-                      {{ column.prop(row) }}
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <OTable
+            v-if="spanLinks.length"
+            :data="linkRows"
+            :columns="linkTableColumns"
+            row-key="__rowId"
+            :default-columns="false"
+            :row-height="28"
+            :show-global-filter="false"
+            pagination="none"
+            max-height="20rem"
+            data-test="trace-details-sidebar-links-table"
+            @row-click="openLinkRow"
+          >
+            <template #cell-traceId="{ row, index }">
+              <span :data-test="`trace-event-detail-link-${index}`">{{
+                row.context?.traceId ?? ""
+              }}</span>
+            </template>
+          </OTable>
           <OEmptyState
             v-else
             size="inline"
@@ -1049,17 +876,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :hide-reset-filters-button="true"
           />
           <!-- Loading/Empty state when no data -->
-          <div v-else class="flex h-full items-center justify-center py-20">
-            <div class="text-center">
-              <OSpinner v-if="correlationLoading" size="lg" class="mb-4" />
-              <div v-else-if="correlationError" class="text-sm font-bold">
-                {{ correlationError }}
-              </div>
-              <div v-else class="text-text-muted text-base">
-                {{ t("correlation.clickToLoadLogs") }}
-              </div>
-            </div>
+          <div v-else-if="correlationLoading" class="flex h-full items-center justify-center py-20">
+            <OSpinner size="lg" />
           </div>
+          <OEmptyState
+            v-else
+            size="inline"
+            :variant="correlationError ? 'warning' : 'neutral'"
+            :title="correlationError ? raw(correlationError) : t('correlation.clickToLoadLogs')"
+            hide-action
+            data-test="trace-details-sidebar-correlated-logs-empty"
+          />
         </OTabPanel>
 
         <!-- Correlated Metrics Tab Panel -->
@@ -1104,17 +931,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @close="$emit('update:activeTab', 'attributes')"
           />
           <!-- Loading/Empty state when no data -->
-          <div v-else class="flex h-full items-center justify-center py-20">
-            <div class="text-center">
-              <OSpinner v-if="correlationLoading" size="lg" class="mb-4" />
-              <div v-else-if="correlationError" class="text-sm font-bold">
-                {{ correlationError }}
-              </div>
-              <div v-else class="text-text-muted text-base">
-                {{ t("correlation.clickToLoadMetrics") }}
-              </div>
-            </div>
+          <div v-else-if="correlationLoading" class="flex h-full items-center justify-center py-20">
+            <OSpinner size="lg" />
           </div>
+          <OEmptyState
+            v-else
+            size="inline"
+            :variant="correlationError ? 'warning' : 'neutral'"
+            :title="correlationError ? raw(correlationError) : t('correlation.clickToLoadMetrics')"
+            hide-action
+            data-test="trace-details-sidebar-correlated-metrics-empty"
+          />
         </OTabPanel>
       </OTabPanels>
     </div>
@@ -1135,6 +962,8 @@ import type { TraceIssue } from "./traceIssues";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -1159,7 +988,6 @@ import {
   watch,
   type Ref,
   type PropType,
-  inject,
   computed,
   onMounted,
   onUnmounted,
@@ -1174,7 +1002,6 @@ import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { valueErrorCause } from "@/lib/data/Value/valueErrorCause";
 import { formatTimeWithSuffix, convertTimeFromNsToUs, getImageURL } from "@/utils/zincutils";
-import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import { buildSpanAiPayload } from "@/plugins/traces/utils/traceAiPayload";
 import useTraces from "@/composables/useTraces";
 import { useRouter } from "vue-router";
@@ -1195,15 +1022,17 @@ import {
   K8S_METRIC_GROUP_DEFINITIONS,
 } from "@/utils/metrics/metricGrouping";
 import DeployedCode from "@/components/icons/DeployedCode.vue";
-import { getServiceIconDataUrl } from "@/utils/traces/convertTraceData";
 import LLMContentRenderer from "@/plugins/traces/LLMContentRenderer.vue";
 import { extractGenAiPartText } from "@/plugins/traces/genAiParts";
 import OTable from "@/lib/core/Table/OTable.vue";
+import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import {
   hasTracePreview,
   isLLMTrace,
   parseUsageDetails,
   parseCostDetails,
+  formatTokens,
+  formatCost,
   getObservationTypeColor,
   formatModelParameters,
 } from "@/utils/llmUtils";
@@ -1223,12 +1052,8 @@ import { useDelayedFlag } from "@/composables/shared/useDelayedFlag";
 import { LOADER_DELAY_MS } from "@/lib/styles/motion";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import {
-  TRACE_SERVICE_DETECTION_KEY,
-  useSpanServiceDetection,
-} from "@/utils/traces/useSpanServiceDetection";
+import { useEnqueueTarget } from "@/enterprise/components/AIObservability/useEnqueueTarget";
 import type { Span } from "@/ts/interfaces/traces/span.types";
-import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import llmPromptsService from "@/services/llm-prompts.service";
 import { aiPromptsRoute } from "@/views/AIObservability/promptRoutes";
 import searchService from "@/services/search";
@@ -1257,6 +1082,12 @@ const PROFILE_LINK_PAD_US = 60_000_000;
 const PROFILE_LINK_CONCURRENCY = 3;
 // Ruling 24: a fast lookup announces only its result.
 const FINDING_LOGS_ANNOUNCE_MS = 1000;
+
+/** One entry of a span's OTel `links`, keyed for the links table. */
+interface SpanLinkRow {
+  context?: { traceId?: string; spanId?: string };
+  __rowId?: string;
+}
 
 interface OperationStats {
   n: number;
@@ -1368,12 +1199,13 @@ export default defineComponent({
     },
   },
   components: {
-    AssistantSpark,
     TraceIssuesPanel,
     AiEntryButton: defineAsyncComponent(
       () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
     OSeparator,
+    ODropdown,
+    ODropdownItem,
     OInlineNotice,
     OTabs,
     OTab,
@@ -1396,11 +1228,14 @@ export default defineComponent({
     TelemetryCorrelationDashboard: defineAsyncComponent(
       () => import("@/plugins/correlation/TelemetryCorrelationDashboard.vue"),
     ),
-    TraceAnnotateMenu: defineAsyncComponent(
-      () => import("@/enterprise/components/AIObservability/TraceAnnotateMenu.vue"),
+    AnnotateDrawer: defineAsyncComponent(
+      () => import("@/enterprise/components/AIObservability/AnnotateDrawer.vue"),
     ),
-    TraceScoreChips: defineAsyncComponent(
-      () => import("@/enterprise/components/onlineEvals/TraceScoreChips.vue"),
+    AddToQueueSubmenu: defineAsyncComponent(
+      () => import("@/enterprise/components/AIObservability/AddToQueueSubmenu.vue"),
+    ),
+    StepJudgeScores: defineAsyncComponent(
+      () => import("@/enterprise/components/onlineEvals/StepJudgeScores.vue"),
     ),
     EqualIcon,
     NotEqualIcon,
@@ -1430,17 +1265,33 @@ export default defineComponent({
     const spanIssues = computed(() =>
       props.issues.filter((i) => i.evidence.includes(String(props.span?.span_id ?? ""))),
     );
-    const serviceDetectionConfig = inject(TRACE_SERVICE_DETECTION_KEY, ref(null));
-    const { resolveSpanIdentity } = useSpanServiceDetection(serviceDetectionConfig);
     const { t } = useI18nTyped();
     // Check if this is an LLM span to set default tab
     const isLLMSpan = computed(() => isLLMTrace(props.span));
     const canPreviewSpan = computed(() => hasTracePreview(props.span));
     // Score chips don't poll, so a fresh annotation must tell the chip row to re-check.
     const scoreChipsRef = ref<{ refresh: () => void } | null>(null);
+    const spanAnnotateOpen = ref(false);
+    const hasSpanActions = computed(
+      () =>
+        (props.showEvaluateButton && canPreviewSpan.value) ||
+        props.showAnnotateButtons ||
+        props.showAskAi,
+    );
     function onScoreAnnotated() {
       scoreChipsRef.value?.refresh();
     }
+    const {
+      queues: spanQueues,
+      loading: spanQueuesLoading,
+      loadQueues: loadSpanQueues,
+      enqueue: enqueueSpan,
+    } = useEnqueueTarget(() => ({
+      scope: "span",
+      targetId: String(props.span?.span_id ?? ""),
+      traceId: String(props.span?.trace_id ?? ""),
+      refTimestamp: spanStartTimeUs.value,
+    }));
     const previewInput = computed(
       () => props.span?.gen_ai_input_messages ?? props.span?.attributes_prompt ?? "",
     );
@@ -2044,22 +1895,20 @@ export default defineComponent({
       return cols;
     });
 
-    const linkColumns = ref([
+    const linkTableColumns: OTableColumnDef<SpanLinkRow>[] = [
       {
-        name: "traceId",
-        prop: (row: any) => (row.context ? row?.context?.traceId : ""),
-        label: raw("TraceId"),
-        align: "left",
+        id: "traceId",
+        header: raw("TraceId"),
+        accessorFn: (row) => row.context?.traceId ?? "",
         sortable: true,
       },
       {
-        name: "spanId",
-        prop: (row: any) => (row.context ? row?.context?.spanId : ""),
-        label: raw("spanId"),
-        align: "left",
+        id: "spanId",
+        header: raw("spanId"),
+        accessorFn: (row) => row.context?.spanId ?? "",
         sortable: true,
       },
-    ]);
+    ];
 
     const getSpanKind = (id: number | string | null | undefined): string => {
       if (id === null || id === undefined || id === "") return "Unspecified";
@@ -2326,6 +2175,97 @@ export default defineComponent({
       return { band, variant, tooltip };
     });
 
+    type HeaderFact = {
+      key: string;
+      value: string;
+      tooltip?: I18nText;
+      tooltipDetail?: I18nText;
+      class?: string;
+      truncate?: boolean;
+    };
+    const percentileClass: Partial<Record<BadgeVariant, string>> = {
+      "warning-soft": "text-status-warning-text",
+      "error-soft": "text-status-error-text",
+    };
+    const headerFacts = computed<HeaderFact[]>(() => {
+      const span = props.span;
+      const facts: HeaderFact[] = [];
+      const model = span?.gen_ai_response_model || span?.gen_ai_request_model;
+      if (isLLMSpan.value && (model || span?.gen_ai_provider_name)) {
+        facts.push({
+          key: "model",
+          value: String(model || span.gen_ai_provider_name),
+          tooltip: span.gen_ai_provider_name ? raw(String(span.gen_ai_provider_name)) : undefined,
+          class: "text-text-body font-medium",
+          truncate: true,
+        });
+      } else if (span?.service_name) {
+        facts.push({
+          key: "service",
+          value: String(span.service_name),
+          class: "text-text-body font-medium",
+          truncate: true,
+        });
+      }
+      const metrics = llmMetrics.value;
+      if (metrics && metrics.usage.input + metrics.usage.output > 0) {
+        facts.push({
+          key: "tokens",
+          value: t("traces.traceDetailsSidebar.tokensInOut", {
+            input: formatTokens(metrics.usage.input),
+            output: formatTokens(metrics.usage.output),
+          }),
+        });
+      }
+      if (metrics && Number(metrics.cost.total) > 0) {
+        facts.push({
+          key: "cost",
+          value: `${t("traces.sessionDetail.currencySymbol")}${formatCost(Number(metrics.cost.total))}`,
+        });
+      }
+      const percentile = operationPercentile.value;
+      facts.push({
+        key: "duration",
+        value: getDuration.value,
+        tooltip: percentile
+          ? t("traces.traceDetailsSidebar.operationPercentileBand", {
+              band: percentile.band,
+              operation: span.operation_name,
+            })
+          : undefined,
+        tooltipDetail: percentile?.tooltip,
+        class: percentile ? percentileClass[percentile.variant] : undefined,
+      });
+      if (getTTFT.value) {
+        facts.push({
+          key: "ttft",
+          value: t("traces.traceDetailsSidebar.ttftFact", { value: getTTFT.value }),
+        });
+      }
+      facts.push({
+        key: "start-time",
+        // A span with clock skew can start before its root.
+        value: t(
+          startOffsetUs.value < 0
+            ? "traces.traceDetailsSidebar.startOffsetBefore"
+            : "traces.traceDetailsSidebar.startOffset",
+          { offset: getStartTime.value },
+        ),
+        tooltip: t("traces.traceDetailsSidebar.startOffsetTooltip"),
+      });
+      if (spanHttpResendCount.value) {
+        facts.push({
+          key: "resend-count",
+          value: t(
+            "traces.traceDetailsSidebar.requestResent",
+            { count: spanHttpResendCount.value },
+            spanHttpResendCount.value,
+          ),
+        });
+      }
+      return facts;
+    });
+
     const askAiAboutSpan = () => {
       const trace = searchObj.data?.traceDetails?.selectedTrace;
       emit(
@@ -2475,6 +2415,13 @@ export default defineComponent({
       if (Number.isFinite(startNs)) return Math.max(1, Math.floor(startNs / 1_000) - 1);
       return Number(props.baseTracePosition?.startTimeUs) || 1;
     });
+    // The trace's start, so selecting another step reuses the run's score lookup.
+    const traceScoresStartUs = computed(
+      () =>
+        props.baseTracePosition?.traceStartUs ??
+        props.baseTracePosition?.startTimeUs ??
+        spanStartTimeUs.value,
+    );
 
     // The enterprise drawers live in the parent (same shape as evaluate), so the
     // sidebar only reports which span was acted on.
@@ -2520,12 +2467,12 @@ export default defineComponent({
       );
     };
 
-    const getStartTime = computed(() => {
-      return formatTimeWithSuffix(
+    const startOffsetUs = computed(
+      () =>
         convertTimeFromNsToUs(props.span.start_time) -
-          (props.baseTracePosition?.traceStartUs ?? props.baseTracePosition?.startTimeUs ?? 0),
-      );
-    });
+        (props.baseTracePosition?.traceStartUs ?? props.baseTracePosition?.startTimeUs ?? 0),
+    );
+    const getStartTime = computed(() => formatTimeWithSuffix(Math.abs(startOffsetUs.value)));
 
     const copySpanId = () => {
       copyToClipboard(props.span?.span_id || "", t, {
@@ -2567,24 +2514,6 @@ export default defineComponent({
       }
     };
 
-    // Keyboard access for clickable span-link rows: Enter/Space activate, arrows move focus.
-    const onLinkRowKeydown = (event: KeyboardEvent, row: any) => {
-      if (event.target !== event.currentTarget) return;
-      const currentRow = event.currentTarget as HTMLElement;
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        openReferenceTrace("span", row);
-      } else if (event.key === "ArrowDown") {
-        event.preventDefault();
-        const next = currentRow.nextElementSibling as HTMLElement | null;
-        if (next?.matches("tr[tabindex]")) next.focus();
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        const prev = currentRow.previousElementSibling as HTMLElement | null;
-        if (prev?.matches("tr[tabindex]")) prev.focus();
-      }
-    };
-
     const spanLinks = computed(() => {
       try {
         const parsedLinks =
@@ -2597,6 +2526,12 @@ export default defineComponent({
         return [];
       }
     });
+
+    const linkRows = computed<SpanLinkRow[]>(() =>
+      spanLinks.value.map((link: SpanLinkRow, i: number) => ({ ...link, __rowId: String(i) })),
+    );
+
+    const openLinkRow = (row: SpanLinkRow) => openReferenceTrace("span", row);
 
     // Metric group definitions — controls which category tabs and default selections
     // appear in the metrics dashboard. Uses K8S_METRIC_GROUP_DEFINITIONS for OTel
@@ -3048,6 +2983,11 @@ export default defineComponent({
       }
     });
 
+    const previewHasInput = computed(
+      () => hasContent(previewInput.value) || Boolean(parsedSystemInstructions.value),
+    );
+    const previewHasOutput = computed(() => hasContent(previewOutput.value));
+
     // Toggle fullscreen for both Input and Output side by side
     const toggleFullscreen = () => {
       if (ioContainerRef.value) {
@@ -3091,14 +3031,6 @@ export default defineComponent({
       return formatModelParameters(params, t);
     };
 
-    const serviceIconUrl = computed(() =>
-      getServiceIconDataUrl(
-        props.span?.service_name ?? "",
-        isDarkMode.value,
-        props.span ? getOrSetServiceColor(resolveSpanIdentity(props.span)) : "#9e9e9e",
-      ),
-    );
-
     const copyContentToClipboard = (log: any) => {
       copyToClipboard(JSON.stringify(log), t, {
         successMessage: t("traces.traceDetailsSidebar.contentCopied"),
@@ -3113,6 +3045,7 @@ export default defineComponent({
     });
     return {
       t,
+      raw,
       correlationAccess,
       correlationLicenseLocked,
       correlationLockedReason,
@@ -3153,6 +3086,7 @@ export default defineComponent({
       navigateToError,
       getDuration,
       operationPercentile,
+      headerFacts,
       askAiAboutSpan,
       spanProfileMatch,
       viewSpanProfile,
@@ -3163,14 +3097,16 @@ export default defineComponent({
       canOpenPlayground,
       openInPlayground,
       spanStartTimeUs,
+      traceScoresStartUs,
       spanSourceStream,
       getStartTime,
       copySpanId,
       copyAttributesToClipboard,
       openReferenceTrace,
-      onLinkRowKeydown,
       spanLinks,
-      linkColumns,
+      linkTableColumns,
+      linkRows,
+      openLinkRow,
       getTagRows,
       tagColumns,
       getFilterValue,
@@ -3194,8 +3130,16 @@ export default defineComponent({
       canPreviewSpan,
       scoreChipsRef,
       onScoreAnnotated,
+      spanQueues,
+      spanQueuesLoading,
+      loadSpanQueues,
+      enqueueSpan,
+      spanAnnotateOpen,
+      hasSpanActions,
       previewInput,
       previewOutput,
+      previewHasInput,
+      previewHasOutput,
       previewOperationName,
       hasDbSpan,
       llmMetrics,
@@ -3219,7 +3163,6 @@ export default defineComponent({
       viewLogsSpinner,
       logsNotice,
       openLogsTab,
-      serviceIconUrl,
       getImageURL,
       copyContentToClipboard,
     };
@@ -3422,17 +3365,5 @@ export default defineComponent({
 
 .traces-events-table-container :deep(.table-container) {
   border-radius: 0 !important;
-}
-/* sticky header cells for the links table — position:sticky must sit on the
-   cells (tr > *), not the <thead>, so it cannot be a utility on the thead
-   element this template owns. */
-.thead-sticky tr > * {
-  position: sticky;
-  opacity: 1;
-  z-index: 1;
-}
-
-.thead-sticky tr:last-child > * {
-  top: 0;
 }
 </style>

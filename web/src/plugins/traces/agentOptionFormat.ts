@@ -44,7 +44,11 @@ export function buildAgentSelectOptions(
   }
   for (const [name, variants] of byName) {
     result.push({ label: raw(name), header: true });
+    const seen = new Set<string>();
     for (const agent of variants) {
+      // Rows that differ only by id scope to the same spans, so they are one option.
+      if (seen.has(agentOptionKey(agent))) continue;
+      seen.add(agentOptionKey(agent));
       result.push({
         label: raw(variantLabel(agent, t)),
         value: agentOptionKey(agent),

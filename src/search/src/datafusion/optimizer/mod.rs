@@ -25,7 +25,6 @@ pub mod utils;
 
 use std::{collections::HashMap, sync::Arc};
 
-use config::datafusion::request::Request;
 use datafusion::{
     common::{Result, TableReference},
     execution::context::SQLOptions,
@@ -90,13 +89,13 @@ use crate::{
             aggregate_topk::AggregateTopkRule,
             context::{PhysicalOptimizerContext, generate_streaming_agg_rules},
             distribute_analyze::optimize_distribute_analyze,
-            eliminate_aggregate::EliminateAggregateRule,
             index_optimizer::LeaderIndexOptimizerRule,
             join_reorder::JoinReorderRule,
             leader_scan_check::LeaderScanCheckRule,
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
         },
+        request::Request,
     },
     sql::Sql,
 };
@@ -267,7 +266,6 @@ pub fn generate_physical_optimizer_rules(
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
                     rules.push(generate_streaming_agg_rules(context));
-                    rules.push(Arc::new(EliminateAggregateRule::new()));
                 }
             }
         }
@@ -341,6 +339,7 @@ mod tests {
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         optimizer::Optimizer,
         physical_optimizer::optimizer::PhysicalOptimizer,
+        physical_plan::displayable,
         prelude::SessionConfig,
     };
     use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
@@ -354,11 +353,13 @@ mod tests {
         },
         optimizer::rewrite_histogram::RewriteHistogram,
         physical_optimizer::{
-            context::{RemoteScanContext, StreamingAggregationContext},
-            remote_scan::RemoteScanRule,
+            context::RemoteScanContext, remote_scan::RemoteScanRule,
             stream_aggregate::cache_point::tests::plan_cache_point,
         },
-        physical_plan::streaming_aggs_exec::registry,
+        physical_plan::streaming_aggs_exec::{
+            exec::StreamingAggsExec,
+            state::{SliceSource, StreamingAggsSlice, StreamingAggsState, WindowFile},
+        },
         udf::time::histogram,
     };
 
@@ -863,19 +864,22 @@ mod tests {
             .collect();
         let mut partitioned_file_lists = hashbrown::HashMap::new();
         partitioned_file_lists.insert(TableReference::from("t"), vec![]);
-        registry::init_cache("plan_with_every_rule", 0, 1, "plan_with_every_rule", 60);
-        let streaming = streaming.then(|| StreamingAggregationContext {
-            streaming_id: "plan_with_every_rule".to_string(),
-            start_time: 0,
-            end_time: 1,
-            is_complete_cache_hit: Arc::new(parking_lot::Mutex::new(false)),
-            overwrite_cache: false,
-            slice_only: false,
+        let streaming_aggs = streaming.then(|| {
+            let id = "plan_with_every_rule".to_string();
+            StreamingAggsSlice {
+                state: Arc::new(StreamingAggsState::new(id, String::new(), None, false)),
+                range: [0, 1],
+                source: SliceSource::Run(WindowFile::Skip),
+                slice_only: false,
+            }
         });
         let req = Request {
             use_index,
+            time_range: Some((0, 1)),
+            streaming_aggs,
             ..Request::default()
         };
+        let streaming = req.streaming_aggs.clone();
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
             limit: 21,
@@ -1038,5 +1042,26 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+
+    #[tokio::test]
+    async fn test_single_node_caches_streaming_aggregate_above_the_remote_scan() {
+        let sql = "SELECT event_name, count(*) AS c FROM t WHERE value > 1 GROUP BY event_name";
+        let plan = plan_with_every_rule(sql, false, true, false).await.unwrap();
+
+        let mut cache_point_on_leader = false;
+        plan.apply(|node| {
+            if node.downcast_ref::<RemoteScanExec>().is_some() {
+                return Ok(TreeNodeRecursion::Jump);
+            }
+            cache_point_on_leader |= node.downcast_ref::<StreamingAggsExec>().is_some();
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        assert!(
+            cache_point_on_leader,
+            "{}",
+            displayable(plan.as_ref()).indent(false)
+        );
     }
 }

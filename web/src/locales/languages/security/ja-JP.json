@@ -456,6 +456,13 @@
         "action": "アクション",
         "object": "オブジェクト",
         "host": "ホスト"
+      },
+      "response": {
+        "inCase": "ケース内",
+        "waiting": "承認待ちの対応 | 承認待ちの対応 {n} 件",
+        "running": "対応実行中",
+        "unavailable": "対応が読み込まれていません",
+        "open": "開く"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "概要",
         "alerts": "アラート",
         "timeline": "タイムライン",
-        "analysis": "分析"
+        "analysis": "分析",
+        "response": "対応"
       },
       "detections": "このケースの検出",
       "noDetections": "検出はまだ記録されていません",
@@ -868,7 +876,40 @@
       "showAllEntities": "すべての{label}を表示",
       "moreEntitiesHidden": "他 {n} 件",
       "showFewerEntities": "表示を減らす",
-      "linkedIncidentTip": "{n} 件のインシデントにエスカレーション済み"
+      "linkedIncidentTip": "{n} 件のインシデントにエスカレーション済み",
+      "response": {
+        "analyzing": "分析中",
+        "analyzingFor": "分析中 · {elapsed}",
+        "analysisFailed": "分析に失敗しました",
+        "needsApproval": "承認が必要",
+        "responseRunning": "対応実行中",
+        "responseFailed": "対応に失敗しました",
+        "responseUnavailable": "対応が読み込まれていません",
+        "countFailed": "承認が必要の件数を読み込めませんでした。",
+        "statusFailed": "対応のステータスを読み込めませんでした。",
+        "waitingTip": "承認が必要: {n}",
+        "closeWaiting": "承認待ちの対応は却下されます。",
+        "closePlanning": "計画中の対応は、計画の準備ができた時点で却下されます。",
+        "closeRunning": "実行中の対応は完了まで続行されます。"
+      },
+      "analysis": {
+        "off": "ここでは分析を利用できません: {reason}",
+        "running": "分析実行中 · {elapsed}",
+        "runningNote": "作業を続けられます。結果はここに表示されます。",
+        "stage": "ステップ {n}/{total}: {stage}",
+        "stop": "停止",
+        "failed": "分析は結果なしで停止しました。",
+        "earlier": "以前の分析",
+        "report": "レポート",
+        "state": {
+          "running": "実行中",
+          "waiting_input": "回答待ち",
+          "completed": "完了",
+          "failed": "失敗",
+          "cancelled": "キャンセル済み"
+        },
+        "stepRunning": "実行中"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

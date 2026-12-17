@@ -16,12 +16,12 @@
 //! A run approved in Slack: its card in the insights channel, redrawn after every state change.
 
 use config::meta::autoresolve::{ApprovalChannel, RunState, named_mcp};
-use infra::table::{autoresolve, autoresolve_runs};
+use infra::table::{alert_incidents, autoresolve, autoresolve_runs};
 use o2_enterprise::enterprise::slack::{
     self as ent_slack,
     autoresolve::{
-        self as card, Approver as CardApprover, ApproverKind as CardApproverKind, AutoResolveCard,
-        CardOption, CardOutcome, ProposalCard, SlackRef,
+        self as card, Approver as CardApprover, ApproverKind as CardApproverKind, AutoBlockMessage,
+        AutoResolveCard, CardOption, CardOutcome, ProposalCard, SlackRef,
     },
     links::LinkEnv,
 };
@@ -31,18 +31,38 @@ use super::{
     approve::{self, Approver, ApproverKind},
     distinct_ids,
     live::{self, AutoResolveOption, AutoResolvePlan, AutoResolveStep, CardView},
-    trigger_label,
+    standing, trigger_label,
 };
+
+/// What a run posts to Slack.
+#[derive(Clone, Copy)]
+enum Message {
+    /// The approval card, for a run approved in Slack.
+    Card,
+    /// One short message per automatic block, for a run a standing approval approved.
+    AutoBlock,
+}
 
 /// Posts or redraws the run's card after a committed move to `to`; Slack never holds it up.
 pub(crate) async fn run_changed(org: &str, run_id: &str, to: RunState) {
-    if !ent_slack::enabled_for(org) || !approved_in_slack(org, run_id).await {
+    if !ent_slack::enabled_for(org) {
         return;
     }
+    let message = if approved_under_grant(org, run_id).await {
+        Message::AutoBlock
+    } else if approved_in_slack(org, run_id).await {
+        Message::Card
+    } else {
+        return;
+    };
     let (org, run_id) = (org.to_string(), run_id.to_string());
     tokio::spawn(async move {
         let lock = card::lock_run(&run_id).await;
-        if let Err(e) = sync(&org, &run_id, to).await {
+        let synced = match message {
+            Message::Card => sync(&org, &run_id, to).await,
+            Message::AutoBlock => sync_auto_block(&org, &run_id).await,
+        };
+        if let Err(e) = synced {
             log::warn!("[autoresolve] Slack card of run {run_id}: {e}");
         }
         if let Some(lock) = lock {
@@ -98,17 +118,24 @@ async fn approved_in_slack(org: &str, run_id: &str) -> bool {
     }
 }
 
+/// A standing approval only ever moves a run past the card, whatever its channel.
+async fn approved_under_grant(org: &str, run_id: &str) -> bool {
+    match autoresolve_runs::get(org, run_id).await {
+        Ok(run) => run.is_some_and(|r| standing::standing_grant_id(&r).is_some()),
+        Err(e) => {
+            log::warn!("[autoresolve] Slack message of run {run_id}: {e}");
+            false
+        }
+    }
+}
+
 /// The first plan posts the card; a run that ends before one posts a single notice instead.
 async fn sync(org: &str, run_id: &str, to: RunState) -> Result<(), AutoResolveError> {
     let Some(view) = live::card_view(org, run_id).await? else {
         return Ok(());
     };
     let state = RunState::parse(&view.run.state);
-    let stored: Option<SlackRef> = view
-        .run
-        .slack_ref
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok());
+    let stored = stored_ref(&view);
     let planned = view.plan.as_ref().is_some_and(|p| !p.options.is_empty());
     let asks = state == Some(RunState::WaitingApproval);
     let ended_unplanned = state.is_some_and(|s| s.is_terminal()) && !planned;
@@ -124,12 +151,93 @@ async fn sync(org: &str, run_id: &str, to: RunState) -> Result<(), AutoResolveEr
         None if asks => card::post_request(&built).await?,
         None => card::post_notice(&built).await?,
     };
+    keep_ref(org, run_id, posted).await
+}
+
+/// The grant run's message is posted with its approval and redrawn on every later move.
+async fn sync_auto_block(org: &str, run_id: &str) -> Result<(), AutoResolveError> {
+    let Some(view) = live::card_view(org, run_id).await? else {
+        return Ok(());
+    };
+    let Some(message) = auto_block(&view).await? else {
+        return Ok(());
+    };
+    match stored_ref(&view) {
+        Some(at) => {
+            card::on_auto_block_changed(&message, &at).await;
+            Ok(())
+        }
+        None => keep_ref(org, run_id, card::post_auto_block(&message).await?).await,
+    }
+}
+
+async fn keep_ref(org: &str, run_id: &str, posted: SlackRef) -> Result<(), AutoResolveError> {
     let at = serde_json::to_string(&posted).map_err(anyhow::Error::from)?;
     if !autoresolve_runs::set_slack_ref(org, run_id, &at).await? {
         // Another post of this run was stored first; only that card is kept in step.
         card::retract(org, &posted).await;
     }
     Ok(())
+}
+
+/// A grant run's message: the values its approved changes act on and the grant's running count.
+async fn auto_block(view: &CardView) -> Result<Option<AutoBlockMessage>, AutoResolveError> {
+    let run = &view.run;
+    let (Some(grant_id), Some(flow_id)) = (
+        standing::standing_grant_id(run),
+        run.autoresolve_id.as_deref(),
+    ) else {
+        return Ok(None);
+    };
+    let chosen = view
+        .plan
+        .iter()
+        .flat_map(|p| &p.options)
+        .filter(|o| run.chosen_option_id.as_deref() == Some(o.id.as_str()));
+    let changes: Vec<&AutoResolveStep> = chosen
+        .flat_map(|o| &o.steps)
+        .filter(|s| standing::is_change(&s.kind))
+        .collect();
+    let arguments: Vec<_> = changes.iter().map(|s| s.arguments.clone()).collect();
+    let acted = standing::acted_on(run, &arguments);
+    let Some((entity_kind, _)) = acted.first().cloned() else {
+        return Ok(None);
+    };
+    let grants = standing::list(&run.org, flow_id).await?;
+    let grant = grants.iter().find(|g| g.id == grant_id);
+    let case_title = match run.incident_id.as_deref() {
+        Some(id) => alert_incidents::get(&run.org, id)
+            .await?
+            .and_then(|c| c.title),
+        None => None,
+    };
+    let connection = match grant {
+        Some(g) => g.connection.name.clone(),
+        None => changes[0].connection.name.clone(),
+    };
+    Ok(Some(AutoBlockMessage {
+        org: run.org.clone(),
+        run_id: run.id.clone(),
+        autoresolve_id: flow_id.to_string(),
+        name: autoresolve::get(&run.org, flow_id)
+            .await?
+            .map(|f| f.name)
+            .unwrap_or_default(),
+        connection,
+        case_title,
+        entity_kind,
+        values: acted.into_iter().map(|(_, value)| value).collect(),
+        granted_by: run.approved_by.clone().unwrap_or_default(),
+        state: run.state.clone(),
+        blocked_count: grant.map_or(0, |g| g.blocked),
+        granted_at_us: grant.map_or(0, |g| g.granted_at_us),
+        run_url: card::run_url(&LinkEnv::live(), &run.org, &run.id),
+    }))
+}
+
+fn stored_ref(view: &CardView) -> Option<SlackRef> {
+    let stored = view.run.slack_ref.as_deref()?;
+    serde_json::from_str(stored).ok()
 }
 
 /// R5: OpenObserve maps its rows into the card the enterprise Slack code draws.
@@ -175,6 +283,8 @@ async fn build(view: &CardView, to: RunState) -> Result<AutoResolveCard, AutoRes
         run_url: card::run_url(&LinkEnv::live(), &run.org, &run.id),
         chosen_option_id: run.chosen_option_id.clone(),
         approved_by: run.approved_by.clone(),
+        kept_blocking: standing::was_kept_blocking(run),
+        keep_blocking_stopped: standing::keep_blocking_stopped(run),
         decided_at_us: run.approved_at_us.or(run.ended_at_us),
         approval_deadline_us: run.approval_deadline_us,
         error: run.error.clone(),
@@ -196,6 +306,7 @@ fn options(plan: &AutoResolvePlan) -> Vec<CardOption> {
                 .collect(),
             removed_connections: removed_connections(o),
             step_lines: o.steps.iter().map(step_line).collect(),
+            keep_blocking: o.keep_blocking.clone(),
         })
         .collect()
 }

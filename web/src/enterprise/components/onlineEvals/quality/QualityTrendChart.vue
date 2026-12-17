@@ -23,7 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from "vue";
 import { useStore } from "vuex";
-import { format, isSameDay } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
 import { useI18nTyped } from "@/types/i18n";
 import { chartColor } from "@/utils/chartTheme";
 import { escapeHtml } from "@/utils/html";
@@ -77,12 +77,16 @@ const DAY_US = 86_400_000_000;
 // The widest bucket is the step; the first and last can be cut short by the time range.
 const step = computed(() => Math.max(0, ...props.timeline.map((b) => b.end - b.start)));
 
-/** "Oct 8" for day buckets, "Oct 8, 14:00–15:00" for shorter ones. */
+const zone = computed(() => store.state.timezone || "UTC");
+const inZone = (ms: number, pattern: string) => formatInTimeZone(ms, zone.value, pattern);
+
+/** "Oct 8" for day buckets, "Oct 8, 14:00–15:00" for shorter ones, in the org time zone. */
 function bucketTime(bucket: QualityTimelineBucket): string {
   const start = bucket.start / 1000;
   const end = bucket.end / 1000;
-  if (step.value >= DAY_US) return format(start, "MMM d");
-  return `${format(start, "MMM d, HH:mm")}–${format(end, isSameDay(start, end) ? "HH:mm" : "MMM d, HH:mm")}`;
+  if (step.value >= DAY_US) return inZone(start, "MMM d");
+  const sameDay = inZone(start, "yyyy-MM-dd") === inZone(end, "yyyy-MM-dd");
+  return `${inZone(start, "MMM d, HH:mm")}–${inZone(end, sameDay ? "HH:mm" : "MMM d, HH:mm")}`;
 }
 
 function shownValue(value: number): string {
@@ -141,12 +145,8 @@ const options = computed(() => {
         markLine: {
           silent: true,
           symbol: "none",
-          label: {
-            formatter: t("onlineEvals.quality.detail.markLineHealthy", sign),
-            color: CHART_THRESHOLD_COLOR,
-            fontSize: 10,
-            position: "insideEndTop",
-          },
+          // The legend already names the line, so a label on it would only cover the trend.
+          label: { show: false },
           lineStyle: { color: CHART_THRESHOLD_COLOR, type: "dashed", width: 1.2 },
           data: [{ yAxis: props.threshold.value }],
         },
@@ -203,7 +203,13 @@ const options = computed(() => {
     },
     xAxis: {
       type: "time",
-      axisLabel: { color: text, fontSize: 10, hideOverlap: true },
+      axisLabel: {
+        color: text,
+        fontSize: 10,
+        hideOverlap: true,
+        formatter: (value: number) =>
+          inZone(value, step.value >= DAY_US ? "MMM d" : "MMM d, HH:mm"),
+      },
       axisLine: { lineStyle: { color: grid } },
       splitLine: { show: false },
     },

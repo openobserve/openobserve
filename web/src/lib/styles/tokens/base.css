@@ -293,14 +293,11 @@
      composables/traces/useSpanEvents.ts.
 
      The palette shrank from 35 slots to 16 to honour that rule. It lost nothing
-     real: the 35 held only 23 distinct values, and because getOrSetServiceColor
-     hands out slots sequentially, the duplicates meant two services in one trace
-     already drew identical bars past ~11 services. Separation improved — min
+     real: the 35 held only 23 distinct values. Separation improved — min
      pairwise OKLab ΔE is 0.051, up from 0.042, and min ΔE from a bar to a status
      colour is 0.127, up from 0.039.
 
-     Ordered farthest-point, so consecutively allocated services differ as much
-     as the set allows (min adjacent ΔE 0.071). Keep both themes the same length:
+     Each service takes the slot its name hashes to. Keep both themes the same length:
      SPAN_COLOR_COUNT is one number for both, derived from chartTheme's
      FALLBACKS. --- */
   --color-trace-span-1: #84cc16;
@@ -426,6 +423,8 @@
   --color-bg-gray: color-mix(in srgb, var(--color-theme-accent) 10%, rgb(237, 237, 237));
   --color-card-glass-border: rgba(0, 0, 0, 0.12);
   --color-cancel-query-bg: #f67a7a;
+  /* White on both themes: the primary foreground turns dark in dark mode. */
+  --color-cancel-query-foreground: var(--color-white);
   --color-highlight-bg: #e7e6e6; /* syntax-guide highlight chip (dark: #747474) */
   --color-brand-indigo: #5960b2; /* brand indigo — loading bar, AI accents (theme-independent) */
   /* Assistant spark stops, from the logo ring; each clears 3:1 on the header and on surfaces. */
@@ -436,7 +435,7 @@
   --color-card-glass-solid: rgba(255, 255, 255);
   --color-dashboard-placeholder-bg: #b3bdf1;
   --color-error-tag-bg: #f9d3d3;
-  --color-error-tag-text: #e74c3c;
+  --color-error-tag-text: var(--color-error-700);
   --color-field-type-boolean-bg: #e74c3c;
   --color-field-type-boolean-text: #fff;
   --color-field-type-float-bg: oklch(94.6% 0.033 307.174);
@@ -554,13 +553,6 @@
   --color-promo-webinar-text: #1a1a1a;
   --color-promo-webinar-sep: #374151;
 
-  /* Tool-call thread identity accent (traces LLM thread view). A distinct GREEN
-     that is deliberately NOT --color-dag-node-tool (orange) nor a status/success
-     green — collapsing it onto either would merge two visually-distinct roles.
-     `-accent` is the base the borders/fills derive from via color-mix; `-text`
-     is the readable label colour (flips lighter in dark, see dark.css). */
-  --color-tool-thread-accent: #4caf50;
-  --color-tool-thread-accent-text: #2f7a31;
   /* Flame-graph tooltip (traces) — the tooltip is a FIXED dark glass
      (rgba(30,41,59,.95), white text) in both themes, so its label/error colours
      are deliberately theme-independent, like the brand replicas. */

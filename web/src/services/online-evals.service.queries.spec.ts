@@ -65,6 +65,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import {
   deleteEvalEntityMutation,
   evalJobsQuery,
+  judgeSpanQuery,
   saveEvalJobMutation,
   saveProviderMutation,
   saveScoreConfigMutation,
@@ -155,5 +156,39 @@ describe("Evaluations list cache after a write", () => {
     server.rows.scorers.push({ id: "scorers-2", name: "written-behind-the-cache" });
 
     expect(await queryClient.fetchQuery(scorersQuery(ORG))).toHaveLength(1);
+  });
+});
+
+describe("judgeSpanQuery", () => {
+  const runner = (rows: unknown[]) => ({
+    executeQuery: vi.fn(async (_sql: string, _start: number, _end: number) => rows),
+    cancelAll: vi.fn(),
+  });
+  const run = (q: ReturnType<typeof judgeSpanQuery>, signal = new AbortController().signal) =>
+    (q.queryFn as (ctx: { signal: AbortSignal }) => Promise<string | null>)({ signal });
+
+  it("reads the judge span through the caller's streaming runner, quoting both ids", async () => {
+    const r = runner([{ span_id: "judge-1" }]);
+    await expect(run(judgeSpanQuery("o", "t'1", "s'1", 10, 20, r))).resolves.toBe("judge-1");
+    expect(r.executeQuery).toHaveBeenCalledWith(
+      `SELECT span_id FROM "_evaluator" WHERE trace_id = 't''1' AND attributes_score_id = 's''1' LIMIT 1`,
+      10,
+      20,
+    );
+  });
+
+  it("returns null when the run holds no such judge call", async () => {
+    await expect(run(judgeSpanQuery("o", "t", "s", 1, 2, runner([])))).resolves.toBeNull();
+    await expect(
+      run(judgeSpanQuery("o", "t", "s", 1, 2, runner([{ span_id: "" }]))),
+    ).resolves.toBeNull();
+  });
+
+  it("stops the search when the lookup is dropped", async () => {
+    const r = runner([]);
+    const controller = new AbortController();
+    await run(judgeSpanQuery("o", "t", "s", 1, 2, r), controller.signal);
+    controller.abort();
+    expect(r.cancelAll).toHaveBeenCalled();
   });
 });

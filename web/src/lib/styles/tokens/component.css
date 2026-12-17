@@ -2226,8 +2226,6 @@
   --color-promo-webinar-accent-text: var(--color-promo-webinar-accent-text);
   --color-promo-webinar-text: var(--color-promo-webinar-text);
   --color-promo-webinar-sep: var(--color-promo-webinar-sep);
-  --color-tool-thread-accent: var(--color-tool-thread-accent);
-  --color-tool-thread-accent-text: var(--color-tool-thread-accent-text);
   /* Flame-graph tooltip: the ECharts formatter builds an HTML string, so these
      are reached as text-* utilities rather than an inline style. */
   --color-flame-tooltip-label: var(--color-flame-tooltip-label);
@@ -2235,6 +2233,7 @@
   --color-section-accent-secondary: var(--color-section-accent-secondary);
   --color-bg-gray: var(--color-bg-gray);
   --color-cancel-query-bg: var(--color-cancel-query-bg);
+  --color-cancel-query-foreground: var(--color-cancel-query-foreground);
   --color-card-glass-bg: var(--color-card-glass-bg);
   --color-card-glass-border: var(--color-card-glass-border);
   --color-card-glass-solid: var(--color-card-glass-solid);

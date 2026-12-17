@@ -56,6 +56,18 @@ async function reauthenticateAlpha1(page) {
     }
 }
 
+/** Resolves true if the page lands on login before `readyLocator` shows, false once it shows; rethrows the ready timeout otherwise. */
+async function landedOnAlpha1Login(page, readyLocator, timeout = 30000) {
+    // The SPA redirects to login only after it boots, so a one-shot page.url() check misses it.
+    const onLogin = page.waitForURL(LOGIN_URL, { timeout, waitUntil: 'commit' })
+        .then(() => true, () => new Promise(() => {}));
+    const onReady = readyLocator.waitFor({ state: 'visible', timeout }).then(() => false, (error) => {
+        if (LOGIN_URL.test(page.url())) return true;
+        throw error;
+    });
+    return Promise.race([onReady, onLogin]);
+}
+
 /** Goto `url` and wait for `readyLocator`, re-authenticating once if the Alpha1 session bounced it to Dex. */
 async function gotoWithAlpha1Reauth(page, url, readyLocator, options = {}) {
     const { timeout = 30000, ...gotoOptions } = options;
@@ -65,11 +77,7 @@ async function gotoWithAlpha1Reauth(page, url, readyLocator, options = {}) {
         return;
     }
 
-    // The SPA redirects to login only after it boots, so a one-shot page.url() check misses it.
-    const onLogin = page.waitForURL(LOGIN_URL, { timeout, waitUntil: 'commit' })
-        .then(() => true, () => new Promise(() => {}));
-    const onReady = readyLocator.waitFor({ state: 'visible', timeout }).then(() => false);
-    const sessionLost = await Promise.race([onReady, onLogin]);
+    const sessionLost = await landedOnAlpha1Login(page, readyLocator, timeout);
     if (!sessionLost) return;
 
     testLogger.warn(`[reauth] ${url} redirected to login (${page.url()}) — re-authenticating`);
@@ -80,4 +88,4 @@ async function gotoWithAlpha1Reauth(page, url, readyLocator, options = {}) {
     await readyLocator.waitFor({ state: 'visible', timeout });
 }
 
-module.exports = { reauthenticateAlpha1, gotoWithAlpha1Reauth };
+module.exports = { reauthenticateAlpha1, gotoWithAlpha1Reauth, landedOnAlpha1Login };

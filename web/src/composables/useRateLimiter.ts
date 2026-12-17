@@ -22,9 +22,12 @@ const useRateLimiter = () => {
   let isApiLimitsLoading = ref<boolean>(false);
   let isRoleLimitsLoading = ref<boolean>(false);
   const apiLimitsForbidden = ref<ForbiddenState>(false);
-  const roleLimitsForbidden = ref<ForbiddenState>(false);
+
+  let apiRequest = 0;
+  let roleRequest = 0;
 
   const getApiLimitsByOrganization = async (orgId: string, interval: string = "second") => {
+    const request = ++apiRequest;
     try {
       isApiLimitsLoading.value = true;
       apiLimitsForbidden.value = false;
@@ -56,22 +59,12 @@ const useRateLimiter = () => {
         transformedData.push(moduleThresholds);
       });
       transformedData.sort((a: any, b: any) => a.module_name.localeCompare(b.module_name));
-      // Store with interval-specific key
-      store.dispatch("setApiLimitsByOrgId", {
-        ...store.state.allApiLimitsByOrgId,
-        [`${orgId}_${interval}`]: transformedData,
-      });
-      //this is done because once we update the api limits , we need to reset the role limits so that when we can fetch the latest roles limits from the api (updated one)
-      store.dispatch("setRoleLimitsByOrgIdByRole", {
-        ...store.state.allRoleLimitsByOrgIdByRole,
-        [orgId]: [],
-      });
-      isApiLimitsLoading.value = false;
       return transformedData;
-    } catch (error: any) {
-      isApiLimitsLoading.value = false;
-      apiLimitsForbidden.value = forbiddenState(error);
+    } catch (error: unknown) {
       console.log(error);
+      if (request === apiRequest) apiLimitsForbidden.value = forbiddenState(error);
+    } finally {
+      if (request === apiRequest) isApiLimitsLoading.value = false;
     }
   };
   const getRoleLimitsByOrganization = async (
@@ -79,6 +72,7 @@ const useRateLimiter = () => {
     rolename: string,
     interval: string = "second",
   ) => {
+    const request = ++roleRequest;
     try {
       isRoleLimitsLoading.value = true;
       const response = await rateLimiterService.getRoleLimits(orgId, rolename, interval);
@@ -109,20 +103,11 @@ const useRateLimiter = () => {
         transformedData.push(moduleThresholds);
       });
       transformedData.sort((a: any, b: any) => a.module_name.localeCompare(b.module_name));
-      // Store with interval-specific key
-      store.dispatch("setRoleLimitsByOrgIdByRole", {
-        ...store.state.allRoleLimitsByOrgIdByRole,
-        [orgId]: {
-          ...store.state.allRoleLimitsByOrgIdByRole[orgId],
-          [`${rolename}_${interval}`]: transformedData,
-        },
-      });
-      isRoleLimitsLoading.value = false;
       return transformedData;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.log(error);
-      roleLimitsForbidden.value = forbiddenState(error);
-      isRoleLimitsLoading.value = false;
+    } finally {
+      if (request === roleRequest) isRoleLimitsLoading.value = false;
     }
   };
 
@@ -153,7 +138,6 @@ const useRateLimiter = () => {
     isRoleLimitsLoading,
     isApiLimitsLoading,
     apiLimitsForbidden,
-    roleLimitsForbidden,
   };
 };
 export default useRateLimiter;

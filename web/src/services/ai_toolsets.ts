@@ -31,6 +31,8 @@ export interface ToolsetCreateRequest {
 }
 
 export interface ToolsetUpdateRequest {
+  /** Sent only to rename a toolset whose name collides with another's. */
+  name?: string;
   description?: string;
   data?: Record<string, any>;
   region_only?: boolean;

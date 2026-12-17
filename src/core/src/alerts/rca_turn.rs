@@ -95,6 +95,7 @@ use crate::ai_chat::{
     admission::{self, AdmitError, AdmittedTurn},
     cancel::cancel_chat_turn,
     fork,
+    grants::turn_grants,
     projection::Folded,
     rca_ledger::{RunTranscript, TranscriptQuestion, decode_run_with, run_tool_classes},
     rca_thread::{SUBMIT_REPORT, ThreadPart, ThreadStats, ToolPart, project_rca_thread},
@@ -392,14 +393,25 @@ async fn start_turn(
         }
     }
     let prompt = prompt.render();
+    // The turn acts as the org's SRE agent, so that account's grants bound what it loads.
+    let sre_agent = crate::organization::sre_agent_email(&run.org_id);
+    let grants = turn_grants(&run.org_id, &sre_agent).await;
     let AgentTools {
         mut mcps,
         skills,
         unavailable,
-    } = load_agent_tools(&run.org_id).await;
+    } = load_agent_tools(&run.org_id, |id| grants.may_use(&run.org_id, id)).await;
     let toolsets = mcps.iter().map(|m| m.name.clone()).collect();
     // No person is behind an RCA turn, so it gets no user memory.
-    let memory = load_turn_memory(&run.org_id, None, false, true, &mut mcps).await;
+    let memory = load_turn_memory(
+        &run.org_id,
+        None,
+        grants.shared_memory,
+        false,
+        true,
+        &mut mcps,
+    )
+    .await;
 
     let session_id = match run.session_id.clone() {
         Some(session_id) => {

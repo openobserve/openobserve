@@ -98,7 +98,7 @@ test.describe("LLM Annotation Queue Input Preview testcases", { tag: '@enterpris
         featureAvailable.workbench = await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-4');
         test.skip(!featureAvailable.workbench, WORKBENCH_ENT_ONLY);
 
-        await pm.queueWorkbenchPage.expectEmptyVisible();
+        await pm.queueWorkbenchPage.expectEmptyQueueVisible();
         await pm.queueWorkbenchPage.expectNavItemAbsent(0);
 
         testLogger.info('Test completed');

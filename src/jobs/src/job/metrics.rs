@@ -335,11 +335,6 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         }
         MemoryConsumer::MetricsResultCache => promql_service::search::get_cache_stats().await.2,
         MemoryConsumer::IndexResultCache => search::tantivy::cache::GLOBAL_CACHE.memory_size(),
-        MemoryConsumer::StreamingAggsCache => {
-            search::datafusion::physical_plan::streaming_aggs_exec::registry::GLOBAL_CACHE
-                .id_cache
-                .memory_size()
-        }
         MemoryConsumer::MemoryQueue => metrics::QUEUE_MEMORY_USED_BYTES
             .with_label_values(&[infra::queue::memory::BACKEND_LABEL])
             .get() as usize,
@@ -354,6 +349,10 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         }
         #[cfg(feature = "enterprise")]
         MemoryConsumer::AutoObserveListener => return None,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVersionsDetect => {
+            openobserve_core::service_identity::signals::deploys::history_bytes()
+        }
     };
     Some(used)
 }

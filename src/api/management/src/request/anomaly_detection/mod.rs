@@ -218,37 +218,6 @@ pub async fn get_config(Path((org_id, anomaly_id)): Path<(String, String)>) -> R
 }
 
 /// State, readings and the explore link of a detector, for its page and its alerts
-#[utoipa::path(
-    get,
-    path = "/{org_id}/anomaly_detection/{config_id}/explore",
-    context_path = "/api",
-    tag = "Anomaly Detection",
-    operation_id = "GetAnomalyExplore",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization identifier"),
-        ("config_id" = String, Path, description = "Anomaly config identifier"),
-        ("start" = Option<i64>, Query, description = "Window start in microseconds; send with end"),
-        ("end" = Option<i64>, Query, description = "Window end in microseconds; send with start"),
-        ("pad" = Option<u8>, Query, description = "0 opens the window with no lead-in buckets"),
-        ("model_version" = Option<i64>, Query, description = "Model the caller's data was loaded with"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = ExploreResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json", body = MetaHttpResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
-        (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
-        (status = 409, description = "Model version changed", content_type = "application/json", body = MetaHttpResponse),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        // Built for the detector page and alert links; agents get no explore data in Phase 1
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "get"}))
-    )
-)]
 #[tracing::instrument(skip_all, fields(org_id = %org_id, anomaly_id = %anomaly_id))]
 pub async fn get_explore(
     Path((org_id, anomaly_id)): Path<(String, String)>,
@@ -910,31 +879,6 @@ pub async fn detect_anomalies(
 }
 
 /// Get detection history for a configuration
-#[utoipa::path(
-    get,
-    path = "/{org_id}/anomaly_detection/{config_id}/history",
-    context_path = "/api",
-    tag = "Anomaly Detection",
-    operation_id = "GetDetectionHistory",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization identifier"),
-        ("config_id" = String, Path, description = "Anomaly config identifier"),
-        ("limit" = Option<i64>, Query, description = "Maximum number of results"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Vec<DetectionHistoryItem>),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        // The core getter is still a stub returning [], so an agent would report no history
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "list"}))
-    )
-)]
 #[tracing::instrument(skip_all, fields(org_id = %org_id, anomaly_id = %anomaly_id))]
 pub async fn get_detection_history(
     Path((org_id, anomaly_id)): Path<(String, String)>,
@@ -974,7 +918,7 @@ pub struct AnomalyConfigResponse {
     // The config row is returned flat, with every column as a top-level key
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DetectionHistoryItem {
     pub timestamp: i64,
     pub anomalies_detected: usize,

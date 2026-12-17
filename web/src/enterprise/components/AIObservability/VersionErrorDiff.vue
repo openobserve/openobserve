@@ -26,45 +26,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     with many failure classes never grows the panel tall enough to push the chart
     below the fold.
   Empty groups collapse entirely. When there's nothing to compare
-  (`insufficient`, or no diff available yet), a single muted note renders
+  (`insufficient`, or no diff available yet), the shared empty state renders
   instead of the groups.
 -->
 <template>
-  <OCard
-    class="rounded-surface! border-border-default bg-surface-panel border"
-    data-test="version-error-diff"
-  >
-    <OCardSection role="header" class="flex flex-col gap-0.5 p-3!">
-      <span class="text-text-body text-sm font-semibold">{{
-        t("aiObservability.errorDiff.title")
-      }}</span>
-      <span v-if="!showEmpty" class="text-text-muted text-xs">
-        {{ t("aiObservability.errorDiff.subtitle", { a: labelA, b: labelB }) }}
-      </span>
-    </OCardSection>
-
-    <OCardSection v-if="showEmpty" role="body" class="p-3! pt-0!">
-      <span class="text-text-muted text-xs" data-test="version-error-diff-empty">
-        {{ t("aiObservability.errorDiff.noData") }}
-      </span>
-    </OCardSection>
+  <LLMPanelCard :title="t('aiObservability.errorDiff.title')" data-test="version-error-diff">
+    <OEmptyState
+      v-if="showEmpty"
+      size="inline"
+      icon="bar-chart"
+      :title="t('aiObservability.errorDiff.noData')"
+      :backdrop="false"
+      data-test="version-error-diff-empty"
+    />
 
     <!-- Three parallel groups side-by-side (not stacked) and the body height is
          capped + scrollable, so a version with many failure classes never grows
          the panel tall enough to push the trend chart below the fold. -->
-    <OCardSection
+    <div
       v-else
-      role="body"
-      class="grid max-h-64 grid-cols-1 gap-x-6 gap-y-4 overflow-y-auto p-3! pt-0! sm:grid-cols-2 lg:grid-cols-3"
+      class="grid max-h-64 grid-cols-1 gap-x-6 gap-y-4 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-3"
     >
       <div v-if="errorDiff!.introduced.length" data-test="version-error-diff-group-introduced">
         <div class="border-border-default flex items-baseline gap-1.5 border-b pb-1">
           <span class="text-error-600 text-xs font-semibold uppercase">
             {{ t("aiObservability.errorDiff.introduced") }}
           </span>
-          <span class="text-2xs text-text-muted">{{
-            t("aiObservability.errorDiff.introducedHint", { b: labelB })
-          }}</span>
         </div>
         <ul class="mt-1.5 flex flex-col gap-1">
           <li
@@ -84,9 +71,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="text-success-600 text-xs font-semibold uppercase">
             {{ t("aiObservability.errorDiff.fixed") }}
           </span>
-          <span class="text-2xs text-text-muted">{{
-            t("aiObservability.errorDiff.fixedHint", { b: labelB })
-          }}</span>
         </div>
         <ul class="mt-1.5 flex flex-col gap-1">
           <li
@@ -139,17 +123,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </li>
         </ul>
       </div>
-    </OCardSection>
-  </OCard>
+    </div>
+  </LLMPanelCard>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18nTyped } from "@/types/i18n";
-import OCard from "@/lib/core/Card/OCard.vue";
-import OCardSection from "@/lib/core/Card/OCardSection.vue";
+import LLMPanelCard from "@/plugins/traces/LLMPanelCard.vue";
 import type { ErrorDiff } from "@/services/gen-ai-agent-mapping.service";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 
 const props = withDefaults(
   defineProps<{

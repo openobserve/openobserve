@@ -61,30 +61,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                      NOT — they are syntax, and a translated str_match() would be a query
                      that does not run. -->
                 <!-- eslint-disable vue/no-bare-strings-in-template -->
-                <li>
-                  {{ t("search.syntaxGuide.fullText") }}
-                  <span class="bg-highlight-bg px-1.25"
-                    >match_all('error') {{ t("search.syntaxGuide.inQueryEditor") }}</span
-                  >
-                </li>
-                <li>
-                  {{ t("search.syntaxGuide.column") }}
-                  <span class="bg-highlight-bg px-1.25">str_match(<b>fieldname</b>, 'error')</span>
-                </li>
-                <li>
-                  {{ t("search.syntaxGuide.columnIgnoreCase") }}
-                  <span class="bg-highlight-bg px-1.25"
-                    >str_match_ignore_case(<b>fieldname</b>, 'Error')</span
-                  >
-                </li>
-                <li>
-                  {{ t("search.syntaxGuide.code") }}
-                  <span class="bg-highlight-bg px-1.25">code=200</span>
-                </li>
-                <li>
-                  {{ t("search.syntaxGuide.stream") }}
-                  <span class="bg-highlight-bg px-1.25">stream='stderr'</span>
-                </li>
+                <template v-if="stream">
+                  <li>
+                    {{ t("traces.syntaxGuide.service") }}
+                    <span class="bg-highlight-bg px-1.25">service_name = 'checkout'</span>
+                  </li>
+                  <li>
+                    {{ t("traces.syntaxGuide.duration") }}
+                    <span class="bg-highlight-bg px-1.25">duration >= '200ms'</span>
+                  </li>
+                  <li>
+                    {{ t("traces.syntaxGuide.errors") }}
+                    <span class="bg-highlight-bg px-1.25">span_status = 'ERROR'</span>
+                  </li>
+                </template>
+                <template v-else>
+                  <li>
+                    {{ t("search.syntaxGuide.fullText") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >match_all('error') {{ t("search.syntaxGuide.inQueryEditor") }}</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("search.syntaxGuide.column") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >str_match(<b>fieldname</b>, 'error')</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("search.syntaxGuide.columnIgnoreCase") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >str_match_ignore_case(<b>fieldname</b>, 'Error')</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("search.syntaxGuide.code") }}
+                    <span class="bg-highlight-bg px-1.25">code=200</span>
+                  </li>
+                  <li>
+                    {{ t("search.syntaxGuide.stream") }}
+                    <span class="bg-highlight-bg px-1.25">stream='stderr'</span>
+                  </li>
+                </template>
                 <!-- eslint-enable vue/no-bare-strings-in-template -->
                 <li>
                   {{ t("search.syntaxGuide.moreExamples") }}
@@ -111,44 +129,73 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <ul class="mt-2.5 mb-0 px-2.5 text-sm leading-[1.4375rem]">
                 <!-- As above: the prose is translated, the SQL samples are left literal. -->
                 <!-- eslint-disable vue/no-bare-strings-in-template -->
-                <li>
-                  {{ t("search.syntaxGuide.fullText") }}
-                  <span class="bg-highlight-bg px-1.25"
-                    >SELECT * FROM <b>stream</b> WHERE match_all('error')</span
-                  >
-                </li>
-                <li>
-                  {{ t("search.syntaxGuide.column") }}
-                  <span class="bg-highlight-bg px-1.25"
-                    >SELECT * FROM <b>stream</b> WHERE str_match(<b>fieldname</b>, 'error')</span
-                  >
-                </li>
-                <li>
-                  {{ t("search.syntaxGuide.code") }}
-                  <span class="bg-highlight-bg px-1.25"
-                    >SELECT * FROM <b>stream</b> WHERE code=200</span
-                  >
-                </li>
-                <li>
-                  {{ t("search.syntaxGuide.stream") }}
-                  <span class="bg-highlight-bg px-1.25"
-                    >SELECT * FROM <b>stream</b> WHERE stream='stderr'</span
-                  >
-                </li>
-                <li>
-                  <!-- Both the function name and the sample are slots, so the sentence can be
-                       reordered by a translator without stranding the <i> or the space. -->
-                  <i18n-t keypath="search.syntaxGuide.queryFunction" tag="span">
-                    <template #fn>
-                      <i>extract_ip</i>
-                    </template>
-                    <template #query>
-                      <span class="bg-highlight-bg px-1.25"
-                        >SELECT extract_ip(log) FROM <b>stream</b> WHERE code=200</span
-                      >
-                    </template>
-                  </i18n-t>
-                </li>
+                <template v-if="stream">
+                  <li>
+                    {{ t("traces.syntaxGuide.service") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT * FROM {{ fromStream }} WHERE service_name = 'checkout'</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("traces.syntaxGuide.durationSql") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT * FROM {{ fromStream }} WHERE duration >= 1000000</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("traces.syntaxGuide.errors") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT * FROM {{ fromStream }} WHERE span_status = 'ERROR'</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("traces.syntaxGuide.countByService") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT service_name, count(*) AS spans FROM {{ fromStream }} GROUP BY
+                      service_name</span
+                    >
+                  </li>
+                </template>
+                <template v-else>
+                  <li>
+                    {{ t("search.syntaxGuide.fullText") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT * FROM <b>stream</b> WHERE match_all('error')</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("search.syntaxGuide.column") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT * FROM <b>stream</b> WHERE str_match(<b>fieldname</b>, 'error')</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("search.syntaxGuide.code") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT * FROM <b>stream</b> WHERE code=200</span
+                    >
+                  </li>
+                  <li>
+                    {{ t("search.syntaxGuide.stream") }}
+                    <span class="bg-highlight-bg px-1.25"
+                      >SELECT * FROM <b>stream</b> WHERE stream='stderr'</span
+                    >
+                  </li>
+                  <li>
+                    <!-- Both the function name and the sample are slots, so the sentence can be
+                         reordered by a translator without stranding the <i> or the space. -->
+                    <i18n-t keypath="search.syntaxGuide.queryFunction" tag="span">
+                      <template #fn>
+                        <i>extract_ip</i>
+                      </template>
+                      <template #query>
+                        <span class="bg-highlight-bg px-1.25"
+                          >SELECT extract_ip(log) FROM <b>stream</b> WHERE code=200</span
+                        >
+                      </template>
+                    </i18n-t>
+                  </li>
+                </template>
                 <!-- eslint-enable vue/no-bare-strings-in-template -->
                 <li>
                   {{ t("search.syntaxGuide.moreExamples") }}
@@ -169,7 +216,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent } from "vue";
+import { computed, defineComponent } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -183,13 +230,17 @@ export default defineComponent({
   props: {
     sqlmode: { type: Boolean, default: false },
     menuItem: { type: Boolean, default: false },
+    stream: { type: String, default: "" },
   },
-  setup() {
+  setup(props) {
     const store = useStore();
     const { t } = useI18nTyped();
+    // Quoted as buildTracesSql quotes it, so a sample pasted into the editor runs as is.
+    const fromStream = computed(() => `"${props.stream.replaceAll('"', '""')}"`);
     return {
       t,
       store,
+      fromStream,
     };
   },
 });

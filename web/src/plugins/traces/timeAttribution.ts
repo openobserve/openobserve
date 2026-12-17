@@ -242,22 +242,56 @@ export function headlineSteps(steps: StepAttribution[]): StepAttribution[] {
   return steps.filter((s) => s.headline).sort((a, b) => b.durationUs - a.durationUs);
 }
 
-/** Headline sentences, identical ones (parallel copies of one step) said once, keyed by span. */
+/** Headline sentences, parallel copies of one step said once, keyed by span. */
 export function mergedHeadlines(
   steps: StepAttribution[],
   t: TranslateFn,
+  // Every step of the trace, so a sentence about some copies says how many there are in all.
+  allSteps: StepAttribution[] = steps,
 ): { key: string; text: I18nText }[] {
-  const groups = new Map<string, { key: string; sentence: I18nText; count: number }>();
+  const groups = new Map<string, StepAttribution[]>();
   for (const step of steps) {
-    const sentence = attributionSentence(step, t);
-    const group = groups.get(sentence);
-    if (group) group.count += 1;
-    else groups.set(sentence, { key: step.spanId, sentence, count: 1 });
+    // Self-held copies differ only in duration, so they share one sentence with a range.
+    const id =
+      !step.failed && !step.cause
+        ? ["self", step.kind, step.name].join("\u0000")
+        : attributionSentence(step, t);
+    const group = groups.get(id);
+    if (group) group.push(step);
+    else groups.set(id, [step]);
   }
-  return [...groups.values()].map(({ key, sentence, count }) => ({
-    key,
-    text: count > 1 ? t("requestTimeline.sameSteps", { count, sentence }) : sentence,
-  }));
+  return [...groups.values()].map((group) => {
+    const [first] = group;
+    const sentence = attributionSentence(first, t);
+    if (group.length === 1) return { key: first.spanId, text: sentence };
+    const durations = group.map((s) => s.durationUs);
+    const min = formatTimeWithSuffix(Math.min(...durations));
+    const max = formatTimeWithSuffix(Math.max(...durations));
+    if (min === max) {
+      return {
+        key: first.spanId,
+        text: t("requestTimeline.sameSteps", { count: group.length, sentence }),
+      };
+    }
+    const total = allSteps.filter((s) => s.kind === first.kind && s.name === first.name).length;
+    const lead =
+      total > group.length
+        ? t("requestTimeline.sameStepsRangeOf", {
+            count: group.length,
+            total,
+            step: first.name,
+            min,
+            max,
+          })
+        : t("requestTimeline.sameStepsRange", {
+            count: group.length,
+            step: first.name,
+            min,
+            max,
+          });
+    const rest = t(first.kind === "llm" ? "requestTimeline.selfModel" : "requestTimeline.selfWork");
+    return { key: first.spanId, text: `${lead} ${rest}` as I18nText };
+  });
 }
 
 /** The span and every span under it. */

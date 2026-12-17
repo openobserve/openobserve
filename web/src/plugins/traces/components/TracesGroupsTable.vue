@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <OContextMenu v-else @update:open="onContextMenuOpenChange">
       <template #trigger>
-        <div class="contents" @contextmenu.capture="onTableContextMenu">
+        <div class="contents" @contextmenu.capture="onTableContextMenu" @keydown="onTableKeydown">
           <OTable
             class="h-auto!"
             :columns="columns"
@@ -175,7 +175,12 @@ import CellActions from "@/plugins/logs/data-table/CellActions.vue";
 import { copyToClipboard } from "@/utils/clipboard";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
-import { formatLargeNumber, formatTimeWithSuffix } from "@/utils/zincutils";
+import {
+  formatLargeNumber,
+  formatTimeWithSuffix,
+  timestampToTimezoneDate,
+} from "@/utils/zincutils";
+import { isMacOS } from "@/utils/keyboardShortcuts";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import {
   addTracesCellFilter,
@@ -213,6 +218,7 @@ const emit = defineEmits<{
   "open-group": [term: string];
   "update:count": [count: number | null];
   "update:loading": [loading: boolean];
+  "update:fetching": [fetching: boolean];
 }>();
 
 const { t } = useI18nTyped();
@@ -241,9 +247,7 @@ let cancelLoad: (() => void) | null = null;
 // cancelAll stops the streams but never settles their promises, so each load races its own cancel.
 const search = (sql: string, cancelled: Promise<never>) =>
   Promise.race([
-    executeQuery(sql, props.request.startTime, props.request.endTime, "traces", {
-      replaceStreamingAggs: true,
-    }),
+    executeQuery(sql, props.request.startTime, props.request.endTime),
     cancelled,
   ]) as Promise<Record<string, unknown>[]>;
 
@@ -329,11 +333,14 @@ watch(
   (busy) => emit("update:loading", busy),
   { immediate: true },
 );
+// The page offers Cancel only while the rows load, as the list does while its hits load.
+watch(loading, (busy) => emit("update:fetching", busy), { immediate: true });
 
 onBeforeUnmount(() => {
   loadSeq++;
   cancel();
   emit("update:loading", false);
+  emit("update:fetching", false);
 });
 
 const apply = (value: GroupValue, action: "include" | "exclude", toList: boolean) => {
@@ -355,8 +362,12 @@ const apply = (value: GroupValue, action: "include" | "exclude", toList: boolean
 // The group key is filterable by construction, so Include/Exclude show as the context menu does, whatever the schema list holds.
 const groupKeyFields = computed(() => [{ name: props.request.key, isSchemaField: true }]);
 
+// Copy keeps the exact value, as the spans list does; only span_kind copies its label.
 const copyValue = (value: GroupValue) =>
-  copyToClipboard(isNoValue(value) ? "" : String(displayValue(value)), t);
+  copyToClipboard(
+    isNoValue(value) ? "" : String(props.request.key === "span_kind" ? displayValue(value) : value),
+    t,
+  );
 
 // OTable's server sort cycles asc, desc, then cleared; the Groups table is never unsorted, so cleared flips the order.
 const onSortChange = (params: { column: string; order: "asc" | "desc" }) => {
@@ -379,6 +390,25 @@ const onTableContextMenu = (event: MouseEvent) => {
   else event.preventDefault();
 };
 
+// Chromium on macOS fires no contextmenu for Shift+F10 or the ContextMenu key, so the row's menu opens from here.
+// Elsewhere the browser fires it, for the ContextMenu key as late as keyup, so a second menu would cover ours.
+const onTableKeydown = (event: KeyboardEvent) => {
+  if (!isMacOS()) return;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !target.matches(ROW_SELECTOR)) return;
+  if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+  event.preventDefault();
+  const rect = target.getBoundingClientRect();
+  target.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + 16,
+      clientY: rect.bottom,
+    }),
+  );
+};
+
 const onContextMenuOpenChange = (open: boolean) => {
   if (!open) contextRow.value = null;
 };
@@ -389,8 +419,15 @@ const errorPctClass = (pct: number) => {
 };
 
 // span_kind is stored as its OTLP number; the label is for display, and the open-in-list term keeps the number.
-const displayValue = (value: GroupValue) =>
-  props.request.key === "span_kind" ? (SPAN_KIND_MAP[String(value)] ?? String(value)) : value;
+const displayValue = (value: GroupValue) => {
+  const key = props.request.key;
+  if (key === "span_kind") return SPAN_KIND_MAP[String(value)] ?? String(value);
+  if (key === "duration") return formatTimeWithSuffix(Number(value));
+  // Nanoseconds past 2^53 arrive quoted; a date to the millisecond survives the lost precision.
+  if (key === "start_time" || key === "end_time")
+    return timestampToTimezoneDate(Number(value) / 1e6, store.state.timezone);
+  return value;
+};
 
 const formatErrorPct = (pct: number) => (pct === 0 ? "0%" : `${pct.toFixed(1)}%`);
 </script>
