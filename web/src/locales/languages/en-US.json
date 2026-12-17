@@ -13481,6 +13481,7 @@
       "createFailed": "Alert - {index}: \"{name}\" creation failed --> \n Reason: {reason}",
       "unknownError": "Unknown Error",
       "jsonStringEmpty": "JSON string is empty",
+      "nothingToImport": "Choose a valid JSON file or paste JSON to import",
       "invalidJsonFormat": "Invalid JSON format",
       "invalidSemanticGroupFormat": "Invalid semantic group format",
       "v2ConditionFieldsRequired": "Alert - {index}: V2 condition must have column, operator, and value.",
@@ -42244,6 +42245,8 @@
       "lastRun": "Last run finished {time}, took {took}, covered {covered} of {total} streams.",
       "storedNote": "Results are stored in this organization's own streams. The Advisor sends no notification and changes nothing by itself.",
       "rulesHeading": "How findings are decided",
+      "patternRuleLabel": "Log pattern",
+      "patternRule": "Logs. The 20 largest groups in the sampled full-text-search field holding the most text. Listed when its condition matches all of its own sampled rows, and other rows are at most 5% of its matches",
       "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding."
     },
     "rule": {
@@ -42340,6 +42343,9 @@
       "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
       "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
       "pipelineAutoNote": "The Advisor writes this condition itself: it keeps a record when any of these terms is true. Ingest is still metered.",
+      "pipelineCreateField": "The Advisor saves the function {function}, which deletes this field, then creates the realtime pipeline {name} on this stream to run it. It takes the stream's only pipeline slot.",
+      "pipelineExtendField": "The Advisor deletes this field in its function {function}, run by its pipeline {name}.",
+      "pipelineAutoNoteField": "The Advisor writes this function itself: it deletes the field from every record. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
       "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
     },

@@ -452,6 +452,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="export-dashboard"
                   icon-left="download"
                   shortcut-id="dashboardExport"
+                  :disabled="!dashboardLoaded"
                   @select="exportDashboard"
                 >
                   {{ t("dashboard.export") }}
@@ -470,6 +471,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   data-test="dashboard-setting-btn"
                   icon-left="settings"
+                  :disabled="!dashboardLoaded"
                   @select="openSettingsDialog"
                 >
                   {{ settingsButtonLabel }}
@@ -477,6 +479,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   data-test="dashboard-json-edit-btn"
                   icon-left="code"
+                  :disabled="!dashboardLoaded"
                   @select="openJsonEditor"
                 >
                   {{ t("dashboard.editJson") }}
@@ -943,6 +946,12 @@ export default defineComponent({
       data: {},
     });
     useDeployMarkerClicks(() => currentDashboardData.data);
+    // The data keeps the previous dashboard until the one in the URL has loaded; actions that read it wait.
+    const dashboardLoaded = computed(
+      () =>
+        !!currentDashboardData.data?.dashboardId &&
+        currentDashboardData.data.dashboardId === route.query.dashboard,
+    );
     const showScheduledReportsDialog = ref(false);
     const { locked: reportsLocked, lockedReason: reportsLockedReason } = useLicenseLock("reports");
 
@@ -1556,6 +1565,7 @@ export default defineComponent({
     // [END] cancel running queries
 
     const openSettingsDialog = () => {
+      if (!dashboardLoaded.value) return;
       showDashboardSettingsDialog.value = true;
     };
 
@@ -2655,6 +2665,7 @@ export default defineComponent({
     const onDashboardShared = () => analytics.track("dashboard_shared");
 
     const exportDashboard = async () => {
+      if (!dashboardLoaded.value) return;
       const dashboard = await getDashboard(
         store,
         currentDashboardData.data?.dashboardId,
@@ -3017,39 +3028,49 @@ export default defineComponent({
     const showJsonEditorDialog = ref(false);
 
     const openJsonEditor = () => {
+      if (!dashboardLoaded.value) return;
       showJsonEditorDialog.value = true;
     };
 
-    const saveJsonDashboard = useLoading(async (updatedJson: any) => {
-      try {
-        // Update the dashboard data
-        currentDashboardData.data = JSON.parse(JSON.stringify(updatedJson));
+    // axum answers a body it cannot read with plain text; the API's own errors carry a message.
+    const rejectionText = (error: any): string => {
+      const body = error?.response?.data;
+      if (typeof body === "string" && body.trim()) return body;
+      return body?.message || error?.message || t("dashboard.viewDashboard.failedToSaveChanges");
+    };
 
-        // Add a wait time for state update
-        await nextTick();
+    // The page takes the JSON only once the server accepts it, so the editor's text survives a rejection.
+    const saveJsonDashboard = useLoading(async (updatedJson: any) => {
+      let rejection: unknown = null;
+      try {
+        const edited = JSON.parse(JSON.stringify(updatedJson));
 
         // Save changes using existing renderDashboardChartsRef
         if (renderDashboardChartsRef?.value?.saveDashboardData?.execute) {
           const saved = await renderDashboardChartsRef.value.saveDashboardData.execute(
             t("dashboard.saveConflict.change.editedJson"),
+            { dashboard: edited, onRejected: (error: unknown) => (rejection = error) },
           );
-          // A conflict opened the dialog with my JSON; reloading here would replace it on screen with the latest.
-          if (!saved) return;
+          if (saved) {
+            // Reload the dashboard to reflect changes
+            await loadDashboard();
 
-          // Reload the dashboard to reflect changes
-          await loadDashboard();
-
-          // The grid rebuilds only when panel ids change, so a layout-only JSON edit must move the widgets itself.
-          await nextTick();
-          renderDashboardChartsRef.value?.syncGridToLayout?.();
+            // The grid rebuilds only when panel ids change, so a layout-only JSON edit must move the widgets itself.
+            await nextTick();
+            renderDashboardChartsRef.value?.syncGridToLayout?.();
+          } else if (!rejection) {
+            // A conflict opened the dialog with my JSON; reloading here would replace it on screen with the latest.
+            currentDashboardData.data = edited;
+          }
         } else {
           showErrorNotification(t("dashboard.viewDashboard.failedToUpdateJson"));
         }
       } catch (error) {
         showErrorNotification(error?.message || t("dashboard.viewDashboard.failedToSaveChanges"));
-      } finally {
-        showJsonEditorDialog.value = false;
       }
+      // useLoading keeps the thrown error, and the editor, left open, shows it under the user's JSON.
+      if (rejection) throw new Error(rejectionText(rejection));
+      showJsonEditorDialog.value = false;
     });
 
     // ── Keyboard shortcuts ────────────────────────────────────────────────
@@ -3167,6 +3188,7 @@ export default defineComponent({
       dashboardShareURL,
       onDashboardShared,
       exportDashboard,
+      dashboardLoaded,
       kioskSetupOpen,
       kioskSetupChosen,
       onMoreOptionsClosed,
