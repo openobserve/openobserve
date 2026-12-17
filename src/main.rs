@@ -254,6 +254,12 @@ async fn run() -> Result<(), anyhow::Error> {
                         "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused. Set it to the same value as the assistant service's internal secret, e.g. from `openssl rand -hex 32`"
                     );
                 }
+                let passthrough = &ai.passthrough_headers;
+                if let Some(warning) =
+                    o2_enterprise::enterprise::common::config::Ai::passthrough_warning(passthrough)
+                {
+                    log::warn!("[AI] {warning}");
+                }
                 openobserve_api_management::request::ai::grants::register_grant_check();
             }
 
