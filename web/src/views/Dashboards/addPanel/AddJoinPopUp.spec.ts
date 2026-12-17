@@ -1,37 +1,47 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import AddJoinPopUp from "@/views/Dashboards/addPanel/AddJoinPopUp.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
+import { reactive } from "vue";
+import { validateJoinFields } from "@/utils/dashboard/panelValidation";
+
+const STREAMS_BY_TYPE: Record<string, { name: string; storage_type: string }[]> = {
+  logs: [
+    { name: "stream1", storage_type: "disk" },
+    { name: "stream2", storage_type: "memory" },
+  ],
+  traces: [{ name: "default_traces", storage_type: "disk" }],
+};
+const listStreams = async (type: string) => ({ list: STREAMS_BY_TYPE[type] ?? [] });
+const getStreamsMock = vi.hoisted(() => vi.fn());
+getStreamsMock.mockImplementation(listStreams);
 
 // Mock composables
 vi.mock("@/composables/useStreams", () => ({
-  default: () => ({
-    getStreams: vi.fn().mockResolvedValue({
-      list: [
-        { name: "stream1", storage_type: "disk" },
-        { name: "stream2", storage_type: "memory" },
-      ],
-    }),
-  }),
+  default: () => ({ getStreams: getStreamsMock }),
 }));
 
-vi.mock("@/composables/dashboard/useDashboardPanel", () => ({
-  default: () => ({
-    dashboardPanelData: {
-      data: {
-        queries: [
-          {
-            fields: { stream: "default_stream", stream_type: "logs" },
-            joins: [],
-          },
-        ],
-      },
-      layout: {
-        currentQueryIndex: 0,
-      },
+const panelMock = vi.hoisted(() => ({
+  dashboardPanelData: {
+    data: {
+      queries: [
+        {
+          fields: { stream: "default_stream", stream_type: "logs" } as Record<string, any>,
+          joins: [] as any[],
+        },
+      ],
     },
-  }),
+    layout: {
+      currentQueryIndex: 0,
+    },
+  },
+}));
+panelMock.dashboardPanelData = reactive(panelMock.dashboardPanelData);
+
+vi.mock("@/composables/dashboard/useDashboardPanel", () => ({
+  default: () => panelMock,
 }));
 
 vi.mock("@/composables/useLoading", () => ({
@@ -399,5 +409,283 @@ describe("AddJoinPopUp", () => {
 
   it("verifies join index prop is passed correctly", () => {
     expect(wrapper.props().joinIndex).toBe(0);
+  });
+});
+
+describe("AddJoinPopUp — clause fields that read the join's stream (#17954)", () => {
+  let wrapper: any;
+  const panelQuery = panelMock.dashboardPanelData.data.queries[0];
+  const ownFields = { ...panelQuery.fields };
+  const pickStream = async (name: string) => {
+    wrapper
+      .findAllComponents(OSelect)
+      .find((select: any) => select.vm.$attrs["data-test"] === "dashboard-config-panel-join-to")
+      ?.vm.$emit("update:modelValue", name);
+    await flushPromises();
+  };
+  // A join reads the panel's stream type, so only the panel can change it.
+  const changePanelType = async (type: string) => {
+    panelQuery.fields.stream_type = type;
+    await flushPromises();
+  };
+  // The list waits until the test lands it, the way an uncached stream list does.
+  const holdStreamList = () => {
+    let land = () => {};
+    getStreamsMock.mockImplementation(
+      (type: string) => new Promise((resolve) => (land = () => resolve(listStreams(type)))),
+    );
+    return async () => {
+      land();
+      await flushPromises();
+    };
+  };
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    panelQuery.fields = { ...ownFields };
+    panelQuery.joins = [];
+    getStreamsMock.mockImplementation(listStreams);
+    vi.clearAllMocks();
+  });
+
+  const field = (streamAlias: string, name: string) => ({ streamAlias, field: name });
+  // The popup edits the panel's own join objects, so the test hands it the same reactive ones.
+  const mountPanelJoins = (first: Record<string, unknown>) => {
+    const joins = reactive([
+      {
+        stream: "stream1",
+        streamAlias: "stream_0",
+        joinType: "left",
+        conditions: [
+          {
+            leftField: field("", "k8s_app_name"),
+            rightField: field("stream_0", "service"),
+            logicalOperator: "AND",
+            operation: "=",
+          },
+        ],
+        ...first,
+      },
+      {
+        stream: "stream2",
+        streamAlias: "stream_1",
+        joinType: "inner",
+        conditions: [
+          {
+            leftField: field("stream_0", "service"),
+            rightField: field("stream_1", "service"),
+            logicalOperator: "AND",
+            operation: "=",
+          },
+          {
+            leftField: field("", "host"),
+            rightField: field("stream_1", "host"),
+            logicalOperator: "AND",
+            operation: "=",
+          },
+        ],
+      },
+    ]);
+    panelQuery.joins = joins;
+    wrapper = mount(AddJoinPopUp, {
+      global: {
+        plugins: [createStore({ state: { theme: "light" } }), i18n],
+        stubs: {
+          LeftJoinSvg: true,
+          LeftJoinTypeSvg: true,
+          RightJoinSvg: true,
+          RightJoinTypeSvg: true,
+          InnerJoinTypeSvg: true,
+          StreamFieldSelect: true,
+        },
+      },
+      props: { mainStream: "default_stream", joinIndex: 0, modelValue: joins[0] },
+    });
+    return joins;
+  };
+  const clauses = (join: any) =>
+    join.conditions.map((c: any) => [c.leftField.field, c.rightField.field]);
+  const errorsOf = (joins: any[]) => {
+    const errors: string[] = [];
+    validateJoinFields(((key: string) => key) as any, joins, errors);
+    return errors;
+  };
+
+  it("clears them when the panel's stream type changes, so Save asks for new ones", async () => {
+    const joins = mountPanelJoins({});
+    await flushPromises();
+    expect(errorsOf(joins)).toEqual([]);
+
+    await changePanelType("traces");
+
+    expect(joins[0].stream).toBe("default_traces");
+    expect(clauses(joins[0])).toEqual([["k8s_app_name", ""]]);
+    expect(clauses(joins[1])).toEqual([
+      ["", "service"],
+      ["host", "host"],
+    ]);
+    expect(errorsOf(joins)).toEqual([
+      "dashboard.utils.joinClauseRightFieldRequired",
+      "dashboard.utils.joinClauseLeftFieldRequired",
+    ]);
+  });
+
+  it("clears them when another stream is picked", async () => {
+    const joins = mountPanelJoins({});
+    await flushPromises();
+
+    await pickStream("stream2");
+
+    expect(joins[0].stream).toBe("stream2");
+    expect(clauses(joins[0])).toEqual([["k8s_app_name", ""]]);
+    expect(clauses(joins[1])).toEqual([
+      ["", "service"],
+      ["host", "host"],
+    ]);
+  });
+
+  it("drops a stream switch whose list lands after the popup closed, keeping join and clauses as they were", async () => {
+    const land = holdStreamList();
+    const joins = mountPanelJoins({ stream: "unlisted" });
+    wrapper.unmount();
+    wrapper = null;
+    await land();
+
+    expect(joins[0].stream).toBe("unlisted");
+    expect(clauses(joins[0])).toEqual([["k8s_app_name", "service"]]);
+    expect(clauses(joins[1])).toEqual([
+      ["service", "service"],
+      ["host", "host"],
+    ]);
+  });
+
+  it("keeps them when the join opens on a stream the panel's type still lists", async () => {
+    const joins = mountPanelJoins({});
+    await flushPromises();
+
+    expect(clauses(joins[0])).toEqual([["k8s_app_name", "service"]]);
+    expect(clauses(joins[1])).toEqual([
+      ["service", "service"],
+      ["host", "host"],
+    ]);
+  });
+
+  it("keeps the panel's own fields when a join without an alias gets its first stream", async () => {
+    const joins = mountPanelJoins({ stream: "", streamAlias: "" });
+    await flushPromises();
+
+    expect(joins[0].stream).toBe("stream1");
+    expect(clauses(joins[0])).toEqual([["k8s_app_name", "service"]]);
+    expect(clauses(joins[1])).toEqual([
+      ["service", "service"],
+      ["host", "host"],
+    ]);
+  });
+
+  describe("and the chart fields that read it", () => {
+    interface ChartItem {
+      alias: string;
+    }
+    interface ChartFields {
+      x: ChartItem[];
+      y: ChartItem[];
+      breakdown: ChartItem[];
+      filter: { conditions: { column: { field: string } }[] };
+    }
+    const fieldArg = (name: string, streamAlias?: string) => ({
+      type: "field",
+      value: { field: name, streamAlias },
+    });
+    const condition = (name: string, streamAlias?: string) => ({
+      filterType: "condition",
+      type: "list",
+      values: ["ok"],
+      column: { field: name, streamAlias },
+    });
+    const ALL_FIELDS = {
+      x: ["x_axis_1"],
+      y: ["y_axis_1", "y_axis_2", "y_axis_3"],
+      breakdown: ["breakdown_1"],
+      filter: ["status", "level"],
+    };
+    const WITHOUT_STREAM_0 = {
+      x: ["x_axis_1"],
+      y: ["y_axis_2", "y_axis_3"],
+      breakdown: [],
+      filter: ["level"],
+    };
+    const chartFields = () => {
+      const fields = panelQuery.fields as unknown as ChartFields;
+      const aliases = (items: ChartItem[]) => items.map((item) => item.alias);
+      return {
+        x: aliases(fields.x),
+        y: aliases(fields.y),
+        breakdown: aliases(fields.breakdown),
+        filter: fields.filter.conditions.map((c) => c.column.field),
+      };
+    };
+
+    beforeEach(() => {
+      panelQuery.fields = {
+        ...ownFields,
+        x: [{ alias: "x_axis_1", functionName: "histogram", args: [fieldArg("_timestamp")] }],
+        y: [
+          { alias: "y_axis_1", functionName: "count", args: [fieldArg("value", "stream_0")] },
+          { alias: "y_axis_2", functionName: "count", args: [fieldArg("_timestamp")] },
+          { alias: "y_axis_3", functionName: "avg", args: [fieldArg("value", "stream_1")] },
+        ],
+        breakdown: [
+          { alias: "breakdown_1", functionName: null, args: [fieldArg("pod", "stream_0")] },
+        ],
+        filter: {
+          filterType: "group",
+          logicalOperator: "AND",
+          conditions: [condition("status", "stream_0"), condition("level")],
+        },
+      };
+    });
+
+    it("drops count(stream_0.value) and the join's other fields when another stream is picked, as removing it does", async () => {
+      mountPanelJoins({});
+      await flushPromises();
+
+      await pickStream("stream2");
+
+      expect(chartFields()).toEqual(WITHOUT_STREAM_0);
+    });
+
+    it("drops them when the panel's stream type changes", async () => {
+      mountPanelJoins({});
+      await flushPromises();
+
+      await changePanelType("traces");
+
+      expect(chartFields()).toEqual(WITHOUT_STREAM_0);
+    });
+
+    it("keeps them when the join opens on a stream the panel's type still lists", async () => {
+      mountPanelJoins({});
+      await flushPromises();
+
+      expect(chartFields()).toEqual(ALL_FIELDS);
+    });
+
+    it("keeps them when a stream switch lands after the popup closed", async () => {
+      const land = holdStreamList();
+      mountPanelJoins({ stream: "unlisted" });
+      wrapper.unmount();
+      wrapper = null;
+      await land();
+
+      expect(chartFields()).toEqual(ALL_FIELDS);
+    });
+
+    it("keeps them when a join without an alias gets its first stream", async () => {
+      mountPanelJoins({ stream: "", streamAlias: "" });
+      await flushPromises();
+
+      expect(chartFields()).toEqual(ALL_FIELDS);
+    });
   });
 });
