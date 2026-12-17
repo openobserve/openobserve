@@ -103,8 +103,9 @@ export function caseGeneralGoal(
   const longestFirst = [...entities].sort((a, b) => b.value.length - a.value.length);
   return longestFirst.reduce((text, e) => {
     if (!e.value) return text;
-    // A value inside a longer one (203.0.113.4 in 203.0.113.45) is left alone; a sentence's end dot is not.
-    const at = new RegExp(`(?<![\\w.])${escapeRegExp(e.value)}(?![\\w]|\\.\\w)`, "g");
+    // Whole address tokens only (2001:db8::1 in abcd:2001:db8::1 stays); a sentence's end dot or
+    // colon is punctuation, not part of the address.
+    const at = new RegExp(`(?<![\\w.:-])${escapeRegExp(e.value)}(?![\\w-]|[.:][\\w.:-])`, "g");
     const noun = entityNoun(e.kind, 1, t);
     return text.replace(at, String(t("autoresolve.response.case.composer.entityInGoal", { noun })));
   }, goal);

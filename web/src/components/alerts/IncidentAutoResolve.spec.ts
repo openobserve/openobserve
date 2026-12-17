@@ -615,6 +615,19 @@ const CASE_ROWS: CaseRow[] = [
       expect(service.createSaved).toHaveBeenCalledTimes(2);
     },
   },
+  ...[
+    ["2001:db8::1", "Investigate abcd:2001:db8::1", "Investigate abcd:2001:db8::1"],
+    ["10.0.0.1", "Block 10.0.0.10 now", "Block 10.0.0.10 now"],
+    ["2001:db8::1", "Investigate 2001:db8::1.", "Investigate this case's IP."],
+  ].map(([ip, goal, want]): CaseRow => ({
+    name: `Prefill ${goal}`,
+    view: { suggested_goal: goal },
+    props: { entities: [{ kind: "ip", value: ip }] },
+    check: async (w) => {
+      await click(w, cs("set-up"));
+      expect(goalOf(w)).toBe(want);
+    },
+  })),
 ];
 
 describe("IncidentAutoResolve on a case", () => {
