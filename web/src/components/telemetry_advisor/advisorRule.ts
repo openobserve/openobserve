@@ -43,6 +43,12 @@ export const RULE_OPERATORS = [
   "is_not_empty",
 ] as const;
 export type RuleOperator = (typeof RULE_OPERATORS)[number];
+type SymbolOperator = "=" | "!=" | ">" | ">=" | "<" | "<=";
+/** An operator shown by its translated name rather than its symbol. */
+export type WordOperator = Exclude<RuleOperator, SymbolOperator>;
+const SYMBOLS: readonly string[] = ["=", "!=", ">", ">=", "<", "<="];
+export const isWordOperator = (op: string): op is WordOperator =>
+  (RULE_OPERATORS as readonly string[]).includes(op) && !SYMBOLS.includes(op);
 
 const NO_VALUE: RuleOperator[] = ["is_null", "is_not_null", "is_empty", "is_not_empty"];
 const LIST: RuleOperator[] = ["in", "not_in"];
@@ -61,12 +67,19 @@ export interface EditableTerm {
 }
 
 /** The drawer every Drop button opens; one rule at a time. */
-export const dropRequest = reactive<{ open: boolean; target: RuleTarget | null }>({
+export const dropRequest = reactive<{
+  open: boolean;
+  target: RuleTarget | null;
+  pattern: string | null;
+}>({
   open: false,
   target: null,
+  pattern: null,
 });
 
-export function openDrop(target: RuleTarget) {
+/** `pattern` is the log pattern template the condition was built from, if any. */
+export function openDrop(target: RuleTarget, pattern: string | null = null) {
+  dropRequest.pattern = pattern;
   dropRequest.target = target;
   dropRequest.open = true;
 }
@@ -180,14 +193,24 @@ export function dailyQuantities(
   start: number,
   end: number,
 ): DayQuantity[] {
+  return dailyCounts(hits, "quantity", start, end).map((d) => ({ day: d.day, quantity: d.value }));
+}
+
+/** One column of a daily search per day from `start` to `end`, zero on a day with no row. */
+export function dailyCounts(
+  hits: Record<string, unknown>[],
+  column: string,
+  start: number,
+  end: number,
+): { day: number; value: number }[] {
   const byDay = new Map<number, number>();
   for (const hit of hits) {
     const day = dayOf(hit.day);
-    byDay.set(day, (byDay.get(day) ?? 0) + Number(hit.quantity ?? 0));
+    byDay.set(day, (byDay.get(day) ?? 0) + Number(hit[column] ?? 0));
   }
-  const days: DayQuantity[] = [];
+  const days: { day: number; value: number }[] = [];
   for (let day = start - (start % DAY_MICROS); day < end; day += DAY_MICROS) {
-    days.push({ day, quantity: byDay.get(day) ?? 0 });
+    days.push({ day, value: byDay.get(day) ?? 0 });
   }
   return days;
 }

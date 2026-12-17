@@ -95,6 +95,13 @@ export const advisorValueFieldsQuery = (org: string, type: AdvisorStreamType, st
     staleTime: MEDIUM_STALE_TIME,
   });
 
+export const advisorPatternsQuery = (org: string, stream: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.patterns(org, stream),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.patterns(org, stream, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
 export const advisorIgnoresQuery = (org: string) =>
   queryOptions({
     queryKey: telemetryAdvisorKeys.ignores(org),

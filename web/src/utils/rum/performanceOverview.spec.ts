@@ -54,11 +54,13 @@ import {
   previousWindow,
   rankPages,
   releaseRowsFromKpi,
+  releaseRowsFromSessions,
   releaseSessionsSql,
   releaseVitalsSql,
   scopeWhere,
   segmentDims,
   segmentsSql,
+  serviceFilter,
   seriesSql,
   splitSegments,
   versionPredatesRange,
@@ -408,7 +410,7 @@ describe("query builders", () => {
   it("folds totals, frustration and release sessions for both windows into one KPI query", () => {
     const sql = kpiSql(ctx(), SPLIT, true);
     expect(sql.split('FROM "_rumdata"')).toHaveLength(2);
-    expect(sql).toContain("GROUP BY GROUPING SETS ((w), (w, version))");
+    expect(sql).toContain("GROUP BY GROUPING SETS ((w), (w, service, version))");
     expect(sql).toContain(
       "COUNT(DISTINCT CASE WHEN type = 'error' AND session_id IS NOT NULL THEN error_id END) AS errors",
     );
@@ -417,6 +419,12 @@ describe("query builders", () => {
       "MIN(CASE WHEN session_id IS NOT NULL THEN _timestamp END) AS first_seen",
     );
     expect(sql).not.toContain("session_id IS NOT NULL AND 1 = 1");
+  });
+
+  it("groups release sessions by version alone when the stream has no service column", () => {
+    const noService = ctx(FULL.filter((f) => f !== "service"));
+    expect(kpiSql(noService, SPLIT, true)).toContain("GROUPING SETS ((w), (w, version))");
+    expect(releaseSessionsSql(noService)).toContain("GROUP BY version");
   });
 
   it("leaves release out of the KPI query when asked or without a version column", () => {
@@ -444,6 +452,65 @@ describe("query builders", () => {
     expect(windowRow([{ w: 1, sessions: 3 }], 1)?.sessions).toBe(3);
     expect(windowRow([{ w: 1, sessions: 3 }], 0)).toBeUndefined();
     expect(releaseRowsFromKpi(rows).map((r) => r.version)).toEqual(["1.2", "1.1"]);
+  });
+
+  describe("release comparison across services", () => {
+    const rel = (service: string, version: string, first_seen: number, sessions: number) => ({
+      w: 1,
+      gv: 0,
+      service,
+      version,
+      first_seen,
+      sessions,
+    });
+    const twoApps = [
+      rel("app_a", "1.4.0", 10, 80),
+      rel("app_a", "1.5.0", 20, 90),
+      rel("app_a", "1.6.0", 30, 100),
+      rel("app_b", "2.0.0", 40, 10),
+      rel("app_b", "2.1.0", 50, 12),
+    ];
+
+    it("never pairs the latest versions of two different services", () => {
+      const picked = releaseRowsFromKpi(twoApps);
+      expect(picked.map((r) => r.version)).toEqual(["1.6.0", "1.5.0"]);
+      expect(new Set(picked.map((r) => r.service)).size).toBe(1);
+    });
+
+    it("picks the busiest service, not the one whose release is newest", () => {
+      const rows = [...twoApps].map((r) => (r.service === "app_b" ? { ...r, sessions: 500 } : r));
+      expect(releaseRowsFromKpi(rows).map((r) => r.version)).toEqual(["2.1.0", "2.0.0"]);
+    });
+
+    it("prefers a service that has two versions over a busier one with a single version", () => {
+      const rows = [rel("busy", "9.0.0", 99, 1000), ...twoApps];
+      expect(releaseRowsFromKpi(rows).map((r) => r.version)).toEqual(["1.6.0", "1.5.0"]);
+    });
+
+    it("returns the lone version when no service has two", () => {
+      expect(releaseRowsFromKpi([rel("a", "1", 1, 5), rel("b", "2", 2, 3)])).toHaveLength(1);
+    });
+
+    it("treats rows without a service as one group", () => {
+      const rows = [
+        { w: 1, gv: 0, version: "1.1", first_seen: 2, sessions: 1 },
+        { w: 1, gv: 0, version: "1.0", first_seen: 1, sessions: 1 },
+      ];
+      expect(releaseRowsFromKpi(rows).map((r) => r.version)).toEqual(["1.1", "1.0"]);
+    });
+
+    it("selects release sessions per service and version, and picks within one service", () => {
+      const sql = releaseSessionsSql(ctx())!;
+      expect(sql).toContain("SELECT service, version, MIN(_timestamp) AS first_seen");
+      expect(sql).toContain("GROUP BY service, version");
+      expect(sql).not.toContain("LIMIT 2");
+      const picked = releaseRowsFromSessions(twoApps.map(({ w: _w, gv: _gv, ...row }) => row));
+      expect(picked.map((r) => r.version)).toEqual(["1.6.0", "1.5.0"]);
+    });
+
+    it("filters a single service", () => {
+      expect(serviceFilter("app_a")).toBe("service='app_a'");
+    });
   });
 
   it("buckets the series with histogram", () => {

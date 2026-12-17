@@ -271,6 +271,36 @@ async fn get_event_metadata(
             metadata.push(("event_type", "escalated_from".into()));
             metadata.push(("linked_incident_id", case_id.into()));
         }
+        IncidentEventType::AutoResolveProposed { run_id, entities } => {
+            metadata.push(("event_type", "autoresolve_proposed".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("entities", serde_json::to_value(entities)?));
+        }
+        IncidentEventType::AutoResolveDecided {
+            run_id,
+            approved,
+            by,
+            reason,
+        } => {
+            metadata.push(("event_type", "autoresolve_decided".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("approved", approved.into()));
+            metadata.push(("by", by.into()));
+            metadata.push(("reason", reason.unwrap_or_default().into()));
+        }
+        IncidentEventType::AutoResolveEnded {
+            run_id,
+            verdict,
+            entities,
+            allowlist,
+            ..
+        } => {
+            metadata.push(("event_type", "autoresolve_ended".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("verdict", verdict.into()));
+            metadata.push(("entities", serde_json::to_value(entities)?));
+            metadata.push(("allowlist", allowlist.unwrap_or_default().into()));
+        }
 
         IncidentEventType::AIAnalysisBegin => {
             metadata.push(("event_type", "ai_analysis_begin".into()));

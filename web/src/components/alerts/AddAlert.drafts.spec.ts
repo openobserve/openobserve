@@ -802,6 +802,27 @@ describe("AddAlert drafts", () => {
     });
   });
 
+  describe("new alert from a prefill source", () => {
+    const reopen = async (path: string) => {
+      wrapper!.unmount();
+      wrapper = null;
+      await mountEditor(path);
+    };
+
+    it("offers a draft only to the source it was made from, never to another one's prefill", async () => {
+      await mountEditor("/alerts?action=add&prefill=logs");
+      await edit("name", "from_logs");
+      window.dispatchEvent(new Event("pagehide"));
+
+      await reopen("/alerts?action=add&prefill=panel");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add&prefill=logs");
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+    });
+  });
+
   describe("anomaly edit", () => {
     const anomalyScope: EditorDraftScope = { ...newScope, entityId: "3KueJDSDHSuMkVJzytLUMBNEBLN" };
     const anomalyDraft = {

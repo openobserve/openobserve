@@ -761,13 +761,23 @@ pub async fn merge_with_change(
                     if need_new_version
                         && let Some(start_dt) = start_dt.filter(|start_dt| *start_dt > 0)
                     {
+                        // Latest is the version with the greatest start, so a back-filled change
+                        // must start after the current latest or readers keep the narrower type.
+                        let latest_start =
+                            unwrap_stream_start_dt(latest_schema).unwrap_or_default();
+                        let start_dt = if start_dt > latest_start {
+                            start_dt
+                        } else {
+                            now_micros().max(latest_start.saturating_add(1))
+                        };
                         // update old version end_dt
                         let mut metadata = latest_schema.metadata().clone();
                         metadata.insert("end_dt".to_string(), start_dt.to_string());
                         let prev_schema = vec![latest_schema.clone().with_metadata(metadata)];
                         let mut new_metadata = latest_schema.metadata().clone();
                         new_metadata.insert("start_dt".to_string(), start_dt.to_string());
-                        let new_schema = vec![final_schema.clone().with_metadata(new_metadata)];
+                        let final_schema = final_schema.with_metadata(new_metadata);
+                        let new_schema = vec![final_schema.clone()];
                         tx.send(Some((
                             final_schema,
                             field_datatype_delta,
@@ -809,12 +819,24 @@ pub async fn update_setting(
     stream_type: StreamType,
     metadata: impl Into<Metadata>,
 ) -> Result<()> {
+    update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    Ok(())
+}
+
+/// [update_setting], also saying whether it created the stream's schema row.
+pub async fn update_setting_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: impl Into<Metadata>,
+) -> Result<bool> {
     let metadata = metadata.into();
     let stream_name = stream_name.trim();
     if stream_name.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let key = mk_key(org_id, stream_type, stream_name);
+    let (tx, rx) = tokio::sync::oneshot::channel();
     let db = infra_db::get_db().await;
     db.get_for_update(
         &key.clone(),
@@ -848,6 +870,7 @@ pub async fn update_setting(
                 schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
             }
             let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
+            tx.send(not_exists).ok();
             if not_exists {
                 Ok(Some((
                     None,
@@ -866,8 +889,7 @@ pub async fn update_setting(
         }),
     )
     .await?;
-
-    Ok(())
+    rx.await.map_err(|e| Error::Message(e.to_string()))
 }
 
 pub async fn delete_fields(

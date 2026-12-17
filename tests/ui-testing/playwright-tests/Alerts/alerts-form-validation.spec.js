@@ -11,7 +11,7 @@ const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
 // Covers:
 //   • AddDestination  — empty submit, webhook + empty URL, invalid URL format, valid create
 //   • AddTemplate     — empty submit, valid create
-//   • ImportAlert     — submit without JSON or file → "JSON string is empty" error
+//   • ImportAlert     — submit without JSON or file → "Choose a valid JSON file or paste JSON to import" error
 //   • ImportDestination — submit without JSON or file → "JSON string is empty" error
 // ─────────────────────────────────────────────────────────────────────────────
 

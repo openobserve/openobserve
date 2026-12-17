@@ -18,9 +18,7 @@ use std::sync::{Arc, LazyLock as Lazy};
 
 use arrow_schema::{DataType, Field};
 use config::{
-    ALL_VALUES_COL_NAME, TIMESTAMP_COL_NAME,
-    datafusion::request::Request,
-    get_config,
+    ALL_VALUES_COL_NAME, TIMESTAMP_COL_NAME, get_config,
     meta::{
         search::{Query, RawStreams, SearchEventType},
         self_reporting::protected_streams::{ProtectedReader, current_reader, refused_stream},
@@ -43,17 +41,22 @@ use sqlparser::{
     parser::Parser,
 };
 
-use crate::sql::{
-    rewriter::track_total_hits::TrackTotalHitsVisitor,
-    schema::{
-        generate_schema_fields, generate_select_star_schema, has_original_column,
-        without_all_values,
-    },
-    visitor::{
-        column::ColumnVisitor,
-        histogram_interval::{HistogramIntervalVisitor, validate_and_adjust_histogram_interval},
-        match_all::MatchVisitor,
-        partition_column::PartitionColumnVisitor,
+use crate::{
+    datafusion::request::Request,
+    sql::{
+        rewriter::track_total_hits::TrackTotalHitsVisitor,
+        schema::{
+            generate_schema_fields, generate_select_star_schema, has_original_column,
+            without_all_values,
+        },
+        visitor::{
+            column::ColumnVisitor,
+            histogram_interval::{
+                HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+            },
+            match_all::MatchVisitor,
+            partition_column::PartitionColumnVisitor,
+        },
     },
 };
 

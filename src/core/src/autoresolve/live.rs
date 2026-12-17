@@ -22,6 +22,7 @@ use std::{
 
 use config::{
     meta::{
+        alerts::incidents::JoinedEntity,
         autoresolve::{
             PlanInput, PlanReplan, PlanRevision, RunState, StepKind, StepRef,
             mcp_short_description, result_text,
@@ -52,9 +53,9 @@ use super::{
     approve::{self, Approver, Seams},
     changed_since, corrections, distinct_ids, evidence,
     grading::{grade_cause, option_band, plan_claim},
-    json_or_text,
+    incident, json_or_text,
     plan::{OPTION_IDS, parse_missing_connection},
-    trigger_by, trigger_label,
+    standing, trigger_by, trigger_label,
     turn::{Listed, connection_keys, is_unreachable_note, not_connected},
 };
 use crate::{
@@ -183,6 +184,8 @@ pub struct AutoResolveOption {
     pub band: Option<Confidence>,
     /// What the agent claimed for this option.
     pub claimed: Option<Confidence>,
+    /// The entity kind every change step blocks, when "Approve and keep blocking" is offered.
+    pub keep_blocking: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -408,6 +411,23 @@ pub struct AutoResolveRunDetail {
     pub person_verdict: Option<AutoResolvePersonVerdict>,
     /// Set only while a turn runs.
     pub turn: Option<AutoResolveTurnStatus>,
+    /// The case or incident the run acts for.
+    pub incident_id: Option<String>,
+    /// The entities a SIEM follow-up run was given; empty for every other run.
+    pub entities: Vec<JoinedEntity>,
+    /// The case's entities left for the run after this one.
+    pub pending_entities: Vec<JoinedEntity>,
+    /// How many times the case's new entities were folded into this run's plan.
+    pub folds: i64,
+    /// Why no standing approval covered this plan, so it waits for a person.
+    pub standing_reason: Option<String>,
+    /// Set when a standing approval approved the plan: "Auto-approved under X's standing
+    /// approval".
+    pub standing_approval: Option<String>,
+    /// What its newest plan acts on, beyond its own entities included.
+    pub targets: Vec<standing::PlanTarget>,
+    /// What its newest plan acts on could not be read, so the card cannot list it.
+    pub targets_unchecked: bool,
 }
 
 /// Who declined a run's plan and when, flattened into the run detail. Null on runs declined before
@@ -668,6 +688,11 @@ impl Loaded {
         rights: &mut Rights,
     ) -> Result<AutoResolveRunDetail, AutoResolveError> {
         let run = &self.run;
+        let context = run
+            .trigger_context
+            .as_deref()
+            .map(json_or_text)
+            .unwrap_or_default();
         let names = self.names().await?;
         let listable = rights.listable(&run.org, email).await;
         let (thread, tool_log) = self.thread(&names).await;
@@ -728,6 +753,14 @@ impl Loaded {
             added_connections: stored_json(run.added_connections.as_deref()).unwrap_or_default(),
             person_verdict: stored_json(run.person_verdict.as_deref()),
             turn: self.turn(),
+            incident_id: run.incident_id.clone(),
+            entities: incident::joined(&context["candidate_entities"]),
+            pending_entities: incident::joined(&context["candidate_entities_queued"]),
+            folds: context["candidate_folds"].as_i64().unwrap_or_default(),
+            standing_reason: context["standing_reason"].as_str().map(str::to_string),
+            standing_approval: standing::approved_under(run),
+            targets: standing::stored_targets(run),
+            targets_unchecked: standing::targets_unchecked(run),
         })
     }
 
@@ -864,7 +897,18 @@ impl Loaded {
             .zip(OPTION_IDS)
             .map(|(option, id)| {
                 let steps = self.option_steps(id, names);
+                let changes: Vec<standing::PlannedChange<'_>> = steps
+                    .iter()
+                    .filter(|s| standing::is_change(&s.kind))
+                    .map(|s| standing::PlannedChange {
+                        connection_id: &s.connection.id,
+                        connection_name: &s.connection.name,
+                        tool: &s.tool,
+                        arguments: s.arguments.clone(),
+                    })
+                    .collect();
                 AutoResolveOption {
+                    keep_blocking: standing::keep_blocking_kind(run, &changes),
                     id: id.to_string(),
                     title: option.title,
                     recommended: option.recommended,

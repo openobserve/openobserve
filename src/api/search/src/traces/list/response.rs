@@ -21,7 +21,7 @@ use super::plan::TraceSort;
 
 #[derive(Debug, Serialize)]
 pub struct TraceResponseItem {
-    trace_id: String,
+    pub trace_id: String,
     pub start_time: i64,
     end_time: i64,
     pub duration: i64,
@@ -402,6 +402,25 @@ mod tests {
                     .collect::<Vec<_>>(),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn final_sort_orders_equal_keys_by_trace_id() {
+        let hits: Vec<_> = ["d", "b", "e", "a", "c"]
+            .into_iter()
+            .map(|id| summary(id, 1))
+            .collect();
+        for by_duration in [false, true] {
+            for ascending in [false, true] {
+                let batch = TraceBatch::from_hits(&hits, (100, 150));
+                let sorted = batch.into_sorted_items(TraceSort {
+                    by_duration,
+                    ascending,
+                });
+                let ids: Vec<_> = sorted.iter().map(|hit| hit.trace_id.as_str()).collect();
+                assert_eq!(ids, ["a", "b", "c", "d", "e"]);
+            }
         }
     }
 

@@ -131,6 +131,14 @@ describe("routes and links", () => {
 
   it("shows an unused log stream only its usage and sensitive tabs", () => {
     expect(subTabsOf("logs", true)).toEqual(["usage", "sensitive"]);
+    expect(subTabsOf("logs", false)).toEqual([
+      "usage",
+      "fields",
+      "values",
+      "patterns",
+      "index",
+      "sensitive",
+    ]);
     expect(subTabsOf("metrics", false)).toEqual(["usage", "labels"]);
     expect(subTabsOf("traces", false)).toEqual(["usage", "services"]);
   });
