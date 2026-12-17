@@ -59,7 +59,6 @@ parquet.workspace = true
 pin-project-lite.workspace = true
 prometheus.workspace = true
 proto.workspace = true
-psl.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 regex.workspace = true

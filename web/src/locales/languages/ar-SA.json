@@ -42062,13 +42062,11 @@
     "colName": "الاسم",
     "colDescription": "الوصف",
     "colSource": "المصدر",
-    "colAllowedHosts": "المضيفون المسموح بهم",
     "colUsedBy": "مستخدم بواسطة",
     "colUpdated": "آخر تحديث",
     "sourceLocal": "محلي",
     "sourceCloud": "سر سحابي",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} بواسطة {user}",
     "saved": "تم حفظ السر {name}",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "معرّف الإصدار.",
       "jsonKey": "مفتاح JSON",
       "jsonKeyHelp": "لسر JSON: حقل واحد في المستوى الأعلى.",
-      "hosts": "المضيفون المسموح بهم",
-      "hostsHelp": "المكان الذي يمكن إرسال هذه القيمة إليه: host أو host:port أو *.suffix. المنفذ 443 عند عدم تحديده.",
-      "hostsPlaceholder": "إضافة مضيف",
       "pointerReadonly": "يتطلب تغيير المكان الذي يُقرأ فيه هذا السر أو يُرسل إليه إذن إدارة الخزنة الخارجية."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "يوجد سر بهذا الاسم بالفعل.",
       "nameReferenced": "هناك شيء يشير إلى هذا الاسم بالفعل. اختر اسمًا آخر.",
       "valueTooShort": "استخدم 4 أحرف على الأقل.",
-      "valueRequired": "أدخل القيمة مرة أخرى لإضافة مضيف.",
-      "hostsRequired": "أضف مضيفًا واحدًا على الأقل.",
-      "hostNotAllowed": "استخدم host أو host:port أو *.suffix، دون مخطط أو مسار.",
       "backendRequired": "اختر خزنة خارجية.",
       "notFound": "هذا السر أو الخزنة الخارجية لم يعد موجودًا.",
       "forbiddenLead": "ليس لديك إذن لتغيير هذا السر.",

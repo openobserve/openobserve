@@ -19,7 +19,9 @@
 //! boundary. Encryption (write) and decryption (read) are handled transparently
 //! using the org's per-org DEK via [`cipher::get_dek`].
 
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Schema, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Schema, Set,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -125,20 +127,28 @@ pub async fn create_table() -> Result<(), errors::Error> {
 }
 
 pub async fn add(provider: &Provider) -> Result<(), errors::Error> {
+    add_in(get_orm_client_rw().await, provider).await
+}
+
+pub async fn add_in<C: ConnectionTrait>(
+    conn: &C,
+    provider: &Provider,
+) -> Result<(), errors::Error> {
     let record = provider_active_model(provider).await?;
-
-    let client = get_orm_client_rw().await;
-    Entity::insert(record).exec(client).await?;
-
+    Entity::insert(record).exec(conn).await?;
     Ok(())
 }
 
 pub async fn update(provider: &Provider) -> Result<(), errors::Error> {
+    update_in(get_orm_client_rw().await, provider).await
+}
+
+pub async fn update_in<C: ConnectionTrait>(
+    conn: &C,
+    provider: &Provider,
+) -> Result<(), errors::Error> {
     let record = provider_active_model(provider).await?;
-
-    let client = get_orm_client_rw().await;
-    Entity::update(record).exec(client).await?;
-
+    Entity::update(record).exec(conn).await?;
     Ok(())
 }
 
@@ -193,13 +203,40 @@ pub async fn get(org_id: &str, id: &str) -> Result<Option<Provider>, errors::Err
     }
 }
 
-pub async fn get_all_by_org(org_id: &str) -> Result<Vec<Provider>, errors::Error> {
-    let client = get_orm_client_ro().await;
+/// [`get`] on the caller's connection with the row locked until its transaction ends, so a check
+/// its write depends on cannot read a row another save is about to replace.
+pub async fn get_for_update_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<Provider>, errors::Error> {
+    let model = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .lock_exclusive()
+        .one(conn)
+        .await?;
+    match model {
+        Some(m) => {
+            let dek = cipher::get_dek(&m.org_id).await?;
+            model_to_provider(m, &dek).map(Some)
+        }
+        None => Ok(None),
+    }
+}
 
+pub async fn get_all_by_org(org_id: &str) -> Result<Vec<Provider>, errors::Error> {
+    list_on(get_orm_client_ro().await, org_id).await
+}
+
+pub async fn list_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Vec<Provider>, errors::Error> {
     let rows = Entity::find()
         .filter(Column::OrgId.eq(org_id))
         .order_by(Column::CreatedAt, sea_orm::Order::Desc)
-        .all(client)
+        .all(conn)
         .await?;
 
     if rows.is_empty() {

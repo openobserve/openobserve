@@ -42057,13 +42057,11 @@
     "colName": "名稱",
     "colDescription": "描述",
     "colSource": "來源",
-    "colAllowedHosts": "允許的主機",
     "colUsedBy": "使用於",
     "colUpdated": "更新時間",
     "sourceLocal": "本機",
     "sourceCloud": "雲端密鑰",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time}，由 {user}",
     "saved": "密鑰 {name} 已儲存",
     "drawer": {
@@ -42104,9 +42102,6 @@
       "versionHelpAzure": "版本 ID。",
       "jsonKey": "JSON 鍵",
       "jsonKeyHelp": "若為 JSON 密鑰：一個頂層欄位。",
-      "hosts": "允許的主機",
-      "hostsHelp": "此值可傳送的目的地：host、host:port 或 *.suffix。未指定時使用連接埠 443。",
-      "hostsPlaceholder": "新增主機",
       "pointerReadonly": "變更此密鑰的讀取來源或傳送目的地，需要外部保存庫管理權限。"
     },
     "errors": {
@@ -42114,9 +42109,6 @@
       "nameTaken": "已有相同名稱的密鑰。",
       "nameReferenced": "已有其他項目參照此名稱。請選擇其他名稱。",
       "valueTooShort": "至少使用 4 個字元。",
-      "valueRequired": "請再次輸入值以新增主機。",
-      "hostsRequired": "至少新增一個主機。",
-      "hostNotAllowed": "使用 host、host:port 或 *.suffix，不含配置或路徑。",
       "backendRequired": "請選擇外部保存庫。",
       "notFound": "此密鑰或外部保存庫已不存在。",
       "forbiddenLead": "您沒有變更此密鑰的權限。",

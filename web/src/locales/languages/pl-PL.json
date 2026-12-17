@@ -42062,13 +42062,11 @@
     "colName": "Nazwa",
     "colDescription": "Opis",
     "colSource": "Źródło",
-    "colAllowedHosts": "Dozwolone hosty",
     "colUsedBy": "Używane przez",
     "colUpdated": "Zaktualizowano",
     "sourceLocal": "Lokalny",
     "sourceCloud": "Sekret w chmurze",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} przez {user}",
     "saved": "Zapisano sekret {name}",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "Identyfikator wersji.",
       "jsonKey": "Klucz JSON",
       "jsonKeyHelp": "W przypadku sekretu JSON: jedno pole najwyższego poziomu.",
-      "hosts": "Dozwolone hosty",
-      "hostsHelp": "Dokąd można wysłać tę wartość: host, host:port lub *.suffix. Port 443, jeśli nie podano.",
-      "hostsPlaceholder": "Dodaj host",
       "pointerReadonly": "Zmiana miejsca odczytu lub wysyłania tego sekretu wymaga uprawnienia do zarządzania zewnętrznymi sejfami."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "Sekret o tej nazwie już istnieje.",
       "nameReferenced": "Coś już odwołuje się do tej nazwy. Wybierz inną.",
       "valueTooShort": "Użyj co najmniej 4 znaków.",
-      "valueRequired": "Wprowadź ponownie wartość, aby dodać host.",
-      "hostsRequired": "Dodaj co najmniej jeden host.",
-      "hostNotAllowed": "Użyj host, host:port lub *.suffix, bez schematu ani ścieżki.",
       "backendRequired": "Wybierz zewnętrzny sejf.",
       "notFound": "Ten sekret lub zewnętrzny sejf już nie istnieje.",
       "forbiddenLead": "Nie masz uprawnień do zmiany tego sekretu.",

@@ -42062,13 +42062,11 @@
     "colName": "이름",
     "colDescription": "설명",
     "colSource": "소스",
-    "colAllowedHosts": "허용된 호스트",
     "colUsedBy": "사용처",
     "colUpdated": "업데이트됨",
     "sourceLocal": "로컬",
     "sourceCloud": "클라우드 시크릿",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time}, {user} 작성",
     "saved": "시크릿 {name} 저장됨",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "버전 ID.",
       "jsonKey": "JSON 키",
       "jsonKeyHelp": "JSON 시크릿의 경우: 최상위 필드 하나.",
-      "hosts": "허용된 호스트",
-      "hostsHelp": "이 값을 보낼 수 있는 위치: host, host:port 또는 *.suffix. 포트를 지정하지 않으면 443입니다.",
-      "hostsPlaceholder": "호스트 추가",
       "pointerReadonly": "이 시크릿을 읽거나 보내는 위치를 변경하려면 외부 볼트 관리 권한이 필요합니다."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "이 이름의 시크릿이 이미 있습니다.",
       "nameReferenced": "이 이름을 이미 참조하는 항목이 있습니다. 다른 이름을 선택하세요.",
       "valueTooShort": "4자 이상 입력하세요.",
-      "valueRequired": "호스트를 추가하려면 값을 다시 입력하세요.",
-      "hostsRequired": "호스트를 하나 이상 추가하세요.",
-      "hostNotAllowed": "스킴이나 경로 없이 host, host:port 또는 *.suffix 형식을 사용하세요.",
       "backendRequired": "외부 볼트를 선택하세요.",
       "notFound": "이 시크릿 또는 외부 볼트가 더 이상 존재하지 않습니다.",
       "forbiddenLead": "이 시크릿을 변경할 권한이 없습니다.",

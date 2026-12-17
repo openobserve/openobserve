@@ -42062,13 +42062,11 @@
     "colName": "Ad",
     "colDescription": "Açıklama",
     "colSource": "Kaynak",
-    "colAllowedHosts": "İzin verilen ana bilgisayarlar",
     "colUsedBy": "Kullanan",
     "colUpdated": "Güncellendi",
     "sourceLocal": "Yerel",
     "sourceCloud": "Bulut gizli değeri",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time}, {user} tarafından",
     "saved": "{name} gizli değeri kaydedildi",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "Sürüm kimliği.",
       "jsonKey": "JSON anahtarı",
       "jsonKeyHelp": "JSON gizli bilgi için: tek bir üst düzey alan.",
-      "hosts": "İzin verilen ana bilgisayarlar",
-      "hostsHelp": "Bu değerin gönderilebileceği yerler: host, host:port veya *.suffix. Belirtilmezse 443 numaralı bağlantı noktası kullanılır.",
-      "hostsPlaceholder": "Ana bilgisayar ekle",
       "pointerReadonly": "Bu gizli bilginin nereden okunacağını veya nereye gönderileceğini değiştirmek için harici kasa yönetimi izni gerekir."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "Bu ada sahip bir gizli bilgi zaten var.",
       "nameReferenced": "Bu ad zaten başka bir yerde kullanılıyor. Başka bir ad seçin.",
       "valueTooShort": "En az 4 karakter kullanın.",
-      "valueRequired": "Ana bilgisayar eklemek için değeri yeniden girin.",
-      "hostsRequired": "En az bir ana bilgisayar ekleyin.",
-      "hostNotAllowed": "host, host:port veya *.suffix biçimini kullanın; şema veya yol olmadan.",
       "backendRequired": "Bir harici kasa seçin.",
       "notFound": "Bu gizli bilgi veya harici kasa artık mevcut değil.",
       "forbiddenLead": "Bu gizli bilgiyi değiştirme izniniz yok.",

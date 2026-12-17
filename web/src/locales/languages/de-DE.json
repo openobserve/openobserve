@@ -42062,13 +42062,11 @@
     "colName": "Name",
     "colDescription": "Beschreibung",
     "colSource": "Quelle",
-    "colAllowedHosts": "Zulässige Hosts",
     "colUsedBy": "Verwendet von",
     "colUpdated": "Aktualisiert",
     "sourceLocal": "Lokal",
     "sourceCloud": "Cloud-Secret",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} von {user}",
     "saved": "Secret {name} gespeichert",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "Versions-ID.",
       "jsonKey": "JSON-Schlüssel",
       "jsonKeyHelp": "Für ein JSON-Secret: ein Feld auf oberster Ebene.",
-      "hosts": "Zulässige Hosts",
-      "hostsHelp": "Wohin dieser Wert gesendet werden darf: Host, Host:Port oder *.suffix. Port 443, wenn keiner angegeben ist.",
-      "hostsPlaceholder": "Host hinzufügen",
       "pointerReadonly": "Das Ändern der Quelle oder des Ziels dieses Secrets erfordert die Berechtigung zur Verwaltung externer Vaults."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "Ein Secret mit diesem Namen existiert bereits.",
       "nameReferenced": "Etwas verweist bereits auf diesen Namen. Anderen Namen wählen.",
       "valueTooShort": "Mindestens 4 Zeichen verwenden.",
-      "valueRequired": "Wert erneut eingeben, um einen Host hinzuzufügen.",
-      "hostsRequired": "Mindestens einen Host hinzufügen.",
-      "hostNotAllowed": "Host, Host:Port oder *.suffix verwenden, ohne Schema oder Pfad.",
       "backendRequired": "Externen Vault auswählen.",
       "notFound": "Dieses Secret oder dieser externe Vault existiert nicht mehr.",
       "forbiddenLead": "Sie haben keine Berechtigung, dieses Secret zu ändern.",

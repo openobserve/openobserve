@@ -17,6 +17,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import config from "@/aws-exports";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import aiToolsets from "@/services/ai_toolsets";
@@ -285,6 +286,46 @@ describe("AssistantToolsetForm", () => {
     });
   });
 
+  it("replaces an unchanged header with a picked secret reference", async () => {
+    config.isEnterprise = "true";
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    const picker = w
+      .findAllComponents(SecretPicker)
+      .find((p) => p.props("dataTest") === "ai-toolset-header-0-picker")!;
+    expect(picker.props("destinationUrl")).toBe("https://pd.example/mcp");
+    picker.vm.$emit("pick", "PD_TOKEN");
+    await settle();
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2].data).toMatchObject({
+      headers: { Authorization: "{{secrets.PD_TOKEN}}" },
+    });
+  });
+
+  it("keeps a typed scheme in front of a picked reference", async () => {
+    config.isEnterprise = "true";
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-header-0-replace"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("Bearer ");
+    w.findAllComponents(SecretPicker)
+      .find((p) => p.props("dataTest") === "ai-toolset-header-0-picker")!
+      .vm.$emit("pick", "PD_TOKEN");
+    await settle();
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2].data).toMatchObject({
+      headers: { Authorization: "Bearer {{secrets.PD_TOKEN}}" },
+    });
+  });
+
+  it("offers no picker outside the enterprise build", async () => {
+    config.isEnterprise = "false";
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.findAllComponents(SecretPicker)).toHaveLength(0);
+  });
+
   it("blocks Save until every secret is typed again without merge, and never sends the mask", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
     const w = (wrapper = await mountForm({ editId: "ts_1", mergeSecrets: false }));
@@ -534,6 +575,19 @@ describe("AssistantToolsetForm", () => {
     expect(w.emitted("forbidden")).toHaveLength(1);
   });
 
+  it("shows a refused secret on the form and leaves the page editable", async () => {
+    const message = "a {{secrets.NAME}} reference can't be used here (use_denied)";
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    vi.mocked(aiToolsets.update).mockRejectedValue({
+      response: { status: 403, data: { message, secret_error: "use_denied" } },
+    });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain(message);
+    expect(w.emitted("forbidden")).toBeUndefined();
+  });
+
   it("previews the agent name and confirms the create in a toast", async () => {
     const w = (wrapper = await mountForm({}));
     await w.find('[data-test="ai-toolsets-add-custom-mcp"]').trigger("click");
@@ -645,6 +699,21 @@ describe("AssistantToolsetForm", () => {
     const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
     expect(data.auth).toMatchObject({ client_id: "id-1", client_secret: "***" });
     expect(data.tools_verified_at).toBeTypeOf("number");
+  });
+
+  it("replaces a stored OAuth client secret with a picked reference sent to the token URL", async () => {
+    config.isEnterprise = "true";
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: OAUTH } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    const picker = w
+      .findAllComponents(SecretPicker)
+      .find((p) => p.props("dataTest") === "ai-toolset-client-secret-picker")!;
+    expect(picker.props("destinationUrl")).toBe(OAUTH.data.auth.token_url);
+    picker.vm.$emit("pick", "DT_CLIENT");
+    await settle();
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.auth).toMatchObject({ client_secret: "{{secrets.DT_CLIENT}}" });
   });
 
   it("warns about a long skill and saves an edit of only its content", async () => {

@@ -42062,13 +42062,11 @@
     "colName": "名前",
     "colDescription": "説明",
     "colSource": "ソース",
-    "colAllowedHosts": "許可されたホスト",
     "colUsedBy": "使用元",
     "colUpdated": "更新日時",
     "sourceLocal": "ローカル",
     "sourceCloud": "クラウドシークレット",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} に {user} が更新",
     "saved": "シークレット {name} を保存しました",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "バージョン ID。",
       "jsonKey": "JSON キー",
       "jsonKeyHelp": "JSON シークレットの場合: トップレベルのフィールドを1つ指定します。",
-      "hosts": "許可されたホスト",
-      "hostsHelp": "この値を送信できる先: host、host:port、または *.suffix。ポートが指定されていない場合は 443。",
-      "hostsPlaceholder": "ホストを追加",
       "pointerReadonly": "このシークレットの読み取り元または送信先を変更するには、外部 Vault の管理権限が必要です。"
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "この名前のシークレットはすでに存在します。",
       "nameReferenced": "この名前はすでに別のものから参照されています。別の名前を選択してください。",
       "valueTooShort": "4文字以上で入力してください。",
-      "valueRequired": "ホストを追加するには、値を再入力してください。",
-      "hostsRequired": "ホストを1つ以上追加してください。",
-      "hostNotAllowed": "host、host:port、または *.suffix を使用し、スキームやパスは含めないでください。",
       "backendRequired": "外部 Vault を選択してください。",
       "notFound": "このシークレットまたは外部 Vault は存在しません。",
       "forbiddenLead": "このシークレットを変更する権限がありません。",

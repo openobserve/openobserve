@@ -42060,13 +42060,11 @@
     "colName": "ชื่อ",
     "colDescription": "คำอธิบาย",
     "colSource": "แหล่งที่มา",
-    "colAllowedHosts": "โฮสต์ที่อนุญาต",
     "colUsedBy": "ใช้งานโดย",
     "colUpdated": "อัปเดต",
     "sourceLocal": "ภายในเครื่อง",
     "sourceCloud": "ข้อมูลลับบนคลาวด์",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} โดย {user}",
     "saved": "บันทึกข้อมูลลับ {name} แล้ว",
     "drawer": {
@@ -42107,9 +42105,6 @@
       "versionHelpAzure": "ID เวอร์ชัน.",
       "jsonKey": "คีย์ JSON",
       "jsonKeyHelp": "สำหรับซีเคร็ต JSON: หนึ่งฟิลด์ระดับบนสุด.",
-      "hosts": "โฮสต์ที่อนุญาต",
-      "hostsHelp": "ตำแหน่งที่ค่านี้อาจถูกส่งไป: host, host:port หรือ *.suffix หากไม่ได้ระบุพอร์ตให้ใช้พอร์ต 443.",
-      "hostsPlaceholder": "เพิ่มโฮสต์",
       "pointerReadonly": "การเปลี่ยนแหล่งที่อ่านซีเคร็ตนี้หรือปลายทางที่ส่งซีเคร็ตนี้ไป ต้องใช้สิทธิ์จัดการ vault ภายนอก."
     },
     "errors": {
@@ -42117,9 +42112,6 @@
       "nameTaken": "มีซีเคร็ตชื่อนี้อยู่แล้ว.",
       "nameReferenced": "มีบางอย่างอ้างอิงชื่อนี้อยู่แล้ว โปรดเลือกชื่ออื่น.",
       "valueTooShort": "ใช้อย่างน้อย 4 ตัวอักษร.",
-      "valueRequired": "กรอกค่าอีกครั้งเพื่อเพิ่มโฮสต์.",
-      "hostsRequired": "เพิ่มโฮสต์อย่างน้อยหนึ่งรายการ.",
-      "hostNotAllowed": "ใช้ host, host:port หรือ *.suffix โดยไม่มี scheme หรือ path.",
       "backendRequired": "เลือก vault ภายนอก.",
       "notFound": "ไม่มีซีเคร็ตหรือ vault ภายนอกนี้อยู่แล้ว.",
       "forbiddenLead": "คุณไม่มีสิทธิ์แก้ไขซีเคร็ตนี้.",

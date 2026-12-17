@@ -35,7 +35,8 @@ pub struct Model {
     pub locator: String,
     pub version: String,
     pub json_key: String,
-    /// JSON array of allowlist entries, parsed in Rust.
+    /// Legacy host allowlist, kept so an older node can still read the row; always `[]`, never
+    /// read.
     pub allowed_hosts: String,
     pub created_by: String,
     pub updated_by: String,

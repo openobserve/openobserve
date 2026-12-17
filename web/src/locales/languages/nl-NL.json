@@ -42062,13 +42062,11 @@
     "colName": "Naam",
     "colDescription": "Beschrijving",
     "colSource": "Bron",
-    "colAllowedHosts": "Toegestane hosts",
     "colUsedBy": "Gebruikt door",
     "colUpdated": "Bijgewerkt",
     "sourceLocal": "Lokaal",
     "sourceCloud": "Cloud-secret",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} door {user}",
     "saved": "Secret {name} opgeslagen",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "Versie-ID.",
       "jsonKey": "JSON-sleutel",
       "jsonKeyHelp": "Voor een JSON-geheim: één veld op het hoogste niveau.",
-      "hosts": "Toegestane hosts",
-      "hostsHelp": "Waar deze waarde naartoe mag worden verzonden: host, host:port of *.suffix. Poort 443 als er geen poort is opgegeven.",
-      "hostsPlaceholder": "Host toevoegen",
       "pointerReadonly": "Om te wijzigen waar dit geheim wordt gelezen of naartoe wordt verzonden, is de bevoegdheid voor extern vaultbeheer nodig."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "Er bestaat al een geheim met deze naam.",
       "nameReferenced": "Iets verwijst al naar deze naam. Kies een andere naam.",
       "valueTooShort": "Gebruik minimaal 4 tekens.",
-      "valueRequired": "Voer de waarde opnieuw in om een host toe te voegen.",
-      "hostsRequired": "Voeg minimaal één host toe.",
-      "hostNotAllowed": "Gebruik host, host:port of *.suffix, zonder schema of pad.",
       "backendRequired": "Kies een externe vault.",
       "notFound": "Dit geheim of deze externe vault bestaat niet meer.",
       "forbiddenLead": "Je hebt geen toestemming om dit geheim te wijzigen.",

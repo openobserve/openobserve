@@ -42062,13 +42062,11 @@
     "colName": "Nombre",
     "colDescription": "Descripción",
     "colSource": "Origen",
-    "colAllowedHosts": "Hosts permitidos",
     "colUsedBy": "Usado por",
     "colUpdated": "Actualizado",
     "sourceLocal": "Local",
     "sourceCloud": "Secreto en la nube",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} por {user}",
     "saved": "Secreto {name} guardado",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "ID de versión.",
       "jsonKey": "Clave JSON",
       "jsonKeyHelp": "Para un secreto JSON: un campo de nivel superior.",
-      "hosts": "Hosts permitidos",
-      "hostsHelp": "Dónde se puede enviar este valor: host, host:port o *.suffix. Puerto 443 si no se indica ninguno.",
-      "hostsPlaceholder": "Añadir host",
       "pointerReadonly": "Cambiar de dónde se lee o a dónde se envía este secreto requiere el permiso de gestión de bóvedas externas."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "Ya existe un secreto con este nombre.",
       "nameReferenced": "Algo ya hace referencia a este nombre. Elige otro.",
       "valueTooShort": "Usa al menos 4 caracteres.",
-      "valueRequired": "Vuelve a introducir el valor para añadir un host.",
-      "hostsRequired": "Añade al menos un host.",
-      "hostNotAllowed": "Usa host, host:port o *.suffix, sin esquema ni ruta.",
       "backendRequired": "Elige una bóveda externa.",
       "notFound": "Este secreto o bóveda externa ya no existe.",
       "forbiddenLead": "No tienes permiso para cambiar este secreto.",

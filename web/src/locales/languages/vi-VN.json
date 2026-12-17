@@ -42062,13 +42062,11 @@
     "colName": "Tên",
     "colDescription": "Mô tả",
     "colSource": "Nguồn",
-    "colAllowedHosts": "Máy chủ được phép",
     "colUsedBy": "Được sử dụng bởi",
     "colUpdated": "Cập nhật",
     "sourceLocal": "Cục bộ",
     "sourceCloud": "Bí mật đám mây",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} bởi {user}",
     "saved": "Đã lưu bí mật {name}",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "ID phiên bản.",
       "jsonKey": "Khóa JSON",
       "jsonKeyHelp": "Đối với secret JSON: một trường cấp cao nhất.",
-      "hosts": "Máy chủ được phép",
-      "hostsHelp": "Nơi giá trị này có thể được gửi đến: host, host:port hoặc *.suffix. Cổng 443 nếu không chỉ định.",
-      "hostsPlaceholder": "Thêm máy chủ",
       "pointerReadonly": "Thay đổi nơi đọc secret hoặc nơi secret được gửi đến cần quyền quản lý kho lưu trữ ngoài."
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "Đã tồn tại secret với tên này.",
       "nameReferenced": "Đã có đối tượng tham chiếu đến tên này. Hãy chọn tên khác.",
       "valueTooShort": "Dùng ít nhất 4 ký tự.",
-      "valueRequired": "Nhập lại giá trị để thêm máy chủ.",
-      "hostsRequired": "Thêm ít nhất một máy chủ.",
-      "hostNotAllowed": "Dùng host, host:port hoặc *.suffix, không có scheme hoặc path.",
       "backendRequired": "Chọn một kho lưu trữ ngoài.",
       "notFound": "Secret hoặc kho lưu trữ ngoài này không còn tồn tại.",
       "forbiddenLead": "Bạn không có quyền thay đổi secret này.",

@@ -42062,13 +42062,11 @@
     "colName": "名称",
     "colDescription": "描述",
     "colSource": "来源",
-    "colAllowedHosts": "允许的主机",
     "colUsedBy": "使用方",
     "colUpdated": "更新时间",
     "sourceLocal": "本地",
     "sourceCloud": "云密钥",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} 由 {user}",
     "saved": "密钥 {name} 已保存",
     "drawer": {
@@ -42109,9 +42107,6 @@
       "versionHelpAzure": "版本 ID。",
       "jsonKey": "JSON 键",
       "jsonKeyHelp": "对于 JSON 密钥：一个顶层字段。",
-      "hosts": "允许的主机",
-      "hostsHelp": "此值可发送到的位置：host、host:port 或 *.suffix。未指定端口时使用 443 端口。",
-      "hostsPlaceholder": "添加主机",
       "pointerReadonly": "更改此密钥的读取来源或发送目标需要外部保管库管理权限。"
     },
     "errors": {
@@ -42119,9 +42114,6 @@
       "nameTaken": "已存在同名密钥。",
       "nameReferenced": "已有内容引用此名称。请选择其他名称。",
       "valueTooShort": "至少使用 4 个字符。",
-      "valueRequired": "请再次输入该值以添加主机。",
-      "hostsRequired": "至少添加一个主机。",
-      "hostNotAllowed": "使用 host、host:port 或 *.suffix，不带协议或路径。",
       "backendRequired": "请选择外部保管库。",
       "notFound": "此密钥或外部保管库已不存在。",
       "forbiddenLead": "您无权更改此密钥。",

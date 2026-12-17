@@ -16,9 +16,12 @@
 //! Secret store rows. Every query names the org, so one org's id or name never reaches
 //! another org's row.
 
+use config::meta::secret_refs::fold_name;
 use sea_orm::{
-    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
-    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
+    ActiveValue::NotSet,
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, IntoActiveModel,
+    QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
+    sea_query::{Expr, Func},
 };
 
 use super::entity::org_secrets::{ActiveModel, Column, Entity};
@@ -27,6 +30,8 @@ use crate::{db::get_orm_client_rw, errors};
 
 pub const SOURCE_LOCAL: &str = "local";
 pub const SOURCE_POINTER: &str = "pointer";
+/// What every new row holds in the legacy `allowed_hosts` column.
+pub const NO_HOSTS: &str = "[]";
 
 /// A row without its ciphertext, so a list does not load every sealed value.
 #[derive(Clone, Debug, PartialEq, Eq, FromQueryResult)]
@@ -40,7 +45,6 @@ pub struct Listed {
     pub locator: String,
     pub version: String,
     pub json_key: String,
-    pub allowed_hosts: String,
     pub created_by: String,
     pub updated_by: String,
     pub created_at: i64,
@@ -61,7 +65,6 @@ pub async fn list<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<Vec<List
             Column::Locator,
             Column::Version,
             Column::JsonKey,
-            Column::AllowedHosts,
             Column::CreatedBy,
             Column::UpdatedBy,
             Column::CreatedAt,
@@ -92,6 +95,8 @@ pub async fn get_for_update<C: ConnectionTrait>(
     by_id(org_id, id).lock_exclusive().one(conn).await
 }
 
+/// Case-insensitive: the first by name of the rows whose name folds to `name`'s, so `is_some`
+/// means the name is taken in any case.
 pub async fn get_by_name<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -100,7 +105,21 @@ pub async fn get_by_name<C: ConnectionTrait>(
     by_name(org_id, name).one(conn).await
 }
 
+/// Unlocked: one row holds value and locator, so a read during a PUT sees the old row whole.
+/// Case-insensitive; two legacy rows folding to one name both come back, for the caller to refuse.
+pub async fn get_by_names<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    names: &[&str],
+) -> Result<Vec<Model>, DbErr> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    by_names(org_id, names).all(conn).await
+}
+
 /// Taken by a save that references the secrets, so a delete under `FOR UPDATE` waits for it.
+/// Case-insensitive, as [`get_by_names`].
 pub async fn get_by_names_for_share<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -109,13 +128,7 @@ pub async fn get_by_names_for_share<C: ConnectionTrait>(
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Name.is_in(names.iter().copied()))
-        .order_by_asc(Column::Name)
-        .lock_shared()
-        .all(conn)
-        .await
+    by_names(org_id, names).lock_shared().all(conn).await
 }
 
 /// Whether any secret points into this backend, for its delete; one indexed row at most.
@@ -137,7 +150,8 @@ pub async fn has_pointer_to<C: ConnectionTrait>(
 }
 
 /// A taken name fails with a unique violation; see [`is_name_taken`].
-pub async fn insert<C: ConnectionTrait>(conn: &C, row: Model) -> Result<(), DbErr> {
+pub async fn insert<C: ConnectionTrait>(conn: &C, mut row: Model) -> Result<(), DbErr> {
+    row.allowed_hosts = NO_HOSTS.to_string();
     Entity::insert(row.into_active_model()).exec(conn).await?;
     Ok(())
 }
@@ -156,7 +170,7 @@ pub async fn update<C: ConnectionTrait>(conn: &C, row: Model) -> Result<bool, Db
         locator: Set(row.locator),
         version: Set(row.version),
         json_key: Set(row.json_key),
-        allowed_hosts: Set(row.allowed_hosts),
+        allowed_hosts: NotSet,
         created_by: NotSet,
         updated_by: Set(row.updated_by),
         created_at: NotSet,
@@ -205,9 +219,17 @@ fn by_id(org_id: &str, id: &str) -> sea_orm::Select<Entity> {
 }
 
 fn by_name(org_id: &str, name: &str) -> sea_orm::Select<Entity> {
+    by_names(org_id, &[name])
+}
+
+/// Names are ASCII, so SQL `UPPER` folds them as [`fold_name`] does on both stores.
+fn by_names(org_id: &str, names: &[&str]) -> sea_orm::Select<Entity> {
+    let folded = names.iter().map(|name| fold_name(name));
     Entity::find()
         .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Name.eq(name))
+        .filter(Expr::expr(Func::upper(Expr::col(Column::Name))).is_in(folded))
+        .order_by_asc(Column::Name)
+        .order_by_asc(Column::Id)
 }
 
 #[cfg(test)]
@@ -278,6 +300,9 @@ mod tests {
             .unwrap();
         assert_eq!(shared.len(), 1);
         assert_eq!(shared[0].id, "s2");
+        let read = get_by_names(&db, "o2", &["TOKEN", "OTHER"]).await.unwrap();
+        assert_eq!(read, shared);
+        assert!(get_by_names(&db, "o2", &[]).await.unwrap().is_empty());
 
         let mut foreign = row("o2", "s1", "TOKEN");
         foreign.description = "hijack".to_string();
@@ -335,6 +360,43 @@ mod tests {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn name_lookups_ignore_case_and_return_every_colliding_row() {
+        let db = db().await;
+        insert(&db, row("o1", "s1", "api_key")).await.unwrap();
+        insert(&db, row("o1", "s2", "API_KEY")).await.unwrap();
+        insert(&db, row("o1", "s3", "OTHER")).await.unwrap();
+        insert(&db, row("o2", "s4", "Api_Key")).await.unwrap();
+
+        let taken = get_by_name(&db, "o1", "Api_key").await.unwrap().unwrap();
+        assert_eq!(taken.id, "s2");
+        assert!(get_by_name(&db, "o1", "MISSING").await.unwrap().is_none());
+        let ids = |rows: Vec<Model>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        let read = get_by_names(&db, "o1", &["API_KEY", "other"])
+            .await
+            .unwrap();
+        assert_eq!(ids(read), ["s2", "s3", "s1"]);
+        let shared = get_by_names_for_share(&db, "o2", &["api_key"])
+            .await
+            .unwrap();
+        assert_eq!(ids(shared), ["s4"]);
+    }
+
+    #[tokio::test]
+    async fn the_legacy_hosts_column_is_written_empty_and_never_updated() {
+        let db = db().await;
+        insert(&db, row("o1", "s1", "TOKEN")).await.unwrap();
+        assert_eq!(
+            get(&db, "o1", "s1").await.unwrap().unwrap().allowed_hosts,
+            NO_HOSTS
+        );
+        assert!(update(&db, row("o1", "s1", "TOKEN")).await.unwrap());
+        assert_eq!(
+            get(&db, "o1", "s1").await.unwrap().unwrap().allowed_hosts,
+            NO_HOSTS
         );
     }
 
