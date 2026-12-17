@@ -161,6 +161,19 @@ describe("useLogsUrl (4c C7b)", () => {
   });
 
   describe("initShownSearchFromUrl", () => {
+    it("records SQL mode off for a sql_mode link whose query cannot be read, and on for a readable one", () => {
+      initShownSearchFromUrl({ stream: "app", sql_mode: "true", query: "!!!not-base64!!!" });
+      expect(shownSearch.logs?.inputs.sqlMode).toBe(false);
+      expect(shownSearch.logs?.inputs.query).toBe("");
+
+      initShownSearchFromUrl({
+        stream: "app",
+        sql_mode: "true",
+        query: btoa('SELECT * FROM "app"'),
+      });
+      expect(shownSearch.logs?.inputs.sqlMode).toBe(true);
+    });
+
     it("reads a standard-base64 link query whose + arrived as a space", () => {
       initShownSearchFromUrl({
         stream: "app",
