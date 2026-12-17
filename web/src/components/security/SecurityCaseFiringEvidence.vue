@@ -129,7 +129,11 @@ const failure = computed(() => {
         class="text-text-secondary px-3 py-2 text-xs"
         data-test="security-case-firing-evidence-empty"
         >{{
-          hiddenRows ? t("siem.cases.evidence.noneForEntity") : t("siem.cases.noEvidence")
+          hiddenRows
+            ? t("siem.cases.evidence.noneForEntity")
+            : caseSpan
+              ? t("siem.cases.evidence.noneInCase")
+              : t("siem.cases.noEvidence")
         }}</span
       >
       <template v-for="g in groups" :key="g.key">
