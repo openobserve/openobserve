@@ -116,13 +116,14 @@ async fn resolve_sql(
     }
 
     let default_limit = get_config().limit.query_default_limit;
-    let unlimited = sql.limit <= 0 && sql.limit > QUERY_WITH_NO_LIMIT && default_limit > 0;
+    let limit = sql.limit_for(req.query.size);
+    let unlimited = limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0;
     // A page of a partitioned search is the default limit; the next page reads on.
-    let is_page = input.mode == SearchMode::Partitions && sql.limit == 0;
+    let is_page = input.mode == SearchMode::Partitions && limit == 0;
     // Any other unlimited result fetches one row past the default, so the cut can be reported.
     let row_cap = (unlimited && !is_page).then_some(default_limit as usize);
-    if sql.limit > 0 {
-        req.query.size = sql.limit;
+    if limit > 0 {
+        req.query.size = limit;
     } else if let Some(cap) = row_cap {
         req.query.size = cap as i64 + 1;
     } else if unlimited {

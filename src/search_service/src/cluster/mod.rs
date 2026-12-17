@@ -134,7 +134,7 @@ pub(crate) async fn search(
     let started_at = now_micros();
     let query = &req.query;
     let window = (query.start_time, query.end_time);
-    let sql = Arc::new(sql.for_partition(window, query.size, query.from));
+    let sql = Arc::new(sql.for_partition(window));
     let request = partition_request(input, trace_id, req, &sql, streaming);
 
     // Callers may share one trace_id across concurrent requests, e.g. Grafana via traceparent.
@@ -171,7 +171,7 @@ pub(crate) async fn search(
         )
     );
 
-    let res = response::build(trace_id, result?, &sql, start)?;
+    let res = response::build(trace_id, result?, &sql, req, start)?;
     if input.usage.should_report(req.search_type) {
         report_search_usage(input, trace_id, req, &sql, &res, started_at).await;
     }
@@ -180,11 +180,13 @@ pub(crate) async fn search(
 
 /// Leads `query` outside the engine, for a caller that reads the record batches itself.
 pub async fn search_batches(
-    req: Request,
+    mut req: Request,
     query: &SearchQuery,
     scope: ClusterScope,
 ) -> Result<SearchResult, Error> {
     let sql = Arc::new(Sql::new_from_req(&req, query).await?);
+    req.limit = sql.limit_for(query.size as i64);
+    req.offset = query.from as i64;
     let registration = SEARCH_SERVER.register_leader(
         &req.org_id,
         &req.trace_id,
@@ -277,6 +279,8 @@ fn partition_request(
     request.set_use_index(req.use_index);
     request.set_analyze_profile(req.query.analyze_profile);
     request.set_raw_streams(sql.raw_streams.clone());
+    request.limit = sql.limit_for(req.query.size);
+    request.offset = req.query.from;
     request
 }
 

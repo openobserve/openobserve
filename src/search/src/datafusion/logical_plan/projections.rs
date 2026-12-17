@@ -715,16 +715,17 @@ mod tests {
 
     #[tokio::test]
     async fn test_sql_limit_overrides_request_size() {
+        let limit = |sql: Sql| sql.limit_for(100);
         assert_eq!(
-            get_sql(r#"SELECT * FROM "default" LIMIT 1000"#).await.limit,
+            limit(get_sql(r#"SELECT * FROM "default" LIMIT 1000"#).await),
             1000
         );
         assert_eq!(
-            get_sql(r#"SELECT * FROM "default" LIMIT 0"#).await.limit,
+            limit(get_sql(r#"SELECT * FROM "default" LIMIT 0"#).await),
             100
         );
         let cte = r#"WITH a AS (SELECT * FROM "default" LIMIT 10) SELECT * FROM a"#;
-        assert_eq!(get_sql(cte).await.limit, 100);
+        assert_eq!(limit(get_sql(cte).await), 100);
     }
 
     #[tokio::test]

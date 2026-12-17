@@ -113,9 +113,9 @@ pub fn generate_optimizer_rules(
     sql: &Sql,
 ) -> Vec<Arc<dyn OptimizerRule + Send + Sync>> {
     let cfg = config::get_config();
-    let limit = if sql.limit > config::QUERY_WITH_NO_LIMIT {
-        if sql.limit > 0 {
-            Some(sql.limit as usize)
+    let limit = if req.limit > config::QUERY_WITH_NO_LIMIT {
+        if req.limit > 0 {
+            Some(req.limit as usize)
         } else {
             // The engine always sizes a search; this bounds a plan built without it.
             Some(cfg.limit.query_default_limit as usize + 5)
@@ -123,7 +123,7 @@ pub fn generate_optimizer_rules(
     } else {
         None
     };
-    let offset = sql.offset as usize;
+    let offset = req.offset as usize;
     let (start_time, end_time) = sql.time_range;
 
     let mut rules: Vec<Arc<dyn OptimizerRule + Send + Sync>> = Vec::with_capacity(64);
@@ -261,7 +261,7 @@ pub fn generate_physical_optimizer_rules(
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
-                rules.push(Arc::new(AggregateTopkRule::new(sql.limit)));
+                rules.push(Arc::new(AggregateTopkRule::new(req.limit)));
             }
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
@@ -409,9 +409,7 @@ mod tests {
             columns: Default::default(),
             aliases: vec![],
             schemas: Default::default(),
-            limit: 100,
             limit_clause: None,
-            offset: 0,
             time_range: (0, 0),
             order_by: vec![],
             histogram_interval: None,
@@ -482,10 +480,14 @@ mod tests {
     }
 
     // Each case is (query run with OO rules, query run with DataFusion defaults).
-    async fn assert_same_rows_as_datafusion(sql: &Sql, cases: &[(&str, &str)]) {
+    async fn assert_same_rows_as_datafusion(sql: &Sql, limit: i64, cases: &[(&str, &str)]) {
+        let req = Request {
+            limit,
+            ..Request::default()
+        };
         let state = SessionStateBuilder::new()
             .with_default_features()
-            .with_optimizer_rules(generate_optimizer_rules(&Request::default(), sql))
+            .with_optimizer_rules(generate_optimizer_rules(&req, sql))
             .build();
         let oo = SessionContext::new_with_state(state);
         register_tables(&oo);
@@ -542,8 +544,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_set_comparison_and_lateral_join_match_datafusion() {
-        let mut sql = test_sql();
-        sql.limit = config::QUERY_WITH_NO_LIMIT;
+        let sql = test_sql();
         let queries = [
             "SELECT a FROM t WHERE a > ANY (SELECT b FROM t2) ORDER BY a",
             "SELECT a FROM t WHERE a = ALL (SELECT b FROM t2 WHERE b = 3) ORDER BY a",
@@ -554,7 +555,7 @@ mod tests {
             "SELECT t.a, x.b FROM t LEFT JOIN LATERAL (SELECT t2.b FROM t2 WHERE t2.b = t.a) x ON true ORDER BY t.a, x.b",
         ];
         let cases = queries.map(|query| (query, query));
-        assert_same_rows_as_datafusion(&sql, &cases).await;
+        assert_same_rows_as_datafusion(&sql, config::QUERY_WITH_NO_LIMIT, &cases).await;
     }
 
     #[tokio::test]
@@ -587,8 +588,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_struct_field_access_matches_datafusion() {
-        let mut sql = test_sql();
-        sql.limit = config::QUERY_WITH_NO_LIMIT;
+        let sql = test_sql();
         let queries = [
             "SELECT a, s['g'] AS g FROM t WHERE s['f'] > 20 ORDER BY s['f'] DESC",
             "SELECT s['g'] AS g, count(*) AS c FROM t WHERE s['f'] > 10 GROUP BY s['g'] ORDER BY g",
@@ -597,7 +597,7 @@ mod tests {
             "SELECT t.a, t2.b FROM t JOIN t2 ON t.s['f'] = t2.b * 10 ORDER BY t.a, t2.b",
         ];
         let cases = queries.map(|query| (query, query));
-        assert_same_rows_as_datafusion(&sql, &cases).await;
+        assert_same_rows_as_datafusion(&sql, config::QUERY_WITH_NO_LIMIT, &cases).await;
 
         let plan = optimized_plan(&sql, queries[0]).await;
         assert!(plan.contains("__datafusion_extracted"), "{plan}");
@@ -622,7 +622,7 @@ mod tests {
                 "SELECT a FROM t WHERE a > ANY (SELECT b FROM t2) AND s['g'] <> 'x5' ORDER BY a LIMIT 100",
             ),
         ];
-        assert_same_rows_as_datafusion(&sql, &cases).await;
+        assert_same_rows_as_datafusion(&sql, 100, &cases).await;
 
         let plan = optimized_plan(&sql, cases[0].0).await;
         assert!(plan.contains("__datafusion_extracted"), "{plan}");
@@ -878,12 +878,12 @@ mod tests {
             use_index,
             time_range: Some((0, 1)),
             streaming_aggs,
+            limit: 21,
             ..Request::default()
         };
         let streaming = req.streaming_aggs.clone();
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
-            limit: 21,
             sorted_by_time,
             ..test_sql()
         };

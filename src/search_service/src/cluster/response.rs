@@ -16,7 +16,7 @@
 use std::time::Instant;
 
 use config::{
-    meta::search::Response,
+    meta::search::{self, Response},
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{arrow::record_batches_to_json_rows, json},
 };
@@ -29,6 +29,7 @@ pub(super) fn build(
     trace_id: &str,
     result: SearchResult,
     sql: &Sql,
+    req: &search::Request,
     start: Instant,
 ) -> Result<Response> {
     let SearchResult {
@@ -39,7 +40,7 @@ pub(super) fn build(
     } = result;
     scan_stats.format_to_mb();
     let wait_in_queue = scan_stats.wait_in_queue as usize;
-    let mut res = Response::new(sql.offset, sql.limit);
+    let mut res = Response::new(req.query.from, sql.limit_for(req.query.size));
 
     let batches = batches.iter().collect::<Vec<_>>();
     let rows = record_batches_to_json_rows(&batches)

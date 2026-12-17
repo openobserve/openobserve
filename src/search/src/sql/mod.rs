@@ -78,10 +78,8 @@ pub struct Sql {
     pub columns: HashMap<TableReference, HashSet<String>>, // table_name -> [field_name]
     pub aliases: Vec<(String, String)>,                    // field_name, alias
     pub schemas: HashMap<TableReference, Arc<SchemaCache>>,
-    pub limit: i64,
     /// The SQL's own LIMIT, which wins over any request size.
     pub limit_clause: Option<i64>,
-    pub offset: i64,
     pub time_range: (i64, i64),
     /// One entry per ORDER BY key, named by the column, alias or ordinal target it sorts on,
     /// else by its expression text. Empty only when the query has no ORDER BY.
@@ -115,14 +113,17 @@ impl Sql {
         Self::resolve(query, org_id, stream_type, search_event_type).await
     }
 
-    /// This query over `window`, paged by `size` and `from`; nothing is parsed again.
-    pub fn for_partition(&self, window: (i64, i64), size: i64, from: i64) -> Self {
+    /// This query over `window`; nothing is parsed again.
+    pub fn for_partition(&self, window: (i64, i64)) -> Self {
         Self {
             time_range: window,
-            limit: self.limit_clause.unwrap_or(size),
-            offset: from,
             ..self.clone()
         }
+    }
+
+    /// The rows a search of `size` returns: the SQL's own LIMIT wins.
+    pub fn limit_for(&self, size: i64) -> i64 {
+        self.limit_clause.unwrap_or(size)
     }
 
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
@@ -147,9 +148,6 @@ impl Sql {
     ) -> Result<Sql, Error> {
         let cfg = get_config();
         let sql = query.sql.clone();
-        let offset = query.from as i64;
-        let mut limit = query.size as i64;
-
         // 1. get table name
         let stream_names = resolve_stream_names_with_type(&sql)
             .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?;
@@ -231,11 +229,7 @@ impl Sql {
                 matches!(stream.get_stream_type(stream_type), StreamType::Metrics)
             });
 
-        // An explicit SQL LIMIT wins over the request size; the plan keeps it anyway.
         let limit_clause = column_visitor.limit.filter(|n| *n > 0);
-        if let Some(n) = limit_clause {
-            limit = n;
-        }
 
         // 6. get match_all() value
         let mut match_visitor = MatchVisitor::new(&total_schemas);
@@ -317,9 +311,7 @@ impl Sql {
             columns,
             aliases,
             schemas: final_schemas,
-            limit,
             limit_clause,
-            offset,
             time_range: (query.start_time, query.end_time),
             order_by,
             histogram_interval,
@@ -352,7 +344,7 @@ impl std::fmt::Display for Sql {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "sql: {}, time_range: {:?}, stream: {}/{}/{:?}, equal_items: {:?}, aliases: {:?}, limit: {}, offset: {}, order_by: {:?}, histogram_interval: {:?}, sorted_by_time: {}, is_complex: {}",
+            "sql: {}, time_range: {:?}, stream: {}/{}/{:?}, equal_items: {:?}, aliases: {:?}, limit: {:?}, order_by: {:?}, histogram_interval: {:?}, sorted_by_time: {}, is_complex: {}",
             self.sql,
             self.time_range,
             self.org_id,
@@ -360,8 +352,7 @@ impl std::fmt::Display for Sql {
             self.stream_names,
             self.equal_items,
             self.aliases,
-            self.limit,
-            self.offset,
+            self.limit_clause,
             self.order_by,
             self.histogram_interval,
             self.sorted_by_time,
@@ -567,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn for_partition_rebinds_the_window_and_a_size_the_sql_does_not_limit() {
+    fn for_partition_rebinds_the_window_and_the_sql_limit_wins_over_a_size() {
         let base = Sql {
             sql: "SELECT * FROM t".to_string(),
             is_complex: false,
@@ -578,9 +569,7 @@ mod tests {
             columns: Default::default(),
             aliases: vec![],
             schemas: Default::default(),
-            limit: 100,
             limit_clause: None,
-            offset: 7,
             time_range: (0, 100),
             order_by: vec![],
             histogram_interval: Some(60),
@@ -590,15 +579,14 @@ mod tests {
             raw_streams: Default::default(),
         };
         let limited = Sql {
-            limit: 10,
             limit_clause: Some(10),
             ..base.clone()
         };
 
         for (sql, want_limit) in [(&base, 50), (&limited, 10)] {
-            let part = sql.for_partition((20, 40), 50, 0);
+            let part = sql.for_partition((20, 40));
             assert_eq!(part.time_range, (20, 40));
-            assert_eq!((part.limit, part.offset), (want_limit, 0));
+            assert_eq!(part.limit_for(50), want_limit);
             assert_eq!(part.histogram_interval, Some(60));
             assert_eq!(part.sql, sql.sql);
         }
