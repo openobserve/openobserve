@@ -347,10 +347,37 @@ def analysis():
 
 @pytest.fixture
 def alert_stranger(root, base, toolset):
-    """A user who may edit AutoResolve and change through the toolset, but holds nothing on alerts. Needs OpenFGA."""
+    """A user who may edit and delete AutoResolves and change through the toolset, but holds nothing on alerts. Needs OpenFGA."""
     module = f"autoresolve:_all_{ORG_ID}"
-    grants = [(module, "AllowGet"), (module, "AllowPost"), (module, "AllowPut"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
-    yield from _user_with_grants(root, base, "no_alerts", grants)
+    on_module = [(module, grant) for grant in ("AllowGet", "AllowPost", "AllowPut", "AllowDelete")]
+    yield from _user_with_grants(root, base, "no_alerts", [*on_module, (f"ai_toolsets:{toolset['id']}", "AllowPut")])
+
+
+@pytest.fixture
+def alert_editor(root, base, toolset, alert):
+    """A user who may edit and delete AutoResolves and update `alert`, but only read the toolset. Needs OpenFGA."""
+    module = f"autoresolve:_all_{ORG_ID}"
+    on_module = [(module, grant) for grant in ("AllowGet", "AllowPost", "AllowPut", "AllowDelete")]
+    on_alert = [(f"alert:{alert['id']}", grant) for grant in ("AllowGet", "AllowPut")]
+    on_toolset = [(f"ai_toolsets:{toolset['id']}", grant) for grant in ("AllowList", "AllowGet")]
+    yield from _user_with_grants(root, base, "alert_editor", [*on_module, *on_alert, *on_toolset])
+
+
+@pytest.fixture
+def failing_destination(root, base):
+    """The name of a webhook destination nothing listens on, so every notification to it fails at once."""
+    name = unique("ar_api_dest").replace("-", "_")
+    templates, destinations = f"{base}api/{ORG_ID}/alerts/templates", f"{base}api/{ORG_ID}/alerts/destinations"
+    template = {"name": name, "body": '{"text": "{alert_name} is active"}', "type": "http", "title": ""}
+    resp = root.post(templates, json=template)
+    assert resp.status_code == 200, f"template create: {resp.status_code} {resp.text[:300]}"
+    webhook = {"name": name, "url": "http://127.0.0.1:9/ar-api-never", "method": "post", "template": name, "headers": {}, "skip_tls_verify": False}
+    resp = root.post(destinations, json=webhook)
+    assert resp.status_code == 200, f"destination create: {resp.status_code} {resp.text[:300]}"
+    yield name
+    # The alert that names it is deleted first: `new_alert` is torn down before this fixture.
+    root.delete(f"{destinations}/{name}")
+    root.delete(f"{templates}/{name}")
 
 
 @pytest.fixture
