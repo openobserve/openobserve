@@ -37,11 +37,13 @@ const FORM_ID = "security-case-merge-form";
 const schema = makeCaseMergeSchema(t);
 const PRIORITY_RANK: Record<string, number> = { P1: 1, P2: 2, P3: 3, P4: 4 };
 const rank = (c: MergeCandidate) => PRIORITY_RANK[c.priority?.toUpperCase() ?? ""] ?? 5;
-/** The case kept by default: the most urgent open one, then the oldest; a closed one is refused. */
+/** A case the server keeps: an unresolved one; an unread one may be resolved, so it is not. */
+const keepable = (c: MergeCandidate) => !!c.status && c.status !== "resolved";
+/** The case kept by default: the most urgent keepable one, then the oldest. */
 const keptByDefault = computed(
   () =>
     props.cases
-      .filter((c) => c.status !== "resolved")
+      .filter(keepable)
       .sort(
         (a, b) =>
           rank(a) - rank(b) ||
@@ -66,6 +68,7 @@ const targetOptions = computed(() =>
       c.alertCount ?? 0,
     ),
     value: c.id,
+    disabled: c.status === "resolved",
     searchText: `${c.title ?? ""} ${c.entity ?? ""} ${c.id}`,
   })),
 );

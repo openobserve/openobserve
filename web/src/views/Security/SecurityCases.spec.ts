@@ -1464,6 +1464,32 @@ describe("SecurityCases", () => {
     expect(items.map((i) => i.props("variant"))).toEqual(["destructive", "warning", "destructive"]);
   });
 
+  it("scopes firing evidence to the case's events, not to an attached firing's own time", async () => {
+    vi.mocked(securitySigma.evidence).mockResolvedValue(
+      okResponse({ stream: "s", correlation: false, stored: false, groups: [] }) as never,
+    );
+    const spanOf = async (detail: Record<string, unknown>) => {
+      vi.mocked(incidentsService.get).mockResolvedValue(okResponse(detail) as never);
+      const w = await mountView("/security/cases?case=inc-svc-deploy");
+      w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "alerts");
+      await settle();
+      const span = w.findComponent({ name: "SecurityCaseFiringEvidence" }).props("caseSpan");
+      wrapper?.unmount();
+      wrapper = null;
+      return span;
+    };
+    const scheduled = caseDetail([STOP_LOGGING]);
+    expect(await spanOf(scheduled)).toEqual([scheduled.first_alert_at, scheduled.last_alert_at]);
+    const fired = nowMicros() - HOUR_US;
+    const attached = {
+      ...scheduled,
+      first_alert_at: fired,
+      last_alert_at: fired,
+      triggers: [{ ...STOP_LOGGING, alert_fired_at: fired }],
+    };
+    expect(await spanOf(attached)).toBeUndefined();
+  });
+
   it("shows each security firing's evidence rows in the drawer's Alerts tab", async () => {
     vi.mocked(securitySigma.evidence).mockResolvedValue(
       okResponse({

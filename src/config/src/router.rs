@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 58] = [
+const QUERIER_ROUTES: [(&str, usize); 57] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -77,11 +77,9 @@ const QUERIER_ROUTES: [(&str, usize); 58] = [
     ("advisor/rules", 2),                     // /api/{org_id}/advisor/rules/...
     ("alerts/auto_investigate/decisions", 3), // /api/v2/{org_id}/alerts/auto_investigate/decisions
     ("alerts/evaluate", 3),                   // /api/v2/{org_id}/alerts/evaluate
-    ("evidence", 5),                          /* /api/{org_id}/security/detections/{alert_id}/
-                                               * evidence */
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
-const EXACT_QUERIER_ROUTES: [&str; 3] = ["overview", "resources/_search", "evidence"];
+const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
 const QUERIER_ROUTES_BY_BODY: [&str; 7] = [
     "/_search",
     "/_search_stream",
@@ -116,7 +114,7 @@ const PUBLIC_DASHBOARD_SLUG_LEN: usize = 22;
 #[inline]
 pub fn is_querier_route(path: &str) -> bool {
     let path = remove_base_uri(path);
-    if is_public_dashboard_querier_route(path) {
+    if is_public_dashboard_querier_route(path) || is_detection_evidence_route(path) {
         return true;
     }
     QUERIER_ROUTES.iter().any(|(route, skip_segments)| {
@@ -204,6 +202,18 @@ fn is_org_overview_route(path: &str) -> bool {
         .filter(|s| !s.is_empty())
         .collect();
     matches!(segments.as_slice(), ["api", _, "overview"])
+}
+
+/// `/api/{org_id}/security/detections/{alert_id}/evidence`, which searches the detection's stream.
+fn is_detection_evidence_route(path: &str) -> bool {
+    let segments: Vec<&str> = extract_path_without_query(path)
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    matches!(
+        segments.as_slice(),
+        ["api", _, "security", "detections", _, "evidence"]
+    )
 }
 
 /// The public routes, and the status calls that answer from the querier owning a link's files.
@@ -440,6 +450,7 @@ mod tests {
             "/api/org1/security/detections/3Nb5fZvz/exceptions",
             "/api/org1/security/detections/3Nb5fZvz/evidence/extra",
             "/api/org1/evidence",
+            "/api/acme/prompts/p1/labels/evidence",
         ] {
             assert!(!is_querier_route(path), "{path}");
         }

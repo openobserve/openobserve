@@ -29,9 +29,9 @@ import SecurityCaseMergeDialog from "./SecurityCaseMergeDialog.vue";
 let wrapper: VueWrapper | null = null;
 
 const CASES = [
-  { id: "inc-a", title: "Spray against carol" },
-  { id: "inc-b", title: "Spray against dave" },
-  { id: "inc-c" },
+  { id: "inc-a", title: "Spray against carol", status: "open" },
+  { id: "inc-b", title: "Spray against dave", status: "open" },
+  { id: "inc-c", status: "acknowledged" },
 ];
 
 const mountDialog = (merge = vi.fn().mockResolvedValue(true)) => {
@@ -109,10 +109,10 @@ describe("SecurityCaseMergeDialog", () => {
         open: true,
         merge,
         cases: [
-          { id: "log-cleared", priority: "P2", createdAt: 1 },
-          { id: "no-priority", createdAt: 0 },
-          { id: "mimikatz-new", priority: "P1", createdAt: 30 },
-          { id: "mimikatz-old", priority: "p1", createdAt: 20 },
+          { id: "log-cleared", priority: "P2", status: "open", createdAt: 1 },
+          { id: "no-priority", status: "open", createdAt: 0 },
+          { id: "mimikatz-new", priority: "P1", status: "open", createdAt: 30 },
+          { id: "mimikatz-old", priority: "p1", status: "open", createdAt: 20 },
         ],
       },
     });
@@ -140,6 +140,27 @@ describe("SecurityCaseMergeDialog", () => {
     await submit(wrapper);
     await vi.waitFor(() => expect(merge).toHaveBeenCalled());
     expect(merge).toHaveBeenCalledWith("worked-p2", ["closed-p1"], "");
+  });
+
+  it("offers a closed case only as one to fold in, and keeps no unread case by default", async () => {
+    const merge = vi.fn().mockResolvedValue(true);
+    wrapper = mount(SecurityCaseMergeDialog, {
+      props: {
+        open: true,
+        merge,
+        cases: [
+          { id: "closed", priority: "P1", status: "resolved" },
+          { id: "unread", priority: "P2" },
+        ],
+      },
+    });
+    const options = wrapper.findComponent({ name: "OSelect" }).props("options") as any[];
+    expect(options.map((o) => [o.value, !!o.disabled])).toEqual([
+      ["closed", true],
+      ["unread", false],
+    ]);
+    await submit(wrapper);
+    expect(merge).not.toHaveBeenCalled();
   });
 
   it("stays open when the server refuses the merge", async () => {

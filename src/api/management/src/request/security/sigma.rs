@@ -376,10 +376,11 @@ pub async fn get_detection_evidence(
                 fired_groups(&rows)
             }
             Some(_) => Vec::new(),
+            // The window is half-open and a group's last_seen inclusive.
             None => vec![FiredGroup {
                 values: Map::new(),
                 first_seen: start_time,
-                last_seen: end_time,
+                last_seen: end_time.saturating_sub(1),
                 event_count: 0,
             }],
         },
@@ -548,10 +549,16 @@ fn nearest_firing(rows: &[Value], firing_time: i64) -> Option<StoredFiring> {
                 .and_then(Value::as_str)
                 .is_none_or(|status| FIRING_OUTCOMES.contains(&status))
         })
-        .filter_map(|row| Some((claimed(row)?.abs_diff(firing_time), row)))
-        .filter(|(off, _)| *off <= FIRING_TOLERANCE_US.unsigned_abs())
-        .min_by_key(|(off, _)| *off)?
-        .1;
+        // The Alerts history sends the row's own stamp, which wins over a claim near it.
+        .filter_map(|row| {
+            if micros(row, "_timestamp")? == firing_time {
+                return Some((0, false, row));
+            }
+            Some((claimed(row)?.abs_diff(firing_time), true, row))
+        })
+        .filter(|(off, ..)| *off <= FIRING_TOLERANCE_US.unsigned_abs())
+        .min_by_key(|(off, inexact, _)| (*inexact, *off))?
+        .2;
     let groups = stored_groups(row);
     let window = micros(row, "start_time")
         .zip(micros(row, "end_time"))
@@ -572,14 +579,23 @@ fn within_case(window: (i64, i64), case_span: Option<(i64, i64)>) -> (i64, i64) 
     }
 }
 
-/// The fired groups within the case's event span; all of them when none is, so nothing hides.
+/// The fired groups within the case's event span, cut to it; all of them when none is, so
+/// nothing hides.
 fn groups_of_case(groups: Vec<FiredGroup>, case_span: Option<(i64, i64)>) -> Vec<FiredGroup> {
     let Some((first, last)) = case_span else {
         return groups;
     };
     let inside = |g: &FiredGroup| g.first_seen <= last && first <= g.last_seen;
     if groups.iter().any(inside) {
-        groups.into_iter().filter(inside).collect()
+        groups
+            .into_iter()
+            .filter(inside)
+            .map(|g| FiredGroup {
+                first_seen: g.first_seen.max(first),
+                last_seen: g.last_seen.min(last),
+                ..g
+            })
+            .collect()
     } else {
         groups
     }
@@ -940,6 +956,16 @@ mod tests {
             }),
             "a row without queue time or status still matches within the tolerance"
         );
+        let mut exact = run(claimed + 6_000_000, 6_000, "firing", (300, 400));
+        exact["siem_groups"] = serde_json::json!(groups);
+        let near = run(claimed + 6_000_000 + 2_000, 0, "firing", (7, 8));
+        assert_eq!(
+            nearest_firing(&[near, exact], claimed + 6_000_000)
+                .unwrap()
+                .window,
+            Some((300, 400)),
+            "the history row's own stamp wins over a claim time near it"
+        );
         let blank = run(claimed, 0, "firing", (0, 0));
         assert_eq!(
             nearest_firing(&[blank], claimed),
@@ -972,6 +998,11 @@ mod tests {
         let groups = vec![group(HOUR, HOUR), group(23 * HOUR, 23 * HOUR)];
         let current = groups_of_case(groups.clone(), Some((22 * HOUR, 24 * HOUR)));
         assert_eq!(current, [group(23 * HOUR, 23 * HOUR)]);
+        assert_eq!(
+            groups_of_case(vec![group(10, 200)], Some((100, 150))),
+            [group(100, 150)],
+            "a group reaching past the case is searched only within it"
+        );
         assert_eq!(groups_of_case(groups.clone(), Some((5, 6))), groups);
         assert_eq!(groups_of_case(groups.clone(), None), groups);
     }
