@@ -26,6 +26,7 @@ use config::{
     utils::time::now_micros,
 };
 use infra::table::{
+    ai_grants, alert_incidents,
     autoresolve_runs::{self, RunPatch},
     autoresolve_steps::{self, NewStep},
     entity::autoresolve_runs::Model as RunRow,
@@ -34,8 +35,11 @@ use o2_enterprise::enterprise::ai::toolsets::push::normalize_tool_name;
 use sea_orm::{DatabaseConnection, TransactionTrait};
 
 use super::{
-    AutoResolveError, ConnectionSource, LiveConnections, after_transition, approval_deadline_us,
-    chosen_steps, mark_not_run, run_connection_ids, transition, transition_with,
+    AutoResolveError, ConnectionSource, after_transition, approval_deadline_us,
+    approve::{self, Seams},
+    chosen_steps, json_or_text, mark_not_run, run_connection_ids,
+    standing::{self, Decision, LiveStanding, PlanTarget, PlannedChange, StandingFacts},
+    transition, transition_with,
     turn::unreachable_note,
 };
 
@@ -129,6 +133,17 @@ impl From<sea_orm::DbErr> for PlanError {
     }
 }
 
+/// A standing approval the planning commit applies to the recommended option.
+struct Granted {
+    grant_id: String,
+    approver: String,
+    /// `None` when a connection of the option is gone or renamed.
+    pins: Option<HashMap<String, String>>,
+    revision: i32,
+    /// The run's trigger context as the planning commit writes it.
+    context: Option<serde_json::Value>,
+}
+
 /// Stores the plan as revision steps and asks for approval, or ends the run `no_change` when no
 /// registered tool can do the job. A refusal is kept on the run for its turn's end message.
 pub async fn accept_plan(
@@ -136,17 +151,27 @@ pub async fn accept_plan(
     run_id: &str,
     plan: PlanInput,
 ) -> Result<PlanAccepted, PlanError> {
-    let db = infra::db::get_orm_client_rw().await;
-    match intake_plan(db, &LiveConnections, org, run_id, plan).await {
-        Ok((accepted, to)) => {
-            after_transition(org, run_id, to).await;
-            Ok(accepted)
-        }
-        Err(e) => {
-            remember_refusal(db, org, run_id, &[RunState::Investigating], &e).await;
-            Err(e)
-        }
+    let seams = Seams::live().await;
+    let (accepted, to) = accept_plan_with(&seams, &LiveStanding, org, run_id, plan).await?;
+    after_transition(org, run_id, to).await;
+    Ok(accepted)
+}
+
+/// [accept_plan]'s commit. A plan a standing approval approved starts when the planning turn
+/// ends ([approve::start_standing]), never inside this request, which that turn is waiting on.
+pub(crate) async fn accept_plan_with(
+    seams: &Seams<'_>,
+    facts: &dyn StandingFacts,
+    org: &str,
+    run_id: &str,
+    plan: PlanInput,
+) -> Result<(PlanAccepted, RunState), PlanError> {
+    let db = seams.db;
+    let accepted = intake_plan(db, seams.connections, facts, org, run_id, plan).await;
+    if let Err(e) = &accepted {
+        remember_refusal(db, org, run_id, &[RunState::Investigating], e).await;
     }
+    accepted
 }
 
 /// Ends the run with the model's verdict: before any step ran (`investigating`, or `proceeding`
@@ -184,6 +209,7 @@ pub(crate) fn parse_missing_connection(text: &str) -> Option<(String, String)> {
 async fn intake_plan(
     db: &DatabaseConnection,
     source: &dyn ConnectionSource,
+    facts: &dyn StandingFacts,
     org: &str,
     run_id: &str,
     plan: PlanInput,
@@ -192,7 +218,7 @@ async fn intake_plan(
         .await?
         .filter(|r| r.state == RunState::Investigating.as_str())
         .ok_or(PlanError::NotInvestigating)?;
-    let plan = normalise(plan)?;
+    let (plan, ai_recommended) = normalise(plan)?;
     let allowed = run_connection_ids(&run)?;
     let connection_ids = resolve_connections(source, org, &plan, &allowed).await?;
     let revision = next_revision(&run);
@@ -200,6 +226,16 @@ async fn intake_plan(
     let now = now_micros();
     let steps = new_steps(&run, revision, &plan, &connection_ids, now)?;
     let option_ids = option_ids(&plan);
+    let targets = plan_targets(db, facts, &run, &steps).await;
+    let decision = match plan.options.is_empty() {
+        true => Decision::Ask(None),
+        false => {
+            let changes = first_changes(&steps);
+            let first = targets.as_deref().map(|t| first_targets(t, &changes));
+            let planned = (changes.as_slice(), first.as_deref());
+            standing::decide(db, facts, &run, (&plan, ai_recommended), planned).await
+        }
+    };
     let (to, mut patch) = plan_patch(
         plan,
         revision,
@@ -211,6 +247,14 @@ async fn intake_plan(
     if to == RunState::NoChange && patch.error == Some(None) {
         patch.error = Some(unreachable_note(db, &run).await);
     }
+    let reason = match &decision {
+        Decision::Ask(reason) => reason.as_deref(),
+        Decision::Approve { .. } => None,
+    };
+    let pins = match &decision {
+        Decision::Approve { .. } => approved_pins(source, org, &steps).await,
+        _ => None,
+    };
 
     let txn = db.begin().await?;
     // A plan accepted between the read above and here would make `revision` stale.
@@ -228,16 +272,204 @@ async fn intake_plan(
             PlanError::NotInvestigating
         });
     }
+    let current = locked.as_ref().unwrap_or(&run);
+    // Built from the locked row, so entities queued or a close marked while it planned are kept.
+    let context = planned_context(current, targets.as_deref(), reason);
+    patch.trigger_context = context.as_ref().map(serde_json::Value::to_string);
     if !transition_with(&txn, org, run_id, &[RunState::Investigating], to, patch).await? {
         return Err(PlanError::NotInvestigating);
     }
+    let step_ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
     autoresolve_steps::insert_many(&txn, steps).await?;
+    // The case row lock orders this commit with the case's close, so a close either comes
+    // first and declines here or comes after and declines the waiting run itself.
+    let case = match &run.incident_id {
+        Some(id) if to == RunState::WaitingApproval => {
+            alert_incidents::locked(&txn, org, id).await?
+        }
+        _ => None,
+    };
+    let closed = case
+        .as_ref()
+        .is_some_and(|c| standing::closed_on(c, current));
+    let to = match (to, decision) {
+        (RunState::WaitingApproval, _) if closed => {
+            decline_closed(&txn, org, run_id, &step_ids).await?
+        }
+        (RunState::WaitingApproval, Decision::Approve { grant_id, approver }) => {
+            let granted = Granted {
+                grant_id,
+                approver,
+                pins,
+                revision,
+                context,
+            };
+            let open = case.is_some_and(|c| c.status != "resolved");
+            approve_standing(&txn, &run, granted, open, now).await?
+        }
+        (to, _) => to,
+    };
     txn.commit().await?;
     let accepted = PlanAccepted {
         fingerprint,
         option_ids,
     };
     Ok((accepted, to))
+}
+
+/// Declines the plan of a run whose case closed while it planned, in the planning commit.
+async fn decline_closed(
+    txn: &sea_orm::DatabaseTransaction,
+    org: &str,
+    run_id: &str,
+    step_ids: &[String],
+) -> Result<RunState, PlanError> {
+    let (from, to) = (RunState::WaitingApproval, RunState::Declined);
+    let patch = approve::case_closed_patch();
+    if !transition_with(txn, org, run_id, &[from], to, patch).await? {
+        return Ok(from);
+    }
+    let proposed = [StepState::Proposed];
+    autoresolve_steps::set_many(txn, org, step_ids, &proposed, StepState::NotRun).await?;
+    Ok(to)
+}
+
+/// Approves the recommended option under a standing approval that still exists, while the case
+/// is still open; anything else leaves the plan waiting. The grant row lock orders it with Stop.
+async fn approve_standing(
+    txn: &sea_orm::DatabaseTransaction,
+    run: &RunRow,
+    granted: Granted,
+    open: bool,
+    now: i64,
+) -> Result<RunState, PlanError> {
+    let (org, from) = (run.org.as_str(), RunState::WaitingApproval);
+    let Some(pins) = granted.pins else {
+        return Ok(from);
+    };
+    let held = ai_grants::locked(txn, org, &granted.grant_id).await?;
+    if held.is_none() || !open {
+        return Ok(from);
+    }
+    let mut context = granted
+        .context
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    context["standing_grant_id"] = granted.grant_id.into();
+    let option = OPTION_IDS[0];
+    // The planning turn's deadline stays until its end launches the steps and claims the run.
+    let patch = RunPatch {
+        chosen_option_id: Some(Some(option.to_string())),
+        approved_by: Some(Some(granted.approver)),
+        approved_at_us: Some(Some(now)),
+        approval_deadline_us: Some(None),
+        trigger_context: Some(context.to_string()),
+        updated_at_us: now,
+        ..Default::default()
+    };
+    let to = RunState::Proceeding;
+    if !transition_with(txn, org, &run.id, &[from], to, patch).await? {
+        return Ok(from);
+    }
+    autoresolve_steps::approve_with(txn, org, &run.id, granted.revision, option, &pins).await?;
+    Ok(to)
+}
+
+/// The recommended option's change steps, as a standing approval compares them.
+fn first_changes(steps: &[NewStep]) -> Vec<PlannedChange<'_>> {
+    steps
+        .iter()
+        .filter(|s| s.option_id.as_deref() == Some(OPTION_IDS[0]))
+        .filter(|s| s.kind == StepKind::Change.as_str())
+        .map(|s| PlannedChange {
+            connection_id: &s.connection_id,
+            connection_name: &s.connection_name,
+            tool: &s.tool,
+            arguments: json_or_text(&s.arguments),
+        })
+        .collect()
+}
+
+/// The recommended option's connections pinned as an approval pins them; `None` leaves the
+/// plan waiting, as a removed or renamed connection would refuse a person's approval.
+async fn approved_pins(
+    source: &dyn ConnectionSource,
+    org: &str,
+    steps: &[NewStep],
+) -> Option<HashMap<String, String>> {
+    let used: Vec<(&str, &str)> = steps
+        .iter()
+        .filter(|s| s.option_id.as_deref() == Some(OPTION_IDS[0]))
+        .map(|s| (s.connection_id.as_str(), s.connection_name.as_str()))
+        .collect();
+    approve::pins_for(source, org, &used)
+        .await
+        .inspect_err(|e| log::warn!("[autoresolve] standing approval not applied: {e}"))
+        .ok()
+}
+
+/// The run's context with what its new plan acts on and why it waits despite a standing approval;
+/// `None` leaves a context that is not an object as is.
+fn planned_context(
+    run: &RunRow,
+    targets: Option<&[PlanTarget]>,
+    reason: Option<&str>,
+) -> Option<serde_json::Value> {
+    let mut context = run
+        .trigger_context
+        .as_deref()
+        .map(json_or_text)
+        .filter(serde_json::Value::is_object)?;
+    let fields = context.as_object_mut()?;
+    match targets {
+        Some(targets) if !targets.is_empty() => {
+            let targets = serde_json::to_value(targets).ok()?;
+            fields.insert(standing::PLAN_TARGETS.into(), targets);
+            fields.remove(standing::TARGETS_UNCHECKED);
+        }
+        Some(_) => {
+            fields.remove(standing::PLAN_TARGETS);
+            fields.remove(standing::TARGETS_UNCHECKED);
+        }
+        None => {
+            fields.remove(standing::PLAN_TARGETS);
+            fields.insert(standing::TARGETS_UNCHECKED.into(), true.into());
+        }
+    }
+    match reason {
+        Some(reason) => fields.insert("standing_reason".into(), reason.into()),
+        None => fields.remove("standing_reason"),
+    };
+    Some(context)
+}
+
+/// What every option's change steps act on; `None` when that could not be read, so no standing
+/// approval applies.
+async fn plan_targets(
+    db: &DatabaseConnection,
+    facts: &dyn StandingFacts,
+    run: &RunRow,
+    steps: &[NewStep],
+) -> Option<Vec<PlanTarget>> {
+    let changes: Vec<serde_json::Value> = steps
+        .iter()
+        .filter(|s| standing::is_change(&s.kind))
+        .map(|s| json_or_text(&s.arguments))
+        .collect();
+    standing::plan_targets(db, facts, run, &changes)
+        .await
+        .inspect_err(|e| log::warn!("[autoresolve] run {}: plan targets not read: {e}", run.id))
+        .ok()
+}
+
+/// The targets the recommended option's changes name.
+fn first_targets(targets: &[PlanTarget], changes: &[PlannedChange<'_>]) -> Vec<PlanTarget> {
+    let arguments: Vec<serde_json::Value> = changes.iter().map(|c| c.arguments.clone()).collect();
+    targets
+        .iter()
+        .filter(|t| standing::names(&arguments, &t.value))
+        .cloned()
+        .collect()
 }
 
 async fn record_outcome(org: &str, run_id: &str, outcome: OutcomeInput) -> Result<(), PlanError> {
@@ -351,7 +583,7 @@ async fn resolve_connections(
         let id = source
             .get(org, key)
             .await?
-            .filter(|c| normalize_tool_name(&c.name) == *key)
+            .filter(|c| c.key == *key)
             .filter(|c| allowed.contains(&c.id))
             .map(|c| c.id)
             .ok_or_else(|| PlanError::UnknownConnection(short(key)))?;
@@ -491,8 +723,9 @@ fn plan_patch(
 }
 
 /// Clamps to [MAX_OPTIONS] options with the recommended one first, keys every step by its
-/// connection key, and refuses a plan whose steps cannot run as written.
-fn normalise(mut plan: PlanInput) -> Result<PlanInput, PlanError> {
+/// connection key, and refuses a plan whose steps cannot run as written. The flag says whether
+/// the AI itself recommended the option put first.
+fn normalise(mut plan: PlanInput) -> Result<(PlanInput, bool), PlanError> {
     plan.missing_capability = plan.missing_capability.filter(|c| !c.trim().is_empty());
     plan.cause = plan
         .cause
@@ -510,7 +743,7 @@ fn normalise(mut plan: PlanInput) -> Result<PlanInput, PlanError> {
     }
     if plan.options.is_empty() {
         return match plan.missing_capability {
-            Some(_) => Ok(plan),
+            Some(_) => Ok((plan, false)),
             None => Err(PlanError::NoOptions),
         };
     }
@@ -542,6 +775,7 @@ fn normalise(mut plan: PlanInput) -> Result<PlanInput, PlanError> {
         .or_else(|| plan.options.iter().position(|o| o.recommended))
         .unwrap_or(0);
     let recommended = plan.options.remove(pick);
+    let ai_recommended = recommended.recommended;
     plan.options.insert(0, recommended);
     let recommend_first = plan.missing_capability.is_none() && full(&plan.options[0]);
     for (i, option) in plan.options.iter_mut().enumerate() {
@@ -558,7 +792,7 @@ fn normalise(mut plan: PlanInput) -> Result<PlanInput, PlanError> {
         }
         check_option(option)?;
     }
-    Ok(plan)
+    Ok((plan, ai_recommended))
 }
 
 fn check_option(option: &OptionInput) -> Result<(), PlanError> {
@@ -773,7 +1007,7 @@ mod tests {
         ];
         for (name, input, expect) in cases {
             match (normalise(input), expect) {
-                (Ok(got), Ok((titles, omitted, recommend_first))) => {
+                (Ok((got, _)), Ok((titles, omitted, recommend_first))) => {
                     let got_titles: Vec<&str> =
                         got.options.iter().map(|o| o.title.as_str()).collect();
                     assert_eq!(got_titles, titles, "{name}");
@@ -802,9 +1036,14 @@ mod tests {
                 (got, _) => panic!("{name}: unexpected {got:?}"),
             }
         }
+        // Put first and marked recommended either way; only the AI's own pick counts as its own.
+        for (ai_pick, want) in [(false, false), (true, true)] {
+            let (_, own) = normalise(plan(vec![plain("o1", ai_pick)], None)).unwrap();
+            assert_eq!(own, want, "AI recommended: {ai_pick}");
+        }
         let flagged = |why: &str| {
             let options = vec![plain("o1", false), worse("o2", false, why)];
-            normalise(plan(options, None)).unwrap().options.remove(1)
+            normalise(plan(options, None)).unwrap().0.options.remove(1)
         };
         let long = flagged(&"é".repeat(300)).makes_worse.unwrap();
         assert_eq!(long.chars().count(), MAX_MAKES_WORSE_CHARS);
@@ -1076,19 +1315,243 @@ mod tests {
             _org: &str,
             key: &str,
         ) -> anyhow::Result<Option<AutoResolveConnection>> {
-            let id = match key {
-                "github" => "c1",
-                "postgres" => "c9",
+            let (id, name) = match key {
+                "github" | "c1" => ("c1", "github"),
+                "postgres" | "c9" => ("c9", "postgres"),
                 _ => return Ok(None),
             };
             Ok(Some(AutoResolveConnection {
                 id: id.into(),
-                name: key.into(),
-                url: format!("https://{key}.example"),
+                name: name.into(),
+                key: name.into(),
+                url: format!("https://{name}.example"),
                 read_headers: HashMap::new(),
                 write_headers: HashMap::new(),
                 fingerprint: format!("fp-{id}"),
             }))
+        }
+    }
+
+    /// What lands between the planning commit's checks and its transaction.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Race {
+        None,
+        Stop,
+        Close,
+        CloseAndReopen,
+    }
+
+    /// What the org's allowlists say during a plan check.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Lists {
+        Clear,
+        Partner,
+        Unreadable,
+    }
+
+    /// [Facts] that let a Stop or a case close land after the override checks read.
+    struct Racing<'a> {
+        db: &'a DatabaseConnection,
+        facts: crate::autoresolve::test_support::Facts,
+        race: Race,
+    }
+
+    #[async_trait::async_trait]
+    impl StandingFacts for Racing<'_> {
+        async fn may_approve(&self, org: &str, email: &str, conn: &str) -> anyhow::Result<bool> {
+            match self.race {
+                Race::Stop => {
+                    let scope = ai_grants::SCOPE_AUTORESOLVE;
+                    ai_grants::stop_scoped_with(self.db, org, scope, "f1:", email, 1).await?;
+                }
+                Race::Close => {
+                    crate::autoresolve::test_support::close_case(self.db, "case1", 20).await;
+                }
+                Race::CloseAndReopen => {
+                    approve::close_case_with(self.db, org, "case1", 20).await?;
+                    alert_incidents::update_status_with(self.db, org, "case1", "open").await?;
+                }
+                Race::None => {}
+            }
+            self.facts.may_approve(org, email, conn).await
+        }
+
+        async fn allowlisted(&self, org: &str, value: &str) -> anyhow::Result<Option<String>> {
+            self.facts.allowlisted(org, value).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_system_runs_plan_is_decided_by_its_standing_approval_in_the_planning_commit() {
+        use infra::table::{ai_grants::NewGrant, autoresolve_runs::NewRun};
+
+        use crate::autoresolve::{
+            test_support::{
+                Admins, Facts, ORG, RecordingTurns, add_case_tables, close_case, memory_db,
+                new_run, new_step, open_case,
+            },
+            triggers::SYSTEM_REQUESTER,
+        };
+        let blocked = |ip: &str| json!({"repo": "acme/fw", "path": "deny.txt", "content": ip});
+        // (name, started by, allowlists, closed first, race, state, approver, why it waits, a
+        // value a person declined in another case that the plan adds)
+        #[rustfmt::skip]
+        let cases = [
+            ("approved", SYSTEM_REQUESTER, Lists::Clear, false, Race::None, RunState::Proceeding, Some("dana@acme.com"), None, None),
+            ("allowlisted waits", SYSTEM_REQUESTER, Lists::Partner, false, Race::None, RunState::WaitingApproval, None, Some("10.0.0.2 is on the allowlist Partner egress"), None),
+            ("a declined value waits", SYSTEM_REQUESTER, Lists::Clear, false, Race::None, RunState::WaitingApproval, None, Some("this plan also acts on 10.0.0.9, which a person declined"), Some("10.0.0.9")),
+            ("unread targets wait", SYSTEM_REQUESTER, Lists::Unreadable, false, Race::None, RunState::WaitingApproval, None, Some("what this plan acts on could not be checked"), None),
+            ("closed case declines", SYSTEM_REQUESTER, Lists::Clear, true, Race::None, RunState::Declined, None, None, None),
+            ("closed case declines a person's run", "ada@acme.com", Lists::Clear, true, Race::None, RunState::Declined, None, None, None),
+            ("a Stop after the checks wins", SYSTEM_REQUESTER, Lists::Clear, false, Race::Stop, RunState::WaitingApproval, None, None, None),
+            ("a close after the checks declines", SYSTEM_REQUESTER, Lists::Clear, false, Race::Close, RunState::Declined, None, None, None),
+            ("a close and reopen while it planned declines", SYSTEM_REQUESTER, Lists::Clear, false, Race::CloseAndReopen, RunState::Declined, None, None, None),
+        ];
+        for (name, requester, listed, closed, race, want, approver, reason, added) in cases {
+            let db = memory_db().await;
+            add_case_tables(&db).await;
+            open_case(&db, "case1", 5, "10.0.0.1").await;
+            let approving = NewRun {
+                trigger_context: Some(
+                    json!({"candidate_entities": [{"kind": "ip", "value": "10.0.0.1"}]})
+                        .to_string(),
+                ),
+                ..new_run("r0")
+            };
+            autoresolve_runs::insert_with(&db, approving).await.unwrap();
+            let approved = NewStep {
+                tool: "edit_file".into(),
+                arguments: blocked("10.0.0.1").to_string(),
+                ..new_step("r0", "s0", "A", 1, "c1", "github")
+            };
+            autoresolve_steps::insert_many(&db, vec![approved])
+                .await
+                .unwrap();
+            let grant = NewGrant {
+                org_id: ORG,
+                user_email: "dana@acme.com",
+                tool: "c1:edit_file",
+                operation: "f1:s0",
+                scope: ai_grants::SCOPE_AUTORESOLVE,
+                chat_id: None,
+                granted_by: "dana@acme.com",
+            };
+            ai_grants::insert_with(&db, &grant, 1).await.unwrap();
+            let context = json!({"candidate_entities": [{"kind": "ip", "value": "10.0.0.2"}]});
+            let run = NewRun {
+                autoresolve_id: Some("f1".into()),
+                incident_id: Some("case1".into()),
+                requester: requester.into(),
+                trigger_context: Some(context.to_string()),
+                connection_ids: r#"["c1"]"#.into(),
+                connection_names: r#"{"c1":"github"}"#.into(),
+                now_us: 10,
+                ..new_run("r1")
+            };
+            autoresolve_runs::insert_with(&db, run).await.unwrap();
+            let declined = NewRun {
+                incident_id: Some("case9".into()),
+                requester: SYSTEM_REQUESTER.into(),
+                trigger_context: Some(
+                    json!({"candidate_entities": [{"kind": "ip", "value": "10.0.0.9"}]})
+                        .to_string(),
+                ),
+                ..new_run("r9")
+            };
+            autoresolve_runs::insert_with(&db, declined).await.unwrap();
+            let by_person = RunPatch {
+                declined_by: Some("ada@acme.com".into()),
+                ..Default::default()
+            };
+            let (from, to) = ([RunState::Investigating], RunState::Declined);
+            autoresolve_runs::set_state_with(&db, ORG, "r9", &from, to, by_person)
+                .await
+                .unwrap();
+            if closed {
+                close_case(&db, "case1", 20).await;
+            }
+            let facts = Racing {
+                db: &db,
+                facts: Facts {
+                    listed: match listed {
+                        Lists::Partner => vec![("10.0.0.2", "Partner egress")],
+                        _ => vec![],
+                    },
+                    broken: listed == Lists::Unreadable,
+                    ..Default::default()
+                },
+                race,
+            };
+            let mut deny = step("github", "edit_file", StepKind::Change, &[]);
+            let content = ["10.0.0.1", "10.0.0.2"].into_iter().chain(added);
+            deny.arguments = blocked(&content.collect::<Vec<_>>().join("\n"));
+            let input = plan(vec![option("Deny 10.0.0.2", true, vec![deny])], None);
+            let turns = RecordingTurns::default();
+            let seams = Seams {
+                db: &db,
+                turns: &turns,
+                connections: &OrgConnections,
+                facts: &Admins,
+            };
+            let (_, to) = accept_plan_with(&seams, &facts, ORG, "r1", input)
+                .await
+                .unwrap();
+            let row = autoresolve_runs::get_with(&db, ORG, "r1")
+                .await
+                .unwrap()
+                .unwrap();
+            // The planning request starts nothing: o2-ai stops the planning turn for a new one.
+            assert!(turns.executed.lock().unwrap().is_empty(), "{name}");
+            // That turn's end starts an approved plan, once.
+            let planned = row.turn_deadline_us;
+            for _ in 0..2 {
+                approve::start_standing_with(&seams, ORG, "r1", planned)
+                    .await
+                    .unwrap();
+            }
+            let started = turns.executed.lock().unwrap().len();
+            assert_eq!(started, usize::from(approver.is_some()), "{name}");
+            let context = json_or_text(row.trigger_context.as_deref().unwrap());
+            assert_eq!(
+                (
+                    to,
+                    row.state.as_str(),
+                    row.approved_by.as_deref(),
+                    context["standing_reason"].as_str()
+                ),
+                (want, want.as_str(), approver, reason),
+                "{name}"
+            );
+            let declined = (row.declined_by.as_deref(), row.error.as_deref());
+            let closed_by_system = (Some(SYSTEM_REQUESTER), Some(approve::CASE_CLOSED));
+            assert_eq!(
+                declined == closed_by_system,
+                want == RunState::Declined,
+                "{name}"
+            );
+            let declined = standing::stored_targets(&row)
+                .into_iter()
+                .filter(|t| t.state == "declined")
+                .map(|t| t.value);
+            assert_eq!(
+                declined.collect::<Vec<_>>(),
+                Vec::from_iter(added),
+                "{name}"
+            );
+            assert_eq!(
+                context["standing_grant_id"].is_string(),
+                approver.is_some(),
+                "{name}"
+            );
+            let unchecked = standing::targets_unchecked(&row);
+            assert_eq!(unchecked, listed == Lists::Unreadable, "{name}");
+            let grants = standing::list_with(&db, ORG, "f1").await.unwrap();
+            let kinds: Vec<Option<String>> = grants.into_iter().map(|g| g.entity_kind).collect();
+            let held = match race {
+                Race::Stop => vec![],
+                _ => vec![Some("ip".to_string())],
+            };
+            assert_eq!(kinds, held, "{name}");
         }
     }
 

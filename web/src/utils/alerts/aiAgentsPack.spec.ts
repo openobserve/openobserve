@@ -23,8 +23,11 @@ import {
   packAlertName,
   repeatedToolCallsSql,
   ruleReadiness,
+  ruleWaitsKey,
+  scoreDropSql,
   scoresStoppedSql,
   streamKey,
+  type ScoreDropRule,
 } from "./aiAgentsPack";
 import { buildAiPrefill } from "./prefill/fromAi";
 
@@ -123,10 +126,11 @@ describe("ai-agents pack", () => {
 });
 
 describe("ai-agents pack: eval job templates", () => {
-  it("reads evaluator lag as p95 lag over 10 minutes, from evaluator scores only", () => {
+  // A whole-run score's lag holds the run itself (p95 16 min measured), so 30 min leaves room for it.
+  it("reads evaluator lag as p95 lag over 30 minutes, from evaluator scores only", () => {
     const sql = evaluatorLagSql();
     expect(sql).toContain(
-      "HAVING approx_percentile_cont(_timestamp - ref_timestamp, 0.95) / 60000000.0 > 10",
+      "HAVING approx_percentile_cont(_timestamp - ref_timestamp, 0.95) / 60000000.0 > 30",
     );
     // Annotation and feedback scores carry the target's time: review latency is not lag.
     expect(sql).toContain("source_type IN ('llm_judge', 'code', 'remote')");
@@ -192,5 +196,68 @@ describe("ai-agents pack: eval job templates", () => {
     });
     expect(errors).toMatchObject({ streamType: "traces", streamName: "_evaluator" });
     expect(errors.sql).toContain("attributes_job_id = 'job-1'");
+  });
+});
+
+describe("ai-agents pack: score drop", () => {
+  const rules: ScoreDropRule[] = [
+    { configId: "hal", kind: "numeric", direction: "lte", value: 0.2 },
+    { configId: "help", kind: "numeric", direction: "gte", value: 0.7 },
+    { configId: "bias", kind: "boolean", healthy: false },
+    { configId: "tox", kind: "categorical", healthy: ["low", "o'k"] },
+    { configId: "any", kind: "categorical", healthy: [] },
+  ];
+
+  it("fails each score by its own config's threshold and direction", () => {
+    const sql = scoreDropSql(rules);
+    expect(sql).toContain(
+      "WHEN score_config_id = 'hal' THEN CASE WHEN value_numeric IS NULL THEN NULL WHEN value_numeric > 0.2 THEN 1 ELSE 0 END",
+    );
+    expect(sql).toContain(
+      "WHEN score_config_id = 'help' THEN CASE WHEN value_numeric IS NULL THEN NULL WHEN value_numeric < 0.7 THEN 1 ELSE 0 END",
+    );
+    expect(sql).toContain("WHEN value_boolean = false THEN 0 ELSE 1 END");
+    expect(sql).toContain("WHEN value_categorical IN ('low', 'o''k') THEN 0 ELSE 1 END");
+    // An empty healthy list fails every value.
+    expect(sql).toContain(
+      "WHEN score_config_id = 'any' THEN CASE WHEN value_categorical IS NULL OR value_categorical = '' THEN NULL ELSE 1 END",
+    );
+    expect(sql).toContain("score_config_id IN ('hal', 'help', 'bias', 'tox', 'any')");
+  });
+
+  it("counts the latest answer per evaluation, leaving out skipped, failed and manual rows", () => {
+    const sql = scoreDropSql(rules);
+    // An unset key is written as '', which must not pool every keyless row into one evaluation.
+    expect(sql).toContain(
+      "ROW_NUMBER() OVER (PARTITION BY COALESCE(NULLIF(evaluation_key, ''), CAST(id AS VARCHAR)) ORDER BY COALESCE(score_version, 0) DESC, _timestamp DESC) AS rn",
+    );
+    expect(sql).toContain("WHERE rn = 1");
+    expect(sql).toContain("status = 'success'");
+    expect(sql).toContain("(skip_reason IS NULL OR skip_reason = '')");
+    expect(sql).toContain("(task_producer IS NULL OR task_producer != 'manual')");
+  });
+
+  it("fires past a quarter failing over at least ten runs", () => {
+    expect(scoreDropSql(rules)).toContain(
+      "HAVING count(failed) >= 10 AND 100.0 * sum(failed) / count(failed) > 25",
+    );
+    expect(scoreDropSql(rules, { minRuns: 3, maxFailPct: 50 })).toContain(
+      "HAVING count(failed) >= 3 AND 100.0 * sum(failed) / count(failed) > 50",
+    );
+  });
+
+  it("waits until a score config has a healthy rule, then runs on _llm_scores", () => {
+    const drop = rule("score_drop");
+    const streams = new Set(["logs/_llm_scores"]);
+    expect(ruleReadiness(drop, "llm", streams)).toBe("waits");
+    expect(ruleWaitsKey(drop, "llm")).toBe("aiAlertPack.waits.scoreRules");
+    const ctx = { scoreRules: rules };
+    expect(ruleReadiness(drop, "llm", streams, ctx)).toBe("ready");
+    expect(drop.spec!("llm", ctx)).toMatchObject({
+      name: "ai_score_drop",
+      streamName: "_llm_scores",
+      streamType: "logs",
+      periodMinutes: 1440,
+    });
   });
 });

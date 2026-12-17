@@ -27,6 +27,7 @@ use crate::{
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
     raw_streams::resolve_input,
+    sql::Sql,
     vrl::SearchVrl,
 };
 
@@ -49,10 +50,10 @@ impl ResolvedSearch {
 
         let (stream_names, row_cap) = parse_sql(input).await?;
 
-        resolve_input(input).await?;
+        resolve_input(input).await;
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
-        crate::sql::Sql::normalize_query(&mut input.req.query)?;
+        Sql::prepare_query(&mut input.req.query)?;
 
         let query_fn = input.req.query.query_fn.as_deref();
         let all_streams = stream_names.join(",");
@@ -93,7 +94,7 @@ async fn parse_sql(
 ) -> Result<(Vec<String>, Option<usize>), infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
-    let sql = crate::sql::Sql::new(
+    let sql = Sql::new(
         &req.query.clone().try_into()?,
         &input.org_id,
         input.stream_type,

@@ -3354,7 +3354,7 @@ pub mod query_cache_server {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhysicalPlanNode {
-    #[prost(oneof = "physical_plan_node::Plan", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "physical_plan_node::Plan", tags = "1, 2, 4, 5, 6")]
     pub plan: ::core::option::Option<physical_plan_node::Plan>,
 }
 /// Nested message and enum types in `PhysicalPlanNode`.
@@ -3366,8 +3366,6 @@ pub mod physical_plan_node {
         EmptyExec(super::NewEmptyExecNode),
         #[prost(message, tag = "2")]
         AggregateTopk(super::AggregateTopkExecNode),
-        #[prost(message, tag = "3")]
-        StreamingAggs(super::StreamingAggsExecNode),
         #[prost(message, tag = "4")]
         TmpExec(super::TmpExecNode),
         #[prost(message, tag = "5")]
@@ -3442,29 +3440,6 @@ pub struct AggregateTopkExecNode {
     /// Inverted so a node without this field keeps NULLS FIRST, the old heap order.
     #[prost(bool, tag = "4")]
     pub nulls_last: bool,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct StreamingAggsExecNode {
-    #[prost(string, tag = "1")]
-    pub id: ::prost::alloc::string::String,
-    #[prost(int64, tag = "2")]
-    pub start_time: i64,
-    #[prost(int64, tag = "3")]
-    pub end_time: i64,
-    #[prost(uint64, tag = "4")]
-    pub target_partitions: u64,
-    #[prost(bool, tag = "5")]
-    pub is_complete_cache_hit: bool,
-    #[prost(string, repeated, tag = "6")]
-    pub cached_files: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    #[prost(message, optional, tag = "7")]
-    pub aggregate_plan: ::core::option::Option<
-        ::datafusion_proto::protobuf::PhysicalPlanNode,
-    >,
-    #[prost(bool, tag = "8")]
-    pub overwrite_cache: bool,
-    #[prost(bool, tag = "9")]
-    pub slice_only: bool,
 }
 /// Search request
 #[derive(Clone, PartialEq, ::prost::Message)]

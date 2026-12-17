@@ -19,7 +19,6 @@ use arrow::array::RecordBatch;
 use async_recursion::async_recursion;
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::Request,
     get_config,
     meta::{
         cluster::{NodeInfo, RoleGroup},
@@ -37,7 +36,6 @@ use infra::{
 };
 use itertools::Itertools;
 use o2_enterprise::enterprise::{search::WorkGroup, super_cluster::search::get_cluster_nodes};
-use parking_lot::Mutex;
 use proto::cluster_rpc;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
@@ -48,9 +46,8 @@ use crate::{
     datafusion::{
         context::{SearchContextBuilder, register_table},
         optimizer::create_physical_plan,
-        physical_optimizer::context::{
-            PhysicalOptimizerContext, RemoteScanContext, StreamingAggregationContext,
-        },
+        physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
+        request::Request,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
@@ -224,7 +221,6 @@ async fn run_datafusion(
     req.add_work_group(Some(work_group));
 
     // construct physical plan
-    let is_complete_cache_hit = Arc::new(Mutex::new(false));
     let ctx = SearchContextBuilder::new()
         .target_partitions(cfg.limit.cpu_num)
         .add_context(PhysicalOptimizerContext::RemoteScan(RemoteScanContext {
@@ -234,7 +230,7 @@ async fn run_datafusion(
             is_leader: true,
         }))
         .add_context(PhysicalOptimizerContext::StreamingAggregation(
-            StreamingAggregationContext::new(&req, is_complete_cache_hit.clone()).await?,
+            req.streaming_aggs.clone(),
         ))
         .add_context(PhysicalOptimizerContext::AggregateTopk)
         .build(&req, &sql)
@@ -254,10 +250,11 @@ async fn run_datafusion(
         );
     }
 
-    let mut aggs_cache_ratio = 0;
-    if *is_complete_cache_hit.lock() {
-        aggs_cache_ratio = 100;
-    }
+    let complete_hit = req
+        .streaming_aggs
+        .as_ref()
+        .is_some_and(|slice| slice.is_complete_hit());
+    let aggs_cache_ratio = if complete_hit { 100 } else { 0 };
     // run datafusion
     let datafusion_start = std::time::Instant::now();
     let ret = collect(physical_plan.clone(), ctx.task_ctx()).await;

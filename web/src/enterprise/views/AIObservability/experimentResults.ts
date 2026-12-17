@@ -15,10 +15,13 @@
 
 import type { ExperimentResultSlot } from "@/services/llm-experiments.service";
 import type { ExperimentExecution } from "@/services/llm-experiments.service";
+import searchService from "@/services/search";
 
 export type ExperimentTraceTarget = Pick<ExperimentExecution, "traceId" | "timestamp">;
 
 const EMPTY_SCORE = "—";
+// Platform-run tasks and judges export their spans here.
+const EVALUATOR_STREAM = "_evaluator";
 
 /** Render one successful typed Score without leaking its storage envelope. */
 export function experimentScoreValue(score: Record<string, unknown> | null | undefined): string {
@@ -84,14 +87,18 @@ export function filterExperimentResultSlots(
   return slots.filter((slot) => experimentResultSlotStatus(slot) === filter);
 }
 
-export function experimentTraceLocation(orgId: string, execution: ExperimentTraceTarget) {
+export function experimentTraceLocation(
+  orgId: string,
+  execution: ExperimentTraceTarget,
+  stream = EVALUATOR_STREAM,
+) {
   if (!execution.traceId) return null;
   const padding = 3_600_000_000;
   return {
     name: "traceDetails",
     query: {
       org_identifier: orgId,
-      stream: "_evaluator",
+      stream,
       from: Math.max(0, execution.timestamp - padding),
       to: execution.timestamp + padding,
       trace_id: execution.traceId,
@@ -108,5 +115,41 @@ export function openExperimentTrace(
   const location = experimentTraceLocation(orgId, execution);
   if (!location) return false;
   open(resolve(location).href, "_blank", "noopener,noreferrer");
+  return true;
+}
+
+/** An SDK run reports the customer's own trace id, so its stream is looked up; not found keeps `_evaluator`. */
+async function locateExperimentTraceStream(
+  orgId: string,
+  execution: ExperimentTraceTarget,
+): Promise<string> {
+  if (!execution.traceId) return EVALUATOR_STREAM;
+  try {
+    const res = await searchService.get_trace_time_ranges({
+      org_identifier: orgId,
+      trace_ids: [execution.traceId],
+      hint_ts: execution.timestamp,
+    });
+    const hit = res.data?.results?.find((r) => r.trace_id === execution.traceId);
+    return hit?.status === "found" && hit.stream ? hit.stream : EVALUATOR_STREAM;
+  } catch {
+    return EVALUATOR_STREAM;
+  }
+}
+
+// The lookup can outlast the click's popup allowance, so the tab opens first and navigates once located.
+export async function openLocatedExperimentTrace(
+  orgId: string,
+  execution: ExperimentTraceTarget,
+  resolve: (location: NonNullable<ReturnType<typeof experimentTraceLocation>>) => { href: string },
+  open: (url: string, target: string) => Window | null,
+) {
+  if (!execution.traceId) return false;
+  const tab = open("", "_blank");
+  if (!tab) return false;
+  tab.opener = null;
+  const stream = await locateExperimentTraceStream(orgId, execution);
+  const location = experimentTraceLocation(orgId, execution, stream);
+  if (location) tab.location.href = resolve(location).href;
   return true;
 }

@@ -2,11 +2,23 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
-import { h } from "vue";
+import { h, unref } from "vue";
 import OSelect from "./OSelect.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+
+const virtualizerOptions = vi.hoisted(() => [] as unknown[]);
+vi.mock("@tanstack/vue-virtual", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/vue-virtual")>();
+  return {
+    ...actual,
+    useVirtualizer: (options: Parameters<typeof actual.useVirtualizer>[0]) => {
+      virtualizerOptions.push(options);
+      return actual.useVirtualizer(options);
+    },
+  };
+});
 
 describe("OSelect", () => {
   let wrapper: VueWrapper;
@@ -167,7 +179,7 @@ describe("OSelect", () => {
     await flushPromises();
 
     const input = document.body.querySelector(
-      'input[placeholder="Search..."]',
+      'input[placeholder="Search…"]',
     ) as HTMLInputElement | null;
     expect(input).not.toBeNull();
 
@@ -196,7 +208,7 @@ describe("OSelect", () => {
     await flushPromises();
     expect(wrapper.emitted("open")).toHaveLength(1);
 
-    const input = document.body.querySelector('input[placeholder="Search..."]') as HTMLInputElement;
+    const input = document.body.querySelector('input[placeholder="Search…"]') as HTMLInputElement;
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flushPromises();
 
@@ -254,7 +266,7 @@ describe("OSelect", () => {
     await wrapper.find("button").trigger("click");
     await flushPromises();
     const input = document.body.querySelector(
-      'input[placeholder="Search..."]',
+      'input[placeholder="Search…"]',
     ) as HTMLInputElement | null;
     expect(input).not.toBeNull();
     input!.value = "brand-new-term";
@@ -272,9 +284,7 @@ describe("OSelect", () => {
       });
       await wrapper.find("button").trigger("click");
       await flushPromises();
-      const input = document.body.querySelector(
-        'input[placeholder="Search..."]',
-      ) as HTMLInputElement;
+      const input = document.body.querySelector('input[placeholder="Search…"]') as HTMLInputElement;
       input.value = term;
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await flushPromises();
@@ -427,7 +437,7 @@ describe("OSelect", () => {
 
       // Popover opened successfully (search input mounted) and nothing threw
       // while resolving/scrolling to the selected index.
-      const input = document.body.querySelector('input[placeholder="Search..."]');
+      const input = document.body.querySelector('input[placeholder="Search…"]');
       expect(input).not.toBeNull();
     });
 
@@ -439,7 +449,7 @@ describe("OSelect", () => {
       await wrapper.find("button").trigger("click");
       await flushPromises();
 
-      const input = document.body.querySelector('input[placeholder="Search..."]');
+      const input = document.body.querySelector('input[placeholder="Search…"]');
       expect(input).not.toBeNull();
     });
 
@@ -451,7 +461,7 @@ describe("OSelect", () => {
       await wrapper.find("button").trigger("click");
       await flushPromises();
 
-      const input = document.body.querySelector('input[placeholder="Search..."]');
+      const input = document.body.querySelector('input[placeholder="Search…"]');
       expect(input).not.toBeNull();
     });
 
@@ -468,9 +478,7 @@ describe("OSelect", () => {
       const scroller = document.body.querySelector<HTMLElement>(".overflow-auto.max-h-72")!;
       scroller.scrollTop = 600;
 
-      const input = document.body.querySelector<HTMLInputElement>(
-        'input[placeholder="Search..."]',
-      )!;
+      const input = document.body.querySelector<HTMLInputElement>('input[placeholder="Search…"]')!;
       input.value = "Option 1";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await flushPromises();
@@ -511,7 +519,7 @@ describe("OSelect", () => {
       await flushPromises();
 
       const input = document.body.querySelector(
-        'input[placeholder="Search..."]',
+        'input[placeholder="Search…"]',
       ) as HTMLInputElement | null;
       expect(input).not.toBeNull();
       expect(input!.value).toBe("s");
@@ -533,9 +541,7 @@ describe("OSelect", () => {
       // ListboxFilter's own autoFocus fires on a 1 ms timer.
       await new Promise((resolve) => setTimeout(resolve, 10));
 
-      const input = document.body.querySelector(
-        'input[placeholder="Search..."]',
-      ) as HTMLInputElement;
+      const input = document.body.querySelector('input[placeholder="Search…"]') as HTMLInputElement;
       expect(document.activeElement).toBe(input);
       expect([input.selectionStart, input.selectionEnd]).toEqual([1, 1]);
     });
@@ -550,7 +556,7 @@ describe("OSelect", () => {
       });
       await wrapper.find("button").trigger("keydown", { key: "s", ctrlKey: true });
       await flushPromises();
-      expect(document.body.querySelector('input[placeholder="Search..."]')).toBeNull();
+      expect(document.body.querySelector('input[placeholder="Search…"]')).toBeNull();
     });
 
     // A caller driving the trigger programmatically (an empty state's "add"
@@ -566,7 +572,7 @@ describe("OSelect", () => {
       });
       (wrapper.vm as unknown as { focus: () => void }).focus();
       await flushPromises();
-      expect(document.body.querySelector('input[placeholder="Search..."]')).not.toBeNull();
+      expect(document.body.querySelector('input[placeholder="Search…"]')).not.toBeNull();
     });
 
     it("does not open a disabled select", async () => {
@@ -580,7 +586,7 @@ describe("OSelect", () => {
       });
       (wrapper.vm as unknown as { focus: () => void }).focus();
       await flushPromises();
-      expect(document.body.querySelector('input[placeholder="Search..."]')).toBeNull();
+      expect(document.body.querySelector('input[placeholder="Search…"]')).toBeNull();
     });
 
     it("should stop propagation of printable keys so page-level shortcuts never fire", async () => {
@@ -788,5 +794,53 @@ describe("OSelect", () => {
         expect(row.classList.contains("gap-2")).toBe(false);
       }
     });
+  });
+});
+
+describe("OSelect virtualizer measurements", () => {
+  it("re-measures rows when same-length options change kind", async () => {
+    const hdr = (n: string) => ({ label: n, value: `h-${n}`, header: true });
+    const o = (n: string) => ({ label: n, value: `o-${n}` });
+    const wrapper = mount(OSelect, {
+      attachTo: document.body,
+      attrs: { "data-test": "vt" },
+      props: {
+        options: [hdr("a"), o("b"), hdr("c"), o("d")],
+        optionSize: (opt: any) => (opt.header ? 28 : 48),
+      },
+    });
+    await wrapper.find("button").trigger("click");
+    await flushPromises();
+    const total = () =>
+      Array.from(document.body.querySelectorAll<HTMLElement>("[style]"))
+        .map((el) => el.style.height)
+        .filter((v) => ["152px", "172px"].includes(v));
+    expect(total()).toContain("152px");
+    await wrapper.setProps({ options: [hdr("a"), o("b"), o("c"), o("d")] });
+    await flushPromises();
+    expect(total()).toContain("172px");
+    wrapper.unmount();
+  });
+
+  it.each([
+    { sized: false, keys: [0, 1] },
+    { sized: true, keys: ["o:error", "o:fatal"] },
+  ])("keys rows by option only when the caller sizes them: $sized", ({ sized, keys }) => {
+    virtualizerOptions.length = 0;
+    const second = sized ? "fatal" : "error";
+    const wrapper = mount(OSelect, {
+      props: {
+        options: [
+          { label: "error in logs", value: "error" },
+          { label: "in traces", value: second },
+        ],
+        ...(sized ? { optionSize: 48 } : {}),
+      },
+    });
+    const { getItemKey } = unref(virtualizerOptions.at(-1)) as {
+      getItemKey: (index: number) => string | number;
+    };
+    expect([getItemKey(0), getItemKey(1)]).toEqual(keys);
+    wrapper.unmount();
   });
 });

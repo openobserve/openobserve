@@ -37,7 +37,7 @@ const resultFor = (
   streamName = "default",
 ): FirstEventResult => ({ streamType, streamName, count, ...RANGE });
 
-async function mountPanel(result: FirstEventResult = resultFor()) {
+async function mountPanel(result: FirstEventResult = resultFor(), ai = false) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -45,6 +45,7 @@ async function mountPanel(result: FirstEventResult = resultFor()) {
       { path: "/logs", name: "logs", component: empty },
       { path: "/metrics", name: "metrics", component: empty },
       { path: "/traces", name: "traces", component: empty },
+      { path: "/ai/llm-insights", name: "aiLLMInsights", component: empty },
       { path: "/ingestion/recommended", name: "recommended", component: empty },
       { path: "/onboarding/:path*", name: "onboarding", component: empty },
     ],
@@ -55,6 +56,7 @@ async function mountPanel(result: FirstEventResult = resultFor()) {
       title: raw("Linux is sending data"),
       result,
       route: "ingestFromLinux",
+      ai,
     },
     global: { plugins: [store, router] },
   });
@@ -105,6 +107,22 @@ describe("OnboardingFirstData", () => {
     await click(wrapper, "open");
     expect(router.currentRoute.value.name).toBe(type);
     expect(router.currentRoute.value.query).toMatchObject({ org_identifier: org, ...query });
+  });
+
+  it("opens an AI integration's traces in AI Observability on that stream and range", async () => {
+    const { wrapper, router } = await mountPanel(resultFor("traces", 3, "llm_traces"), true);
+    expect(wrapper.find('[data-test="onboarding-first-data-open"]').text()).toBe(
+      "Open in AI Observability",
+    );
+    await click(wrapper, "open");
+    expect(router.currentRoute.value.name).toBe("aiLLMInsights");
+    expect(router.currentRoute.value.query).toMatchObject({
+      org_identifier: org,
+      type: "stream",
+      stream: "llm_traces",
+      from: String(RANGE.rangeStart),
+      to: String(RANGE.rangeEnd),
+    });
   });
 
   it("sends Add Another Source to Data sources, not back into onboarding", async () => {

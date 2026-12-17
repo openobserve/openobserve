@@ -18,14 +18,15 @@ export interface CompositeChildOption extends CompositeChildDisplay {
   stale?: boolean;
 }
 
-/** Alert-list rows a composite may reference: composites and anomaly configs are never children. */
+/** Alert-list rows a composite may reference: composites, anomaly configs and real-time alerts are never children. */
 export const childOptionsFrom = (rows: readonly any[]): CompositeChildOption[] =>
   rows
     .filter(
       (row) =>
         (row.alert_id ?? row.id) &&
         row.alert_type !== "composite" &&
-        row.alert_type !== "anomaly_detection",
+        row.alert_type !== "anomaly_detection" &&
+        row.is_real_time !== true,
     )
     .map((row) => ({
       alert_id: row.alert_id ?? row.id,
@@ -126,24 +127,12 @@ export const removeExpressionOperand = (expression: string, id: string): string 
       .replace(/(?:&&|\|\|)\s*\)/g, ")")
       .replace(/^\s*(?:&&|\|\|)/, "")
       .replace(/(?:&&|\|\|)\s*$/, "")
-      .replace(/(&&|\|\|)\s+(?:&&|\|\|)/g, "$1")
+      .replace(/!\s*(?=&&|\|\||\)|$)/g, "")
+      // AND binds tighter, so the term that lost its operand still stands beside an OR.
+      .replace(/(&&|\|\|)\s*(&&|\|\|)/g, (_, a: string, b: string) => (a === b ? a : "||"))
       .replace(/\s+/g, " ");
   }
 
-  // Removing from the backend's fully-nested canonical form can still leave the
-  // parens unbalanced; fall back to a flat AND join (the backend re-canonicalizes
-  // on save anyway).
-  let balance = 0;
-  for (const ch of s) {
-    if (ch === "(") balance += 1;
-    else if (ch === ")") balance -= 1;
-  }
-  if (balance !== 0 || /(?:^|\()\s*(?:&&|\|\|)|(?:&&|\|\|)\s*(?:\)|$)/.test(s)) {
-    return out
-      .filter((t): t is Extract<ExpressionToken, { kind: "operand" }> => t.kind === "operand")
-      .map((t) => `{${t.id}}`)
-      .join(" && ");
-  }
   return s.trim();
 };
 
@@ -151,6 +140,18 @@ export const removeExpressionOperand = (expression: string, id: string): string 
 export const LETTERS = "ABCDEFGHIJ";
 
 export const letterFor = (index: number): string => LETTERS[index] ?? "?";
+
+const OPERATOR_WORDS: Record<string, string> = { "&&": "AND", "||": "OR", "!": "NOT" };
+const WORD_OPERATORS: Record<string, string> = { and: "&&", or: "||", not: "!" };
+
+/** The word users read and type for a stored operator symbol. */
+export const operatorWord = (symbol: string): string => OPERATOR_WORDS[symbol] ?? symbol;
+
+/** Typed `&&`, `||` and `!` in a lettered expression, shown as the words the Insert buttons write. */
+export const operatorsToWords = (lettered: string): string =>
+  lettered
+    .replace(/\s*(&&|\|\|)\s*/g, (_, symbol: string) => ` ${operatorWord(symbol)} `)
+    .replace(/!\s*/g, `${operatorWord("!")} `);
 
 export type ExpressionToken =
   | { kind: "operand"; id: string }
@@ -175,17 +176,21 @@ export const rawToLettered = (
   const idToLetter = new Map(children.map((child, index) => [child.alert_id, LETTERS[index]]));
   return tokenizeExpression(expression)
     .map((token) =>
-      token.kind === "operand" ? (idToLetter.get(token.id) ?? `{${token.id}}`) : token.text,
+      token.kind === "operand"
+        ? (idToLetter.get(token.id) ?? `{${token.id}}`)
+        : operatorWord(token.text),
     )
     .join(" ");
 };
 
-/** Translate a lettered expression ("A && B") back to the stored `{id}` form. */
+/** Translate a lettered expression ("A AND B", or "A && B") back to the stored `{id}` form. */
 export const letteredToRaw = (
   expression: string,
   children: readonly { alert_id: string }[],
 ): string =>
-  expression.replace(/[A-J]/g, (letter) => {
-    const child = children[LETTERS.indexOf(letter)];
-    return child ? `{${child.alert_id}}` : letter;
+  expression.replace(/\{[^{}]*\}|\b(?:and|or|not)\b|\b[A-J]\b/gi, (token) => {
+    const operator = WORD_OPERATORS[token.toLowerCase()];
+    if (operator) return operator;
+    const child = token.length === 1 ? children[LETTERS.indexOf(token)] : undefined;
+    return child ? `{${child.alert_id}}` : token;
   });

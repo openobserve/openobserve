@@ -117,6 +117,28 @@ describe("GenAiAgentMappingSettings", () => {
     expect(saveButton(wrapper).exists()).toBe(false);
   });
 
+  it("draws a mapping with no harness rules as the shared slim empty state", async () => {
+    mockGet.mockResolvedValue(config(["gen_ai_agent_name"]));
+    const wrapper = await mountPage();
+    expect(wrapper.find('[data-test="gen-ai-harness-empty"]').classes()).toContain(
+      "o2-empty-state",
+    );
+  });
+
+  it("keeps each section's explanation behind its info icon, not in paragraphs above the fields", async () => {
+    mockGet.mockResolvedValue(config(["my.agent"]));
+    const wrapper = await mountPage();
+    for (const section of [
+      "gen-ai-identity-section",
+      "gen-ai-attribution-section",
+      "gen-ai-harness-section",
+    ]) {
+      expect(wrapper.find(`[data-test="${section}-info"]`).exists()).toBe(true);
+      expect(wrapper.find(`[data-test="${section}-description"]`).exists()).toBe(false);
+    }
+    expect(wrapper.text()).not.toContain("separated by commas");
+  });
+
   it("enables Save only once the form differs from what was read", async () => {
     mockGet.mockResolvedValue(config(["my.agent"]));
     const wrapper = await mountPage();

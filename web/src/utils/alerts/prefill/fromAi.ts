@@ -24,6 +24,7 @@ import {
   judgeErrorRateSql,
   repeatedToolCallsSql,
   scoresStoppedSql,
+  type ScoreDropRule,
 } from "../aiAgentsPack";
 
 /** Eval job templates read the evaluator's streams and are scoped by job id. */
@@ -104,5 +105,29 @@ function buildJobPrefill(input: AiPrefillInput, kind: AiJobAlertKind): AlertPref
     triggerOperator: ">=",
     warnings: [],
     meta: { kind, jobId },
+  };
+}
+
+/** Quality's "Alert on this": the pack's Score drop rule for one score config. */
+export function buildScoreDropPrefill(rule: ScoreDropRule, configName: string): AlertPrefill {
+  const pack = AI_AGENTS_PACK.find((r) => r.id === "score_drop")!;
+  const spec = pack.spec!("", { scoreRules: [rule] });
+  return {
+    version: ALERT_PREFILL_VERSION,
+    source: "ai",
+    sourceLabel: gt(pack.titleKey),
+    name: sanitizeAlertNamePart(`${configName}_score_drop`, "score_drop"),
+    streamType: spec.streamType,
+    streamName: spec.streamName,
+    queryType: "sql",
+    sql: spec.sql,
+    periodMinutes: spec.periodMinutes,
+    frequencyMinutes: spec.frequencyMinutes,
+    silenceMinutes: spec.silenceMinutes,
+    thresholdShape: "count",
+    triggerThreshold: 1,
+    triggerOperator: ">=",
+    warnings: [],
+    meta: { kind: "score_drop", configId: rule.configId },
   };
 }

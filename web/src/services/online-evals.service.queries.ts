@@ -52,7 +52,7 @@ export const scorersQuery = (org: string) =>
 export const evalJobsQuery = (org: string) =>
   queryOptions({
     queryKey: onlineEvalKeys.jobs(org),
-    queryFn: (): Promise<any[]> => onlineEvalsService.jobs.list(org),
+    queryFn: ({ signal }): Promise<any[]> => onlineEvalsService.jobs.list(org, undefined, signal),
     staleTime: MEDIUM_STALE_TIME,
   });
 
@@ -66,15 +66,16 @@ const quantizedKey = (params: QualityScoresParams) => {
 export const qualityListQuery = (org: string, params: QualityListParams) =>
   queryOptions({
     queryKey: onlineEvalKeys.qualityList(org, quantizedKey(params)),
-    queryFn: (): Promise<QualityConfigSummary[]> => onlineEvalsService.quality.list(org, params),
+    queryFn: ({ signal }): Promise<QualityConfigSummary[]> =>
+      onlineEvalsService.quality.list(org, params, signal),
     staleTime: MEDIUM_STALE_TIME,
   });
 
 export const qualityScoresQuery = (org: string, entityId: string, params: QualityScoresParams) =>
   queryOptions({
     queryKey: onlineEvalKeys.qualityScores(org, entityId, quantizedKey(params)),
-    queryFn: (): Promise<QualityScorePage> =>
-      onlineEvalsService.quality.scores(org, entityId, params),
+    queryFn: ({ signal }): Promise<QualityScorePage> =>
+      onlineEvalsService.quality.scores(org, entityId, params, signal),
     staleTime: MEDIUM_STALE_TIME,
   });
 
@@ -82,8 +83,8 @@ export const qualityScoresQuery = (org: string, entityId: string, params: Qualit
 export const qualityTimelineQuery = (org: string, entityId: string, params: QualityListParams) =>
   queryOptions({
     queryKey: onlineEvalKeys.qualityTimeline(org, entityId, quantizedKey(params)),
-    queryFn: async (): Promise<QualityTimelineBucket[]> =>
-      (await onlineEvalsService.quality.timeline(org, entityId, params)).timeline ?? [],
+    queryFn: async ({ signal }): Promise<QualityTimelineBucket[]> =>
+      (await onlineEvalsService.quality.timeline(org, entityId, params, signal)).timeline ?? [],
     staleTime: MEDIUM_STALE_TIME,
   });
 
@@ -98,15 +99,48 @@ export const qualitySpansQuery = (
 ) =>
   queryOptions({
     queryKey: onlineEvalKeys.qualitySpans(org, streamType, stream, spanIds),
-    queryFn: async (): Promise<Record<string, unknown>[]> => {
+    queryFn: async ({ signal }): Promise<Record<string, unknown>[]> => {
       const ids = spanIds.map((id) => `'${id.replace(/'/g, "''")}'`).join(", ");
       const sql = `SELECT * FROM "${stream.replace(/"/g, '""')}" WHERE span_id IN (${ids})`;
       const response = await search.search({
         org_identifier: org,
         query: { query: { sql, start_time: startTime, end_time: endTime, from: 0 } },
         page_type: streamType,
+        signal,
       });
       return response.data?.hits ?? [];
+    },
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A streaming SQL runner: the caller's useLLMStreamQuery, which encodes SQL as the org requires and owns cancel. */
+export interface StreamSqlRunner {
+  executeQuery: (sql: string, startTime: number, endTime: number) => Promise<unknown[]>;
+  cancelAll: () => void;
+}
+
+/** The judge call that wrote `scoreId`, inside its evaluation run's trace on `_evaluator`. */
+export const judgeSpanQuery = (
+  org: string,
+  evaluatorTraceId: string,
+  scoreId: string,
+  startTime: number,
+  endTime: number,
+  runner: StreamSqlRunner,
+) =>
+  queryOptions({
+    queryKey: onlineEvalKeys.judgeSpan(org, evaluatorTraceId, scoreId),
+    queryFn: async ({ signal }): Promise<string | null> => {
+      const quote = (v: string) => `'${v.replace(/'/g, "''")}'`;
+      const sql = `SELECT span_id FROM "_evaluator" WHERE trace_id = ${quote(evaluatorTraceId)} AND attributes_score_id = ${quote(scoreId)} LIMIT 1`;
+      // A dropped lookup (drawer closed, score changed) stops its search on the server.
+      signal.addEventListener("abort", runner.cancelAll, { once: true });
+      const hits = (await runner.executeQuery(sql, startTime, endTime)) as Record<
+        string,
+        unknown
+      >[];
+      const spanId: unknown = hits[0]?.span_id;
+      return typeof spanId === "string" && spanId ? spanId : null;
     },
     staleTime: MEDIUM_STALE_TIME,
   });

@@ -48,9 +48,10 @@
             size="icon-xs"
             icon-left="settings"
             class="shrink-0"
-            :title="t('aiObservability.playground.variantSettings')"
             :data-test="`ai-playground-variant-settings-${label}`"
-          />
+          >
+            <OTooltip :content="t('aiObservability.playground.variantSettings')" />
+          </OButton>
         </template>
         <div class="flex w-56 flex-col gap-1 p-2">
           <span class="text-text-heading text-xs font-semibold">
@@ -85,45 +86,57 @@
       icon-left="data-object"
       class="shrink-0"
       :class="schemaButton.tint"
-      :title="schemaButton.title"
       :data-test="`ai-playground-schema-btn-${variant.id}`"
       @click="schemaOpen = true"
-    />
+    >
+      <OTooltip :content="schemaButton.title" />
+    </OButton>
 
     <!-- One button, not two: a blank column is almost never what someone wants
          next to a variant they have just tuned, so plus clones this one. -->
-    <OButton
-      variant="ghost-muted"
-      size="icon-xs"
-      class="shrink-0"
-      icon-left="add"
-      :disabled="!canDuplicate"
-      :title="
-        canDuplicate
-          ? t('aiObservability.playground.duplicateVariant')
-          : t('aiObservability.playground.variantLimit', { max: maxVariants })
-      "
-      :data-test="`ai-playground-variant-split-${label}`"
-      @click="canDuplicate && emit('duplicate')"
-    />
+    <!-- The tooltip hangs off a wrapper: a disabled button gets no hover, and at the limit it must still say why. -->
+    <span class="inline-flex shrink-0">
+      <OTooltip
+        :content="
+          canDuplicate
+            ? t('aiObservability.playground.duplicateVariant')
+            : t('aiObservability.playground.variantLimit', { max: maxVariants })
+        "
+      />
+      <OButton
+        variant="ghost-muted"
+        size="icon-xs"
+        icon-left="add"
+        :disabled="!canDuplicate"
+        :aria-label="
+          canDuplicate
+            ? t('aiObservability.playground.duplicateVariant')
+            : t('aiObservability.playground.variantLimit', { max: maxVariants })
+        "
+        :data-test="`ai-playground-variant-split-${label}`"
+        @click="canDuplicate && emit('duplicate')"
+      />
+    </span>
     <OButton
       variant="ghost-muted"
       size="icon-xs"
       class="shrink-0"
       icon-left="save"
-      :title="t('aiObservability.experiments.detail.saveAsPrompt')"
       :data-test="`ai-playground-variant-save-prompt-${label}`"
       @click="emit('save-as-prompt')"
-    />
+    >
+      <OTooltip :content="t('aiObservability.experiments.detail.saveAsPrompt')" />
+    </OButton>
     <OButton
       variant="ghost-muted"
       size="icon-xs"
       class="shrink-0"
       icon-left="science"
-      :title="t('aiObservability.playground.createExperiment')"
       :data-test="`ai-playground-variant-experiment-${label}`"
       @click="emit('create-experiment')"
-    />
+    >
+      <OTooltip :content="t('aiObservability.playground.createExperiment')" />
+    </OButton>
     <!-- Scoped to this bench alone: the page-level Reset wipes every bench and
          confirms first, because there is nothing left to recover from. This one
          only throws away one column's own edits, so it stays a single click. -->
@@ -132,20 +145,22 @@
       size="icon-xs"
       class="shrink-0"
       icon-left="refresh"
-      :title="t('aiObservability.playground.resetVariant')"
       :data-test="`ai-playground-variant-reset-${label}`"
       @click="emit('reset')"
-    />
+    >
+      <OTooltip :content="t('aiObservability.playground.resetVariant')" />
+    </OButton>
     <OButton
       variant="ghost-muted"
       size="icon-xs"
       class="shrink-0"
       icon-left="close"
       :disabled="!canRemove"
-      :title="t('aiObservability.playground.removeVariant')"
       :data-test="`ai-playground-variant-close-${label}`"
       @click="canRemove && emit('remove')"
-    />
+    >
+      <OTooltip :content="t('aiObservability.playground.removeVariant')" />
+    </OButton>
 
     <PlaygroundSchemaDialog
       v-model:open="schemaOpen"
@@ -161,6 +176,7 @@
 import { computed, ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";

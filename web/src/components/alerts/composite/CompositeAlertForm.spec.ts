@@ -7,10 +7,24 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { computed, reactive, ref } from "vue";
 
 import CompositeAlertForm from "./CompositeAlertForm.vue";
+import CompositeAlertPreview from "./CompositeAlertPreview.vue";
+import CompositeChildSelector from "./CompositeChildSelector.vue";
 import alertsService from "@/services/alerts";
 import i18n from "@/locales";
+import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
+import {
+  ALERT_SETTING_TIERS_KEY,
+  useAlertSettingTiers,
+} from "@/composables/alerts/useAlertSettingTiers";
+import {
+  alertTierContext,
+  tierAvailable,
+  tierIsSet,
+  type AlertSettingId,
+} from "@/components/alerts/alertSettingTiers";
 
 vi.mock("@/services/alerts", () => ({
   default: { validateComposite: vi.fn() },
@@ -130,21 +144,21 @@ describe("CompositeAlertForm", () => {
     );
   });
 
-  it("asks a fresh composite for sub-alerts instead of calling it invalid", async () => {
-    const wrapper = mountForm(
-      draft({
-        children: [],
-        composite_condition: {
-          expression: "",
-          warning_counts_as_firing: true,
-          stale_child_policy: "use_last_state",
-        },
-      }),
-    );
-    await flushPromises();
+  it("lays expression and settings out as setting rows with the explainer behind an info icon", () => {
+    const wrapper = mountForm(draft());
+    const rows = wrapper.findAll("[data-o-setting-row]");
 
-    expect(wrapper.text()).toContain(i18n.global.t("alerts.composite.previewEmpty"));
-    expect(wrapper.text()).not.toContain(i18n.global.t("alerts.composite.invalidExpression"));
+    expect(rows.map((row) => row.attributes("data-test"))).toEqual([
+      "alerts-composite-expression-row",
+      "alerts-composite-warning-row",
+      "alerts-composite-stale-policy-row",
+    ]);
+    expect(rows[0].find('[data-test="alerts-composite-expression-builder"]').exists()).toBe(true);
+    expect(
+      wrapper.find('[data-test="alerts-composite-expression-row-info"]').attributes("aria-label"),
+    ).toBe(i18n.global.t("alerts.composite.banner"));
+    expect(wrapper.text()).not.toContain(i18n.global.t("alerts.composite.banner"));
+    expect(rows[2].find('[data-test="alerts-composite-stale-policy-help"]').exists()).toBe(true);
   });
 
   it("defaults Warning to firing and stale children to explicit use-last-state", () => {
@@ -158,9 +172,19 @@ describe("CompositeAlertForm", () => {
     expect(
       wrapper.find('[data-test="alerts-composite-stale-policy"]').attributes("data-value"),
     ).toBe("use_last_state");
-    expect(wrapper.find('[data-test="alerts-composite-stale-policy-help"]').text()).toMatch(
-      /last.*state/i,
+  });
+
+  it("the stale-policy help follows the picked option", () => {
+    const helps = ["use_last_state", "treat_as_false", "treat_as_true"].map((policy) =>
+      mountForm(
+        draft({
+          composite_condition: { ...draft().composite_condition, stale_child_policy: policy },
+        }),
+      )
+        .find('[data-test="alerts-composite-stale-policy-help"]')
+        .text(),
     );
+    expect(new Set(helps).size).toBe(3);
   });
 
   it("writes Warning and stale-policy control changes into the draft condition", async () => {
@@ -209,5 +233,164 @@ describe("CompositeAlertForm", () => {
     expect(slot.text()).not.toMatch(/critical|warning|ok|stale/i);
     await wrapper.find('[data-test="alerts-composite-child-remove-secret-id"]').trigger("click");
     expect(wrapper.emitted("update:modelValue")).toBeTruthy();
+  });
+
+  const childC = { alert_id: "id-c", name: "Database", accessible: true, enabled: true };
+  const pick = async (expression: string, from: typeof children, ids: string[]) => {
+    const wrapper = mount(CompositeAlertForm, {
+      props: {
+        modelValue: draft({
+          children: from,
+          composite_condition: { ...draft().composite_condition, expression },
+        }),
+        folderId: "default",
+        availableChildren: [...children, childC],
+      },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    wrapper.findComponent(CompositeChildSelector).vm.$emit("update:modelValue", ids);
+    const [value] = wrapper.emitted("update:modelValue")!.at(-1) as [ReturnType<typeof draft>];
+    return value.composite_condition.expression;
+  };
+
+  it.each([
+    ["({id-a} || {id-b})", "({id-a} || {id-c})"],
+    ["({id-a} && (!{id-b}))", "({id-a} && (!{id-c}))"],
+  ])("swapping one alert in %s keeps its place in the logic", async (before, after) => {
+    expect(await pick(before, children, ["id-a", "id-c"])).toBe(after);
+  });
+
+  it("removing one of two alerts keeps the NOT on the other", async () => {
+    expect(await pick("!{id-a} || {id-b}", children, ["id-a"])).toBe("! {id-a}");
+  });
+
+  it("removing an alert leaves the OR alone while another alert is still unplaced", async () => {
+    const three = [...children, childC];
+    expect(await pick("{id-a} || {id-b}", three, ["id-a", "id-c"])).toBe("{id-a}");
+  });
+
+  it("ignores a slow server reply for an earlier expression once the expression turns invalid", async () => {
+    let resolvePending: (value: { data: typeof validPreview }) => void = () => undefined;
+    vi.mocked(alertsService.validateComposite).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePending = resolve;
+      }) as ReturnType<typeof alertsService.validateComposite>,
+    );
+    const wrapper = mountForm(draft());
+    await flushPromises();
+
+    await wrapper.setProps({
+      modelValue: draft({
+        composite_condition: {
+          expression: "{id-a} &&",
+          warning_counts_as_firing: true,
+          stale_child_policy: "use_last_state",
+        },
+      }),
+    });
+    await flushPromises();
+    resolvePending({ data: validPreview });
+    await flushPromises();
+
+    expect(wrapper.emitted("validation")?.at(-1)?.[0]).toEqual({ valid: false });
+    expect(wrapper.findComponent(CompositeAlertPreview).exists()).toBe(false);
+  });
+});
+
+describe("CompositeAlertForm in the sectioned editor", () => {
+  const ctx = alertTierContext({
+    isRealTime: "composite",
+    aggregate: false,
+    incidentsEnabled: false,
+    oncallEnabled: false,
+    suppressRepeatsEnabled: false,
+  });
+  const empty = () =>
+    draft({
+      children: [],
+      composite_condition: {
+        expression: "",
+        warning_counts_as_firing: true,
+        stale_child_policy: "use_last_state",
+      },
+    });
+
+  const mountSectioned = (modelValue: ReturnType<typeof draft>) => {
+    const formState = reactive({ submissionAttempts: 0 });
+    const form = {
+      useStore: (pick: (s: typeof formState) => unknown) => computed(() => pick(formState)),
+    };
+    const tiers = useAlertSettingTiers({
+      available: (id) => tierAvailable(id, ctx),
+      isSet: (id) => tierIsSet(id, { form: modelValue, anomaly: null }),
+      showAll: ref(false),
+    });
+    const wrapper = mount(CompositeAlertForm, {
+      props: { modelValue, folderId: "default", availableChildren: children },
+      global: {
+        plugins: [i18n],
+        provide: { [FORM_CONTEXT_KEY]: form, [ALERT_SETTING_TIERS_KEY]: tiers },
+      },
+    });
+    return { wrapper, formState, tiers };
+  };
+
+  it("shows no composite error before any input, and shows it once Save was tried", async () => {
+    const { wrapper, formState } = mountSectioned(empty());
+    await flushPromises();
+    const invalid = i18n.global.t("alerts.composite.invalidExpression");
+    expect(wrapper.text()).not.toContain(invalid);
+    expect(wrapper.text()).toContain(i18n.global.t("alerts.form.composite.previewEmpty"));
+    formState.submissionAttempts = 1;
+    await flushPromises();
+    expect(wrapper.text()).toContain(invalid);
+  });
+
+  it("keeps red errors back while only one alert is picked, and shows them once Save was tried", async () => {
+    const { wrapper, formState } = mountSectioned(
+      draft({
+        children: [children[0]],
+        composite_condition: {
+          expression: "{id-a}",
+          warning_counts_as_firing: true,
+          stale_child_policy: "use_last_state",
+        },
+      }),
+    );
+    await flushPromises();
+    const invalid = i18n.global.t("alerts.composite.invalidExpression");
+    expect(wrapper.text()).not.toContain(invalid);
+    formState.submissionAttempts = 1;
+    await flushPromises();
+    expect(wrapper.text()).toContain(invalid);
+  });
+
+  it.each<[AlertSettingId, string]>([
+    ["compositeWarningCounts", "alerts-composite-warning-row"],
+    ["compositeStalePolicy", "alerts-composite-stale-policy-row"],
+  ])("%s is folded under Optional Settings with default values", async (id, row) => {
+    const { wrapper, tiers } = mountSectioned(draft());
+    expect(tiers.inAdvanced(id)).toBe(false);
+    expect(wrapper.find(`[data-test="${row}"]`).exists()).toBe(false);
+  });
+
+  it("a non-default stale policy shows its row in the condition section, not in Advanced", async () => {
+    const { wrapper, tiers } = mountSectioned(
+      draft({
+        composite_condition: {
+          expression: "{id-a} && {id-b}",
+          warning_counts_as_firing: false,
+          stale_child_policy: "treat_as_false",
+        },
+      }),
+    );
+    await flushPromises();
+    for (const id of ["compositeWarningCounts", "compositeStalePolicy"] as const) {
+      expect(tiers.inAdvanced(id)).toBe(false);
+    }
+    expect(wrapper.find('[data-test="alerts-composite-stale-policy-row"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="alerts-composite-warning-row"]').exists()).toBe(true);
   });
 });

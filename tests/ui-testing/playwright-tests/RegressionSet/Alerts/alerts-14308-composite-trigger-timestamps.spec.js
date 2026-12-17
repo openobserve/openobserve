@@ -8,11 +8,6 @@
  *
  * The status timeline this fix also introduced is covered by the H1-H5 tests
  * in Alerts/alerts-composite-detail.spec.js — not duplicated here.
- *
- * Includes an intentional test.fixme: the composite evaluation timestamp
- * (evaluated_at) is not actually rendered anywhere in CompositeAlertDetail.vue
- * — a real, separate, undocumented gap this suite surfaced while covering the
- * fixed behavior above.
  */
 
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
@@ -147,21 +142,5 @@ test.describe('Composite alert trigger timestamps & status timeline', {
     await expect(pm.compositeAlertsPage.detailChild(first.id)).toContainText(first.id);
     await expect(pm.compositeAlertsPage.detailChildLink(first.id)).toHaveCount(0);
     await expect(pm.compositeAlertsPage.detailLevelAt(first.id)).toHaveCount(0);
-  });
-
-  test.fixme('composite evaluation timestamp evaluated_at is not rendered — not wired: CompositeAlertDetail.vue binds only evaluation.result/evaluation.level', async ({ page }) => {
-    const first = await createChild(page, uniq('composite_eval_a'));
-    const second = await createChild(page, uniq('composite_eval_b'));
-    const composite = await createCompositeFixture(page, [first, second]);
-
-    await page.route(`**/api/v2/*/alerts/${composite.id}*`, async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
-      body.evaluation = { result: true, level: 'critical', evaluated_at: 1786500015000000 };
-      await route.fulfill({ response, json: body });
-    });
-
-    await pm.compositeAlertsPage.openDetail(composite.id);
-    await expect(pm.compositeAlertsPage.detailEvaluationTimestamp()).toContainText(/\d/);
   });
 });

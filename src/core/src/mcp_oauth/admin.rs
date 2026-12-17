@@ -35,7 +35,7 @@ use super::{
 
 pub const PAGE_SIZE: usize = 50;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct GrantRow {
     pub id: String,
     pub user_id: String,
@@ -95,7 +95,7 @@ impl GrantRow {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct GrantPage {
     pub grants: Vec<GrantRow>,
     pub next_cursor: Option<String>,
@@ -103,14 +103,14 @@ pub struct GrantPage {
     pub region: Option<RegionNote>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RegionNote {
     pub name: String,
     /// Every other region of the super cluster, sorted by name.
     pub others: Vec<OtherRegion>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OtherRegion {
     pub name: String,
     /// That region's `{web_url}{base_uri}`, `null` when it has not published one.
@@ -118,7 +118,7 @@ pub struct OtherRegion {
 }
 
 /// The org switches as the policy API reads and writes them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switches {
     pub mcp: bool,
     pub local_apps: bool,
@@ -151,7 +151,7 @@ impl Switches {
 
 /// A policy PUT body; an absent switch stays as stored, so admins editing different switches,
 /// here or in another region, each keep their own change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct SwitchChanges {
     pub mcp: Option<bool>,

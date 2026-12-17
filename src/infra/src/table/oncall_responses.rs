@@ -18,8 +18,9 @@
 use config::{
     ider,
     meta::oncall::{
-        Channel, ResolutionCause, ResponderRole, Response, ResponseEvent, ResponseEventKind,
-        ResponseState, SubjectRef, SubjectType, response::FIRST_LADDER_RUN,
+        Channel, HandoffSeen, Moved, ResolutionCause, ResponderRole, Response, ResponseEvent,
+        ResponseEventKind, ResponseState, SubjectRef, SubjectType, handoff_guard,
+        response::FIRST_LADDER_RUN,
     },
     utils::time::now_micros,
 };
@@ -37,6 +38,9 @@ use crate::{
 
 /// Subject ids per [team_pages_of] query, far below SQLite's and Postgres's bind limits.
 const PAGE_SUBJECTS_PER_QUERY: usize = 500;
+
+/// The handed-over row (`None` when nothing was written), or where a `seen`-guarded page moved to.
+pub type HandedOver = Result<Option<Response>, Moved<HandoffSeen>>;
 
 /// A record read only by the columns that make it a page, so a state this build cannot decode
 /// still counts and can still be named.
@@ -172,7 +176,7 @@ async fn acknowledge_in(
     id: &str,
     user_email: &str,
     previous_holder: Option<&str>,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<Option<(Response, bool)>, errors::Error> {
     let now = now_micros();
     let mut query = oncall_responses::Entity::update_many()
         .col_expr(
@@ -205,11 +209,13 @@ async fn acknowledge_in(
         return Ok(None);
     }
     // Read back whether we won or lost: after a lost race, "who has it now" is somebody else.
+    let written = result.rows_affected == 1;
     Ok(oncall_responses::Entity::find_by_id(id)
         .filter(oncall_responses::Column::OrgId.eq(org_id))
         .one(client)
         .await?
-        .and_then(to_response))
+        .and_then(to_response)
+        .map(|response| (response, written)))
 }
 
 fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
@@ -229,6 +235,10 @@ fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
             .templates
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default(),
+        devices: m
+            .devices
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -236,6 +246,13 @@ fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
 pub(super) fn templates_json(event: &ResponseEvent) -> Option<String> {
     (!event.templates.is_empty())
         .then(|| serde_json::to_string(&event.templates).ok())
+        .flatten()
+}
+
+/// The column value for an event's per-device push answers; null when there are none.
+pub(super) fn devices_json(event: &ResponseEvent) -> Option<String> {
+    (!event.devices.is_empty())
+        .then(|| serde_json::to_string(&event.devices).ok())
         .flatten()
 }
 
@@ -774,27 +791,30 @@ pub async fn set_priority(
 /// before is history the new team needs — which is why the run number moves
 /// instead. Without that, the first tick after the handoff finds every rung
 /// already sent and the receiving team is never paged at all.
+/// A `seen` the row no longer matches writes nothing and answers where the page is now. [strong]
 pub async fn reassign_team(
     org_id: &str,
     id: &str,
     to_team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
-    hand_over(org_id, id, Some(to_team_id), None, now).await
+) -> Result<HandedOver, errors::Error> {
+    hand_over(org_id, id, Some(to_team_id), None, seen, now).await
 }
 
 /// Hands a record to somebody on the same team, starting its ladder again. Same
 /// transfer semantics as [`reassign_team`], minus the team change: the recipient
 /// is paged from the first rung, and the page keeps climbing if they never
 /// answer. `None` when the record is gone or no longer on `team_id`, the team the
-/// recipient was checked against.
+/// recipient was checked against. `seen` guards it as in [`reassign_team`]. [strong]
 pub async fn restart_ladder(
     org_id: &str,
     id: &str,
     team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
-    hand_over_on(get_orm_client_rw().await, org_id, id, team_id, now).await
+) -> Result<HandedOver, errors::Error> {
+    hand_over_on(get_orm_client_rw().await, org_id, id, team_id, seen, now).await
 }
 
 /// [`restart_ladder`] only while `acked_by` still holds the page; `None` when it was not restarted.
@@ -804,7 +824,11 @@ pub async fn restart_ladder_if_acked_by(
     acked_by: &str,
     now: i64,
 ) -> Result<Option<Response>, errors::Error> {
-    hand_over(org_id, id, None, Some(acked_by), now).await
+    // Unguarded by `seen`, so the hand-over is never `Moved`.
+    Ok(hand_over(org_id, id, None, Some(acked_by), None, now)
+        .await?
+        .ok()
+        .flatten())
 }
 
 /// Re-runs an exhausted, unowned page only if its row is still as `seen`, else `None`. [strong]
@@ -974,14 +998,16 @@ async fn hand_over(
     id: &str,
     to_team_id: Option<&str>,
     acked_by: Option<&str>,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<HandedOver, errors::Error> {
     hand_over_in(
         get_orm_client_rw().await,
         org_id,
         id,
         to_team_id,
         acked_by,
+        seen,
         now,
     )
     .await
@@ -993,25 +1019,29 @@ async fn hand_over_in(
     id: &str,
     to_team_id: Option<&str>,
     acked_by: Option<&str>,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<HandedOver, errors::Error> {
     loop {
         let Some(existing) = find_in(client, org_id, id).await? else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
+        if let Err(moved) = still_as_seen(&existing, seen) {
+            return Ok(Err(moved));
+        }
         let written = write_hand_over(client, &existing, to_team_id, acked_by, now).await?;
         // Read back, not from the snapshot: after a lost race the answer is the closed record.
         let after = find_in(client, org_id, id).await?;
         if written == 0 && after.as_ref().map(|r| r.updated_at) != Some(existing.updated_at) {
             if after.is_none() {
-                return Ok(None);
+                return Ok(Ok(None));
             }
             continue;
         }
         if acked_by.is_some() && written == 0 {
-            return Ok(None);
+            return Ok(Ok(None));
         }
-        return Ok(after.and_then(to_response));
+        return Ok(Ok(after.and_then(to_response)));
     }
 }
 
@@ -1020,22 +1050,39 @@ async fn hand_over_on(
     org_id: &str,
     id: &str,
     team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<HandedOver, errors::Error> {
     loop {
         let Some(existing) = find_in(client, org_id, id).await? else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
+        // Before the team check: a page that moved team also moved run, and `Moved` says where.
+        if let Err(moved) = still_as_seen(&existing, seen) {
+            return Ok(Err(moved));
+        }
         // A recipient checked against one team must not become rung zero of another team's run.
         if existing.team_id.as_deref() != Some(team_id) {
-            return Ok(None);
+            return Ok(Ok(None));
         }
         let written = write_hand_over(client, &existing, None, None, now).await?;
         let after = find_in(client, org_id, id).await?;
         if written == 0 && after.as_ref().map(|r| r.updated_at) != Some(existing.updated_at) {
             continue;
         }
-        return Ok(after.and_then(to_response));
+        return Ok(Ok(after.and_then(to_response)));
+    }
+}
+
+/// Checked on every re-read, so a hand-off that lost the race is refused instead of re-applied.
+fn still_as_seen(
+    existing: &oncall_responses::Model,
+    seen: Option<&HandoffSeen>,
+) -> Result<(), Moved<HandoffSeen>> {
+    match (seen, to_response(existing.clone())) {
+        (Some(seen), Some(current)) => handoff_guard(seen, &current),
+        // A row this build cannot decode is never written by `write_hand_over` either.
+        (None, _) | (_, None) => Ok(()),
     }
 }
 
@@ -1272,8 +1319,8 @@ pub async fn team_page(org_id: &str, id: &str) -> Result<Option<TeamPage>, error
     Ok(row.map(team_page_of_row))
 }
 
-/// Acknowledges a record. Returns `None` if it is gone, and the unchanged record
-/// if somebody already took it.
+/// Acknowledges a record. Returns `None` if it is gone, else the record and whether this call
+/// acknowledged it; `false` with the unchanged record if somebody already took it.
 ///
 /// First ack wins, decided by the database rather than this process: the state
 /// filter is part of the UPDATE, so of two responders clicking at once exactly
@@ -1286,7 +1333,7 @@ pub async fn acknowledge(
     org_id: &str,
     id: &str,
     user_email: &str,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<Option<(Response, bool)>, errors::Error> {
     let client = get_orm_client_rw().await;
     acknowledge_in(client, org_id, id, user_email, None).await
 }
@@ -1305,6 +1352,7 @@ pub async fn take_over_acknowledgement(
         Some(previous_holder),
     )
     .await
+    .map(|taken| taken.map(|(response, _)| response))
 }
 
 /// The states a record is still climbing its ladder in. Mirrors
@@ -1493,6 +1541,7 @@ pub(super) async fn add_event_in<C: ConnectionTrait>(
         channel: Set(event.channel.map(|c| c.to_i32())),
         delivered: Set(event.delivered),
         templates: Set(templates_json(event)),
+        devices: Set(devices_json(event)),
     };
     let Err(e) = model.insert(conn).await else {
         return Ok(());
@@ -1541,6 +1590,10 @@ pub(super) async fn add_event_in<C: ConnectionTrait>(
         .col_expr(
             oncall_response_events::Column::Templates,
             Expr::value(templates_json(event)),
+        )
+        .col_expr(
+            oncall_response_events::Column::Devices,
+            Expr::value(devices_json(event)),
         )
         .filter(oncall_response_events::Column::ResponseId.eq(response_id))
         .filter(oncall_response_events::Column::LadderRun.eq(event.ladder_run))
@@ -2257,10 +2310,18 @@ mod tests {
                 .insert(&db)
                 .await
                 .unwrap();
-            let restarted =
-                hand_over_in(&db, "default", id, None, Some("alice@example.com"), 2_000)
-                    .await
-                    .unwrap();
+            let restarted = hand_over_in(
+                &db,
+                "default",
+                id,
+                None,
+                Some("alice@example.com"),
+                None,
+                2_000,
+            )
+            .await
+            .unwrap()
+            .unwrap();
             let stored = oncall_responses::Entity::find_by_id(id)
                 .one(&db)
                 .await
@@ -2372,6 +2433,7 @@ mod tests {
             channel: None,
             delivered: None,
             templates: None,
+            devices: None,
         }
     }
 
@@ -2409,6 +2471,27 @@ mod tests {
         assert_eq!(e.kind, ResponseEventKind::Delivery);
         assert_eq!(e.channel, None);
         assert!(!e.is_delivery_of(1, 0, "ana@o2.ai", Channel::Email));
+    }
+
+    /// A4-R14: an older build leaves out an entry whose kind a newer one added, such as id 14.
+    #[test]
+    fn test_an_unknown_event_kind_is_left_out() {
+        let mut m = event_model(ResponseEventKind::Note);
+        m.kind = 99;
+        assert!(to_event(m).is_none());
+    }
+
+    #[test]
+    fn test_a_stored_id_5_reads_as_push() {
+        let mut m = event_model(ResponseEventKind::Delivery);
+        m.recipient = Some("ana@o2.ai".into());
+        m.channel = Some(5);
+        m.delivered = Some(true);
+        assert!(
+            to_event(m)
+                .unwrap()
+                .is_delivery_of(1, 0, "ana@o2.ai", Channel::Push)
+        );
     }
 
     /// A row written before the ladder could restart belongs to the first
@@ -2492,16 +2575,19 @@ mod tests {
             ..model()
         };
         let db = table_with(asked.clone()).await;
-        hand_over_in(&db, "default", "resp_1", None, None, 5_000)
+        hand_over_in(&db, "default", "resp_1", None, None, None, 5_000)
             .await
+            .unwrap()
             .unwrap();
         assert_eq!(row_in(&db).await.requested_by.as_deref(), Some("ana@o2.ai"));
-        hand_over_in(&db, "default", "resp_1", Some("team_1"), None, 6_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_1"), None, None, 6_000)
             .await
+            .unwrap()
             .unwrap();
         assert_eq!(row_in(&db).await.requested_by.as_deref(), Some("ana@o2.ai"));
-        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, 7_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 7_000)
             .await
+            .unwrap()
             .unwrap();
         let moved = row_in(&db).await;
         assert_eq!(moved.team_id.as_deref(), Some("team_2"));
@@ -2520,15 +2606,17 @@ mod tests {
         };
         let db = table_with(asked.clone()).await;
         let stale = find_in(&db, "default", "resp_1").await.unwrap().unwrap();
-        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, 6_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 6_000)
             .await
+            .unwrap()
             .unwrap();
         let written = write_hand_over(&db, &stale, None, None, 7_000)
             .await
             .unwrap();
         assert_eq!(written, 0, "a write from a stale revision is refused");
-        let after = hand_over_in(&db, "default", "resp_1", None, None, 7_000)
+        let after = hand_over_in(&db, "default", "resp_1", None, None, None, 7_000)
             .await
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2545,21 +2633,71 @@ mod tests {
             ..model()
         };
         let db = table_with(checked_on_team_1).await;
-        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, 6_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 6_000)
             .await
+            .unwrap()
             .unwrap();
         let moved = row_in(&db).await;
-        let refused = hand_over_on(&db, "default", "resp_1", "team_1", 7_000)
+        let refused = hand_over_on(&db, "default", "resp_1", "team_1", None, 7_000)
             .await
+            .unwrap()
             .unwrap();
         assert!(refused.is_none(), "the recipient was checked on team_1");
         assert_eq!(row_in(&db).await, moved, "team_2's run is left untouched");
-        let restarted = hand_over_on(&db, "default", "resp_1", "team_2", 7_000)
+        let restarted = hand_over_on(&db, "default", "resp_1", "team_2", None, 7_000)
             .await
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(restarted.team_id.as_deref(), Some("team_2"));
         assert_eq!(restarted.ladder_anchor, Some(7_000));
+    }
+
+    /// A9-R5: a second hand-off with the first's `seen` is refused, and the first one stands.
+    #[tokio::test]
+    async fn test_a_second_hand_off_with_the_first_ones_seen_is_moved() {
+        let held = oncall_responses::Model {
+            state: ResponseState::Acknowledged.to_i32(),
+            acked_by: Some("ana@o2.ai".into()),
+            acked_at: Some(1_200),
+            ..model()
+        };
+        let seen = HandoffSeen {
+            ladder_run: FIRST_LADDER_RUN,
+            acked_by: Some("ANA@o2.ai".into()),
+        };
+        let now = HandoffSeen {
+            ladder_run: FIRST_LADDER_RUN + 1,
+            acked_by: None,
+        };
+        let db = table_with(held).await;
+        let first = hand_over_on(&db, "default", "resp_1", "team_1", Some(&seen), 5_000)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.current_run(), FIRST_LADDER_RUN + 1);
+        let moved = Moved {
+            seen: seen.clone(),
+            now: now.clone(),
+        };
+        let person = hand_over_on(&db, "default", "resp_1", "team_1", Some(&seen), 6_000)
+            .await
+            .unwrap();
+        assert_eq!(person, Err(moved.clone()), "person hand-off");
+        let team = hand_over_in(
+            &db,
+            "default",
+            "resp_1",
+            Some("team_2"),
+            None,
+            Some(&seen),
+            6_000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(team, Err(moved), "team hand-off");
+        assert_eq!(row_in(&db).await, first, "the first hand-off stands");
     }
 
     /// The firing prefix has to be `source#`, not a bare `source` - otherwise
@@ -2606,6 +2744,65 @@ mod tests {
         assert!(events[1].templates.is_empty());
         let json = serde_json::to_value(&events[1]).unwrap();
         assert!(json.get("templates").is_none());
+    }
+
+    /// A3 Q3: device answers survive the insert, the retry's collision update and the read.
+    #[tokio::test]
+    async fn test_a_push_delivery_keeps_its_device_answers() {
+        use config::meta::oncall::PushedDevice;
+        use sea_orm::{ConnectOptions, Database, Schema, sea_query::Index};
+
+        let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
+        opts.max_connections(1);
+        let db = Database::connect(opts).await.unwrap();
+        let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(oncall_response_events::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        let delivery_key = Index::create()
+            .table(oncall_response_events::Entity)
+            .name("idx_oncall_response_events_delivery")
+            .col(oncall_response_events::Column::ResponseId)
+            .col(oncall_response_events::Column::LadderRun)
+            .col(oncall_response_events::Column::RungMicros)
+            .col(oncall_response_events::Column::Recipient)
+            .col(oncall_response_events::Column::Channel)
+            .unique()
+            .take();
+        db.execute(backend.build(&delivery_key)).await.unwrap();
+
+        let push = |at: i64, delivered: bool, status: &str| ResponseEvent {
+            devices: vec![PushedDevice {
+                registration_id: "d_1".into(),
+                device_name: "Pixel 8".into(),
+                status: status.into(),
+            }],
+            ..ResponseEvent::new(ResponseEventKind::Delivery, at, "o2-engine", "push")
+                .at_rung(0)
+                .in_run(1)
+                .delivered_to("ana@o2.ai", Channel::Push, delivered)
+        };
+        let failed = push(10, false, "unavailable");
+        let retried = push(20, true, "accepted");
+
+        add_event_in(&db, "resp_1", &failed).await.unwrap();
+        let events: Vec<ResponseEvent> = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(to_event)
+            .collect();
+        assert_eq!(events, vec![failed]);
+
+        add_event_in(&db, "resp_1", &retried).await.unwrap();
+        let events: Vec<ResponseEvent> = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(to_event)
+            .collect();
+        assert_eq!(events, vec![retried]);
     }
 
     /// Reachability judges each channel on its own, so SMS failures must not be

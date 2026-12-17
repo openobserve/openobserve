@@ -74,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div class="flex items-center gap-2 ps-12">
       <OButton
-        variant="ghost"
+        variant="ghost-neutral"
         size="sm"
         icon-left="add"
         :disabled="terms.length >= MAX_TERMS"
@@ -83,6 +83,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("telemetryAdvisor.rule.addTerm") }}
       </OButton>
+      <div class="ms-auto flex items-center gap-2">
+        <slot name="actions" />
+      </div>
     </div>
   </div>
 </template>
@@ -95,20 +98,16 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { RULE_OPERATORS, takesValue, type EditableTerm, type RuleOperator } from "./advisorRule";
+import {
+  RULE_OPERATORS,
+  isWordOperator,
+  takesValue,
+  type EditableTerm,
+  type RuleOperator,
+} from "./advisorRule";
 
 /** The server joins at most this many terms. */
 const MAX_TERMS = 10;
-type SymbolOperator = "=" | "!=" | ">" | ">=" | "<" | "<=";
-type WordOperator = Exclude<RuleOperator, SymbolOperator>;
-const SYMBOLS: Partial<Record<RuleOperator, string>> = {
-  "=": "=",
-  "!=": "!=",
-  ">": ">",
-  ">=": ">=",
-  "<": "<",
-  "<=": "<=",
-};
 
 const props = defineProps<{ fields: string[] }>();
 const terms = defineModel<EditableTerm[]>({ required: true });
@@ -119,9 +118,7 @@ const fieldOptions = computed(() => props.fields.map((f) => ({ label: raw(f), va
 const operatorOptions = computed(() =>
   RULE_OPERATORS.map((op) => ({
     value: op,
-    label: SYMBOLS[op]
-      ? raw(SYMBOLS[op])
-      : t(`telemetryAdvisor.rule.operators.${op as WordOperator}`),
+    label: isWordOperator(op) ? t(`telemetryAdvisor.rule.operators.${op}`) : raw(op),
   })),
 );
 

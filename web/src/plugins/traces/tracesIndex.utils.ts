@@ -18,6 +18,9 @@
  * Insights time-range resolution can be unit-tested without mounting the SFC.
  */
 
+import { analyzeTracesSql, isRowQuery, parseTracesSql } from "@/utils/traces/tracesSql";
+import { unwrapStatement } from "@/utils/query/sqlBrackets";
+
 export interface TraceDatetime {
   type?: "relative" | "absolute" | string;
   startTime?: number | string;
@@ -87,4 +90,36 @@ export function computeInsightsTimeRange(
     endTime:
       typeof dt.endTime === "number" ? dt.endTime : new Date(dt.endTime as string).getTime() * 1000,
   };
+}
+
+const TIE_BREAK_COLUMNS = ["trace_id", "span_id"];
+
+function orderKeyName(item: any): string {
+  const expr = item?.expr;
+  if (expr?.type !== "column_ref") return "";
+  const column = expr.column;
+  return String(typeof column === "string" ? column : (column?.expr?.value ?? ""));
+}
+
+/** Pages are separate queries, so a plain row query's ORDER BY gets trace_id, span_id to order equal values. */
+export function withSqlTieBreaks(
+  sql: string,
+  parser: unknown,
+  available: string[],
+  timestampColumn: string,
+): string {
+  // A trailing comment or closing bracket would leave appended keys outside the ORDER BY.
+  if (/--|\/\*/.test(sql) || unwrapStatement(sql) !== sql) return sql;
+  if (!isRowQuery(analyzeTracesSql(sql, parser))) return sql;
+  const orderBy = parseTracesSql(sql, parser).orderby;
+  if (!Array.isArray(orderBy) || orderBy.length === 0) return sql;
+  const keys = orderBy.map(orderKeyName);
+  // The time sort stays single-key to keep the backend's time-ordered scan, as in filter mode.
+  if (keys.length === 1 && keys[0] === timestampColumn) return sql;
+  const missing = TIE_BREAK_COLUMNS.filter(
+    (col) => !keys.includes(col) && (available.length === 0 || available.includes(col)),
+  );
+  if (missing.length === 0) return sql;
+  const text = sql.trim().replace(/;\s*$/, "").trimEnd();
+  return text + missing.map((col) => `, ${col} ASC`).join("");
 }

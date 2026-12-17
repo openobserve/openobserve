@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import http from "./http";
+import { ownTraceparentConfig } from "./ownTraceparent";
 
 export type SessionSortField =
   | "end_time"
@@ -151,6 +152,8 @@ const sessions = {
     timeout,
     sortBy = "end_time",
     sortOrder = "desc",
+    signal,
+    traceparent,
   }: {
     orgId: string;
     streamName: string;
@@ -162,6 +165,8 @@ const sessions = {
     sortBy?: SessionSortField;
     sortOrder?: SessionSortOrder;
     timeout?: number;
+    signal?: AbortSignal;
+    traceparent?: string;
   }) => {
     const params = new URLSearchParams({
       from: String(page * pageSize),
@@ -176,7 +181,10 @@ const sessions = {
     const url = `/api/${orgId}/${encodeURIComponent(
       streamName,
     )}/traces/session?${params.toString()}`;
-    return http().get<SessionApiResponse>(url);
+    return http({ headers: traceparent ? { traceparent } : {} }).get<SessionApiResponse>(url, {
+      signal,
+      ...ownTraceparentConfig(traceparent),
+    });
   },
 
   /**
@@ -193,6 +201,8 @@ const sessions = {
     from = 0,
     size = 1000,
     timeout,
+    signal,
+    traceparent,
   }: {
     orgId: string;
     streamName: string;
@@ -202,6 +212,8 @@ const sessions = {
     from?: number;
     size?: number;
     timeout?: number;
+    signal?: AbortSignal;
+    traceparent?: string;
   }) => {
     const params = new URLSearchParams({
       session_id: sessionId,
@@ -214,7 +226,10 @@ const sessions = {
     const url = `/api/${orgId}/${encodeURIComponent(
       streamName,
     )}/traces/session/details?${params.toString()}`;
-    return http().get<SessionDetailsApiResponse>(url);
+    return http({ headers: traceparent ? { traceparent } : {} }).get<SessionDetailsApiResponse>(
+      url,
+      { signal, ...ownTraceparentConfig(traceparent) },
+    );
   },
 };
 

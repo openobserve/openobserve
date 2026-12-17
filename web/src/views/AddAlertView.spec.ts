@@ -11,12 +11,18 @@ import { fenceAlertWrite } from "@/services/alerts.readFence";
 import { alertKeys } from "@/services/alerts.querykeys";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { ALERT_LIST_ALL_STATES } from "@/utils/alerts/alertListLink";
+import { ALERT_LIST_SAVED_NEW } from "@/utils/alerts/alertListLanding";
 import {
   readEditorDraft,
   writeEditorDraft,
   type EditorDraftScope,
 } from "@/utils/drafts/editorDraftStore";
-import { clearAlertPrefill, writeAlertPrefill } from "@/utils/alerts/alertPrefillStorage";
+import {
+  ALERT_PREFILL_KEY,
+  clearAlertPrefill,
+  writeAlertPrefill,
+} from "@/utils/alerts/alertPrefillStorage";
+import { formPrefillRevision, useAlertCreation } from "@/composables/alerts/useAlertCreation";
 import { ALERT_PREFILL_VERSION, type AlertPrefill } from "@/ts/interfaces/alertPrefill";
 
 vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
@@ -203,38 +209,39 @@ describe("AddAlertView.vue", () => {
     expect(wrapper.vm.destinations).toEqual([]);
   });
 
-  it.each(["update:list", "cancel:hideform"])(
-    "opens the unfiltered alert list on %s, so the alert is in view",
-    async (event) => {
-      vi.mocked(destinationService.list).mockResolvedValue({
-        data: [{ id: 1, name: "Destination 1" }],
-      } as any);
+  it.each([
+    ["update:list", ALERT_LIST_SAVED_NEW],
+    ["cancel:hideform", undefined],
+  ])("opens the unfiltered alert list on %s, so the alert is in view", async (event, saved) => {
+    vi.mocked(destinationService.list).mockResolvedValue({
+      data: [{ id: 1, name: "Destination 1" }],
+    } as any);
 
-      const pushSpy = vi.spyOn(router, "push");
+    const pushSpy = vi.spyOn(router, "push");
 
-      const wrapper = mount(AddAlertView, {
-        global: {
-          plugins: [store, router],
-          stubs: { AddAlert: { name: "AddAlert", template: '<div class="add-alert-stub"></div>' } },
-        },
-      });
+    const wrapper = mount(AddAlertView, {
+      global: {
+        plugins: [store, router],
+        stubs: { AddAlert: { name: "AddAlert", template: '<div class="add-alert-stub"></div>' } },
+      },
+    });
 
-      await flushPromises();
+    await flushPromises();
 
-      wrapper.findComponent({ name: "AddAlert" }).vm.$emit(event);
-      await flushPromises();
+    wrapper.findComponent({ name: "AddAlert" }).vm.$emit(event);
+    await flushPromises();
 
-      expect(pushSpy).toHaveBeenCalledWith({
-        name: "alertList",
-        query: {
-          org_identifier: "test-org",
-          folder: "default",
-          tab: "all",
-          state: ALERT_LIST_ALL_STATES,
-        },
-      });
-    },
-  );
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: "alertList",
+      query: {
+        org_identifier: "test-org",
+        folder: "default",
+        tab: "all",
+        state: ALERT_LIST_ALL_STATES,
+        saved,
+      },
+    });
+  });
 
   describe("cancel from a prefilled form", () => {
     const dashboardPath = "/dashboards/view?org_identifier=test-org&dashboard=d1&folder=f1&tab=t1";
@@ -372,6 +379,49 @@ describe("AddAlertView.vue", () => {
     expect(addAlert.props("isUpdated")).toBe(false);
   });
 
+  describe("templates", () => {
+    const TemplatesStub = {
+      name: "AddAlert",
+      props: ["templates"],
+      emits: ["refresh:templates"],
+      template: '<div class="add-alert-stub"></div>',
+    };
+    const mountWithTemplates = async () => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as any);
+      const wrapper = mount(AddAlertView, {
+        global: { plugins: [store, router], stubs: { AddAlert: TemplatesStub } },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+
+    beforeEach(() => queryClient.clear());
+
+    it("hands the org's templates to the form so Template Override has options", async () => {
+      vi.mocked(templateService.list).mockResolvedValue({
+        data: [{ name: "pagerduty_default" }],
+      } as any);
+      const wrapper = await mountWithTemplates();
+
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("templates")).toEqual([
+        { name: "pagerduty_default" },
+      ]);
+    });
+
+    it("reads the templates from the server again when the form asks for a refresh", async () => {
+      vi.mocked(templateService.list).mockResolvedValue({ data: [{ name: "a" }] } as any);
+      const wrapper = await mountWithTemplates();
+      vi.mocked(templateService.list).mockResolvedValue({
+        data: [{ name: "a" }, { name: "b" }],
+      } as any);
+
+      wrapper.findComponent({ name: "AddAlert" }).vm.$emit("refresh:templates");
+      await flushPromises();
+
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("templates")).toHaveLength(2);
+    });
+  });
+
   describe("edit mode", () => {
     const AddAlertStub = {
       name: "AddAlert",
@@ -450,12 +500,17 @@ describe("AddAlertView.vue", () => {
       });
       await flushPromises();
 
-      // Rendering the form early would flash an empty create-form first.
+      // Rendering the form early would flash an empty create-form first; a static outline stands in, Save off.
       expect(wrapper.find(".add-alert-stub").exists()).toBe(false);
+      const skeleton = () => wrapper.find('[data-test="add-alert-skeleton"]');
+      expect(skeleton().exists()).toBe(true);
+      expect(skeleton().get('[data-test="add-alert-skeleton-save"]').attributes()).toHaveProperty(
+        "disabled",
+      );
 
       resolveAlert({ data: { name: "my-alert" } });
-      await flushPromises();
-      expect(wrapper.find(".add-alert-stub").exists()).toBe(true);
+      await vi.waitFor(() => expect(wrapper.find(".add-alert-stub").exists()).toBe(true));
+      expect(skeleton().exists()).toBe(false);
     });
 
     it("an alert read answered after an AutoObserve Apply or Undo is read again, so the form gets the new values (F2)", async () => {
@@ -588,6 +643,112 @@ describe("AddAlertView.vue", () => {
 
       expect(wrapper.findComponent(AddAlertStub).exists()).toBe(true);
       expect(pushSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: "alertList" }));
+    });
+  });
+
+  describe("applying a library alert on the open form", () => {
+    const mountOnForm = async (confirmLeave: () => Promise<boolean>) => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as unknown as Awaited<
+        ReturnType<typeof destinationService.list>
+      >);
+      router.addRoute({
+        path: "/alerts/add",
+        name: "addAlert",
+        component: { template: "<div />" },
+      });
+      await router.push("/alerts/add?prefill=library&folder=f1");
+      writeAlertPrefill({
+        version: ALERT_PREFILL_VERSION,
+        source: "library",
+        sourceLabel: "Lib",
+        streamType: "logs",
+        streamName: "s",
+        queryType: "sql",
+        sql: "SELECT 1",
+        warnings: [],
+      } as AlertPrefill);
+      const wrapper = mount(AddAlertView, {
+        global: {
+          plugins: [store, router],
+          stubs: {
+            AddAlert: {
+              name: "AddAlert",
+              props: ["draftKept"],
+              methods: { confirmLeave },
+              template: '<div class="add-alert-stub"></div>',
+            },
+          },
+        },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+
+    it("forgets a declined library alert so a reload keeps the user's edits", async () => {
+      await mountOnForm(async () => false);
+      formPrefillRevision.value += 1;
+      await flushPromises();
+      expect(sessionStorage.getItem(ALERT_PREFILL_KEY)).toBeNull();
+      expect(router.currentRoute.value.query.prefill).toBeUndefined();
+      expect(router.currentRoute.value.query.folder).toBe("f1");
+    });
+
+    it("tells the remade form its kept draft is already answered", async () => {
+      const wrapper = await mountOnForm(async () => true);
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(false);
+      formPrefillRevision.value += 1;
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(true);
+    });
+  });
+
+  describe("arriving from the list-hosted form", () => {
+    const mountFresh = async () => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as unknown as Awaited<
+        ReturnType<typeof destinationService.list>
+      >);
+      const wrapper = mount(AddAlertView, {
+        global: {
+          plugins: [store, router],
+          stubs: { AddAlert: { name: "AddAlert", props: ["draftKept"], template: "<div />" } },
+        },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+    const keepDraftFromList = async () => {
+      useAlertCreation({
+        router: {
+          push: vi.fn().mockResolvedValue(undefined),
+          currentRoute: {
+            value: { name: "alertList", query: { action: "add" }, fullPath: "/alerts" },
+          },
+        },
+        store: { state: { selectedOrganization: { identifier: "acme" } } },
+      }).openAlertCreation({
+        version: ALERT_PREFILL_VERSION,
+        source: "library",
+        sourceLabel: "Lib",
+        streamType: "logs",
+        streamName: "s",
+        queryType: "sql",
+        sql: "SELECT 1",
+        warnings: [],
+      } as AlertPrefill);
+      await flushPromises();
+    };
+
+    it("does not offer the restore dialog again after Keep draft", async () => {
+      await keepDraftFromList();
+      const wrapper = await mountFresh();
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(true);
+    });
+
+    it("offers the restore dialog on a later ordinary visit", async () => {
+      await keepDraftFromList();
+      (await mountFresh()).unmount();
+      const wrapper = await mountFresh();
+      expect(wrapper.findComponent({ name: "AddAlert" }).props("draftKept")).toBe(false);
     });
   });
 });

@@ -1684,6 +1684,8 @@ describe("AppSessions.vue", () => {
 
 describe("AppSessions.vue — re-applies a changed URL filter on activation (D-47, AC-35, AC-39)", () => {
   const show = ref(true);
+  let pickerMounts = 0;
+  let pickerMountEmit: Record<string, unknown> | null = null;
 
   const mountKept = async () => {
     const router = createRouter({
@@ -1703,6 +1705,7 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
             { name: PA_ROUTES.retention, path: "retention", component: { template: "<div />" } },
           ],
         },
+        { name: "serviceCatalog", path: "/services", component: { template: "<div />" } },
         { path: "/:pathMatch(.*)*", component: { template: "<div />" } },
       ],
     });
@@ -1723,7 +1726,18 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
         stubs: {
           OSplitter: { template: "<div><slot name='before' /><slot name='after' /></div>" },
           OTable: { template: "<div />" },
-          DateTime: { template: "<div />" },
+          DateTime: {
+            template: "<div />",
+            emits: ["on:date-change"],
+            mounted(this: any) {
+              pickerMounts++;
+              if (!pickerMountEmit) return;
+              const replay = pickerMountEmit;
+              // The real picker replays from its mount and again from its date watcher.
+              this.$emit("on:date-change", { ...replay });
+              void nextTick(() => this.$emit("on:date-change", { ...replay, endTime: 2999 }));
+            },
+          },
           SyntaxGuide: { template: "<div />" },
           QueryEditor: { template: "<div />" },
           StreamFieldPanel: { template: "<div />" },
@@ -1767,6 +1781,192 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
       valueType: "absolute",
     });
     expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  const evidence = (from: string, to: string, text: string, t: string) => ({
+    org_identifier: "o",
+    from,
+    to,
+    query: btoa(text),
+    type: "service_versions",
+    t,
+  });
+
+  it("re-runs the list with a Service Versions link from outside RUM, replacing its entry", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='v2'", "1") });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    const push = vi.spyOn(router, "push");
+    const replace = vi.spyOn(router, "replace");
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v2'");
+    expect(mockSessionState.data.datetime).toMatchObject({
+      startTime: 300,
+      endTime: 400,
+      valueType: "absolute",
+    });
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalled();
+    expect(router.currentRoute.value.query.t).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("keeps the evidence mark on the replaced entry, so Back to it from another page re-applies it", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='a'", "1") });
+    show.value = true;
+    await flushPromises();
+    const entryA = { ...router.currentRoute.value.query };
+    expect(entryA.type).toBe("service_versions");
+    expect(entryA.t).toBeUndefined();
+    // Evidence B over the cached list, then history returns to A's replaced entry from another page.
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: evidence("500", "600", "version='b'", "2") });
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='b'");
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: entryA });
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='a'");
+    expect(mockSessionState.data.datetime).toMatchObject({ startTime: 300, endTime: 400 });
+    wrapper.unmount();
+  });
+
+  it("remounts the date picker so it shows the evidence range", async () => {
+    const { wrapper, router } = await mountKept();
+    const before = pickerMounts;
+    await router.push({ name: "Sessions", query: evidence("700", "800", "version='p'", "5") });
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='p'");
+    expect(pickerMounts).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  it("keeps the evidence range when the remounted picker replays rounded dates", async () => {
+    const { wrapper, router } = await mountKept();
+    pickerMountEmit = {
+      startTime: 999,
+      endTime: 1999,
+      relativeTimePeriod: "",
+      valueType: "absolute",
+      userChangedValue: false,
+    };
+    try {
+      await router.push({ name: "Sessions", query: evidence("700", "800", "version='r'", "6") });
+      await flushPromises();
+      expect(mockSessionState.data.datetime).toMatchObject({ startTime: 700, endTime: 800 });
+    } finally {
+      pickerMountEmit = null;
+      wrapper.unmount();
+    }
+  });
+
+  it("re-runs the list with a Service Versions link opened inside RUM", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({
+      name: "rumPerformanceSummary",
+      query: { org_identifier: "o", period: "1h" },
+    });
+    await router.push({ name: "Sessions", query: evidence("500", "600", "version='v3'", "1") });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v3'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  it("re-runs the open list for a Service Versions link from the drawer over it", async () => {
+    const { wrapper, router } = await mountKept();
+    await flushPromises();
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    await router.push({ name: "Sessions", query: evidence("700", "800", "version='v4'", "9") });
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v4'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    expect(router.currentRoute.value.query.t).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("re-applies a repeated Service Versions link even when the list last ran its filter", async () => {
+    const { wrapper, router } = await mountKept();
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='v2'", "1") });
+    await flushPromises();
+    mockSessionState.data.editorValue = "typed but not run";
+    show.value = false;
+    await flushPromises();
+    await router.push({
+      name: "rumPerformanceSummary",
+      query: { org_identifier: "o", period: "1h" },
+    });
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='v2'", "2") });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='v2'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBeGreaterThan(before);
+    wrapper.unmount();
+  });
+
+  it("resets segments a Service Versions link does not name", async () => {
+    const { wrapper, router } = await mountKept();
+    const vm = wrapper.findComponent(AppSessions).vm as unknown as {
+      healthSegment: string;
+      typeSegment: string;
+    };
+    vm.healthSegment = "clean";
+    vm.typeSegment = "bounced";
+    await router.push({ name: "Sessions", query: evidence("300", "400", "type = 'error'", "5") });
+    await flushPromises();
+    expect(vm.healthSegment).toBe("all");
+    expect(vm.typeSegment).toBe("all");
+    wrapper.unmount();
+  });
+
+  it("keeps the list's own filter for an unmarked link from outside RUM", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({
+      name: "Sessions",
+      query: { org_identifier: "o", from: "300", to: "400", query: btoa("x='y'") },
+    });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).not.toBe("x='y'");
+    expect(vi.mocked(searchService.search).mock.calls.length).toBe(before);
+    wrapper.unmount();
+  });
+
+  it("a return from outside RUM without a filter issues no new search", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: { org_identifier: "o" } });
+    const before = vi.mocked(searchService.search).mock.calls.length;
+    show.value = true;
+    await flushPromises();
+    expect(vi.mocked(searchService.search).mock.calls.length).toBe(before);
     wrapper.unmount();
   });
 

@@ -15,11 +15,15 @@
 
 import { ref } from "vue";
 import { useStore } from "vuex";
-import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
+import {
+  isCancelledRequest,
+  useLLMStreamQuery,
+} from "@/plugins/traces/composables/useLLMStreamQuery";
 import { type ScoreConfig } from "@/services/online-evals.service";
 import { scoreConfigsQuery } from "@/services/online-evals.service.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { buildTargetScoresSql, type TraceScoreScope } from "../utils/traceScoreSql";
+import { scoreHealthy, thresholdForConfig } from "../utils/scoreThreshold";
 
 export interface TraceScoreChip {
   key: string;
@@ -31,7 +35,22 @@ export interface TraceScoreChip {
   reasoning: string | null;
   /** Epoch ms; an async Eval Job can score a trace long after it landed. */
   scoredAtMs: number | null;
+  /** Whether the value misses the config's healthy rule; null without a rule. */
+  failing: boolean | null;
+  /** The healthy rule as text, e.g. "≥ 0.7"; empty without one. */
+  threshold: string;
+  /** "trace" for a whole-run score, "span" for one step's. */
+  scope: string;
+  spanId: string | null;
+  /** The step whose output the judge graded. */
+  outputSpanId: string | null;
+  evaluatorTraceId: string | null;
+  /** Epoch µs of the score write, for the evaluator trace's search window. */
+  scoredAtUs: number | null;
 }
+
+const textOrNull = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const negate = (v: boolean | null): boolean | null => (v === null ? null : !v);
 
 function formatValue(row: Record<string, unknown>): string {
   if (row.value_numeric !== null && row.value_numeric !== undefined && row.value_numeric !== "") {
@@ -49,17 +68,30 @@ function formatValue(row: Record<string, unknown>): string {
   return "—";
 }
 
-/** Every failure path must resolve to "no chips": this renders on every trace, LLM or not. */
+/** No `_llm_scores` stream yet (search code 20002) means nothing was scored, not a failed lookup. */
+function scoresStreamMissing(e: unknown): boolean {
+  return (e as { response?: { data?: { code?: number } } } | null)?.response?.data?.code === 20002;
+}
+
+/** A failed lookup resolves to no chips plus `failed`, so the caller can say so instead of "not scored". */
 export function useTraceScoreChips() {
   const store = useStore();
   const { executeQueryOnce } = useLLMStreamQuery();
   const chips = ref<TraceScoreChip[]>([]);
   const loading = ref(false);
+  const failed = ref(false);
+  let loadSeq = 0;
 
   async function load(scope: TraceScoreScope, targetId: string, startTimeUs: number) {
+    // A newer target owns the chips: an older answer landing late must not show on it.
+    const mine = ++loadSeq;
     chips.value = [];
+    failed.value = false;
     const orgId = store.state.selectedOrganization?.identifier ?? "";
-    if (!targetId || !orgId) return;
+    if (!targetId || !orgId) {
+      loading.value = false;
+      return;
+    }
 
     loading.value = true;
     try {
@@ -74,6 +106,7 @@ export function useTraceScoreChips() {
         ),
         queryClient.fetchQuery(scoreConfigsQuery(orgId)).catch(() => [] as ScoreConfig[]),
       ]);
+      if (mine !== loadSeq) return;
 
       const configById = new Map<string, ScoreConfig>();
       for (const config of configs) {
@@ -81,7 +114,7 @@ export function useTraceScoreChips() {
         if (id) configById.set(id, config);
       }
 
-      // An eval job score and a manual annotation are separate ledger entries, so keep the newest per scorer.
+      // An eval job score and a manual annotation are separate ledger entries, so keep the newest per scorer and target.
       const latestByScorer = new Map<
         string,
         { row: Record<string, unknown>; scoredAtUs: number }
@@ -89,14 +122,16 @@ export function useTraceScoreChips() {
       for (const row of (rows ?? []) as Record<string, unknown>[]) {
         const configId = String(row.score_config_id ?? "");
         const scorerKey = configId || String(row.scorer_id ?? "score");
+        const targetKey = `${textOrNull(row._target_scope) ?? ""}:${textOrNull(row.span_id) ?? ""}:${scorerKey}`;
         const scoredAtUs = Number(row._timestamp ?? row.timestamp ?? NaN);
-        const existing = latestByScorer.get(scorerKey);
+        const existing = latestByScorer.get(targetKey);
         if (!existing || (Number.isFinite(scoredAtUs) && scoredAtUs > existing.scoredAtUs)) {
-          latestByScorer.set(scorerKey, { row, scoredAtUs });
+          latestByScorer.set(targetKey, { row, scoredAtUs });
         }
       }
 
-      chips.value = Array.from(latestByScorer.entries()).map(([scorerKey, { row, scoredAtUs }]) => {
+      chips.value = Array.from(latestByScorer.values()).map(({ row, scoredAtUs }) => {
+        const scorerKey = String(row.score_config_id ?? "") || String(row.scorer_id ?? "score");
         const config = configById.get(scorerKey);
         return {
           key: scorerKey,
@@ -105,14 +140,23 @@ export function useTraceScoreChips() {
           description: config?.description || null,
           reasoning: (row.reasoning as string | null) || null,
           scoredAtMs: Number.isFinite(scoredAtUs) ? Math.floor(scoredAtUs / 1000) : null,
+          failing: config ? negate(scoreHealthy(config, row)) : null,
+          threshold: config ? String(thresholdForConfig(config).label) : "",
+          scope: textOrNull(row._target_scope) ?? textOrNull(row.target_scope) ?? "",
+          spanId: textOrNull(row.span_id),
+          outputSpanId: textOrNull(row.output_span_id),
+          evaluatorTraceId: textOrNull(row.evaluator_trace_id),
+          scoredAtUs: Number.isFinite(scoredAtUs) ? scoredAtUs : null,
         };
       });
-    } catch {
+    } catch (e) {
+      if (mine !== loadSeq) return;
       chips.value = [];
+      failed.value = !isCancelledRequest(e) && !scoresStreamMissing(e);
     } finally {
-      loading.value = false;
+      if (mine === loadSeq) loading.value = false;
     }
   }
 
-  return { chips, loading, load };
+  return { chips, loading, failed, load };
 }

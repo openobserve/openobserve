@@ -148,17 +148,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div
+          v-else-if="!items.length"
+          class="flex flex-1 items-center justify-center p-8"
+          data-test="ai-queue-workbench-empty-queue"
+        >
+          <OEmptyState
+            size="hero"
+            illustration="check"
+            :title="t('aiObservability.queues.detail.emptyTitle')"
+            :description="t('aiObservability.queues.detail.emptyBody')"
+          />
+        </div>
+
+        <div
           v-else-if="!currentItem"
-          class="text-text-secondary flex flex-1 flex-col items-center justify-center gap-2 p-8"
+          class="flex flex-1 items-center justify-center p-8"
           data-test="ai-queue-workbench-empty"
         >
-          <OIcon name="check-circle" class="text-status-success-text h-10 w-10" />
-          <span class="text-text-heading text-sm font-semibold">
-            {{ t("aiObservability.queues.workbench.allReviewedTitle") }}
-          </span>
-          <span class="text-center text-xs">
-            {{ t("aiObservability.queues.workbench.allReviewedBody") }}
-          </span>
+          <OEmptyState
+            size="hero"
+            illustration="check"
+            :title="t('aiObservability.queues.workbench.allReviewedTitle')"
+            :description="t('aiObservability.queues.workbench.allReviewedBody')"
+          />
         </div>
 
         <template v-else>
@@ -290,32 +302,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <span class="text-text-disabled text-sm font-normal">
                     ({{ currentCase.machineScores.length }})
                   </span>
-                  <span class="text-text-secondary text-2xs">
-                    {{ t("aiObservability.queues.workbench.systemScoresHint") }}
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary inline-flex"
+                    :aria-label="t('aiObservability.queues.workbench.systemScoresHint')"
+                    data-test="ai-queue-workbench-system-scores-hint"
+                  >
+                    <OIcon name="info-outline" size="sm" />
+                    <OTooltip
+                      :content="t('aiObservability.queues.workbench.systemScoresHint')"
+                      max-width="20rem"
+                    />
                   </span>
                 </span>
-                <div class="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
-                  <!-- Wrapper mode: a slot-less OTooltip anchors to its previous sibling, which here is only the value text. -->
-                  <OTooltip
+                <!-- Reasons read in place so the reviewer never leaves the item to see why a judge scored it. -->
+                <ODescriptionList dense label-width="narrow" class="max-h-40 overflow-y-auto">
+                  <ODescriptionItem
                     v-for="ms in currentCase.machineScores"
                     :key="ms.key"
-                    side="top"
-                    max-width="17.5rem"
-                    hoverable
-                    content-class="p-0!"
+                    :label="raw(ms.label)"
+                    :data-test="`ai-queue-workbench-system-score-${ms.label}`"
                   >
-                    <span
-                      class="border-border-default bg-surface-subtle rounded-default flex shrink-0 cursor-help items-center gap-1.5 border px-2 py-1"
-                      :data-test="`ai-queue-workbench-system-score-${ms.label}`"
-                    >
-                      <span class="text-text-secondary text-2xs font-mono">{{ ms.label }}</span>
-                      <span class="font-mono text-xs font-semibold">{{ ms.value }}</span>
-                    </span>
-                    <template #content>
-                      <TraceScoreDetail :chip="ms" class="w-58 px-3 py-2.25" />
+                    <template #label>
+                      <OTruncatedText class="font-mono">{{ ms.label }}</OTruncatedText>
                     </template>
-                  </OTooltip>
-                </div>
+                    <span class="flex min-w-0 items-baseline gap-2 text-xs">
+                      <span class="text-text-heading shrink-0 font-mono font-semibold">{{
+                        ms.value
+                      }}</span>
+                      <ClampedReason v-if="ms.reasoning" :text="ms.reasoning" class="flex-1" />
+                      <span v-else class="text-text-secondary italic">{{
+                        t("onlineEvals.traceScoreChip.noReasoning")
+                      }}</span>
+                    </span>
+                  </ODescriptionItem>
+                </ODescriptionList>
               </div>
 
               <div
@@ -323,19 +345,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 ref="contextContainer"
                 class="[&:fullscreen]:bg-surface-base flex shrink-0 flex-col gap-1.5 [&:fullscreen]:p-4"
               >
-                <button
-                  type="button"
-                  class="text-text-secondary hover:text-text-heading flex w-fit items-center gap-1 text-xs"
+                <OButton
+                  variant="ghost-muted"
+                  size="sm"
+                  :icon-left="contextExpanded ? 'expand-more' : 'chevron-right'"
+                  class="self-start"
                   data-test="ai-queue-workbench-context-toggle"
                   @click="contextExpanded = !contextExpanded"
                 >
-                  <OIcon :name="contextExpanded ? 'expand-more' : 'chevron-right'" size="sm" />
                   {{
                     contextExpanded
                       ? t("aiObservability.queues.workbench.hideContext")
                       : t("aiObservability.queues.workbench.showContext")
                   }}
-                </button>
+                </OButton>
                 <ReviewContentBox
                   v-if="contextExpanded"
                   :label="t('aiObservability.queues.workbench.retrievedContext')"
@@ -355,44 +378,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="ai-queue-workbench-scoring"
             >
               <div class="min-h-0 flex-1 overflow-y-auto p-4">
-                <div class="mb-4 flex flex-col gap-1">
-                  <span class="inline-flex items-center gap-2">
-                    <span class="text-text-heading text-base font-semibold">
-                      {{ t("aiObservability.queues.workbench.scoreTitle") }}
-                    </span>
-                    <span class="text-text-secondary text-xs">
-                      {{
-                        t("aiObservability.queues.workbench.dimensionsBound", {
-                          count: boundConfigs.length,
-                        })
-                      }}
-                    </span>
+                <div class="mb-4 flex items-center gap-2">
+                  <span class="text-text-heading text-base font-semibold">
+                    {{ t("aiObservability.queues.workbench.scoreTitle") }}
                   </span>
-                  <span class="text-text-secondary text-2xs">
-                    {{ t("aiObservability.queues.workbench.appendOnlyNote") }}
+                  <span class="text-text-secondary text-xs">
+                    {{
+                      t("aiObservability.queues.workbench.dimensionsBound", {
+                        count: boundConfigs.length,
+                      })
+                    }}
+                  </span>
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary inline-flex"
+                    :aria-label="t('aiObservability.queues.workbench.appendOnlyNote')"
+                    data-test="ai-queue-workbench-append-only-hint"
+                  >
+                    <OIcon name="info-outline" size="sm" />
+                    <OTooltip
+                      :content="t('aiObservability.queues.workbench.appendOnlyNote')"
+                      max-width="20rem"
+                    />
                   </span>
                 </div>
                 <div class="flex flex-col gap-4">
-                  <div
+                  <OFormSection
                     v-for="cfg in boundConfigs"
                     :key="cfg.scoreConfigId"
-                    class="bg-surface-panel border-border-default rounded-surface flex flex-col gap-2.5 border p-3"
+                    :title="raw(cfg.name)"
                     :data-test="`ai-queue-workbench-score-${cfg.scoreConfigId}`"
                   >
-                    <div class="flex items-center justify-between gap-2">
-                      <span
-                        class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-                      >
-                        {{ cfg.name }}
-                      </span>
+                    <template v-if="draft[cfg.scoreConfigId] !== undefined" #actions>
                       <OIcon
-                        v-if="draft[cfg.scoreConfigId] !== undefined"
                         name="check-circle"
                         size="sm"
                         class="text-status-success-text shrink-0"
                         :data-test="`ai-queue-workbench-scored-${cfg.scoreConfigId}`"
                       />
-                    </div>
+                    </template>
 
                     <!-- numeric → slider -->
                     <div v-if="cfg.dataType === 'numeric'" class="flex flex-col gap-1">
@@ -459,28 +484,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <ORadio value="true" :label="t('aiObservability.queues.workbench.true')" />
                       <ORadio value="false" :label="t('aiObservability.queues.workbench.false')" />
                     </ORadioGroup>
-                  </div>
+                  </OFormSection>
 
                   <!-- Comment (optional) -->
-                  <div class="flex flex-col gap-1.5">
-                    <span class="inline-flex items-center gap-1">
-                      <span
-                        class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-                      >
-                        {{ t("aiObservability.queues.workbench.commentLabel") }}
-                      </span>
-                      <span class="text-text-secondary text-2xs font-normal">{{
-                        t("common.optional")
-                      }}</span>
-                    </span>
-                    <OTextarea
-                      v-model="comment"
-                      :placeholder="t('aiObservability.queues.workbench.commentPlaceholder')"
-                      :rows="3"
-                      data-test="ai-queue-workbench-comment"
-                      @update:model-value="currentSubmissionId = null"
-                    />
-                  </div>
+                  <OTextarea
+                    v-model="comment"
+                    :label="t('aiObservability.queues.workbench.commentLabel')"
+                    :placeholder="t('aiObservability.queues.workbench.commentPlaceholder')"
+                    :rows="3"
+                    data-test="ai-queue-workbench-comment"
+                    @update:model-value="currentSubmissionId = null"
+                  />
 
                   <!-- Other reviewers' scores — collapsed by default so the
                        reviewer forms their own view first (peer scores anchor).
@@ -490,21 +504,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="flex flex-col gap-2"
                     data-test="ai-queue-workbench-prior"
                   >
-                    <button
-                      type="button"
-                      class="text-text-secondary hover:text-text-heading flex items-center gap-1 text-xs font-semibold"
+                    <OButton
+                      variant="ghost-muted"
+                      size="sm"
+                      :icon-left="priorExpanded ? 'expand-more' : 'chevron-right'"
+                      class="self-start"
                       data-test="ai-queue-workbench-prior-toggle"
                       @click="priorExpanded = !priorExpanded"
                     >
-                      <OIcon :name="priorExpanded ? 'expand-more' : 'chevron-right'" size="sm" />
                       {{ t("aiObservability.queues.workbench.priorScores") }}
                       <span class="text-text-disabled font-normal"
                         >({{ currentCase.priorAnnotations.length }})</span
                       >
-                    </button>
-                    <span v-if="!priorExpanded" class="text-text-secondary text-2xs ps-5">
-                      {{ t("aiObservability.queues.workbench.priorScoresHint") }}
-                    </span>
+                      <OTooltip
+                        v-if="!priorExpanded"
+                        side="top"
+                        :content="t('aiObservability.queues.workbench.priorScoresHint')"
+                      />
+                    </OButton>
 
                     <div
                       v-for="(a, ai) in currentCase.priorAnnotations"
@@ -513,11 +530,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="border-border-default bg-surface-base rounded-surface flex flex-col gap-1.5 border px-3 py-2.5"
                     >
                       <div class="flex items-center gap-2">
-                        <span
-                          class="bg-primary/15 text-text-body text-2xs flex h-5 w-5 items-center justify-center rounded-full font-bold"
-                        >
-                          {{ a.initials }}
-                        </span>
+                        <OAvatar :value="a.reviewer" size="sm" :tooltip="false" />
                         <span class="text-sm font-medium">{{ a.reviewer }}</span>
                         <span class="text-text-secondary text-2xs ms-auto">{{ a.time }}</span>
                       </div>
@@ -633,43 +646,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click:secondary="distillOpen = false"
     >
       <div class="flex flex-col gap-4">
-        <span class="text-text-secondary text-xs">
-          {{ t("aiObservability.queues.workbench.distill.hint") }}
-        </span>
+        <OSelect
+          :model-value="distillDatasetId"
+          :options="datasetOptions"
+          label-key="label"
+          value-key="value"
+          :label="t('aiObservability.queues.workbench.distill.datasetLabel')"
+          required
+          :loading="datasetsLoading"
+          :placeholder="t('aiObservability.queues.workbench.distill.datasetPlaceholder')"
+          :help-text="
+            !datasetsLoading && !datasetOptions.length
+              ? t('aiObservability.queues.workbench.distill.noDatasets')
+              : undefined
+          "
+          class="w-full"
+          data-test="ai-queue-workbench-distill-dataset"
+          @update:model-value="(v: unknown) => (distillDatasetId = v ? String(v) : '')"
+        />
 
         <div class="flex flex-col gap-1.5">
-          <span class="o-input-label text-compact text-input-label-text leading-tight font-medium">
-            {{ t("aiObservability.queues.workbench.distill.datasetLabel") }}
-          </span>
-          <OSelect
-            :model-value="distillDatasetId"
-            :options="datasetOptions"
-            label-key="label"
-            value-key="value"
-            :loading="datasetsLoading"
-            :placeholder="t('aiObservability.queues.workbench.distill.datasetPlaceholder')"
-            class="w-full"
-            data-test="ai-queue-workbench-distill-dataset"
-            @update:model-value="(v: unknown) => (distillDatasetId = v ? String(v) : '')"
-          />
-          <span
-            v-if="!datasetsLoading && !datasetOptions.length"
-            class="text-text-secondary text-2xs"
-          >
-            {{ t("aiObservability.queues.workbench.distill.noDatasets") }}
-          </span>
-        </div>
-
-        <div class="flex flex-col gap-1.5">
-          <span class="o-input-label text-compact text-input-label-text leading-tight font-medium">
-            {{ t("aiObservability.queues.workbench.distill.expectedLabel") }}
-          </span>
           <OTextarea
             v-model="distillExpected"
+            :label="t('aiObservability.queues.workbench.distill.expectedLabel')"
+            required
             :placeholder="t('aiObservability.queues.workbench.distill.expectedPlaceholder')"
             :rows="6"
             data-test="ai-queue-workbench-distill-expected"
-          />
+          >
+            <template #tooltip>
+              <OTooltip
+                :content="t('aiObservability.queues.workbench.distill.hint')"
+                max-width="20rem"
+              />
+            </template>
+          </OTextarea>
           <OButton
             v-if="currentCase.output"
             variant="ghost"
@@ -682,19 +693,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </div>
 
-        <div class="flex flex-col gap-1.5">
-          <span class="inline-flex items-center gap-1">
-            <span
-              class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-            >
-              {{ t("aiObservability.datasets.create.tagsLabel") }}
-            </span>
-            <span class="text-text-secondary text-2xs font-normal">
-              {{ t("common.optional") }}
-            </span>
-          </span>
+        <div class="flex flex-col gap-1">
+          <label
+            :id="distillTagsLabelId"
+            class="text-compact text-input-label-text leading-tight font-medium"
+            >{{ t("aiObservability.datasets.create.tagsLabel") }}</label
+          >
           <OTagInput
             v-model="distillTags"
+            :aria-labelledby="distillTagsLabelId"
             :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
             data-test="ai-queue-workbench-distill-tags"
           />
@@ -705,7 +712,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useId } from "vue";
 import { formatDistanceToNowStrict } from "date-fns";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
@@ -714,6 +721,7 @@ import useSmartBack from "@/composables/useSmartBack";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
@@ -727,7 +735,11 @@ import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OTagInput from "@/lib/forms/TagInput/OTagInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import TraceScoreDetail from "@/enterprise/components/onlineEvals/TraceScoreDetail.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import OAvatar from "@/lib/core/Avatar/OAvatar.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
+import ClampedReason from "@/enterprise/components/onlineEvals/ClampedReason.vue";
 import type { TraceScoreChip } from "@/enterprise/components/onlineEvals/composables/useTraceScoreChips";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -967,12 +979,6 @@ function displayScoreValue(value: number | string | boolean | null): string {
   return typeof value === "number" ? String(Number(value.toFixed(4))) : String(value);
 }
 
-function reviewerInitials(reviewer: string): string {
-  const name = reviewer.split("@")[0];
-  const parts = name.split(/[._\-\s]+/).filter(Boolean);
-  return (parts.length > 1 ? `${parts[0][0]}${parts[1][0]}` : name.slice(0, 2)).toUpperCase();
-}
-
 function relativeReviewTime(timestampMicros: number): string {
   if (!timestampMicros) return "";
   return formatDistanceToNowStrict(new Date(timestampMicros / 1_000), { addSuffix: true });
@@ -1001,12 +1007,18 @@ const currentCase = computed(() => ({
     description: score.sourceType.replaceAll("_", " ") || null,
     reasoning: score.reasoning,
     scoredAtMs: score.timestamp ? Math.floor(score.timestamp / 1000) : null,
+    failing: null,
+    threshold: "",
+    scope: "trace",
+    spanId: null,
+    outputSpanId: null,
+    evaluatorTraceId: null,
+    scoredAtUs: score.timestamp ?? null,
   })),
   priorAnnotations: currentReviews.value.map((review) => {
     const reviewer = review.reviewer || "Unknown reviewer";
     return {
       reviewer,
-      initials: reviewerInitials(reviewer),
       time: relativeReviewTime(review.submittedAt),
       scores: review.scores.map((score) => ({
         name: score.name,
@@ -1154,6 +1166,7 @@ const distilling = ref(false);
 const distillDatasetId = ref("");
 const distillExpected = ref("");
 const distillTags = ref<string[]>([]);
+const distillTagsLabelId = useId();
 const datasets = ref<{ id: string; name: string }[]>([]);
 const datasetsLoading = ref(false);
 
