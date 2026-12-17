@@ -251,25 +251,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ raw(preview.pipeline.not_offered) }}
             </OBanner>
-            <template v-else-if="preview.pipeline.kept_condition || preview.pipeline.auto">
+            <template v-else>
               <OBanner
                 v-if="preview.pipeline.auto"
                 variant="info"
                 dense
                 data-test="telemetry-advisor-rule-pipeline-auto"
               >
-                {{
-                  preview.pipeline.auto.action === "create"
-                    ? t("telemetryAdvisor.rule.pipelineCreate", {
-                        name: raw(preview.pipeline.auto.pipeline_name),
-                      })
-                    : t("telemetryAdvisor.rule.pipelineExtend", {
-                        name: raw(preview.pipeline.auto.pipeline_name),
-                      })
-                }}
+                {{ autoBanner }}
               </OBanner>
               <OText v-if="preview.pipeline.auto" variant="body" as="p">{{
-                t("telemetryAdvisor.rule.pipelineAutoNote")
+                target.kind === "field"
+                  ? t("telemetryAdvisor.rule.pipelineAutoNoteField")
+                  : t("telemetryAdvisor.rule.pipelineAutoNote")
               }}</OText>
               <template v-else>
                 <OText
@@ -280,7 +274,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   {{ raw(preview.pipeline.auto_blocked) }}
                 </OText>
-                <OText variant="body" as="p">{{ t("telemetryAdvisor.rule.pipelineNote") }}</OText>
+                <OText variant="body" as="p">{{
+                  target.kind === "field"
+                    ? t("telemetryAdvisor.rule.vrlNote")
+                    : t("telemetryAdvisor.rule.pipelineNote")
+                }}</OText>
               </template>
               <OTable
                 v-if="keptTerms.length"
@@ -292,10 +290,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :show-global-filter="false"
                 data-test="telemetry-advisor-rule-kept"
               />
-            </template>
-            <template v-else-if="preview.pipeline.vrl">
-              <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.vrlNote") }}</OText>
               <OCodeBlock
+                v-if="preview.pipeline.vrl"
                 :code="preview.pipeline.vrl"
                 copyable
                 data-test="telemetry-advisor-rule-vrl"
@@ -616,6 +612,22 @@ const writes = computed<"fleet" | "pipeline" | "manual">(() => {
   if (path.value === "collector_manual" && fleetReady.value) return "fleet";
   if (path.value === "pipeline_manual" && preview.value?.pipeline.auto) return "pipeline";
   return "manual";
+});
+const autoBanner = computed(() => {
+  const auto = preview.value?.pipeline.auto;
+  if (!auto) return null;
+  const params = {
+    name: raw(auto.pipeline_name),
+    function: raw(auto.function_name ?? ""),
+  };
+  if (auto.function_name) {
+    return auto.action === "create"
+      ? t("telemetryAdvisor.rule.pipelineCreateField", params)
+      : t("telemetryAdvisor.rule.pipelineExtendField", params);
+  }
+  return auto.action === "create"
+    ? t("telemetryAdvisor.rule.pipelineCreate", params)
+    : t("telemetryAdvisor.rule.pipelineExtend", params);
 });
 const primaryLabel = computed(() => {
   const auto = preview.value?.pipeline.auto;

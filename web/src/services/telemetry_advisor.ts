@@ -377,6 +377,8 @@ export interface PipelinePlan {
   action: "create" | "extend";
   pipeline_id: string | null;
   pipeline_name: string;
+  /** The function a field rule's line goes into, which the pipeline runs. */
+  function_name: string | null;
 }
 
 export interface PipelineView {

@@ -42240,6 +42240,8 @@
       "lastRun": "Ostatnie uruchomienie zakończyło się {time}, trwało {took} i objęło {covered} z {total} strumieni.",
       "storedNote": "Wyniki są przechowywane we własnych strumieniach tej organizacji. Doradca nie wysyła powiadomień i sam niczego nie zmienia.",
       "rulesHeading": "Jak powstają ustalenia",
+      "patternRuleLabel": "Wzorzec logów",
+      "patternRule": "Logi. 20 największych grup w próbkowanym polu wyszukiwania pełnotekstowego zawierającym najwięcej tekstu. Wyświetlane, gdy jego warunek pasuje do wszystkich jego własnych próbkowanych wierszy, a inne wiersze stanowią co najwyżej 5% jego dopasowań",
       "rulesNote": "Te reguły są takie same dla każdej organizacji. Jeśli jedno ustalenie nie pasuje do Twojego przypadku, zignoruj to ustalenie."
     },
     "rule": {
@@ -42336,6 +42338,9 @@
       "pipelineCreate": "Advisor tworzy potok czasu rzeczywistego {name} w tym strumieniu, aby odrzucić te wiersze. Zajmuje jedyny slot potoku tego strumienia.",
       "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}, który odrzuca te wiersze.",
       "pipelineAutoNote": "Advisor sam zapisuje ten warunek: zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineCreateField": "Advisor zapisuje funkcję {function}, która usuwa to pole, a następnie tworzy potok w czasie rzeczywistym {name} w tym strumieniu, aby ją uruchomić. Zajmuje jedyny slot potoku tego strumienia.",
+      "pipelineExtendField": "Advisor usuwa to pole w swojej funkcji {function}, uruchamianej przez swój potok {name}.",
+      "pipelineAutoNoteField": "Advisor sam zapisuje tę funkcję: usuwa pole z każdego rekordu. Pozyskiwanie danych jest nadal rozliczane.",
       "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
       "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane"
     },

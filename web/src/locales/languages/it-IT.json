@@ -42240,6 +42240,8 @@
       "lastRun": "Ultima esecuzione terminata {time}, durata {took}, ha coperto {covered} stream su {total}.",
       "storedNote": "I risultati sono archiviati negli stream della stessa organizzazione. L'Advisor non invia notifiche e non modifica nulla da solo.",
       "rulesHeading": "Come vengono determinati i rilevamenti",
+      "patternRuleLabel": "Pattern di log",
+      "patternRule": "Log. I 20 gruppi più grandi nel campo di ricerca full-text campionato che contiene più testo. Elencato quando la sua condizione corrisponde a tutte le sue righe campionate e le altre righe costituiscono al massimo il 5% delle sue corrispondenze",
       "rulesNote": "Queste regole sono le stesse per ogni organizzazione. Se un rilevamento non si adatta al tuo caso, ignorarlo."
     },
     "rule": {
@@ -42336,6 +42338,9 @@
       "pipelineCreate": "L'Advisor crea la pipeline in tempo reale {name} su questo stream per scartare queste righe. Occupa l'unico slot pipeline dello stream.",
       "pipelineExtend": "L'Advisor aggiunge questa regola alla sua pipeline {name}, che scarta queste righe.",
       "pipelineAutoNote": "L'Advisor scrive questa condizione autonomamente: mantiene un record quando uno qualsiasi di questi termini è vero. L'ingestione è comunque conteggiata.",
+      "pipelineCreateField": "L'Advisor salva la funzione {function}, che elimina questo campo, quindi crea la pipeline in tempo reale {name} su questo stream per eseguirla. Occupa l'unico slot pipeline dello stream.",
+      "pipelineExtendField": "L'Advisor elimina questo campo nella sua funzione {function}, eseguita dalla sua pipeline {name}.",
+      "pipelineAutoNoteField": "L'Advisor scrive questa funzione autonomamente: elimina il campo da ogni record. L'ingestione viene comunque conteggiata.",
       "draftSaved": "Salvata come bozza Fleet e monitorata in Applicate. Pubblica e distribuisci in Fleet.",
       "pipelineSaved": "La pipeline è salvata e la regola è monitorata in Applicate"
     },

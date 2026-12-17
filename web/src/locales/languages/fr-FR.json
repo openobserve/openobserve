@@ -42240,6 +42240,8 @@
       "lastRun": "Dernière exécution terminée {time}, a duré {took}, a couvert {covered} flux sur {total}.",
       "storedNote": "Les résultats sont stockés dans les flux propres à cette organisation. L'Advisor n'envoie aucune notification et ne modifie rien de lui-même.",
       "rulesHeading": "Comment les constats sont déterminés",
+      "patternRuleLabel": "Motif de journal",
+      "patternRule": "Logs. Les 20 plus grands groupes du champ de recherche en texte intégral échantillonné contenant le plus de texte. Répertorié lorsque sa condition correspond à toutes ses propres lignes échantillonnées et que les autres lignes représentent au plus 5 % de ses correspondances",
       "rulesNote": "Ces règles sont identiques pour toutes les organisations. Si un constat ne correspond pas à votre cas, ignorez ce constat."
     },
     "rule": {
@@ -42336,6 +42338,9 @@
       "pipelineCreate": "Le Conseiller crée le pipeline temps réel {name} sur ce flux pour supprimer ces lignes. Il occupe le seul emplacement de pipeline du flux.",
       "pipelineExtend": "Le Conseiller ajoute cette règle à son pipeline {name}, qui supprime ces lignes.",
       "pipelineAutoNote": "Le Conseiller écrit lui-même cette condition : elle conserve un enregistrement lorsqu'un de ces termes est vrai. L'ingestion est toujours comptabilisée.",
+      "pipelineCreateField": "Le Conseiller enregistre la fonction {function}, qui supprime ce champ, puis crée le pipeline en temps réel {name} sur ce flux pour l'exécuter. Il occupe l'unique emplacement de pipeline du flux.",
+      "pipelineExtendField": "Le Conseiller supprime ce champ dans sa fonction {function}, exécutée par son pipeline {name}.",
+      "pipelineAutoNoteField": "Le Conseiller écrit lui-même cette fonction : elle supprime le champ de chaque enregistrement. L'ingestion reste mesurée.",
       "draftSaved": "Enregistré comme brouillon Fleet et suivi dans Appliquées. Publiez-le et déployez-le dans Fleet.",
       "pipelineSaved": "Le pipeline est enregistré et la règle est suivie dans Appliquées"
     },
