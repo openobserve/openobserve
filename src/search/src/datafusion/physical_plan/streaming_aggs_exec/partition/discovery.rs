@@ -46,7 +46,7 @@ pub async fn discover_cache_files(
     query_end: i64,
     query_interval: Interval,
 ) -> Vec<CacheEntry> {
-    // The disk cache places keys under its bucket prefix and spreads them over its multi dirs.
+    // The disk cache places keys under its bucket prefix, not directly under data_cache_dir.
     let prefix = format!("{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}");
     let entries = disk::scan_keys(&prefix, "arrow")
         .await
@@ -60,15 +60,8 @@ pub async fn discover_cache_files(
             parse_cache_file_name(cache_file_path, name)
         })
         .filter(|entry| entry.is_within(query_start, query_end, query_interval))
-        .filter(|entry| is_readable(&entry.file_path))
         .collect();
     select_disjoint_cache_entries(entries)
-}
-
-/// Reads resolve a key to one multi dir by hash, so a file left in another dir after the dirs
-/// changed is found by the scan but cannot be read.
-fn is_readable(key: &str) -> bool {
-    disk::get_file_path(key).is_some_and(|path| std::path::Path::new(&path).is_file())
 }
 
 fn select_disjoint_cache_entries(mut cache_entries: Vec<CacheEntry>) -> Vec<CacheEntry> {
@@ -275,19 +268,5 @@ mod tests {
             found,
             [format!("{STREAMING_AGGS_CACHE_DIR}/{dir}/{}", names[0])]
         );
-    }
-
-    #[test]
-    fn test_only_a_file_at_the_read_path_is_readable() {
-        let key = format!("{STREAMING_AGGS_CACHE_DIR}/org_a/logs/s/readable/0_1.arrow");
-        let path = disk::get_file_path(&key).unwrap();
-
-        assert!(!is_readable(&key));
-        std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
-        std::fs::write(&path, b"x").unwrap();
-        let readable = is_readable(&key);
-        _ = std::fs::remove_file(&path);
-
-        assert!(readable);
     }
 }
