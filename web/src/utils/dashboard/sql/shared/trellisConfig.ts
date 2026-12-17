@@ -135,6 +135,20 @@ const hideEmptyCellAxis = (axis: TrellisValueAxis) => {
   hideEmptyCellGridlines(axis);
 };
 
+// A raised cell axis's gridlines, drawn under the series on its ticks by alignTicks. Fixed bounds
+// keep this data-less scale drawn; with no type, the value-axis passes (log, hard range) skip it.
+const gridlineAxis = (splitLine: TrellisValueAxis["splitLine"], gridIndex: number) => ({
+  gridIndex,
+  alignTicks: true,
+  min: 0,
+  max: 1,
+  axisLine: { show: false },
+  axisTick: { show: false },
+  axisLabel: { show: false },
+  axisPointer: { show: false },
+  splitLine,
+});
+
 // The span a cell's time axis draws: its pinned bounds, else its series' first and last times.
 const timeAxisExtent = (axis: any, series: any[]): [number, number] => {
   let [lo, hi] = [Infinity, -Infinity];
@@ -405,6 +419,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
     const panelHeight = gridData.panelHeight ?? 0;
     const inside = fit === "inside";
     const axes: TrellisValueAxis[] = options.yAxis;
+    const gridlineAxes: ReturnType<typeof gridlineAxis>[] = [];
     axes.forEach((it, index) => {
       const extent = trellisCellExtent(options.series, "yAxisIndex", index);
       fitTrellisCellAxis(it, panelSchema.config, extent);
@@ -439,13 +454,16 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       it.nameTextStyle = { ...it.nameTextStyle, fontSize: 12 };
       if (!showAxisName) it.name = "";
       if (!extent) hideEmptyCellAxis(it);
-      // Solid bars would cover labels drawn inside them, so the axis goes above the series, its labels
-      // haloed in the panel's colour to read over any bar.
+      // Solid bars would cover labels drawn inside them, so the axis goes above the series with haloed
+      // labels. Its gridlines would rise with it, as ECharts draws them on the axis's layer.
       if (inside && panelSchema.type === "bar") {
+        gridlineAxes.push(gridlineAxis(it.splitLine, index));
+        it.splitLine = { ...it.splitLine, show: false };
         it.zlevel = SERIES_ZLEVEL + 1;
         Object.assign(it.axisLabel, { textBorderColor: chartBg(), textBorderWidth: 3 });
       }
     });
+    options.yAxis.push(...gridlineAxes);
   };
 
   /**

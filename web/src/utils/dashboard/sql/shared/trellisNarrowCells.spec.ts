@@ -152,6 +152,7 @@ const timePanel = async (
     width = 650,
     columns = 8,
     mode = "independent",
+    config = {},
   }: {
     custom?: boolean;
     rotate?: number;
@@ -159,6 +160,7 @@ const timePanel = async (
     width?: number;
     columns?: number;
     mode?: string;
+    config?: Record<string, unknown>;
   } = {},
 ) => {
   const keys = Array.from({ length: 15 }, (_, i) =>
@@ -207,6 +209,7 @@ const timePanel = async (
     config: {
       axis_label_rotate: rotate,
       trellis: { layout: "custom", num_of_columns: columns, y_axis_mode: mode },
+      ...config,
     },
   };
   const style = { height: "130px" };
@@ -263,6 +266,47 @@ const drawPanel = ({ options, width, height }: { options: any; width: number; he
     });
   chart.dispose();
   return { plots, texts };
+};
+
+// Per cell, in paint order: the lines across its plot, its bars and the labels inside it, and the y of
+// each tick its own value axis draws.
+const paintOrder = ({
+  options,
+  width,
+  height,
+}: {
+  options: any;
+  width: number;
+  height: number;
+}) => {
+  const chart = echarts.init(null as any, null, { renderer: "svg", ssr: true, width, height });
+  chart.setOption(options);
+  const model = (chart as any).getModel();
+  const cells = options.grid.map((_: unknown, i: number) => {
+    const axis = model.getComponent("yAxis", i).axis;
+    return {
+      cell: i,
+      plot: model.getComponent("grid", i).coordinateSystem.getRect(),
+      ticks: axis.getTicksCoords().map((tick: any) => axis.toGlobalCoord(tick.coord)),
+      gridlines: [] as { order: number; y: number }[],
+      bars: [] as number[],
+      labels: [] as number[],
+    };
+  });
+  const list = (chart as any).getZr().storage.getDisplayList(true);
+  list.forEach((el: any, order: number) => {
+    const rect = el.getBoundingRect().clone();
+    rect.applyTransform(el.getComputedTransform());
+    const [x, y] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    const cell = cells.find(({ plot }: any) => x >= plot.x && x <= plot.x + plot.width);
+    if (!cell || y < cell.plot.y - 0.5 || y > cell.plot.y + cell.plot.height + 0.5) return;
+    if (el.type === "line" && el.shape.y1 === el.shape.y2 && rect.width >= cell.plot.width - 1) {
+      cell.gridlines.push({ order, y: el.shape.y1 });
+    } else if (el.type === "rect") cell.bars.push(order);
+    else if (el.type === "tspan" && el.style.text) cell.labels.push(order);
+  });
+  chart.dispose();
+  return cells;
 };
 
 // The x labels under the cells, each with the cell whose plot holds its centre.
@@ -366,18 +410,34 @@ describe("independent trellis cells too narrow for full value labels", () => {
     },
   );
 
-  it.each(narrow)(
-    "%s: bar value labels inside the plot draw above the bars",
-    (_n, width, columns) => {
-      const trellis = { layout: "custom", num_of_columns: columns, y_axis_mode: "independent" };
-      const bars = render(width, trellis, {}, SERIES, "bar");
-      const topSeries = Math.max(...bars.series.map((series: any) => series.zlevel));
-      bars.yAxis.forEach((axis: any, index: number) => {
-        expect(axis.axisLabel.inside, SERIES[index][0]).toBe(true);
-        expect(axis.zlevel, SERIES[index][0]).toBeGreaterThan(topSeries);
-        expect(axis.axisLabel.textBorderColor, SERIES[index][0]).toBe(chartBg());
+  it.each(
+    narrow.flatMap(([name, width, columns]) =>
+      [{}, { y_axis_scale: "log" }, { y_axis_hard_min: 5 }].map(
+        (config) => [`${name}, ${JSON.stringify(config)}`, width, columns, config] as const,
+      ),
+    ),
+  )(
+    "%s: bar value labels inside the plot draw above the bars, their gridlines below them",
+    async (_n, width, columns, config) => {
+      const barPanel = await timePanel("bar", { width, columns, config });
+      // A log scale drops the negative-only cell's bars.
+      const drawn = paintOrder(barPanel).filter(({ bars }: any) => bars.length);
+      expect(drawn.length).toBeGreaterThan(barPanel.options.grid.length / 2);
+      drawn.forEach(({ cell, gridlines, bars, labels, ticks }: any) => {
+        expect(labels.length, `cell ${cell}`).toBeGreaterThan(0);
+        const lastGridline = Math.max(...gridlines.map(({ order }: any) => order));
+        expect(lastGridline, `cell ${cell}`).toBeLessThan(Math.min(...bars));
+        expect(Math.max(...bars), `cell ${cell}`).toBeLessThan(Math.min(...labels));
+        for (const tick of ticks) {
+          const nearest = Math.min(...gridlines.map(({ y }: any) => Math.abs(y - tick)));
+          expect(nearest, `cell ${cell}, tick at ${tick}`).toBeLessThanOrEqual(1);
+        }
       });
-      const lines = render(width, trellis);
+      barPanel.options.yAxis
+        .slice(0, barPanel.options.grid.length)
+        .forEach((axis: any) => expect(axis.axisLabel.textBorderColor).toBe(chartBg()));
+      const lines = (await timePanel("line", { width, columns })).options;
+      expect(lines.yAxis).toHaveLength(lines.grid.length);
       lines.yAxis.forEach((axis: any) => {
         expect(axis.zlevel).toBeUndefined();
         expect(axis.axisLabel.textBorderColor).toBeUndefined();
