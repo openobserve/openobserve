@@ -23,14 +23,6 @@
         @row-click="(row: any) => $emit('view', row)"
       >
         <template #toolbar>
-          <OSearchInput
-            :model-value="search"
-            class="min-w-0 flex-1 md:min-w-48"
-            :placeholder="t('onlineEvals.scorer.searchPlaceholder')"
-            data-test="scorer-list-search-input"
-            clearable
-            @update:model-value="$emit('update:search', $event as string)"
-          />
           <OStatStrip
             v-if="loading || search || typeCounts.total > 0"
             :items="summaryStats"
@@ -44,22 +36,36 @@
             data-test="scorer-list-summary"
             @update:selected-keys="typeFilters = $event as ScorerType[]"
           />
+          <OSearchInput
+            :model-value="search"
+            class="min-w-0 flex-1 md:min-w-48"
+            :placeholder="t('onlineEvals.scorer.searchPlaceholder')"
+            data-test="scorer-list-search-input"
+            clearable
+            @update:model-value="$emit('update:search', $event as string)"
+          />
         </template>
 
         <template #toolbar-trailing>
-          <ORefreshButton
-            layout="inline"
-            variant="outline"
+          <AiRefreshControls
+            data-test="scorer-list"
+            :is-loading="refreshing || loading"
             :last-run-at="lastRunAt"
-            :loading="refreshing || loading"
             shortcut-id="scorersRefresh"
-            data-test="scorer-list-refresh-btn"
-            @click="emit('refresh')"
+            @refresh="emit('refresh')"
+            @cancel="emit('cancel')"
           />
         </template>
 
         <template #empty>
           <div class="flex items-center justify-center py-8">
+            <OEmptyState
+              v-if="cancelled"
+              size="hero"
+              preset="page-cancelled"
+              data-test="scorer-cancelled"
+              @action="emit('refresh')"
+            />
             <!-- Special-case empty: the org has no LLM providers yet. LLM Judge
                  scorers (the most common type) can't be created without one, so
                  we surface a dedicated provider-onboarding card. Rendered inside
@@ -68,7 +74,7 @@
                  state and the Eval Jobs / Score Configs list pages. Reuses the
                  shared `no-llm-providers` preset with scorer-specific copy. -->
             <OEmptyState
-              v-if="showNoProvidersState"
+              v-else-if="showNoProvidersState"
               size="hero"
               preset="no-llm-providers"
               :title="t('onlineEvals.scorer.noProviders.title')"
@@ -148,30 +154,36 @@
               data-row-action="edit"
               variant="ghost"
               size="icon-sm"
-              :title="t('onlineEvals.actions.edit')"
+              :aria-label="t('onlineEvals.actions.edit')"
               icon-left="edit"
               class="max-md:hidden"
               @click.stop="$emit('edit', row)"
-            />
+            >
+              <OTooltip side="bottom" :content="t('onlineEvals.actions.edit')" />
+            </OButton>
             <OButton
               :data-test="`scorer-list-${row.name}-export-btn`"
               variant="ghost"
               size="icon-sm"
-              :title="t('onlineEvals.actions.export')"
+              :aria-label="t('onlineEvals.actions.export')"
               icon-left="download"
               class="max-md:hidden"
               @click.stop="$emit('export', row)"
-            />
+            >
+              <OTooltip side="bottom" :content="t('onlineEvals.actions.export')" />
+            </OButton>
             <OButton
               :data-test="`scorer-list-${row.name}-delete-btn`"
               data-row-action="delete"
               variant="ghost-destructive"
               size="icon-sm"
-              :title="t('onlineEvals.actions.delete')"
+              :aria-label="t('onlineEvals.actions.delete')"
               icon-left="delete"
               class="max-md:hidden"
               @click.stop="$emit('delete', row)"
-            />
+            >
+              <OTooltip side="bottom" :content="t('onlineEvals.actions.delete')" />
+            </OButton>
             <ODropdown side="bottom" align="end">
               <template #trigger>
                 <OButton
@@ -218,12 +230,13 @@
 </template>
 
 <script setup lang="ts">
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { computed, ref } from "vue";
 import { useI18nTyped, raw } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -257,6 +270,8 @@ const props = defineProps<{
   providers: Provider[];
   search: string;
   loading?: boolean;
+  /** A Cancel cut the first load short, so the empty list is not "none yet". */
+  cancelled?: boolean;
   forbidden?: ForbiddenState;
   /** Epoch-ms of the last list read, for the refresh button's age label. */
   lastRunAt?: number | null;
@@ -277,6 +292,7 @@ const emit = defineEmits<{
   (e: "export-bulk", ids: string[]): void;
   (e: "add-provider"): void;
   (e: "refresh"): void;
+  (e: "cancel"): void;
 }>();
 
 const { t } = useI18nTyped();
@@ -306,6 +322,7 @@ const columns = computed(() =>
       accessorKey: "name",
       sortable: true,
       size: COL.name,
+      minSize: 160,
       // `flex` (not `autoWidth`): fills leftover width on load AND stays
       // resizable — matches Dashboards/AlertList; `autoWidth` has no resize grip.
       meta: { align: "left", flex: true },
@@ -323,7 +340,7 @@ const columns = computed(() =>
       header: t("onlineEvals.scorer.columns.produces"),
       accessorFn: (row: Scorer) => producesLabel(row),
       sortable: true,
-      size: COL.template,
+      size: 140,
       meta: { align: "left" },
     },
     {

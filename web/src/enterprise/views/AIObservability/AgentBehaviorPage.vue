@@ -18,13 +18,14 @@
   <AiPageShell
     data-test="ai-agent-behavior"
     :title="t('aiObservability.nav.agentBehavior')"
-    :subtitle="t('aiObservability.subtitle.agentBehavior')"
     icon="troubleshoot"
     :date-state="dateState"
     :last-run-at="behaviorLastRunAt"
     :is-loading="isLoading"
+    :view-key="[filterMode, effectiveStream, agentFilter, panelScope.env, panelScope.version]"
     @date-change="onDateChange"
     @refresh="refresh"
+    @cancel="cancel"
   >
     <!-- Scope control — same Stream/Agent pattern as Agent Graph, so the AI
          pages read as one product. Stream tab shows every agent's signals for
@@ -38,23 +39,12 @@
         v-model:filter-mode="filterMode"
         v-model:active-stream="activeStream"
         v-model:selected-env="selectedEnv"
-        v-model:selected-agent-name="selectedAgentName"
+        :selected-agent-name="selectedAgentName"
         v-model:selected-version="selectedVersion"
         data-test="agent-behavior"
         :bordered="false"
-        :labels="{
-          agent: t('aiObservability.agentGraph.agent'),
-          stream: t('aiObservability.agentGraph.stream'),
-          streamLabel: t('aiObservability.agentGraph.stream'),
-          allAgents: t('aiObservability.agentGraph.agent'),
-        }"
         :stream-select-options="streamSelectOptions"
-        :envs="envs"
-        :agent-names="agentNames"
-        :versions="versions"
-        :agent-streams="agentStreams"
         :selected-agent-stream="effectiveStream"
-        :selected-stream-count="selectedStreamCount"
         :streams-loaded="true"
         :agents-loaded="agentsLoaded"
         @filter-mode-change="onFilterModeChange"
@@ -83,18 +73,22 @@
          internally when its rows overflow. The stream is withheld until the
          scope is settled, so the panel fetches once, for the final scope. -->
     <div v-else class="px-page-edge flex min-h-0 flex-1 flex-col py-4">
-      <AgentBehaviorPanel
-        ref="panelRef"
-        class="min-h-0 flex-1"
-        :scope-ready="scopeReady"
-        :source-stream="scopeReady ? effectiveStream : ''"
-        :agent-filter="agentFilter"
-        :agent-env="panelScope.env"
-        :agent-version="panelScope.version"
-        :start-time="timeRange.startTime"
-        :end-time="timeRange.endTime"
-        @send-to-ai-chat="(value: unknown, append?: boolean) => emit('sendToAiChat', value, append)"
-      />
+      <AiCancelGate keep-mounted data-test="agent-behavior-cancelled">
+        <AgentBehaviorPanel
+          ref="panelRef"
+          class="min-h-0 flex-1"
+          :scope-ready="scopeReady"
+          :source-stream="scopeReady ? effectiveStream : ''"
+          :agent-filter="agentFilter"
+          :agent-env="panelScope.env"
+          :agent-version="panelScope.version"
+          :start-time="timeRange.startTime"
+          :end-time="timeRange.endTime"
+          @send-to-ai-chat="
+            (value: unknown, append?: boolean) => emit('sendToAiChat', value, append)
+          "
+        />
+      </AiCancelGate>
     </div>
   </AiPageShell>
 </template>
@@ -104,6 +98,7 @@ import { ref, computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import AgentBehaviorPanel from "./AgentBehaviorPanel.vue";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import AiNoAgentIdentityBanner from "@/enterprise/components/AIObservability/AiNoAgentIdentityBanner.vue";
@@ -115,13 +110,17 @@ import {
   readUrlScope,
   explicitScopeMode,
   resolveScopeMode,
-  rememberModeChoice,
   scopeUrlQuery,
   type ScopeMode,
 } from "@/enterprise/composables/useAgentScope";
 import { replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import { useChildRefresh } from "@/enterprise/composables/useChildRefresh";
+import {
+  busiestAgentStream,
+  lastTrafficByStream,
+} from "@/enterprise/composables/useLlmTraceStreams";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 import { selectedAgentScope } from "./agentScope";
 
 defineOptions({ name: "AgentBehaviorPage" });
@@ -173,16 +172,11 @@ const {
   loadAgents,
   noAgentIdentity,
   streamSelectOptions,
-  selectedStreamCount,
   selectedAgent,
   effectiveStream,
-  envs,
-  agentNames,
-  versions,
   selectedEnv,
   selectedAgentName,
   selectedVersion,
-  agentStreams,
   selectedAgentStream,
   selectAgentByScope,
 } = useAgentScope({
@@ -206,7 +200,12 @@ const agentFilter = computed(() =>
 
 const panelScope = computed(
   () =>
-    (filterMode.value === "agent" && selectedAgentScope(selectedAgent.value, agents.value)) || {
+    (filterMode.value === "agent" &&
+      selectedAgentScope(
+        selectedAgent.value,
+        agents.value,
+        selectedVersion.value === ALL_AGENTS_VALUE,
+      )) || {
       env: null,
       version: null,
     },
@@ -235,13 +234,11 @@ function syncScopeUrl() {
   });
 }
 
-// A toggle click is an explicit choice: kept in the URL and remembered for the
-// other Monitor pages.
+// A mode change is an explicit choice, kept in the URL.
 function onFilterModeChange(mode: unknown) {
   if (mode !== "stream" && mode !== "agent") return;
   filterMode.value = mode;
   modeExplicit.value = true;
-  rememberModeChoice(mode);
   syncScopeUrl();
 }
 
@@ -257,6 +254,7 @@ const {
   lastRunAt: behaviorLastRunAt,
   isLoading,
   refresh,
+  cancel,
 } = useChildRefresh(panelRef, {
   onBeforeRefresh: () => {
     if (dateState.value.valueType === "relative") {
@@ -268,7 +266,11 @@ const {
 async function loadStreams() {
   try {
     const res = (await getStreams("traces", false, false)) as {
-      list?: { name: string; settings?: { is_llm_stream?: boolean } }[];
+      list?: {
+        name: string;
+        settings?: { is_llm_stream?: boolean };
+        stats?: { doc_time_max?: number };
+      }[];
     };
     // Only LLM trace streams belong here — Agent Behaviour has no signals for a
     // plain service/HTTP trace stream. `is_llm_stream` is the backend-maintained
@@ -278,7 +280,13 @@ async function loadStreams() {
       .filter((s) => s.settings?.is_llm_stream !== false)
       .map((s) => s.name);
     if (!availableStreams.value.includes(activeStream.value)) {
-      activeStream.value = availableStreams.value[0] ?? "";
+      const busiest = await busiestAgentStream(
+        store.state.selectedOrganization?.identifier ?? "",
+        availableStreams.value,
+        lastTrafficByStream(res?.list ?? []),
+      );
+      // A stream picked while the agents were read wins over the default.
+      if (!availableStreams.value.includes(activeStream.value)) activeStream.value = busiest;
     }
   } catch {
     availableStreams.value = [];
@@ -309,9 +317,7 @@ async function settleScope(force = false) {
   syncScopeUrl();
 }
 
-// Date state is owned by useAiDateController. A user's pick re-settles the
-// scope for the new window, as Agent Graph reloads its agents; the window
-// replay DateTime fires on mount is already covered by the mount settle.
+// A user's pick re-settles the scope for the new window; the replay DateTime fires on mount is already covered by the mount settle.
 function onDateChange(value: unknown) {
   onDateStateChange(value);
   if ((value as { userChangedValue?: boolean } | null)?.userChangedValue === true) settleScope();

@@ -44,7 +44,11 @@ if (import.meta.env.DEV && !form) {
         :error-message="shown(field).message !== undefined ? raw(shown(field).message) : undefined"
         @update:model-value="field.handleChange"
         @blur="field.handleBlur"
-      />
+      >
+        <template v-if="$slots.tooltip" #tooltip>
+          <slot name="tooltip" />
+        </template>
+      </OTextarea>
     </template>
   </component>
 </template>

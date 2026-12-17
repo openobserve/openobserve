@@ -380,6 +380,7 @@ fn cancel_on_clear_audit(
         _timestamp: at,
         protocol: auditor::Protocol::Http,
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
         response_meta: auditor::ResponseMeta {
@@ -589,7 +590,7 @@ pub async fn move_to_folder(
     )
     .await;
     for ((moved, _), from) in moves.iter().zip(&froms).take(written) {
-        access::reparent(&moved.id, from, &folder_id).await;
+        access::reparent(org, &moved.id, from, &folder_id).await;
     }
     outcome
 }

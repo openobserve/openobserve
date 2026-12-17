@@ -306,6 +306,49 @@ describe("convertTraceData", () => {
   });
 
   describe("convertServiceGraphToTree", () => {
+    it("leaves room right of the leaves for the longest leaf label and the zoom controls", () => {
+      const graph = (leaf: string) => ({
+        nodes: [
+          { id: "root", label: "root" },
+          { id: "leaf", label: leaf },
+        ],
+        edges: [{ from: "root", to: "leaf", total_requests: 1 }],
+      });
+      const right = (leaf: string, layout = "horizontal") =>
+        convertServiceGraphToTree(graph(leaf), layout).options.series[0].right;
+
+      expect(Number(right("format_timestamp_for_display")) - Number(right("bash"))).toBeGreaterThan(
+        100,
+      );
+      expect(Number(right("x".repeat(500)))).toBeLessThan(400);
+      expect(right("bash", "vertical")).toBe("2%");
+    });
+
+    it("pulls a multi-root horizontal tree left so the hidden root's level falls off-canvas", () => {
+      const forest = {
+        nodes: ["a", "a1", "b", "b1"].map((id) => ({ id, label: id })),
+        edges: [
+          { from: "a", to: "a1", total_requests: 1 },
+          { from: "b", to: "b1", total_requests: 1 },
+        ],
+      };
+      const series = (layout: string, width: number) =>
+        convertServiceGraphToTree(forest, layout, true, 700, false, width).options.series[0];
+
+      expect(series("horizontal", 1200).left).toBeLessThan(0);
+      expect(series("horizontal", 800).left).not.toBe(series("horizontal", 1200).left);
+      expect(series("horizontal", 1200).bottom).toBe(48);
+      expect(series("vertical", 1200).left).toBe("2%");
+    });
+
+    it("keeps the default 3% left inset for a single-root tree", () => {
+      const single = {
+        nodes: ["a", "a1"].map((id) => ({ id, label: id })),
+        edges: [{ from: "a", to: "a1", total_requests: 1 }],
+      };
+      expect(convertServiceGraphToTree(single, "horizontal").options.series[0].left).toBe("3%");
+    });
+
     it("roots the tree at the entry-edge node so children attach to the right parent (agent-graph regression)", () => {
       // API shape: {from: null → orchestrator}, orchestrator → {Supervisor, Worker},
       // Worker → {gpt-4o, run_query}. Bug: the null-from entry edge made

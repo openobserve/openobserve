@@ -15,9 +15,8 @@
 
 use serde::{Deserialize, Serialize};
 use svix_ksuid::KsuidLike;
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum EnrichmentTableStatus {
     Pending,
@@ -60,7 +59,7 @@ impl From<i16> for EnrichmentTableStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnrichmentTableUrlJob {
     pub id: String, // KSUID (27 chars)
     pub org_id: String,

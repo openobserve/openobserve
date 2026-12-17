@@ -5,7 +5,7 @@ export class AiUsersPage {
   constructor(page) {
     this.page = page;
 
-    this.streamSelect = page.locator('[data-test="ai-users-stream"]');
+    this.streamSelect = page.locator('[data-test="ai-users-stream-selector"]');
     this.noLlmSpans = page.locator('[data-test="ai-users-no-llm-spans"]');
     this.table = page.locator('[data-test="ai-users-table"]');
   }

@@ -373,11 +373,7 @@ async fn run(
 
         hits_delivered += deliverable.len() as i64;
 
-        let mut results = config::meta::search::Response::default();
-        for h in deliverable {
-            results.add_hit(h);
-        }
-        results.set_total(total_across_partitions);
+        let mut results = page_response(deliverable, total_across_partitions, &trace_id);
         if !range_error.is_empty() && !range_error_sent {
             results.function_error.push(range_error.clone());
             range_error_sent = true;
@@ -445,11 +441,7 @@ async fn run(
             .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
             .collect();
 
-        let mut results = config::meta::search::Response::default();
-        for h in deliverable {
-            results.add_hit(h);
-        }
-        results.set_total(total);
+        let mut results = page_response(deliverable, total, &trace_id);
         if !range_error.is_empty() {
             results.function_error.push(range_error.clone());
         }
@@ -533,6 +525,21 @@ fn select_timestamp_page(
     hits.into_iter().skip(skip as usize).take(need).collect()
 }
 
+/// One streamed page; it carries the request trace id so `query_manager/cancel` can find it.
+fn page_response(
+    hits: Vec<json::Value>,
+    total: usize,
+    trace_id: &str,
+) -> config::meta::search::Response {
+    let mut results = config::meta::search::Response::default();
+    for h in hits {
+        results.add_hit(h);
+    }
+    results.set_total(total);
+    results.set_trace_id(trace_id.to_string());
+    results
+}
+
 fn trace_id_of(hit: &json::Value) -> Option<&str> {
     hit.get("trace_id").and_then(json::Value::as_str)
 }
@@ -584,6 +591,14 @@ mod tests {
             .into_iter()
             .map(str::to_string)
             .collect()
+    }
+
+    #[test]
+    fn page_response_carries_the_request_trace_id_and_total() {
+        let page = page_response(vec![row("a", 1), row("b", 2)], 7, "4bf92f3577b34da6");
+        assert_eq!(page.trace_id, "4bf92f3577b34da6");
+        assert_eq!(page.total, 7);
+        assert_eq!(ids(&page.hits), ["a", "b"]);
     }
 
     #[test]

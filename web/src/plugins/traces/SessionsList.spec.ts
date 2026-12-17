@@ -36,6 +36,7 @@ const mockRouterPush = vi.fn();
 const mockRouterReplace = vi.fn(() => Promise.resolve());
 let mockRouteQuery: Record<string, any> = {};
 let mockOrgId = "test-org";
+let mockTimezone: string | undefined;
 
 vi.mock("./composables/useSessions", () => ({
   useSessions: vi.fn(() => ({
@@ -98,6 +99,7 @@ vi.mock("vuex", async (importOriginal) => ({
   useStore: vi.fn(() => ({
     state: {
       selectedOrganization: { identifier: mockOrgId },
+      timezone: mockTimezone,
     },
   })),
 }));
@@ -139,6 +141,8 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
             @click="$emit('row-click', row)"
           >
             <slot name="cell-sessionId" :row="row">{{ row.sessionId }}</slot>
+            <slot name="cell-userId" :row="row" />
+            <slot name="cell-firstUserMessage" :row="row" />
             <slot name="cell-lastSeenNanos" :row="row">{{ row.lastSeenNanos }}</slot>
             <slot name="cell-turns" :row="row">{{ row.turns }}</slot>
             <slot name="cell-durationNanos" :row="row">{{ row.durationNanos }}</slot>
@@ -217,10 +221,10 @@ vi.mock("./llmInsightsDashboard.utils", () => ({
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import SessionsList from "./SessionsList.vue";
-import AgentScopeCascade from "@/enterprise/components/AIObservability/AgentScopeCascade.vue";
+import { COL } from "@/lib/core/Table/OTable.types";
+import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import config from "@/aws-exports";
 import { queryClient } from "@/composables/query/queryClient";
-import { SCOPE_MODE_CHOICE_LS_KEY } from "@/enterprise/composables/useAgentScope";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 
 const defaultProps = {
@@ -275,6 +279,7 @@ beforeEach(() => {
   mockAgentsOrg.value = null;
   mockRouteQuery = {};
   mockOrgId = "test-org";
+  mockTimezone = undefined;
   // The agents query is cached per window bucket; each test brings its own list.
   queryClient.clear();
 
@@ -346,7 +351,7 @@ describe("SessionsList — error state", () => {
     expect(text).toContain("Connection refused");
   });
 
-  it("shows a Retry button when error is set and hasLoadedOnce=true", async () => {
+  it("shows Retry as an action card, as Logs' failed states do, when error is set and hasLoadedOnce=true", async () => {
     mockGetStreams.mockResolvedValue({
       list: [{ name: "test-stream", settings: { is_llm_stream: true } }],
     });
@@ -354,9 +359,48 @@ describe("SessionsList — error state", () => {
     mockHasLoadedOnce.value = true;
 
     const wrapper = await mountComponent();
-    const retryBtn = wrapper.find(".o-button");
-    expect(retryBtn.exists()).toBe(true);
-    expect(retryBtn.text()).toContain("Retry");
+    const retry = wrapper.find(
+      "[data-test='sessions-empty-error'] [data-test='o2-empty-state-action-retry']",
+    );
+    expect(retry.exists()).toBe(true);
+    expect(retry.text()).toContain("Retry");
+    expect(retry.classes()).not.toContain("o-button");
+  });
+});
+
+describe("SessionsList — first load fails", () => {
+  it("shows the error state with Retry, not the no-sessions state, when the first read fails", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: [{ name: "test-stream", settings: { is_llm_stream: true } }],
+    });
+    mockError.value = "Bad Request";
+    mockHasLoadedOnce.value = false;
+    mockSessions.value = [];
+
+    const wrapper = await mountComponent();
+    expect(wrapper.find("[data-test='sessions-empty-error']").exists()).toBe(true);
+    expect(
+      wrapper
+        .find("[data-test='sessions-empty-error'] [data-test='o2-empty-state-action-retry']")
+        .exists(),
+    ).toBe(true);
+    expect(wrapper.find("[data-test='sessions-empty']").exists()).toBe(false);
+  });
+});
+
+describe("SessionsList — table toolbar", () => {
+  it("puts the column picker in the scope row and gives the table no toolbar, with no second refresh", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: [{ name: "test-stream", settings: { is_llm_stream: true } }],
+    });
+    const wrapper = await mountComponent();
+    const table = wrapper.findComponent({ name: "OTable" });
+    const bar = wrapper.findComponent({ name: "AiScopeBar" });
+
+    expect(bar.findComponent({ name: "OTableColumnToggle" }).exists()).toBe(true);
+    expect(table.vm.$slots.toolbar).toBeUndefined();
+    expect(table.attributes("table-id")).toBe("ai-sessions-list");
+    expect(wrapper.find('[data-test$="refresh-btn"]').exists()).toBe(false);
   });
 });
 
@@ -396,8 +440,20 @@ describe("SessionsList — sessions table", () => {
     // rather than echoing the key.
     expect(column.header).toBe("Last activity");
     expect(column.accessorKey).toBe("lastSeenNanos");
-    expect(wrapper.text()).toContain("2023-11-14 22:30:00");
-    expect(wrapper.text()).not.toContain("2023-11-14 22:13:20");
+    expect(column.size).toBe(COL.eventTime);
+    // The short AI event-time format, as every other AI table.
+    expect(wrapper.text()).toContain("Nov 14, 22:30");
+    expect(wrapper.text()).not.toContain("Nov 14, 22:13");
+  });
+
+  it("shows Last activity in the org time zone", async () => {
+    mockTimezone = "Asia/Kolkata";
+    mockHasLoadedOnce.value = true;
+    mockSessions.value = [makeSession()];
+
+    const wrapper = await mountComponent();
+
+    expect(wrapper.text()).toContain("Nov 15, 04:00");
   });
 
   it("uses server sorting and reloads the first page with the selected field", async () => {
@@ -461,7 +517,7 @@ describe("SessionsList — sessions table", () => {
     await (wrapper.vm as any).refresh(undefined, undefined, false);
     await flushPromises();
 
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
     expect(mockListAgents).toHaveBeenCalledTimes(1);
   });
 
@@ -486,18 +542,18 @@ describe("SessionsList — sessions table", () => {
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
 
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
     expect(mockFetchPage.mock.calls.at(-1)?.[0]).toBe("test-stream");
     expect(wrapper.find("[data-test='sessions-list-no-agent-identity']").exists()).toBe(true);
   });
 
-  it("keeps a remembered explicit Agent choice when the window has no agents", async () => {
-    localStorage.setItem(SCOPE_MODE_CHOICE_LS_KEY, "agent");
+  it("keeps a URL Agent choice when the window has no agents", async () => {
+    mockRouteQuery = { type: "agent" };
     mockListAgents.mockResolvedValue({ agents: [] });
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
 
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     expect(wrapper.find("[data-test='sessions-list-no-agent-identity']").exists()).toBe(false);
   });
 
@@ -606,7 +662,7 @@ describe("SessionsList — agent filter", () => {
       0,
       20,
       // supportAgent has no env: the env-less variant.
-      `gen_ai_agent_id = 'agent-1' AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')`,
+      `(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')`,
     );
   });
 
@@ -630,7 +686,7 @@ describe("SessionsList — agent filter", () => {
       2000,
       0,
       20,
-      `gen_ai_agent_id = 'agent-1' AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND (span_status = 'ERROR' OR duration > 5)`,
+      `(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = 'support-agent')) AND (gen_ai_agent_env IS NULL OR gen_ai_agent_env = '') AND (span_status = 'ERROR' OR duration > 5)`,
     );
   });
 
@@ -760,7 +816,7 @@ describe("SessionsList — agent selection survives a back-navigation remount", 
     await wrapper.vm.refresh(1000, 2000, false);
     await flushPromises();
 
-    expect(wrapper.findComponent(AgentScopeCascade).props("selectedAgentName")).toBe("agent-b");
+    expect(wrapper.findComponent(AiScopeBar).props("selectedAgentName")).toBe("agent-b");
     // Restoring the selection must not defeat the point of the cache guard.
     expect(mockFetchPage).not.toHaveBeenCalled();
   });
@@ -782,7 +838,7 @@ describe("SessionsList — agent selection survives a back-navigation remount", 
     await wrapper.vm.refresh(1000, 2000, false);
     await flushPromises();
 
-    const cascadeProps = wrapper.findComponent(AgentScopeCascade).props();
+    const cascadeProps = wrapper.findComponent(AiScopeBar).props();
     expect(cascadeProps.selectedAgentName).toBe("agent-b");
     expect(cascadeProps.selectedEnv).toBe("staging");
   });
@@ -808,7 +864,7 @@ describe("SessionsList — auto mode is decided per org", () => {
     await refreshComponent(wrapper);
 
     expect(mockListAgents).toHaveBeenCalledWith("test-org", 1000, 2000);
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
     expect(wrapper.find("[data-test='sessions-empty-no-agents']").exists()).toBe(false);
     expect(mockFetchPage.mock.calls.at(-1)?.[0]).toBe("test-stream");
   });
@@ -817,18 +873,18 @@ describe("SessionsList — auto mode is decided per org", () => {
     mockListAgents.mockResolvedValue({ agents: [agentA] });
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
 
     // A forced reload that is not a window pick keeps the decided mode.
     mockListAgents.mockResolvedValue({ agents: [] });
     await (wrapper.vm as any).refresh(3000, 4000, true);
     await flushPromises();
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
 
     await (wrapper.vm as any).refresh(5000, 6000, true, true);
     await flushPromises();
     expect(mockListAgents).toHaveBeenLastCalledWith("test-org", 5000, 6000);
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
   });
 
   it("keeps an explicit Agent choice when the user picks a window with no agents", async () => {
@@ -840,7 +896,7 @@ describe("SessionsList — auto mode is decided per org", () => {
     mockListAgents.mockResolvedValue({ agents: [] });
     await (wrapper.vm as any).refresh(5000, 6000, true, true);
     await flushPromises();
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
   });
 
   it("does not let a module-scoped list from another window settle the mode", async () => {
@@ -853,9 +909,9 @@ describe("SessionsList — auto mode is decided per org", () => {
     mockListAgents.mockResolvedValue({ agents: [] });
 
     const wrapper = await mountComponent();
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     await refreshComponent(wrapper);
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
   });
 });
 
@@ -892,7 +948,8 @@ describe("SessionsList — org round trip through an org without trace streams",
 });
 
 describe("SessionsList — agents list fails to load", () => {
-  it("shows the load error with a retry, not Stream mode or the no-identity banner", async () => {
+  it("shows the load error with a retry in Agent mode, not the no-agents state", async () => {
+    mockRouteQuery = { type: "agent" };
     mockListAgents.mockRejectedValue(
       Object.assign(new Error("boom"), { isAxiosError: true, response: { status: 500 } }),
     );
@@ -900,21 +957,22 @@ describe("SessionsList — agents list fails to load", () => {
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
 
-    expect((wrapper.vm as any).filterMode).toBe("agent");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     expect(wrapper.find("[data-test='sessions-list-no-agent-identity']").exists()).toBe(false);
     expect(wrapper.find("[data-test='sessions-empty-no-agents']").exists()).toBe(false);
     expect(wrapper.find("[data-test='sessions-empty-agents-error']").exists()).toBe(true);
 
-    // Retry: the list loads (empty), so the mode is decided now — Stream.
     mockListAgents.mockResolvedValue({ agents: [] });
     await wrapper.find("[data-test='o2-empty-state-action-retry']").trigger("click");
     await flushPromises();
 
-    expect((wrapper.vm as any).filterMode).toBe("stream");
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
     expect(wrapper.find("[data-test='sessions-empty-agents-error']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='sessions-empty-no-agents']").exists()).toBe(true);
   });
 
   it("shows the no-access state for a 403", async () => {
+    mockRouteQuery = { type: "agent" };
     mockListAgents.mockRejectedValue(
       Object.assign(new Error("Forbidden"), { isAxiosError: true, response: { status: 403 } }),
     );
@@ -968,7 +1026,7 @@ describe("SessionsList — OSS builds (neither isEnterprise nor isCloud is 'true
     await flushPromises();
     // filterMode stays pinned to stream, so the stream selector stays up.
     expect(wrapper.find("[data-test='sessions-list-stream-selector']").exists()).toBe(true);
-    expect(wrapper.findComponent(AgentScopeCascade).exists()).toBe(false);
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("stream");
   });
 
   it("still shows the toggle on a cloud build (isCloud true) even with isEnterprise false — cloud registers the same enterprise route/backend", async () => {
@@ -986,7 +1044,20 @@ describe("SessionsList — OSS builds (neither isEnterprise nor isCloud is 'true
     });
     const wrapper = await mountComponent();
     await refreshComponent(wrapper);
-    expect(wrapper.findComponent(AgentScopeCascade).exists()).toBe(true);
+    expect(wrapper.find("[data-test='sessions-list-cascade-agent']").exists()).toBe(true);
+  });
+
+  it("opens a URL agent on a cloud build, same as enterprise", async () => {
+    config.isEnterprise = "false";
+    config.isCloud = "true";
+    mockRouteQuery = { type: "agent" };
+    mockListAgents.mockResolvedValue({
+      agents: [{ name: "a", id: "a", source_stream: "test-stream", source_stream_type: "traces" }],
+    });
+    const wrapper = await mountComponent();
+    await refreshComponent(wrapper);
+    expect((wrapper.vm as unknown as { filterMode: string }).filterMode).toBe("agent");
+    expect(wrapper.findComponent(AiScopeBar).props("selectedAgentName")).toBe("a");
   });
 });
 
@@ -1005,11 +1076,12 @@ describe("SessionsList — filters", () => {
     return wrapper;
   }
 
-  it("puts the only filter above the Stream/Agent controls, like Insights", async () => {
+  it("puts the only filter in the scope row, after the stream select and its agent count", async () => {
     const wrapper = await mountInStreamMode();
-    const filter = wrapper.get(FILTER_INPUT).element;
-    const scope = wrapper.get("[data-test='sessions-list-filter-mode']").element;
-    expect(filter.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const bar = wrapper.findComponent(AiScopeBar);
+    const filter = bar.get(FILTER_INPUT).element;
+    const count = bar.get("[data-test='sessions-stream-count']").element;
+    expect(count.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(wrapper.find("[data-test='sessions-list-search-field']").exists()).toBe(false);
   });
 
@@ -1075,5 +1147,154 @@ describe("SessionsList — filters", () => {
     await flushPromises();
 
     expect(mockFetchPage).toHaveBeenCalledWith(...firstPage, USER_FILTER);
+  });
+});
+
+describe("SessionsList — AI Observability columns", () => {
+  const aiProps = { ...defaultProps, detailRouteName: "aiSessionDetails" };
+
+  async function mountAi(rows: Record<string, unknown>[]) {
+    mockRouteQuery = { type: "stream" };
+    mockHasLoadedOnce.value = true;
+    mockSessions.value = rows.map((r) =>
+      makeSession({ userId: "", firstUserMessage: "", title: "", ...r }),
+    );
+    mockTotal.value = rows.length;
+    return mountComponent(aiProps);
+  }
+
+  it("leads with the user and the first message; the session id is not a column", async () => {
+    const wrapper = await mountAi([]);
+    const ids = (
+      wrapper.findComponent({ name: "OTable" }).props("columns") as { id: string }[]
+    ).map((c) => c.id);
+    expect(ids.slice(0, 2)).toEqual(["userId", "firstUserMessage"]);
+    expect(ids).not.toContain("sessionId");
+  });
+
+  // 1024px leaves 696px for the table; the pinned copy action takes 80 of it.
+  it("keeps User through Cost clear of the pinned action at 1024px", async () => {
+    const wrapper = await mountAi([]);
+    const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as {
+      id: string;
+      size: number;
+      minSize?: number;
+      meta?: { flex?: boolean };
+    }[];
+    const through = columns.slice(0, columns.findIndex((c) => c.id === "cost") + 1);
+    const width = through.reduce((sum, c) => sum + (c.meta?.flex ? (c.minSize ?? 0) : c.size), 0);
+    expect(width).toBeLessThanOrEqual(696 - 80);
+  });
+
+  it("keeps the classic column set outside AI Observability", async () => {
+    mockRouteQuery = { type: "stream" };
+    const wrapper = await mountComponent();
+    const ids = (
+      wrapper.findComponent({ name: "OTable" }).props("columns") as { id: string }[]
+    ).map((c) => c.id);
+    expect(ids).toContain("sessionId");
+  });
+
+  it("counts errors in spans, so the list is not read as errored turns", async () => {
+    const wrapper = await mountAi([
+      { sessionId: "s-err", status: "error", errorCount: 202 },
+      { sessionId: "s-one", status: "error", errorCount: 1 },
+    ]);
+    expect(wrapper.get('[data-test="sessions-list-status-s-err"]').text()).toBe("202 error spans");
+    expect(wrapper.get('[data-test="sessions-list-status-s-one"]').text()).toBe("1 error span");
+  });
+
+  it("shows the first message, or the title when there is none", async () => {
+    const wrapper = await mountAi([
+      { sessionId: "s-msg", firstUserMessage: "  refund   my order ", title: "Refund" },
+      { sessionId: "s-title", firstUserMessage: "", title: "Billing question" },
+    ]);
+    expect(wrapper.get("[data-test='sessions-list-first-message-s-msg']").text()).toBe(
+      "refund my order",
+    );
+    expect(wrapper.get("[data-test='sessions-list-first-message-s-title']").text()).toBe(
+      "Billing question",
+    );
+  });
+
+  it("reads the human field of a JSON first message", async () => {
+    const wrapper = await mountAi([
+      { sessionId: "s-json", firstUserMessage: '{"query":"where is my parcel","k":3}', title: "" },
+    ]);
+    expect(wrapper.get("[data-test='sessions-list-first-message-s-json']").text()).toBe(
+      "where is my parcel",
+    );
+  });
+
+  it("keeps the first-message cell with a muted — when the session has no message or title", async () => {
+    const wrapper = await mountAi([{ sessionId: "s-none", firstUserMessage: "", title: "" }]);
+    const cell = wrapper.get("[data-test='sessions-list-first-message-s-none']");
+    expect(cell.text()).toBe("—");
+    expect(cell.classes()).toContain("text-text-muted");
+    expect(cell.classes()).not.toContain("font-medium");
+  });
+
+  it("renders the user and first-message cells in the table's one text size", async () => {
+    const wrapper = await mountAi([
+      { sessionId: "s-font", userId: "ada@example.com", firstUserMessage: "hi", title: "" },
+    ]);
+    const row = wrapper.get("[data-session-id='s-font']");
+    const message = wrapper.get("[data-test='sessions-list-first-message-s-font']");
+    expect(message.classes()).toContain("text-xs");
+    expect(row.find("span.block.text-xs").exists()).toBe(true);
+  });
+
+  it("shows — for a session without tokens", async () => {
+    const wrapper = await mountAi([{ sessionId: "s-zero", tokens: 0 }]);
+    expect(
+      wrapper.get("[data-session-id='s-zero'] [data-test='sessions-list-token-cell']").text(),
+    ).toBe("—");
+  });
+});
+
+describe("SessionsList — cancel and the back-navigation cache", () => {
+  async function mountCached() {
+    mockHasLoadedOnce.value = true;
+    mockLoadedOrg.value = "test-org";
+    mockSessions.value = [makeSession({ sessionId: "sess-old" })];
+    mockRouteQuery = { type: "stream" };
+    window.history.replaceState({ forward: "/ai/session-details" }, "");
+    const wrapper = await mountComponent();
+    window.history.replaceState(null, "");
+    return wrapper;
+  }
+
+  it("re-fetches on return after a load was cancelled mid-flight", async () => {
+    const wrapper = await mountCached();
+    mockLoading.value = true;
+    wrapper.vm.cancel();
+    expect(mockCancelAll).toHaveBeenCalled();
+
+    await wrapper.vm.refresh(3000, 4000, false);
+    await flushPromises();
+    expect(mockFetchPage).toHaveBeenCalledWith("test-stream", 3000, 4000, 0, 20, "");
+  });
+
+  it("re-fetches on remount after leaving the page during a load", async () => {
+    const wrapper = await mountCached();
+    mockLoading.value = true;
+    mountedWrappers.splice(mountedWrappers.indexOf(wrapper), 1);
+    wrapper.unmount();
+    mockLoading.value = false;
+
+    const remounted = await mountComponent();
+    await remounted.vm.refresh(1000, 2000, false);
+    await flushPromises();
+    expect(mockFetchPage).toHaveBeenCalled();
+  });
+
+  it("keeps serving the loaded rows when Cancel finds no load in flight", async () => {
+    const wrapper = await mountCached();
+    wrapper.vm.cancel();
+
+    await wrapper.vm.refresh(1000, 2000, false);
+    await flushPromises();
+    expect(mockFetchPage).not.toHaveBeenCalled();
+    expect(wrapper.find("[data-session-id='sess-old']").exists()).toBe(true);
   });
 });

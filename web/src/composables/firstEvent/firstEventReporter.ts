@@ -29,3 +29,6 @@ export const FIRST_EVENT_REPORTER: InjectionKey<FirstEventReporter> = Symbol("fi
 
 /** Provided by an onboarding page with its own success panel, whose buttons replace a status's received ones. */
 export const FIRST_EVENT_SUCCESS_BY_HOST: InjectionKey<boolean> = Symbol("firstEventSuccessByHost");
+
+/** Provided by an AI integration page: its first traces open in AI Observability, not the Traces explorer. */
+export const FIRST_EVENT_OPENS_AI: InjectionKey<boolean> = Symbol("firstEventOpensAi");

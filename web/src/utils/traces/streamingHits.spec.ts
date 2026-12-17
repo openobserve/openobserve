@@ -46,13 +46,15 @@ describe("createStreamingHits", () => {
     ]);
   });
 
-  it("replaces with every later chunk of one partition too, as Logs does", () => {
+  it("joins the hits chunks of one partition's answer", () => {
     const step = createStreamingHits();
-    expect([step(meta(true)), step(hits([1])), step(hits([2]))]).toEqual([
-      "keep",
-      "replace",
-      "replace",
-    ]);
+    expect([
+      step(meta(true)),
+      step(hits([1])),
+      step(hits([2])),
+      step(meta(true)),
+      step(hits([1, 2, 3])),
+    ]).toEqual(["keep", "replace", "append", "keep", "replace"]);
   });
 
   it("keeps the last answer when a streaming aggregate ends with an empty batch", () => {

@@ -27,6 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #header-right>
       <div class="flex items-center gap-2">
+        <div :id="actionsId" class="flex items-center" />
         <OToggleGroup
           v-if="hasEvaluator"
           mobile-dropdown
@@ -50,6 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="traceRef?.handleExpandToFullView()"
         >
           <template v-if="!compactHeader">{{ t("traces.openInTraces") }}</template>
+          <OTooltip v-else :content="t('traces.openInTraces')" />
         </OButton>
       </div>
     </template>
@@ -62,6 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         mode="embedded"
         :trace-id-prop="current.traceId"
         :stream-name-prop="current.stream"
+        own-stream-name
         :span-id-prop="current.spanId ?? ''"
         :span-list-prop="[]"
         :start-time-prop="current.startTime"
@@ -72,6 +75,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :show-share-button="false"
         :show-close-button="false"
         :show-expand-button="false"
+        ai-actions
+        :actions-target="isMobile ? '' : `#${actionsId}`"
+        :compact-actions="compactHeader"
         :enable-correlation-links="true"
         :initial-timeline-expanded="false"
         class="h-full! min-h-0 flex-1"
@@ -85,11 +91,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import useBreakpoint from "@/composables/useBreakpoint";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import type { AiDrawerTrace } from "./AiTraceDrawer.types";
@@ -108,14 +115,22 @@ const emit = defineEmits<{ (e: "update:open", value: boolean): void }>();
 const view = defineModel<"trace" | "evaluator">("view", { default: "trace" });
 
 const { t } = useI18nTyped();
-const { isMobile } = useBreakpoint();
 const traceRef = ref<{ handleExpandToFullView: () => void } | null>(null);
 const hasEvaluator = computed(() => Boolean(props.evaluator && props.trace));
-const compactHeader = computed(() => isMobile.value && hasEvaluator.value);
+const { isMobile } = useBreakpoint();
+// Below 80rem the drawer is too narrow for labelled actions beside the title and the view toggle.
+const WIDE_QUERY = "(min-width: 80rem)";
+const wideMedia = typeof window !== "undefined" ? window.matchMedia?.(WIDE_QUERY) : undefined;
+const wide = ref(wideMedia?.matches ?? true);
+const onWideChange = (e: MediaQueryListEvent) => (wide.value = e.matches);
+onMounted(() => wideMedia?.addEventListener?.("change", onWideChange));
+onBeforeUnmount(() => wideMedia?.removeEventListener?.("change", onWideChange));
+const compactHeader = computed(() => !wide.value);
 
 const current = computed(() =>
   view.value === "evaluator" && props.evaluator ? props.evaluator : props.trace,
 );
+const actionsId = useId();
 const title = computed(() =>
   t("aiTraceDrawer.title", { id: (current.value?.traceId ?? "").slice(0, 8) }),
 );

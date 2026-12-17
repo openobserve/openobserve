@@ -3,7 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
 import { securityTime } from "@/utils/security/time";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
@@ -88,7 +88,28 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import incidentsService, { type IncidentWithAlerts } from "@/services/incidents";
 import { readableAlertName } from "@/utils/security/detection";
 import { useRcaTrigger } from "@/composables/useRcaTrigger";
+import config from "@/aws-exports";
+import IncidentAutoResolve from "@/components/alerts/IncidentAutoResolve.vue";
+import AutoResolveEntityStatus from "@/components/autoresolve/AutoResolveEntityStatus.vue";
+import AutoResolveUnblockDialog from "@/components/autoresolve/AutoResolveUnblockDialog.vue";
+import SecurityCaseAnalysis from "@/components/security/SecurityCaseAnalysis.vue";
+import { autoresolveIncidentQuery } from "@/services/autoresolve.queries";
+import { isForbidden, type AutoResolveResponseEntity } from "@/services/autoresolve";
+import {
+  caseStateChip,
+  entityNoun,
+  responseState,
+  sharedKind,
+  type CaseStateChip,
+  type ResponseState,
+} from "@/utils/autoresolve/responseText";
 import { isLiveRca } from "@/utils/incidents/rcaCell";
+import {
+  rcaPageRecommendation,
+  rcaVerdictDetails,
+  type RcaVerdictView,
+} from "@/utils/incidents/rcaSummary";
+import type { RcaFiringScope } from "@/components/alerts/rca/rcaLight";
 import { useSiemDetections } from "@/composables/security/useSiemDetections";
 import { isForbiddenError, useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import {
@@ -117,7 +138,7 @@ import {
   toneLabelKey,
   toneOfSigmaLevel,
 } from "@/utils/security/severity";
-import { formatEventCount, formatRelativeCompact } from "@/utils/formatters";
+import { formatElapsed, formatEventCount, formatRelativeCompact } from "@/utils/formatters";
 import { shortList } from "@/utils/shortList";
 import { useNow } from "@/composables/useNow";
 import {
@@ -127,10 +148,12 @@ import {
   MAX_SPLIT_LINKS,
   caseLinksOf,
   collapseRuns,
+  decisionsFirst,
   entitySummary,
   isQuiet,
   linkText,
   linkedName,
+  previewSize,
   sharedEntitiesText,
   type CaseLinks,
   type EntitySummary,
@@ -151,6 +174,10 @@ const { canTriage, canAuthor, canAdmin } = useSecurityAccess();
 const route = useRoute();
 const router = useRouter();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
+// The gate of the incident page's AutoResolve section: licence and deployment flag.
+const autoresolveOn = computed(
+  () => config.isEnterprise == "true" && store.state.zoConfig?.autoresolve_enabled === true,
+);
 
 const { byName, byId, listedIds, load: loadDetections } = useSiemDetections();
 
@@ -158,13 +185,17 @@ const PRIORITIES: CasePriority[] = ["P1", "P2", "P3", "P4"];
 /** `null` is the working queue (New and Investigating); `all` adds Closed. */
 type StatusFilter = CaseStatus | "all" | null;
 const ALL_STATUSES = "all";
+const NEEDS_APPROVAL = "needs_approval" as const;
+const DRAWER_TABS = ["overview", "alerts", "timeline", "analysis", "response"];
 const WORKING_STATUSES: CaseStatus[] = ["open", "acknowledged"];
 const one = (v: unknown) => (typeof v === "string" ? v : "");
 /** The page state a URL names; the URL is its source of truth. */
 function urlState(query: LocationQuery) {
   const status = one(query.status);
+  const response = one(query.response) === NEEDS_APPROVAL ? NEEDS_APPROVAL : null;
   return {
-    status: (CASE_STATUSES.includes(status as CaseStatus) || status === ALL_STATUSES
+    // "Needs approval" spans every working status, so a link carrying both keeps only it.
+    status: (!response && (CASE_STATUSES.includes(status as CaseStatus) || status === ALL_STATUSES)
       ? status
       : null) as StatusFilter,
     priority: one(query.priority)
@@ -175,6 +206,9 @@ function urlState(query: LocationQuery) {
     entity: one(query.entity).trim(),
     q: one(query.q).trim(),
     case: one(query.case) || null,
+    response,
+    // Read on arrival only, so a link can open the case on its Response tab.
+    tab: DRAWER_TABS.includes(one(query.tab)) ? one(query.tab) : null,
   };
 }
 const initial = urlState(route.query);
@@ -185,6 +219,7 @@ const assigneeFilter = ref<string | null>(initial.assignee);
 const entityFilter = ref(initial.entity);
 const search = ref(initial.q);
 const selectedId = ref<string | null>(initial.case);
+const responseFilter = ref<typeof NEEDS_APPROVAL | null>(initial.response);
 const currentPage = ref(1);
 const pageSize = ref(50);
 
@@ -210,6 +245,7 @@ function syncUrl() {
   if (assigneeFilter.value) query.assignee = assigneeFilter.value;
   if (debouncedEntity.value) query.entity = debouncedEntity.value;
   if (debouncedSearch.value) query.q = debouncedSearch.value;
+  if (responseFilter.value) query.response = responseFilter.value;
   if (selectedId.value) query.case = selectedId.value;
   // The router skips a replace equal to the current URL, and any replace cancels an older pending one.
   ownWrite = `${instanceId}:${++writeSeq}`;
@@ -234,6 +270,7 @@ watch(
     assigneeFilter,
     debouncedEntity,
     debouncedSearch,
+    responseFilter,
     selectedId,
   ],
   syncUrl,
@@ -262,6 +299,8 @@ function adoptUrl(resetTyping: boolean) {
     if (next.detection.join() !== detectionFilter.value.join())
       detectionFilter.value = next.detection;
     if (next.assignee !== assigneeFilter.value) assigneeFilter.value = next.assignee;
+    if (next.response !== responseFilter.value) responseFilter.value = next.response;
+    if (next.tab) tab.value = next.tab;
     if (resetTyping) {
       clearTimeout(debounceTimer);
       debounceTimer = undefined;
@@ -303,6 +342,7 @@ const filters = computed<CaseSearchFilters>(() => ({
   ...(assigneeFilter.value ? { assignee: assigneeFilter.value } : {}),
   ...(debouncedEntity.value ? { entity: debouncedEntity.value } : {}),
   ...(debouncedSearch.value ? { q: debouncedSearch.value } : {}),
+  ...(responseFilter.value ? { response: responseFilter.value } : {}),
 }));
 const filtersKey = computed(() => JSON.stringify(filters.value));
 
@@ -419,11 +459,24 @@ const notices = computed<SecurityNotice[]>(() => [
         },
       ]
     : []),
+  ...(responseTotal.isError.value
+    ? [
+        {
+          key: "response-total",
+          tone: "error" as const,
+          text: t("siem.cases.response.countFailed"),
+          actionLabel: t("common.retry"),
+          onAction: () => void responseTotal.refetch(),
+          dataTest: "security-cases-response-total-error",
+        },
+      ]
+    : []),
   ...selectionNotices.value,
 ]);
 
 function fetchTotals() {
   totalQueries.forEach((query) => void query.refetch());
+  if (autoresolveOn.value) void responseTotal.refetch();
 }
 
 function refetchCases() {
@@ -458,8 +511,30 @@ const stats = computed<StatItem[]>(() =>
     dataTest: `security-cases-stat-${status}`,
   })),
 );
+// One more read for the tile's count, only where AutoResolve runs.
+const responseTotal = useQuery(() => ({
+  ...caseSearchQuery(orgId.value, { ...tileFilters.value, response: NEEDS_APPROVAL, limit: 1 }),
+  enabled: !!orgId.value && autoresolveOn.value,
+}));
+const responseStats = computed<StatItem[]>(() => [
+  {
+    key: NEEDS_APPROVAL,
+    label: t("siem.cases.response.needsApproval"),
+    value: responseTotal.data.value ? Number(responseTotal.data.value.total ?? 0) : "—",
+    icon: responseTotal.isError.value ? "error-outline" : "hourglass-empty",
+    tone: responseTotal.isError.value ? "error" : "warning",
+    clearable: true,
+    dataTest: "security-cases-stat-needs-approval",
+  },
+]);
+// One tile is picked at a time: "Needs approval" spans every working status, and a status tile drops it.
+function onResponseTile() {
+  responseFilter.value = responseFilter.value ? null : NEEDS_APPROVAL;
+  if (responseFilter.value) statusFilter.value = null;
+}
 function onStatusTile(key: string) {
   statusFilter.value = statusFilter.value === key ? null : (key as CaseStatus);
+  responseFilter.value = null;
 }
 const showingClosed = computed(
   () => statusFilter.value === ALL_STATUSES || statusFilter.value === "resolved",
@@ -525,7 +600,8 @@ const filtersActive = computed(
     detectionFilter.value.length > 0 ||
     !!assigneeFilter.value ||
     !!entityFilter.value.trim() ||
-    !!search.value.trim(),
+    !!search.value.trim() ||
+    !!responseFilter.value,
 );
 function onEmptyAction(id?: string) {
   if (id === "clear-filters") {
@@ -535,6 +611,7 @@ function onEmptyAction(id?: string) {
     assigneeFilter.value = null;
     entityFilter.value = "";
     search.value = "";
+    responseFilter.value = null;
   }
 }
 
@@ -926,7 +1003,7 @@ const links = ref<CaseLinks>(NO_LINKS);
 /** The timeline's moved-out cases failed to load; held through a retry so the Why block keeps its place. */
 const whyIncomplete = ref(false);
 const escalateOpen = ref(false);
-const tab = ref("overview");
+const tab = ref(initial.tab ?? "overview");
 let detailSeq = 0;
 /** Bumped by every timeline request, so only the newest one's result or error applies. */
 let timelineSeq = 0;
@@ -945,7 +1022,9 @@ async function loadDetail(id: string) {
   stopRcaPoll();
   if (rcaLoaded?.incidentId !== id) {
     rca.value = "";
+    rcaVerdict.value = null;
     rcaLoaded = null;
+    shownRcaRunId.value = null;
   }
   detail.value = null;
   events.value = [];
@@ -1165,6 +1244,16 @@ const detections = computed(() =>
 );
 
 const alertRows = computed(() => caseFirings(siemTriggers.value));
+const caseFiringScope = computed<RcaFiringScope | null>(() => {
+  const c = summary.value;
+  if (!c?.alert_count) return null;
+  return {
+    firings: c.alert_count,
+    alerts: Math.max(1, detections.value.length),
+    firstAt: Number(c.first_alert_at),
+    lastAt: Number(c.last_alert_at),
+  };
+});
 
 /** The search row carries the server's entity list; the case read alone has only its key. */
 const shownEntities = computed(() => {
@@ -1191,7 +1280,7 @@ const entityRows = computed(() => {
           },
         ]
       : []),
-    ...shownEntities.value.map((e, i) => ({
+    ...overviewEntities.value.map((e, i) => ({
       key: `entity-${i}`,
       label: t(`siem.entities.kind.${e.kind}`),
       value: e.value,
@@ -1209,14 +1298,14 @@ const entityRows = computed(() => {
 const ENTITY_PREVIEW = 5;
 const showAllEntities = ref(false);
 watch(selectedId, () => (showAllEntities.value = false));
-const hiddenEntities = computed(() =>
-  shownEntities.value.length > ENTITY_PREVIEW + 1 ? shownEntities.value.length - ENTITY_PREVIEW : 0,
+const entityPreview = computed(() =>
+  previewSize(overviewEntities.value, waitingValues.value, ENTITY_PREVIEW),
 );
+const hiddenEntities = computed(() => overviewEntities.value.length - entityPreview.value);
 const visibleEntityRows = computed(() => {
   if (showAllEntities.value || !hiddenEntities.value) return entityRows.value;
-  const hidden = new Set(
-    shownEntities.value.slice(ENTITY_PREVIEW).map((_, i) => `entity-${i + ENTITY_PREVIEW}`),
-  );
+  const from = entityPreview.value;
+  const hidden = new Set(overviewEntities.value.slice(from).map((_, i) => `entity-${i + from}`));
   return entityRows.value.filter((r) => !hidden.has(r.key));
 });
 const allEntities = computed(() => entitySummary(shownEntities.value));
@@ -1236,7 +1325,83 @@ const tabs = computed<RecordTab[]>(() => [
     count: events.value.length || null,
   },
   { name: "analysis", label: t("siem.cases.tab.analysis"), icon: "psychology" },
+  ...(autoresolveOn.value
+    ? [
+        {
+          name: "response",
+          label: t("siem.cases.tab.response"),
+          icon: "auto-fix-high" as const,
+          count: waitingRuns.value || null,
+          countTip: waitingRuns.value
+            ? t("siem.cases.response.waitingTip", { n: waitingRuns.value })
+            : undefined,
+        },
+      ]
+    : []),
 ]);
+
+// The case's response, one read the Response tab, the chip and the entity statuses share.
+const caseResponse = useQuery(() => ({
+  ...autoresolveIncidentQuery(orgId.value, selectedId.value ?? ""),
+  enabled: autoresolveOn.value && !!selectedId.value,
+}));
+const responseRuns = computed(() => caseResponse.data.value?.runs ?? []);
+const waitingRuns = computed(
+  () => responseRuns.value.filter((r) => r.live && r.state === "waiting_approval").length,
+);
+const analysisState = computed(() => {
+  if (triggering.value || isLiveRca(detail.value?.rca)) return "running";
+  return detail.value?.rca?.state === "failed" ? "failed" : null;
+});
+/** The response read failed for a reason other than access, so its state is unknown. */
+const responseFailed = computed(
+  () => caseResponse.isError.value && !isForbidden(caseResponse.error.value),
+);
+const stateChip = computed(() =>
+  responseFailed.value
+    ? "responseUnavailable"
+    : caseStateChip(analysisState.value, responseState(responseRuns.value)),
+);
+const stateChipLabel = computed(() =>
+  stateChip.value === "analyzing" && detail.value?.rca
+    ? t("siem.cases.response.analyzingFor", {
+        elapsed: raw(formatElapsed(now.value - detail.value.rca.started_at / 1000)),
+      })
+    : undefined,
+);
+function openStateChip() {
+  tab.value =
+    stateChip.value === "analyzing" || stateChip.value === "analysisFailed"
+      ? "analysis"
+      : "response";
+}
+/** A list row's one state line, from its search row. */
+function rowStateChip(row: CaseRow): CaseStateChip | null {
+  const analysis = isLiveRca(row.rca) ? "running" : row.rca?.state === "failed" ? "failed" : null;
+  return caseStateChip(analysis, (row.response ?? null) as ResponseState | null);
+}
+const rowStateChips = computed(() => new Map(cases.value.map((c) => [c.id, rowStateChip(c)])));
+const entityResponse = computed(
+  () => new Map((caseResponse.data.value?.entities ?? []).map((e) => [e.value, e])),
+);
+/** Entities waiting for a decision lead the overview list, so its "and N more" never hides one. */
+const waitingValues = computed(() => {
+  const all = caseResponse.data.value?.entities ?? [];
+  return new Set(all.filter((e) => e.status === "proposed").map((e) => e.value));
+});
+const overviewEntities = computed(() => decisionsFirst(shownEntities.value, waitingValues.value));
+const entityStatusOf = (row: { key: string; value: string }) =>
+  row.key.startsWith("entity-") ? (entityResponse.value.get(row.value) ?? null) : null;
+const unblocking = ref<AutoResolveResponseEntity | null>(null);
+// A case holds one live run, so closing says what happens to that one.
+const closeResponseNote = computed(() => {
+  const live = responseRuns.value.find((r) => r.live);
+  if (!live) return null;
+  if (live.state === "waiting_approval") return t("siem.cases.response.closeWaiting");
+  return live.state === "investigating" || live.state === "waiting_analysis"
+    ? t("siem.cases.response.closePlanning")
+    : t("siem.cases.response.closeRunning");
+});
 
 const TIMELINE_VARIANT: Record<TimelineEntry["kind"], TimelineItemVariant> = {
   created: "info",
@@ -1250,8 +1415,29 @@ const TIMELINE_VARIANT: Record<TimelineEntry["kind"], TimelineItemVariant> = {
   analysis: "info",
   link: "primary",
   warning: "warning",
+  response: "muted",
+  responseDone: "info",
   other: "muted",
 };
+
+const responseRunNames = computed(
+  () => new Map(responseRuns.value.flatMap((r) => (r.name ? [[r.run_id, r.name]] : []))),
+);
+/** A response entry names its saved AutoResolve and what it covers; its title already names the person. */
+function eventSubtitle(e: TimelineEntry) {
+  const time = securityTime(e.timestamp / 1000);
+  if (!e.response) return raw([e.actor, time].filter(Boolean).join(" · "));
+  const n = e.entities?.length ?? 0;
+  const covers = n
+    ? t(
+        "autoresolve.response.event.covers",
+        { n, nouns: entityNoun(sharedKind(e.entities ?? []), n, t) },
+        n,
+      )
+    : null;
+  const name = e.runId ? responseRunNames.value.get(e.runId) : undefined;
+  return raw([name, covers, time].filter(Boolean).join(" · "));
+}
 
 /** A linked case's title when this page has loaded it; incidents aren't loaded here. */
 const linkedTitle = (key: LinkKey, id: string) =>
@@ -1319,6 +1505,7 @@ function linkEventTitle(e: TimelineEntry) {
 /** A run line also counts the digests it folded, in its own plural. */
 function eventTitle(e: TimelineEntry) {
   if (e.kind === "link") return linkEventTitle(e);
+  if (e.response) return t(e.key, e.params);
   const n = Number(e.params.n ?? 1);
   const digests = Number(e.params.digests ?? 0);
   const params = {
@@ -1579,25 +1766,34 @@ const RCA_POLL_MS = 5_000;
 const { requestRca } = useRcaTrigger();
 /** Report of the incident's newest completed run. */
 const rca = ref("");
+/** The shown run's proposed actions and paging advice, for the verdict card. */
+const rcaVerdict = shallowRef<RcaVerdictView | null>(null);
 let rcaLoaded: { incidentId: string; runId: string } | null = null;
 let rcaPoll: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
 const triggering = ref(false);
-const analyzing = computed(() => triggering.value || isLiveRca(detail.value?.rca));
+const cancelling = ref(false);
+/** The run whose report the Analysis tab shows: the newest completed one, or one picked below it. */
+const shownRcaRunId = ref<string | null>(null);
 
 function stopRcaPoll() {
   clearTimeout(rcaPoll);
   rcaPoll = undefined;
 }
 
-async function loadRcaReport(id: string) {
-  const runId = detail.value?.rca?.report_run?.run_id;
+async function loadRcaReport(id: string, picked?: string) {
+  const runId = picked ?? detail.value?.rca?.report_run?.run_id;
   if (!runId || (rcaLoaded?.incidentId === id && rcaLoaded.runId === runId)) return;
   try {
     const res = await incidentsService.getRcaRun(orgId.value, id, runId);
     if (!stillOpen(id)) return;
     rca.value = res.data.report ?? "";
+    const details = rcaVerdictDetails(res.data.result);
+    rcaVerdict.value = details
+      ? { ...details, pageRecommendation: rcaPageRecommendation(res.data.result) }
+      : null;
     rcaLoaded = { incidentId: id, runId };
+    shownRcaRunId.value = runId;
   } catch (e: any) {
     if (stillOpen(id)) {
       toast({
@@ -1616,19 +1812,13 @@ function syncRca(id: string) {
   if (isLiveRca(detail.value.rca)) rcaPoll = setTimeout(() => void refreshRca(id), RCA_POLL_MS);
 }
 
-async function refreshRca(id: string, wasLive = isLiveRca(detail.value?.rca)) {
+async function refreshRca(id: string) {
   if (disposed) return;
   try {
     const res = await incidentsService.get(orgId.value, id);
     if (!stillOpen(id) || detail.value?.id !== id) return;
-    const next = res.data.rca ?? null;
-    detail.value = { ...detail.value, rca: next };
-    if (wasLive && next?.state === "failed") {
-      toast({
-        variant: "error",
-        message: next.summary.detail ? raw(next.summary.detail) : t("siem.cases.analysisError"),
-      });
-    }
+    // A failed run is said in the Analysis tab and the header chip, where it stays.
+    detail.value = { ...detail.value, rca: res.data.rca ?? null };
   } catch (e) {
     // A failed read says nothing about the run; keep polling on the last known state.
     console.error("Failed to refresh case analysis:", e);
@@ -1645,7 +1835,7 @@ async function runAnalysis() {
     const res = await requestRca(orgId.value, id, {}, { isStillActive: () => stillOpen(id) });
     if (res.status === "exhausted") toast({ variant: "error", message: res.notice });
     else if (res.status === "unavailable") toast({ variant: "error", message: res.message });
-    else if (res.status === "started" && stillOpen(id)) await refreshRca(id, true);
+    else if (res.status === "started" && stillOpen(id)) await refreshRca(id);
   } catch (e: any) {
     toast({
       variant: "error",
@@ -1654,6 +1844,27 @@ async function runAnalysis() {
   } finally {
     triggering.value = false;
   }
+}
+
+async function cancelAnalysis() {
+  const id = selectedId.value;
+  if (!id) return;
+  cancelling.value = true;
+  try {
+    await incidentsService.cancelRca(orgId.value, id);
+    if (stillOpen(id)) await refreshRca(id);
+  } catch (e: any) {
+    toast({
+      variant: "error",
+      message: e?.response?.data?.message ?? t("siem.cases.analysisError"),
+    });
+  } finally {
+    cancelling.value = false;
+  }
+}
+
+function viewRcaRun(runId: string) {
+  if (selectedId.value) void loadRcaReport(selectedId.value, runId);
 }
 
 onBeforeUnmount(() => {
@@ -1863,17 +2074,30 @@ onMounted(() => {
                 data-test="security-cases-filter-entity"
               />
             </div>
-            <OStatStrip
-              compact-values
-              :items="stats"
-              :loading="totals.open === null && loading"
-              selectable
-              :row="false"
-              class="max-md:order-last"
-              :selected-key="statusFilter"
-              data-test="security-cases-stats"
-              @select="onStatusTile"
-            />
+            <div class="flex items-center gap-2 max-md:order-last">
+              <OStatStrip
+                compact-values
+                :items="stats"
+                :loading="totals.open === null && loading"
+                selectable
+                :row="false"
+                :selected-key="statusFilter"
+                data-test="security-cases-stats"
+                @select="onStatusTile"
+              />
+              <OStatStrip
+                v-if="autoresolveOn"
+                compact-values
+                :items="responseStats"
+                :loading="responseTotal.isPending.value"
+                selectable
+                :row="false"
+                class="border-border-default border-s ps-2"
+                :selected-key="responseFilter"
+                data-test="security-cases-response-stats"
+                @select="onResponseTile"
+              />
+            </div>
           </div>
         </template>
         <template #toolbar-trailing>
@@ -2000,9 +2224,18 @@ onMounted(() => {
           <span v-else class="text-text-secondary">—</span>
         </template>
         <template #cell-status="{ row }">
-          <OTag :variant="STATUS_VARIANT[row.status as CaseStatus]" size="xs">{{
-            t(`siem.caseStatus.${row.status}`)
-          }}</OTag>
+          <span class="flex flex-col items-start gap-0.5">
+            <OTag :variant="STATUS_VARIANT[row.status as CaseStatus]" size="xs">{{
+              t(`siem.caseStatus.${row.status}`)
+            }}</OTag>
+            <OTag
+              v-if="rowStateChips.get(row.id)"
+              type="caseState"
+              :value="rowStateChips.get(row.id)"
+              size="xs"
+              :data-test="`security-cases-row-state-${rowStateChips.get(row.id)}`"
+            />
+          </span>
         </template>
         <template #cell-alert_count="{ row }">
           <span class="tabular-nums">{{ formatEventCount(row.alert_count) }}</span>
@@ -2092,6 +2325,17 @@ onMounted(() => {
         <OTag :variant="STATUS_VARIANT[summary.status as CaseStatus]" size="sm">{{
           t(`siem.caseStatus.${summary.status}`)
         }}</OTag>
+        <OTag
+          v-if="stateChip"
+          type="caseState"
+          :value="stateChip"
+          size="sm"
+          clickable
+          data-test="security-cases-drawer-state"
+          @click="openStateChip"
+          >{{ stateChipLabel ?? t(`siem.cases.response.${stateChip}`)
+          }}<OIcon name="chevron-right" size="xs" class="-me-0.5"
+        /></OTag>
         <OTag
           v-if="drawerUpdatedAt"
           variant="primary-soft"
@@ -2283,8 +2527,31 @@ onMounted(() => {
           <SecurityKeyValues
             v-if="entityRows.length"
             :rows="visibleEntityRows"
+            :narrow-label="autoresolveOn"
             data-test="security-cases-drawer-entities"
-          />
+          >
+            <template #extra="{ row }">
+              <AutoResolveEntityStatus
+                v-if="entityStatusOf(row)"
+                :entity="entityStatusOf(row)!"
+                show-run
+                class="shrink-0 justify-end"
+                @unblock="unblocking = $event"
+              />
+            </template>
+          </SecurityKeyValues>
+          <p
+            v-if="responseFailed && entityRows.length"
+            class="text-status-error-text m-0 flex items-center gap-1 text-xs"
+            role="alert"
+            data-test="security-cases-drawer-entities-response-error"
+          >
+            <OIcon name="error-outline" size="xs" class="shrink-0" />
+            {{ t("siem.cases.response.statusFailed") }}
+            <OButton variant="ghost-primary" size="xs" @click="caseResponse.refetch()">{{
+              t("common.retry")
+            }}</OButton>
+          </p>
           <div
             v-if="hiddenEntities || allEntities.capped"
             class="text-text-secondary mt-2 flex items-center justify-between gap-2 text-xs"
@@ -2476,7 +2743,7 @@ onMounted(() => {
             v-for="(e, i) in events"
             :key="`${e.timestamp}-${i}`"
             :title="eventTitle(e)"
-            :subtitle="raw([e.actor, securityTime(e.timestamp / 1000)].filter(Boolean).join(' · '))"
+            :subtitle="eventSubtitle(e)"
             :icon="e.icon"
             :variant="TIMELINE_VARIANT[e.kind]"
           >
@@ -2500,33 +2767,31 @@ onMounted(() => {
       </template>
 
       <template #tab-analysis>
-        <div class="flex items-center gap-2">
-          <span class="text-text-secondary text-xs">{{ t("siem.cases.analysisHint") }}</span>
-          <div class="flex-1" />
-          <OButton
-            v-if="canTriage"
-            variant="outline"
-            size="sm"
-            icon-left="psychology"
-            :loading="analyzing"
-            data-test="security-cases-drawer-run-analysis"
-            @click="runAnalysis"
-          >
-            {{ rca ? t("siem.cases.rerunAnalysis") : t("siem.cases.runAnalysis") }}
-          </OButton>
-        </div>
-        <p
-          v-if="rca"
-          class="text-text-heading bg-surface-subtle rounded-surface px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap"
-          data-test="security-cases-drawer-rca"
-        >
-          {{ rca }}
-        </p>
-        <OEmptyState
-          v-else-if="!analyzing"
-          size="inline"
-          icon="psychology"
-          :title="t('siem.cases.noAnalysis')"
+        <SecurityCaseAnalysis
+          :org-id="orgId"
+          :case-id="summary?.id ?? ''"
+          :rca="detail?.rca ?? null"
+          :report="rca"
+          :verdict-details="rcaVerdict"
+          :firing-scope="caseFiringScope"
+          :shown-run-id="shownRcaRunId"
+          :can-run="canTriage"
+          :triggering="triggering"
+          :cancelling="cancelling"
+          :off-reason="detail?.rca_off_reason ?? null"
+          @run="runAnalysis"
+          @cancel="cancelAnalysis"
+          @view-run="viewRcaRun"
+        />
+      </template>
+
+      <template v-if="autoresolveOn && summary" #tab-response>
+        <IncidentAutoResolve
+          :org-id="orgId"
+          :incident-id="summary.id"
+          record="case"
+          :entity-count="shownEntities.length"
+          :detections="detections.map((d) => ({ id: d.alertId, name: d.name }))"
         />
       </template>
 
@@ -2617,6 +2882,16 @@ onMounted(() => {
       :close="closeCase"
       :suppress-preset="closeSuppressPreset"
       :no-entity="shownEntities.length ? 0 : 1"
+      :response-note="closeResponseNote"
+    />
+    <AutoResolveUnblockDialog
+      v-if="unblocking?.run_id"
+      :open="!!unblocking"
+      :org-id="orgId"
+      :run-id="unblocking.run_id"
+      :value="unblocking.value"
+      @update:open="(open) => !open && (unblocking = null)"
+      @started="tab = 'response'"
     />
     <SecurityCaseCloseDialog
       v-if="canTriage && bulkCloseOpen"

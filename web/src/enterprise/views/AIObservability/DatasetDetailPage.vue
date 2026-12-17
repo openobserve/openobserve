@@ -118,16 +118,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @row-click="openItemDetail"
           >
             <template #toolbar-trailing>
-              <OButton
-                variant="outline"
-                size="icon-sm"
-                icon-left="refresh"
-                :loading="loading"
-                data-test="ai-dataset-detail-refresh-btn"
-                @click="refresh(true)"
-              >
-                <OTooltip side="bottom" :content="t('common.refresh')" />
-              </OButton>
+              <AiRefreshControls
+                data-test="ai-dataset-detail"
+                :is-loading="loading"
+                :last-run-at="lastUpdatedAt"
+                :cancellable="false"
+                shortcut-id="aiDatasetItemsRefresh"
+                @refresh="refresh(true)"
+              />
             </template>
 
             <template #toolbar>
@@ -152,24 +150,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
             </template>
 
-            <!-- Show the message CONTENT; the role envelope is kept in the stored
-             value but only adds noise in a two-line cell. -->
+            <!-- Message content only; one ellipsised line, as a two-line wrap split spaceless JSON mid-word. -->
             <template #cell-input="{ row }">
-              <OTruncatedText
-                :lines="2"
-                :tooltip="false"
-                class="text-text-body wrap-anywhere whitespace-normal"
-                >{{ row.inputPreview }}</OTruncatedText
-              >
+              <OTruncatedText :tooltip="false" class="text-text-body">{{
+                row.inputPreview
+              }}</OTruncatedText>
             </template>
 
             <template #cell-expectedOutput="{ row }">
-              <OTruncatedText
-                :lines="2"
-                :tooltip="false"
-                class="text-text-body wrap-anywhere whitespace-normal"
-                >{{ row.expectedOutput ?? "—" }}</OTruncatedText
-              >
+              <OTruncatedText :tooltip="false" class="text-text-body">{{
+                row.expectedOutput ?? "—"
+              }}</OTruncatedText>
             </template>
 
             <template #cell-source="{ row }">
@@ -179,17 +170,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
 
             <template #cell-tags="{ row }">
-              <div v-if="row.tags.length" class="flex flex-wrap items-center gap-1">
-                <OTag
-                  v-for="tag in row.tags"
-                  :key="tag"
-                  variant="default-soft"
-                  shape="rounded"
-                  class="shrink-0"
-                >
-                  {{ tag }}
-                </OTag>
-              </div>
+              <!-- One line with a +N count, as on Alerts; a wrapping tag list stretched the rows. -->
+              <FitItems v-if="row.tags.length" :items="row.tags">
+                <template #default="{ item }">
+                  <OTag variant="default-soft" shape="rounded" class="max-w-full">
+                    <span class="truncate">{{ item }}</span>
+                  </OTag>
+                </template>
+                <template #more="{ count }">
+                  <OTooltip :content="raw(row.tags.join(', '))">
+                    <span class="text-text-secondary text-2xs">+{{ count }}</span>
+                  </OTooltip>
+                </template>
+              </FitItems>
               <span v-else class="text-text-secondary">—</span>
             </template>
 
@@ -297,20 +290,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click:primary="importCsv"
       @click:secondary="closeCsvImport"
     >
-      <div class="flex flex-col gap-4">
-        <p class="text-text-secondary text-sm">
-          {{ t("aiObservability.datasets.detail.csvImport.description") }}
-        </p>
-        <OFile
-          v-model="importFile"
-          :label="t('aiObservability.datasets.detail.csvImport.fileLabel')"
-          :help-text="t('aiObservability.datasets.detail.csvImport.help')"
-          :max-size="DATASET_IMPORT_MAX_FILE_SIZE"
-          accept=".csv,text/csv"
-          required
-          data-test="ai-dataset-detail-import-file"
-        />
-      </div>
+      <OFile
+        v-model="importFile"
+        :label="t('aiObservability.datasets.detail.csvImport.fileLabel')"
+        :help-text="t('aiObservability.datasets.detail.csvImport.help')"
+        :max-size="DATASET_IMPORT_MAX_FILE_SIZE"
+        accept=".csv,text/csv"
+        required
+        data-test="ai-dataset-detail-import-file"
+      />
     </ODrawer>
 
     <!-- Add / Edit item — a drawer, same shell as the dataset create/edit form -->
@@ -332,58 +320,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <OForm id="dataset-item-form" :form="itemForm">
         <div class="flex flex-col gap-4">
-          <div class="flex flex-col gap-1.5">
-            <span
-              class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-            >
-              {{ t("aiObservability.datasets.detail.addItem.inputLabel") }}
-            </span>
-            <OFormTextarea
-              name="input"
-              :placeholder="t('aiObservability.datasets.detail.addItem.inputPlaceholder')"
-              :rows="3"
-              required
-              data-test="ai-dataset-detail-item-input"
-            />
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <span class="inline-flex items-center gap-1">
-              <span
-                class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-              >
-                {{ t("aiObservability.datasets.detail.addItem.expectedLabel") }}
-              </span>
-              <span class="text-text-secondary text-2xs font-normal">
-                {{ t("common.optional") }}
-              </span>
-            </span>
-            <OFormTextarea
-              name="expectedOutput"
-              :placeholder="t('aiObservability.datasets.detail.addItem.expectedPlaceholder')"
-              :rows="4"
-              data-test="ai-dataset-detail-item-expected"
-            />
-            <span v-if="editingItemId" class="text-text-secondary text-2xs">
-              {{ t("aiObservability.datasets.detail.addItem.versionNote") }}
-            </span>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <span class="inline-flex items-center gap-1">
-              <span
-                class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-              >
-                {{ t("aiObservability.datasets.create.tagsLabel") }}
-              </span>
-              <span class="text-text-secondary text-2xs font-normal">{{
-                t("common.optional")
-              }}</span>
-            </span>
-            <OFormTagInput
-              name="tags"
-              :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
-              data-test="ai-dataset-detail-item-tags"
-            />
-          </div>
+          <OFormTextarea
+            name="input"
+            :label="t('aiObservability.datasets.detail.addItem.inputLabel')"
+            :placeholder="t('aiObservability.datasets.detail.addItem.inputPlaceholder')"
+            :rows="3"
+            required
+            data-test="ai-dataset-detail-item-input"
+          />
+          <OFormTextarea
+            name="expectedOutput"
+            :label="t('aiObservability.datasets.detail.addItem.expectedLabel')"
+            :placeholder="t('aiObservability.datasets.detail.addItem.expectedPlaceholder')"
+            :rows="4"
+            :help-text="
+              editingItemId ? t('aiObservability.datasets.detail.addItem.versionNote') : undefined
+            "
+            data-test="ai-dataset-detail-item-expected"
+          />
+          <OFormTagInput
+            name="tags"
+            :label="t('aiObservability.datasets.create.tagsLabel')"
+            :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
+            data-test="ai-dataset-detail-item-tags"
+          />
         </div>
       </OForm>
     </ODrawer>
@@ -403,6 +363,9 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -442,6 +405,7 @@ import {
 import { useMutation } from "@tanstack/vue-query";
 import { aiExperimentCreateRoute, aiExperimentsRoute } from "./experimentRoutes";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import FitItems from "@/components/common/FitItems.vue";
 import { aiPlaygroundRoute } from "./playgroundRoutes";
 
 defineOptions({ name: "AIDatasetDetailPage" });
@@ -459,6 +423,7 @@ const dataset = ref<LlmDataset | null>(null);
 const items = ref<LlmDatasetItem[]>([]);
 const experiments = ref<LlmExperiment[]>([]);
 const loading = ref(false);
+const lastUpdatedAt = ref<number | null>(null);
 const search = ref("");
 const activeTab = ref<"items" | "experiments">("items");
 
@@ -555,6 +520,15 @@ function sourceVariant(source: LlmDatasetItemSource): BadgeVariant {
   return source === "trace" ? "blue-soft" : source === "annotation" ? "purple-soft" : "orange-soft";
 }
 
+useShortcuts([
+  {
+    id: "aiDatasetItemsRefresh",
+    handler: () => {
+      if (!isInputFocused()) refresh(true);
+    },
+  },
+]);
+
 async function refresh(force = false) {
   if (!orgId.value || !datasetId.value) return;
   loading.value = true;
@@ -570,6 +544,7 @@ async function refresh(force = false) {
     items.value = page.items;
     totalItems.value = page.total;
     await refreshExperiments(force);
+    lastUpdatedAt.value = Date.now();
   } catch {
     toast({ variant: "error", message: t("aiObservability.datasets.detail.loadError") });
   } finally {

@@ -43,13 +43,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <span class="text-text-body text-sm" :data-test="`version-window-card-${arm}-label`">
       {{ label }}
     </span>
-    <span
-      v-if="showClamp"
-      class="text-text-secondary text-xs"
-      :data-test="`version-window-card-${arm}-clamp`"
-    >
-      {{ t("aiObservability.versionCompare.windowCard.clamp", { duration: clampDuration }) }}
-    </span>
   </div>
 </template>
 
@@ -66,11 +59,6 @@ const props = defineProps<{
   version: string;
   window: Win;
   traceCount: number;
-  /** From CompareWindows.limitedBy — which arm's natural window was shorter
-      (the OTHER arm gets clamped to match it). */
-  limitedBy: "a" | "b" | null;
-  /** Clamped window length in hours, for the clamp explanation. */
-  deltaHours: number;
 }>();
 
 const { t } = useI18nTyped();
@@ -94,12 +82,4 @@ const label = computed(() =>
     },
   ),
 );
-
-// This arm's counterpart is the OTHER arm — clamp copy renders on this card
-// only when the counterpart's window was the limiter (i.e. this arm was
-// clamped down to match it).
-const counterpart = computed<"a" | "b">(() => (props.arm === "a" ? "b" : "a"));
-const showClamp = computed(() => props.limitedBy === counterpart.value);
-// Pre-formatted clamp duration (never a raw float in the copy).
-const clampDuration = computed(() => formatDuration(props.deltaHours));
 </script>

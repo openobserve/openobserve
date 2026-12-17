@@ -30,10 +30,11 @@ export const experimentsListQuery = (org: string, datasetId?: string) =>
   queryOptions({
     queryKey: experimentKeys.list(org, datasetId),
     // `includeSummary` puts the per-row score summary in the list call, so the pages need no per-experiment detail reads.
-    queryFn: (): Promise<LlmExperiment[]> =>
+    queryFn: ({ signal }): Promise<LlmExperiment[]> =>
       llmExperimentsService.list(org, {
         includeSummary: true,
         ...(datasetId ? { datasetId } : {}),
+        signal,
       }),
     staleTime: MEDIUM_STALE_TIME,
   });
