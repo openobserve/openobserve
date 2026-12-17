@@ -46,21 +46,29 @@ pub async fn discover_cache_files(
     query_end: i64,
     query_interval: Interval,
 ) -> Vec<CacheEntry> {
-    // The disk cache places keys under its bucket prefix, not directly under data_cache_dir.
-    let prefix = format!("{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}");
-    let entries = disk::scan_keys(&prefix, "arrow")
-        .await
-        .into_iter()
-        .filter_map(|key| {
-            let name = key.rsplit('/').next()?;
-            // A `_tmp` file belongs to one running query.
-            if name.contains("_tmp") {
-                return None;
-            }
-            parse_cache_file_name(cache_file_path, name)
-        })
-        .filter(|entry| entry.is_within(query_start, query_end, query_interval))
-        .collect();
+    // The disk cache root carries the bucket prefix, so the directory is not under data_cache_dir.
+    let dir = format!(
+        "{}{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}",
+        disk::get_dir().await
+    );
+    let Ok(mut read_dir) = tokio::fs::read_dir(&dir).await else {
+        return Vec::new();
+    };
+
+    let mut entries = Vec::new();
+    // Names only: a file renamed or deleted mid-scan must not fail the whole scan.
+    while let Ok(Some(file)) = read_dir.next_entry().await {
+        let file_name = file.file_name();
+        // A `_tmp` file belongs to one running query.
+        let Some(name) = file_name.to_str().filter(|name| !name.contains("_tmp")) else {
+            continue;
+        };
+        if let Some(entry) = parse_cache_file_name(cache_file_path, name)
+            && entry.is_within(query_start, query_end, query_interval)
+        {
+            entries.push(entry);
+        }
+    }
     select_disjoint_cache_entries(entries)
 }
 
