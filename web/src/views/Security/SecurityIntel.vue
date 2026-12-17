@@ -125,6 +125,7 @@ const unwritableTables = computed(() => [
   ...new Set([
     ...unreadTables.value,
     ...incompleteTables.value,
+    ...truncated.value,
     ...tables.value.filter((tb) => tb.feedUnknown).map((tb) => tb.name),
   ]),
 ]);
@@ -140,6 +141,19 @@ let disposed = false;
 const uids = new WeakMap<Indicator, string>();
 const uidOf = (i: Indicator) => uids.get(i) ?? "";
 
+/** Forgets everything the last load learned, so nothing stale is shown, written to or swept. */
+function clearInventory() {
+  tables.value = [];
+  indicators.value = [];
+  tableColumns.value = {};
+  unreadTables.value = [];
+  incompleteTables.value = [];
+  truncated.value = [];
+  noIndicatorColumn.value = [];
+  skippedRows.value = [];
+  selected.value = null;
+}
+
 /** Resolves false when the caller must not sweep: the load failed or a newer one superseded it. */
 async function loadIndicators(): Promise<boolean> {
   const mySeq = ++loadSeq;
@@ -148,10 +162,7 @@ async function loadIndicators(): Promise<boolean> {
   // A removal can finish after the page closed; it must not start reads nothing will cancel.
   if (disposed) return false;
   if (!orgId.value) {
-    tables.value = [];
-    indicators.value = [];
-    unreadTables.value = [];
-    incompleteTables.value = [];
+    clearInventory();
     loading.value = false;
     return false;
   }
@@ -202,9 +213,7 @@ async function loadIndicators(): Promise<boolean> {
       .filter((x) => x.n > 0);
   } catch (e: any) {
     if (mySeq !== loadSeq) return false;
-    // The lists are unknown now, so nothing stale may be shown, written to or swept.
-    tables.value = [];
-    indicators.value = [];
+    clearInventory();
     if (isForbiddenError(e)) loadRefusal.value = e;
     else if (e instanceof DOMException) loadError.value = t("siem.intel.loadFailed");
     else loadError.value = e?.response?.data?.message ?? e?.message ?? t("siem.intel.loadFailed");
@@ -229,9 +238,9 @@ const now = ref(Date.now());
 const liveIndicators = computed(() => indicators.value.filter((i) => !isExpired(i, now.value)));
 
 const sweep = useIntelSweep();
-/** Last sweep's matches of indicators still loaded; a removed or unread one's match is stale. */
+/** Last sweep's matches of indicators still swept; a removed, unread or expired one's match is stale. */
 const matches = computed(() => {
-  const loaded = new Set(indicators.value.map((i) => `${i.table}|${indicatorKey(i)}`));
+  const loaded = new Set(liveIndicators.value.map((i) => `${i.table}|${indicatorKey(i)}`));
   return sweep.matches.value.filter((m) =>
     loaded.has(`${m.indicator.table}|${indicatorKey(m.indicator)}`),
   );
@@ -849,17 +858,22 @@ const selectedTable = computed(
   () => tables.value.find((tb) => tb.name === selected.value?.table) ?? null,
 );
 
+/** Removal needs the list known and confirmed hand-kept: a feed would restore the indicator. */
+const canRemove = computed(
+  () => !!selectedTable.value && !selectedTable.value.feed && !selectedTable.value.feedUnknown,
+);
+
 /** Enrichment tables have no row delete, so the whole list is rewritten without the indicator. */
 async function removeIndicator() {
   const i = selected.value;
-  if (!i || selectedTable.value?.feed || selectedTable.value?.feedUnknown || !canAdmin.value)
-    return;
+  if (!i || !canRemove.value || !canAdmin.value) return;
   const ok = await confirm({
     title: t("siem.intel.remove.title"),
     message: t("siem.intel.remove.message", { indicator: i.indicator, table: i.table }),
     confirmLabel: t("siem.intel.remove.confirm"),
   });
-  if (!ok) return;
+  // A refresh during the confirmation can lose or demote the list.
+  if (!ok || !canRemove.value) return;
   try {
     const { removed } = await threatIntel.removeIndicator(orgId.value, i);
     toast({
@@ -1561,7 +1575,7 @@ async function onSaved() {
           variant="outline-destructive"
           size="sm-action"
           icon-left="delete"
-          :disabled="!!selectedTable?.feed || !!selectedTable?.feedUnknown"
+          :disabled="!canRemove"
           data-test="security-intel-drawer-remove"
           @click="removeIndicator"
         >

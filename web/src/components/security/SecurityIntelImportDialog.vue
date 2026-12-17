@@ -145,6 +145,11 @@ async function onSubmit(value: IntelImportForm) {
         });
         if (!ok) return;
       }
+      // A refresh while the file was checked can find the list no longer confirmed.
+      if (value.append && props.unwritableTables.includes(table)) {
+        toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
+        return;
+      }
       await threatIntel.upload(org, table, fresh, value.append, props.tableColumns[table] ?? []);
       toast({
         variant: parsed.invalid ? "warning" : "success",

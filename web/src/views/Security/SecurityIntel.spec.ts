@@ -360,6 +360,55 @@ describe("SecurityIntel load lifecycle", () => {
     expect(threatIntel.removeIndicator).not.toHaveBeenCalled();
   });
 
+  const refreshVia = async (w: VueWrapper) => {
+    w.findComponent({ name: "SecurityIntelAddDialog" }).vm.$emit("saved", "intel_tor_exits");
+    await settle();
+  };
+
+  it("closes the drawer and keeps Remove off when a refresh loses the list inventory", async () => {
+    const w = await mountView();
+    await rowOf(w, "security-intel-matches-table", ATTACKER_IP)!.trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="security-intel-drawer-remove"]').exists()).toBe(true);
+    vi.mocked(threatIntel.listTables).mockRejectedValue(new Error("streams unavailable"));
+    await refreshVia(w);
+    expect(w.find('[data-test="security-intel-drawer-remove"]').exists()).toBe(false);
+    expect(threatIntel.removeIndicator).not.toHaveBeenCalled();
+  });
+
+  it("keeps writes off a list read only up to the row limit", async () => {
+    vi.mocked(threatIntel.readTable).mockResolvedValue({
+      ...torExitsRead,
+      rowCount: 10_001,
+      complete: false,
+      truncated: true,
+    });
+    const w = await mountView();
+    expect(w.find('[data-test="security-intel-truncated"]').exists()).toBe(true);
+    expect(dialogProp(w, "SecurityIntelAddDialog")).toEqual(["intel_tor_exits"]);
+  });
+
+  it("drops the previous load's warnings when a refresh fails", async () => {
+    vi.mocked(threatIntel.readTable).mockResolvedValue({ ...torExitsRead, complete: false });
+    const w = await mountView();
+    expect(w.find('[data-test="security-intel-incomplete-tables"]').exists()).toBe(true);
+    vi.mocked(threatIntel.listTables).mockRejectedValue(new Error("streams unavailable"));
+    await refreshVia(w);
+    expect(w.find('[data-test="security-intel-incomplete-tables"]').exists()).toBe(false);
+    expect(dialogProp(w, "SecurityIntelAddDialog")).toEqual([]);
+  });
+
+  it("hides the last sweep's match of an indicator that has since expired", async () => {
+    vi.mocked(threatIntel.readTable).mockResolvedValue({
+      ...torExitsRead,
+      indicators: [{ ...attacker, expiresAt: "2020-01-01T00:00:00Z" }, c2],
+    });
+    matchesRef.value = [matchOf({ ...attacker, expiresAt: "2020-01-01T00:00:00Z" }, 52)];
+    const w = await mountView();
+    expect(rowOf(w, "security-intel-matches-table", ATTACKER_IP)).toBeUndefined();
+    expect(sweepRun.mock.calls[0][1]).toEqual([c2]);
+  });
+
   it("starts no sweep and shows no stale match when the refresh after a removal fails", async () => {
     confirmMock.mockResolvedValue(true);
     const w = await mountView();
