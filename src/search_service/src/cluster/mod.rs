@@ -216,26 +216,6 @@ pub(crate) fn usage_stats(
     }
 }
 
-/// Writes one Search usage row of `input` over `streams`, the comma-joined stream names.
-pub(crate) async fn report_usage(
-    input: &SearchInput,
-    streams: &str,
-    stats: RequestStats,
-    started_at: i64,
-) {
-    let num_fn = u16::from(stats.function.is_some());
-    report_request_usage_stats(
-        stats,
-        &input.org_id,
-        streams,
-        input.stream_type,
-        UsageType::Search,
-        num_fn,
-        started_at,
-    )
-    .await;
-}
-
 /// Runs a planned query on the clusters `scope` selects; register it with `SEARCH_SERVER` first.
 async fn run(
     req: Request,
@@ -299,7 +279,17 @@ async fn report_search_usage(
         peak_memory_usage: res.peak_memory_usage,
         ..usage_stats(input, trace_id, req, res)
     };
-    report_usage(input, &streams, stats, started_at).await;
+    let num_fn = u16::from(stats.function.is_some());
+    report_request_usage_stats(
+        stats,
+        &input.org_id,
+        &streams,
+        input.stream_type,
+        UsageType::Search,
+        num_fn,
+        started_at,
+    )
+    .await;
 }
 
 #[cfg(test)]

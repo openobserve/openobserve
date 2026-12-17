@@ -28,12 +28,16 @@ use std::{sync::Arc, time::Instant};
 
 use config::{
     cluster::LOCAL_NODE,
-    meta::search::{
-        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
+    meta::{
+        search::{
+            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
+        },
+        self_reporting::usage::UsageType,
     },
     utils::time::now_micros,
 };
 use tokio::sync::mpsc;
+use usage_reporting::report_request_usage_stats;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
@@ -46,7 +50,7 @@ use self::{
 pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
     cache::rows::RowsCacheKey,
-    cluster::{self, report_usage, search_role, usage_stats},
+    cluster::{self, search_role, usage_stats},
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -431,7 +435,17 @@ async fn report_cache_hit(
     started_at: i64,
 ) {
     let stats = usage_stats(input, trace_id, req, res);
-    report_usage(input, all_streams, stats, started_at).await;
+    let num_fn = u16::from(stats.function.is_some());
+    report_request_usage_stats(
+        stats,
+        &input.org_id,
+        all_streams,
+        input.stream_type,
+        UsageType::Search,
+        num_fn,
+        started_at,
+    )
+    .await;
 }
 
 #[cfg(test)]
