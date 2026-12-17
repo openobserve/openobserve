@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use super::variables::{
     DateSpec, SELECT_ALL_VALUE, Sides, escape, escape_at, escape_list, js_string, normalize_syntax,
-    placeholder_regex,
+    placeholder_regex, string_expr,
 };
 
 /// The picker's page size when the variable sets none.
@@ -577,9 +577,12 @@ fn condition(col: &str, op: &str, value: &str) -> String {
         }
         "re_match" => format!("re_match({col}, {})", format_value(value)),
         "re_not_match" => format!("re_not_match({col}, {})", format_value(value)),
-        "Not Contains" => format!("{quoted_col} NOT LIKE '{}'", escape(&format!("%{value}%"))),
-        "Starts With" => format!("{quoted_col} LIKE '{}'", escape(&format!("{value}%"))),
-        "Ends With" => format!("{quoted_col} LIKE '{}'", escape(&format!("%{value}"))),
+        "Not Contains" => format!(
+            "{quoted_col} NOT LIKE {}",
+            string_expr(&format!("%{value}%"))
+        ),
+        "Starts With" => format!("{quoted_col} LIKE {}", string_expr(&format!("{value}%"))),
+        "Ends With" => format!("{quoted_col} LIKE {}", string_expr(&format!("%{value}"))),
         "Is Null" => format!("{quoted_col} IS NULL"),
         "Is Not Null" => format!("{quoted_col} IS NOT NULL"),
         "IN" | "NOT IN" => in_list(col, op, &split_quoted(value)),
@@ -1017,7 +1020,18 @@ mod tests {
             (
                 "Starts With",
                 r"a\'b",
-                r#""k8s_ns" LIKE 'a' || chr(92) || '''b%'"#,
+                r#""k8s_ns" LIKE ('a' || chr(92) || '''b%')"#,
+            ),
+            (
+                "Ends With",
+                r"logs\",
+                r#""k8s_ns" LIKE ('%logs' || chr(92) || '')"#,
+            ),
+            ("Starts With", "a''b", r#""k8s_ns" LIKE ('a''' || '''b%')"#),
+            (
+                "Not Contains",
+                "a''b",
+                r#""k8s_ns" NOT LIKE ('%a''' || '''b%')"#,
             ),
             ("Starts With", r"50\%", r#""k8s_ns" LIKE '50\%%'"#),
             ("IN", r"a\'b", r#""k8s_ns" IN ('a' || chr(92) || '''b')"#),

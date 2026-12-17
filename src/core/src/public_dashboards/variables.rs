@@ -440,9 +440,61 @@ fn format_value(
     }
 }
 
-/// The web's `escapeSqlLiteral`: the body of a '…' literal the search service and the client parser
-/// both read as `s`; only a backslash or quote that touches a quote becomes its own `||` piece.
+/// The web's `escapeSqlLiteral`: the body of a '…' literal, its terms joined with `||`, inside the
+/// quotes the caller writes.
 pub(super) fn escape_at(s: &str, sides: Sides<'_>) -> String {
+    let sql = literal_terms(s, sides).join(" || ");
+    if sql.is_empty() {
+        return sql;
+    }
+    sql[1..sql.len() - 1].to_string()
+}
+
+/// `escape_at` between the caller's own quotes.
+pub(super) fn escape(s: &str) -> String {
+    escape_at(s, Sides::OWN_QUOTES)
+}
+
+/// The web's `sqlStringExpr`: `s` as a whole SQL string, its pieces in parentheses, the only form
+/// the client parser takes after LIKE.
+pub(super) fn string_expr(s: &str) -> String {
+    let terms = literal_terms(s, Sides::OWN_QUOTES);
+    if terms.len() > 1 {
+        return format!("({})", terms.join(" || "));
+    }
+    format!("'{}'", escape(s))
+}
+
+/// The web's `escapeSqlLiteralList`: values written as `a', 'b` inside the author's '…', where only
+/// the first and last touch the author's text.
+pub(super) fn escape_list(values: &[String], sides: Sides<'_>) -> String {
+    let mut out = Vec::with_capacity(values.len());
+    for (k, v) in values.iter().enumerate() {
+        let before = if k == 0 { sides.before } else { "'" };
+        let after = if k + 1 == values.len() {
+            sides.after
+        } else {
+            "'"
+        };
+        out.push(escape_at(v, Sides { before, after }));
+    }
+    out.join("', '")
+}
+
+/// JavaScript's `String(value)` for a JSON value.
+pub(super) fn js_string(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Null => "null".to_string(),
+        serde_json::Value::Array(items) => js_join(items, ","),
+        serde_json::Value::Object(_) => "[object Object]".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// The web's `sqlLiteralTerms`: the quoted pieces and chr(92) terms the search service and the
+/// client parser both read as `s`; only a backslash or quote that touches a quote starts a piece.
+fn literal_terms(s: &str, sides: Sides<'_>) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();
     let mut terms: Vec<String> = Vec::new();
     let mut piece = String::new();
@@ -476,7 +528,7 @@ pub(super) fn escape_at(s: &str, sides: Sides<'_>) -> String {
     }
     cut(&mut terms, &mut piece);
     if terms.is_empty() {
-        return String::new();
+        return terms;
     }
     let lead =
         s.starts_with('\'') && (sides.before.ends_with('\\') || sides.before.ends_with("''"));
@@ -488,40 +540,7 @@ pub(super) fn escape_at(s: &str, sides: Sides<'_>) -> String {
     if trail || terms.last().is_some_and(|t| t == "chr(92)") {
         terms.push("''".to_string());
     }
-    let sql = terms.join(" || ");
-    sql[1..sql.len() - 1].to_string()
-}
-
-/// `escape_at` between the caller's own quotes.
-pub(super) fn escape(s: &str) -> String {
-    escape_at(s, Sides::OWN_QUOTES)
-}
-
-/// The web's `escapeSqlLiteralList`: values written as `a', 'b` inside the author's '…', where only
-/// the first and last touch the author's text.
-pub(super) fn escape_list(values: &[String], sides: Sides<'_>) -> String {
-    let mut out = Vec::with_capacity(values.len());
-    for (k, v) in values.iter().enumerate() {
-        let before = if k == 0 { sides.before } else { "'" };
-        let after = if k + 1 == values.len() {
-            sides.after
-        } else {
-            "'"
-        };
-        out.push(escape_at(v, Sides { before, after }));
-    }
-    out.join("', '")
-}
-
-/// JavaScript's `String(value)` for a JSON value.
-pub(super) fn js_string(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => "null".to_string(),
-        serde_json::Value::Array(items) => js_join(items, ","),
-        serde_json::Value::Object(_) => "[object Object]".to_string(),
-        other => other.to_string(),
-    }
+    terms
 }
 
 /// The live UI's `promqlEscape`: `\`, the string's quote and newline as PromQL escapes.
