@@ -619,7 +619,6 @@ pub async fn check_for_schema(
         inferred_schema.fields.len(),
     )?;
 
-    let mut need_insert_new_latest = false;
     let is_new = schema.schema().fields().is_empty();
     if !is_new {
         let (is_schema_changed, field_datatype_delta) =
@@ -656,16 +655,6 @@ pub async fn check_for_schema(
                 Some(inferred_schema),
             ));
         }
-        if !field_datatype_delta.is_empty() {
-            // check if the min_ts < current_version_created_at
-            let schema_metadata = schema.schema().metadata();
-            if let Some(start_dt) = schema_metadata.get("start_dt") {
-                let created_at = start_dt.parse().unwrap_or_default();
-                if record_ts <= created_at {
-                    need_insert_new_latest = true;
-                }
-            }
-        }
     }
 
     // slow path
@@ -684,21 +673,6 @@ pub async fn check_for_schema(
         is_schema_changed: false,
         types_delta: None,
     });
-
-    // if need_insert_new_latest, create a new version with start_dt = now
-    if need_insert_new_latest {
-        _ = handle_diff_schema(
-            org_id,
-            stream_name,
-            stream_type,
-            is_new,
-            &inferred_schema,
-            now_micros(),
-            stream_schema_map,
-            is_derived,
-        )
-        .await?;
-    }
 
     Ok((ret, Some(inferred_schema)))
 }
