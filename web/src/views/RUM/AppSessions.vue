@@ -466,6 +466,7 @@ import {
   defineAsyncComponent,
   computed,
   watch,
+  nextTick,
 } from "vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -818,8 +819,20 @@ function urlFilterSignature(query: LocationQuery | Record<string, unknown>): str
 const isEvidenceLink = (query: LocationQuery) => query.type === "service_versions";
 
 const datePickerKey = ref(0);
-// The remounted picker replays its dates rounded to seconds, which must not replace the link's range.
+// The remounted picker replays its dates rounded to seconds, from its mount and its date watcher, and
+// neither replay may replace the link's range. The window closes once the remount has flushed.
 let pickerRemounting = false;
+let pickerRemountSeq = 0;
+function remountDatePicker() {
+  datePickerKey.value++;
+  pickerRemounting = true;
+  const seq = ++pickerRemountSeq;
+  void nextTick()
+    .then(() => nextTick())
+    .then(() => {
+      if (seq === pickerRemountSeq) pickerRemounting = false;
+    });
+}
 
 // The list's next URL write replaces the entry instead of adding one.
 let replaceNextUrlWrite = false;
@@ -843,8 +856,7 @@ function applyEvidenceLink() {
   restoreUrlQueryParams();
   syncDateTimeFromSession();
   // A mounted picker reads its dates only on mount, so a new key remounts it with the link's range.
-  datePickerKey.value++;
-  pickerRemounting = true;
+  remountDatePicker();
   runReplacingUrl();
 }
 
@@ -1492,9 +1504,7 @@ const fetchWindowAggregates = (baseReq: any, whereClause: string, signal?: Abort
 };
 
 const updateDateChange = (date: any) => {
-  const remountReplay = pickerRemounting && date.userChangedValue === false;
-  pickerRemounting = false;
-  if (remountReplay) return;
+  if (pickerRemounting && date.userChangedValue === false) return;
   if (JSON.stringify(date) === JSON.stringify(dateTime.value)) return;
   dateTime.value = {
     startTime: date.startTime,

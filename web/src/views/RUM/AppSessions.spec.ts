@@ -1731,7 +1731,11 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
             emits: ["on:date-change"],
             mounted(this: any) {
               pickerMounts++;
-              if (pickerMountEmit) this.$emit("on:date-change", pickerMountEmit);
+              if (!pickerMountEmit) return;
+              const replay = pickerMountEmit;
+              // The real picker replays from its mount and again from its date watcher.
+              this.$emit("on:date-change", { ...replay });
+              void nextTick(() => this.$emit("on:date-change", { ...replay, endTime: 2999 }));
             },
           },
           SyntaxGuide: { template: "<div />" },
