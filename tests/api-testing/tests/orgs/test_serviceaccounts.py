@@ -212,7 +212,7 @@ def test_created_service_account_appears_in_list_with_service_account_role(
 ):
     """A new account is listed and carries the service_account role."""
     email, token = sa_factory()
-    assert _as(client, email, token).get("streams").status_code == HTTPStatus.OK
+    assert _as(client, email, token).get("users").status_code == HTTPStatus.OK
     listed = _listed(client, email)
     assert listed is not None, f"{email} missing from list"
     assert listed["role"] == "service_account", listed
@@ -249,7 +249,7 @@ def test_deleted_service_account_credentials_are_rejected(client: OpenObserveCli
     """After delete the account's own credentials get 401 and cannot create accounts."""
     email, token = sa_factory()
     sa = _as(client, email, token)
-    assert sa.get("streams").status_code == HTTPStatus.OK, "credentials should work before delete"
+    assert sa.get("users").status_code == HTTPStatus.OK, "credentials should work before delete"
     assert client.delete(f"service_accounts/{_enc(email)}").status_code == HTTPStatus.OK
 
     for path in ("users", "streams"):
@@ -299,7 +299,7 @@ def test_service_account_cannot_rotate_another_accounts_token(
         f"service_accounts/{_enc(victim)}?rotateToken=true", json=_sa_payload(victim)
     )
     assert resp.status_code == HTTPStatus.FORBIDDEN, f"{resp.status_code} {resp.text}"
-    assert _as(client, victim, token).get("streams").status_code == HTTPStatus.OK
+    assert _as(client, victim, token).get("users").status_code == HTTPStatus.OK
 
 
 @pytest.mark.parametrize(
