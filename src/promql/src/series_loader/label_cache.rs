@@ -74,7 +74,8 @@ static LABEL_CACHE: Lazy<LabelCache> = Lazy::new(|| {
 /// The series a query still has to recover from a label scan after the cache
 /// was consulted, and the cache decisions that follow from them.
 pub(super) struct CacheMisses {
-    ctx_fp: u64,
+    /// `None` when this context neither reads nor writes the cache.
+    ctx_fp: Option<u64>,
     series_count: usize,
     /// per-partition hashes that missed the cache
     per_partition: Vec<Vec<u64>>,
@@ -82,7 +83,7 @@ pub(super) struct CacheMisses {
 }
 
 impl CacheMisses {
-    fn new(ctx_fp: u64, series_count: usize, per_partition: Vec<Vec<u64>>) -> Self {
+    fn new(ctx_fp: Option<u64>, series_count: usize, per_partition: Vec<Vec<u64>>) -> Self {
         Self {
             ctx_fp,
             series_count,
@@ -118,6 +119,7 @@ impl CacheMisses {
         trace_id: &str,
         label_col_count: usize,
     ) -> Option<Arc<dyn LoadedLabelsObserver>> {
+        let ctx_fp = self.ctx_fp?;
         // stored labels exclude the hash column
         let admitted = LABEL_CACHE.admit(label_col_count.saturating_sub(1), self.count);
         if !admitted {
@@ -126,11 +128,7 @@ impl CacheMisses {
                 self.count,
             );
         }
-        admitted.then(|| {
-            Arc::new(CacheWriter {
-                ctx_fp: self.ctx_fp,
-            }) as Arc<dyn LoadedLabelsObserver>
-        })
+        admitted.then(|| Arc::new(CacheWriter { ctx_fp }) as Arc<dyn LoadedLabelsObserver>)
     }
 
     /// Per-partition membership sets for the scan, or `None` (attach every
@@ -170,29 +168,33 @@ impl LoadedLabelsObserver for CacheWriter {
 
 /// Attach cached labels partition-parallel and describe the series that still
 /// need to be loaded. Reads are never admission-gated because they cannot grow
-/// the cache and remain useful even when this query is too large to write back.
+/// the cache and remain useful even when this query is too large to write back. Redacted labels
+/// skip the cache, which is not keyed on the redaction state they were read under.
 pub(super) fn attach_cached_labels(
     org_id: &str,
     table_name: &str,
     label_col_names: &[String],
+    use_cache: bool,
     include_hash_label: bool,
     metrics: &mut PartitionedMetrics,
 ) -> CacheMisses {
-    let ctx_fp = context_fingerprint(org_id, table_name, label_col_names);
+    let ctx_fp = use_cache.then(|| context_fingerprint(org_id, table_name, label_col_names));
     let per_partition: Vec<Vec<u64>> = metrics
         .par_iter_mut()
         .map(|partition| {
             partition
                 .iter_mut()
-                .filter_map(|(hash, range_val)| match LABEL_CACHE.get(ctx_fp, *hash) {
-                    Some(labels) => {
-                        // Materialize outside the shard lock; this clones only
-                        // the Arc pointers held by the cached label set.
-                        range_val.labels =
-                            with_hash_label(labels.to_vec(), *hash, include_hash_label);
-                        None
+                .filter_map(|(hash, range_val)| {
+                    match ctx_fp.and_then(|fp| LABEL_CACHE.get(fp, *hash)) {
+                        Some(labels) => {
+                            // Materialize outside the shard lock; this clones only
+                            // the Arc pointers held by the cached label set.
+                            range_val.labels =
+                                with_hash_label(labels.to_vec(), *hash, include_hash_label);
+                            None
+                        }
+                        None => Some(*hash),
                     }
-                    None => Some(*hash),
                 })
                 .collect()
         })
@@ -425,7 +427,7 @@ mod tests {
             HashMap::from([(22, RangeValue::default())]),
         ];
 
-        let misses = attach_cached_labels("org", table, &[], true, &mut metrics);
+        let misses = attach_cached_labels("org", table, &[], true, true, &mut metrics);
 
         assert_eq!(misses.hashes().collect::<Vec<_>>(), vec![22]);
         assert_eq!(misses.count(), 1);
@@ -441,12 +443,18 @@ mod tests {
             misses.into_selected_hashes(),
             Some(vec![HashSet::new(), HashSet::from([22])])
         );
+
+        let mut metrics = vec![HashMap::from([(11, RangeValue::default())])];
+        let redacted = attach_cached_labels("org", table, &[], false, true, &mut metrics);
+        assert_eq!(redacted.hits(), 0);
+        assert!(metrics[0][&11].labels.is_empty());
+        assert!(redacted.write_observer("test", 2).is_none());
     }
 
     #[test]
     fn test_write_observer_caches_only_source_labels() {
         let ctx_fp = context_fingerprint("org", "write_observer_caches_source_labels", &[]);
-        let misses = CacheMisses::new(ctx_fp, 1, vec![vec![11]]);
+        let misses = CacheMisses::new(Some(ctx_fp), 1, vec![vec![11]]);
         let observer = misses.write_observer("test", 2).unwrap();
         let labels = vec![Arc::new(Label {
             name: "instance".to_string(),

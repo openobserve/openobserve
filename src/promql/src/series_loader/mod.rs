@@ -102,6 +102,7 @@ pub(super) async fn selector_load_data_from_datafusion(
     step: i64,
     lookback: i64,
     skip_labels: bool,
+    redacted: bool,
 ) -> Result<LoadedMetrics> {
     let start_time = std::time::Instant::now();
     let table_name = selector.name.as_ref().unwrap();
@@ -197,6 +198,7 @@ pub(super) async fn selector_load_data_from_datafusion(
         hash_field_type,
         &label_col_names,
         &timestamp_set,
+        redacted,
         metrics,
     )
     .await?;

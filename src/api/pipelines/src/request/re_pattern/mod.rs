@@ -467,7 +467,8 @@ pub async fn delete_bulk(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
+        (status = 400, description = "Invalid request", content_type = "application/json"),
+        (status = 403, description = "The pattern redacts a stream the caller may not read unredacted", content_type = "application/json")
     ),
     tag = "RePattern",
     extensions(
@@ -477,6 +478,7 @@ pub async fn delete_bulk(
 )]
 pub async fn update(
     Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     Json(req): Json<PatternCreateRequest>,
 ) -> Response {
     use infra::table::re_pattern_stream_map::PatternPolicy;
@@ -495,6 +497,9 @@ pub async fn update(
     match PatternManager::test_pattern(req.pattern.clone(), "".to_string(), PatternPolicy::Redact) {
         Ok(_) => {}
         Err(e) => return MetaHttpResponse::bad_request(e),
+    }
+    if let Err(resp) = guard_pattern_edit(&org_id, &user_email.user_id, &id, &req.pattern).await {
+        return resp;
     }
 
     // we can be fairly certain that in db we have proper json
@@ -652,6 +657,34 @@ fn bulk_delete_response(
             err,
         },
     ))
+}
+
+/// Refuses a regex change on a pattern that redacts a stream the caller may not read unredacted.
+async fn guard_pattern_edit(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    new_regex: &str,
+) -> Result<(), Response> {
+    use axum::response::IntoResponse;
+    use infra::table::{re_pattern, re_pattern_stream_map};
+    use openobserve_core::authz::unredact::{
+        UnredactChecker, refuse_unredacting, streams_hidden_by_pattern,
+    };
+
+    let stored = re_pattern::get(id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    if stored.is_none_or(|stored| stored.pattern == new_regex) {
+        return Ok(());
+    }
+    let rows = re_pattern_stream_map::get_by_pattern_id(id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    let streams = streams_hidden_by_pattern(org_id, &rows);
+    refuse_unredacting(&UnredactChecker, org_id, user_id, &streams)
+        .await
+        .map_err(IntoResponse::into_response)
 }
 
 #[cfg(test)]

@@ -343,7 +343,7 @@ pub async fn batch_process(
 pub async fn get_by_pattern_id(
     pattern_id: &str,
 ) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    let client = get_orm_client_rw().await;
     let res = Entity::find()
         .filter(Column::PatternId.eq(pattern_id))
         .into_model::<Model>()
@@ -371,7 +371,7 @@ pub async fn list_all() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
 }
 
 pub async fn list_by_org(org: &str) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    let client = get_orm_client_rw().await;
     let records = Entity::find()
         .filter(Column::Org.eq(org))
         .into_model::<Model>()

@@ -30,6 +30,7 @@ import {
 } from "@/composables/useAccessStore";
 import { usePasswordReset } from "@/composables/usePasswordReset";
 import { isPasswordResetError } from "@/utils/passwordResetErrors";
+import { isUnredactRequiredError } from "@/utils/unredactErrors";
 import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
 
 declare module "axios" {
@@ -304,7 +305,9 @@ const http = ({ headers } = {} as any) => {
             if (
               (config.isEnterprise == "true" || config.isCloud == "true") &&
               !error.config?.skipAccessToast &&
-              !error.config?.silentForbidden
+              !error.config?.silentForbidden &&
+              // The screen that made the write shows this refusal's own message instead.
+              !isUnredactRequiredError(error)
             ) {
               recordRefusal(error);
             }

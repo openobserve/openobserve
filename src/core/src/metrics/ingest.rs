@@ -50,8 +50,9 @@ use crate::{
     ingestion::{
         PartitionMemo, TriggerAlertData, check_record_columns_limit, entries_request_stats,
         get_stream_partition_keys, get_thread_id, inferred_column_type, newly_enabled_uds_fields,
-        refactor_map, repack_records, schema_records_to_entries, spawn_realtime_triggers,
-        write_entries,
+        refactor_map, repack_records, schema_records_to_entries,
+        sdr_outputs::{OutputRedaction, alert_row, output_redaction},
+        spawn_realtime_triggers, write_entries,
     },
     pipeline::batch_execution::ExecutablePipeline,
 };
@@ -456,11 +457,23 @@ pub(super) async fn buffer_stream_records(
             super::TRIGGER_LABEL_LIMIT,
         )
     });
+    // Every alert passed in is on this one stream: the caller looks them up by its key.
+    let alert_stream = alerts
+        .and_then(|alerts| alerts.first())
+        .map(|alert| alert.stream_name.as_str());
+    let redaction = match alert_stream {
+        Some(stream) => output_redaction(org_id, StreamType::Metrics, stream).await,
+        None => OutputRedaction::Unprotected,
+    };
 
     for (record, timestamp) in records {
-        if let Some(alerts) = alerts {
+        if let (Some(alerts), Some(stream)) = (alerts, alert_stream)
+            && let Some(row) = alert_row(&redaction, org_id, StreamType::Metrics, stream, &record)
+        {
+            // The signature keys the stored series, so it is taken from the raw labels.
             evaluate_record_alerts(
-                &record,
+                &row,
+                super::series_signature(&record),
                 alerts,
                 &alert_keys,
                 &mut triggers,
@@ -781,13 +794,13 @@ fn into_record(value: json::Value) -> json::Map<String, json::Value> {
 
 async fn evaluate_record_alerts(
     record: &json::Map<String, json::Value>,
+    dedup: u64,
     alerts: &[std::sync::Arc<alert::Alert>],
     alert_keys: &[String],
     triggers: &mut TriggerAlertData,
     trigger_slots: &mut HashMap<String, super::TriggerSlot>,
     mut mute_split: Option<&mut crate::ingestion::realtime_mute::RealtimeMuteSplit>,
 ) {
-    let dedup = super::series_signature(record);
     for (alert, key) in alerts.iter().zip(alert_keys) {
         // one row per label set: a series repeats its labels on every sample
         let wanted = match mute_split.as_deref() {
@@ -1156,6 +1169,56 @@ mod tests {
 
         let untouched = trim_to_defined_schema(record, None);
         assert_eq!(untouched.len(), 3);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn protected_metric_alert_rows_are_redacted_and_keyed_by_raw_labels() {
+        use config::meta::alerts::Operator;
+
+        use crate::ingestion::sdr_outputs::{protect_test_stream, test_realtime_alert};
+
+        protect_test_stream("sdr_metrics", StreamType::Metrics, "cpu").await;
+        let alerts = vec![test_realtime_alert(
+            StreamType::Metrics,
+            "cpu",
+            "level",
+            Operator::EqualTo,
+            "error",
+        )];
+        // Both emails redact to the same text, so only raw signatures keep two series apart.
+        let records = ["alice@corp.com", "bob@corp.com"].map(|email| {
+            let mut record = json::Map::new();
+            record.insert(NAME_LABEL.to_string(), json::json!("cpu"));
+            record.insert("level".to_string(), json::json!("error"));
+            record.insert("email".to_string(), json::json!(email));
+            (record, 1_000_000)
+        });
+        let mut partitions = HashMap::new();
+
+        let triggers = buffer_stream_records(
+            "sdr_metrics",
+            records,
+            &Arc::new(Schema::empty()),
+            "key",
+            None,
+            Some(&alerts),
+            &mut partitions,
+        )
+        .await
+        .unwrap();
+
+        let rows = &triggers.triggers[0].1;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row["email"] == "[REDACTED]"));
+        let stored: Vec<&json::Value> = partitions
+            .values()
+            .flat_map(|partition| partition.records.iter().map(|record| &record["email"]))
+            .collect();
+        assert_eq!(
+            stored,
+            [&json::json!("alice@corp.com"), &json::json!("bob@corp.com")]
+        );
     }
 
     #[tokio::test]

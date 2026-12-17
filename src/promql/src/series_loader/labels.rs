@@ -62,6 +62,7 @@ pub(super) trait LoadedLabelsObserver: Send + Sync {
 
 /// Attach labels to every loaded series. Cache hits are attached first, then
 /// the loader scans and extracts labels only for the remaining series.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn load_series_labels(
     query_ctx: &QueryContext,
     table_name: &str,
@@ -69,6 +70,7 @@ pub(super) async fn load_series_labels(
     hash_field_type: &DataType,
     label_col_names: &[String],
     timestamp_set: &HashSet<i64>,
+    redacted: bool,
     mut metrics: PartitionedMetrics,
 ) -> Result<PartitionedMetrics> {
     let start = std::time::Instant::now();
@@ -77,6 +79,7 @@ pub(super) async fn load_series_labels(
         &query_ctx.org_id,
         table_name,
         label_col_names,
+        !redacted,
         query_ctx.query_data,
         &mut metrics,
     );

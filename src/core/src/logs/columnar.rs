@@ -110,6 +110,17 @@ impl JsonColumnar {
             )
             .await;
             if let Some(alerts) = alerts.into_values().find(|alerts| !alerts.is_empty()) {
+                // Only the row path redacts alert rows, so any protection declines this plan.
+                if crate::ingestion::sdr_outputs::output_redaction(
+                    org_id,
+                    StreamType::Logs,
+                    stream_name,
+                )
+                .await
+                    != crate::ingestion::sdr_outputs::OutputRedaction::Unprotected
+                {
+                    return None;
+                }
                 let mut request = super::RequestAlerts::new(org_id, alerts);
                 request.prepare_all().await;
                 columnar.alerts = Some(ColumnarAlerts::new(request));
