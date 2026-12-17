@@ -419,10 +419,10 @@ fn substitute_with(
 fn parse_token(at: &str) -> Option<(&str, usize)> {
     let end = token_end(at)?;
     let inner = &at[1..end];
-    (!inner.is_empty() && !inner.contains('{')).then_some((inner, end + 1))
+    (!inner.is_empty()).then_some((inner, end + 1))
 }
 
-/// Where the token at the start of `at` closes; a quoted modifier argument may hold a `}`.
+/// Where the token at the start of `at` closes; a quoted argument of a modifier may hold braces.
 fn token_end(at: &str) -> Option<usize> {
     let mut modifier = false;
     let mut quoted = false;
@@ -432,7 +432,8 @@ fn token_end(at: &str) -> Option<usize> {
             _ if escaped => escaped = false,
             '\\' if quoted => escaped = true,
             '"' if modifier => quoted = !quoted,
-            '|' if !quoted => modifier = true,
+            '|' if !quoted => modifier = modifier || is_ident(&at[1..index]),
+            '{' if !quoted => return None,
             '}' if !quoted => return Some(index),
             _ => {}
         }
@@ -1585,6 +1586,7 @@ mod tests {
         ctx.alert_count = "1200".into();
         ctx.context_attributes
             .push(("a|humanize".into(), "literal".into()));
+        ctx.context_attributes.push(("t".into(), "0".into()));
         for (input, expected, unknown) in [
             (
                 r#"[{alert_status|map(firing="fired, with a comma", resolved="recovered, with a comma")}]"#,
@@ -1633,6 +1635,18 @@ mod tests {
                 vec![r#"recovery_reason|map(""=none)"#],
             ),
             (r#"{alert_status|map(firing="a}b")}"#, "a}b", vec![]),
+            (r#"{alert_status|map(firing="{x}")}"#, "{x}", vec![]),
+            (
+                r#"{t|formatTimestamp("{alert_count} %Y", "UTC")}"#,
+                "{alert_count} 1970",
+                vec![],
+            ),
+            ("{a|b {alert_name}", r#"{a|b CPU "high""#, vec![]),
+            (
+                r#"{a b|"x} {alert_name} "}"#,
+                r#"{a b|"x} CPU "high" "}"#,
+                vec![],
+            ),
             (
                 r#"{alert_status|map(firing="x)} {alert_count}"#,
                 r#"{alert_status|map(firing="x)} 1200"#,
