@@ -74,51 +74,55 @@ function reapplyTrellisLayout(
   chartPanelRef: any,
   chartPanelStyle: any,
 ) {
-  const config = panelSchema.config;
-  const isHorizontalChart = panelSchema.type === "h-bar" || panelSchema.type === "h-stacked";
-  // Each query brought its own annotation series; the layout adds one per cell.
-  opts.series = (opts.series || []).filter((s: any) => !(s.zlevel === 1 && s.markArea));
-  if (opts.series.length === 0) return;
+  try {
+    const config = panelSchema.config;
+    const isHorizontalChart = panelSchema.type === "h-bar" || panelSchema.type === "h-stacked";
+    // Each query brought its own annotation series; the layout adds one per cell.
+    opts.series = (opts.series || []).filter((s: any) => !(s.zlevel === 1 && s.markArea));
+    if (opts.series.length === 0) return;
 
-  // A horizontal conversion swaps its axes after the layout, and each query has already done so.
-  const swapAxes = () => ([opts.xAxis, opts.yAxis] = [opts.yAxis, opts.xAxis]);
-  if (isHorizontalChart) swapAxes();
-  const values = opts.series.flatMap((s: any) =>
-    Array.isArray(s.data) ? s.data.map(tooltipPointValue) : [],
-  );
-  const categories = [opts.xAxis].flat()[0]?.data ?? [];
-  const trellis = createTrellisHelpers({
-    options: opts,
-    // Every query's series of one breakdown value share a cell, as one query's y keys do when grouped.
-    panelSchema: {
-      ...panelSchema,
-      config: { ...config, trellis: { ...config.trellis, group_by_y_axis: true } },
-    },
-    chartPanelRef,
-    chartPanelStyle,
-    yAxisKeys: ["value"],
-    xAxisKeys: ["category"],
-    isHorizontalChart,
-    convertedTimeStampToDataFormat: "",
-    defaultGrid: opts.grid,
-    getAxisDataFromKey: (key: string) => (key === "category" ? categories : values),
-    getAnnotationMarkLine: () => undefined,
-    getSeriesMarkArea: () => undefined,
-    largestLabel,
-  });
-  trellis.updateTrellisConfig();
-  if (isHorizontalChart) {
-    swapAxes();
-    // As after one query's layout, the track max replaces the max the shared layout padded.
-    if (config.show_bar_track && isIndependentTrellisYAxis(config)) {
-      pinBarTrackAxesPerCell(opts.xAxis, opts.series, config.y_axis_max);
-    } else if (config.show_bar_track) {
-      const max = barTrackMax(config.y_axis_max, seriesDataMax(opts.series));
-      if (max !== undefined) pinBarTrackAxis(opts.xAxis, max);
+    // A horizontal conversion swaps its axes after the layout, and each query has already done so.
+    const swapAxes = () => ([opts.xAxis, opts.yAxis] = [opts.yAxis, opts.xAxis]);
+    if (isHorizontalChart) swapAxes();
+    const values = opts.series.flatMap((s: any) =>
+      Array.isArray(s.data) ? s.data.map(tooltipPointValue) : [],
+    );
+    const categories = [opts.xAxis].flat()[0]?.data ?? [];
+    const trellis = createTrellisHelpers({
+      options: opts,
+      // Every query's series of one breakdown value share a cell, as one query's y keys do when grouped.
+      panelSchema: {
+        ...panelSchema,
+        config: { ...config, trellis: { ...config.trellis, group_by_y_axis: true } },
+      },
+      chartPanelRef,
+      chartPanelStyle,
+      yAxisKeys: ["value"],
+      xAxisKeys: ["category"],
+      isHorizontalChart,
+      convertedTimeStampToDataFormat: "",
+      defaultGrid: opts.grid,
+      getAxisDataFromKey: (key: string) => (key === "category" ? categories : values),
+      getAnnotationMarkLine: () => undefined,
+      getSeriesMarkArea: () => undefined,
+      largestLabel,
+    });
+    trellis.updateTrellisConfig();
+    if (isHorizontalChart) {
+      swapAxes();
+      // As after one query's layout, the track max replaces the max the shared layout padded.
+      if (config.show_bar_track && isIndependentTrellisYAxis(config)) {
+        pinBarTrackAxesPerCell(opts.xAxis, opts.series, config.y_axis_max);
+      } else if (config.show_bar_track) {
+        const max = barTrackMax(config.y_axis_max, seriesDataMax(opts.series));
+        if (max !== undefined) pinBarTrackAxis(opts.xAxis, max);
+      }
     }
+    // The fit reads time axes, which each query's conversion set up before this layout.
+    trellis.fitTimeAxisLabels();
+  } catch (err: any) {
+    console.error("Trellis re-application on merged data failed:", err?.message);
   }
-  // The fit reads time axes, which each query's conversion set up before this layout.
-  trellis.fitTimeAxisLabels();
 }
 
 interface QueryChartResult {
