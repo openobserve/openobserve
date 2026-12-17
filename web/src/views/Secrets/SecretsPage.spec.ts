@@ -81,7 +81,11 @@ async function openDrawer(wrapper: VueWrapper, row: ReturnType<typeof secretItem
 }
 
 describe("SecretsPage", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // The shared test store selects its meta org; these cases are an ordinary org's page.
+    store.state.zoConfig.meta_org = "_meta";
+  });
   afterEach(() => {
     mounted.forEach((w) => w.unmount());
     mounted = [];
@@ -604,6 +608,34 @@ describe("SecretsPage", () => {
       await flushPromises();
       expect(text("secret-delete-used-by")).toBe("cpu_alert");
       expect(q("secret-delete-used-by-others")).not.toBeNull();
+    });
+  });
+
+  describe("_meta organization", () => {
+    beforeEach(() => {
+      store.state.zoConfig.meta_org = store.state.selectedOrganization.identifier;
+    });
+
+    it("relabels the same page Platform secrets, with the env line to set", async () => {
+      await render();
+      expect(text("secrets-page-title")).toBe("Platform secrets");
+      expect(text("secrets-tab-secrets")).toBe("Platform secrets");
+      expect(document.body.textContent).toContain("ZO_SMTP_PASSWORD={{secrets.smtp_password}}");
+      expect(q("secrets-tab-backends")).not.toBeNull();
+    });
+
+    it("closes the whole page on the list's 403", async () => {
+      await render(failure(403, ""));
+      expect(q("secrets-platform-forbidden")).not.toBeNull();
+      expect(q("secrets-tabs")).toBeNull();
+    });
+
+    it("warns that env-var uses are not tracked before a delete", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      (wrapper.vm as any).$.setupState.deletingSecret = s;
+      await flushPromises();
+      expect(q("secret-delete-platform-note")).not.toBeNull();
     });
   });
 });

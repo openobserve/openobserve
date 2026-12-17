@@ -55,6 +55,7 @@ import type { Destination, Template } from "@/ts/interfaces/alert";
 // Store
 import { useStore } from "vuex";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { refErrorText } from "@/components/secrets/secretRefs";
 
 export interface SlackSetupMetadata {
   setup_method: "oauth" | "manifest" | "webhook";
@@ -708,10 +709,12 @@ export function usePrebuiltDestinations() {
         message: t("alert_destinations.saved"),
       });
     } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
+      const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+      if (!refRefusal && error?.response?.status == 403) throw error;
       toast({
         variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+        message:
+          refRefusal ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
       });
       throw error;
     } finally {
@@ -816,10 +819,12 @@ export function usePrebuiltDestinations() {
         message: t("alert_destinations.saved"),
       });
     } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
+      const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+      if (!refRefusal && error?.response?.status == 403) throw error;
       toast({
         variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+        message:
+          refRefusal ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
       });
       throw error;
     } finally {

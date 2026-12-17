@@ -14,10 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
-import destination from "./alert_destination";
+import destination, { type MoveToSecretRequest } from "./alert_destination";
 import { destinationKeys } from "./alert_destination.querykeys";
 import type { DestinationModule } from "./alert_destination.querykeys";
-import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
+import { LIVE_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
+import { secretKeys } from "./secrets.querykeys";
 
 /**
  * Read by the alert form, pipelines and IAM. Memory-only: destination payloads
@@ -53,6 +54,18 @@ export const destinationsQuery = (
     staleTime: NORMAL_STALE_TIME,
   });
 
+/**
+ * One destination with its ETag, which the server sends only to callers that may PUT it.
+ * Holds unredacted credentials, so it is never kept once unused.
+ */
+export const destinationRevisionQuery = (org: string, name: string) =>
+  queryOptions({
+    queryKey: destinationKeys.revision(org, name),
+    queryFn: () => destination.getWithRevision(org, name),
+    staleTime: LIVE_STALE_TIME,
+    gcTime: 0,
+  });
+
 // ── Writes ──────────────────────────────────────────────────────────────────
 
 export const saveDestinationMutation = (org: string, isUpdate: () => boolean) =>
@@ -77,4 +90,13 @@ export const bulkDeleteDestinationsMutation = (org: string) =>
     mutationFn: (names: string[]) => destination.bulkDelete(org, { ids: names }),
     // Per-item response, so the outcome toast is the caller's to compose.
     meta: { invalidates: [destinationKeys.all(org)], silentError: true },
+  });
+
+// A move writes a secret and the destination together, so both lists go stale.
+export const moveToSecretMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (vars: { name: string; revision: string; body: MoveToSecretRequest }) =>
+      (await destination.moveToSecret(org, vars.name, vars.revision, vars.body)).data,
+    gcTime: 0,
+    meta: { invalidates: [destinationKeys.all(org), secretKeys.all(org)], silentError: true },
   });

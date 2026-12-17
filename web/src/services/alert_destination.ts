@@ -78,6 +78,29 @@ export interface JiraTestIssueResponse {
   url: string;
 }
 
+/** `url`, or `headers.<name>` for one header value. */
+export type MoveToSecretSlot = "url" | `headers.${string}`;
+
+export interface MoveToSecretRequest {
+  slot: MoveToSecretSlot;
+  /** 0-based, end-exclusive UTF-8 byte offsets into the stored slot value. */
+  selection: { start: number; end: number };
+  name: string;
+  description: string;
+  allowed_hosts: string[];
+}
+
+export interface MoveToSecretResponse {
+  secret_id: string;
+  name: string;
+  slot: MoveToSecretSlot;
+  reference: string;
+  revision: string;
+}
+
+const destinationPath = (org: string, name: string) =>
+  `/api/${encodeURIComponent(org)}/alerts/destinations/${encodeURIComponent(name)}`;
+
 const destination = {
   create: ({ org_identifier, data, module }: any) => {
     let url = `/api/${org_identifier}/alerts/destinations`;
@@ -165,6 +188,26 @@ const destination = {
       )
       .then((res) => {
         analytics.track("alert_destination_slack_connected");
+        return res;
+      }),
+  /** The saved destination and its ETag, which a move must send back as `If-Match`. */
+  getWithRevision: async (org: string, name: string) => {
+    const res = await http().get<Record<string, unknown>>(destinationPath(org, name), {
+      silentForbidden: true,
+    });
+    return { destination: res.data, revision: String(res.headers?.etag ?? "") };
+  },
+  // The server extracts the selected text, creates the secret and saves the destination in one step.
+  moveToSecret: (org: string, name: string, revision: string, body: MoveToSecretRequest) =>
+    http()
+      .post<MoveToSecretResponse>(`${destinationPath(org, name)}/move-to-secret`, body, {
+        headers: { "If-Match": revision },
+        silentForbidden: true,
+      })
+      .then((res) => {
+        analytics.track("alert_destination_secret_moved", {
+          slot: body.slot === "url" ? "url" : "header",
+        });
         return res;
       }),
   // The browser cannot call Jira directly, so lookups and the test issue go through the server.

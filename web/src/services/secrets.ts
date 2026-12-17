@@ -44,6 +44,8 @@ export interface SecretItem {
   updated_at: number;
   has_value: boolean;
   used_by: SecretUsedBy;
+  /** Whether the caller may put this secret in a ref; listing it needs a different right. */
+  can_use: boolean;
 }
 
 export interface CreateSecretRequest {

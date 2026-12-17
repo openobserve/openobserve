@@ -2964,6 +2964,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/secrets/backends/{backend_id}", put(secret_store::update_backend).delete(secret_store::delete_backend))
             .route("/{org_id}/secrets/backends/{backend_id}/test", post(secret_store::test_backend))
             .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
+            .route("/{org_id}/alerts/destinations/{destination_name}/move-to-secret", post(alerts::destinations::move_to_secret))
 
             .route("/{org_id}/organizations", get(organization::org::all_organizations))
 

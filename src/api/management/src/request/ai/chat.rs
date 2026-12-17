@@ -50,7 +50,8 @@ use {
                 upstream_retry_after,
             },
             toolsets::push::{
-                load_agent_tools, load_turn_memory, report_unavailable, unregistered,
+                AgentTools, load_agent_skills, load_agent_tools, load_turn_memory,
+                report_unavailable, unregistered,
             },
         },
         common::{
@@ -755,7 +756,8 @@ impl TurnTools {
     async fn load_into(self, query: &mut QueryRequest) {
         let org_id = self.org_id.as_str();
         let grants = turn_grants(org_id, &self.user_id).await;
-        let mut tools = load_agent_tools(org_id, |id| grants.may_use(org_id, id)).await;
+        let mut tools =
+            load_turn_toolsets(org_id, self.mode, |id| grants.may_use(org_id, id)).await;
         tools.mcps = turn_tools(self.mode, tools.mcps);
         tools.unavailable = turn_tools(self.mode, tools.unavailable);
         let memory = load_turn_memory(
@@ -1221,6 +1223,19 @@ fn turn_mode_problem(mode: Option<ChatMode>, ephemeral: bool) -> Option<&'static
 #[cfg(feature = "enterprise")]
 fn rca_mode_refused(mode: Option<ChatMode>) -> Option<&'static str> {
     (mode == Some(ChatMode::Rca)).then_some(RCA_MODE_REFUSED)
+}
+
+/// The query helper gets no MCP, so its turn reads no MCP secret.
+#[cfg(feature = "enterprise")]
+async fn load_turn_toolsets(
+    org_id: &str,
+    mode: Option<ChatMode>,
+    may_use: impl Fn(&str) -> bool,
+) -> AgentTools {
+    if mode == Some(ChatMode::GenerateQuery) {
+        return load_agent_skills(org_id, may_use).await;
+    }
+    load_agent_tools(org_id, may_use).await
 }
 
 /// The org's tools a turn may carry: the query helper gets no third-party MCP tools.
@@ -3650,7 +3665,10 @@ async fn chat_turn(
         });
 
         let grants = turn_grants(org_id_str, user_id).await;
-        let mut tools = load_agent_tools(org_id_str, |id| grants.may_use(org_id_str, id)).await;
+        let mut tools = load_turn_toolsets(org_id_str, prompt_body.mode, |id| {
+            grants.may_use(org_id_str, id)
+        })
+        .await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
         let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();

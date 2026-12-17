@@ -31,10 +31,10 @@ use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::{
     alerts::{
         destinations,
-        notifications::{TestSendError, jira, test_send as core_test_send},
+        notifications::{TestSendError, jira, secret_headers, test_send as core_test_send},
     },
     auth::UserEmail,
-    http::destination_error_response,
+    http::{destination_error_response, secret_ref_response},
 };
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +101,8 @@ pub struct TestDestinationResponse {
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(TestDestinationResponse)),
         (status = 400, description = "Error",   content_type = "application/json", body = ()),
+        (status = 403, description = "A `{{secrets.NAME}}` header ref the caller may not use (`secret_error`)", content_type = "application/json", body = ()),
+        (status = 502, description = "A header ref's provider could not be read (`secret_error`)", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "create"})),
@@ -109,11 +111,14 @@ pub struct TestDestinationResponse {
 )]
 pub async fn test_destination(
     Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
     Json(test_req): Json<TestDestinationRequest>,
 ) -> Response {
     match test_req.destination_type {
         DestinationType::Email => test_email_destination(&org_id, &test_req).await,
-        DestinationType::Http => test_http_destination(&org_id, &test_req).await,
+        DestinationType::Http => {
+            test_http_destination(&org_id, &user_email.user_id, test_req).await
+        }
         DestinationType::SlackApp => test_slack_app_destination(&org_id, &test_req).await,
         other => MetaHttpResponse::json(TestDestinationResponse {
             success: false,
@@ -184,7 +189,12 @@ async fn test_slack_app_destination(org_id: &str, test_req: &TestDestinationRequ
     })
 }
 
-async fn test_http_destination(org_id: &str, test_req: &TestDestinationRequest) -> Response {
+/// Form text was never saved, so its header refs pass the save-time check before they resolve.
+async fn test_http_destination(
+    org_id: &str,
+    user_id: &str,
+    mut test_req: TestDestinationRequest,
+) -> Response {
     if test_req.url.is_empty() {
         return MetaHttpResponse::json(TestDestinationResponse {
             success: false,
@@ -192,7 +202,31 @@ async fn test_http_destination(org_id: &str, test_req: &TestDestinationRequest) 
             error: Some("HTTP destination must have a url".to_string()),
         });
     }
-    let (res, outcome) = send_test_request(org_id, test_req).await;
+    let endpoint = config::meta::destinations::Endpoint {
+        url: test_req.url.clone(),
+        skip_tls_verify: test_req.skip_tls_verify.unwrap_or(false),
+        headers: test_req.headers.take().map(|h| h.into_iter().collect()),
+        ..Default::default()
+    };
+    let form = config::meta::destinations::DestinationType::Http(endpoint);
+    if let Err(refused) = secret_headers::check_unsent(org_id, user_id, "", &form).await {
+        return secret_ref_response(refused.0, &refused.to_string());
+    }
+    let resolved = match secret_headers::resolve_send_type(org_id, "", &form).await {
+        Ok(resolved) => resolved,
+        Err(refused) => return secret_ref_response(refused.0, &refused.to_string()),
+    };
+    let (form, sent) = resolved.map_or((form, None), |(t, s)| (t, Some(std::sync::Arc::new(s))));
+    if let config::meta::destinations::DestinationType::Http(endpoint) = form {
+        test_req.headers = endpoint.headers.map(|h| h.into_iter().collect());
+    }
+    let (mut res, outcome) = match &sent {
+        Some(sent) => secret_headers::scoped(sent, send_test_request(org_id, &test_req)).await,
+        None => send_test_request(org_id, &test_req).await,
+    };
+    if let (Some(sent), Some(error)) = (&sent, res.error.as_mut()) {
+        *error = sent.redactor().redact(error);
+    }
     let target = OutboundTarget::new(&test_req.url, outcome);
     log::info!("[{org_id}] destination test called {target}");
     with_outbound_audit(MetaHttpResponse::json(res), &[target])
@@ -207,7 +241,6 @@ async fn send_test_request(
         .clone()
         .unwrap_or_else(|| "POST".to_string())
         .to_uppercase();
-    let url = &test_req.url;
     let body = test_req.body.clone().unwrap_or_default();
     let headers = test_req.headers.clone().unwrap_or_default();
     let skip_tls_verify = test_req.skip_tls_verify.unwrap_or(false);
@@ -219,6 +252,17 @@ async fn send_test_request(
         };
         (res, outcome)
     };
+
+    // Inside a send whose URL holds a ref, the rendered URL; the template is never sent as text.
+    let endpoint = config::meta::destinations::Endpoint {
+        url: test_req.url.clone(),
+        ..Default::default()
+    };
+    let target = match secret_headers::target(&endpoint) {
+        Ok(target) => target,
+        Err(e) => return failed(e.to_string(), OutboundOutcome::NotSent),
+    };
+    let url = target.url().as_str();
 
     // The policy real sends use.
     if let Err(error_msg) = SsrfGuard::validate_destination_url_with_config_async(url).await {
@@ -232,7 +276,7 @@ async fn send_test_request(
         client_builder = client_builder.danger_accept_invalid_certs(true);
     }
 
-    let client = match common::utils::ssrf_guard::build_safe_destination_client(client_builder) {
+    let client = match target.client(client_builder) {
         Ok(client) => client,
         Err(e) => {
             return failed(
@@ -418,7 +462,8 @@ async fn saved_token_refusal(
     request_body(content = inline(Destination), description = "Alert destination data. The 'template' field is required (use 'Default' for the built-in template).", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Error",   content_type = "application/json", body = ()),
+        (status = 400, description = "Error; a refused `{{secrets.NAME}}` header ref names its code in `secret_error`", content_type = "application/json", body = ()),
+        (status = 403, description = "A header ref the caller may not use, or the secret store is off (`secret_error`)", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "create"})),
@@ -479,7 +524,8 @@ pub async fn save_destination(
     request_body(content = inline(Destination), description = "Destination data", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Error",   content_type = "application/json", body = ()),
+        (status = 400, description = "Error; a refused `{{secrets.NAME}}` header ref names its code in `secret_error`", content_type = "application/json", body = ()),
+        (status = 403, description = "A header ref the caller may not use, or the secret store is off (`secret_error`)", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
@@ -540,22 +586,113 @@ pub async fn get_destination(
     Path((org_id, name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    match destinations::get(&org_id, &name).await {
-        Ok(data) => {
+    let data = match destinations::get(&org_id, &name).await {
+        Ok(data) => data,
+        Err(e) => return MetaHttpResponse::not_found(e),
+    };
+    match can_write_destination(&org_id, &user_email.user_id, &name).await {
+        Ok(true) => {}
+        Ok(false) => {
             let mut dest = Destination::from(data);
-            match can_write_destination(&org_id, &user_email.user_id, &name).await {
-                Ok(true) => {}
-                Ok(false) => dest.redact_secrets(),
-                Err(err) => {
-                    return openobserve_core::authz::unavailable::unavailable_response(
-                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                        err,
-                    );
-                }
-            }
-            MetaHttpResponse::json(dest)
+            dest.redact_secrets();
+            return MetaHttpResponse::json(dest);
+        }
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    }
+    // Only a writer gets the tag, a hash of the unredacted row; a lagging cache would make every
+    // move with it fail 412, so the tag and body come from the row the move compares.
+    match db::alerts::destinations::get_stored(&org_id, &name).await {
+        Ok(stored) => {
+            let revision = stored.revision();
+            with_etag(MetaHttpResponse::json(Destination::from(stored)), &revision)
         }
         Err(e) => MetaHttpResponse::not_found(e),
+    }
+}
+
+/// MoveDestinationValueToSecret
+#[cfg(feature = "enterprise")]
+#[utoipa::path(
+    post,
+    path = "/{org_id}/alerts/destinations/{destination_name}/move-to-secret",
+    context_path = "/api",
+    tag = "Alerts",
+    operation_id = "MoveDestinationValueToSecret",
+    summary = "Move a destination value to a secret",
+    description = "Turns the selected part of the saved URL or of one header value into a new local secret and puts \
+                   `{{secrets.NAME}}` in its place, in one transaction. The selection is zero-based, end-exclusive \
+                   UTF-8 byte offsets into the stored text; a URL selection must be a userinfo password, path segment \
+                   or query value. The value is never returned.",
+    security(
+        ("Authorization"= [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("destination_name" = String, Path, description = "Destination name"),
+        ("If-Match" = String, Header, description = "The ETag of the destination GET"),
+      ),
+    request_body(content = o2_enterprise::enterprise::secret_store::moves::MoveToSecret, description = "The value to move and the new secret", content_type = "application/json"),
+    responses(
+        (status = 201, description = "Moved; `ETag` is the destination's next revision", content_type = "application/json", body = o2_enterprise::enterprise::secret_store::moves::MovedToSecret),
+        (status = 400, description = "An invalid selection, name or allowlist, or a ref the slot refuses (`code`)", content_type = "application/json", body = ()),
+        (status = 403, description = "The caller may not read the destination, create the secret or use it, or the store is off", content_type = "application/json", body = ()),
+        (status = 404, description = "No such destination", content_type = "application/json", body = ()),
+        (status = 409, description = "The secret name is taken or already referenced", content_type = "application/json", body = ()),
+        (status = 412, description = "The destination changed since its ETag was read", content_type = "application/json", body = ()),
+        (status = 428, description = "No If-Match header", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn move_to_secret(
+    Path((org_id, name)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    use axum::response::IntoResponse;
+
+    let read = openobserve_core::auth::try_check_permissions(
+        &name,
+        &org_id,
+        &user_email.user_id,
+        "destinations",
+        "GET",
+        None,
+        false,
+        false,
+        true,
+    )
+    .await;
+    match read {
+        Ok(true) => {}
+        Ok(false) => return MetaHttpResponse::forbidden("Unauthorized Access"),
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    }
+    let if_match = headers
+        .get(axum::http::header::IF_MATCH)
+        .and_then(|value| value.to_str().ok());
+    match destinations::move_to_secret(&org_id, &name, &user_email.user_id, if_match, &body).await {
+        Ok(moved) => {
+            let revision = moved.revision.clone();
+            with_etag(
+                (StatusCode::CREATED, Json(moved)).into_response(),
+                &revision,
+            )
+        }
+        Err(refused) => refused,
     }
 }
 
@@ -960,7 +1097,15 @@ pub async fn test_send(
 
     // Rate cap: per-user, config `ZO_ALERT_TEST_SEND_PER_MINUTE` (default 6), charged in core
     // just before dispatch.
-    match core_test_send(&org_id, user_id, destination_type, &spec, req.kind).await {
+    let sent = core_test_send(
+        &org_id,
+        user_id,
+        &destination_name,
+        destination_type,
+        &spec,
+        req.kind,
+    );
+    match sent.await {
         Ok(message) => MetaHttpResponse::json(TestSendResponse {
             success: true,
             message,
@@ -975,8 +1120,16 @@ fn test_send_error_response(e: TestSendError) -> Response {
         TestSendError::RateLimited { retry_after_secs } => {
             MetaHttpResponse::too_many_requests_retry_after(e.to_string(), retry_after_secs)
         }
+        TestSendError::SecretRef(refused) => secret_ref_response(refused.0, &e.to_string()),
         e => MetaHttpResponse::bad_request(e.to_string()),
     }
+}
+
+fn with_etag(mut response: Response, revision: &str) -> Response {
+    if let Ok(tag) = axum::http::HeaderValue::from_str(&format!("\"{revision}\"")) {
+        response.headers_mut().insert(axum::http::header::ETAG, tag);
+    }
+    response
 }
 
 /// The URL and headers can post as the org, so only a destination writer reads them whole.
@@ -1080,8 +1233,14 @@ mod tests {
     use db::alerts::destinations::DestinationError;
     use openobserve_core::http::destination_error_response;
 
-    use super::{TestDestinationRequest, jira, saved_token_refusal, test_destination};
-    use crate::{models::destinations::DestinationType, request::OutboundAudit};
+    use super::{
+        Headers, TestDestinationRequest, UserEmail, jira, saved_token_refusal, secret_headers,
+        send_test_request, test_destination,
+    };
+    use crate::{
+        models::destinations::DestinationType,
+        request::{OutboundAudit, OutboundOutcome},
+    };
 
     fn status(err: DestinationError) -> StatusCode {
         destination_error_response(err).status()
@@ -1136,12 +1295,104 @@ mod tests {
             template: None,
             slack_app: None,
         };
-        let mut resp = test_destination(Path("default".to_string()), Json(req)).await;
+        let user = Headers(UserEmail {
+            user_id: "tester@example.com".to_string(),
+        });
+        let mut resp = test_destination(Path("default".to_string()), user, Json(req)).await;
         let target = resp.extensions_mut().remove::<OutboundAudit>();
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
         (serde_json::from_slice(&bytes).unwrap(), target)
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn a_writer_s_etag_follows_the_stored_row_past_a_stale_cache() {
+        use config::meta::destinations::{
+            Destination as Stored, DestinationType as Kind, Endpoint, Module,
+        };
+
+        use super::get_destination;
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        let org = format!("etag_{}", config::ider::ksuid().to_lowercase());
+        let hook = |url: &str| Stored {
+            org_id: org.clone(),
+            name: "hook".to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: Kind::Http(Endpoint {
+                    url: url.to_string(),
+                    ..Default::default()
+                }),
+            },
+            ..Default::default()
+        };
+        infra::table::destinations::put(hook("https://hooks.example.com/new"))
+            .await
+            .unwrap();
+        let stored = infra::table::destinations::get(&org, "hook")
+            .await
+            .unwrap()
+            .unwrap();
+        let stale = hook("https://hooks.example.com/old");
+        assert_ne!(stale.revision(), stored.revision());
+        common::infra::config::DESTINATIONS.insert(format!("{org}/hook"), stale);
+
+        let user = Headers(UserEmail {
+            user_id: "writer@example.com".to_string(),
+        });
+        let resp = get_destination(Path((org.clone(), "hook".to_string())), user).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let tag = resp.headers()[axum::http::header::ETAG].to_str().unwrap();
+        assert_eq!(tag, format!("\"{}\"", stored.revision()));
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["url"], "https://hooks.example.com/new", "{body}");
+        common::infra::config::DESTINATIONS.remove(&format!("{org}/hook"));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_form_test_checks_its_header_refs_for_the_caller_before_any_fetch() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_member, fetch_audits, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("dt_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234", &["hooks.example.com"]).await;
+        let req = TestDestinationRequest {
+            url: "https://hooks.example.com/x".to_string(),
+            method: Some("POST".to_string()),
+            headers: Some([("X-Key".to_string(), "{{secrets.HOOK_KEY}}".to_string())].into()),
+            body: None,
+            skip_tls_verify: None,
+            destination_type: DestinationType::Http,
+            recipients: None,
+            template: None,
+            slack_app: None,
+        };
+        let user = Headers(UserEmail {
+            user_id: "member@example.com".to_string(),
+        });
+        let tested = test_destination(Path(org), user, Json(req));
+        let (resp, audits) = licensed(fetch_audits(as_member(tested))).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["secret_error"], "use_denied");
+        assert!(audits.is_empty(), "{audits:?}");
     }
 
     /// The port of a local server that answers every request with `reply`.
@@ -1222,6 +1473,79 @@ mod tests {
                 );
                 let (_, target) = tested(String::new()).await;
                 assert_eq!(target, None, "an empty URL calls nothing");
+            },
+        );
+    }
+
+    #[test]
+    fn a_form_test_posts_to_the_rendered_url_of_its_send_and_never_shows_it() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_form_test_posts_to_the_rendered_url_of_its_send_and_never_shows_it"
+            ),
+            &[&[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ]],
+            || async {
+                use std::sync::{Arc, Mutex};
+
+                use openobserve_core::alerts::notifications::secret_headers::Sent;
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                const VALUE: &str = "hook-path-1234";
+                let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let kept = seen.clone();
+                tokio::spawn(async move {
+                    while let Ok((mut sock, _)) = listener.accept().await {
+                        let mut buf = vec![0u8; 65536];
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        let line = request.lines().next().unwrap_or_default().to_string();
+                        kept.lock().unwrap().push(request);
+                        let status = if line.contains(VALUE) { 200 } else { 404 };
+                        let reply = format!(
+                            "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = sock.write_all(reply.as_bytes()).await;
+                    }
+                });
+                let template = format!("http://127.0.0.1:{port}/hook/{{{{secrets.P}}}}");
+                let req = TestDestinationRequest {
+                    url: template.clone(),
+                    method: Some("POST".to_string()),
+                    headers: None,
+                    body: None,
+                    skip_tls_verify: None,
+                    destination_type: DestinationType::Http,
+                    recipients: None,
+                    template: None,
+                    slack_app: None,
+                };
+                let (unresolved, outcome) = send_test_request("default", &req).await;
+                assert_eq!(outcome, OutboundOutcome::NotSent, "{unresolved:?}");
+                assert!(seen.lock().unwrap().is_empty(), "a template is never sent");
+
+                let rendered =
+                    config::meta::secret_refs::render_url_template(&template, |_| Some(VALUE))
+                        .unwrap();
+                let sent = Arc::new(Sent::with_url(
+                    infra::redact::Redactor::for_attempt([VALUE]),
+                    template,
+                    rendered,
+                ));
+                let (res, outcome) =
+                    secret_headers::scoped(&sent, send_test_request("default", &req)).await;
+                assert_eq!(outcome, OutboundOutcome::Status(200), "{res:?}");
+                assert!(res.success);
+                let requests = seen.lock().unwrap().clone();
+                assert!(
+                    requests[0].starts_with(&format!("POST /hook/{VALUE} ")),
+                    "{requests:?}"
+                );
+                assert!(!requests[0].to_lowercase().contains("referer"));
             },
         );
     }

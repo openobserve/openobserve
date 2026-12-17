@@ -42783,6 +42783,68 @@
         "inUseLead": "Secrets still point at this external vault.",
         "inUseDetail": "Delete those secrets first."
       }
+    },
+    "ref": {
+      "useSecret": "Use a secret",
+      "pickerTitle": "Secrets",
+      "search": "Search secrets",
+      "incomplete": "Enter a destination to check compatibility.",
+      "empty": "No secrets to show. Create one, or type a reference by name if an admin gave you one.",
+      "noMatch": "No secrets match your search.",
+      "loadFailed": "Couldn't load secrets.",
+      "newSecret": "New secret",
+      "createAndUse": "Create and use",
+      "createPersists": "The secret is created now, even if you leave this form without saving.",
+      "valueHelp": "Write-only. Nobody can read it back.",
+      "hostsFromUrl": "Taken from the destination URL. Edit it to send elsewhere.",
+      "sentTo": "Uses {names}. Sent only to {host}.",
+      "moveLink": "Move to secret store",
+      "row": {
+        "allows": "Allows {host}",
+        "hostMismatch": "Doesn't allow {host}",
+        "noUse": "You can't use this secret",
+        "privateLocation": "Needs a private location",
+        "insecure": "Sent only over https"
+      },
+      "block": {
+        "urlIncomplete": "Enter the URL first, starting with https.",
+        "slotRefused": "A secret can go in the password, a path segment or a query value.",
+        "insecure": "A secret is sent only over https.",
+        "skipTlsVerify": "Turn off Skip TLS verify to send a secret.",
+        "hostHeader": "Remove the custom Host header to send a secret."
+      },
+      "error": {
+        "refNotAllowed": "A secret can go in the URL password, path or query value, not the host.",
+        "secretNotFound": "A referenced secret doesn't exist.",
+        "useDenied": "You don't have permission to use a referenced secret. Ask an admin for access.",
+        "hostNotAllowed": "A referenced secret isn't allowed to go to this host.",
+        "insecureTransport": "A secret is sent only over https.",
+        "refTypo": "Write a reference as {example}, with no spaces.",
+        "storeDisabled": "Secrets aren't available here.",
+        "fieldRefused": "This field can't hold a secret."
+      }
+    },
+    "move": {
+      "title": "Move to secret store",
+      "part": "Part that is the secret",
+      "selectPart": "Select the part that is the secret.",
+      "preview": "Saved as: {result}",
+      "submit": "Move",
+      "reload": "Reload",
+      "stale": "Someone saved this destination after you opened it. Nothing was moved. Reload loads the saved destination and discards your unsaved changes.",
+      "forbidden": "You don't have permission to create secrets, so this value can't be moved. Ask an admin.",
+      "atomic": "The secret is created and the destination saved in one step.",
+      "done": "Moved to {name}. The destination is saved.",
+      "failed": "Couldn't move the value. Nothing was changed.",
+      "loadFailed": "Couldn't read the saved destination."
+    },
+    "platform": {
+      "title": "Platform secrets",
+      "subtitle": "Secrets of the _meta organization. Point an instance setting at one by name: {example}",
+      "navDesc": "Secrets instance settings read by name",
+      "forbiddenTitle": "You don't have access to platform secrets",
+      "forbiddenDesc": "Only _meta admins manage them.",
+      "deleteNote": "Instance settings that name it through an environment variable are not tracked. A node that still reads it fails to start or to send."
     }
   }
 }

@@ -645,6 +645,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
     db::organization::org_settings_cache()
         .await
         .expect("organization settings cache sync failed");
+    // Registered whichever module's sender merges first, so `used_by` sees every platform ref.
+    // Before the SSO bindings: their email probe reads MAIL_READY, which this sets.
+    openobserve_core::platform_secrets::start();
     #[cfg(feature = "enterprise")]
     load_sso_bindings().await?;
 
@@ -2015,6 +2018,26 @@ mod tests {
         assert!(
             router_return < boot,
             "Slack tasks start only on the roles that ran them before"
+        );
+    }
+
+    #[test]
+    fn mail_ready_is_published_before_the_sso_email_probe_starts() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let start = init
+            .find("openobserve_core::platform_secrets::start();")
+            .expect("init() must start the platform secrets");
+        let probe = init
+            .find("load_sso_bindings().await?;")
+            .expect("init() must load the SSO bindings, which spawn the email probe");
+        assert!(
+            start < probe,
+            "the probe reads MAIL_READY, so a ref password would log codes as unavailable"
         );
     }
 

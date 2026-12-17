@@ -106,6 +106,7 @@ import AddDestination from "@/components/alerts/AddDestination.vue";
 import destinationService from "@/services/alert_destination";
 import usersService from "@/services/users";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import config from "@/aws-exports";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -412,6 +413,111 @@ describe("AddDestination - refused save", () => {
   });
 });
 
+describe("AddDestination - secret store", () => {
+  const saved = {
+    name: "hook",
+    url: "https://example.com/webhook",
+    method: "post",
+    type: "http",
+    template: "tmpl1",
+    headers: { Authorization: "Bearer plain-token" },
+  };
+  const moveLink = () => wrapper.find('[data-test="add-destination-header-Authorization-move"]');
+  const orgFlags = () => store.state.selectedOrganization as Record<string, unknown>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    config.isEnterprise = "true";
+    orgFlags().is_org_admin = true;
+  });
+  afterEach(() => {
+    delete orgFlags().is_org_admin;
+  });
+
+  it("hides Move to secret store when the caller can't create secrets", async () => {
+    orgFlags().is_org_admin = false;
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: saved,
+      revision: '"abc123"',
+    });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    expect(moveLink().exists()).toBe(false);
+  });
+
+  it("Reload after a stale move loads the whole saved destination and drops unsaved edits", async () => {
+    const fresh = { ...saved, url: "https://example.com/webhook2", template: "tmpl2" };
+    vi.spyOn(destinationService, "getWithRevision")
+      .mockResolvedValueOnce({ destination: saved, revision: '"r1"' })
+      .mockResolvedValue({ destination: fresh, revision: '"r2"' });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    const form = getForm(wrapper);
+    form.setFieldValue("method", "put");
+    await moveLink().trigger("click");
+    await flushPromises();
+
+    wrapper.findComponent({ name: "MoveToSecretDialog" }).vm.$emit("reload");
+    await flushPromises();
+
+    expect(form.state.values.url).toBe("https://example.com/webhook2");
+    expect(form.state.values.template).toBe("tmpl2");
+    expect(form.state.values.method).toBe("post");
+    expect(moveLink().exists()).toBe(true);
+  });
+
+  it("offers Move to secret store on a plaintext header when the read returns an ETag", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: saved,
+      revision: '"abc123"',
+    });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    expect(destinationService.getWithRevision).toHaveBeenCalledWith(expect.any(String), "hook");
+    expect(moveLink().exists()).toBe(true);
+  });
+
+  it("hides Move to secret store when the read returns no ETag (no edit right)", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: saved,
+      revision: "",
+    });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    expect(destinationService.getWithRevision).toHaveBeenCalled();
+    expect(moveLink().exists()).toBe(false);
+  });
+
+  it("hides Move to secret store when the saved header already holds a ref", async () => {
+    const withRef = { ...saved, headers: { Authorization: "Bearer {{secrets.hook_token}}" } };
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: withRef,
+      revision: '"abc123"',
+    });
+    wrapper = mountComp({ isAlerts: true, destination: withRef });
+    await flushPromises();
+    expect(moveLink().exists()).toBe(false);
+  });
+
+  it("shows the use-denied copy when a save is refused for a referenced secret", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: saved,
+      revision: "",
+    });
+    const service = destinationService as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    service.update.mockRejectedValueOnce({
+      response: { status: 403, data: { code: 403, secret_error: "use_denied" } },
+    });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    await getForm(wrapper).handleSubmit();
+    await flushPromises();
+    expect(vi.mocked(toast).mock.calls.map((c) => c[0].message)).toContain(
+      "You don't have permission to use a referenced secret. Ask an admin for access.",
+    );
+  });
+});
+
 describe("AddDestination - pipeline (!isAlerts) branch", () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -492,8 +598,11 @@ describe("AddDestination - apiHeaders field array (Rule ①)", () => {
       .findAllComponents(OFormInput)
       .filter((c: any) => /^apiHeaders\[\d+\]\.key$/.test(String(c.props("name"))))
       .map((c: any) => c.findComponent(OInput).props("modelValue"));
-    const renderedValues = wrapper
-      .findAllComponents(OFormInput)
+    // Alert header values are ref-aware inputs; pipeline ones stay plain.
+    const renderedValues = [
+      ...wrapper.findAllComponents(OFormInput),
+      ...wrapper.findAllComponents(SecretRefFormInput),
+    ]
       .filter((c: any) => /^apiHeaders\[\d+\]\.value$/.test(String(c.props("name"))))
       .map((c: any) => c.findComponent(OInput).props("modelValue"));
 

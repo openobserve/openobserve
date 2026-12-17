@@ -217,8 +217,12 @@ mod tests {
             created_by: "alice@example.com".to_string(),
             created_at: 1,
             updated_at: 2,
+            location_id: Some("loc-1".to_string()),
         };
         let record = payload.into_record();
+
+        // A token bound to a private location stays bound here, or it never leases a ref check.
+        assert_eq!(record.location_id.as_deref(), Some("loc-1"));
 
         assert_eq!(record.token, "o2syn_abcdef0123456789");
         assert!(record.enabled, "a token that lands disabled still 401s");
@@ -235,6 +239,15 @@ mod tests {
             (record.org_id.as_str(), record.name.as_str()),
             ("org1", "default")
         );
+    }
+
+    #[test]
+    fn a_message_from_a_region_without_locations_lands_unbound() {
+        let older = br#"{"id": "tok-2", "org_id": "org1", "name": "agent", "token": "o2syn_x",
+            "is_default": false, "enabled": true, "created_by": "a@example.com",
+            "created_at": 1, "updated_at": 2}"#;
+        let payload: SyntheticsProbeTokenPayload = config::utils::json::from_slice(older).unwrap();
+        assert_eq!(payload.into_record().location_id, None);
     }
 
     /// The one hazard this file exists to avoid.
