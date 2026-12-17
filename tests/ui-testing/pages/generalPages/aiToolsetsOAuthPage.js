@@ -109,6 +109,11 @@ export class AiToolsetsOAuthPage {
         return `code=${STUB.code}&state=${STUB.state}`;
     }
 
+    /** The callback query a vendor sends back after a denied sign-in; the state comes back with the error. */
+    deniedCallbackQuery() {
+        return `error=access_denied&state=${STUB.state}`;
+    }
+
     // ── Network stubs ─────────────────────────────────────────────────────────
 
     /**

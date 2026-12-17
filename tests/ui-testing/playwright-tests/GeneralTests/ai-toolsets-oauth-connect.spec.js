@@ -11,7 +11,6 @@ const CONNECTED_TOAST = 'Toolset connected';
 const DISCONNECTED_TOAST = 'Toolset disconnected in this region';
 const AUTHORIZATION_DENIED = 'Access was not granted. Choose Connect to try again.';
 const EXCHANGE_FAILED = 'The authorization could not be completed. Please try again.';
-const POPUP_CLOSED = 'The authorization window was closed before the connection finished.';
 const RECONNECT_REQUIRED = 'Reconnect required: the vendor rejected the saved connection.';
 const REGION_NOTE =
     'Connection state is per region. Connect and Disconnect apply to this region only; connect each region on its own.';
@@ -52,7 +51,7 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         tag: ['@ai-toolsets-oauth-connect', '@P2'],
     }, async ({ context }) => {
         const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
-        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: 'error=access_denied' });
+        await pm.aiToolsetsOAuth.stubToolsetApi(context, state, { callbackQuery: pm.aiToolsetsOAuth.deniedCallbackQuery() });
         await pm.aiToolsetsOAuth.openToolset();
 
         await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
@@ -80,7 +79,8 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         await pm.aiToolsetsOAuth.expectConnectEnabled();
     });
 
-    test('closing the popup before sign-in finishes warns and exchanges nothing', {
+    // A popup that looks closed may only have lost its opener, so there is no warning; Connect just works again.
+    test('closing the popup before sign-in finishes exchanges nothing and lets Connect start again', {
         tag: ['@ai-toolsets-oauth-connect', '@P2'],
     }, async ({ context }) => {
         const state = { connected: false, reconnectRequired: false, exchanges: [], disconnects: [] };
@@ -90,10 +90,9 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         const popup = await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
         await pm.aiToolsetsOAuth.closePopupOnSignInPage(popup);
 
-        await pm.aiToolsetsOAuth.expectToastText(POPUP_CLOSED);
+        await pm.aiToolsetsOAuth.expectConnectEnabled();
         expect(state.exchanges).toEqual([]);
         await pm.aiToolsetsOAuth.expectNotConnected();
-        await pm.aiToolsetsOAuth.expectConnectEnabled();
     });
 
     test('Disconnect posts oauth/disconnect and shows the toolset as not connected', {
