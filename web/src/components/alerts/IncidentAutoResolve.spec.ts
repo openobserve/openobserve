@@ -411,6 +411,20 @@ const CASE_ROWS: CaseRow[] = [
     },
   },
   {
+    name: "With every new case unchecked, Use a saved one runs a saved AutoResolve once here",
+    before: () => service.listSaved.mockResolvedValue(axiosReply({ autoresolve: [savedOn(true)] })),
+    check: async (w) => {
+      await click(w, cs("set-up"));
+      await click(w, `${cs(`composer-detection-${DETECTION.id}`)} [role="checkbox"]`);
+      await w.find(cs("composer-use-saved")).trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      document.querySelector<HTMLElement>(cs(`composer-saved-${RUNNER.id}`))?.click();
+      await flushPromises();
+      expect(service.runSaved).toHaveBeenCalledWith("default", RUNNER.id, "case-1");
+      expect(w.findComponent(AlertAutoResolvePicker).exists()).toBe(false);
+    },
+  },
+  {
     name: "A detection's AutoResolve shows as its card, and Run again runs it on this case",
     view: { related: [RUNNER] },
     attached: [savedOn(true)],
