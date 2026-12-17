@@ -452,6 +452,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="export-dashboard"
                   icon-left="download"
                   shortcut-id="dashboardExport"
+                  :disabled="!dashboardLoaded"
                   @select="exportDashboard"
                 >
                   {{ t("dashboard.export") }}
@@ -470,6 +471,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   data-test="dashboard-setting-btn"
                   icon-left="settings"
+                  :disabled="!dashboardLoaded"
                   @select="openSettingsDialog"
                 >
                   {{ settingsButtonLabel }}
@@ -477,6 +479,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   data-test="dashboard-json-edit-btn"
                   icon-left="code"
+                  :disabled="!dashboardLoaded"
                   @select="openJsonEditor"
                 >
                   {{ t("dashboard.editJson") }}
@@ -942,6 +945,12 @@ export default defineComponent({
       data: {},
     });
     useDeployMarkerClicks(() => currentDashboardData.data);
+    // The data keeps the previous dashboard until the one in the URL has loaded; actions that read it wait.
+    const dashboardLoaded = computed(
+      () =>
+        !!currentDashboardData.data?.dashboardId &&
+        currentDashboardData.data.dashboardId === route.query.dashboard,
+    );
     const showScheduledReportsDialog = ref(false);
     const { locked: reportsLocked, lockedReason: reportsLockedReason } = useLicenseLock("reports");
 
@@ -1555,6 +1564,7 @@ export default defineComponent({
     // [END] cancel running queries
 
     const openSettingsDialog = () => {
+      if (!dashboardLoaded.value) return;
       showDashboardSettingsDialog.value = true;
     };
 
@@ -2654,6 +2664,7 @@ export default defineComponent({
     const onDashboardShared = () => analytics.track("dashboard_shared");
 
     const exportDashboard = async () => {
+      if (!dashboardLoaded.value) return;
       const dashboard = await getDashboard(
         store,
         currentDashboardData.data?.dashboardId,
@@ -3016,6 +3027,7 @@ export default defineComponent({
     const showJsonEditorDialog = ref(false);
 
     const openJsonEditor = () => {
+      if (!dashboardLoaded.value) return;
       showJsonEditorDialog.value = true;
     };
 
@@ -3166,6 +3178,7 @@ export default defineComponent({
       dashboardShareURL,
       onDashboardShared,
       exportDashboard,
+      dashboardLoaded,
       kioskSetupOpen,
       kioskSetupChosen,
       onMoreOptionsClosed,
