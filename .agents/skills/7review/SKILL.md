@@ -1,9 +1,9 @@
 ---
-name: seven-pass-review
-description: Review a change, plan or document in seven sequential passes, fixing each pass's findings before the next starts — two self-reviews, a cold subagent review, two fresh Codex reviews, a Codex performance review and a Codex security review. A "5-pass review" stops after pass 5; a screencast gets two cold Codex passes only. Use when the user says "7-pass review", "seven pass review", "5-pass review", "run the passes", or "review this screencast".
+name: 7review
+description: Review a change, plan or document in seven sequential passes, fixing each pass's findings before the next starts — two self-reviews, a cold subagent review, two fresh Codex reviews, a Codex performance review and a Codex security review. A "5-pass review" stops after pass 5; a screencast gets two cold Codex passes only. Use when the user says "7review", "7-pass review", "seven pass review", "5-pass review", "run the passes", or "review this screencast".
 ---
 
-# seven-pass-review
+# 7review
 
 The passes run one after another. Each pass's findings are fixed (or rejected with a reason) before the
 next pass starts, so every later pass reviews the fixed work.
@@ -44,7 +44,7 @@ cold `codex exec` passes (see the end).
    Where: <repo path>; `git diff main...HEAD` plus uncommitted changes | <file path>
    ```
    For a paired openobserve + o2-enterprise change, list both worktree paths under `Where`.
-2. Ledger, outside the repo: `L=~/.claude/seven-pass-review/<repo>/<branch-slug>`; `mkdir -p "$L"`.
+2. Ledger, outside the repo: `L=~/.claude/7review/<repo>/<branch-slug>`; `mkdir -p "$L"`.
    Save the brief as `$L/brief.md`. Nothing from the ledger is committed.
 
 ## Passes 1–2: self-review
