@@ -528,29 +528,6 @@ pub async fn get_dbm_activity(
 /// doc comment argued FOR: `/query/plans` shares this handler's stream, auth
 /// model and schema read, so the pair costs nothing to fold — unlike
 /// `/queries`, which does not. Kept registered and unchanged for compatibility.
-#[utoipa::path(
-    get,
-    path = "/{org_id}/db_monitoring/query/server_metrics",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "GetDbMonitoringQueryServerMetrics",
-    summary = "Database Monitoring: server-side counters for a query",
-    description = "The database's OWN counters (pg_stat_statements / events_statements_summary_by_digest) for one query fingerprint, joined on (engine, database, fingerprint). Reports a MEAN and never a percentile, and withholds numbers when more than one instance is a candidate.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("fingerprint" = String, Query, description = "Query fingerprint (required)"),
-        ("engine" = String, Query, description = "Database engine (required)"),
-        ("database" = Option<String>, Query, description = "Database name. Required for engines whose records carry one."),
-        ("stream" = Option<String>, Query, description = "Server-vantage logs stream: '_o2_dbm_server' (default) or 'dbm_server_logs'; any other value is a 400"),
-        ("start_time" = Option<i64>, Query, description = "Start time (microseconds)"),
-        ("end_time" = Option<i64>, Query, description = "End time (microseconds)"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "DB Monitoring", "operation": "list"}))
-    )
-)]
 pub async fn get_dbm_query_server_metrics(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -668,20 +645,6 @@ pub async fn get_dbm_server_samples(
 /// as its `plans` section alongside the server counters the detail page always
 /// requested in the same breath. Kept registered and unchanged for
 /// compatibility; new callers should use `/query/insights`.
-#[utoipa::path(
-    get,
-    path = "/{org_id}/db_monitoring/query/plans",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "GetDbMonitoringQueryPlans",
-    summary = "Database Monitoring: captured query plans for a query",
-    description = "Distinct GENERIC, NULL-BOUND EXPLAIN plans captured for one query fingerprint, with first and last seen. Not the plan Postgres executed, and carries no per-plan latency.",
-    security(("Authorization" = [])),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "DB Monitoring", "operation": "list"}))
-    )
-)]
 pub async fn get_dbm_query_plans(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -880,33 +843,6 @@ pub async fn get_dbm_table_health(
 /// client-vantage answer is exactly zero — the server-vantage fallbacks, so the
 /// shell's per-window cost is this call plus the page's own read. Each member is
 /// that endpoint's unchanged response body, or `null` when its read failed.
-#[utoipa::path(
-    get,
-    path = "/{org_id}/db_monitoring/badges",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "GetDbMonitoringBadges",
-    summary = "Database Monitoring: all tab badges in one read",
-    description = "One envelope carrying the databases, queries, activity, deadlocks, blocking and table-health response bodies for the window, read concurrently; members are null when their read failed. When the client-vantage answer is exactly zero, the server-vantage fallback members (server_queries, server_samples) are included too.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start_time" = Option<i64>, Query, description = "Start time (microseconds)"),
-        ("end_time" = Option<i64>, Query, description = "End time (microseconds)"),
-        ("system" = Option<String>, Query, description = "Database system filter"),
-        ("instance" = Option<String>, Query, description = "Database instance filter"),
-        ("namespace" = Option<String>, Query, description = "Database/schema filter"),
-        ("env" = Option<String>, Query, description = "Environment filter (trace-vantage slices only)"),
-        ("service" = Option<String>, Query, description = "Calling service filter (trace-vantage slices only)"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "DB Monitoring", "operation": "list"}))
-    )
-)]
 pub async fn get_dbm_badges(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

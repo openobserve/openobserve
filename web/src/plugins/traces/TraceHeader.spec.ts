@@ -197,6 +197,17 @@ describe("TraceHeader", () => {
       expect(tic3.text()).toContain("321.37ms");
     });
 
+    it("keeps only the trace end in a final quarter too narrow for two labels", () => {
+      const [penultimate, end] = wrapper
+        .find('[data-test="trace-header-tic-label-3"]')
+        .findAll("div");
+      expect(wrapper.find('[data-test="trace-header-tic-label-3"]').classes()).toContain(
+        "@container/lastq",
+      );
+      expect(penultimate.classes()).toEqual(["hidden", "@min-[8rem]/lastq:block"]);
+      expect(end.classes()).not.toContain("hidden");
+    });
+
     it("should render tic lines", () => {
       const ticLines = wrapper.findAll('[data-test^="trace-header-tic-line-"]');
       expect(ticLines.length).toBe(5); // 5 tic lines

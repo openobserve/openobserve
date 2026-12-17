@@ -20,17 +20,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
        another bg-card-glass-bg would render same-bg-on-same-bg and the
        inner cards would visually disappear (no border contrast). -->
   <div class="flex h-full flex-col bg-transparent">
-    <!-- Page filter: a WHERE clause over the spans, kept in the URL. -->
-    <LLMInsightsSearchBar
-      v-if="availableStreams.length > 0 && scopeReady && !compareMode && !emptyOrg"
-      ref="searchBarRef"
-      :stream="effectiveStream"
-      :applied="searchQuery"
-      :start-time="startTime"
-      :end-time="endTime"
-      :error="hasActiveFilters && error ? error : undefined"
-      @apply="applySearch"
-    />
     <!-- Toolbar: Stream/Agent mode tab (left) + the matching picker (right) —
          hidden when no streams are available. Padding lives on the toolbar +
          scroll area (not the root) so the scrollbar hugs the content-area edge
@@ -47,10 +36,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :filter-mode="filterMode"
       v-model:active-stream="activeStream"
       v-model:selected-env="selectedEnv"
-      v-model:selected-agent-name="selectedAgentName"
+      :selected-agent-name="selectedAgentName"
       v-model:selected-version="selectedVersion"
       data-test="llm-insights"
-      all-agents
       agent-skeleton
       :show-agent-toggle="genAiAgentMappingAccess.allowed"
       :agent-toggle-locked-message="
@@ -59,19 +47,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           : undefined
       "
       :show-version="!compareMode"
-      :labels="{
-        agent: t('traces.lLMInsightsDashboard.agent'),
-        stream: t('traces.lLMInsightsDashboard.stream'),
-        streamLabel: t('traces.sessionsList.streamLabel'),
-        allAgents: t('traces.allAgents'),
-      }"
       :stream-select-options="streamSelectOptions"
-      :envs="envs"
-      :agent-names="agentNames"
-      :versions="versions"
-      :agent-streams="agentStreams"
       :selected-agent-stream="effectiveStream"
-      :selected-stream-count="selectedStreamCount"
       :streams-loaded="true"
       :agents-loaded="agentsLoaded"
       @filter-mode-change="onFilterModeChange"
@@ -82,11 +59,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       "
       @stream-change="onStreamChange"
     >
+      <template #version-action>
+        <OButton
+          v-if="
+            genAiAgentMappingAccess.allowed && canCompare && !compareMode && !aiObsLock.locked.value
+          "
+          variant="outline"
+          size="sm"
+          icon-left="compare-arrows"
+          class="shrink-0"
+          data-test="llm-insights-compare-entry"
+          @click="enterCompareMode()"
+        >
+          {{ t("common.compare") }}
+          <OTooltip :content="t('traces.lLMInsightsDashboard.compareEntry')" />
+        </OButton>
+        <div
+          v-else-if="compareMode"
+          id="llm-insights-compare-pickers"
+          class="flex items-center gap-1"
+        />
+      </template>
       <template #trailing>
-        <!-- Enter compare: only offered when the selected agent actually has ≥2
-             versions to compare. A disabled button reads as "broken"; hiding the
-             affordance when it can't apply is cleaner (ui-architect empty-affordance
-             rule). The tooltip explains the concept when the entry IS available. -->
         <OTooltip
           v-if="aiObsLock.locked.value && genAiAgentMappingAccess.visible && !compareMode"
           :content="aiObsLock.lockedReason.value"
@@ -103,56 +97,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </span>
         </OTooltip>
-        <OTooltip
-          v-else-if="genAiAgentMappingAccess.allowed && canCompare && !compareMode"
-          :content="t('traces.lLMInsightsDashboard.compareEntryHint')"
-        >
-          <OButton
-            variant="outline"
-            size="sm"
-            icon-left="compare-arrows"
-            data-test="llm-insights-compare-entry"
-            @click="enterCompareMode()"
-          >
-            {{ t("traces.lLMInsightsDashboard.compareEntry") }}
-          </OButton>
-        </OTooltip>
-        <!-- `canCompare` needs real agent-version data, so a build that offers
-             Agent mode but isn't entitled gets the entry locked, like the toggle above. -->
-        <template
+        <!-- A build that offers Agent mode but isn't entitled shows the entry locked instead of hiding it. -->
+        <OButton
           v-else-if="
             genAiAgentMappingAccess.visible && !genAiAgentMappingAccess.allowed && !compareMode
           "
-        >
-          <OButton
-            variant="outline"
-            size="sm"
-            icon-left="compare-arrows"
-            data-test="llm-insights-compare-locked"
-            @click="openUpgradeDialog"
-          >
-            <template #icon-right><OIcon name="lock" size="sm" class="lock-chip" /></template>
-            {{ t("traces.lLMInsightsDashboard.compareEntry") }}
-          </OButton>
-        </template>
-        <!-- Exit compare lives in the SAME spot as the enter affordance, so the
-             two toggle in place — the user leaves compare where they entered it. -->
-        <OButton
-          v-else-if="compareMode"
           variant="outline"
           size="sm"
-          icon-left="close"
-          data-test="llm-insights-compare-exit"
-          @click="exitCompareMode"
+          icon-left="compare-arrows"
+          data-test="llm-insights-compare-locked"
+          @click="openUpgradeDialog"
         >
-          {{ t("aiObservability.versionCompare.bar.exit") }}
+          <template #icon-right><OIcon name="lock" size="sm" class="lock-chip" /></template>
+          {{ t("traces.lLMInsightsDashboard.compareEntry") }}
         </OButton>
+        <!-- Page filter: a WHERE clause over the spans, kept in the URL. -->
+        <LLMInsightsSearchBar
+          v-if="!compareMode && !emptyOrg"
+          ref="searchBarRef"
+          :stream="effectiveStream"
+          :applied="searchQuery"
+          :start-time="startTime"
+          :end-time="endTime"
+          :error="searchError || (hasActiveFilters && error ? error : undefined)"
+          :rejected="rejectedSearch"
+          @apply="applySearch"
+        />
         <!-- A setup action, not a scope control, so it sits at the bar's far end. -->
         <OButton
           v-if="!compareMode"
           variant="outline"
           size="icon-md"
-          class="ms-auto"
+          class="ms-auto shrink-0"
           :aria-label="t('aiAlertPack.open')"
           data-test="llm-insights-install-ai-alerts"
           @click="alertPackOpen = true"
@@ -218,6 +194,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <VersionCompareView
       v-if="genAiAgentMappingAccess.allowed && compareMode"
+      pickers-target="#llm-insights-compare-pickers"
       :version-list="compareVersionList"
       :initial-pair="compareInitialPair"
       :stream="effectiveStream"
@@ -239,22 +216,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          `<template>` so the v-if/v-else-if chain across skeleton / error /
          empty states / dashboard content stays intact without adding a DOM
          wrapper node. -->
-    <template v-if="!compareMode">
-      <!-- After the header's Cancel, in place of a skeleton or the previous
-         window's numbers. Unmounting the panels also stops their queries. -->
-      <OEmptyState
-        v-if="cancelled"
-        size="hero"
-        illustration="query"
-        data-test="llm-insights-cancelled"
-        :title="t('emptyState.searchCancelled.title')"
-        :description="t('traces.lLMInsightsDashboard.cancelledDescription')"
-        :action-label="t('common.refresh')"
-        action-id="refresh"
-        action-icon="refresh"
-        @action="emit('refresh')"
-      />
-
+    <AiCancelGate v-if="!compareMode" data-test="llm-insights-cancelled">
       <!-- Full-page skeleton until the stream list is known and the first load
          has settled the mode and the selection (agents list included). The
          panels then mount once, with the final scope, and fire their queries
@@ -262,7 +224,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          Mounting them earlier meant a mode or agent flip remounted them and
          cancelled their in-flight queries. -->
       <LLMInsightsSkeleton
-        v-else-if="!streamsLoaded || !scopeReady || switching"
+        v-if="!streamsLoaded || !scopeReady || switching || checkingFilter"
         :hide-toolbar="streamsLoaded && scopeReady"
         class="px-page-edge flex-1"
       />
@@ -276,9 +238,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="llm-insights-empty-error"
         :title="t('traces.lLMInsightsDashboard.failedToLoad')"
         :description="raw(error || '')"
-        :action-label="t('traces.lLMInsightsDashboard.retry')"
-        action-id="retry"
-        action-icon="refresh"
+        :actions="[{ id: 'retry', icon: 'refresh', titleKey: 'traces.lLMInsightsDashboard.retry' }]"
         @action="loadInsights()"
       />
 
@@ -434,24 +394,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-for="card in kpiCards"
             :key="card.id"
             :data-test="`llm-insights-kpi-${card.id}`"
-            class="bg-card-glass-bg rounded-default border-border-default flex min-w-0 flex-col gap-1 border px-3.5 py-2.5 max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
+            class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
+            @click="openKpiTraces(card)"
           >
+            <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
+            <button
+              type="button"
+              class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
+              :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
+              :data-test="`llm-insights-kpi-${card.id}-open`"
+            />
             <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
                it loads, matching the initial strip skeleton tile (see
                LLMInsightsSkeleton). Its sparkline comes from the histogram, but
                showing a chart before the number reads as ready, so we hold both. -->
             <template v-if="card.loading">
-              <div class="mb-1 flex items-center justify-between gap-2">
+              <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
+              <div class="relative mb-1 flex items-center justify-between gap-2">
                 <OSkeleton type="text" class="h-3 w-[60%]" />
                 <OSkeleton type="text" class="h-6 w-6 shrink-0" />
               </div>
-              <OSkeleton type="text" class="h-6 w-[55%]" />
+              <OSkeleton type="text" class="relative h-6 w-[55%]" />
             </template>
             <template v-else>
               <!-- The label stays visible at every width; a compact tile
                  without it is a bare number. -->
-              <div class="flex flex-col gap-1 max-lg:gap-0.5">
-                <div class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0">
+              <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
+                <div
+                  :id="`llm-kpi-${card.id}-label`"
+                  class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
+                >
                   <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
                     <OTruncatedText
                       as="div"
@@ -466,7 +438,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OIcon :name="card.icon" size="sm" />
                   </span>
                 </div>
-                <div class="flex items-baseline gap-[0.2rem]" data-test="llm-insights-kpi-value">
+                <div
+                  :id="`llm-kpi-${card.id}-value`"
+                  class="flex items-baseline gap-[0.2rem]"
+                  data-test="llm-insights-kpi-value"
+                >
                   <span
                     v-if="card.prefix"
                     class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
@@ -479,19 +455,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ card.unit }}
                   </span>
                 </div>
-                <button
+                <OButton
                   v-if="card.note && card.onNote"
-                  type="button"
-                  class="text-2xs self-start text-left underline-offset-2 hover:underline"
-                  :class="
-                    card.noteTone === 'warning' ? 'text-status-warning-text' : 'text-text-secondary'
-                  "
-                  :title="card.noteTooltip"
+                  variant="link"
+                  class="text-2xs self-start text-start"
                   :data-test="card.noteTestId"
-                  @click="card.onNote"
+                  @click.stop="card.onNote"
                 >
-                  {{ card.note }}
-                </button>
+                  <span
+                    :class="
+                      card.noteTone === 'warning'
+                        ? 'text-status-warning-text'
+                        : 'text-text-secondary'
+                    "
+                    >{{ card.note }}</span
+                  >
+                  <OTooltip v-if="card.noteTooltip" :content="card.noteTooltip" />
+                </OButton>
                 <span
                   v-else-if="card.note"
                   class="text-2xs text-text-secondary"
@@ -499,13 +479,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   >{{ card.note }}</span
                 >
               </div>
-              <KpiSparkline
-                v-if="card.sparkData && card.sparkData.length > 1"
-                :data="card.sparkData"
-                :color="card.sparkColor"
-                :height="32"
-                class="mt-auto max-lg:hidden"
-              />
+              <div class="relative mt-auto h-8 max-lg:hidden">
+                <KpiSparkline
+                  v-if="card.sparkData && card.sparkData.length > 1"
+                  :data="card.sparkData"
+                  :color="card.sparkColor"
+                  :height="32"
+                />
+              </div>
             </template>
           </div>
         </KpiCardRow>
@@ -522,7 +503,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="`${panel.id}::${panelCacheDashboardId}`"
-            :class="panel.layout.colSpan === 2 ? 'xl:col-span-2' : ''"
+            class="flex min-w-0 flex-col *:flex-1"
+            :class="panel.layout.colSpan === 2 || tableSpansRow(panel.id) ? 'xl:col-span-2' : ''"
           >
             <!-- Table panels use OTable (interactive, app-navigation) — matches
                the other AI Observability tables; every chart panel renders
@@ -536,6 +518,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :end-time="endTime"
               :agent-filter="scopeClause"
               @drill="onDrill"
+              @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
             <!-- The failing-tools ranking: a table, a row click lists the failed traces. -->
             <LLMFailingToolsTable
@@ -546,6 +529,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :end-time="endTime"
               :agent-filter="scopeClause"
               @drill="onDrill"
+              @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
             <LLMSchemaPanel
               v-else
@@ -569,14 +553,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :start-time="startTime"
           :end-time="endTime"
           class="mt-2.5"
-          @filter="(dim, value) => setFilter(dim, value)"
+          @filter="openAttributionTraces"
         />
 
         <!-- Agent behavior signals (loops / failure taxonomy) moved to their own
            dedicated "Agent Behavior" page under Monitor. LLM Insights keeps the
            cost/latency/error story; behavior lives beside Agent Graph. -->
       </div>
-    </template>
+    </AiCancelGate>
 
     <AiAlertPackDialog v-model:open="alertPackOpen" :default-stream="effectiveStream" />
 
@@ -606,7 +590,7 @@ import { useStore } from "vuex";
 import { isLeavingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useLLMInsights } from "./composables/useLLMInsights";
-import { splitNumberWithUnit, splitDuration, splitCost } from "./llmInsightsDashboard.utils";
+import { splitDuration, splitCost } from "./llmInsightsDashboard.utils";
 import KpiSparkline from "./KpiSparkline.vue";
 import KpiCardRow from "@/components/common/KpiCardRow.vue";
 import LLMSchemaPanel from "./LLMSchemaPanel.vue";
@@ -622,6 +606,7 @@ import LLMInsightsSearchBar from "./LLMInsightsSearchBar.vue";
 import {
   addSearchClause,
   equalsClause,
+  FILTER_COLUMNS,
   searchFilterSql,
   type FilterDim,
   type LLMPanelDrill,
@@ -631,8 +616,9 @@ import { b64EncodeUnicode } from "@/utils/zincutils";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import type { AiDrawerTrace } from "./AiTraceDrawer.types";
 import { useLLMDataHealth } from "./composables/useLLMDataHealth";
-import { costKind, unpricedSummary, pricingGapsRoute } from "./llmDataTrust.utils";
+import { costKind, costReading, unpricedSummary, pricingGapsRoute } from "./llmDataTrust.utils";
 import { formatTokens } from "@/utils/llmUtils";
+import { formatCompactCount } from "@/utils/formatters";
 import LLMInsightsSkeleton from "./LLMInsightsSkeleton.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -649,7 +635,11 @@ import {
   aiIntegrationByRoute,
   referredAiIntegration,
 } from "./llmInsightsEmptyState";
-import { LLM_INSIGHTS_PANELS, autoHistogramBucketMicros } from "./config/llmInsightsPanels";
+import {
+  LLM_INSIGHTS_PANELS,
+  LLM_SPAN_FILTER,
+  autoHistogramBucketMicros,
+} from "./config/llmInsightsPanels";
 import { kpiCache, selectionKey } from "./llmInsightsCache";
 import {
   largeStreamThreshold,
@@ -666,15 +656,27 @@ import {
   readUrlScope,
   explicitScopeMode,
   resolveScopeMode,
-  rememberModeChoice,
   scopeUrlQuery,
   agentIdentityKey,
   type ScopeMode,
 } from "@/enterprise/composables/useAgentScope";
+import {
+  busiestAgentStream,
+  lastTrafficByStream,
+} from "@/enterprise/composables/useLlmTraceStreams";
 import { replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
-import { buildAgentTraceFilter } from "./llmAgentFilter";
+import { ALL_AGENTS_VALUE, agentHealthScope, buildAgentTraceFilter } from "./llmAgentFilter";
+import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
+import {
+  dottedFieldHint,
+  filterCheckSql,
+  filterRejectionMessage,
+  isFilterRejection,
+} from "./llmFilterCheck";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
+import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import VersionCompareView from "@/enterprise/components/AIObservability/VersionCompareView.vue";
@@ -685,7 +687,7 @@ import { useLicenseLock } from "@/composables/useFeatureLock";
 import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
 
 const { t } = useI18nTyped();
-const { getStreams } = useStreams(t);
+const { getStreams, getStream } = useStreams(t);
 const router = useRouter();
 trackPendingNavigation(router);
 const route = useRoute();
@@ -703,11 +705,6 @@ interface Props {
 }
 
 const props = defineProps<Props>();
-// The cancelled state's Refresh: the page re-anchors a relative window before it reloads.
-const emit = defineEmits<{ (e: "refresh"): void }>();
-
-// --- Stream selection (mirrors ServiceGraph's pattern) ---
-const STREAM_LS_KEY = "llmInsights_streamFilter";
 
 const {
   kpi,
@@ -735,6 +732,7 @@ const {
   fetchHealth,
   fetchSamples,
   reset: resetDataHealth,
+  cancel: cancelDataHealth,
 } = useLLMDataHealth();
 const unpriced = computed(() => unpricedSummary(dataHealth.value));
 // The server lists the top 20 unpriced models; the tile and chart notes say so when there are more.
@@ -756,9 +754,8 @@ function loadDataHealth(refresh = false, start = props.startTime, end = props.en
     stream_name: effectiveStream.value,
     start_time: start,
     end_time: end,
-    agent: agent?.name,
-    agent_id: agent?.id,
-    env: agent?.env,
+    ...agentHealthScope(agent),
+    env: agent?.env === ALL_AGENTS_VALUE ? undefined : agent?.env,
     version: agent?.version,
     refresh,
   });
@@ -774,12 +771,8 @@ function openUnpricedTab() {
   );
 }
 
-// activeStream is component-local (drives the select v-model), but its
-// initial value falls back to localStorage / parent prop. Once the streams
-// list is reconciled, it's clamped to a valid option.
-const activeStream = ref<string>(
-  urlScope.stream || localStorage.getItem(STREAM_LS_KEY) || props.streamName || "",
-);
+// Seeded from the URL (or the scope carried over from another AI page) else the parent prop; clamped once streams load.
+const activeStream = ref<string>(urlScope.stream || props.streamName || "");
 // Persists the RESOLVED agent name/env/version of the cascade selection. On
 // reload we re-seed the cascade from them (see `pendingScope` +
 // `selectAgentByScope`), so the last-picked variant is remembered exactly.
@@ -796,8 +789,6 @@ const agentsLoaded = ref(false);
 // `loading`, so without this the page would show stale stream data during that
 // gap. We show the full skeleton instead so the switch feels immediate.
 const switching = ref(false);
-// True from the header's Cancel until the next load starts; the body shows a cancelled state meanwhile.
-const cancelled = ref(false);
 // True while the latest loadInsights runs, from the stream list and agents through P95.
 const loadInFlight = ref(false);
 
@@ -869,20 +860,16 @@ const {
   agentEmpty,
   noAgentIdentity,
   streamSelectOptions,
-  selectedStreamCount,
   selectedAgent,
   effectiveStream,
   effectiveAgent,
-  envs,
-  agentNames,
-  versions,
   selectedEnv,
   selectedAgentName,
   selectedVersion,
-  agentStreams,
   selectedAgentStream,
   selectAgentByName,
   selectAgentByScope,
+  envFilterClause,
 } = useAgentScope({
   filterMode,
   activeStream,
@@ -893,8 +880,13 @@ const {
   getWindow: () => ({ start: props.startTime, end: props.endTime }),
   allAgents: true,
   cascade: true,
+  envFilter: true,
+  streamEnv: urlScope.streamEnv,
   t,
 });
+
+// One env the agent is pinned to; "" for "All" envs.
+const pinnedEnv = computed(() => (selectedEnv.value === ALL_AGENTS_VALUE ? "" : selectedEnv.value));
 
 // Read over the wide window: the previous version usually has no spans in a short window right after a rollout.
 const releaseVersionList = ref<GenAiAgentListItem[]>([]);
@@ -916,7 +908,9 @@ async function loadReleaseVersions() {
     .listVersionsForCompare(
       orgId,
       selectedAgentName.value,
-      selectedEnv.value === "__unset__" ? null : selectedEnv.value || null,
+      selectedEnv.value === "__unset__" || selectedEnv.value === ALL_AGENTS_VALUE
+        ? null
+        : selectedEnv.value || null,
       Date.now() * 1000,
       props.startTime,
     )
@@ -944,9 +938,7 @@ const releaseVariants = computed(() => {
   for (const a of releaseVersionList.value) {
     if (!a.version || a.name !== selectedAgentName.value) continue;
     if (a.source_stream !== effectiveStream.value) continue;
-    if (
-      selectedEnv.value === "__unset__" ? a.env : selectedEnv.value && a.env !== selectedEnv.value
-    ) {
+    if (selectedEnv.value === "__unset__" ? a.env : pinnedEnv.value && a.env !== pinnedEnv.value) {
       continue;
     }
     const seen = byVersion.get(a.version);
@@ -964,11 +956,16 @@ const agentFilterClause = computed(() =>
 // The search bar's WHERE clause over the spans, kept in the URL as `q`.
 const searchQuery = ref(typeof route.query.q === "string" ? route.query.q.trim() : "");
 const hasActiveFilters = computed(() => !!searchQuery.value);
-const filterClause = computed(() => searchFilterSql(effectiveStream.value, searchQuery.value));
+const filterClause = computed(() =>
+  [envFilterClause.value, searchFilterSql(effectiveStream.value, searchQuery.value)]
+    .filter(Boolean)
+    .join(" AND "),
+);
 // What every panel and the trace list filter on: the agent, then the page filter.
 const scopeClause = computed(() =>
   [agentFilterClause.value, filterClause.value].filter(Boolean).join(" AND "),
 );
+useAiViewKey(() => [effectiveStream.value, scopeClause.value]);
 
 const scopeBarRef = ref<{ openAgentPicker: () => void } | null>(null);
 const searchBarRef = ref<{ focus: () => void } | null>(null);
@@ -1019,6 +1016,8 @@ async function pickAgentForLargeStream() {
 }
 
 async function onAgentPicked() {
+  // The user's pick outranks a scope carried over from the last visit.
+  pendingScope.value = null;
   if (!awaitingAgentPick.value) return;
   awaitingAgentPick.value = false;
   await nextTick();
@@ -1028,13 +1027,75 @@ async function onAgentPicked() {
   loadInsights();
 }
 
-function applySearch(query: string) {
+// A filter the stream refuses stays at the search bar with its reason; the page keeps its data.
+const searchError = ref("");
+// A refused filter that was applied (a link, another stream), handed back to the bar to fix.
+const rejectedSearch = ref("");
+const checkingFilter = ref(false);
+const filterCheck = useLLMStreamQuery();
+let searchSeq = 0;
+// Only the link's filter check shows the overlay, so it counts its own runs.
+let overlaySeq = 0;
+
+/** Why the stream refuses `query`, or "" when it runs. */
+async function filterProblem(stream: string, query: string): Promise<string> {
+  try {
+    await filterCheck.executeQuery(
+      filterCheckSql(stream, query),
+      props.startTime,
+      props.startTime + 1,
+    );
+    return "";
+  } catch (e) {
+    if (!isFilterRejection(e)) return "";
+    const schema = await getStream(stream, "traces", true).catch(() => null);
+    const fields = (schema?.schema ?? []).map((f: { name: string }) => f.name);
+    const hint = dottedFieldHint(query, fields);
+    return hint
+      ? t("llmInsightsDrill.searchDottedField", hint)
+      : filterRejectionMessage(e) || t("traces.failedToFetchQueryData");
+  }
+}
+
+async function applySearch(query: string) {
+  const mine = ++searchSeq;
+  searchError.value = "";
+  rejectedSearch.value = "";
   if (query === searchQuery.value) return;
+  const problem = query ? await filterProblem(effectiveStream.value, query) : "";
+  if (mine !== searchSeq) return;
+  if (problem) {
+    searchError.value = problem;
+    return;
+  }
   searchQuery.value = query;
   loadInsights();
 }
 
-// A clicked model series or Cost by row narrows the search to that value.
+watch(error, async (e) => {
+  const query = searchQuery.value;
+  if (!e || !query || compareMode.value) return;
+  const mine = ++searchSeq;
+  const overlay = ++overlaySeq;
+  checkingFilter.value = true;
+  try {
+    const problem = await filterProblem(effectiveStream.value, query);
+    if (!problem || mine !== searchSeq || query !== searchQuery.value) return;
+    searchQuery.value = "";
+    searchError.value = problem;
+    rejectedSearch.value = query;
+    loadInsights();
+  } finally {
+    // A newer check owns the flag until it settles.
+    if (overlay === overlaySeq) checkingFilter.value = false;
+  }
+});
+
+// Opens the matching traces in place so the dashboard's own filter stays as the user set it.
+function openAttributionTraces(dim: FilterDim, value: string) {
+  openTraceList({ seriesSql: FILTER_COLUMNS[dim], seriesValue: value }, raw(value));
+}
+
 function setFilter(dim: FilterDim, value: string) {
   applySearch(addSearchClause(searchQuery.value, equalsClause(dim, value)));
 }
@@ -1051,11 +1112,13 @@ const compareMode = ref(false);
 const compareVersionList = ref<GenAiAgentListItem[]>([]);
 // The pair to open on (Release watch's card); null lets the view pick latest vs previous.
 const compareInitialPair = ref<{ a: string; b: string } | null>(null);
+// The versions on screen, for the page header's "Compare A vs B" title.
+const comparePair = ref<{ a: string; b: string } | null>(null);
 const versionCompare = useVersionCompare();
 
 // Counts only the effective stream's versions: one seen only in another stream would leave Version B empty.
 const canCompare = computed(() => {
-  if (!selectedAgentName.value) return false;
+  if (filterMode.value !== "agent" || !selectedAgentName.value) return false;
   const unsetEnv = selectedEnv.value === "__unset__";
   const inStream = new Set(
     agents.value
@@ -1064,7 +1127,7 @@ const canCompare = computed(() => {
           a.version &&
           a.name === selectedAgentName.value &&
           a.source_stream === effectiveStream.value &&
-          (unsetEnv ? !a.env : !selectedEnv.value || a.env === selectedEnv.value),
+          (unsetEnv ? !a.env : !pinnedEnv.value || a.env === pinnedEnv.value),
       )
       .map((a) => a.version),
   );
@@ -1097,7 +1160,7 @@ async function enterCompareMode(pair?: { a: string; b: string }) {
     await genAiAgentMappingService.listVersionsForCompare(
       orgId,
       selectedAgentName.value,
-      unsetEnv ? null : selectedEnv.value,
+      unsetEnv ? null : pinnedEnv.value || null,
       nowMicros,
       props.startTime,
     )
@@ -1110,6 +1173,7 @@ function exitCompareMode() {
   compareMode.value = false;
   compareVersionList.value = [];
   compareInitialPair.value = null;
+  comparePair.value = null;
   versionCompare.windows.value = null;
   versionCompare.result.value = null;
   // Force a fresh setPair() (and its intentional blank) on the next compare entry.
@@ -1124,6 +1188,7 @@ async function onCompareRun(payload: {
 }) {
   compareAlign.value = payload.align;
   versionCompare.align.value = payload.align;
+  comparePair.value = { a: payload.a.version ?? "", b: payload.b.version ?? "" };
   // Only reset the pair when the A/B versions actually change. setPair() BLANKS
   // result/errorDiff/windows (→ KPI skeletons, "0 traces", the failure panel
   // unmounts) which is right when you switch agents/versions, but on an ALIGN-only
@@ -1211,7 +1276,8 @@ const PANEL_CACHE_FOLDER = "ai-llm-insights";
 function selectionAgentKey(): string {
   // The page filter narrows the data, so it is part of the identity too.
   const f = hasActiveFilters.value ? `::${searchQuery.value}` : "";
-  if (filterMode.value !== "agent") return `_stream${f}`;
+  if (filterMode.value !== "agent")
+    return `_stream${envFilterClause.value ? `::${envFilterClause.value}` : ""}${f}`;
   const a = effectiveAgent.value;
   return a ? `${a.name}::${a.env ?? ""}::${a.version ?? ""}${f}` : `_none${f}`;
 }
@@ -1305,8 +1371,8 @@ function openTraceList(sel: Partial<TraceListSelection>, title: I18nText) {
   traceListTitle.value = title;
   const tz = store.state.timezone || "UTC";
   traceListSubtitle.value = t("llmInsightsDrill.window", {
-    from: timestampToTimezoneDate(selection.startTime, tz, "MMM d HH:mm"),
-    to: timestampToTimezoneDate(selection.endTime, tz, "MMM d HH:mm"),
+    from: timestampToTimezoneDate(selection.startedFrom ?? selection.startTime, tz, "MMM d HH:mm"),
+    to: timestampToTimezoneDate(selection.startedTo ?? selection.endTime, tz, "MMM d HH:mm"),
   });
   traceListOpen.value = true;
 }
@@ -1329,14 +1395,19 @@ function onDrill(d: LLMPanelDrill) {
   // The title names the series; the only empty one is the Top errors row with no message.
   const series = d.series || t("aiObservability.panels.topErrors.noMessage");
   const bySeries = !!drill.seriesSql && !agentOnly;
+  const bucket = { from: Math.max(start, props.startTime), to: Math.min(end, props.endTime) };
+  // Traces binned by their first span are judged over the whole window, as the chart counted them.
+  const byStart = !!drill.byTraceStart && d.atMicros !== null;
   openTraceList(
     {
-      startTime: Math.max(start, props.startTime),
-      endTime: Math.min(end, props.endTime),
+      startTime: byStart ? props.startTime : bucket.from,
+      endTime: byStart ? props.endTime : bucket.to,
+      ...(byStart ? { startedFrom: bucket.from, startedTo: bucket.to } : {}),
       seriesSql: bySeries ? drill.seriesSql : undefined,
       seriesValue: bySeries ? (d.series ?? undefined) : undefined,
       errored: measure?.errored ?? drill.errored,
       ...(agentOnly ? { agentOnly: true } : {}),
+      llmSpans: drill.llmSpans,
     },
     t("llmInsightsDrill.title", { panel: t(d.panel.titleKey), series }),
   );
@@ -1350,13 +1421,17 @@ function onFilterToModel(model: string) {
 function openTraceListInTraces() {
   const sel = traceListSelection.value;
   if (!sel) return;
-  const where = [
-    scopeClause.value,
+  const series =
     sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
-      : "",
-    // A span filter cannot say "no errored span in the trace", so OK traces open unfiltered.
+      : "";
+  const where = [
+    scopeClause.value,
+    series,
+    // A span filter cannot say "no errored span in the trace", so an OK bar opens its errored traces too.
     sel.errored ? "span_status = 'ERROR'" : "",
+    // The panel counted LLM spans only, so the series or errored span must be one.
+    sel.llmSpans ? LLM_SPAN_FILTER : "",
     // Nor "usage only on the agent span": the agent spans are where that usage is.
     sel.agentOnly ? "gen_ai_operation_name = 'invoke_agent'" : "",
   ]
@@ -1366,8 +1441,8 @@ function openTraceListInTraces() {
     name: "traces",
     query: {
       stream: effectiveStream.value,
-      from: String(sel.startTime),
-      to: String(sel.endTime),
+      from: String(sel.startedFrom ?? sel.startTime),
+      to: String(sel.startedTo ?? sel.endTime),
       query: b64EncodeUnicode(where),
       org_identifier: store.state.selectedOrganization?.identifier,
       tab: "traces",
@@ -1410,7 +1485,11 @@ async function loadTraceStreams() {
       .map((stream: any) => stream.name);
     availableStreams.value = llmStreams.map((stream: any) => stream.name);
     if (!availableStreams.value.includes(activeStream.value)) {
-      activeStream.value = availableStreams.value[0] || "";
+      activeStream.value = await busiestAgentStream(
+        store.state.selectedOrganization?.identifier ?? "",
+        availableStreams.value,
+        lastTrafficByStream(llmStreams),
+      );
     }
   } catch (e) {
     console.error("Error loading trace streams:", e);
@@ -1546,7 +1625,7 @@ interface KpiCard {
   prefix?: string;
   /** Line under the value; a button when `onNote` is set (unpriced tokens → Model Pricing). */
   note?: string;
-  noteTooltip?: string;
+  noteTooltip?: I18nText;
   noteTone?: "warning";
   noteTestId?: string;
   onNote?: () => void;
@@ -1559,50 +1638,90 @@ interface KpiCard {
   loading?: boolean;
 }
 
+// Which ranking tables have no rows; one empty beside a filled one would leave a short card by a tall one.
+const emptyTables = ref<Record<string, boolean>>({});
+const TABLE_PAIR = ["top-errors", "failing-tools"];
+
+/** With exactly one table of the pair empty, both take the full row: the list, then the empty card. */
+function tableSpansRow(id: string): boolean {
+  if (!TABLE_PAIR.includes(id)) return false;
+  const empties = TABLE_PAIR.filter((p) => emptyTables.value[p] === true).length;
+  return empties === 1;
+}
+
+// A tile lists the traces behind its number; the error tile lists only the failed ones.
+function openKpiTraces(card: KpiCard) {
+  openTraceList(card.id === "errors" ? { errored: true } : {}, card.label);
+}
+
 const kpiCards = computed<KpiCard[]>(() => {
-  const tokens = splitNumberWithUnit(kpi.value.totalTokens);
-  const traces = splitNumberWithUnit(kpi.value.traceCount);
   const p95 = splitDuration(kpi.value.p95DurationMicros);
+  const noTraces = !(kpi.value.traceCount > 0);
   // Traces with at least one span whose status is ERROR, over all traces.
   const errorRate =
     kpi.value.traceCount > 0 ? (kpi.value.errorCount / kpi.value.traceCount) * 100 : 0;
 
   // Unpriced spans carry no cost, so the tile is a lower bound ("≥ $X") when the whole-window health check finds unpriced tokens.
   const u = unpriced.value;
-  const windowOnly = hasActiveFilters.value;
+  const windowOnly = hasActiveFilters.value || !!envFilterClause.value;
   const filteredPriced = kpi.value.totalCost > 0 || kpi.value.totalTokens === 0;
-  const kind = costKind(
-    kpi.value.totalCost,
-    kpi.value.totalTokens,
-    windowOnly && filteredPriced ? 0 : (u?.tokens ?? 0),
-  );
+  const unpricedTokens = windowOnly && filteredPriced ? 0 : (u?.tokens ?? 0);
+  // Until the health check answers (or when it fails) unpriced tokens are unknown: $0 is not free and a cost is only a floor.
+  const healthPending = !dataHealth.value && !(windowOnly && filteredPriced);
+  const kind = costKind(kpi.value.totalCost, kpi.value.totalTokens, unpricedTokens);
+  const reading = costReading({
+    cost: kpi.value.totalCost,
+    tokens: kpi.value.totalTokens,
+    unpricedTokens,
+    approximateSpans: kpi.value.approximateSpans,
+    statusTracked: !!kpi.value.costStatusTracked && !healthPending,
+  });
   const costCard: KpiCard = {
     id: "cost",
     label: t("traces.lLMInsightsDashboard.totalCost"),
     icon: "payments",
-    ...(kind === "unknown"
-      ? { value: t("llmDataTrust.cost.unknown") }
+    ...(reading === "none" || reading === "unpriced"
+      ? { value: "—" }
       : splitCost(kpi.value.totalCost)),
-    ...(kind === "partial" ? { prefix: "≥" } : {}),
-    ...(u
-      ? {
-          note: t(
-            windowOnly ? "llmDataTrust.tile.unpricedWindow" : "llmDataTrust.tile.unpricedTokens",
-            { tokens: formatTokens(u.tokens) },
-          ),
-          noteTooltip: t(
-            windowOnly
-              ? "llmDataTrust.tile.unpricedWindowTooltip"
-              : u.pricedSince
-                ? "llmDataTrust.tile.pricedSinceTooltip"
-                : "llmDataTrust.tile.unpricedTooltip",
-            { tokens: formatTokens(u.tokens), models: unpricedModelNames.value },
-          ),
-          noteTone: "warning" as const,
-          noteTestId: "llm-insights-cost-unpriced",
-          onNote: openUnpricedTab,
-        }
-      : {}),
+    ...(reading === "partial" || (healthPending && reading === "exact")
+      ? { prefix: "≥" }
+      : reading === "approximate"
+        ? { prefix: "≈" }
+        : {}),
+    // No usage in scope: a price would not change the number.
+    ...(reading === "none"
+      ? {}
+      : u
+        ? {
+            // Nothing priced: the next step is the price, the token count moves to the tooltip.
+            note:
+              kind === "unknown"
+                ? t("llmDataTrust.tile.addPricing")
+                : t(
+                    windowOnly
+                      ? "llmDataTrust.tile.unpricedWindow"
+                      : "llmDataTrust.tile.unpricedTokens",
+                    { tokens: formatTokens(u.tokens) },
+                  ),
+            noteTooltip: t(
+              windowOnly
+                ? "llmDataTrust.tile.unpricedWindowTooltip"
+                : u.pricedSince
+                  ? "llmDataTrust.tile.pricedSinceTooltip"
+                  : "llmDataTrust.tile.unpricedTooltip",
+              { tokens: formatTokens(u.tokens), models: unpricedModelNames.value },
+            ),
+            noteTone: "warning" as const,
+            noteTestId: "llm-insights-cost-unpriced",
+            onNote: openUnpricedTab,
+          }
+        : reading !== "unpriced" || healthPending
+          ? {}
+          : {
+              note: t("llmDataTrust.tile.addPricing"),
+              noteTestId: "llm-insights-cost-add-pricing",
+              onNote: openUnpricedTab,
+            }),
     sparkData: sparklines.value.cost,
     sparkColor: "#0ea5e9",
   };
@@ -1613,8 +1732,7 @@ const kpiCards = computed<KpiCard[]>(() => {
       id: "traces",
       label: t("traces.lLMInsightsDashboard.totalTraces"),
       icon: "account-tree",
-      value: traces.value,
-      unit: traces.unit,
+      value: formatCompactCount(kpi.value.traceCount),
       sparkData: sparklines.value.traces,
       sparkColor: "#3b82f6",
     },
@@ -1622,8 +1740,9 @@ const kpiCards = computed<KpiCard[]>(() => {
       id: "errors",
       label: t("traces.lLMInsightsDashboard.errorRate"),
       icon: "error",
-      value: errorRate.toFixed(1),
-      unit: "%",
+      // No traces has no rate, so it reads "—" like the empty cost and token tiles.
+      value: noTraces ? "—" : errorRate.toFixed(1),
+      unit: noTraces ? "" : "%",
       sparkData: sparklines.value.errorRate,
       sparkColor: "#ef4444",
     },
@@ -1631,8 +1750,8 @@ const kpiCards = computed<KpiCard[]>(() => {
       id: "p95",
       label: t("traces.lLMInsightsDashboard.p95Latency"),
       icon: "schedule",
-      value: p95Unavailable.value ? "—" : p95.value,
-      unit: p95Unavailable.value ? "" : p95.unit,
+      value: p95Unavailable.value || noTraces ? "—" : p95.value,
+      unit: p95Unavailable.value || noTraces ? "" : p95.unit,
       sparkData: sparklines.value.p95Micros,
       sparkColor: "#f97316",
       loading: p95Loading.value,
@@ -1642,8 +1761,7 @@ const kpiCards = computed<KpiCard[]>(() => {
       id: "tokens",
       label: t("traces.lLMInsightsDashboard.totalTokens"),
       icon: "tag",
-      value: tokens.value,
-      unit: tokens.unit,
+      value: kpi.value.totalTokens > 0 ? formatTokens(kpi.value.totalTokens) : "—",
       sparkData: sparklines.value.tokens,
       sparkColor: "#a855f7",
     },
@@ -1695,7 +1813,6 @@ async function loadInsights(
     const end = endTime ?? props.endTime;
     if (!start || !end) return;
     insightsWindow.value = { start, end };
-    cancelled.value = false;
     // Stream-mode reads `effectiveStream` from `activeStream`, which is only set
     // once the stream list loads — so make sure that's done before we fetch,
     // regardless of whether this call raced ahead of the mount's stream load.
@@ -1703,7 +1820,7 @@ async function loadInsights(
     if (mine !== loadSeq) return;
 
     // The agents list decides the mode (when the user didn't choose one), fills
-    // the Agent cascade and the stream picker's agent counts, and drives the
+    // the Agent picker and the stream's agent count, and drives the
     // "No agent identity found" banner — one request per window.
     resolvingScope++;
     try {
@@ -1742,8 +1859,6 @@ async function loadInsights(
         localStorage.setItem(ENV_LS_KEY, selectedEnv.value);
         localStorage.setItem(VERSION_LS_KEY, selectedVersion.value);
       }
-    } else {
-      localStorage.setItem(STREAM_LS_KEY, activeStream.value);
     }
     loadedAgentKey = agentIdentityKey(selectedAgent.value);
     // Mode and selection are final: the panels may mount now, exactly once.
@@ -1780,7 +1895,19 @@ async function loadInsights(
       return;
     }
 
-    const result = await fetchAll(stream, start, end, effectiveAgent.value, filterClause.value);
+    const schema = await getStream(stream, "traces", true).catch(() => null);
+    if (mine !== loadSeq) return;
+    const costStatusTracked = (schema?.schema ?? []).some(
+      (f: { name: string }) => f.name === "gen_ai_usage_cost_status",
+    );
+    const result = await fetchAll(
+      stream,
+      start,
+      end,
+      effectiveAgent.value,
+      filterClause.value,
+      costStatusTracked,
+    );
     // Snapshot this call's result so returning to this selection skips the network.
     // A failed P95 is not cached, so a return to this selection asks for it again.
     if (result && !p95Unavailable.value) {
@@ -1796,15 +1923,13 @@ async function loadInsights(
   }
 }
 
-// A toggle click is an explicit choice: it is kept in the URL and remembered for
-// the other Monitor pages, so the agents list no longer picks the mode.
+// A mode change is an explicit choice, kept in the URL.
 function onFilterModeChange(mode: boolean | AcceptableValue | AcceptableValue[]) {
   const next = mode === "agent" ? "agent" : "stream";
   if (next === "stream") awaitingAgentPick.value = false;
   if (next === filterMode.value) return;
   filterMode.value = next;
   modeExplicit.value = true;
-  rememberModeChoice(next);
   // Entering the Agent tab can wait on the agents list before any KPI fetch —
   // show the skeleton for that stretch so the switch is immediate, not stale.
   if (next === "agent") switching.value = true;
@@ -1820,6 +1945,11 @@ function onStreamChange() {
 // insights whenever that resolved agent changes while in Agent mode, mirroring
 // the former @agent-change handler. Keyed on the agent's stream-scoped identity +
 // version so a same-named agent in a different stream/version still reloads.
+// A stream-mode env pick narrows the page the way a search clause does.
+watch(envFilterClause, () => {
+  if (filterMode.value === "stream" && scopeReady.value) loadInsights();
+});
+
 watch(
   () => agentIdentityKey(selectedAgent.value),
   (key) => {
@@ -1867,8 +1997,6 @@ const loading = computed(
 // The header's Cancel. The data health check and the agents list have no abort:
 // they run to the end, and the load they belonged to goes no further.
 function cancel() {
-  // In compare mode only a cancelled main load leaves the hidden tiles on the previous window.
-  const mainLoadOut = loadInFlight.value;
   // A load still waiting on the stream list or the agents must not go on to fetch.
   loadSeq++;
   loadInFlight.value = false;
@@ -1877,9 +2005,13 @@ function cancel() {
   const stamped = lastRunAt.value;
   cancelAll();
   lastRunAt.value = stamped;
+  cancelDataHealth();
   versionCompare.cancel();
-  // The panels' own queries are not observable here and stop only when the body unmounts.
-  cancelled.value = !compareMode.value || mainLoadOut;
+  // A cancelled filter check never settles, so its result is dropped here.
+  searchSeq++;
+  overlaySeq++;
+  checkingFilter.value = false;
+  filterCheck.cancelAll();
 }
 
 defineExpose({
@@ -1892,6 +2024,8 @@ defineExpose({
   // Exposed for tests: compareMode + the cascade identity refs so the
   // auto-exit-on-identity-change behavior (agent, env, stream) is assertable.
   compareMode,
+  comparePair,
+  exitCompareMode,
   selectedAgentName,
   selectedEnv,
   selectedVersion,
@@ -1913,5 +2047,6 @@ onMounted(() => {
 onUnmounted(() => {
   cancelAll();
   versionCompare.cancel();
+  filterCheck.cancelAll();
 });
 </script>

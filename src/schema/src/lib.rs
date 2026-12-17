@@ -62,6 +62,10 @@ pub use watcher::{
     set_organization_provisioner, set_stream_delete_hook,
 };
 
+tokio::task_local! {
+    static REPLACING_CONTENT: ();
+}
+
 const SCHEMA_CONFORMANCE_FAILED: &str = "schema_conformance_failed";
 const STREAM_NAME_TOO_LONG: &str = "stream_name_too_long";
 /// Shared by both ingestion-window discard messages and the test for them.
@@ -582,11 +586,9 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
     }
 
     if !settings.index_fields_updated_at.is_empty() {
-        let indexed = settings
-            .full_text_search_keys
-            .iter()
-            .chain(settings.index_fields.iter())
-            .cloned()
+        let indexed = get_stream_setting_fts_fields(&Some(&*settings))
+            .into_iter()
+            .chain(settings.index_fields.iter().cloned())
             .collect::<HashSet<_>>();
         settings
             .index_fields_updated_at
@@ -643,6 +645,10 @@ fn record_schema_change(
     use config::meta::audit::{ChangeAction, ObjectType};
     use infra::schema::MergeChange;
 
+    // A replace re-creates the schema it deleted to drop the old rows; the stream did not change.
+    if REPLACING_CONTENT.try_with(|_| ()).is_ok() {
+        return;
+    }
     let (action, reason) = match change {
         MergeChange::Unchanged => return,
         MergeChange::Created => (ChangeAction::Create, "created by ingestion".to_string()),
@@ -701,6 +707,11 @@ fn schema_change_reason(before: Option<&Schema>, delta: &[Field]) -> Option<Stri
     Some(format!("{} type changes ({named}{more})", retyped.len()))
 }
 
+/// Runs `fut` as an upload replacing a stream's existing content, which records no change row.
+pub async fn replacing_content<F: std::future::Future>(fut: F) -> F::Output {
+    REPLACING_CONTENT.scope((), fut).await
+}
+
 pub async fn check_for_schema(
     org_id: &str,
     stream_name: &str,
@@ -738,7 +749,6 @@ pub async fn check_for_schema(
         inferred_schema.fields.len(),
     )?;
 
-    let mut need_insert_new_latest = false;
     let is_new = schema.schema().fields().is_empty();
     if !is_new {
         let (is_schema_changed, field_datatype_delta) =
@@ -772,16 +782,6 @@ pub async fn check_for_schema(
                 Some(inferred_schema),
             ));
         }
-        if !field_datatype_delta.is_empty() {
-            // check if the min_ts < current_version_created_at
-            let schema_metadata = schema.schema().metadata();
-            if let Some(start_dt) = schema_metadata.get("start_dt") {
-                let created_at = start_dt.parse().unwrap_or_default();
-                if record_ts <= created_at {
-                    need_insert_new_latest = true;
-                }
-            }
-        }
     }
 
     // slow path
@@ -800,21 +800,6 @@ pub async fn check_for_schema(
         is_schema_changed: false,
         types_delta: None,
     });
-
-    // if need_insert_new_latest, create a new version with start_dt = now
-    if need_insert_new_latest {
-        _ = handle_diff_schema(
-            org_id,
-            stream_name,
-            stream_type,
-            is_new,
-            &inferred_schema,
-            now_micros(),
-            stream_schema_map,
-            is_derived,
-        )
-        .await?;
-    }
 
     Ok((ret, Some(inferred_schema)))
 }
@@ -1274,6 +1259,33 @@ mod tests {
             assert!(err.to_string().ends_with("Data discarded."), "{err}");
         }
         assert!(check_stream_key_len("org", StreamType::Logs, "s").is_ok());
+    }
+
+    #[test]
+    fn all_values_is_a_derived_fts_field() {
+        let mut settings = StreamSettings {
+            full_text_search_keys: vec!["custom".into()],
+            index_all_values: true,
+            index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), 100)].into_iter().collect(),
+            ..Default::default()
+        };
+        normalize_stream_settings(&mut settings);
+        assert_eq!(settings.full_text_search_keys, ["custom"]);
+        assert_eq!(
+            settings.index_fields_updated_at.get(ALL_VALUES_COL_NAME),
+            Some(&100)
+        );
+        assert!(refuse_reserved_fields(&settings).is_ok());
+
+        let mut illegal = settings.clone();
+        illegal
+            .full_text_search_keys
+            .push(ALL_VALUES_COL_NAME.into());
+        assert!(refuse_reserved_fields(&illegal).is_err());
+
+        settings.index_all_values = false;
+        normalize_stream_settings(&mut settings);
+        assert!(settings.index_fields_updated_at.is_empty());
     }
 
     #[test]

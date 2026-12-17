@@ -33,6 +33,7 @@ const SECTION_BY_ROUTE_PREFIX: ReadonlyArray<readonly [string, string]> = [
   // Configure: route names kept from their time in Settings.
   ["llmProviders", "llmProviders"],
   ["genAiAgentMapping", "agentMapping"],
+  ["modelPricing", "modelPricing"],
 ];
 
 /**

@@ -107,14 +107,14 @@ describe("TracesGroupsTable over a multi-partition streaming aggregate", () => {
     wrapper.unmount();
   });
 
-  it("replaces with each later chunk of one partition", async () => {
+  it("joins the hits chunks of one partition", async () => {
     mockFetch.mockClear();
     const wrapper = mountTable();
     await flushPromises();
     const [, handlers] = mockFetch.mock.calls[0];
     handlers.data({}, meta());
-    handlers.data({}, hits([group("cart", 3)]));
-    handlers.data({}, hits([group("cart", 7), group("api", 2)]));
+    handlers.data({}, hits([group("cart", 7)]));
+    handlers.data({}, hits([group("api", 2)]));
     handlers.complete({});
     await flushPromises();
     expect(wrapper.findAll('[data-test="row"]').map((row) => row.text())).toEqual([

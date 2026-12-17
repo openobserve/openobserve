@@ -47,14 +47,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div class="flex flex-col gap-1.5">
-        <span class="o-input-label text-compact text-input-label-text leading-tight font-medium">
-          {{ t("aiObservability.annotate.addDimension") }}
-        </span>
-        <span class="text-text-secondary text-2xs">
-          {{ t("aiObservability.annotate.addDimensionHint") }}
-        </span>
         <OSelect
           :model-value="''"
+          :label="t('aiObservability.annotate.addDimension')"
+          :help-text="t('aiObservability.annotate.addDimensionHint')"
           :options="availableOptions"
           label-key="label"
           value-key="value"
@@ -79,26 +75,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}
         </span>
 
-        <div
+        <OEmptyState
           v-if="!picked.length"
-          class="text-text-secondary flex flex-col items-center gap-1 py-10 text-center"
+          size="inline"
+          icon="fact-check"
+          :backdrop="false"
           data-test="annotate-drawer-empty"
-        >
-          <OIcon name="fact-check" class="text-text-disabled h-8 w-8" />
-          <span class="text-sm">{{ t("aiObservability.annotate.emptyTitle") }}</span>
-          <span class="text-xs">{{ t("aiObservability.annotate.emptyBody") }}</span>
-        </div>
+          :title="t('aiObservability.annotate.emptyTitle')"
+          :description="t('aiObservability.annotate.emptyBody')"
+        />
 
-        <div
+        <OFormSection
           v-for="dimension in picked"
           :key="dimension.rowId"
-          class="border-border-default rounded-surface flex flex-col gap-2 border px-3 py-2.5"
+          :title="raw(dimension.name)"
           :data-test="`annotate-drawer-dimension-${dimension.id}`"
         >
-          <div class="flex items-center gap-2">
-            <OTruncatedText class="text-text-heading font-mono text-sm font-semibold">
-              {{ raw(dimension.name) }}
-            </OTruncatedText>
+          <template #actions>
             <OTag variant="default-soft" shape="rounded" class="shrink-0">
               {{ raw(dimension.dataType) }}
             </OTag>
@@ -108,78 +101,77 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="ghost"
               size="icon-xs"
-              class="ms-auto"
+              icon-left="close"
               :aria-label="t('common.remove')"
               :data-test="`annotate-drawer-remove-${dimension.id}`"
               @click="removeDimension(dimension.rowId)"
-            >
-              <OIcon name="close" size="xs" />
-            </OButton>
-          </div>
-
-          <!-- Numeric: the slider carries the config's own range and threshold. -->
-          <template v-if="dimension.dataType === 'numeric'">
-            <div class="flex items-baseline gap-2">
-              <span
-                class="font-mono text-lg font-bold"
-                :class="isHealthy(dimension) ? 'text-text-heading' : 'text-status-warning-text'"
-              >
-                {{ numericDisplay(dimension) }}
-              </span>
-              <span class="text-text-secondary text-2xs ms-auto">
-                {{
-                  t("aiObservability.annotate.range", {
-                    min: dimension.min,
-                    max: dimension.max,
-                  })
-                }}
-              </span>
-            </div>
-            <OSlider
-              :model-value="Number(draft[dimension.rowId] ?? dimension.min)"
-              :min="dimension.min"
-              :max="dimension.max"
-              :step="dimension.step"
-              :data-test="`annotate-drawer-slider-${dimension.id}`"
-              @update:model-value="(v: number | number[]) => setValue(dimension.rowId, v)"
             />
           </template>
+          <div class="flex flex-col gap-2">
+            <!-- Numeric: the slider carries the config's own range and threshold. -->
+            <template v-if="dimension.dataType === 'numeric'">
+              <div class="flex items-baseline gap-2">
+                <span
+                  class="font-mono text-lg font-bold"
+                  :class="isHealthy(dimension) ? 'text-text-heading' : 'text-status-warning-text'"
+                >
+                  {{ numericDisplay(dimension) }}
+                </span>
+                <span class="text-text-secondary text-2xs ms-auto">
+                  {{
+                    t("aiObservability.annotate.range", {
+                      min: dimension.min,
+                      max: dimension.max,
+                    })
+                  }}
+                </span>
+              </div>
+              <OSlider
+                :model-value="Number(draft[dimension.rowId] ?? dimension.min)"
+                :min="dimension.min"
+                :max="dimension.max"
+                :step="dimension.step"
+                :data-test="`annotate-drawer-slider-${dimension.id}`"
+                @update:model-value="(v: number | number[]) => setValue(dimension.rowId, v)"
+              />
+            </template>
 
-          <!-- Categorical: one option per allowed category. -->
-          <ORadioGroup
-            v-else-if="dimension.dataType === 'categorical'"
-            :model-value="String(draft[dimension.rowId] ?? '')"
-            class="flex flex-wrap gap-3"
-            :data-test="`annotate-drawer-categories-${dimension.id}`"
-            @update:model-value="(v: unknown) => setValue(dimension.rowId, String(v ?? ''))"
-          >
-            <ORadio
-              v-for="category in dimension.categories"
-              :key="category"
-              :value="category"
-              :label="raw(category)"
+            <!-- Categorical: one option per allowed category. -->
+            <ORadioGroup
+              v-else-if="dimension.dataType === 'categorical'"
+              :model-value="String(draft[dimension.rowId] ?? '')"
+              class="flex flex-wrap gap-3"
+              :data-test="`annotate-drawer-categories-${dimension.id}`"
+              @update:model-value="(v: unknown) => setValue(dimension.rowId, String(v ?? ''))"
+            >
+              <ORadio
+                v-for="category in dimension.categories"
+                :key="category"
+                :value="category"
+                :label="raw(category)"
+              />
+            </ORadioGroup>
+
+            <ORadioGroup
+              v-else
+              :model-value="String(draft[dimension.rowId] ?? '')"
+              class="flex gap-4"
+              :data-test="`annotate-drawer-boolean-${dimension.id}`"
+              @update:model-value="(v: unknown) => setValue(dimension.rowId, String(v ?? ''))"
+            >
+              <ORadio value="true" :label="t('aiObservability.queues.workbench.true')" />
+              <ORadio value="false" :label="t('aiObservability.queues.workbench.false')" />
+            </ORadioGroup>
+
+            <OTextarea
+              :model-value="reasons[dimension.rowId] ?? ''"
+              :placeholder="t('aiObservability.annotate.reasonPlaceholder')"
+              :rows="2"
+              :data-test="`annotate-drawer-reason-${dimension.id}`"
+              @update:model-value="(v: string) => (reasons[dimension.rowId] = v)"
             />
-          </ORadioGroup>
-
-          <ORadioGroup
-            v-else
-            :model-value="String(draft[dimension.rowId] ?? '')"
-            class="flex gap-4"
-            :data-test="`annotate-drawer-boolean-${dimension.id}`"
-            @update:model-value="(v: unknown) => setValue(dimension.rowId, String(v ?? ''))"
-          >
-            <ORadio value="true" :label="t('aiObservability.queues.workbench.true')" />
-            <ORadio value="false" :label="t('aiObservability.queues.workbench.false')" />
-          </ORadioGroup>
-
-          <OTextarea
-            :model-value="reasons[dimension.rowId] ?? ''"
-            :placeholder="t('aiObservability.annotate.reasonPlaceholder')"
-            :rows="2"
-            :data-test="`annotate-drawer-reason-${dimension.id}`"
-            @update:model-value="(v: string) => (reasons[dimension.rowId] = v)"
-          />
-        </div>
+          </div>
+        </OFormSection>
       </div>
     </div>
   </ODrawer>
@@ -196,7 +188,8 @@ import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import llmQueuesService, { type LlmScoreConfigOption } from "@/services/llm-queues.service";

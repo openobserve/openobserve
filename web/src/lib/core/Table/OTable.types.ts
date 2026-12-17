@@ -164,6 +164,8 @@ export const COL = {
   createdAt: 200,
   updatedAt: 200,
   dateAbsolute: 160,
+  // LLM_EVENT_TIME_FORMAT ("MMM d, HH:mm"): its widest value, "May 20, 00:00", plus the cell insets.
+  eventTime: 120,
   duration: 120,
   frequency: 130,
   type: 180,

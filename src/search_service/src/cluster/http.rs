@@ -17,13 +17,9 @@ use std::sync::Arc;
 
 use ::datafusion::arrow::record_batch::RecordBatch;
 use config::{
-    datafusion::request::Request,
     meta::search,
     metrics::QUERY_PARQUET_CACHE_RATIO,
-    utils::{
-        arrow::record_batches_to_json_rows,
-        json::{self, get_int_value},
-    },
+    utils::{arrow::record_batches_to_json_rows, json},
 };
 use infra::errors::{Error, ErrorCodes, Result};
 use proto::cluster_rpc::SearchQuery;
@@ -31,6 +27,7 @@ use proto::cluster_rpc::SearchQuery;
 use crate::{
     QueryTracker,
     cluster::{SearchResult, flight},
+    datafusion::request::Request,
     sql::Sql,
     utils::is_default_query_limit_exceeded,
 };
@@ -46,7 +43,6 @@ pub async fn search(
 ) -> Result<search::Response> {
     let start = std::time::Instant::now();
     let trace_id = req.trace_id.clone();
-    let track_total_hits = query.track_total_hits;
 
     // handle request time range
     let meta = Sql::new_from_req(&req, &query).await?;
@@ -94,19 +90,7 @@ pub async fn search(
         }
     }
 
-    let total = if !track_total_hits {
-        result.hits.len()
-    } else {
-        result
-            .hits
-            .first()
-            .map(|v| {
-                v.get("zo_sql_num")
-                    .map(|v| get_int_value(v) as usize)
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default()
-    };
+    let total = result.hits.len();
 
     let took_time = start.elapsed().as_millis() as usize;
 

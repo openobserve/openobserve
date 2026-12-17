@@ -179,11 +179,16 @@ describe("ToolsetsTab", () => {
     );
   });
 
-  it("marks both rows of a name clash", async () => {
-    const { w } = await mountTab();
+  it("marks only the row the server flags for a rename", async () => {
+    const { w } = await mountTab([
+      ROWS[0],
+      ROWS[1],
+      { ...ROWS[2], rename_needed: true, agent_name: "my-tool-type-1" },
+    ]);
     wrapper = w;
-    expect(w.find('[data-test="ai-toolset-My_Tool-clash"]').exists()).toBe(true);
-    expect(w.find('[data-test="ai-toolset-my-tool-clash"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-My_Tool-clash"]').exists()).toBe(false);
+    expect(w.findAll('[data-test="ai-toolset-my-tool-clash"]')).toHaveLength(1);
+    expect(w.get('[data-test="ai-toolset-my-tool-clash"]').text()).toBe("Name collision");
     expect(w.find('[data-test="ai-toolset-pagerduty-clash"]').exists()).toBe(false);
   });
 

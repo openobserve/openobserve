@@ -34,8 +34,10 @@ import { agentNameOf } from "./assistantToolsets";
 export interface ToolsetSchemaOptions {
   /** True when another toolset in this org already reaches the agent under this name. */
   isTaken: (agent: string) => boolean;
-  /** The name is locked on edit, so an existing clash must not block other changes. */
+  /** An unchanged name on edit is not checked, so an existing clash must not block other changes. */
   editing: boolean;
+  /** The edited toolset's saved name; a rename is checked like a new name. */
+  storedName?: () => string | undefined;
   /** The server keeps an unchanged secret when it receives the mask. */
   mergeSecrets: boolean;
   /** A row replicated without this region's client secret saves without one. */
@@ -117,12 +119,14 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
     .superRefine((val, ctx) => {
       const issue = (path: (string | number)[], message: string) =>
         ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
-      // Saved toolsets keep legacy names, so the server's name rule only gates a create.
-      if (!options.editing && val.name && !aiToolsetNameRegex.test(val.name))
+      // Saved toolsets keep legacy names, so the server's name rule only gates a new name.
+      const stored = options.storedName?.();
+      const newName = !options.editing || (stored !== undefined && val.name !== stored);
+      if (newName && val.name && !aiToolsetNameRegex.test(val.name))
         issue(["name"], t("aiToolset.nameInvalid"));
-      else if (!options.editing && val.name.length > AI_TOOLSET_NAME_MAX)
+      else if (newName && val.name.length > AI_TOOLSET_NAME_MAX)
         issue(["name"], t("aiToolset.nameTooLong"));
-      if (!options.editing && options.isTaken(agentNameOf(val.name)))
+      if (newName && options.isTaken(agentNameOf(val.name)))
         issue(["name"], t("assistant.toolsets.form.nameClash", { agent: agentNameOf(val.name) }));
       if (val.kind === "mcp" && !val.mcp.url.trim())
         issue(["mcp", "url"], t("aiToolset.mcpUrlRequired"));

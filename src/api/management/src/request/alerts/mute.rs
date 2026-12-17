@@ -69,7 +69,7 @@ pub async fn mute_alert(
     {
         use openobserve_core::alerts::mute;
 
-        let source = mute::source_of(super::ack::ack_source(delegated.as_deref(), &headers));
+        let source = mute::source_of(super::ack::ack_source(delegated.as_deref(), None, &headers));
         let target = match target_of(&org_id, &alert_id).await {
             Ok(t) => t,
             Err(resp) => return resp,

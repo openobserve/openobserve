@@ -122,7 +122,7 @@ export const adminOrgsQuery = (org: string) =>
   queryOptions({
     queryKey: organizationKeys.adminOrgs(org),
     queryFn: async (): Promise<{ identifier: string; name: string }[]> =>
-      (await organizations.get_admin_org(org)).data?.data ?? [],
+      (await organizations.get_admin_org(org, { simple: true })).data?.data ?? [],
     staleTime: MEDIUM_STALE_TIME,
   });
 

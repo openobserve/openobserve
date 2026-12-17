@@ -102,7 +102,9 @@ test.describe('Composite alerts — live preview', {
     await expect(steps).toHaveCount(3);
     await expect(steps.nth(0)).toContainText(a.name);
     await expect(steps.nth(1)).toContainText(b.name);
-    await expect(steps.nth(2)).toContainText('A && B');
+    // The preview spells operators as words since 083f0a41f1 (operatorWord), as the builder does.
+    await expect(steps.nth(2)).toContainText('A AND B');
+    await pm.compositeAlertsPage.expectPreviewResultOfAnd('A AND B');
   });
 
   test('D2 · a never-evaluated child raises its warning', async ({ page }) => {
@@ -194,7 +196,7 @@ test.describe('Composite alerts — live preview', {
     // The component turns a thrown request into a synthetic invalid preview
     // rather than leaving the last good result on screen.
     await expect(pm.compositeAlertsPage.previewError('validation_unavailable')).toBeVisible();
-    await expect(pm.compositeAlertsPage.save()).toBeDisabled();
+    await pm.compositeAlertsPage.expectSaveHeldWithReason(pm.compositeAlertsPage.previewError('validation_unavailable'));
   });
 
   test('D8 · a slow validation never overwrites a newer one', async ({ page }) => {
@@ -228,7 +230,9 @@ test.describe('Composite alerts — live preview', {
     });
 
     await openBuilderWith(page, [a, b]);
-    await expect.poll(() => received).toBe(1);
+    // Pinning a child can re-validate during setup, so only require the slow first request to be sent.
+    await expect.poll(() => received).toBeGreaterThanOrEqual(1);
+    const beforePolicy = received;
 
     // Force a SECOND validation while the first is still in flight, via a
     // setting rather than the child list or the expression: those two can only
@@ -236,7 +240,7 @@ test.describe('Composite alerts — live preview', {
     // invalid draft short-circuits before the request is ever sent — leaving
     // nothing for the newer response to win.
     await pm.compositeAlertsPage.selectStalePolicy('treat_as_false');
-    await expect.poll(() => received).toBeGreaterThan(1);
+    await expect.poll(() => received).toBeGreaterThan(beforePolicy);
 
     // Wait for the stale reply to actually LAND, not merely to have been
     // received: the handler counts a request before it sleeps, so polling on

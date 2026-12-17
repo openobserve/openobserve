@@ -512,6 +512,129 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
+  describe("Filters that match nothing", () => {
+    const topology = {
+      nodes: [
+        { id: "api", label: "api", requests: 100, errors: 0, error_rate: 0 },
+        { id: "web", label: "web", requests: 100, errors: 0, error_rate: 0 },
+        {
+          id: "db",
+          label: "db",
+          requests: 100,
+          errors: 0,
+          error_rate: 0,
+          service_type: "database",
+        },
+      ],
+      edges: [
+        { from: "web", to: "api", total_requests: 100, failed_requests: 0 },
+        { from: "api", to: "db", total_requests: 100, failed_requests: 0 },
+      ],
+    };
+    const emptyState = '[data-test="service-graph-filter-empty"]';
+    const chart = '[data-test="service-graph-chart"]';
+    const countText = () => wrapper.find('[data-test="service-graph-density-btn"]').text();
+    const search = async (text: string) => {
+      wrapper.vm.searchFilter = text;
+      wrapper.vm.applyFilters();
+      await flushPromises();
+    };
+
+    const mountGraph = async (data: object = topology) => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({ data } as any);
+      wrapper = createWrapper();
+      await flushPromises();
+    };
+
+    it("shows the filtered empty state when a search matches nothing", async () => {
+      await mountGraph();
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+
+      await search("no-such-service");
+
+      expect(wrapper.find(emptyState).text()).toContain("No services found");
+      expect(wrapper.find('[data-test="service-graph-legend"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(false);
+    });
+
+    it("keeps the same chart mounted, so its hover handlers outlive the empty state", async () => {
+      await mountGraph();
+      const before = wrapper.find(chart).element;
+      await search("no-such-service");
+      await search("");
+
+      expect(wrapper.find(chart).element).toBe(before);
+    });
+
+    it("shows the filtered empty state when a health chip matches nothing", async () => {
+      await mountGraph();
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+
+      expect(wrapper.find(emptyState).exists()).toBe(true);
+    });
+
+    it("clears the search, health chips and hidden types together", async () => {
+      await mountGraph();
+      wrapper.vm.toggleKindVisibility("database");
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+      await search("no-such-service");
+
+      await wrapper.find('[data-test="o2-empty-state-action-clear-filters"]').trigger("click");
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-search-input"] input').element as HTMLInputElement,
+      ).toHaveProperty("value", "");
+      expect(wrapper.vm.healthFilters).toEqual([]);
+      expect(wrapper.vm.hiddenKinds.size).toBe(0);
+      expect(wrapper.vm.filteredGraphData.nodes).toHaveLength(3);
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+      expect(wrapper.find(chart).exists()).toBe(true);
+    });
+
+    it("keeps an open node panel when the filters match nothing", async () => {
+      await mountGraph();
+      wrapper.vm.selectedNode = wrapper.vm.graphData.nodes[0];
+      wrapper.vm.showSidePanel = true;
+      await search("no-such-service");
+
+      expect(wrapper.findComponent({ name: "ServiceGraphSidePanel" }).exists()).toBe(true);
+    });
+
+    it("counts shown entities out of the total only while a filter is active", async () => {
+      await mountGraph();
+      expect(countText()).toBe("3 entities");
+
+      await search("web");
+      expect(countText()).toBe("2 of 3 entities");
+
+      await search("no-such-service");
+      expect(countText()).toBe("0 of 3 entities");
+
+      await search("");
+      wrapper.vm.toggleKindVisibility("database");
+      await flushPromises();
+      expect(countText()).toBe("2 of 3 entities");
+    });
+
+    it("counts the members of a collapsed group, not the group", async () => {
+      await mountGraph();
+      wrapper.vm.setCollapseMode("collapsed");
+      await search("api");
+
+      expect(wrapper.vm.filteredGraphData.nodes.some((n: any) => n.is_group)).toBe(true);
+      expect(countText()).toBe("3 of 3 entities");
+    });
+
+    it("keeps the no-data state for an empty graph while a filter is active", async () => {
+      await mountGraph({ nodes: [], edges: [] });
+      await search("no-such-service");
+
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(true);
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+    });
+  });
+
   describe("Cache Invalidation on Stream Filter Change", () => {
     // onStreamFilterChange now only emits "request:stream-change" to the parent.
     // The parent is responsible for updating the global stream, which then flows
@@ -1317,6 +1440,93 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
+  describe("Container resize", () => {
+    let resize: ResizeObserverCallback = () => {};
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+
+    // Restored by hand: unstubAllGlobals would also drop the setup file's global stubs.
+    const original = globalThis.ResizeObserver;
+
+    beforeEach(() => {
+      observe.mockClear();
+      disconnect.mockClear();
+      globalThis.ResizeObserver = class {
+        constructor(cb: ResizeObserverCallback) {
+          resize = cb;
+        }
+        observe = observe;
+        unobserve = vi.fn();
+        disconnect = disconnect;
+      };
+      // Two roots over two levels, so the tree's left inset is computed from the canvas width.
+      vi.mocked(searchService.search).mockResolvedValue({
+        data: {
+          hits: [
+            { client: null, server: "service-a", total_requests: 1000, errors: 0 },
+            { client: null, server: "service-c", total_requests: 1000, errors: 0 },
+            { client: "service-a", server: "service-b", total_requests: 1000, errors: 0 },
+            { client: "service-c", server: "service-b", total_requests: 1000, errors: 0 },
+          ],
+        },
+      } as any);
+      const edge = mockApiResponse.data.edges[0];
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: {
+          ...mockApiResponse.data,
+          nodes: [
+            ...mockApiResponse.data.nodes,
+            { ...mockApiResponse.data.nodes[0], id: "service-c", label: "service-c" },
+          ],
+          edges: [edge, { ...edge, from: "service-c" }],
+        },
+      });
+    });
+
+    afterEach(() => {
+      globalThis.ResizeObserver = original;
+    });
+
+    const resizeTo = async (width: number) => {
+      const el: HTMLElement = wrapper.vm.graphContainerRef;
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: width });
+      resize([], {} as ResizeObserver);
+      await flushPromises();
+    };
+    const treeSeries = () => wrapper.vm.chartData.options.series[0];
+
+    it("rebuilds the tree layout for the new container width", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(observe).toHaveBeenCalledWith(wrapper.vm.graphContainerRef);
+
+      await resizeTo(800);
+      const narrowLeft = treeSeries().left;
+      expect(typeof narrowLeft).toBe("number");
+
+      await resizeTo(1600);
+      expect(treeSeries().left).not.toBe(narrowLeft);
+    });
+
+    it("ignores sub-pixel resizes, so dragging does not rebuild on every fraction", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      await resizeTo(800);
+      const before = wrapper.vm.chartData;
+
+      await resizeTo(800.3);
+      expect(wrapper.vm.chartData).toBe(before);
+    });
+
+    it("stops observing on unmount", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.unmount();
+      expect(disconnect).toHaveBeenCalled();
+      wrapper = undefined as unknown as VueWrapper<any>;
+    });
+  });
+
   describe("Node and Edge Click Handling", () => {
     it("should open side panel when node is clicked", async () => {
       wrapper = createWrapper();
@@ -1854,6 +2064,21 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(chartData.options.series[0].layout).toBe("none");
     });
 
+    it("aligns the toolbar to the page edge on a full-bleed page, and pads it inside a tab otherwise", async () => {
+      wrapper = createWrapper({}, { pageEdge: true });
+      await flushPromises();
+      expect(wrapper.find('[data-test="service-graph-toolbar"]').classes()).toContain(
+        "px-page-edge",
+      );
+      wrapper.unmount();
+
+      wrapper = createWrapper();
+      await flushPromises();
+      const toolbar = wrapper.find('[data-test="service-graph-toolbar"]').classes();
+      expect(toolbar).not.toContain("px-page-edge");
+      expect(toolbar).toContain("p-1.5");
+    });
+
     it("should set tree bounds for horizontal layout", async () => {
       // beforeEach sets layoutType = "horizontal" on mockSearchObj.meta
       wrapper = createWrapper();
@@ -1861,9 +2086,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       const series = wrapper.vm.chartData.options.series[0];
       expect(series.left).toBe("3%");
-      expect(series.right).toBe("20%");
+      expect(series.right).toEqual(expect.any(Number));
       expect(series.top).toBe("2%");
-      expect(series.bottom).toBe("2%");
+      expect(series.bottom).toBe(48);
     });
 
     it("should set tree bounds for vertical layout", async () => {

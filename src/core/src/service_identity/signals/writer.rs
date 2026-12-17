@@ -41,7 +41,7 @@ static SERIES: LazyLock<DashMap<String, Arc<Mutex<OrgSeries>>>> = LazyLock::new(
 static DROPPED: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
     prometheus::register_int_counter_vec!(
         "o2_service_signals_dropped_total",
-        "Service signal groups not admitted because their kind reached its derived bound",
+        "Service signal groups not kept because their kind reached its bound; for kind=history, every entry of an org day that did not fit the memory quota, once per window",
         &["org", "kind"]
     )
     .expect("service signals dropped metric")

@@ -18,13 +18,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <AiPageShell
     data-test="ai-agent-graph"
     :title="t('aiObservability.nav.agentGraph')"
-    :subtitle="t('aiObservability.subtitle.agentGraph')"
     icon="hub"
     :date-state="dateState"
     :last-run-at="graphLastRunAt"
     :is-loading="isGraphLoading"
+    :view-key="[filterMode, effectiveStream, selectedAgent?.id, selectedAgent?.env]"
     @date-change="onDateChange"
     @refresh="refresh"
+    @cancel="cancel"
   >
     <!-- Scope control — same Stream/Agent pattern as LLM Insights, so the two
          AI pages read as one product. Stream tab picks a trace stream; Agent
@@ -39,25 +40,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-model:filter-mode="filterMode"
         v-model:active-stream="activeStream"
         v-model:selected-env="selectedEnv"
-        v-model:selected-agent-name="selectedAgentName"
+        :selected-agent-name="selectedAgentName"
         v-model:selected-version="selectedVersion"
         data-test="agent-graph"
         :bordered="false"
-        :stream-option-tooltip="true"
         :show-version="false"
-        :labels="{
-          agent: t('aiObservability.agentGraph.agent'),
-          stream: t('aiObservability.agentGraph.stream'),
-          streamLabel: t('aiObservability.agentGraph.stream'),
-          allAgents: t('aiObservability.agentGraph.agent'),
-        }"
         :stream-select-options="streamSelectOptions"
-        :envs="envs"
-        :agent-names="agentNames"
-        :versions="versions"
-        :agent-streams="agentStreams"
         :selected-agent-stream="effectiveStream"
-        :selected-stream-count="selectedStreamCount"
         :streams-loaded="true"
         :agents-loaded="agentsLoaded"
         @filter-mode-change="onFilterModeChange"
@@ -94,17 +83,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="agent-graph-viz-type"
               @update:model-value="onVizTypeChange"
             >
-              <OToggleGroupItem value="tree" size="sm">
+              <!-- A narrow page shows the icons alone, so the scope row stays one line. -->
+              <OToggleGroupItem value="tree" size="sm" :tooltip="t('traces.treeView')">
                 <template #icon-left>
                   <OIcon name="git-branch" size="sm" />
                 </template>
-                {{ t("traces.treeView") }}
+                <span class="@max-5xl/page:sr-only">{{ t("traces.treeView") }}</span>
               </OToggleGroupItem>
-              <OToggleGroupItem value="graph" size="sm">
+              <OToggleGroupItem value="graph" size="sm" :tooltip="t('traces.graphView')">
                 <template #icon-left>
                   <OIcon name="share" size="sm" class="shrink-0" />
                 </template>
-                {{ t("traces.graphView") }}
+                <span class="@max-5xl/page:sr-only">{{ t("traces.graphView") }}</span>
               </OToggleGroupItem>
             </OToggleGroup>
             <div class="shrink-0">
@@ -114,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :searchable="false"
                 :aria-label="t('traces.serviceGraph.layout')"
                 data-test="agent-graph-layout-type"
-                class="h-8! min-h-8! w-30"
+                class="w-30"
                 :disabled="vizType === 'graph'"
                 @update:model-value="onLayoutTypeChange"
               />
@@ -135,56 +125,64 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          only a manual refresh replaced. Rendering only once `graphReady` is true
          mounts ServiceGraph exactly once, with the correct stream. Later agent
          switches keep it mounted and go through the streamFilter watcher. -->
-    <ServiceGraph
-      v-if="graphReady"
-      ref="graphRef"
-      :stream-filter="effectiveStream"
-      :time-range="timeRange"
-      :agent-id="filterMode === 'agent' ? (selectedAgent?.id ?? null) : null"
-      :agent-name="filterMode === 'agent' ? (selectedAgent?.name ?? null) : null"
-      :agent-env="filterMode === 'agent' ? (selectedAgent?.env ?? null) : null"
-      :agent-scope="nodeBehaviorScope"
-      :viz-type="vizType"
-      :layout-type="layoutType"
-      hide-stream-selector
-      agent-highlight
-      class="min-h-0 flex-1"
-    />
-    <!-- Agent mode whose agents list failed to load: not "no agents". -->
-    <div
-      v-else-if="scopeReady && agentsLoadFailed"
-      class="flex min-h-0 flex-1 items-center justify-center"
-    >
-      <AiAgentsLoadError
-        :error="agentsError ?? 'failed'"
-        size="block"
-        data-test="agent-graph"
-        @retry="loadAgents(true)"
+    <AiCancelGate keep-mounted data-test="agent-graph-cancelled">
+      <ServiceGraph
+        v-if="graphReady"
+        ref="graphRef"
+        :stream-filter="effectiveStream"
+        :time-range="timeRange"
+        :agent-id="filterMode === 'agent' ? (selectedAgent?.id ?? null) : null"
+        :agent-name="filterMode === 'agent' ? (selectedAgent?.name ?? null) : null"
+        :agent-env="
+          filterMode === 'agent' && selectedAgent?.env !== ALL_AGENTS_VALUE
+            ? (selectedAgent?.env ?? null)
+            : null
+        "
+        :agent-scope="nodeBehaviorScope"
+        :viz-type="vizType"
+        :layout-type="layoutType"
+        hide-stream-selector
+        page-edge
+        agent-highlight
+        class="min-h-0 flex-1"
+        @view-traces="onViewTraces"
       />
-    </div>
-    <!-- Nothing to graph in the current org / time window: no agents in Agent
+      <!-- Agent mode whose agents list failed to load: not "no agents". -->
+      <div
+        v-else-if="scopeReady && agentsLoadFailed"
+        class="flex min-h-0 flex-1 items-center justify-center"
+      >
+        <AiAgentsLoadError
+          :error="agentsError ?? 'failed'"
+          size="hero"
+          data-test="agent-graph"
+          @retry="loadAgents(true)"
+        />
+      </div>
+      <!-- Nothing to graph in the current org / time window: no agents in Agent
          mode, or no LLM stream at all — an empty state, NOT the fallback
          `default` service graph (the original bug). -->
-    <div
-      v-else-if="hasNoAgents"
-      data-test="agent-graph-no-agents"
-      class="flex min-h-0 flex-1 items-center justify-center"
-    >
-      <OEmptyState
-        size="block"
-        illustration="service-graph"
-        :title="t('aiObservability.agentGraph.noAgentsTitle')"
-        :description="t('aiObservability.agentGraph.noAgentsDescription')"
-      />
-    </div>
-    <!-- Agents / stream still resolving. -->
-    <div
-      v-else
-      data-test="agent-graph-loading"
-      class="flex min-h-0 flex-1 items-center justify-center"
-    >
-      <OSpinner />
-    </div>
+      <div
+        v-else-if="hasNoAgents"
+        data-test="agent-graph-no-agents"
+        class="flex min-h-0 flex-1 items-center justify-center"
+      >
+        <OEmptyState
+          size="hero"
+          illustration="service-graph"
+          :title="t('aiObservability.agentGraph.noAgentsTitle')"
+          :description="t('aiObservability.agentGraph.noAgentsDescription')"
+        />
+      </div>
+      <!-- Agents / stream still resolving. -->
+      <div
+        v-else
+        data-test="agent-graph-loading"
+        class="flex min-h-0 flex-1 items-center justify-center"
+      >
+        <OSpinner />
+      </div>
+    </AiCancelGate>
   </AiPageShell>
 </template>
 
@@ -196,6 +194,7 @@ import type { AcceptableValue } from "reka-ui";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -210,15 +209,18 @@ import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import AiNoAgentIdentityBanner from "@/enterprise/components/AIObservability/AiNoAgentIdentityBanner.vue";
 import AiAgentsLoadError from "@/enterprise/components/AIObservability/AiAgentsLoadError.vue";
 import { replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
+import { b64EncodeUnicode } from "@/utils/zincutils";
+import { buildViewTracesFilter, type ViewTracesPayload } from "@/plugins/traces/viewTracesHandoff";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import { useChildRefresh } from "@/enterprise/composables/useChildRefresh";
 import { useLlmTraceStreams } from "@/enterprise/composables/useLlmTraceStreams";
+import { defaultStreamFor } from "@/enterprise/composables/aiScopeOptions";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 import {
   useAgentScope,
   readUrlScope,
   explicitScopeMode,
   resolveScopeMode,
-  rememberModeChoice,
   scopeUrlQuery,
   type ScopeMode,
 } from "@/enterprise/composables/useAgentScope";
@@ -300,6 +302,23 @@ function onVizTypeChange(value: boolean | AcceptableValue | AcceptableValue[]) {
   localStorage.setItem("agentGraph_layoutType", nextLayout);
 }
 
+// A new tab keeps the graph and its open node panel in place.
+function onViewTraces(data: ViewTracesPayload) {
+  const range = data.timeRange ?? timeRange.value;
+  const { href } = router.resolve({
+    name: "traces",
+    query: {
+      org_identifier: store.state.selectedOrganization?.identifier,
+      stream: data.stream || effectiveStream.value,
+      from: String(range.startTime),
+      to: String(range.endTime),
+      query: b64EncodeUnicode(buildViewTracesFilter(data)) ?? "",
+      tab: data.mode === "traces" ? "traces" : "spans",
+    },
+  });
+  window.open(href, "_blank");
+}
+
 function onLayoutTypeChange(value: SelectModelValue) {
   // Layout options are always plain string values (horizontal/vertical/force);
   // v-model already assigned layoutType — this handler only persists it.
@@ -317,6 +336,7 @@ const {
   lastRunAt: graphLastRunAt,
   isLoading: isGraphLoading,
   refresh,
+  cancel,
 } = useChildRefresh(graphRef, {
   onBeforeRefresh: () => {
     if (dateState.value.valueType === "relative" && dateState.value.relativeTimePeriod) {
@@ -341,9 +361,15 @@ const { availableStreams: llmStreams, ensureStreamsLoaded } = useLlmTraceStreams
 // services but no agents (e.g. `introspection`) has nothing agent-related to
 // show. With no agents at all, the LLM streams, so an org whose spans carry no
 // agent identity still sees its LLM services graphed.
-const availableStreams = computed(() =>
-  agents.value.length ? [...new Set(agents.value.map((a) => a.source_stream))] : llmStreams.value,
-);
+const availableStreams = computed(() => {
+  if (!agents.value.length) return llmStreams.value;
+  const agentStreams = [...new Set(agents.value.map((a) => a.source_stream))];
+  // A chosen LLM stream stays offered in a window without its agents, so a range change never swaps it.
+  const chosen = activeStream.value;
+  return chosen && !agentStreams.includes(chosen) && llmStreams.value.includes(chosen)
+    ? [...agentStreams, chosen]
+    : agentStreams;
+});
 
 // `allAgents:false` → no All-Agents entry; the cascade defaults to the first
 // agent.
@@ -353,16 +379,11 @@ const {
   agentsLoadFailed,
   noAgentIdentity,
   streamSelectOptions,
-  selectedStreamCount,
   selectedAgent,
   effectiveStream,
-  envs,
-  agentNames,
-  versions,
   selectedEnv,
   selectedAgentName,
   selectedVersion,
-  agentStreams,
   selectedAgentStream,
   selectAgentByScope,
 } = useAgentScope({
@@ -434,13 +455,11 @@ function syncScopeUrl() {
   });
 }
 
-// A toggle click is an explicit choice: kept in the URL and remembered for the
-// other Monitor pages.
+// A mode change is an explicit choice, kept in the URL.
 function onFilterModeChange(mode: boolean | AcceptableValue | AcceptableValue[]) {
   if (mode !== "stream" && mode !== "agent") return;
   filterMode.value = mode;
   modeExplicit.value = true;
-  rememberModeChoice(mode);
   syncScopeUrl();
 }
 
@@ -484,16 +503,15 @@ async function loadAgents(force = false, windowPicked = false) {
     activeStream.value = "";
   }
   if (!activeStream.value && availableStreams.value.length) {
-    activeStream.value = availableStreams.value[0];
+    activeStream.value = availableStreams.value.includes(llmStreamPick.value)
+      ? llmStreamPick.value
+      : defaultStreamFor(availableStreams.value, agents.value);
   }
   scopeReady.value = true;
   syncScopeUrl();
 }
 
-// Date-only state update is owned by useAiDateController; the page's extra
-// effect on a date change is to reload the agent list for the new window. A
-// user's pick also re-decides an auto mode for that window, as Agent Behavior
-// does; the replay DateTime fires on mount does not.
+// A new window can hold other agents; a user's pick also re-decides an auto mode, the mount replay does not.
 function onDateChange(value: any) {
   onDateStateChange(value);
   loadAgents(false, value?.userChangedValue === true);

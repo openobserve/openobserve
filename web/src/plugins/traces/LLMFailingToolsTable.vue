@@ -15,12 +15,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <LLMPanelCard
-    :title="t(panel.titleKey)"
-    :subtitle="panel.subtitleKey ? t(panel.subtitleKey) : undefined"
-    data-test="llm-failing-tools"
-  >
+  <LLMPanelCard :title="t(panel.titleKey)" data-test="llm-failing-tools">
+    <!-- An empty panel draws as an empty dashboard panel does. -->
+    <OEmptyState
+      v-if="isEmpty"
+      size="inline"
+      icon="bar-chart"
+      :title="t('aiObservability.panels.failingTools.empty')"
+      :backdrop="false"
+      data-test="llm-failing-tools-empty"
+    />
     <OTable
+      v-else
       :data="rows"
       :columns="columns"
       row-key="tool"
@@ -31,7 +37,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :empty-message="
         failed
           ? t('aiObservability.panels.failingTools.loadFailed')
-          : t('aiObservability.panels.failingTools.empty')
+          : cancelled
+            ? t('emptyState.searchCancelled.title')
+            : t('aiObservability.panels.failingTools.empty')
       "
       data-test="llm-failing-tools-table"
       @row-click="onRowClick"
@@ -43,7 +51,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ row.calls ? `${((100 * row.failures) / row.calls).toFixed(0)}%` : "—" }}
       </template>
       <template #cell-last="{ value }">
-        {{ value ? timestampToTimezoneDate(Number(value), timezone, "yyyy-MM-dd HH:mm") : "—" }}
+        <OTimeCell
+          :value="value ? Number(value) : null"
+          mode="absolute"
+          :format="LLM_EVENT_TIME_FORMAT"
+          :timezone="timezone"
+        />
       </template>
     </OTable>
   </LLMPanelCard>
@@ -54,12 +67,15 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
+import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
-import { timestampToTimezoneDate } from "@/utils/timezone";
+import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 
 const props = defineProps<{
   panel: LLMPanelDef;
@@ -69,16 +85,27 @@ const props = defineProps<{
   /** Bare scope predicate (agent + search); "" for all. */
   agentFilter?: string;
 }>();
-const emit = defineEmits<{ (e: "drill", drill: LLMPanelDrill): void }>();
+const emit = defineEmits<{
+  (e: "drill", drill: LLMPanelDrill): void;
+  (e: "empty", empty: boolean): void;
+}>();
 
 const { t } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => store.state.timezone || "UTC");
-const { executeQuery, cancelAll } = useLLMStreamQuery();
+const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 
 const rows = ref<any[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+// A Cancel before the first answer leaves nothing known, which is not "no failing tools".
+const cancelled = ref(false);
+let landed = false;
+// Nothing to list: the card shrinks to its header so a healthy window costs no space.
+const isEmpty = computed(
+  () => !loading.value && !failed.value && !cancelled.value && rows.value.length === 0,
+);
+watch(isEmpty, (empty) => emit("empty", empty), { immediate: true });
 let seq = 0;
 
 const columns: OTableColumnDef[] = [
@@ -112,7 +139,7 @@ const columns: OTableColumnDef[] = [
     id: "last",
     header: t("aiObservability.panels.failingTools.columns.last"),
     accessorKey: "last_failed",
-    size: COL.createdAt,
+    size: COL.eventTime,
     meta: { align: "left" },
   },
 ];
@@ -126,6 +153,7 @@ async function load() {
   if (!props.streamName || !props.startTime || !props.endTime) return;
   loading.value = true;
   failed.value = false;
+  cancelled.value = false;
   try {
     const sql = renderPanelSql(props.panel.query.sql, {
       stream: props.streamName,
@@ -134,11 +162,10 @@ async function load() {
       interval: "",
       agentFilter: props.agentFilter,
     });
-    // A long range arrives as many batches, each the running top 10; appending them repeats every row.
-    const hits = (await executeQuery(sql, props.startTime, props.endTime, "traces", {
-      replaceStreamingAggs: true,
-    })) as any[];
-    if (mine === seq) rows.value = hits;
+    const hits = (await executeQuery(sql, props.startTime, props.endTime)) as any[];
+    if (mine !== seq) return;
+    rows.value = hits;
+    landed = true;
   } catch (e) {
     if (mine !== seq) return;
     rows.value = [];
@@ -153,6 +180,13 @@ watch(() => [props.streamName, props.startTime, props.endTime, props.agentFilter
   immediate: true,
 });
 onUnmounted(cancelAll);
+// The page's Cancel keeps the rows already shown.
+useAiOnCancel(() => {
+  seq++;
+  cancelAll();
+  if (loading.value && !landed) cancelled.value = true;
+  loading.value = false;
+});
 
 defineExpose({ load });
 </script>

@@ -18,8 +18,6 @@ import {
   MATCH_ALL_FALLBACK_FIELD,
   matchAllToStrMatch,
   missingStreamAfterFrom,
-  sqlJoinKeyword,
-  strayKeywordBeforeWhere,
 } from "@/utils/traces/tracesSql";
 
 export const ONE_HOUR_US = 3_600_000_000;
@@ -30,14 +28,6 @@ export type TracesSqlErrorFix =
   | { kind: "outOfMemory"; lastHour: boolean }
   | { kind: "missingStream" }
   | { kind: "strMatch"; sql: string; call: string };
-
-/** An editor check on typed SQL, located by character offsets. */
-export interface TracesSqlGuard {
-  kind: "strayKeyword" | "joinLongRange";
-  word: string;
-  start: number;
-  end: number;
-}
 
 const UNKNOWN_FIELD_PATTERNS = [
   /No field named (?:"([^"]+)"|([\w.]+?))\.(?:\s|$)/,
@@ -118,18 +108,6 @@ export function tracesSqlErrorFix(input: {
     return { kind: "outOfMemory", lastHour: input.rangeUs > ONE_HOUR_US };
   }
   return null;
-}
-
-/** Editor checks for SQL the server would run in a surprising way; rangeUs is the picked time range. */
-export function tracesSqlGuards(sql: string, rangeUs: number): TracesSqlGuard[] {
-  const guards: TracesSqlGuard[] = [];
-  const stray = strayKeywordBeforeWhere(sql);
-  if (stray) guards.push({ kind: "strayKeyword", ...stray });
-  const join = sqlJoinKeyword(sql);
-  if (join && rangeUs > ONE_HOUR_US) {
-    guards.push({ kind: "joinLongRange", word: sql.slice(join.start, join.end), ...join });
-  }
-  return guards;
 }
 
 export function offsetRange(

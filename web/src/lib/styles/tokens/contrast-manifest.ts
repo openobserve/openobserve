@@ -628,14 +628,6 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     themes: ["dark"],
   },
   {
-    fg: "--color-error-tag-text",
-    bg: "--color-error-tag-bg",
-    category: "pending",
-    why: "an error tag is a filled pill",
-    issue: "WCAG-AA colour remediation (follow-up PR)",
-    themes: ["light"],
-  },
-  {
     fg: "--color-field-type-boolean-text",
     bg: "--color-field-type-boolean-bg",
     category: "pending",
@@ -1019,6 +1011,20 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     bg: "--color-button-destructive",
     category: "text",
     why: "a filled button's label sits on the button",
+  },
+  {
+    fg: "--color-cancel-query-foreground",
+    bg: "--color-cancel-query-bg",
+    category: "text",
+    why: "a Cancel button's label sits on the button",
+  },
+  {
+    fg: "--color-cancel-query-foreground",
+    bg: "--color-cancel-query-bg",
+    category: "pending",
+    why: "a Cancel button's label sits on the button",
+    issue: "WCAG-AA colour remediation (follow-up PR)",
+    themes: ["light"],
   },
   {
     fg: "--color-button-primary-foreground",
