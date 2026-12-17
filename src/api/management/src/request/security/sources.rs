@@ -1138,7 +1138,7 @@ async fn extend_pipeline(
         let updated: Pipeline = serde_json::from_value(json)
             .map_err(|e| MetaHttpResponse::internal_error(e.to_string()))?;
         match pipeline_service::update_user_pipeline_checked(org_id, updated, Some(check)).await {
-            Ok(()) => return Ok(()),
+            Ok(_) => return Ok(()),
             // A stale version is retried once against the reloaded pipeline, which is re-checked.
             Err(PipelineError::Modified(_)) if attempt == 0 => continue,
             Err(e) => return Err(e.into()),

@@ -2833,6 +2833,8 @@ CN5lTowpVXP2OIiiNTGa75Fj
         let _ = infra::table::org_users::clear().await;
         let _ = infra::table::users::clear().await;
         let _ = infra::table::organizations::clear().await;
+        // The row cache outlives the clear, so an org an earlier test made would not be recreated.
+        infra::table::organizations::invalidate_cache(Some(org_id)).await;
         let _ = infra_db::create_table().await;
         let _ = infra_table::create_user_tables().await;
         let _ = organization::check_and_create_org_without_ofga(org_id).await;
