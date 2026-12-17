@@ -73,7 +73,12 @@ vi.mock("@/types/i18n", async (importOriginal) => ({
 import config from "../aws-exports";
 import store from "../stores";
 import axios from "axios";
-import http, { attemptTokenRefresh, refreshSession, REFUSED_REFRESH_RETRY_DELAY_MS } from "./http";
+import http, {
+  attemptTokenRefresh,
+  notifyAuthzUnavailable,
+  refreshSession,
+  REFUSED_REFRESH_RETRY_DELAY_MS,
+} from "./http";
 import { clearSessionStorageExcept } from "@/utils/clearSessionStorage";
 
 // ---------------------------------------------------------------------------
@@ -741,6 +746,12 @@ describe("503 permission-service outage", () => {
     toastRecords[0].open = false;
     await expect(onRejected(unavailable(outageHeader))).rejects.toBeDefined();
     expect(toast).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares the open outage toast with a streaming search that hits the same outage", async () => {
+    await expect(onRejected(unavailable(outageHeader))).rejects.toBeDefined();
+    notifyAuthzUnavailable();
+    expect(toast).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a 503 that is not a permission-service outage untouched", async () => {

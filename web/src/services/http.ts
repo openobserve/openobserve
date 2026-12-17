@@ -31,6 +31,7 @@ import {
 import { usePasswordReset } from "@/composables/usePasswordReset";
 import { isPasswordResetError } from "@/utils/passwordResetErrors";
 import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { gt } from "@/types/i18n";
 
@@ -194,30 +195,23 @@ export const sessionStillAlive = (org: string): Promise<boolean> => {
   return probe;
 };
 
-const recordRefusal = (error: any) =>
-  recordForbidden({
-    url: error.request?.responseURL || error.config?.url || "",
-    method: error.config?.method,
-    routeKey: error.config?.accessRouteKey,
-  });
-
 let authzOutageToastId: string | null = null;
 
-/** Whether a 503 came from the permission service being down, not from an overloaded or missing node. */
-const isAuthzUnavailable = (error: any): boolean =>
-  error?.response?.status === 503 &&
-  (String(error.response.headers?.["x-o2-authz"] ?? "").toLowerCase() === "unavailable" ||
-    error.response.data?.error_code === "authz_unavailable");
-
 // A page fires many requests at once during an outage; they share one toast while it is open.
-const notifyAuthzUnavailable = (error: any) => {
-  if (error.config?.silentAuthzUnavailable) return;
+export const notifyAuthzUnavailable = () => {
   if (toastRecords.some((r) => r.open && r.id === authzOutageToastId)) return;
   authzOutageToastId = toast({
     variant: "warning",
     message: gt("toastMessages.common.authzUnavailable"),
   }).id;
 };
+
+const recordRefusal = (error: any) =>
+  recordForbidden({
+    url: error.request?.responseURL || error.config?.url || "",
+    method: error.config?.method,
+    routeKey: error.config?.accessRouteKey,
+  });
 
 // An assistant 401 keeps the SSO refresh and its one retry, but never the logout-and-reload branches (`00` §12.3).
 const retryAssistantAfterRefresh = (instance: AxiosInstance, error: any): Promise<unknown> => {
@@ -336,7 +330,8 @@ const http = ({ headers } = {} as any) => {
           case 500:
             break;
           case 503:
-            if (isAuthzUnavailable(error)) notifyAuthzUnavailable(error);
+            if (!error.config?.silentAuthzUnavailable && isAuthzOutageError(error))
+              notifyAuthzUnavailable();
             break;
           default:
           // noop
