@@ -318,46 +318,82 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_enrichment_table_query_runs_as_one_partition() {
+    async fn enrichment_ctx(sql: &str, request_type: StreamType) -> PartitionSqlContext {
+        const ORG: &str = "enrich_partition_test";
         let schema = Schema::new(vec![
             Field::new("_timestamp", DataType::Int64, false),
             Field::new("indicator", DataType::Utf8, true),
         ]);
         infra::db_init().await.unwrap();
-        infra::schema::merge(
-            "enrich_partition_test",
-            "ioc_list",
-            StreamType::EnrichmentTables,
-            &schema,
-            Some(1_700_000_000_000_000),
-        )
-        .await
-        .unwrap();
-        for sql in [
-            r#"SELECT COUNT(*) AS n FROM "ioc_list""#,
-            r#"SELECT indicator, count(*) AS c FROM "ioc_list" GROUP BY indicator"#,
-            r#"SELECT * FROM "ioc_list" ORDER BY _timestamp DESC"#,
+        for (name, stream_type) in [
+            ("ioc_list", StreamType::EnrichmentTables),
+            ("app", StreamType::Logs),
         ] {
-            let req = Request {
-                query: config::meta::search::Query {
-                    sql: sql.to_string(),
-                    start_time: 1_000_000,
-                    end_time: 1_800_000_000_000_000,
-                    ..Default::default()
-                },
+            infra::schema::merge(ORG, name, stream_type, &schema, Some(1_700_000_000_000_000))
+                .await
+                .unwrap();
+        }
+        let req = Request {
+            query: config::meta::search::Query {
+                sql: sql.to_string(),
+                start_time: 1_000_000,
+                end_time: 1_800_000_000_000_000,
                 ..Default::default()
-            };
-            let ctx = PartitionSqlContext::new(
-                "enrich_partition_test",
-                &req,
-                "enrich_partition_test",
-                StreamType::EnrichmentTables,
-            )
+            },
+            ..Default::default()
+        };
+        PartitionSqlContext::new(ORG, &req, ORG, request_type)
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_enrichment_table_query_runs_as_one_partition() {
+        for (sql, request_type) in [
+            (
+                r#"SELECT COUNT(*) AS n FROM "ioc_list""#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT indicator, count(*) AS c FROM "ioc_list" GROUP BY indicator"#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT * FROM "ioc_list" ORDER BY _timestamp DESC"#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT COUNT(*) AS n FROM "enrichment_tables"."ioc_list""#,
+                StreamType::Logs,
+            ),
+        ] {
+            let ctx = enrichment_ctx(sql, request_type).await;
+            assert!(reads_only_enrichment_tables(&ctx.sql), "{sql}");
             assert_eq!(ctx.mode, PartitionMode::Single, "{sql}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_query_reading_a_log_stream_keeps_its_partitions() {
+        for (sql, request_type) in [
+            (
+                r#"SELECT * FROM "logs"."app" ORDER BY _timestamp DESC"#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT a._timestamp, a.indicator FROM "app" a JOIN "enrichment_tables"."ioc_list" b ON a.indicator = b.indicator ORDER BY a._timestamp DESC"#,
+                StreamType::Logs,
+            ),
+        ] {
+            let ctx = enrichment_ctx(sql, request_type).await;
+            assert!(!reads_only_enrichment_tables(&ctx.sql), "{sql}");
+        }
+        let ctx = enrichment_ctx(
+            r#"SELECT * FROM "logs"."app" ORDER BY _timestamp DESC"#,
+            StreamType::EnrichmentTables,
+        )
+        .await;
+        assert_eq!(ctx.mode, PartitionMode::ByTime);
     }
 
     #[tokio::test]

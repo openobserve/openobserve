@@ -1,0 +1,106 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import store from "@/test/unit/helpers/store";
+import threatIntel from "@/services/threat_intel";
+import securityIntel from "@/services/securityIntel";
+
+const toastMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/overlay/Dialog/ODialog.vue", () => ({
+  default: {
+    name: "ODialog",
+    props: ["open", "title"],
+    template: `<div v-if="open" class="o-dialog-stub"><h2>{{ title }}</h2><slot /></div>`,
+  },
+}));
+vi.mock("@/composables/security/useSecurityAccess", async () => {
+  const f = await import("@/views/Security/__fixtures__/securityFixtures");
+  return { useSecurityAccess: f.mockSecurityAccess };
+});
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast: (...args: unknown[]) => toastMock(...args),
+}));
+vi.mock("@/services/threat_intel", async (importOriginal) => {
+  const { automockService } = await import("@/test/unit/helpers/mockService");
+  return automockService(await importOriginal<typeof import("@/services/threat_intel")>());
+});
+vi.mock("@/services/securityIntel", async (importOriginal) => {
+  const { automockService } = await import("@/test/unit/helpers/mockService");
+  return automockService(await importOriginal<typeof import("@/services/securityIntel")>());
+});
+
+import SecurityIntelAddDialog from "./SecurityIntelAddDialog.vue";
+
+let wrapper: VueWrapper | null = null;
+
+const addTo = async (unreadTables: string[]) => {
+  wrapper = mount(SecurityIntelAddDialog, {
+    props: {
+      open: true,
+      tables: [{ name: "ioc_manual", docs: 1, createdAt: null, feed: null }],
+      existingKeys: {},
+      tableColumns: {},
+      unreadTables,
+    },
+    global: { plugins: [store] },
+  });
+  await wrapper.find("textarea").setValue("185.220.101.47");
+  await wrapper.find("form").trigger("submit");
+  await flushPromises();
+};
+
+afterEach(() => {
+  wrapper?.unmount();
+  wrapper = null;
+  vi.clearAllMocks();
+});
+
+describe("SecurityIntelAddDialog", () => {
+  it("refuses to append to a list the page could not read", async () => {
+    await addTo(["ioc_manual"]);
+    await vi.waitFor(() =>
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: "error",
+          message: expect.stringContaining("ioc_manual"),
+        }),
+      ),
+    );
+    expect(securityIntel.validate).not.toHaveBeenCalled();
+    expect(threatIntel.upload).not.toHaveBeenCalled();
+  });
+
+  it("appends to a list that was read", async () => {
+    vi.mocked(securityIntel.validate).mockResolvedValue({
+      data: {
+        parsed: {
+          valid: [{ indicator: "185.220.101.47", type: "ip" }],
+          invalid: [],
+          duplicates: 0,
+        },
+        max_indicators: 10_000,
+        room: 9_999,
+      },
+    } as never);
+    vi.mocked(threatIntel.upload).mockResolvedValue({ data: {} } as never);
+    await addTo([]);
+    await vi.waitFor(() => expect(threatIntel.upload).toHaveBeenCalled());
+    expect(vi.mocked(threatIntel.upload).mock.calls[0][1]).toBe("ioc_manual");
+  });
+});

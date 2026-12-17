@@ -4,7 +4,7 @@
 
 import analytics from "@/services/product_analytics";
 import jsTransformService from "@/services/jstransform";
-import { runSql, type SqlResult } from "@/composables/security/useSecurityStreamPlans";
+import { runSql } from "@/composables/security/useSecurityStreamPlans";
 import streamService from "@/services/stream";
 import { classifyValues } from "@/services/securityIntel";
 import {
@@ -46,7 +46,11 @@ const threatIntel = {
   async listTables(orgId: string): Promise<IntelTable[]> {
     const [streams, statuses] = await Promise.all([
       streamService.nameList(orgId, "enrichment_tables", false),
-      jsTransformService.get_all_enrichment_table_statuses(orgId).catch(() => ({ data: {} })),
+      // Feed status is optional; a stalled status request must not keep the lists from loading.
+      Promise.race([
+        jsTransformService.get_all_enrichment_table_statuses(orgId),
+        new Promise((resolve) => setTimeout(resolve, INTEL_READ_TIMEOUT_MS, { data: {} })),
+      ]).catch(() => ({ data: {} })) as Promise<{ data?: Record<string, any[]> }>,
     ]);
     const jobs = (statuses.data ?? {}) as Record<string, any[]>;
     return (streams.data?.list ?? [])
@@ -75,60 +79,25 @@ const threatIntel = {
     table: string,
     { signal, timeoutMs = INTEL_READ_TIMEOUT_MS }: ReadTableOptions = {},
   ): Promise<IntelTableRead> {
-    // The window spans all time: removals rewrite the table from this read, so it must miss no row.
-    const end = Date.now() * 1000 + 3_600_000_000;
-    const name = `"${table.replace(/"/g, '""')}"`;
     const ctrl = new AbortController();
     const stop = () => ctrl.abort();
     const timer = setTimeout(stop, timeoutMs);
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
-    const run = (sql: string, size: number) =>
-      runSql(orgId, sql, 1_000_000, end, size, {
-        pageType: "enrichment_tables",
-        useCache: false,
-        signal: ctrl.signal,
-      });
-    let rows: SqlResult;
-    let count: SqlResult;
+    const aborted = new Promise<never>((_resolve, reject) =>
+      ctrl.signal.addEventListener("abort", () => reject(abortError()), { once: true }),
+    );
+    aborted.catch(() => {});
     try {
-      [rows, count] = await Promise.all([
-        run(`SELECT * FROM ${name}`, INTEL_READ_LIMIT),
-        run(`SELECT COUNT(*) AS zo_n FROM ${name}`, 1),
-      ]);
+      return await Promise.race([readTableWithin(orgId, table, ctrl.signal), aborted]);
+    } catch (e) {
+      throw ctrl.signal.aborted ? abortError() : e;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
-      // Cancels the sibling query when one failed; a no-op once both completed.
+      // Cancels whatever is still running when one step failed; a no-op once all completed.
       stop();
     }
-    const raw: Record<string, unknown>[] = rows.hits;
-    const classified = await classifyValues(
-      orgId,
-      raw.map((row) => (isBlankRow(row) ? "" : indicatorCell(row))),
-    );
-    const indicators: Indicator[] = [];
-    let skipped = 0;
-    let blank = 0;
-    raw.forEach((row, index) => {
-      if (isBlankRow(row)) {
-        blank += 1;
-        return;
-      }
-      const parsed = rowToIndicator(row, table, classified[index] ?? null);
-      if (parsed) indicators.push(parsed);
-      else skipped += 1;
-    });
-    const columns = rowColumns(raw);
-    return {
-      raw,
-      indicators,
-      rowCount: Number(count.hits[0]?.zo_n ?? raw.length),
-      skipped,
-      blank,
-      columns,
-      hasIndicatorColumn: columns.some((c) => ["indicator", "ioc", "value"].includes(c)),
-    };
   },
 
   /** Appends must reuse the table's existing columns: the backend refuses an append whose columns differ. */
@@ -174,8 +143,12 @@ const threatIntel = {
     target: Pick<Indicator, "type" | "indicator" | "table">,
   ): Promise<{ removed: number }> {
     const read = await this.readTable(orgId, target.table);
-    if (read.rowCount !== read.raw.length) {
-      throw new RemoveRefused("partial", read.rowCount);
+    // The table is rewritten from this read, so any row it may have missed would be lost.
+    if (!read.complete) {
+      throw new RemoveRefused(
+        read.rowCount > read.raw.length ? "partial" : "unverified",
+        read.rowCount,
+      );
     }
     const classified = await classifyValues(orgId, removalCells(read.raw));
     const { kept, removed } = rowsWithout(read.raw, target, classified);
@@ -187,6 +160,62 @@ const threatIntel = {
   },
 };
 
+async function readTableWithin(
+  orgId: string,
+  table: string,
+  signal: AbortSignal,
+): Promise<IntelTableRead> {
+  // The window spans all time: removals rewrite the table from this read, so it must miss no row.
+  const end = Date.now() * 1000 + 3_600_000_000;
+  const name = `"${table.replace(/"/g, '""')}"`;
+  const run = (sql: string, size: number) =>
+    runSql(orgId, sql, 1_000_000, end, size, {
+      pageType: "enrichment_tables",
+      useCache: false,
+      signal,
+    });
+  const [rows, count] = await Promise.all([
+    run(`SELECT * FROM ${name}`, INTEL_READ_LIMIT),
+    run(`SELECT COUNT(*) AS zo_n FROM ${name}`, 1),
+  ]);
+  const raw: Record<string, unknown>[] = rows.hits;
+  const classified = await classifyValues(
+    orgId,
+    raw.map((row) => (isBlankRow(row) ? "" : indicatorCell(row))),
+    signal,
+  );
+  const indicators: Indicator[] = [];
+  let skipped = 0;
+  let blank = 0;
+  raw.forEach((row, index) => {
+    if (isBlankRow(row)) {
+      blank += 1;
+      return;
+    }
+    const parsed = rowToIndicator(row, table, classified[index] ?? null);
+    if (parsed) indicators.push(parsed);
+    else skipped += 1;
+  });
+  const columns = rowColumns(raw);
+  const counted = count.hits[0]?.zo_n;
+  const total = Number(counted);
+  const countKnown = counted != null && Number.isInteger(total) && total >= 0;
+  return {
+    raw,
+    indicators,
+    rowCount: countKnown ? total : raw.length,
+    complete: countKnown && !rows.partial && !count.partial && total === raw.length,
+    skipped,
+    blank,
+    columns,
+    hasIndicatorColumn: columns.some((c) => ["indicator", "ioc", "value"].includes(c)),
+  };
+}
+
+function abortError() {
+  return new DOMException("The search was aborted", "AbortError");
+}
+
 function uploadCsv(orgId: string, table: string, csv: string, append: boolean) {
   const form = new FormData();
   form.append("file", new Blob([csv], { type: "text/csv" }), `${table}.csv`);
@@ -195,7 +224,7 @@ function uploadCsv(orgId: string, table: string, csv: string, append: boolean) {
 
 export class RemoveRefused extends Error {
   constructor(
-    public readonly reason: "partial" | "notFound" | "noIndicatorColumn",
+    public readonly reason: "partial" | "unverified" | "notFound" | "noIndicatorColumn",
     public readonly rowCount: number,
   ) {
     super(reason);
@@ -206,8 +235,10 @@ export interface IntelTableRead {
   /** Rows exactly as stored (including `_timestamp`). */
   raw: Record<string, unknown>[];
   indicators: Indicator[];
-  /** True row count of the table, from COUNT(*). */
+  /** True row count of the table, from COUNT(*); the rows read when the count is unknown. */
   rowCount: number;
+  /** Both searches finished whole and the count matches the rows read, so a rewrite loses nothing. */
+  complete: boolean;
   /** Non-blank rows that are not a recognisable indicator. */
   skipped: number;
   /** Empty rows, as left by an emptied list. */

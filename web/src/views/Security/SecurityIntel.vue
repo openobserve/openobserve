@@ -124,6 +124,7 @@ const noIndicatorColumn = ref<string[]>([]);
 const skippedRows = ref<{ table: string; n: number }[]>([]);
 let loadSeq = 0;
 let loadController: AbortController | null = null;
+let disposed = false;
 
 /** Row identity that survives a reload: list, indicator, and which repeat of it. */
 const uids = new WeakMap<Indicator, string>();
@@ -131,9 +132,18 @@ const uidOf = (i: Indicator) => uids.get(i) ?? "";
 
 /** Resolves false when a newer load superseded this one, so the caller must not act on it. */
 async function loadIndicators(): Promise<boolean> {
-  if (!orgId.value) return true;
   const mySeq = ++loadSeq;
   loadController?.abort();
+  loadController = null;
+  // A removal can finish after the page closed; it must not start reads nothing will cancel.
+  if (disposed) return false;
+  if (!orgId.value) {
+    tables.value = [];
+    indicators.value = [];
+    unreadTables.value = [];
+    loading.value = false;
+    return false;
+  }
   const { signal } = (loadController = new AbortController());
   loading.value = true;
   loadError.value = "";
@@ -202,8 +212,12 @@ const now = ref(Date.now());
 const liveIndicators = computed(() => indicators.value.filter((i) => !isExpired(i, now.value)));
 
 const sweep = useIntelSweep();
+/** Last sweep's matches, minus lists this load could not read, whose indicators are not shown. */
+const matches = computed(() => {
+  const unread = new Set(unreadTables.value);
+  return sweep.matches.value.filter((m) => !unread.has(m.indicator.table));
+});
 let sweepController: AbortController | null = null;
-let disposed = false;
 
 async function runSweep() {
   // A refresh still awaiting its indicator load must not start a sweep after the page is gone.
@@ -237,19 +251,19 @@ function onRangeChange(value: unknown) {
 
 const indicatorKey = (i: Pick<Indicator, "type" | "indicator">) => `${i.type}:${i.indicator}`;
 const matchByKey = computed(
-  () => new Map(sweep.matches.value.map((m) => [indicatorKey(m.indicator), m])),
+  () => new Map(matches.value.map((m) => [indicatorKey(m.indicator), m])),
 );
 
 const expiring = computed(
   () => indicators.value.filter((i) => isExpired(i, now.value) || expiresSoon(i, now.value)).length,
 );
-const totalHits = computed(() => sweep.matches.value.reduce((sum, m) => sum + m.hits, 0));
+const totalHits = computed(() => matches.value.reduce((sum, m) => sum + m.hits, 0));
 
 const stats = computed<StatItem[]>(() => [
   {
     key: "matched",
     label: t("siem.intel.stat.matched"),
-    value: sweep.lastRunAt.value === null ? "—" : sweep.matches.value.length,
+    value: sweep.lastRunAt.value === null ? "—" : matches.value.length,
     icon: "radar",
     tone: "error",
     max: liveIndicators.value.length || undefined,
@@ -413,7 +427,7 @@ interface MatchRow {
   match: IndicatorMatch;
 }
 const matchRows = computed<MatchRow[]>(() =>
-  sweep.matches.value
+  matches.value
     .filter(
       (m) =>
         textMatch(m.indicator) &&
@@ -828,7 +842,9 @@ async function removeIndicator() {
       e instanceof RemoveRefused
         ? e.reason === "partial"
           ? t("siem.intel.remove.tooLarge", { table: i.table, n: formatEventCount(e.rowCount) })
-          : t("siem.intel.remove.notFound", { indicator: i.indicator, table: i.table })
+          : e.reason === "unverified"
+            ? t("siem.intel.remove.unverified", { table: i.table })
+            : t("siem.intel.remove.notFound", { indicator: i.indicator, table: i.table })
         : (e?.response?.data?.message ?? e?.message ?? t("siem.intel.remove.failed"));
     toast({ variant: "error", message });
   }
@@ -1005,9 +1021,9 @@ async function onSaved() {
           <span class="flex items-center gap-1.5">
             <OIcon name="radar" size="sm" />{{ t("siem.intel.tab.matches") }}
             <span
-              v-if="sweep.matches.value.length"
+              v-if="matches.length"
               class="bg-badge-error-soft-bg text-badge-error-soft-text text-2xs rounded-full px-1.5 font-semibold tabular-nums"
-              >{{ sweep.matches.value.length }}</span
+              >{{ matches.length }}</span
             >
           </span>
         </OTab>
@@ -1039,7 +1055,7 @@ async function onSaved() {
         :data="matchRows"
         :columns="matchColumns"
         row-key="id"
-        :loading="(loading || sweep.running.value) && !sweep.matches.value.length"
+        :loading="(loading || sweep.running.value) && !matches.length"
         :error="loadError || null"
         :show-global-filter="false"
         :persist-columns="true"
@@ -1539,6 +1555,7 @@ async function onSaved() {
       :tables="tables"
       :existing-keys="existingKeys"
       :table-columns="tableColumns"
+      :unread-tables="unreadTables"
       @saved="onSaved"
     />
     <SecurityIntelImportDialog
@@ -1548,6 +1565,7 @@ async function onSaved() {
       :tables="tables"
       :existing-keys="existingKeys"
       :table-columns="tableColumns"
+      :unread-tables="unreadTables"
       @update:open="(v: boolean) => !v && (importMode = null)"
       @saved="onSaved"
     />

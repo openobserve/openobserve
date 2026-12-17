@@ -276,6 +276,54 @@ describe("SecurityIntel list loading", () => {
   });
 });
 
+describe("SecurityIntel load lifecycle", () => {
+  it("drops the last sweep's matches for a list that could not be read", async () => {
+    vi.mocked(threatIntel.readTable).mockRejectedValue(
+      new DOMException("The search was aborted", "AbortError"),
+    );
+    const w = await mountView();
+    expect(rowOf(w, "security-intel-matches-table", ATTACKER_IP)).toBeUndefined();
+  });
+
+  it("cancels the pending read and sweeps nothing when the org is cleared", async () => {
+    let signal: AbortSignal | undefined;
+    vi.mocked(threatIntel.readTable).mockImplementation((_org, _table, opts) => {
+      signal = opts?.signal;
+      return new Promise(() => {});
+    });
+    const org = store.state.selectedOrganization;
+    try {
+      await mountView();
+      store.state.selectedOrganization = {} as never;
+      await settle();
+      expect(signal?.aborted).toBe(true);
+      expect(sweepRun).not.toHaveBeenCalled();
+    } finally {
+      store.state.selectedOrganization = org;
+    }
+  });
+
+  it("starts no reads when a removal finishes after the page closed", async () => {
+    confirmMock.mockResolvedValue(true);
+    let finish!: (v: { removed: number }) => void;
+    vi.mocked(threatIntel.removeIndicator).mockReturnValue(
+      new Promise((resolve) => (finish = resolve)) as never,
+    );
+    const w = await mountView();
+    await rowOf(w, "security-intel-matches-table", ATTACKER_IP)!.trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-intel-drawer-remove"]').trigger("click");
+    await flushPromises();
+    const reads = vi.mocked(threatIntel.readTable).mock.calls.length;
+    w.unmount();
+    wrapper = null;
+    finish({ removed: 1 });
+    await flushPromises();
+    expect(threatIntel.readTable).toHaveBeenCalledTimes(reads);
+    expect(threatIntel.listTables).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("SecurityIntel authoring access", () => {
   const sel = (id: string) => `[data-test="${id}"]`;
   const openAttacker = async (w: VueWrapper) => {
