@@ -6730,6 +6730,7 @@
     "uploadFile": "ファイルをアップロード",
     "fromUrl": "URL から",
     "addFunction": "関数を追加",
+    "editFunction": "関数を編集",
     "import": {
       "title": "関数のインポート",
       "outputMessages": "出力メッセージ",

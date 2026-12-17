@@ -6730,6 +6730,7 @@
     "uploadFile": "Cargar archivo",
     "fromUrl": "Desde URL",
     "addFunction": "Añadir función",
+    "editFunction": "Editar función",
     "import": {
       "title": "Importar función",
       "outputMessages": "Mensajes de salida",
