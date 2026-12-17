@@ -1429,7 +1429,7 @@ const choose = async (id: IntentId, restored = false) => {
   choosing.value = id;
   const stream = state.stream;
   const outdated = () => choosing.value !== id || state.stream !== stream;
-  if (!props.columns.length && !props.columnsLoading) {
+  if (missingFor(id) && !props.columns.length && !props.columnsLoading) {
     emit("reload-columns");
     await nextTick();
   }

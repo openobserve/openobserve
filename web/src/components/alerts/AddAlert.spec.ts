@@ -2836,6 +2836,23 @@ describe("AddAlert (OForm owner)", () => {
         expect(leaves()).toEqual([["level", "error"]]);
       });
 
+      it("a chip that has its filter does not wait for fields that never loaded", async () => {
+        await openLogs();
+        const slots = { field: "level", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        const fill = buildEventFill("countWhere", slots, { stream: "app_logs", id: () => "g1" });
+        await wrapper.vm.applyIntent({ fill, label: "Count" });
+        await flushPromises();
+        getStreamMock.mockImplementation(() => new Promise(() => {}));
+        onTestFinished(() => {
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+        });
+        await pickType("true");
+        expect(wrapper.vm.pendingIntent).toBeNull();
+        expect(leaves()).toEqual([["level", "error"]]);
+      });
+
       it("a pressed Each event sets Realtime at once, before a value is picked", async () => {
         await openLogs();
         await wrapper.vm.onIntentPending({ intent: "anyEvent" });
