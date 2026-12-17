@@ -2366,7 +2366,7 @@ mod tests {
     fn autoresolve_scope_admits_every_read_tool_not_kept_out() {
         use axum::http::Method;
         use openobserve_api_common::auth::delegation::in_autoresolve_scope;
-        use openobserve_mcp::tools::{enabled_tool_names, is_read_only_route};
+        use openobserve_mcp::tools::{enabled_tool_names, is_read_only_route, scope_path};
 
         #[allow(unused_mut)]
         let mut kept_out = AUTORESOLVE_KEPT_OUT.to_vec();
@@ -2389,14 +2389,9 @@ mod tests {
                 continue;
             }
             checked += 1;
-            let relative: Vec<&str> = path
-                .trim_start_matches("/api/")
-                .split('/')
-                .map(|s| if s.starts_with('{') { "zz" } else { s })
-                .collect();
             let admitted = in_autoresolve_scope(
                 &Method::from_bytes(method.as_bytes()).unwrap(),
-                &relative.join("/"),
+                &scope_path(path),
             );
             if admitted == kept_out.contains(&id.as_str()) {
                 drift.push(format!("{id}: {method} {path}"));
