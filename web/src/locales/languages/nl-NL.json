@@ -20532,7 +20532,7 @@
       "cancel": "Annuleren",
       "changeStreamMessage": "Dit zal ook de stream in het tabblad Traces/Spans bijwerken en de bestaande query resetten.",
       "errorGettingFunctions": "Fout bij ophalen van functies",
-      "errorPullingIndex": "Fout bij ophalen van index voor geselecteerde organisatie{message}",
+      "errorPullingIndex": "Fout bij het ophalen van de index voor de geselecteerde organisatie: {message}",
       "linkQueryUnreadable": "De query in deze link kon niet worden gelezen",
       "errorGettingStreams": "Fout bij ophalen van streams",
       "errorLoadingStreams": "Fout bij laden van streams",
