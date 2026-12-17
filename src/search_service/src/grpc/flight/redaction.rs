@@ -27,7 +27,7 @@ use crate::datafusion::physical_optimizer::sdr_redact::redacted_columns;
 
 /// What the scanning node redacts for the one stream it reads.
 #[derive(Debug, Default)]
-pub(super) struct ScanRedaction {
+pub struct ScanRedaction {
     protected: bool,
     udfs: HashMap<String, Arc<ScalarUDF>>,
 }
@@ -36,7 +36,7 @@ impl ScanRedaction {
     /// Fails closed: a protected stream whose patterns cannot be applied is not scanned at all.
     /// A `raw` stream is scanned as if unprotected, raw-copy columns included.
     #[cfg(feature = "enterprise")]
-    pub(super) async fn load(
+    pub async fn load(
         org_id: &str,
         stream_type: StreamType,
         stream_name: &str,
@@ -84,7 +84,7 @@ impl ScanRedaction {
     }
 
     #[cfg(not(feature = "enterprise"))]
-    pub(super) async fn load(
+    pub async fn load(
         _org_id: &str,
         _stream_type: StreamType,
         _stream_name: &str,
@@ -94,16 +94,16 @@ impl ScanRedaction {
         Ok(Self::default())
     }
 
-    pub(super) fn is_protected(&self) -> bool {
+    pub fn is_protected(&self) -> bool {
         self.protected
     }
 
-    pub(super) fn udfs(&self) -> &HashMap<String, Arc<ScalarUDF>> {
+    pub fn udfs(&self) -> &HashMap<String, Arc<ScalarUDF>> {
         &self.udfs
     }
 
     /// The protected fields plus the raw-copy columns; empty for an unprotected stream.
-    pub(super) fn redacted_columns(&self) -> HashSet<String> {
+    pub fn redacted_columns(&self) -> HashSet<String> {
         if self.protected {
             redacted_columns(&self.udfs)
         } else {

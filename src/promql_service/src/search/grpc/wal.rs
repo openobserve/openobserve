@@ -47,6 +47,7 @@ use search::{
     },
     utils::ScanStatsVisitor,
 };
+use search_service::grpc::flight::redaction::ScanRedaction;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 /// The WAL rows as a table context, `None` when the WAL holds none, plus the nodes' warnings.
@@ -109,7 +110,12 @@ pub(crate) async fn create_context(
     let mem_table = Arc::new(MemTable::try_new(schema.clone(), vec![batches])?);
     log::info!("[trace_id {trace_id}] promql->wal->search: register mem table done");
     ctx.register_table(stream_name, mem_table)?;
-    Ok((Some(ScanContext::table(ctx, schema, stats, true)), warnings))
+    // The ingesters already redacted these rows; an unreadable state counts as redacted.
+    let redacted = !ScanRedaction::load(org_id, StreamType::Metrics, stream_name, &schema, false)
+        .await
+        .is_ok_and(|redaction| !redaction.is_protected());
+    let scan_ctx = ScanContext::table(ctx, schema, stats, true).with_redacted(redacted);
+    Ok((Some(scan_ctx), warnings))
 }
 
 /// Register a placeholder metrics table for a distributed WAL search.

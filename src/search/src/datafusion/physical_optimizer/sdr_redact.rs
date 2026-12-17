@@ -20,6 +20,7 @@ use std::{
     sync::Arc,
 };
 
+use async_trait::async_trait;
 #[cfg(feature = "enterprise")]
 use config::meta::sql::TableReferenceExt;
 use config::{
@@ -30,12 +31,15 @@ use config::{
     },
 };
 use datafusion::{
+    arrow::datatypes::SchemaRef,
+    catalog::Session,
     common::{
         Result, ScalarValue, TableReference,
         config::ConfigOptions,
         tree_node::{Transformed, TreeNode},
     },
-    logical_expr::{Expr, ScalarUDF},
+    datasource::{TableProvider, TableType},
+    logical_expr::{Expr, ScalarUDF, TableProviderFilterPushDown},
     physical_expr::{
         PhysicalExpr, ScalarFunctionExpr,
         expressions::{Column, Literal},
@@ -80,6 +84,52 @@ impl PhysicalOptimizerRule for LiftRedaction {
 
     fn schema_check(&self) -> bool {
         true
+    }
+}
+
+/// A table whose scan output is redacted, for callers that register a protected stream as a
+/// table; filters on redacted columns stay above the redact projection.
+#[derive(Debug)]
+pub struct RedactedTable {
+    inner: Arc<dyn TableProvider>,
+    protected: HashMap<String, Arc<ScalarUDF>>,
+}
+
+impl RedactedTable {
+    pub fn new(inner: Arc<dyn TableProvider>, protected: HashMap<String, Arc<ScalarUDF>>) -> Self {
+        Self { inner, protected }
+    }
+}
+
+#[async_trait]
+impl TableProvider for RedactedTable {
+    fn schema(&self) -> SchemaRef {
+        self.inner.schema()
+    }
+
+    fn table_type(&self) -> TableType {
+        TableType::Base
+    }
+
+    async fn scan(
+        &self,
+        state: &dyn Session,
+        projection: Option<&[usize]>,
+        filters: &[Expr],
+        limit: Option<usize>,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        let filters = scan_filters(filters, &redacted_columns(&self.protected));
+        let scan = self.inner.scan(state, projection, &filters, limit).await?;
+        let options = Arc::new(state.config_options().clone());
+        wrap_with_redaction(scan, &self.protected, options)
+    }
+
+    // Inexact keeps the filter above the redact projection, so it reads only redacted values.
+    fn supports_filters_pushdown(
+        &self,
+        filters: &[&Expr],
+    ) -> Result<Vec<TableProviderFilterPushDown>> {
+        Ok(vec![TableProviderFilterPushDown::Inexact; filters.len()])
     }
 }
 
@@ -286,20 +336,15 @@ fn lift_once(node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn Executi
 
 #[cfg(test)]
 mod tests {
-    use async_trait::async_trait;
     use datafusion::{
         arrow::{
             array::{ArrayRef, Int64Array, RecordBatch, StringArray},
-            datatypes::{DataType, Field, Schema, SchemaRef},
+            datatypes::{DataType, Field, Schema},
             util::pretty::pretty_format_batches,
         },
-        catalog::Session,
         common::cast::as_string_array,
-        datasource::{MemTable, TableProvider, TableType, memory::MemorySourceConfig},
-        logical_expr::{
-            ColumnarValue, TableProviderFilterPushDown, Volatility, col, create_udf,
-            expr::ScalarFunction, lit,
-        },
+        datasource::{MemTable, memory::MemorySourceConfig},
+        logical_expr::{ColumnarValue, Volatility, col, create_udf, expr::ScalarFunction, lit},
         physical_plan::displayable,
         prelude::SessionContext,
     };
@@ -363,51 +408,10 @@ mod tests {
         .unwrap()
     }
 
-    /// Scans like the scanning node: filters on redacted columns stay out of the scan.
-    #[derive(Debug)]
-    struct RedactedTable {
-        inner: MemTable,
-        protected: HashMap<String, Arc<ScalarUDF>>,
-    }
-
-    #[async_trait]
-    impl TableProvider for RedactedTable {
-        fn schema(&self) -> SchemaRef {
-            self.inner.schema()
-        }
-
-        fn table_type(&self) -> TableType {
-            TableType::Base
-        }
-
-        async fn scan(
-            &self,
-            state: &dyn Session,
-            projection: Option<&[usize]>,
-            filters: &[Expr],
-            limit: Option<usize>,
-        ) -> Result<Arc<dyn ExecutionPlan>> {
-            let filters = scan_filters(filters, &redacted_columns(&self.protected));
-            let scan = self.inner.scan(state, projection, &filters, limit).await?;
-            let options = Arc::new(state.config_options().clone());
-            wrap_with_redaction(scan, &self.protected, options)
-        }
-
-        fn supports_filters_pushdown(
-            &self,
-            filters: &[&Expr],
-        ) -> Result<Vec<TableProviderFilterPushDown>> {
-            Ok(vec![TableProviderFilterPushDown::Inexact; filters.len()])
-        }
-    }
-
     fn redacted_ctx() -> SessionContext {
         let ctx = SessionContext::new();
         let inner = MemTable::try_new(test_schema(), vec![vec![test_batch()]]).unwrap();
-        let table = RedactedTable {
-            inner,
-            protected: protected(),
-        };
+        let table = RedactedTable::new(Arc::new(inner), protected());
         ctx.register_table("t", Arc::new(table)).unwrap();
         ctx
     }

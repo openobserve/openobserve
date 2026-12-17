@@ -124,7 +124,7 @@ pub async fn remove(org_id: &str, id: &str) -> Result<(), errors::Error> {
 }
 
 pub async fn get(id: &str) -> Result<Option<PatternEntry>, errors::DbError> {
-    let client = get_orm_client_ro().await;
+    let client = get_orm_client_rw().await;
     Entity::find()
         .filter(Column::Id.eq(id))
         .into_model::<Model>()
