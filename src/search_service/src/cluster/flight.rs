@@ -27,7 +27,6 @@ use config::{
         sql::TableReferenceExt,
         stream::{QueryPartitionStrategy, StreamType},
     },
-    metrics,
     utils::{json, time::now_micros, took_watcher::TookWatcher},
 };
 use datafusion::{
@@ -66,6 +65,7 @@ use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
     utils::{ScanStatsVisitor, check_query_default_limit_exceeded},
+    work_group::{QueryGauge, acquire_work_group_lock},
 };
 
 #[async_recursion]
@@ -200,11 +200,8 @@ pub async fn search(
     );
 
     // 4. Wait in DB search queue (org/user concurrency check)
-    metrics::QUERY_PENDING_NUMS
-        .with_label_values(&[&req.org_id])
-        .inc();
-
-    let _lock = crate::work_group::acquire_work_group_lock(
+    let mut gauge = QueryGauge::pending(&req.org_id);
+    let _lock = acquire_work_group_lock(
         query_tracker,
         &req,
         &mut took_watch,
@@ -245,14 +242,8 @@ pub async fn search(
     };
     log::info!("[trace_id {trace_id}] flight->search: total wait in queue took: {_took_wait} ms");
 
-    // Move metric updates to here, after all admission stages complete.
-    // A request blocked on slot budget should not be counted as "running".
-    metrics::QUERY_PENDING_NUMS
-        .with_label_values(&[&sql.org_id])
-        .dec();
-    metrics::QUERY_RUNNING_NUMS
-        .with_label_values(&[&sql.org_id])
-        .inc();
+    // A search still waiting on node slots is not running yet.
+    gauge.start_running();
 
     // 5. partition file list
     let partitioned_file_lists = partition_file_lists(file_id_list, &nodes, role_group).await?;
@@ -340,8 +331,8 @@ pub async fn search(
         }
     };
 
-    // release lock
     drop(_lock);
+    drop(gauge);
 
     // 9. get data from datafusion
     let (data, mut scan_stats, partial_err): (Vec<RecordBatch>, ScanStats, String) = match task {

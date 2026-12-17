@@ -41,6 +41,55 @@ pub struct DeferredLock {
     _guard: AsyncDefer,
 }
 
+/// Counts a leader search as pending, then running once admitted; dropping it uncounts it.
+pub struct QueryGauge {
+    org_id: String,
+    running: bool,
+}
+
+impl QueryGauge {
+    pub fn pending(org_id: &str) -> Self {
+        metrics::QUERY_PENDING_NUMS
+            .with_label_values(&[org_id])
+            .inc();
+        Self {
+            org_id: org_id.to_string(),
+            running: false,
+        }
+    }
+
+    pub fn running(org_id: &str) -> Self {
+        let mut gauge = Self::pending(org_id);
+        gauge.start_running();
+        gauge
+    }
+
+    pub fn start_running(&mut self) {
+        if self.running {
+            return;
+        }
+
+        self.running = true;
+        metrics::QUERY_PENDING_NUMS
+            .with_label_values(&[&self.org_id])
+            .dec();
+        metrics::QUERY_RUNNING_NUMS
+            .with_label_values(&[&self.org_id])
+            .inc();
+    }
+}
+
+impl Drop for QueryGauge {
+    fn drop(&mut self) {
+        let gauge = if self.running {
+            &metrics::QUERY_RUNNING_NUMS
+        } else {
+            &metrics::QUERY_PENDING_NUMS
+        };
+        gauge.with_label_values(&[&self.org_id]).dec();
+    }
+}
+
 /// The shared state one admission touches: the NATS admission lock and the search queue.
 #[cfg(feature = "enterprise")]
 struct QueueAdmission<'a> {
@@ -114,7 +163,6 @@ impl QueueAdmission<'_> {
 )]
 pub async fn check_work_group(
     query_tracker: &QueryTracker,
-    org_id: &str,
     timeout: u64,
     stop_watch: &mut TookWatcher,
     caller: &str,
@@ -129,12 +177,7 @@ pub async fn check_work_group(
     } else {
         infra::dist_lock::lock_with_trace_id(trace_id, &locker_key, timeout)
             .await
-            .map_err(|e| {
-                metrics::QUERY_PENDING_NUMS
-                    .with_label_values(&[org_id])
-                    .dec();
-                Error::Message(e.to_string())
-            })?
+            .map_err(|e| Error::Message(e.to_string()))?
     };
 
     let took_wait = stop_watch.record_split("queue_wait").as_millis() as usize;
@@ -197,14 +240,8 @@ pub async fn check_work_group(
     let took_wait = stop_watch.record_split("queue_wait").as_millis() as usize;
     log::info!("[trace_id {trace_id}] {caller}->search: wait in queue took: {took_wait} ms");
 
-    let org_id_owned = org_id.to_string();
-    let guard = AsyncDefer::new(async move {
-        // Dropping the slot deletes this search's queue row.
-        drop(slot);
-        metrics::QUERY_RUNNING_NUMS
-            .with_label_values(&[&org_id_owned])
-            .dec();
-    });
+    // Dropping the slot deletes this search's queue row.
+    let guard = AsyncDefer::new(async move { drop(slot) });
 
     Ok(DeferredLock {
         took_wait,
@@ -234,9 +271,6 @@ pub async fn work_group_checking(
     let abort_receiver = match query_tracker.abort_receiver(QueryPhase::Queued) {
         Ok(receiver) => receiver,
         Err(err) => {
-            metrics::QUERY_PENDING_NUMS
-                .with_label_values(&[org_id])
-                .dec();
             log::warn!(
                 "[trace_id {trace_id}] search->cluster: request canceled, missing work-group registration: {err}"
             );
@@ -254,7 +288,7 @@ pub async fn work_group_checking(
         search_type,
     };
     // Boxed: the nested admission future otherwise overflows the layout depth of its callers.
-    let res = Box::pin(admit(
+    Box::pin(admit(
         &admission,
         trace_id,
         org_id,
@@ -263,13 +297,7 @@ pub async fn work_group_checking(
         abort_receiver,
         caller,
     ))
-    .await;
-    if res.is_err() {
-        metrics::QUERY_PENDING_NUMS
-            .with_label_values(&[org_id])
-            .dec();
-    }
-    res
+    .await
 }
 
 /// Acquire work group lock with automatic work group prediction (enterprise)
@@ -289,14 +317,7 @@ pub async fn acquire_work_group_lock(
     _nodes: &[Node],
     _file_id_list_vec: &[&FileId],
 ) -> Result<DeferredLock> {
-    check_work_group(
-        query_tracker,
-        &req.org_id,
-        req.timeout as u64,
-        stop_watch,
-        caller,
-    )
-    .await
+    check_work_group(query_tracker, req.timeout as u64, stop_watch, caller).await
 }
 
 #[cfg(feature = "enterprise")]

@@ -26,7 +26,6 @@ use config::{
         search::{ScanStats, SearchEventType},
         sql::TableReferenceExt,
     },
-    metrics,
     utils::json,
 };
 use datafusion::physical_plan::{collect, visit_execution_plan};
@@ -54,7 +53,8 @@ use crate::{
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
-    utils::{AsyncDefer, ScanStatsVisitor, check_query_default_limit_exceeded},
+    utils::{ScanStatsVisitor, check_query_default_limit_exceeded},
+    work_group::QueryGauge,
 };
 
 #[async_recursion]
@@ -114,18 +114,7 @@ pub async fn search(
         )
     );
 
-    metrics::QUERY_RUNNING_NUMS
-        .with_label_values(&[&sql.org_id])
-        .inc();
-
-    let org_id_move = sql.org_id.clone();
-    let _defer = AsyncDefer::new({
-        async move {
-            metrics::QUERY_RUNNING_NUMS
-                .with_label_values(&[&org_id_move])
-                .dec();
-        }
-    });
+    let gauge = QueryGauge::running(&sql.org_id);
 
     let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
         log::info!(
@@ -181,7 +170,7 @@ pub async fn search(
         }
     };
 
-    drop(_defer);
+    drop(gauge);
 
     let data = match task {
         Ok(Ok(data)) => Ok(data),

@@ -191,7 +191,6 @@ pub async fn search_with(
     #[cfg(not(feature = "enterprise"))]
     let _lock = search_service::work_group::check_work_group(
         query_tracker,
-        &req.org_id,
         timeout,
         &mut stop_watch,
         "metrics",
