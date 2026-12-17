@@ -75,6 +75,8 @@ const props = withDefaults(
     hideValue?: boolean;
     /** A shorter, tighter chip, for a strip inside a dialog or popover. */
     dense?: boolean;
+    /** A selected chip shows a trailing ✕, since clicking it again clears the filter. */
+    clearable?: boolean;
     dataTest?: string;
   }>(),
   {
@@ -82,6 +84,7 @@ const props = withDefaults(
     clickable: false,
     selected: false,
     quiet: false,
+    clearable: false,
     variant: "card",
     loading: false,
     compactValue: false,
@@ -195,6 +198,9 @@ const chipBadgeClass = computed(() => {
 });
 const chipTooltip = computed(() => {
   if (props.hint) return props.hint;
+  if (props.clearable && props.selected && props.label) {
+    return t("components.statStrip.stopShowing", { label: props.label });
+  }
   return props.clickable && !props.selected && props.label
     ? t("components.statStrip.showOnly", { label: props.label })
     : undefined;
@@ -295,6 +301,16 @@ const trendClass = computed(() =>
         <slot v-else name="value">{{ displayValue }}</slot>
         <OTooltip v-if="exactTitle" :content="exactTitle" />
       </span>
+      <!-- Reserved while unselected, so picking the chip never shifts its neighbours. -->
+      <OIcon
+        v-if="clearable"
+        name="close"
+        size="xs"
+        class="text-text-secondary shrink-0"
+        :class="{ invisible: !selected }"
+        aria-hidden="true"
+        data-test="o-stat-card-clear"
+      />
       <OTooltip v-if="description" data-test="o-stat-card-chip-tooltip">
         <template #content>
           <div>{{ description }}</div>

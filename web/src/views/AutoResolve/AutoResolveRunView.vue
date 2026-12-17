@@ -114,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="sm-action"
                 :loading="decline.isPending.value"
                 data-test="autoresolve-run-cancel-waiting"
-                @click="onDecline"
+                @click="onDecline()"
               >
                 {{ t("autoresolve.run.cancel") }}
               </OButton>
@@ -531,28 +531,18 @@ import AutoResolveTurnLine from "@/components/autoresolve/AutoResolveTurnLine.vu
 import AutoResolveVerdictCheck from "@/components/autoresolve/AutoResolveVerdictCheck.vue";
 import AutoResolveVerdicts from "@/components/autoresolve/AutoResolveVerdicts.vue";
 import { useAutoResolveRun } from "@/composables/useAutoResolveRun";
+import { useAutoResolveDecisions } from "@/composables/useAutoResolveDecisions";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
-  autoresolveErrorApprovers,
-  autoresolveErrorConnection,
-  autoresolveErrorMessage,
-  autoresolveErrorStatus,
-  isConnectionRemovedRefusal,
   isTerminalRunState,
   type AutoResolveAddedConnection,
-  type AutoResolveApprover,
   type AutoResolvePlanRevision,
   type AutoResolveReplanInput,
   type AutoResolveRunCorrection,
   type AutoResolveRunState,
   type AutoResolveStep,
 } from "@/services/autoresolve";
-import {
-  approveAutoResolveRunMutation,
-  declineAutoResolveRunMutation,
-  postAutoResolveVerdictMutation,
-  replanAutoResolveRunMutation,
-} from "@/services/autoresolve.queries";
+import { postAutoResolveVerdictMutation } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
 import store from "@/stores";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
@@ -618,6 +608,21 @@ const orgId = useOrgId();
 
 const runId = computed(() => String(route.params.id ?? ""));
 const { run, reconnecting, error, errorStatus, refresh, retry } = useAutoResolveRun(runId);
+const {
+  decline,
+  replan,
+  submitting,
+  reread,
+  serverMessage,
+  refused,
+  removedIds,
+  actionNotice,
+  onApprove,
+  onDecline,
+  sendReplan,
+  replansSent,
+  onReplan,
+} = useAutoResolveDecisions(run, refresh);
 
 const timezone = computed(() => store.state.timezone || "UTC");
 
@@ -851,8 +856,6 @@ const startedBy = computed(() =>
   run.value ? startedByText(run.value.trigger, run.value.requester) : raw(""),
 );
 
-// Connections a refused approval named as removed, until the run's own snapshot marks them.
-const removedIds = ref<string[]>([]);
 const connectionsUsed = computed(() =>
   run.value ? runConnections(run.value, new Set(removedIds.value)) : [],
 );
@@ -967,7 +970,12 @@ const checkFact = computed(() => {
   }
 });
 
-const evidenceTime = (us: number): string => autoresolveWhen(us).text;
+// A run begun on another day dates every entry, so an entry from today reads like the ones above it.
+const timelineDated = computed(
+  () => !!run.value && !autoresolveWhen(run.value.created_at_us).today,
+);
+const evidenceTime = (us: number): string =>
+  timelineDated.value ? autoresolveTime(us, "MMM D, HH:mm") : autoresolveWhen(us).text;
 const sameDay = (a: number, b: number) =>
   autoresolveTime(a, "YYYY-MM-DD") === autoresolveTime(b, "YYYY-MM-DD");
 
@@ -1275,133 +1283,7 @@ const timeline = computed<TimelineEntry[]>(() => {
   return items.sort((a, b) => a.at - b.at);
 });
 
-const approve = useMutation(() => approveAutoResolveRunMutation(orgId.value));
-const decline = useMutation(() => declineAutoResolveRunMutation(orgId.value));
-const replan = useMutation(() => replanAutoResolveRunMutation(orgId.value));
-const submitting = computed(
-  () => approve.isPending.value || decline.isPending.value || replan.isPending.value,
-);
-
-const reread = () =>
-  void refresh().catch((err: unknown) => console.error("AutoResolve run refresh failed:", err));
-
-const serverMessage = (err: unknown) => raw(autoresolveErrorMessage(err));
-
-const refused = ref<{ optionId: string; approvers: AutoResolveApprover[] } | null>(null);
-watch(
-  () => run.value?.plan?.fingerprint,
-  () => (refused.value = null),
-);
-
-// A failed decision is said where it was asked, in the button row, never in a toast.
-const actionNotice = ref<{ variant: InlineNoticeVariant; text: I18nText } | null>(null);
 const revertError = ref<I18nText | null>(null);
-watch(
-  () => run.value?.state,
-  () => (actionNotice.value = null),
-);
-
-const onApprove = (optionId: string) => {
-  const current = run.value;
-  if (!current?.plan) return;
-  const optionCount = current.plan.options.length;
-  actionNotice.value = null;
-  approve.mutate(
-    { id: current.id, optionId, fingerprint: current.plan.fingerprint },
-    {
-      onSuccess: () => {
-        productAnalytics.track("autoresolve_run_approved", { option_count: optionCount });
-        reread();
-      },
-      onError: (err: unknown) => {
-        const status = autoresolveErrorStatus(err);
-        const removed = autoresolveErrorConnection(err);
-        if (status === 403) {
-          refused.value = { optionId, approvers: autoresolveErrorApprovers(err) };
-        } else if (isConnectionRemovedRefusal(err) && removed) {
-          if (!removedIds.value.includes(removed.id)) removedIds.value.push(removed.id);
-        } else if (isConnectionRemovedRefusal(err)) {
-          actionNotice.value = {
-            variant: "error",
-            text: serverMessage(err) || t("autoresolve.run.approveFailed"),
-          };
-        } else if (status === 409) {
-          actionNotice.value = {
-            variant: "warning",
-            text: serverMessage(err) || t("autoresolve.run.planChanged"),
-          };
-        } else {
-          actionNotice.value = {
-            variant: "error",
-            text: serverMessage(err) || t("autoresolve.run.approveFailed"),
-          };
-        }
-        reread();
-      },
-    },
-  );
-};
-
-const onDecline = () => {
-  const current = run.value;
-  if (!current) return;
-  actionNotice.value = null;
-  decline.mutate(
-    { id: current.id, fingerprint: current.plan?.fingerprint ?? null },
-    {
-      onSuccess: reread,
-      onError: (err: unknown) => {
-        actionNotice.value = {
-          variant: "error",
-          text:
-            serverMessage(err) ||
-            t(
-              current.state === "waiting_analysis"
-                ? "autoresolve.run.cancelFailed"
-                : "autoresolve.run.declineFailed",
-            ),
-        };
-        reread();
-      },
-    },
-  );
-};
-
-const sendReplan = (
-  body: AutoResolveReplanInput,
-  onFailed: (text: I18nText) => void,
-  onSent?: () => void,
-) => {
-  const current = run.value;
-  if (!current) return;
-  replan.mutate(
-    { id: current.id, body },
-    {
-      onSuccess: () => {
-        onSent?.();
-        reread();
-      },
-      onError: (err: unknown) => {
-        onFailed(serverMessage(err) || t("autoresolve.run.replanFailed"));
-        reread();
-      },
-    },
-  );
-};
-
-const replansSent = ref(0);
-const onReplan = (body: AutoResolveReplanInput) => {
-  actionNotice.value = null;
-  const kind = body.kind;
-  sendReplan(
-    body,
-    (text) => (actionNotice.value = { variant: "error", text }),
-    () => {
-      replansSent.value += 1;
-      if (kind) productAnalytics.track("autoresolve_plan_corrected", { kind });
-    },
-  );
-};
 
 const router = useRouter();
 const onSaveAs = () => {
