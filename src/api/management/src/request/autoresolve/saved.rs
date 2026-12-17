@@ -303,7 +303,7 @@ pub async fn stop_standing(
     tag = "AutoResolve",
     operation_id = "AutoResolveDeleteSaved",
     summary = "Delete a saved AutoResolve",
-    description = "Deletes the AutoResolve with its links to alerts. Its past runs stay.",
+    description = "Deletes the AutoResolve with its links to alerts. Its past runs stay. The caller needs what an edit needs: the right to make changes through every one of its MCPs that still exists, and the right to update every alert it is linked to. A refusal carries `reason`: `no_mcp_rights` or `no_alert_rights`.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -311,7 +311,9 @@ pub async fn stop_standing(
     ),
     responses(
         (status = 204, description = "Deleted"),
+        (status = 403, description = "The caller may not update a linked alert, or may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 409, description = "It changed since this request read it", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -319,11 +321,25 @@ pub async fn stop_standing(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn delete_saved(Path((org_id, autoresolve_id)): Path<(String, String)>) -> Response {
+pub async fn delete_saved(
+    Path((org_id, autoresolve_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match saved::delete(&org_id, &autoresolve_id).await {
+    let (org, who) = (org_id.as_str(), user.user_id.as_str());
+    let target = match saved::delete_target(org, &autoresolve_id).await {
+        Ok(target) => target,
+        Err(e) => return saved_error("read saved", e),
+    };
+    // One check per linked alert, as attaching makes one per alert; no batch update check exists.
+    for alert_id in &target.alert_ids {
+        if let Err(refused) = guard_alert_update(org, who, alert_id).await {
+            return refused;
+        }
+    }
+    match saved::delete(org, who, target).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => saved_error("delete saved", e),
     }
@@ -387,7 +403,7 @@ pub async fn add_saved_trigger(
     tag = "AutoResolve",
     operation_id = "AutoResolveSetSavedTriggerEnabled",
     summary = "Pause or resume one alert of a saved AutoResolve",
-    description = "Switches one link. The caller must be allowed to update the link's alert. Pausing needs nothing more. Resuming a link nobody approved also needs the right to make changes through every connection, and records the caller.",
+    description = "Switches one link. The caller must be allowed to update the link's alert. Pausing needs nothing more. Resuming also needs the right to make changes through every connection, and records the caller as the link's approver.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -440,7 +456,7 @@ pub async fn set_saved_trigger_enabled(
     tag = "AutoResolve",
     operation_id = "AutoResolveRemoveSavedTrigger",
     summary = "Remove one alert from a saved AutoResolve",
-    description = "Deletes one link; the AutoResolve and its other links stay. The caller must be allowed to update the link's alert, unless the alert is gone.",
+    description = "Deletes one link; the AutoResolve and its other links stay. The caller must be allowed to update the link's alert, unless the alert is gone, and to make changes through every one of the AutoResolve's MCPs that still exists.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -449,8 +465,9 @@ pub async fn set_saved_trigger_enabled(
     ),
     responses(
         (status = 200, description = "Removed", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
-        (status = 403, description = "The caller may not update the alert", content_type = "application/json", body = Object),
+        (status = 403, description = "The caller may not update the alert, or may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "The AutoResolve or the link is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 409, description = "The AutoResolve changed since this request read it", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -465,11 +482,12 @@ pub async fn remove_saved_trigger(
     if let Some(off) = disabled() {
         return off;
     }
-    if let Err(refused) = guard_link(&org_id, &user.user_id, &autoresolve_id, &trigger_id).await {
+    let (org, who) = (org_id.as_str(), user.user_id.as_str());
+    if let Err(refused) = guard_link(org, who, &autoresolve_id, &trigger_id).await {
         return refused;
     }
-    let reader = CallerAlerts(&user.user_id);
-    match saved::remove_trigger(&org_id, &autoresolve_id, &trigger_id, &reader).await {
+    let reader = CallerAlerts(who);
+    match saved::remove_trigger(org, who, &autoresolve_id, &trigger_id, &reader).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => saved_error("remove trigger", e),
     }

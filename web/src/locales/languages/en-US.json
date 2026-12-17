@@ -38563,6 +38563,8 @@
       "deleteMessage": "Its trigger stops and it can no longer be run. Its past runs stay.",
       "deleted": "AutoResolve deleted",
       "deleteFailed": "The AutoResolve was not deleted. Try again.",
+      "deleteNeedsMcps": "To delete this, you need permission to make changes through {mcps}.",
+      "deleteNeedsAlerts": "To delete this, you need permission to update every alert it starts from.",
       "runFailed": "The AutoResolve could not start. Try again.",
       "saveFailed": "The AutoResolve was not saved. Try again.",
       "notFoundHint": "It may have been deleted.",

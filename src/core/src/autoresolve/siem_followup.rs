@@ -1462,7 +1462,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sweep_org_with(&f, ORG, BATCH, T0 + 100).await, 0, "paused");
-        autoresolve_triggers::resume_with(&w.db, ORG, "l1", None, T0)
+        autoresolve_triggers::resume_with(&w.db, ORG, "l1", "rita@example.com", T0)
             .await
             .unwrap();
         *w.alerts.0.lock().unwrap() = true;
