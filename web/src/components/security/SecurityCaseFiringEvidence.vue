@@ -26,6 +26,8 @@ const props = defineProps<{
   sourceType?: string;
   /** The case's entities; rows naming none of them are hidden until the analyst asks for all. */
   entities?: EntityRef[];
+  /** The case's first and last event in microseconds; evidence outside them is another case's. */
+  caseSpan?: [number, number];
   dataTest?: string;
 }>();
 
@@ -39,6 +41,7 @@ const params = computed(() => ({
   firing_time: props.firedAt,
   start_time: props.firedAt - Math.max(1, props.periodMinutes ?? 15) * 60_000_000 - SLACK_US,
   end_time: props.firedAt + 1,
+  ...(props.caseSpan ? { case_first: props.caseSpan[0], case_last: props.caseSpan[1] } : {}),
 }));
 const evidence = useQuery(() => ({
   ...detectionEvidenceQuery(props.org, props.alertId, params.value),

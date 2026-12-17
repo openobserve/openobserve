@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 57] = [
+const QUERIER_ROUTES: [(&str, usize); 58] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -77,9 +77,11 @@ const QUERIER_ROUTES: [(&str, usize); 57] = [
     ("advisor/rules", 2),                     // /api/{org_id}/advisor/rules/...
     ("alerts/auto_investigate/decisions", 3), // /api/v2/{org_id}/alerts/auto_investigate/decisions
     ("alerts/evaluate", 3),                   // /api/v2/{org_id}/alerts/evaluate
+    ("evidence", 5),                          /* /api/{org_id}/security/detections/{alert_id}/
+                                               * evidence */
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
-const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
+const EXACT_QUERIER_ROUTES: [&str; 3] = ["overview", "resources/_search", "evidence"];
 const QUERIER_ROUTES_BY_BODY: [&str; 7] = [
     "/_search",
     "/_search_stream",
@@ -422,6 +424,24 @@ mod tests {
             "/overview",
         ] {
             assert!(!is_org_overview_route(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn test_detection_evidence_is_led_by_a_querier() {
+        assert!(is_querier_route(
+            "/api/org1/security/detections/3Nb5fZvz/evidence"
+        ));
+        assert!(is_querier_route(
+            "/api/org1/security/detections/3Nb5fZvz/evidence?firing_time=1&start_time=0&end_time=2"
+        ));
+        for path in [
+            "/api/org1/security/detections/3Nb5fZvz",
+            "/api/org1/security/detections/3Nb5fZvz/exceptions",
+            "/api/org1/security/detections/3Nb5fZvz/evidence/extra",
+            "/api/org1/evidence",
+        ] {
+            assert!(!is_querier_route(path), "{path}");
         }
     }
 
