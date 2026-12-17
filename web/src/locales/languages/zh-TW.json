@@ -13477,6 +13477,7 @@
       "createFailed": "Alert - {index}: \"{name}\" 建立失敗 --> \n 原因：{reason}",
       "unknownError": "未知錯誤",
       "jsonStringEmpty": "JSON 字串為空",
+      "nothingToImport": "選擇有效的 JSON 檔案或貼上 JSON 以匯入",
       "invalidJsonFormat": "無效的 JSON 格式",
       "invalidSemanticGroupFormat": "無效的語意群組格式",
       "v2ConditionFieldsRequired": "警示 - {index}：V2 條件必須包含欄位、運算子和值。",

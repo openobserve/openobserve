@@ -13482,6 +13482,7 @@
       "createFailed": "Cảnh báo - {index}: Tạo \"{name}\" thất bại --> \n Lý do: {reason}",
       "unknownError": "Lỗi không xác định",
       "jsonStringEmpty": "Chuỗi JSON trống",
+      "nothingToImport": "Chọn tệp JSON hợp lệ hoặc dán JSON để nhập",
       "invalidJsonFormat": "Định dạng JSON không hợp lệ",
       "invalidSemanticGroupFormat": "Định dạng nhóm ngữ nghĩa không hợp lệ",
       "v2ConditionFieldsRequired": "Cảnh báo - {index}: Điều kiện V2 phải có cột, toán tử và giá trị.",

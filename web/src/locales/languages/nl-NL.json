@@ -13482,6 +13482,7 @@
       "createFailed": "Alarm - {index}: \"{name}\" aanmaken mislukt --> \n Reden: {reason}",
       "unknownError": "Onbekende fout",
       "jsonStringEmpty": "JSON-string is leeg",
+      "nothingToImport": "Kies een geldig JSON-bestand of plak JSON om te importeren",
       "invalidJsonFormat": "Ongeldig JSON-formaat",
       "invalidSemanticGroupFormat": "Ongeldige semantische groepindeling",
       "v2ConditionFieldsRequired": "Alarm - {index}: V2-voorwaarde moet kolom, operator en waarde bevatten.",

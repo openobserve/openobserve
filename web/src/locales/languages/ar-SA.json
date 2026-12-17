@@ -13482,6 +13482,7 @@
       "createFailed": "تنبيه - {index}: فشل إنشاء \"{name}\" --> \nالسبب: {reason}",
       "unknownError": "خطأ غير معروف",
       "jsonStringEmpty": "JSON السلسلة فارغة",
+      "nothingToImport": "اختر ملف JSON صالحًا أو الصق JSON للاستيراد",
       "invalidJsonFormat": "صيغة JSON غير صالحة",
       "invalidSemanticGroupFormat": "تنسيق المجموعة الدلالية غير صالح",
       "v2ConditionFieldsRequired": "تنبيه - {index}: يجب أن يحتوي شرط V2 على column وoperator وvalue.",

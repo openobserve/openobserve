@@ -13482,6 +13482,7 @@
       "createFailed": "Alerta - {index}: la creación de \"{name}\" falló --> \n Motivo: {reason}",
       "unknownError": "Error desconocido",
       "jsonStringEmpty": "La cadena JSON está vacía",
+      "nothingToImport": "Elige un archivo JSON válido o pega JSON para importar",
       "invalidJsonFormat": "Formato JSON no válido",
       "invalidSemanticGroupFormat": "Formato de grupo semántico no válido",
       "v2ConditionFieldsRequired": "Alerta - {index}: la condición V2 debe tener columna, operador y valor.",

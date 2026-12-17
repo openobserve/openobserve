@@ -13482,6 +13482,7 @@
       "createFailed": "Alert - {index}: \"{name}\" 创建失败 --> \n 原因：{reason}",
       "unknownError": "未知错误",
       "jsonStringEmpty": "JSON 字符串为空",
+      "nothingToImport": "选择有效的 JSON 文件或粘贴 JSON 以导入",
       "invalidJsonFormat": "无效的 JSON 格式",
       "invalidSemanticGroupFormat": "无效的语义组格式",
       "v2ConditionFieldsRequired": "告警 - {index}: V2 条件必须包含列、运算符和值。",
