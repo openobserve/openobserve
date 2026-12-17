@@ -7,7 +7,11 @@ import jsTransformService from "@/services/jstransform";
 import { runSql } from "@/composables/security/useSecurityStreamPlans";
 import { classifyValues } from "@/services/securityIntel";
 import streamService from "@/services/stream";
-import threatIntel, { INTEL_READ_TIMEOUT_MS, RemoveRefused } from "@/services/threat_intel";
+import threatIntel, {
+  INTEL_READ_LIMIT,
+  INTEL_READ_TIMEOUT_MS,
+  RemoveRefused,
+} from "@/services/threat_intel";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 vi.mock("@/services/jstransform", () => ({
@@ -184,10 +188,42 @@ describe("threatIntel.removeIndicator write safety", () => {
     const read = await threatIntel.readTable("org1", "ioc_list");
     expect(read.rowCount).toBe(10_001);
     expect(read.complete).toBe(false);
+    expect(read.truncated).toBe(false);
+  });
+
+  it("calls a list too large only when the read stopped at the row limit", async () => {
+    const full = Array.from({ length: INTEL_READ_LIMIT }, (_, n) => ({
+      indicator: `10.0.${Math.floor(n / 256)}.${n % 256}`,
+      type: "ip",
+    }));
+    answer({ hits: full }, { hits: [{ zo_n: INTEL_READ_LIMIT + 1 }] });
+    const err = await remove().catch((e) => e);
+    expect(err).toBeInstanceOf(RemoveRefused);
+    expect(err.reason).toBe("partial");
+    expect(err.rowCount).toBe(INTEL_READ_LIMIT + 1);
   });
 
   it.each([
-    ["the count exceeds the rows read", { hits: [row, other] }, { hits: [{ zo_n: 3 }] }, "partial"],
+    [
+      "the count exceeds the rows read",
+      { hits: [row, other] },
+      { hits: [{ zo_n: 3 }] },
+      "unverified",
+    ],
+    [
+      "a partial row read is short of the count",
+      { hits: [row], partial: true },
+      { hits: [{ zo_n: 2 }] },
+      "unverified",
+    ],
+    ["the count is a boolean", { hits: [row] }, { hits: [{ zo_n: true }] }, "unverified"],
+    ["the count is a string", { hits: [row, other] }, { hits: [{ zo_n: "2" }] }, "unverified"],
+    [
+      "a query function reported an error",
+      { hits: [row, other], functionError: "vrl failed" },
+      { hits: [{ zo_n: 2 }] },
+      "unverified",
+    ],
     ["the count never arrived", { hits: [row, other] }, { hits: [] }, "unverified"],
     ["the count is not a number", { hits: [row, other] }, { hits: [{ zo_n: "x" }] }, "unverified"],
     [
@@ -229,10 +265,54 @@ describe("threatIntel.listTables", () => {
       const listed = threatIntel.listTables("org1");
       await vi.advanceTimersByTimeAsync(INTEL_READ_TIMEOUT_MS);
       await expect(listed).resolves.toEqual([
-        { name: "ioc_manual", docs: 3, createdAt: null, feed: null },
+        { name: "ioc_manual", docs: 3, createdAt: null, feed: null, feedUnknown: true },
       ]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("marks feed status unknown when the status request fails", async () => {
+    vi.mocked(streamService.nameList).mockResolvedValue({
+      data: { list: [{ name: "ioc_feed" }] },
+    } as never);
+    js.get_all_enrichment_table_statuses.mockRejectedValue(new Error("boom"));
+    const [table] = await threatIntel.listTables("org1");
+    expect(table).toMatchObject({ feed: null, feedUnknown: true });
+  });
+
+  it("knows a list is hand-kept once feed status says so", async () => {
+    vi.mocked(streamService.nameList).mockResolvedValue({
+      data: { list: [{ name: "ioc_manual" }, { name: "ioc_feed" }] },
+    } as never);
+    js.get_all_enrichment_table_statuses.mockResolvedValue({
+      data: { ioc_feed: [{ url: "https://f.example/x.csv", status: "completed", updated_at: 1 }] },
+    });
+    const [manual, feed] = await threatIntel.listTables("org1");
+    expect(manual).toMatchObject({ feed: null, feedUnknown: false });
+    expect(feed).toMatchObject({ feed: { url: "https://f.example/x.csv" }, feedUnknown: false });
+  });
+
+  it("gives up when the stream list stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(streamService.nameList).mockReturnValue(new Promise(() => {}) as never);
+      js.get_all_enrichment_table_statuses.mockResolvedValue({ data: {} });
+      const listed = threatIntel.listTables("org1");
+      const settled = expect(listed).rejects.toMatchObject({ name: "TimeoutError" });
+      await vi.advanceTimersByTimeAsync(INTEL_READ_TIMEOUT_MS);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting for the stream list when the caller aborts", async () => {
+    vi.mocked(streamService.nameList).mockReturnValue(new Promise(() => {}) as never);
+    js.get_all_enrichment_table_statuses.mockResolvedValue({ data: {} });
+    const ctrl = new AbortController();
+    const listed = threatIntel.listTables("org1", ctrl.signal);
+    ctrl.abort();
+    await expect(listed).rejects.toMatchObject({ name: "AbortError" });
   });
 });

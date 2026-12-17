@@ -139,6 +139,8 @@ const torExitsRead = {
   blank: 0,
   columns: ["indicator", "type", "severity", "confidence", "source", "description"],
   hasIndicatorColumn: true,
+  complete: true,
+  truncated: false,
 };
 
 let wrapper: VueWrapper | null = null;
@@ -169,7 +171,13 @@ beforeEach(() => {
     },
   ];
   vi.mocked(threatIntel.listTables).mockResolvedValue([
-    { name: "intel_tor_exits", docs: 2, createdAt: Date.now() - 86_400_000, feed: null },
+    {
+      name: "intel_tor_exits",
+      docs: 2,
+      createdAt: Date.now() - 86_400_000,
+      feed: null,
+      feedUnknown: false,
+    },
   ]);
   vi.mocked(threatIntel.readTable).mockResolvedValue(torExitsRead);
   vi.mocked(threatIntel.removeIndicator).mockResolvedValue({ removed: 1 } as never);
@@ -246,8 +254,20 @@ describe("SecurityIntel", () => {
 describe("SecurityIntel list loading", () => {
   it("shows the readable lists and flags an unreadable one instead of loading forever", async () => {
     vi.mocked(threatIntel.listTables).mockResolvedValue([
-      { name: "intel_tor_exits", docs: 2, createdAt: Date.now() - 86_400_000, feed: null },
-      { name: "ioc_stuck", docs: 9, createdAt: Date.now() - 86_400_000, feed: null },
+      {
+        name: "intel_tor_exits",
+        docs: 2,
+        createdAt: Date.now() - 86_400_000,
+        feed: null,
+        feedUnknown: false,
+      },
+      {
+        name: "ioc_stuck",
+        docs: 9,
+        createdAt: Date.now() - 86_400_000,
+        feed: null,
+        feedUnknown: false,
+      },
     ]);
     vi.mocked(threatIntel.readTable).mockImplementation(async (_org, table) => {
       if (table === "ioc_stuck") throw new DOMException("The search was aborted", "AbortError");
@@ -277,11 +297,80 @@ describe("SecurityIntel list loading", () => {
 });
 
 describe("SecurityIntel load lifecycle", () => {
-  it("drops the last sweep's matches for a list that could not be read", async () => {
-    vi.mocked(threatIntel.readTable).mockRejectedValue(
-      new DOMException("The search was aborted", "AbortError"),
-    );
+  const STUCK_IP = "203.0.113.66";
+  const stuck = indicator({ indicator: STUCK_IP, table: "ioc_stuck" });
+  const matchOf = (i: Indicator, hits: number): IndicatorMatch => ({
+    indicator: i,
+    sightings: [sighting("aws_cloudtrail", "sourceipaddress", hits)],
+    hits,
+    first: nowMicros() - 8 * HOUR_US,
+    last: nowMicros() - HOUR_US,
+  });
+  const twoLists = () =>
+    vi.mocked(threatIntel.listTables).mockResolvedValue([
+      { name: "intel_tor_exits", docs: 2, createdAt: null, feed: null, feedUnknown: false },
+      { name: "ioc_stuck", docs: 1, createdAt: null, feed: null, feedUnknown: false },
+    ]);
+  const dialogProp = (w: VueWrapper, name: string) => {
+    const attrs = w.findComponent({ name }).vm.$attrs;
+    return attrs["unwritable-tables"] ?? attrs.unwritableTables;
+  };
+
+  it("drops only the unread list's matches and keeps the readable list's", async () => {
+    twoLists();
+    matchesRef.value = [matchOf(attacker, 52), matchOf(stuck, 7)];
+    vi.mocked(threatIntel.readTable).mockImplementation(async (_org, table) => {
+      if (table === "ioc_stuck") throw new DOMException("The search was aborted", "AbortError");
+      return torExitsRead;
+    });
     const w = await mountView();
+    expect(rowOf(w, "security-intel-matches-table", ATTACKER_IP)?.text()).toContain("52");
+    expect(rowOf(w, "security-intel-matches-table", STUCK_IP)).toBeUndefined();
+    expect(w.find('[data-test="security-intel-stat-matched"]').text()).toMatch(/\D1$/);
+    expect(dialogProp(w, "SecurityIntelAddDialog")).toEqual(["ioc_stuck"]);
+  });
+
+  it("flags a list read only in part and keeps writes off it", async () => {
+    twoLists();
+    vi.mocked(threatIntel.readTable).mockImplementation(async (_org, table) =>
+      table === "ioc_stuck"
+        ? { ...torExitsRead, raw: [{}], indicators: [stuck], rowCount: 1, complete: false }
+        : torExitsRead,
+    );
+    const w = await mountView("/security/intel?tab=indicators");
+    expect(rowOf(w, "security-intel-indicators-table", STUCK_IP)).toBeDefined();
+    expect(w.find('[data-test="security-intel-incomplete-tables"]').text()).toContain("ioc_stuck");
+    expect(w.find('[data-test="security-intel-unread-tables"]').exists()).toBe(false);
+    expect(dialogProp(w, "SecurityIntelAddDialog")).toEqual(["ioc_stuck"]);
+  });
+
+  it("keeps a list whose feed status is unknown from being written", async () => {
+    vi.mocked(threatIntel.listTables).mockResolvedValue([
+      { name: "intel_tor_exits", docs: 2, createdAt: null, feed: null, feedUnknown: true },
+    ]);
+    confirmMock.mockResolvedValue(true);
+    const w = await mountView();
+    expect(dialogProp(w, "SecurityIntelAddDialog")).toEqual(["intel_tor_exits"]);
+    await rowOf(w, "security-intel-matches-table", ATTACKER_IP)!.trigger("click");
+    await flushPromises();
+    const remove = w.find('[data-test="security-intel-drawer-remove"]');
+    expect(remove.attributes("disabled")).toBeDefined();
+    await remove.trigger("click");
+    await flushPromises();
+    expect(threatIntel.removeIndicator).not.toHaveBeenCalled();
+  });
+
+  it("starts no sweep and shows no stale match when the refresh after a removal fails", async () => {
+    confirmMock.mockResolvedValue(true);
+    const w = await mountView();
+    expect(sweepRun).toHaveBeenCalledTimes(1);
+    vi.mocked(threatIntel.listTables).mockRejectedValue(new Error("streams unavailable"));
+    await rowOf(w, "security-intel-matches-table", ATTACKER_IP)!.trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-intel-drawer-remove"]').trigger("click");
+    await settle();
+    expect(threatIntel.removeIndicator).toHaveBeenCalled();
+    expect(sweepRun).toHaveBeenCalledTimes(1);
     expect(rowOf(w, "security-intel-matches-table", ATTACKER_IP)).toBeUndefined();
   });
 
