@@ -18,10 +18,10 @@
 
 use std::{collections::HashSet, future::Future};
 
-use config::meta::alerts::incident_links::{DetailLink, IncidentOverlay};
+use config::meta::alerts::incident_links::DetailLink;
 use infra::table::alert_incident_links::{self, IncidentSummary};
 use o2_enterprise::enterprise::alerts::incident_links::view::{
-    Listed, map_incident, more_beyond, other_end, place, relation_rank, service_of, visible,
+    Listed, map_incident, other_end, relation_rank, service_of, visible,
 };
 
 /// The newest incidents the map lists; the rest are counted.
@@ -42,38 +42,44 @@ pub async fn listed_in_window(
         let (rows, total) = alert_incident_links::active_between(org, window, OVERLAY_MAX).await?;
         return Ok(Listed { rows, total });
     };
-    let rows = collect_near(org, near, |after| async move {
-        let cursor = after
-            .as_ref()
-            .map(|(onset, id): &(i64, String)| (*onset, id.as_str()));
-        Ok(alert_incident_links::active_page(org, window, cursor, NEAR_PAGE).await?)
-    })
-    .await?;
+    let rows = collect_near(org, near, |after| page_after(org, window, after)).await?;
     Ok(Listed {
         total: rows.len() as u64,
         rows,
     })
 }
 
-/// Incidents on `nodes`, the links among them that `readable` allows, and the rest with why.
-/// `narrowed` is a request with an explicit `around`, whose listing has nothing beyond it.
-pub async fn overlay(
+/// The incidents of a subject's tab: the subject, those on `near`, and the newest active ones;
+/// `None` when the subject is not an ops incident of the org.
+pub async fn listed_with_subject(
     org: &str,
-    listed: Listed,
-    nodes: &HashSet<&str>,
-    readable: Option<&[String]>,
-    narrowed: bool,
-) -> anyhow::Result<IncidentOverlay> {
-    let more = more_beyond(&listed, narrowed);
-    let (incidents, not_on_graph) = place(&listed.rows, nodes);
-    let ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
-    let stored = alert_incident_links::among(org, &ids).await?;
-    Ok(IncidentOverlay {
-        incidents,
-        more,
-        links: visible(&stored, readable),
-        not_on_graph,
+    window: (i64, i64),
+    (subject, near): (&str, Option<&[String]>),
+) -> anyhow::Result<Option<Listed>> {
+    let found = alert_incident_links::ops_by_ids(org, &[subject.to_string()]).await?;
+    let Some(subject) = found.into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(near) = near else {
+        let newest = listed_in_window(org, window, None).await?;
+        return Ok(Some(merge_listed(subject, newest, Vec::new())));
+    };
+    let first = page_after(org, window, None).await?;
+    let on_near = collect_near(org, near, |after| {
+        let first = first.clone();
+        async move {
+            match after {
+                None => Ok(first),
+                after => page_after(org, window, after).await,
+            }
+        }
     })
+    .await?;
+    let newest = Listed {
+        total: first.len() as u64,
+        rows: first,
+    };
+    Ok(Some(merge_listed(subject, newest, on_near)))
 }
 
 /// The links of one incident with the incidents on their other end, for a viewer who may read
@@ -113,6 +119,32 @@ pub async fn detail_links(
         )
     });
     Ok(links)
+}
+
+async fn page_after(
+    org: &str,
+    window: (i64, i64),
+    after: Option<(i64, String)>,
+) -> anyhow::Result<Vec<IncidentSummary>> {
+    let cursor = after.as_ref().map(|(onset, id)| (*onset, id.as_str()));
+    Ok(alert_incident_links::active_page(org, window, cursor, NEAR_PAGE).await?)
+}
+
+fn merge_listed(subject: IncidentSummary, newest: Listed, on_near: Vec<IncidentSummary>) -> Listed {
+    let mut seen = HashSet::new();
+    let mut rows: Vec<IncidentSummary> = std::iter::once(subject)
+        .chain(newest.rows)
+        .chain(on_near)
+        .filter(|row| seen.insert(row.id.clone()))
+        .collect();
+    rows.sort_by(|a, b| {
+        (std::cmp::Reverse(a.first_alert_at), &a.id)
+            .cmp(&(std::cmp::Reverse(b.first_alert_at), &b.id))
+    });
+    Listed {
+        rows,
+        total: newest.total,
+    }
 }
 
 /// Pages from `fetch`, each after the last row of the one before, until the cap of incidents on

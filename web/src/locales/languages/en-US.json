@@ -14850,8 +14850,29 @@
         "reason": {
           "noService": "No service",
           "notInGraph": "Service not in the service graph",
+          "notDrawn": "Left off the map to keep it readable",
           "tabNoService": "This incident has no service, so it cannot be placed on the service graph.",
-          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window."
+          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window.",
+          "tabNotDrawn": "The map left out what this incident sits on, to keep it readable."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Managed database"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instance",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "Failing",
+            "warning": "Warning",
+            "ok": "Healthy",
+            "unknown": "State unknown"
+          },
+          "suspect": "Suspect: unhealthy, with no alert of its own",
+          "namedBy": "Named by"
         },
         "nodeIncidents": "Incidents",
         "nodeIncidentsEmpty": "No incidents on this service in the window.",
@@ -14860,6 +14881,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Untitled incident",
         "more": "{count} more incident is not shown. | {count} more incidents are not shown.",
+        "degraded": "Part of this map may be missing: some of its data could not be read or was left out.",
         "neighbourhoodMissing": "Dependencies with no traffic in this window couldn't be loaded, so they aren't shown.",
         "relation": {
           "causedBy": "Likely caused by",
@@ -20197,7 +20219,9 @@
         "rpc": "RPC",
         "agent": "Agents",
         "tool": "Tools",
-        "model": "Models"
+        "model": "Models",
+        "host": "Hosts",
+        "managed_db": "Managed databases"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",

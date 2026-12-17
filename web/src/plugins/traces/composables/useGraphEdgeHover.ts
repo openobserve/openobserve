@@ -13,12 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { NETWORK_EDGE_WIDTH } from "@/utils/traces/convertTraceData";
+import {
+  INFRA_ARROW_SIZE,
+  INFRA_EDGE_WIDTH,
+  NETWORK_EDGE_WIDTH,
+} from "@/utils/traces/convertTraceData";
 
 interface HoverEdge {
   from: string | null;
   to: string;
   total_requests?: number;
+  edge_kind?: string;
 }
 
 const NONE_APPLIED = Symbol("none");
@@ -50,9 +55,10 @@ export function hoverLinks(
       target: edge.to,
       // Keeps the native edge tooltip off after the merge.
       tooltip: { show: false },
+      ...(edge.edge_kind ? { symbolSize: [0, INFRA_ARROW_SIZE] } : {}),
       lineStyle: {
-        width: NETWORK_EDGE_WIDTH,
-        type: isAdj ? "dashed" : "solid",
+        width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
+        type: isAdj && !edge.edge_kind ? "dashed" : "solid",
         opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : restOpacity(edge),
       },
     };

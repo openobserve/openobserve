@@ -15,15 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OContent
-    v-if="!subject.service"
-    as="p"
-    class="text-text-secondary pt-2 text-sm"
-    data-test="incident-service-map-no-service"
-  >
-    {{ t("alerts.incidents.map.reason.tabNoService") }}
-  </OContent>
-  <div v-else class="flex min-h-0 flex-1 flex-col gap-2" data-test="incident-service-map">
+  <div class="flex min-h-0 flex-1 flex-col gap-2" data-test="incident-service-map">
     <OContent class="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-2">
       <DateTime
         auto-apply

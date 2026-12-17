@@ -230,6 +230,12 @@ pub const INFER_SELF_KEY: &str = "infer_self_key";
 pub const INFER_SELF_PORT: &str = "infer_self_port";
 pub const INFER_SELF_IP: &str = "infer_self_ip";
 
+/// `infer_service_type` values.
+pub const INFER_TYPE_DATABASE: &str = "database";
+pub const INFER_TYPE_QUEUE: &str = "queue";
+pub const INFER_TYPE_RPC: &str = "rpc";
+pub const INFER_TYPE_EXTERNAL: &str = "external";
+
 /// Every derived identity column; they are keys, so a user-defined schema always keeps them.
 pub const ALL_INFER_FIELDS: [&str; 9] = [
     INFER_SERVICE_NAME,
