@@ -24,7 +24,6 @@ use std::{
 
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::Request,
     get_config,
     meta::{
         cluster::{NodeInfo, RoleGroup},
@@ -43,7 +42,6 @@ use infra::{
     runtime::DATAFUSION_RUNTIME,
 };
 use itertools::Itertools;
-use parking_lot::Mutex;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -53,9 +51,8 @@ use crate::{
         context::{SearchContextBuilder, register_table},
         memory_pool::get_peak_memory_from_ctx,
         optimizer::create_physical_plan,
-        physical_optimizer::context::{
-            PhysicalOptimizerContext, RemoteScanContext, StreamingAggregationContext,
-        },
+        physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
+        request::Request,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
@@ -167,7 +164,6 @@ async fn run_datafusion(
     let cfg = get_config();
     let log = leader.log;
 
-    let is_complete_cache_hit = Arc::new(Mutex::new(false));
     let ctx = SearchContextBuilder::new()
         .target_partitions(cfg.limit.cpu_num)
         .add_context(PhysicalOptimizerContext::RemoteScan(RemoteScanContext {
@@ -177,7 +173,7 @@ async fn run_datafusion(
             is_leader: scan.is_leader,
         }))
         .add_context(PhysicalOptimizerContext::StreamingAggregation(
-            StreamingAggregationContext::new(&req, is_complete_cache_hit.clone()).await?,
+            req.streaming_aggs.clone(),
         ))
         .add_context(PhysicalOptimizerContext::AggregateTopk)
         .build(&req, &sql)
@@ -200,11 +196,11 @@ async fn run_datafusion(
             config::meta::plan::generate_plan_string(trace_id, physical_plan.as_ref())
         );
     }
-    let aggs_cache_ratio = if *is_complete_cache_hit.lock() {
-        100
-    } else {
-        0
-    };
+    let complete_hit = req
+        .streaming_aggs
+        .as_ref()
+        .is_some_and(|slice| slice.is_complete_hit());
+    let aggs_cache_ratio = if complete_hit { 100 } else { 0 };
 
     let start = Instant::now();
     let ret = collect(physical_plan.clone(), ctx.task_ctx()).await;

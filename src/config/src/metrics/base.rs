@@ -1839,19 +1839,6 @@ pub static PIPELINE_EXEC_BATCH_SIZE: Lazy<HistogramVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
-pub static QUERY_AGGREGATION_CACHE_ITEMS: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_items",
-            "Total number of aggregation cache items",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
 // metrics for tantivy result cache
 pub static TANTIVY_RESULT_CACHE_MEMORY_USAGE: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
@@ -1910,19 +1897,6 @@ pub static TANTIVY_RESULT_CACHE_REREAD_MISS_TOTAL: Lazy<IntCounterVec> = Lazy::n
         Opts::new(
             "tantivy_result_cache_reread_miss_total",
             "Total number of misses of tantivy result cache on keys it evicted earlier",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
-pub static QUERY_AGGREGATION_CACHE_BYTES: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_bytes",
-            "Total number of aggregation cache bytes",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -3900,12 +3874,6 @@ pub(crate) fn register(registry: &Registry) {
     registry
         .register(Box::new(PIPELINE_EXEC_BATCH_SIZE.clone()))
         .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_ITEMS.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_BYTES.clone()))
-        .expect("Metric registered");
 
     // metrics for tantivy result cache
     registry
@@ -4295,8 +4263,6 @@ mod tests {
         let _ = QUERY_PARQUET_METADATA_CACHE_GC_TIME.clone();
         let _ = QUERY_DISK_CACHE_HIT_COUNT.clone();
         let _ = QUERY_DISK_CACHE_MISS_COUNT.clone();
-        let _ = QUERY_AGGREGATION_CACHE_ITEMS.clone();
-        let _ = QUERY_AGGREGATION_CACHE_BYTES.clone();
     }
 
     #[test]

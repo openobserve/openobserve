@@ -209,9 +209,11 @@ async fn merge_partition(
         let mut merger = AggregateStream::new(&aggregate)?;
         while let Some(batch) = input.next().await.transpose()? {
             input_rows += batch.num_rows();
-            let start = Instant::now();
-            merger.aggregate_batch(batch)?;
-            merge_time += start.elapsed();
+            if batch.num_rows() > 0 {
+                let start = Instant::now();
+                merger.aggregate_batch(batch)?;
+                merge_time += start.elapsed();
+            }
         }
 
         // An empty input merges to nothing, not to one row of initial states.
@@ -259,6 +261,7 @@ mod tests {
         common::{ScalarValue, tree_node::TreeNode},
         config::ConfigOptions,
         datasource::{MemTable, memory::MemorySourceConfig},
+        logical_expr::Aggregate,
         physical_optimizer::sanity_checker::check_plan_tree_sanity,
         physical_plan::{
             ChildrenPropertiesMode, ReplaceChildrenOptions, aggregates::AggregateMode, collect,
@@ -337,7 +340,20 @@ mod tests {
             vec![input],
             ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
         )?;
-        Ok(sorted_result(&collect(plan, ctx.task_ctx()).await?))
+        let batches = collect(plan, ctx.task_ctx()).await?;
+
+        // The query plan projects the grouping-set id away above the Final aggregate.
+        let batches = batches
+            .iter()
+            .map(|batch| {
+                let schema = batch.schema();
+                let keep = (0..batch.num_columns())
+                    .filter(|&i| schema.field(i).name() != Aggregate::INTERNAL_GROUPING_ID)
+                    .collect::<Vec<_>>();
+                batch.project(&keep)
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(sorted_result(&batches))
     }
 
     fn ipc_round_trip(schema: &Arc<Schema>, batches: &[RecordBatch]) -> Result<Vec<RecordBatch>> {
@@ -394,13 +410,14 @@ mod tests {
                 vec![vec![batch.slice(0, 3)], vec![batch.slice(3, 5)]],
             )?),
         )?;
-        for grouped in [false, true] {
-            let query = if grouped {
-                "SELECT g, COUNT(*), COUNT(v), SUM(v), AVG(v), MIN(v), MAX(v), COUNT(DISTINCT v), SUM(v) FILTER (WHERE v > 4) FROM t GROUP BY g"
+        let aggs = "COUNT(*), COUNT(v), SUM(v), AVG(v), MIN(v), MAX(v), COUNT(DISTINCT v), SUM(v) FILTER (WHERE v > 4)";
+        for group_by in ["", "GROUP BY g", "GROUP BY ROLLUP(g)"] {
+            let query = if group_by.is_empty() {
+                format!("SELECT {aggs} FROM t")
             } else {
-                "SELECT COUNT(*), COUNT(v), SUM(v), AVG(v), MIN(v), MAX(v), COUNT(DISTINCT v), SUM(v) FILTER (WHERE v > 4) FROM t"
+                format!("SELECT g, {aggs} FROM t {group_by}")
             };
-            let plan = ctx.sql(query).await?.create_physical_plan().await?;
+            let plan = ctx.sql(&query).await?.create_physical_plan().await?;
             let expected = sorted_result(&collect(plan.clone(), ctx.task_ctx()).await?);
             let final_agg = find_aggregate(&plan, false);
             let partial = find_aggregate(final_agg.input(), true);
@@ -413,8 +430,7 @@ mod tests {
                 };
                 let states = collect(input, ctx.task_ctx()).await?;
                 for cached_prefix in [0, 1, states.len()] {
-                    let label =
-                        format!("grouped={grouped}, reduced={reduced}, prefix={cached_prefix}");
+                    let label = format!("{group_by:?}, reduced={reduced}, prefix={cached_prefix}");
                     let window = merge(&ctx, &final_agg, states[..cached_prefix].to_vec()).await?;
                     let mut replay = ipc_round_trip(&state_schema, &window)?;
                     replay.extend(states[cached_prefix..].iter().cloned());

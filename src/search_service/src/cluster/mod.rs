@@ -22,7 +22,6 @@ use std::{sync::Arc, time::Instant};
 use arrow::array::RecordBatch;
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::Request,
     get_config, ider,
     meta::{
         search,
@@ -41,6 +40,7 @@ use usage_reporting::report_request_usage_stats;
 
 use crate::{
     LeaderInfo, QueryTracker, SEARCH_SERVER,
+    datafusion::{physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request},
     input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
@@ -87,21 +87,13 @@ impl Target {
     }
 }
 
-/// The streaming aggregation a partition search belongs to; only the engine sets it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct StreamingAggs<'a> {
-    pub(crate) id: &'a str,
-    /// The caller drops this slice's output, so a cache hit reads nothing.
-    pub(crate) slice_only: bool,
-}
-
 /// Leads one search of `req` for `input` and writes its usage row when `input` asks for one.
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
     input: &SearchInput,
     trace_id: &str,
     req: &search::Request,
-    streaming: Option<StreamingAggs<'_>>,
+    streaming: Option<StreamingAggsSlice>,
 ) -> Result<search::Response, Error> {
     let start = Instant::now();
     let started_at = now_micros();
@@ -113,7 +105,10 @@ pub(crate) async fn search(
     partition::aggregate::check_streaming_redaction(
         &input.org_id,
         input.stream_type,
-        request.streaming_id.as_deref(),
+        request
+            .streaming_aggs
+            .as_ref()
+            .map(|slice| slice.state.as_ref()),
         &sql.stream_names,
         &request.raw_streams,
     )?;
@@ -262,7 +257,7 @@ async fn build_request(
     trace_id: &str,
     req: &search::Request,
     query: &SearchQuery,
-    streaming: Option<StreamingAggs<'_>>,
+    streaming: Option<StreamingAggsSlice>,
 ) -> Result<Request, Error> {
     let mut request = Request::new(
         trace_id.to_string(),
@@ -275,10 +270,7 @@ async fn build_request(
         req.query.histogram_interval,
         input.cache == CacheMode::Refresh,
     );
-    if let Some(streaming) = streaming {
-        request.set_streaming_output(true, Some(streaming.id.to_string()));
-        request.streaming_slice_only = streaming.slice_only;
-    }
+    request.streaming_aggs = streaming;
     request.set_local_mode(req.local_mode);
     request.set_use_cache(input.cache == CacheMode::Use);
     request.set_use_index(req.use_index);
@@ -299,10 +291,6 @@ async fn build_request(
         }
     };
     request.set_raw_streams(raw_streams);
-    partition::aggregate::check_streaming_owner(
-        request.streaming_id.as_deref(),
-        input.user_id.as_deref(),
-    )?;
 
     // The reader is task-local, and the plan runs again in tasks spawned on the datafusion runtime.
     request.mark_protected_reader();

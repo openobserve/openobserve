@@ -761,13 +761,23 @@ pub async fn merge_with_change(
                     if need_new_version
                         && let Some(start_dt) = start_dt.filter(|start_dt| *start_dt > 0)
                     {
+                        // Latest is the version with the greatest start, so a back-filled change
+                        // must start after the current latest or readers keep the narrower type.
+                        let latest_start =
+                            unwrap_stream_start_dt(latest_schema).unwrap_or_default();
+                        let start_dt = if start_dt > latest_start {
+                            start_dt
+                        } else {
+                            now_micros().max(latest_start.saturating_add(1))
+                        };
                         // update old version end_dt
                         let mut metadata = latest_schema.metadata().clone();
                         metadata.insert("end_dt".to_string(), start_dt.to_string());
                         let prev_schema = vec![latest_schema.clone().with_metadata(metadata)];
                         let mut new_metadata = latest_schema.metadata().clone();
                         new_metadata.insert("start_dt".to_string(), start_dt.to_string());
-                        let new_schema = vec![final_schema.clone().with_metadata(new_metadata)];
+                        let final_schema = final_schema.with_metadata(new_metadata);
+                        let new_schema = vec![final_schema.clone()];
                         tx.send(Some((
                             final_schema,
                             field_datatype_delta,

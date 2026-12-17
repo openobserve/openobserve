@@ -18,7 +18,6 @@ use std::sync::Arc;
 use async_recursion::async_recursion;
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::Request,
     get_config,
     meta::{
         cluster::{IntoArcVec, Node, Role, RoleGroup},
@@ -50,6 +49,7 @@ use crate::{
             CLUSTER_LEADER, RemoteScan, execute, has_empty_schema, resolve_timeout, role_group,
         },
     },
+    datafusion::request::Request,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
     work_group::{QueryGauge, acquire_work_group_lock},

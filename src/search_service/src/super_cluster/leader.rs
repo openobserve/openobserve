@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use async_recursion::async_recursion;
-use config::{cluster::LOCAL_NODE, datafusion::request::Request};
+use config::cluster::LOCAL_NODE;
 use infra::errors::{Error, ErrorCodes, Result};
 use o2_enterprise::enterprise::{search::WorkGroup, super_cluster::search::get_cluster_nodes};
 
@@ -29,6 +29,7 @@ use crate::{
             role_group,
         },
     },
+    datafusion::request::Request,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
     work_group::QueryGauge,

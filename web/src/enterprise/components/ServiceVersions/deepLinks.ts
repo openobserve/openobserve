@@ -32,7 +32,7 @@ export function traceEvidence(
   if (!where || !endpoint.source_stream || !bounded(arm)) return undefined;
   if (slow && !Number.isFinite(endpoint.baseline_p95_us)) return undefined;
   const query = `${versionScope(service, arm, where)} AND operation_name = '${literal(endpoint.operation)}' AND ${slow ? `duration > ${endpoint.baseline_p95_us}` : "span_status = 'ERROR'"}`;
-  return link("/web/traces", {
+  return link("/traces", {
     org_identifier: org,
     tab: "spans",
     stream: endpoint.source_stream,
@@ -50,7 +50,7 @@ export function serviceErrors(
 ) {
   if (!where || !stream || !bounded(arm)) return undefined;
   const query = `${versionScope(service, arm, where)} AND span_status = 'ERROR'`;
-  return link("/web/traces", {
+  return link("/traces", {
     org_identifier: org,
     tab: "spans",
     stream,
@@ -62,7 +62,7 @@ export function serviceErrors(
 export function rumEvidence(org: string, service: string, arm: CompareArm, error: ErrorEvidence) {
   if (!error.error_type || error.error_message === undefined || !bounded(arm)) return undefined;
   const query = `service = '${literal(service)}' AND version = '${literal(arm.version)}' AND type = 'error' AND error_type = '${literal(error.error_type)}' AND error_message = '${literal(error.error_message)}'`;
-  return link("/web/rum/sessions", {
+  return link("/rum/sessions", {
     org_identifier: org,
     from: arm.start_time,
     to: arm.end_time,
@@ -71,7 +71,7 @@ export function rumEvidence(org: string, service: string, arm: CompareArm, error
 }
 export function errorDetails(org: string, error: ErrorEvidence) {
   return error.sample_error_id && error.sample_ts !== undefined
-    ? link(`/web/rum/errors/view/${encodeURIComponent(error.sample_error_id)}`, {
+    ? link(`/rum/errors/view/${encodeURIComponent(error.sample_error_id)}`, {
         org_identifier: org,
         timestamp: error.sample_ts,
       })
@@ -86,7 +86,7 @@ export function rumPageSessions(org: string, service: string, arm: CompareArm, p
     .join("/");
   const pattern = `^[A-Za-z][A-Za-z0-9+.-]*://[^/]*${path === "/" ? "" : path}/?([?#].*)?$`;
   const query = `service = '${literal(service)}' AND version = '${literal(arm.version)}' AND re_match(view_url, '${literal(pattern)}')`;
-  return link("/web/rum/sessions", {
+  return link("/rum/sessions", {
     org_identifier: org,
     from: arm.start_time,
     to: arm.end_time,

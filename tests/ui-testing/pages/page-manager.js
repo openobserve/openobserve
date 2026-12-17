@@ -12,6 +12,7 @@ import DashboardVariablesScoped from "./dashboardPages/dashboard-variables-scope
 import DashboardQueryVariable from "./dashboardPages/dashboard-query-variable.js";
 import DashboardAutoRun from "./dashboardPages/dashboard-auto-run.js";
 import DashboardLivePreview from "./dashboardPages/dashboard-live-preview.js";
+import DashboardPanelDataView from "./dashboardPages/dashboard-panel-data-view.js";
 import ChartTypeSelector from "./dashboardPages/dashboard-chart";
 import DashboardSqlAutocomplete from "./dashboardPages/dashboard-sql-autocomplete";
 import DashboardPromQLEditor from "./dashboardPages/dashboard-promql-editor";
@@ -239,6 +240,7 @@ class PageManager {
     this.dashboardQueryVariable = new DashboardQueryVariable(page);
     this.dashboardAutoRun = new DashboardAutoRun(page);
     this.dashboardLivePreview = new DashboardLivePreview(page);
+    this.dashboardPanelDataView = new DashboardPanelDataView(page);
     this.chartTypeSelector = new ChartTypeSelector(page);
     this.dashboardSqlAutocomplete = new DashboardSqlAutocomplete(page);
     this.dashboardPromQLEditor = new DashboardPromQLEditor(page);
