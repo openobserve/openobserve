@@ -49,6 +49,7 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct SearchResult {
     pub batches: Vec<RecordBatch>,
+    /// Sizes in bytes; the response reports them in MB.
     pub scan_stats: search::ScanStats,
     pub wait_in_queue: usize,
     /// Empty unless the result is partial.

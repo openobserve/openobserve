@@ -130,7 +130,6 @@ pub async fn search(
         }
     };
     let mut res = res?;
-    res.scan_stats.format_to_mb();
 
     log::info!(
         "[trace_id {trace_id}] flight->search: search finished, total: {} ms, file list: {} ms, wait in queue: {} ms",

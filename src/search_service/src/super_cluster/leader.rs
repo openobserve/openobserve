@@ -138,7 +138,6 @@ pub async fn search(
     drop(gauge);
 
     let mut res = res?;
-    res.scan_stats.format_to_mb();
     log::info!("[trace_id {trace_id}] super cluster leader: search finished");
     res.wait_in_queue = res.scan_stats.wait_in_queue as usize;
     Ok(res)
