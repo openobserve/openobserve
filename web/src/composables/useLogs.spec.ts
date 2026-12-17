@@ -419,6 +419,18 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.freeTextScan).toEqual({});
     });
 
+    it("opens the stream with an empty editor when the link's query cannot be decoded", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: "!!!not-base64!!!",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+    });
+
     it("restores the Drill down filter set from drilldown_dims and clears it when the link has none", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       wrapper.vm.router.currentRoute.value.query = {

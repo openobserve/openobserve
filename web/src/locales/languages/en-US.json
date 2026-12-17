@@ -2039,6 +2039,7 @@
     "autoRunSearchAroundActive": "Showing records around a line: run the query to return to results",
     "autoRunStaleTooltip": "Run the query to update results",
     "searchCancelledNotice": "Search cancelled.",
+    "invalidQueryInLink": "The query in this link could not be read, so the search opened without it.",
     "linePermalink": {
       "disabledFunction": "Turn off the function to link a single line",
       "disabledTimestampRewrite": "This query rewrites the timestamp",
