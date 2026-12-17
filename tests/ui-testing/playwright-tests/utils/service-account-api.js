@@ -45,7 +45,27 @@ async function statusAsServiceAccount(email, token) {
     return withApi({ Authorization: `Basic ${basic}` }, async (ctx) => (await ctx.get(`${apiBase()}/users`)).status());
 }
 
+// Seeds accounts via the API and deletes exactly those it created, newest first.
+function createServiceAccountTracker() {
+    let created = [];
+    return {
+        async seed() {
+            const email = uniqueServiceAccountEmail();
+            created.push(email);
+            const token = await createServiceAccountViaApi(email);
+            return { email, token };
+        },
+        async cleanup() {
+            for (const email of [...created].reverse()) {
+                await deleteServiceAccountViaApi(email).catch(() => {});
+            }
+            created = [];
+        },
+    };
+}
+
 module.exports = {
+    createServiceAccountTracker,
     uniqueServiceAccountEmail,
     createServiceAccountViaApi,
     listServiceAccountEmails,

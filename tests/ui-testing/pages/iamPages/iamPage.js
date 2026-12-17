@@ -389,6 +389,13 @@ export class IamPage {
 
 
 
+    async openServiceAccountRow(emailName) {
+        await this.gotoIamPage();
+        await this.iamPageServiceAccountsTab();
+        await this.searchServiceAccount(emailName);
+        await this.verifyServiceAccountInList(emailName);
+    }
+
     async confirmDeleteServiceAccount(emailName) {
         const deleteResp = this.page.waitForResponse(
             (r) => r.request().method() === 'DELETE' && r.url().includes(`/service_accounts/${emailName}`)

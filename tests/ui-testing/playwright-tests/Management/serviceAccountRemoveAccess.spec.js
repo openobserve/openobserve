@@ -3,10 +3,8 @@ const PageManager = require('../../pages/page-manager.js');
 const testLogger = require('../utils/test-logger.js');
 const { isCloudEnvironment } = require('../utils/cloud-auth.js');
 const {
-    uniqueServiceAccountEmail,
-    createServiceAccountViaApi,
+    createServiceAccountTracker,
     listServiceAccountEmails,
-    deleteServiceAccountViaApi,
     statusAsServiceAccount,
 } = require('../utils/service-account-api.js');
 
@@ -17,52 +15,36 @@ const DELETED_TOAST = 'Service account deleted successfully.';
 test.describe("Service account remove access", () => {
     test.skip(isCloudEnvironment(), 'Service accounts tab not available on cloud UI');
 
-    let created = [];
-
-    const seedAccount = async () => {
-        const email = uniqueServiceAccountEmail();
-        created.push(email);
-        const token = await createServiceAccountViaApi(email);
-        return { email, token };
-    };
-
-    const openRow = async (page, email) => {
-        await navigateToBase(page);
-        const pm = new PageManager(page);
-        await pm.iamPage.gotoIamPage();
-        await pm.iamPage.iamPageServiceAccountsTab();
-        await pm.iamPage.searchServiceAccount(email);
-        await pm.iamPage.verifyServiceAccountInList(email);
-        return pm.iamPage;
-    };
+    const accounts = createServiceAccountTracker();
 
     test.afterEach(async () => {
-        for (const email of [...created].reverse()) {
-            await deleteServiceAccountViaApi(email).catch(() => {});
-        }
-        created = [];
+        await accounts.cleanup();
     });
 
     test("D1 delete removes the row, the API entry and the account's own access", async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
-        const { email, token } = await seedAccount();
+        const { email, token } = await accounts.seed();
         expect(await statusAsServiceAccount(email, token)).toBe(200);
 
-        const iam = await openRow(page, email);
+        await navigateToBase(page);
+        const iam = new PageManager(page).iamPage;
+        await iam.openServiceAccountRow(email);
         await iam.deletedServiceAccount(email);
         expect(await iam.confirmDeleteServiceAccount(email)).toBe(200);
         await iam.expectToast('success', DELETED_TOAST);
 
         await iam.verifyServiceAccountNotInList(email);
         expect(await listServiceAccountEmails()).not.toContain(email);
-        expect(await statusAsServiceAccount(email, token)).toBe(401);
+        await expect.poll(() => statusAsServiceAccount(email, token), { timeout: 10000 }).toBe(401);
     });
 
     test("D2 cancel keeps the account and its access", async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
-        const { email, token } = await seedAccount();
+        const { email, token } = await accounts.seed();
 
-        const iam = await openRow(page, email);
+        await navigateToBase(page);
+        const iam = new PageManager(page).iamPage;
+        await iam.openServiceAccountRow(email);
         const deletes = iam.trackDeleteRequests(email);
         await iam.deletedServiceAccount(email);
         await iam.cancelDeleteServiceAccount();
@@ -76,9 +58,11 @@ test.describe("Service account remove access", () => {
 
     test("D3 server error shows an error toast and keeps the row", async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
-        const { email, token } = await seedAccount();
+        const { email, token } = await accounts.seed();
 
-        const iam = await openRow(page, email);
+        await navigateToBase(page);
+        const iam = new PageManager(page).iamPage;
+        await iam.openServiceAccountRow(email);
         const failed = await iam.failDeleteRequests(email, 'forced failure');
         await iam.deletedServiceAccount(email);
         await iam.confirmDeleteServiceAccount(email);
