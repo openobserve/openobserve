@@ -989,6 +989,49 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     expect(w.html()).not.toContain("***");
   });
 
+  it("hides Connect, Reconnect and Disconnect from a caller who may only view the toolset", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    const w = (wrapper = await mountForm({ mode: "view", editId: "ts_1" }));
+    expect(connectedAs(w).text()).toBe("Connected as bot@example.com");
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-disconnect"]').exists()).toBe(false);
+    wrapper.unmount();
+
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: NOT_CONNECTED } as never);
+    const v = (wrapper = await mountForm({ mode: "view", editId: "ts_1" }));
+    expect(v.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+    expect(v.find('[data-test="ai-toolset-oauth-connect"]').exists()).toBe(false);
+  });
+
+  it("names the Toolsets permission after a 403 on Connect, not the app settings", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: NOT_CONNECTED } as never);
+    const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { href: "" } };
+    vi.spyOn(window, "open").mockReturnValue(popup as never);
+    vi.mocked(aiToolsets.oauthStart).mockRejectedValue({ response: { status: 403 } });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-oauth-connect"]').trigger("click");
+    await settle();
+    expect(popup.close).toHaveBeenCalled();
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain("Toolsets permission");
+    expect(w.emitted("forbidden")).toHaveLength(1);
+    expect(toast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: en.aiToolset.oauth.startFailed }),
+    );
+  });
+
+  it("names the Toolsets permission after a 403 on Disconnect", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    vi.mocked(aiToolsets.oauthDisconnect).mockRejectedValue({ response: { status: 403 } });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain("Toolsets permission");
+    expect(w.emitted("forbidden")).toHaveLength(1);
+    expect(toast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: en.aiToolset.oauth.disconnectFailed }),
+    );
+  });
+
   it("keeps the connection through an edit: the save carries no server-owned field", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
     const w = (wrapper = await mountForm({ editId: "ts_1" }));

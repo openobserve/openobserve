@@ -187,6 +187,23 @@ describe("useToolsetOAuthConnect", () => {
     expect(lastToast()).toMatchObject({ variant: "error" });
   });
 
+  it.each([
+    ["start", () => vi.mocked(aiToolsets.oauthStart)],
+    ["exchange", () => vi.mocked(aiToolsets.oauthExchange)],
+  ])("hands a 403 on %s to onForbidden, not the settings toast", async (step, call) => {
+    call().mockRejectedValue({ response: { status: 403 } });
+    options.onForbidden = vi.fn();
+    await openPopup();
+    if (step === "exchange") {
+      post(callback);
+      await flushPromises();
+    }
+    expect(options.onForbidden).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
+    expect(popup.close).toHaveBeenCalled();
+    expect(wrapper?.vm.connecting).toBe(false);
+  });
+
   it("does nothing without a saved toolset, and reports a blocked popup", async () => {
     options.toolsetId = () => undefined;
     wrapper = mountHost();

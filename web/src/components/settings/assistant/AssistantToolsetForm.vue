@@ -306,6 +306,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :connection="connection"
                       :reconnect-required="reconnectRequired"
                       :connecting="oauthConnect.connecting.value"
+                      :can-manage="!readOnly"
                       :can-connect="canConnect"
                       :blocked-reason="connectBlockedReason"
                       @connect="oauthConnect.open"
@@ -817,6 +818,7 @@ const oauthConnect = useToolsetOAuthConnect({
   storedAuthorizeUrl: () => loaded.value?.mcp.auth.authorize_url,
   sharedApp: () => !!loaded.value && usesSharedApp(loaded.value.mcp.auth),
   onConnected: reloadToolset,
+  onForbidden: () => void refuseWrite(),
 });
 const disconnecting = ref(false);
 const canConnect = computed(
@@ -1310,9 +1312,10 @@ async function disconnect() {
   try {
     await aiToolsetsService.oauthDisconnect(org, props.editId);
     toast({ variant: "success", message: t("aiToolset.oauth.disconnectedToast") });
-  } catch {
-    toast({ variant: "error", message: t("aiToolset.oauth.disconnectFailed") });
+  } catch (err) {
     disconnecting.value = false;
+    if ((err as { response?: { status?: number } })?.response?.status === 403) await refuseWrite();
+    else toast({ variant: "error", message: t("aiToolset.oauth.disconnectFailed") });
     return;
   }
   try {
@@ -1427,8 +1430,7 @@ function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
 async function showSaveError(err: unknown, values: ToolsetFormValues) {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } })?.response;
   if (res?.status === 403) {
-    await showFormError(t("assistant.toolsets.viewOnly"));
-    emit("forbidden");
+    await refuseWrite();
     return;
   }
   if (res?.data?.error_code === "destination_changed") {
@@ -1450,6 +1452,12 @@ async function showSaveError(err: unknown, values: ToolsetFormValues) {
   await showFormError(
     known ? t(known) : message ? raw(message) : t("assistant.toolsets.form.saveFailed"),
   );
+}
+
+/** A 403 is already toasted by the transport; the grant is gone, so the form turns read-only. */
+async function refuseWrite() {
+  await showFormError(t("assistant.toolsets.viewOnly"));
+  emit("forbidden");
 }
 
 /** Save sits at the bottom of a long form, so the banner at its top is brought into view. */

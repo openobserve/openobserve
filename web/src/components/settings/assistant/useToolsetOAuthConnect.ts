@@ -53,7 +53,12 @@ export interface UseToolsetOAuthConnectOptions {
   sharedApp?: () => boolean;
   /** Runs after the exchange, to reload the toolset. */
   onConnected: () => void | Promise<void>;
+  /** Takes a 403 instead of the failure toast, which would blame the app's settings. */
+  onForbidden?: () => void;
 }
+
+const forbidden = (err: unknown): boolean =>
+  (err as { response?: { status?: number } })?.response?.status === 403;
 
 export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
   const { t } = useI18nTyped();
@@ -104,9 +109,10 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
     connecting.value = true;
     try {
       await aiToolsets.oauthExchange(org, id, { code: callback.code, state: callback.state });
-    } catch {
-      toast({ variant: "error", message: t("aiToolset.oauth.exchangeFailed") });
+    } catch (err) {
       connecting.value = false;
+      if (forbidden(err) && options.onForbidden) options.onForbidden();
+      else toast({ variant: "error", message: t("aiToolset.oauth.exchangeFailed") });
       return;
     }
     toast({ variant: "success", message: t("aiToolset.oauth.connectedToast") });
@@ -159,6 +165,10 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
       popup.focus();
     } catch (err) {
       release(true);
+      if (forbidden(err) && options.onForbidden) {
+        options.onForbidden();
+        return;
+      }
       const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
       const key =
         code === "not_set_up"

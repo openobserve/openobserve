@@ -49,8 +49,8 @@ use o2_enterprise::enterprise::{
             oauth_code::{self, CodeError},
             push::{agent_names, normalize_tool_name, rename_needed},
             shared_app::{
-                self, AvailableSharedApps, SharedAppError, SharedAppInput, SharedAppView,
-                SharedAppsSettings, SharedAppsView, ToolsetRefusal,
+                self, SharedAppError, SharedAppInput, SharedAppsSettings, SharedAppsView,
+                ToolsetRefusal,
             },
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
@@ -1252,7 +1252,7 @@ pub async fn resync(
 // OAuth authorization code
 // ---------------------------------------------------------------------------
 
-/// `POST .../oauth/start`: where to send the admin's browser to authorize the vendor app.
+/// `POST .../oauth/start`: where to send the caller's browser to authorize the vendor app.
 #[derive(Debug, Serialize)]
 pub struct OAuthStartResponse {
     pub authorize_url: String,
@@ -1286,8 +1286,8 @@ pub async fn oauth_start(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
-        return error::permission_denied("Only organization administrators can connect a toolset");
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
     }
     match oauth_code::start(&org_id, &user_email.user_id, &id).await {
         Ok(authorize_url) => Json(OAuthStartResponse { authorize_url }).into_response(),
@@ -1300,8 +1300,8 @@ pub async fn oauth_exchange(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<OAuthExchangeRequest>,
 ) -> Response {
-    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
-        return error::permission_denied("Only organization administrators can connect a toolset");
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
     }
     let done =
         oauth_code::exchange(&org_id, &user_email.user_id, &id, &body.code, &body.state).await;
@@ -1315,8 +1315,8 @@ pub async fn oauth_disconnect(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
-        return error::permission_denied("Only organization administrators can connect a toolset");
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
     }
     match oauth_code::disconnect(&org_id, &id).await {
         Ok(()) => Json(OAuthDisconnectResponse {}).into_response(),
@@ -3977,6 +3977,13 @@ mod tests {
     }
 
     #[test]
+    fn test_a_non_admin_with_update_on_the_toolset_passes_the_connect_gate_with_rbac_on() {
+        // The OAuth routes already require Update on the toolset; no admin rule on top.
+        assert!(capabilities::may_manage(true, false));
+        assert!(!capabilities::may_manage(false, false));
+    }
+
+    #[test]
     fn test_may_discover_needs_update_on_a_saved_toolset_or_create() {
         // (case, rbac_on, is_admin, names_saved, holds_put_on_id, holds_post, want)
         #[rustfmt::skip]
@@ -4058,6 +4065,17 @@ mod tests {
             prebuilt(Path(org.clone()), member()).await,
             resync(Path(org.clone()), member()).await,
             test(path(), member()).await,
+            oauth_start(path(), member()).await,
+            oauth_exchange(
+                path(),
+                member(),
+                Json(OAuthExchangeRequest {
+                    code: "c".to_string(),
+                    state: "s".to_string(),
+                }),
+            )
+            .await,
+            oauth_disconnect(path(), member()).await,
         ];
         for resp in responses {
             assert_eq!(resp.status(), StatusCode::FORBIDDEN);

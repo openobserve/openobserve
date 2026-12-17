@@ -37,6 +37,7 @@
           }}
         </span>
         <OButton
+          v-if="canManage"
           variant="outline"
           size="sm-action"
           :disabled="!canConnect"
@@ -47,6 +48,7 @@
           {{ t("aiToolset.oauth.reconnect") }}
         </OButton>
         <OButton
+          v-if="canManage"
           variant="outline-destructive"
           size="sm-action"
           :disabled="!canConnect"
@@ -61,6 +63,7 @@
           {{ t("aiToolset.oauth.notConnected") }}
         </span>
         <OButton
+          v-if="canManage"
           variant="primary"
           size="sm-action"
           :disabled="!canConnect"
@@ -84,7 +87,7 @@
       {{ t("aiToolset.oauth.changeDisconnects") }}
     </p>
     <p
-      v-if="blockedReason"
+      v-if="canManage && blockedReason"
       class="text-text-secondary text-xs"
       data-test="ai-toolset-oauth-connect-blocked"
     >
@@ -113,6 +116,8 @@ const props = defineProps<{
   /** The vendor rejected the saved connection, so only Reconnect helps. */
   reconnectRequired: boolean;
   connecting: boolean;
+  /** Connecting changes the toolset, so only a caller who may update it gets the buttons. */
+  canManage: boolean;
   canConnect: boolean;
   /** Why Connect is off, when the reason is the form's state rather than a busy popup. */
   blockedReason?: I18nKey;
