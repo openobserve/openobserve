@@ -51,7 +51,6 @@ pub struct SearchResult {
     pub batches: Vec<RecordBatch>,
     /// Sizes in bytes; the response reports them in MB.
     pub scan_stats: search::ScanStats,
-    pub wait_in_queue: usize,
     /// Empty unless the result is partial.
     pub partial_err: String,
     /// The queue the search waited in; only the enterprise cluster leader picks one.
@@ -102,14 +101,21 @@ impl ClusterScope {
             return Ok(SearchResult::default());
         }
 
-        match self {
-            Self::Local => flight::search(query_tracker, sql, req).await,
+        // The slice's source is fixed before the plan runs, so either leader reports the same.
+        let cache_hit = req
+            .streaming_aggs
+            .as_ref()
+            .is_some_and(|s| s.is_complete_hit());
+        let mut res = match self {
+            Self::Local => flight::search(query_tracker, sql, req).await?,
             #[cfg(feature = "enterprise")]
             Self::SuperCluster { regions, clusters } => {
                 crate::super_cluster::leader::search(query_tracker, sql, req, regions, clusters)
-                    .await
+                    .await?
             }
-        }
+        };
+        res.scan_stats.aggs_cache_ratio = if cache_hit { 100 } else { 0 };
+        Ok(res)
     }
 }
 

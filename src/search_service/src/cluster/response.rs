@@ -34,11 +34,11 @@ pub(super) fn build(
     let SearchResult {
         batches,
         mut scan_stats,
-        wait_in_queue,
         mut partial_err,
         work_group,
     } = result;
     scan_stats.format_to_mb();
+    let wait_in_queue = scan_stats.wait_in_queue as usize;
     let mut res = Response::new(sql.offset, sql.limit);
 
     let batches = batches.iter().collect::<Vec<_>>();

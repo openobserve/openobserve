@@ -138,7 +138,7 @@ pub async fn search(
         admission.waited,
     );
     res.scan_stats.file_list_took += file_stats.file_list_took;
-    res.wait_in_queue = admission.waited;
+    res.scan_stats.wait_in_queue = admission.waited as i64;
     res.work_group = admission.work_group;
     Ok(res)
 }
@@ -541,10 +541,6 @@ async fn run_datafusion(
             config::meta::plan::generate_plan_string(trace_id, physical_plan.as_ref())
         );
     }
-    let complete_hit = req
-        .streaming_aggs
-        .as_ref()
-        .is_some_and(|slice| slice.is_complete_hit());
 
     let start = Instant::now();
     let ret = collect(physical_plan.clone(), ctx.task_ctx()).await;
@@ -568,12 +564,10 @@ async fn run_datafusion(
                 .build()
         )
     );
-    visit.scan_stats.aggs_cache_ratio = if complete_hit { 100 } else { 0 };
     visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
     Ok(SearchResult {
         batches,
         scan_stats: visit.scan_stats,
-        wait_in_queue: 0,
         partial_err: visit.partial_err,
         work_group: None,
     })
