@@ -42341,6 +42341,9 @@
       "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
       "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
       "pipelineAutoNote": "The Advisor writes this condition itself: it keeps a record when any of these terms is true. Ingest is still metered.",
+      "pipelineCreateField": "The Advisor saves the function {function}, which deletes this field, then creates the realtime pipeline {name} on this stream to run it. It takes the stream's only pipeline slot.",
+      "pipelineExtendField": "The Advisor deletes this field in its function {function}, run by its pipeline {name}.",
+      "pipelineAutoNoteField": "The Advisor writes this function itself: it deletes the field from every record. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
       "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
     },
