@@ -90,7 +90,8 @@ pub async fn detail_links(
     readable: Option<&[String]>,
 ) -> anyhow::Result<Vec<DetailLink>> {
     let stored = alert_incident_links::of_incident(org, incident_id).await?;
-    let views = visible(&stored, readable);
+    // The detail route already requires incident GET.
+    let views = visible(&stored, readable, true);
     let others: Vec<String> = views
         .iter()
         .map(|view| other_end(view, incident_id).to_string())

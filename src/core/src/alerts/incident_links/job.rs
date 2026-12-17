@@ -16,24 +16,44 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
+    sync::Arc,
 };
 
+use config::meta::{feature::Feature, stream::StreamType};
 use infra::{
     dist_lock::{self, TryLock},
-    table::{alert_incident_links, entity::alert_incident_links as link_rows},
+    table::{
+        alert_incident_links::{self, IncidentSummary},
+        entity::alert_incident_links as link_rows,
+    },
 };
 use o2_enterprise::enterprise::{
-    alerts::incident_links::{
-        EVIDENCE_PAD, FOUR_HOURS, LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE,
-        linker::{Linker, PairLink},
-        pass::{Pair, changes, distinct, latest_onset, read_grid, slices_fill, tried_pairs},
+    alerts::{
+        incident_links::{
+            EVIDENCE_PAD, FOUR_HOURS, LinkIncident, LinkNode, MICROS_PER_MINUTE, RESOLVED_GRACE,
+            linker::PairLink,
+            pass::{
+                Pair, changes, distinct, judgeable, latest_onset, link_pairs, linked_to,
+                place_services, prescreen, read_grid, settle_targets, slices_fill, tried_pairs,
+            },
+        },
+        incident_map::{
+            nodes::{Kinds, resolve_nodes},
+            reads::{
+                Allowed, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Rows,
+                STREAMS_IN_FLIGHT, Windows,
+            },
+        },
+        incident_membership::evidence::{GraphEdge, GroupFields},
     },
     super_cluster::queue::{IncidentLinkMessage, incident_link},
 };
 use promql_service::search::CallerKind;
+use tokio::sync::Semaphore;
 
+use super::read_anchors;
 use crate::{
-    alerts::membership_provider::graph_edges_fetched,
+    alerts::membership_provider::typed_edges_fetched,
     traces::service_graph::v4::{
         self,
         read::{Fetched, ReadBudget},
@@ -48,8 +68,8 @@ const CANDIDATE_LOOKBACK: i64 = FOUR_HOURS;
 /// The pass interval; each org runs at most once in it across all scheduler nodes.
 pub const LINK_INTERVAL_SECS: u64 = 300;
 const LAST_PASS_PREFIX: &str = "/incident_links/last_pass/";
-/// Bounds the pass's slice read, and its timeout the hub read; past a limit the pass fails and
-/// its stored links stay as they are.
+/// Bounds the pass's slice read, and its timeout the 24-hour typed graph read; past a limit the
+/// pass fails and its stored links stay as they are.
 const SLICE_READ: ReadBudget = ReadBudget {
     max_series: 3_000,
     timeout_secs: 30,
@@ -73,7 +93,7 @@ struct Summary {
     written: usize,
 }
 
-/// The pairs a pass can judge, the services to read for them, and the services a metrics
+/// The pairs a pass can judge, the node names to read for them, and the names a metrics
 /// selector cannot name, whose pairs stay as they are.
 struct Askable<'a> {
     known: Vec<(&'a Pair, &'a LinkIncident, &'a LinkIncident)>,
@@ -218,14 +238,26 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
         .cloned()
         .collect();
     rows.extend(alert_incident_links::ops_by_ids(org, &partners).await?);
-    let pool = distinct(rows);
-
-    let pairs = tried_pairs(&cohort_ids, &pool, &stored, now);
+    let rows = distinct(rows);
+    let mut pool: Vec<LinkIncident> = rows.iter().map(LinkIncident::new).collect();
+    if pool.len() < 2 {
+        return Ok(Summary::default());
+    }
+    let graph = typed_edges_fetched(org, (now, CallerKind::Background), SLICE_READ.timeout_secs);
+    let graph = whole(graph.await?, "graph")?;
+    let linked = linked_to(&cohort_ids, &stored);
+    let unresolved = place_pool(org, now, (&mut pool, &rows), (&linked, &Kinds::of(&graph))).await;
+    let pairs = judgeable(
+        tried_pairs(&cohort_ids, &pool, &stored, now),
+        &pool,
+        &unresolved,
+    );
     if pairs.is_empty() {
         return Ok(Summary::default());
     }
     let newest = latest_onset(&pool, &cohort_ids);
-    let desired = judge(org, &pool, &pairs, newest, now).await?;
+    let hub_edges: Vec<GraphEdge> = graph.into_iter().map(|t| t.edge).collect();
+    let desired = judge(org, &pool, &pairs, (newest, now), hub_edges).await?;
     let held: HashMap<Pair, link_rows::Model> = stored
         .into_iter()
         .map(|l| ((l.incident_a.clone(), l.incident_b.clone()), l))
@@ -263,38 +295,99 @@ async fn write_published(
     Ok(written)
 }
 
-/// Reads the calls of the services these pairs touch and judges each pair.
+/// Reads the calls of the nodes these pairs touch and judges each pair; `hub_edges` are the
+/// edges of the 24-hour graph.
 async fn judge(
     org: &str,
     pool: &[LinkIncident],
     pairs: &BTreeSet<Pair>,
-    latest_cohort_onset: i64,
-    now: i64,
+    (latest_cohort_onset, now): (i64, i64),
+    hub_edges: Vec<GraphEdge>,
 ) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>> {
+    let (mut desired, pairs) = prescreen(pairs.clone(), pool);
     let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
     let Askable {
         known,
         services,
         skipped,
-    } = askable(pairs, &by_id);
+    } = askable(&pairs, &by_id);
     if !skipped.is_empty() {
         log::warn!("[INCIDENT_LINKS] {org}: services {skipped:?} cannot be named in a query");
     }
     let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
     let Some(grid) = read_grid(&known, end) else {
-        return Ok(BTreeMap::new());
+        return Ok(desired);
     };
     let filter = v4::read::ReadFilter::default();
     let slices = v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await?;
     let slices = whole(slices, "edge slice")?;
-    let hub_read = (now, CallerKind::Background);
-    let hub_edges = graph_edges_fetched(org, hub_read, SLICE_READ.timeout_secs, true).await?;
-    let hub_edges = whole(hub_edges, "hub")?;
-    let mut linker = Linker::new(slices, hub_edges);
-    Ok(known
+    desired.extend(link_pairs(known, slices, hub_edges));
+    Ok(desired)
+}
+
+/// Sets each incident's nodes: a service the graph holds, else the dependencies its firings'
+/// addresses reached. Returns the ones it could not resolve, whose pairs stay as they are.
+async fn place_pool(
+    org: &str,
+    now: i64,
+    (pool, rows): (&mut [LinkIncident], &[IncidentSummary]),
+    (linked, kinds): (&HashSet<String>, &Kinds),
+) -> HashSet<String> {
+    let targets = place_services(pool, linked, kinds);
+    if targets.is_empty() || !kinds.can_prove() {
+        return settle_targets(pool, &targets, HashMap::new());
+    }
+    let labels: Vec<IncidentLabels> = rows
+        .iter()
+        .filter(|r| targets.contains(&r.id))
+        .map(|r| IncidentLabels {
+            id: &r.id,
+            group_values: &r.group_values,
+        })
+        .collect();
+    let found = read_nodes(org, now, &labels, kinds).await;
+    settle_targets(pool, &targets, found)
+}
+
+/// The nodes each of `labels`' incidents sits on, from its firing labels and the callers'
+/// addresses over the hour before the pass; one it could not read whole has none.
+async fn read_nodes(
+    org: &str,
+    now: i64,
+    labels: &[IncidentLabels<'_>],
+    kinds: &Kinds,
+) -> HashMap<String, Vec<LinkNode>> {
+    let placeholder = &config::get_config().common.dashboard_placeholder;
+    let streams: Vec<String> = crate::db::schema::list_streams_from_cache(org, StreamType::Traces)
+        .await
         .into_iter()
-        .map(|(pair, x, y)| (pair.clone(), linker.link(x, y)))
-        .collect())
+        .filter(|stream| stream != placeholder)
+        .collect();
+    let budget = Budget::default();
+    let scope = ReadScope {
+        org,
+        trace_streams: &streams,
+        windows: Windows::trailing_hour(now),
+        allowed: Allowed {
+            traces: o2_enterprise::enterprise::license::check_features(&[Feature::Traces]),
+            host_metrics: false,
+        },
+        budget: &budget,
+        limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
+        rows: &Rows::default(),
+        subject: None,
+        reader: Reader::Linker,
+    };
+    let groups = crate::db::system_settings::get_semantic_field_groups(org).await;
+    let fields = Arc::new(GroupFields::new(&groups));
+    let health = scope.windows.health;
+    let firings = async |ids: Vec<String>| {
+        let read =
+            infra::table::alert_incidents::firing_labels(&ids, None, health, FIRING_LABEL_SETS_MAX);
+        read.await.map_err(|e| e.to_string())
+    };
+    let anchored = read_anchors(&scope, labels, (true, &fields), firings).await;
+    resolve_nodes(&anchored.facts, kinds)
 }
 
 fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident>) -> Askable<'a> {
@@ -305,7 +398,7 @@ fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident
         let (Some(x), Some(y)) = (by_id.get(pair.0.as_str()), by_id.get(pair.1.as_str())) else {
             continue;
         };
-        let named: Vec<&str> = [x, y].iter().filter_map(|i| i.service.as_deref()).collect();
+        let named: Vec<&str> = x.names_with(y).into_iter().chain(y.names_with(x)).collect();
         let unnamable: Vec<&str> = named
             .iter()
             .copied()
@@ -351,6 +444,8 @@ async fn publish(row: &link_rows::Model) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use o2_enterprise::enterprise::alerts::incident_links::Basis;
+
     use super::*;
 
     const NOW: i64 = 1_800_000_000_000_000;
@@ -366,6 +461,8 @@ mod tests {
             cluster: None,
             namespace: None,
             environment: None,
+            nodes: vec![LinkNode::held(service)],
+            basis: Basis::Service,
         }
     }
 
@@ -516,5 +613,80 @@ mod tests {
         let lost = || async { false };
         let ran = run_org_locked("acme", NOW, &lost).await.unwrap();
         assert_eq!(ran, Ran::ClaimMoved);
+    }
+
+    #[test]
+    fn the_read_list_holds_only_the_names_the_pair_can_use() {
+        use o2_enterprise::enterprise::alerts::incident_links::NodeProof;
+        let proof = |calls: (i64, i64)| NodeProof {
+            stream: "default".to_string(),
+            calls,
+        };
+        let node = |name: &str, calls: (i64, i64)| LinkNode {
+            name: name.to_string(),
+            proofs: vec![proof(calls)],
+        };
+        let mut disk = incident("disk", "x", 20);
+        disk.service = None;
+        disk.nodes = vec![
+            node("orders", (NOW - 55 * MIN, NOW - 10 * MIN)),
+            node("late", (NOW - 5 * MIN, NOW)),
+        ];
+        disk.basis = Basis::Firings;
+        let pool = [disk, incident("checkout", "checkout", 30)];
+        let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
+        let pairs = BTreeSet::from([pair("checkout", "disk")]);
+        let found = askable(&pairs, &by_id);
+        assert_eq!(found.services, ["checkout", "orders"]);
+    }
+
+    #[tokio::test]
+    async fn a_pair_in_two_places_is_settled_as_no_link_with_no_read_and_no_names_asked() {
+        let mut stage = incident("stage", "ledger", 40);
+        stage.environment = Some("stage".to_string());
+        let mut prod = incident("prod", "bad\tname", 30);
+        prod.environment = Some("prod".to_string());
+        let pool = [stage, prod];
+        let pairs = BTreeSet::from([pair("prod", "stage")]);
+        let desired = judge("acme", &pool, &pairs, (NOW, NOW), vec![])
+            .await
+            .unwrap();
+        assert_eq!(desired, BTreeMap::from([(pair("prod", "stage"), None)]));
+        let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
+        let (_, live) = prescreen(pairs, &pool);
+        assert!(askable(&live, &by_id).services.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_graph_with_no_dependency_edge_leaves_every_target_unresolved_without_a_read() {
+        use o2_enterprise::enterprise::alerts::incident_map::nodes::TypedEdge;
+        let row = IncidentSummary {
+            id: "disk".to_string(),
+            status: "open".to_string(),
+            severity: "P2".to_string(),
+            title: None,
+            group_values: serde_json::json!({}),
+            first_alert_at: NOW - 20 * MIN,
+            last_alert_at: NOW,
+            resolved_at: None,
+        };
+        let mut pool = vec![
+            LinkIncident::new(&row),
+            incident("checkout", "checkout", 30),
+        ];
+        let edge = TypedEdge {
+            edge: GraphEdge {
+                env: String::new(),
+                stream: "default".to_string(),
+                client: "checkout".to_string(),
+                server: "billing".to_string(),
+            },
+            client_type: String::new(),
+            connection_type: String::new(),
+        };
+        let kinds = Kinds::of(&[edge]);
+        let unresolved =
+            place_pool("acme", NOW, (&mut pool, &[row]), (&HashSet::new(), &kinds)).await;
+        assert_eq!(unresolved, HashSet::from(["disk".to_string()]));
     }
 }
