@@ -2978,6 +2978,67 @@ describe("VariablesValueSelector", () => {
         `WHERE "env" = 'prod' AND ("svc" IN ('api', '_o2_all_') OR "svc" = 'web')`,
       );
     });
+
+    it("puts a LIKE filter in parentheses when a variable in it is written in pieces", async () => {
+      const { addLabelGroupToSQlQuery } = await import("@/utils/query/sqlUtils");
+      await addLabelGroupToSQlQuery("SELECT a FROM b", { conditions: [] });
+      wrapper = createWrapper({
+        variablesConfig: {
+          list: [
+            { name: "dir", type: "constant", label: "dir", value: "C:\\logs\\" },
+            {
+              name: "file",
+              type: "query_values",
+              label: "file",
+              multiSelect: false,
+              query_data: {
+                field: "file",
+                stream: "default",
+                stream_type: "logs",
+                max_record_size: 10,
+                filter_group: {
+                  filterType: "group",
+                  logicalOperator: "AND",
+                  conditions: [
+                    {
+                      filterType: "condition",
+                      type: "condition",
+                      column: { field: "path" },
+                      operator: "Ends With",
+                      value: "$dir",
+                      values: [],
+                      logicalOperator: "AND",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        initialVariableValues: { value: {} },
+      });
+      await flushPromises();
+
+      const vm = wrapper.vm as any;
+      const byName = (name: string) => vm.variablesData.values.find((v: any) => v.name === name);
+      byName("dir").isVariablePartialLoaded = true;
+      let capturedSql = "";
+      mockStreamingComposable.fetchQueryDataWithHttpStream.mockImplementation(
+        (payload: any, handlers: any) => {
+          capturedSql = atob(payload.queryReq.sql);
+          handlers.complete(payload, { type: "end" });
+        },
+      );
+      const file = byName("file");
+      Object.assign(file, {
+        isLoading: false,
+        isVariablePartialLoaded: true,
+        isVariableLoadingPending: false,
+      });
+      await vm.loadVariableOptions(file);
+
+      expect(capturedSql).toContain(`"path" LIKE ('%C:\\logs' || chr(92) || '')`);
+    });
   });
 
   describe("Date variables in a filter", () => {

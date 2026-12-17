@@ -185,7 +185,7 @@ import { escapeSqlLiteral, escapeSqlLiteralList } from "@/utils/queryUtils";
 import { buildVariablesDependencyGraph } from "@/utils/dashboard/variables/variablesDependencyUtils";
 import {
   normalizeVariableSyntax,
-  replaceVariablePlaceholders,
+  replaceSqlVariablePlaceholders,
   formatDateVariable,
 } from "@/utils/dashboard/variables/variablesUtils";
 import {
@@ -2390,7 +2390,7 @@ export default defineComponent({
       // Normalize spaces inside variable syntax before replacement
       queryContext = normalizeVariableSyntax(queryContext);
 
-      queryContext = replaceVariablePlaceholders(
+      queryContext = replaceSqlVariablePlaceholders(
         queryContext,
         variablesByName.keys(),
         ({ name, quoted, format, sides }) => {
