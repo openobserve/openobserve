@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :loading="loading"
       :disabled="disabled || loading"
       class="flex-1"
-      @update:model-value="selectedFolder = $event as string"
+      @update:model-value="pickFolder"
     >
       <template v-if="selectedFolder && !loading" #icon-left>
         <FolderIcon :token="selectedFolderIcon" class="text-select-text" />
@@ -140,6 +140,10 @@ export default defineComponent({
     const selectedFolder = ref<string>(getInitialFolderValue());
     const { t } = useI18nTyped();
 
+    const pickFolder = (folderId: unknown) => {
+      if (typeof folderId === "string") selectedFolder.value = folderId;
+    };
+
     const updateFolderList = async (newFolder: any) => {
       showAddFolderDialog.value = false;
       if (newFolder && newFolder.data) {
@@ -192,6 +196,7 @@ export default defineComponent({
       t,
       store,
       selectedFolder,
+      pickFolder,
       updateFolderList,
       showAddFolderDialog,
       addFolderRef,
