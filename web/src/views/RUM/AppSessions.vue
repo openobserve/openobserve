@@ -819,7 +819,7 @@ function urlFilterSignature(query: LocationQuery | Record<string, unknown>): str
 const isEvidenceLink = (query: LocationQuery) => query.type === "service_versions";
 
 const datePickerKey = ref(0);
-// The remounted picker replays its dates rounded to seconds, from its mount and its date watcher, and
+// The remounted picker replays its dates cut to whole seconds, from its mount and its date watcher, and
 // neither replay may replace the link's range. The window closes once the remount has flushed.
 let pickerRemounting = false;
 let pickerRemountSeq = 0;
