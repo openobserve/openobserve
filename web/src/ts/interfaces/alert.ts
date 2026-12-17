@@ -57,6 +57,97 @@ export interface Alert {
   keep_firing_for?: number;
   /** Notify once per state change instead of on every firing evaluation. Enterprise only. */
   suppress_repeats?: boolean;
+  /** Withholds a notification while this rule is true. Enterprise only; null when unset. */
+  suppression?: AlertSuppression | null;
+}
+
+// ── Suppression rule ("Suppress When") ──────────────────────────────────────
+
+export type SuppressionMatch = "any" | "all";
+export type SuppressionCombine = "or" | "and";
+
+/** One pass-1 condition: a catalog function, its arguments, and whether it is inverted. */
+export interface SuppressionItem {
+  fn: string;
+  args: Record<string, unknown>;
+  negate: boolean;
+}
+
+/** The rule as the alert stores it; `query` and `combine` are omitted when unused. */
+export interface AlertSuppression {
+  conditions: { match: SuppressionMatch; items: SuppressionItem[] };
+  query?: { sql: string };
+  combine?: SuppressionCombine;
+}
+
+/** The editor's copy of the rule: an open but blank query box is kept, so it can be flagged. */
+export interface SuppressionFormValue {
+  match: SuppressionMatch;
+  items: SuppressionItem[];
+  query: { sql: string } | null;
+  combine: SuppressionCombine;
+}
+
+export type SuppressionArgType = "alert_id" | "folder_id" | "string" | "number" | "bool";
+
+export interface SuppressionFunctionArg {
+  name: string;
+  label: string;
+  type: SuppressionArgType;
+  required: boolean;
+}
+
+/** One entry of the backend function catalog. */
+export interface SuppressionFunction {
+  name: string;
+  label: string;
+  negated_label?: string;
+  description?: string;
+  args: SuppressionFunctionArg[];
+}
+
+export type SuppressionRows = "0" | "1" | "2+";
+
+/** One condition as a run or a test evaluated it; `result: null` = not evaluated. */
+export interface SuppressionConditionResult {
+  fn: string;
+  args?: Record<string, unknown>;
+  negate?: boolean;
+  /** The referenced alert or folder name at evaluation time; null when the check failed. */
+  label?: string | null;
+  result: boolean | null;
+  detail?: string | null;
+  /** Test only: set when this condition could not be checked (e.g. a deleted alert); the rest still ran. */
+  error?: SuppressionError | null;
+  /** Test only: the referenced alert's last outcome and when it ran (microseconds). */
+  last_outcome?: string | null;
+  last_run_at?: number | null;
+}
+
+/** `suppressed_by` on a run record (parsed from its JSON string), and the Test response. */
+export interface SuppressionRecord {
+  summary?: string;
+  conditions: SuppressionConditionResult[];
+  query?: { ran: boolean; rows: SuppressionRows | null; error?: SuppressionError | null } | null;
+  combine?: SuppressionCombine;
+  match?: SuppressionMatch;
+  verdict: boolean;
+  /** Test only: the first part that failed. */
+  error?: SuppressionError | null;
+}
+
+/** A failed part of a Test, e.g. `{code: "ReferenceNotFound", message: "ReferenceNotFound: folder x does not exist"}`. */
+export interface SuppressionError {
+  code: string;
+  message: string;
+}
+
+export interface SuppressionEvaluateRequest {
+  /** A KSUID; omitted for an alert not saved yet. */
+  alert_id?: string;
+  stream_type?: string;
+  period_minutes: number;
+  suppression: AlertSuppression;
 }
 
 // Alert object which is modified in frontend to display in table and form

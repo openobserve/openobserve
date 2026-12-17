@@ -16,6 +16,8 @@ import { trimRunbookUrl } from "@/components/alerts/AddAlert.schema";
 import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
+import type { AlertSuppression, SuppressionFormValue } from "@/ts/interfaces/alert";
+import { suppressionToWire } from "./suppression";
 
 export interface PayloadFormData {
   name: string;
@@ -73,6 +75,8 @@ export interface PayloadFormData {
   warning_destinations?: string[];
   keep_firing_for?: number;
   suppress_repeats?: boolean;
+  /** The editor's "Suppress When" rule; the payload carries the stored shape. */
+  suppression?: SuppressionFormValue | AlertSuppression | null;
   /** Feature 2: integer storage id 1..5, or null/undefined when unset. */
   priority?: number | string | null;
   tags?: string[];
@@ -232,6 +236,12 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   payload.notify_on_recovery = payload.is_real_time ? false : !!formData.notify_on_recovery;
   // The API refuses the switch on a realtime alert, which keeps no state to compare against.
   payload.suppress_repeats = payload.is_real_time ? false : !!formData.suppress_repeats;
+  // Scheduled alerts only: the API refuses a rule on any other kind.
+  payload.suppression = (
+    String(formData.is_real_time) === "false"
+      ? suppressionToWire(formData.suppression as SuppressionFormValue | null)
+      : null
+  ) as any;
   // Dropped with the switch off, or the API refuses a list nothing would use.
   payload.recovery_destinations = payload.notify_on_recovery
     ? (formData.recovery_destinations ?? [])

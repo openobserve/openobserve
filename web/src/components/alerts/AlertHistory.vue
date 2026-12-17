@@ -259,6 +259,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("alerts.ack.history.dedupSuppressed", { who: raw(ackSuppressedBy(row)) }) }}
             </OTruncatedText>
             <OTruncatedText
+              v-else-if="suppressionRecordOf(row)?.verdict"
+              class="text-text-secondary text-xs"
+              data-test="alert-history-rule-suppressed"
+            >
+              {{ suppressionReason(suppressionRecordOf(row)!, t) }}
+            </OTruncatedText>
+            <OTruncatedText
               v-else-if="row.repeat_suppressed === true"
               class="text-text-secondary text-xs"
               data-test="alert-history-repeat-suppressed"
@@ -448,14 +455,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </template>
 
-        <!-- Source Node (if available) -->
-        <template v-if="selectedRow.source_node">
+        <!-- Suppression rule: what each part said on this run -->
+        <template v-if="suppressionRecordOf(selectedRow)">
           <OSeparator class="my-2" />
-          <div class="px-0 py-1">
-            <div class="text-text-secondary mb-1 text-xs">{{ t("alerts.sourceNode") }}</div>
-            <div class="font-mono text-sm">
-              {{ selectedRow.source_node }}
+          <div class="flex flex-col gap-2 px-0 py-1" data-test="alert-history-suppression-block">
+            <div class="text-text-secondary flex items-center text-xs">
+              <OIcon name="notifications-paused" size="xs" class="me-1" />
+              {{ t("alerts.suppressWhen.history.title") }}
             </div>
+            <div class="text-sm" data-test="alert-history-suppression-headline">
+              {{
+                suppressionRecordOf(selectedRow)!.verdict
+                  ? t("alerts.suppressWhen.history.notSent", {
+                      reason: suppressionReason(suppressionRecordOf(selectedRow)!, t),
+                    })
+                  : t("alerts.suppressWhen.history.checkFailed")
+              }}
+            </div>
+            <SuppressionResultTable
+              :record="suppressionRecordOf(selectedRow)!"
+              mode="history"
+              data-test="alert-history-suppression-table"
+            />
           </div>
         </template>
 
@@ -480,6 +501,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   font-size: var(--text-xs);
                 "
                 >{{ selectedRow.error }}</pre>
+            </div>
+          </div>
+        </template>
+
+        <!-- Source Node (if available) -->
+        <template v-if="selectedRow.source_node">
+          <OSeparator class="my-2" />
+          <div class="px-0 py-1">
+            <div class="text-text-secondary mb-1 text-xs">{{ t("alerts.sourceNode") }}</div>
+            <div class="font-mono text-sm">
+              {{ selectedRow.source_node }}
             </div>
           </div>
         </template>
@@ -587,10 +619,22 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { COL } from "@/lib/core/Table/OTable.types";
+import SuppressionResultTable from "@/components/alerts/suppression/SuppressionResultTable.vue";
+import { parseSuppressedBy, suppressionReason } from "@/utils/alerts/suppression";
+import type { SuppressionRecord } from "@/ts/interfaces/alert";
 
 type HistoryView = { page: number; size: number; sortBy: string; sortOrder: "asc" | "desc" };
 
 const { t } = useI18nTyped();
+
+// `suppressed_by` is a JSON string per run; parsed once per row object.
+const suppressionRecords = new WeakMap<object, SuppressionRecord | null>();
+const suppressionRecordOf = (row: any): SuppressionRecord | null => {
+  if (!row?.suppressed_by) return null;
+  if (!suppressionRecords.has(row))
+    suppressionRecords.set(row, parseSuppressedBy(row.suppressed_by));
+  return suppressionRecords.get(row) ?? null;
+};
 const store = useStore();
 const router = useRouter();
 const route = useRoute();
@@ -782,8 +826,8 @@ const columns = ref<OTableColumnDef[]>([
     id: "suppression",
     header: t("alerts.suppression"),
     sortable: false,
-    size: 112,
-    maxSize: 112,
+    size: 160,
+    maxSize: 160,
     cell: " ",
     meta: { align: "left" },
   },

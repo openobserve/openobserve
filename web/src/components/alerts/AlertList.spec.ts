@@ -3934,6 +3934,22 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       ).toContain("Kafka upgrade");
     });
 
+    it("marks a firing row its own rule held back like a muted firing", async () => {
+      const { wrapper, row: base } = await anomalyRow();
+      // Anomaly rows carry no rule; the scheduled row mapper copies `suppression_summary` as is.
+      const row = { ...base, suppression_summary: "Suppressed: Alert is firing: upstream_down" };
+
+      // The stored outcome stays firing; the summary is what says the rule held it back.
+      expect(row.last_outcome).toBe("firing");
+      expect(wrapper.vm.isRuleSuppressed(row)).toBe(true);
+      expect(i18n.global.t("alerts.suppressWhen.list.firingSuppressed")).toBe(
+        "Firing · suppressed",
+      );
+      expect(String(wrapper.vm.runOutcomeTooltip(row))).toMatch(
+        /^Still firing\. Not sent at \d\d:\d\d: Alert is firing: upstream_down\.$/,
+      );
+    });
+
     it("keeps the plain outcome badge when no downtime is active", async () => {
       const { wrapper, row } = await anomalyRow();
 

@@ -20,7 +20,7 @@ import type { AlertSuggestionId } from "./alertSuggestions";
 /** The settings a link or a suggestion in the alert form jumps to. */
 export type AlertFindId =
   | AlertSuggestionId
-  | Extract<AlertSettingId, "cooldown" | "suppressRepeats">
+  | Extract<AlertSettingId, "cooldown" | "suppressRepeats" | "suppressWhen">
   | "destinations"
   | "checkEvery";
 
@@ -39,6 +39,7 @@ export const ALERT_FIND_ENTRIES: Record<AlertFindId, AlertFindEntry> = {
   cooldown: { section: "condition", targets: ["alert-settings-silence-duration-input"] },
   holdFor: { section: "condition", targets: ["alert-settings-pending-period-input"] },
   suppressRepeats: { section: "condition", targets: ["alert-suppress-repeats-toggle"] },
+  suppressWhen: { section: "condition", targets: ["alert-suppression-editor"] },
   keepFiring: { section: "condition", targets: ["alert-settings-keep-firing-for-input"] },
   ruleExpression: { section: "condition", targets: ["alert-prom-rule-mode"] },
   recovery: { section: "notify", targets: ["alert-notify-on-recovery-toggle"] },
