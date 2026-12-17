@@ -30,7 +30,9 @@ use config::{
 use datafusion::{arrow::datatypes::Schema, common::TableReference};
 use hashbrown::{HashMap, HashSet};
 use infra::{
+    bad_sql_err, bad_sql_error,
     errors::{Error, ErrorCodes},
+    no_stream_err,
     schema::SchemaCache,
 };
 use proto::cluster_rpc::SearchQuery;
@@ -150,15 +152,15 @@ impl Sql {
         let cfg = get_config();
         let sql = query.sql.clone();
         // 1. get table name
-        let stream_names = resolve_stream_names_with_type(&sql)
-            .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?;
+        let stream_names =
+            resolve_stream_names_with_type(&sql).map_err(|e| bad_sql_error!("{e}"))?;
         // Every data query resolves its streams here, so only a stream's own reader passes.
         let names = stream_names
             .iter()
             .map(|s| s.stream_name())
             .collect::<Vec<_>>();
         if let Some(refusal) = check_streams(names.iter().map(String::as_str), current_reader()) {
-            return Err(Error::ErrorCode(refusal));
+            return Err(refusal.into());
         }
         let mut total_schemas = HashMap::with_capacity(stream_names.len());
         for stream in stream_names.iter() {
@@ -168,9 +170,7 @@ impl Sql {
                 .await
                 .unwrap_or_else(|_| Schema::empty());
             if schema.fields().is_empty() {
-                return Err(Error::ErrorCode(ErrorCodes::SearchStreamNotFound(
-                    stream_name,
-                )));
+                return no_stream_err!("{stream_name}");
             }
             let schema = without_all_values(schema);
             total_schemas.insert(stream.clone(), Arc::new(SchemaCache::new(schema)));
@@ -180,9 +180,7 @@ impl Sql {
 
         // Search is read-only: reject non-SELECT (e.g. COPY ... TO) that could write files.
         if !is_read_only_sql_statement(&statement) {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
-                "only SELECT queries are supported".to_string(),
-            )));
+            return bad_sql_err!("only SELECT queries are supported");
         }
 
         let reference_time = if query.end_time > 0 {
@@ -199,9 +197,7 @@ impl Sql {
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
         let _ = statement.visit(&mut column_visitor);
         if column_visitor.references_all_values {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(format!(
-                "{ALL_VALUES_COL_NAME} can only be searched with match_all()"
-            ))));
+            return bad_sql_err!("{ALL_VALUES_COL_NAME} can only be searched with match_all()");
         }
 
         let columns = column_visitor.columns.clone();
@@ -236,14 +232,13 @@ impl Sql {
 
         // 7. check if have full text search filed in stream
         if match_visitor.has_match_all && !match_visitor.is_support_match_all {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
-                "match_all() should directly apply to stream, FROM clause should not be join/subuqery/cte".to_string(),
-            )));
+            return bad_sql_err!(
+                "match_all() should directly apply to stream, FROM clause should not be join/subuqery/cte"
+            );
         } else if match_visitor.match_all_wrong_streams {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
+            return bad_sql_err!(
                 "match_all() should only apply to the stream that have full text search fields"
-                    .to_string(),
-            )));
+            );
         }
 
         // 8. generate used schema
@@ -277,7 +272,7 @@ impl Sql {
             HistogramIntervalVisitor::new((query.start_time, query.end_time));
         let _ = statement.visit(&mut histogram_interval_visitor);
         if let Some(error) = histogram_interval_visitor.error {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(error)));
+            return bad_sql_err!("{error}");
         }
         let histogram_interval = histogram_interval_visitor
             .is_histogram
@@ -362,17 +357,15 @@ impl std::fmt::Display for Sql {
 
 /// A search runs exactly one statement; several are refused instead of all but one dropped.
 pub fn parse_statement(sql: &str) -> Result<Statement, Error> {
-    let mut statements = Parser::parse_sql(&PostgreSqlDialect {}, sql)
-        .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?;
+    let mut statements =
+        Parser::parse_sql(&PostgreSqlDialect {}, sql).map_err(|e| bad_sql_error!("{e}"))?;
 
     let reason = match statements.len() {
         1 => return Ok(statements.remove(0)),
         0 => "empty sql",
         _ => "only one SQL statement is supported",
     };
-    Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
-        reason.to_string(),
-    )))
+    bad_sql_err!("{reason}")
 }
 
 /// The refusal for the first of `names` that `reader` may not search, worded by its owner.
