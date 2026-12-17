@@ -217,21 +217,53 @@ describe("AlertAutoResolveDrawer", () => {
     expect(w.find(row("s-scale")).exists()).toBe(true);
   });
 
-  it("a pick that lands after another alert opens leaves that alert's picker open", async () => {
+  const OTHER = { id: "a-other", name: "Disk full", creates_incident: false };
+  it.each([
+    [
+      "another alert's picker",
+      async (w: VueWrapper) => {
+        await w.setProps({ alert: OTHER });
+        await flushPromises();
+        await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+      },
+    ],
+    [
+      "its alert's picker, reopened after another alert,",
+      async (w: VueWrapper) => {
+        await w.setProps({ alert: OTHER });
+        await flushPromises();
+        await w.setProps({ alert: ALERT });
+        await flushPromises();
+        await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+      },
+    ],
+    [
+      "its alert's picker in another org",
+      async (w: VueWrapper) => {
+        const org = store.state.selectedOrganization;
+        store.commit("setSelectedOrganization", { ...org, identifier: "other" });
+        await flushPromises();
+        await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
+      },
+    ],
+  ])("a pick that lands while %s is open leaves that picker open", async (_shown, reach) => {
     saved = [SCALE];
     let finish: (view: unknown) => void = () => {};
     service.addSavedTrigger.mockImplementationOnce(() => new Promise((ok) => (finish = ok)));
+    const org = store.state.selectedOrganization;
     const w = await mountDrawer();
     await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
     await w.find(picker("option-s-scale")).trigger("click");
     await w.find(picker("attach")).trigger("click");
-    await w.setProps({ alert: { id: "a-other", name: "Disk full", creates_incident: false } });
-    await flushPromises();
-    await w.find('[data-test="alert-autoresolve-add-use-saved"]').trigger("click");
-    finish(axiosReply(SCALE));
-    await flushPromises();
+    try {
+      await reach(w);
+      finish(axiosReply(SCALE));
+      await flushPromises();
 
-    expect(w.find(picker("option-s-scale")).exists()).toBe(true);
+      expect(w.find(picker("option-s-scale")).exists()).toBe(true);
+    } finally {
+      store.commit("setSelectedOrganization", org);
+    }
   });
 
   it("a refused pick stays in the picker with the server's sentence", async () => {

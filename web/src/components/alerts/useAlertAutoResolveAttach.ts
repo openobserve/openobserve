@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, ref, shallowReactive } from "vue";
+import { computed, ref, shallowReactive, watch } from "vue";
 import {
   MutationObserver,
   useQueryClient,
@@ -86,12 +86,17 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
     editing.value = null;
     pickRefusal.value = null;
   };
+  // A picker belongs to the org it opened in, so another org's view starts at the list.
+  watch(orgId, toList);
   /** Back to the list on the person's request; ignored while a swap or retry is writing. */
   const leave = () => {
     if (!busy.value) toList();
   };
 
+  // Each opening is a new picker, so a write from an earlier one on the same alert leaves it be.
+  let pickerSession = 0;
   const openPicker = (old: AutoResolveSaved | null) => {
+    pickerSession += 1;
     pickRefusal.value = null;
     swapping.value = old;
     mode.value = "pick";
@@ -150,8 +155,10 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
     held: AlertAutoResolveHeld,
   ) => {
     const alertId = alert().id;
-    // Another alert may be open by the time a write settles; its picker is not this write's.
-    const here = () => alert().id === alertId;
+    const session = pickerSession;
+    // A picker opened later, on this or another alert or org, is not this write's to update.
+    const here = () =>
+      session === pickerSession && alert().id === alertId && orgId.value === held.org;
     pickRefusal.value = null;
     const oldLink = old ? linkForAlert(old, alertId) : null;
     if (old && oldLink) {
