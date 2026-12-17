@@ -120,6 +120,8 @@ const truncated = ref<string[]>([]);
 const unreadTables = ref<string[]>([]);
 /** Tables read only in part (an interrupted stream or an unconfirmed count), below the row limit. */
 const incompleteTables = ref<string[]>([]);
+/** The list inventory is loaded; while it loads or after it failed, every write is off. */
+const inventoryReady = computed(() => !loading.value && !loadError.value && !loadRefusal.value);
 /** Tables whose stored rows or feed status are not known in full, so nothing may be written to them. */
 const unwritableTables = computed(() => [
   ...new Set([
@@ -967,11 +969,12 @@ async function onSaved() {
               size="sm"
               icon-left="file-import"
               icon-right="expand-more"
-              :disabled="!canAuthor"
+              :disabled="!canAuthor || !inventoryReady"
               data-test="security-intel-import"
             >
               {{ t("siem.intel.import") }}
               <OTooltip v-if="!canAuthor" :content="t('siem.access.needsAuthor')" />
+              <OTooltip v-else-if="!inventoryReady" :content="t('siem.intel.listsNotLoaded')" />
             </OButton>
           </template>
           <ODropdownItem
@@ -993,12 +996,13 @@ async function onSaved() {
           variant="primary"
           size="sm"
           icon-left="add"
-          :disabled="!canAuthor"
+          :disabled="!canAuthor || !inventoryReady"
           data-test="security-intel-add"
           @click="showAdd = true"
         >
           {{ t("siem.intel.add") }}
           <OTooltip v-if="!canAuthor" :content="t('siem.access.needsAuthor')" />
+          <OTooltip v-else-if="!inventoryReady" :content="t('siem.intel.listsNotLoaded')" />
         </OButton>
       </div>
     </template>
@@ -1605,6 +1609,7 @@ async function onSaved() {
       :existing-keys="existingKeys"
       :table-columns="tableColumns"
       :unwritable-tables="unwritableTables"
+      :ready="inventoryReady"
       @saved="onSaved"
     />
     <SecurityIntelImportDialog
@@ -1615,6 +1620,7 @@ async function onSaved() {
       :existing-keys="existingKeys"
       :table-columns="tableColumns"
       :unwritable-tables="unwritableTables"
+      :ready="inventoryReady"
       @update:open="(v: boolean) => !v && (importMode = null)"
       @saved="onSaved"
     />

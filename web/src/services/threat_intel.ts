@@ -92,6 +92,12 @@ const threatIntel = {
       });
   },
 
+  /** Asks the server, not the page's inventory, which a failed or pending load leaves empty. */
+  async tableExists(orgId: string, table: string): Promise<boolean> {
+    const res = await streamService.nameList(orgId, "enrichment_tables", false, -1, -1, table);
+    return (res.data?.list ?? []).some((s: any) => s.name === table);
+  },
+
   /** Uncached, since the result cache is not invalidated when a table is replaced. */
   async readTable(
     orgId: string,

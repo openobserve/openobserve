@@ -59,6 +59,7 @@ const addTo = async (unwritableTables: string[]) => {
       existingKeys: {},
       tableColumns: {},
       unwritableTables,
+      ready: true,
     },
     global: { plugins: [store] },
   });
@@ -118,6 +119,7 @@ describe("SecurityIntelAddDialog", () => {
         existingKeys: {},
         tableColumns: {},
         unwritableTables: [],
+        ready: true,
       },
       global: { plugins: [store] },
     });
@@ -141,5 +143,27 @@ describe("SecurityIntelAddDialog", () => {
     expect(toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "error", message: expect.stringContaining("ioc_manual") }),
     );
+  });
+
+  it("adds nothing while the page's lists are not loaded", async () => {
+    wrapper = mount(SecurityIntelAddDialog, {
+      props: {
+        open: true,
+        tables: [],
+        existingKeys: {},
+        tableColumns: {},
+        unwritableTables: [],
+        ready: false,
+      },
+      global: { plugins: [store] },
+    });
+    await wrapper.find("textarea").setValue("185.220.101.47");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    await vi.waitFor(() =>
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" })),
+    );
+    expect(securityIntel.validate).not.toHaveBeenCalled();
+    expect(threatIntel.upload).not.toHaveBeenCalled();
   });
 });

@@ -369,3 +369,24 @@ describe("threatIntel.listTables", () => {
     expect(table.feedUnknown).toBe(unknown);
   });
 });
+
+describe("threatIntel.tableExists", () => {
+  it("asks the server for the exact list name", async () => {
+    vi.mocked(streamService.nameList).mockResolvedValue({
+      data: { list: [{ name: "ioc_manual_old" }, { name: "ioc_manual" }] },
+    } as never);
+    await expect(threatIntel.tableExists("org1", "ioc_manual")).resolves.toBe(true);
+    expect(vi.mocked(streamService.nameList).mock.calls[0].slice(0, 6)).toEqual([
+      "org1",
+      "enrichment_tables",
+      false,
+      -1,
+      -1,
+      "ioc_manual",
+    ]);
+    vi.mocked(streamService.nameList).mockResolvedValue({
+      data: { list: [{ name: "ioc_manual_old" }] },
+    } as never);
+    await expect(threatIntel.tableExists("org1", "ioc_manual")).resolves.toBe(false);
+  });
+});
