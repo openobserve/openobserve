@@ -23,8 +23,16 @@ use axum::{
 };
 #[cfg(feature = "cloud")]
 use common::meta::user::UserList;
-use config::{get_config, meta::user::UserRole};
-use openobserve_api_common::{auth::validator::AuthError, extractors::Headers};
+use config::{
+    get_config,
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        user::UserRole,
+    },
+};
+use openobserve_api_common::{
+    auth::validator::AuthError, extractors::Headers, request::bulk_change,
+};
 use openobserve_core::{
     auth::{UserEmail, generate_presigned_url, is_valid_email},
     users,
@@ -621,11 +629,14 @@ pub async fn delete_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::User, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// AuthenticateUser
