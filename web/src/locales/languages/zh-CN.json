@@ -6751,6 +6751,7 @@
     "uploadFile": "上传文件",
     "fromUrl": "来自 URL",
     "addFunction": "添加函数",
+    "editFunction": "编辑函数",
     "import": {
       "title": "导入函数",
       "outputMessages": "输出消息",

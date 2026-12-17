@@ -6751,6 +6751,7 @@
     "uploadFile": "Prześlij plik",
     "fromUrl": "Z URL",
     "addFunction": "Dodaj funkcję",
+    "editFunction": "Edytuj funkcję",
     "import": {
       "title": "Importuj funkcję",
       "outputMessages": "Komunikaty wyjściowe",

@@ -6751,6 +6751,7 @@
     "uploadFile": "رفع الملف",
     "fromUrl": "من الرابط",
     "addFunction": "إضافة دالة",
+    "editFunction": "تعديل الدالة",
     "import": {
       "title": "استيراد دالة",
       "outputMessages": "رسائل المخرجات",

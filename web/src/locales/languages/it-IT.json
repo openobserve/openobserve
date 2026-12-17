@@ -6751,6 +6751,7 @@
     "uploadFile": "Carica file",
     "fromUrl": "Dall'URL",
     "addFunction": "Aggiungi funzione",
+    "editFunction": "Modifica funzione",
     "import": {
       "title": "Importa funzione",
       "outputMessages": "Messaggi di output",

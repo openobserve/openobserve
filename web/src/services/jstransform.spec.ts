@@ -673,6 +673,64 @@ describe("jstransform service", () => {
     });
   });
 
+  describe("function names in the path", () => {
+    const traversal = "trav/../victim";
+    const sentTraversal = "trav%2F..%2Fvictim";
+
+    it("sends a slash name to the clicked function, not the one it resolves to", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+      mockHttpInstance.put.mockResolvedValue({ data: {} });
+      mockHttpInstance.delete.mockResolvedValue({ data: {} });
+
+      await jstransform.getAssociatedPipelines("default", traversal);
+      await jstransform.update("default", { name: traversal });
+      await jstransform.delete("default", "del/me2");
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toBe(`/api/default/functions/${sentTraversal}`);
+      expect(mockHttpInstance.put.mock.calls[0][0]).toBe(`/api/default/functions/${sentTraversal}`);
+      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe("/api/default/functions/del%2Fme2");
+    });
+
+    it("encodes the function name in the stream function routes", async () => {
+      mockHttpInstance.put.mockResolvedValue({ data: {} });
+      mockHttpInstance.delete.mockResolvedValue({ data: {} });
+
+      await jstransform.create_with_index("default", "s", "logs", { name: traversal });
+      await jstransform.delete_stream_function("default", "s", "logs", traversal);
+      await jstransform.apply_stream_function("default", "s", "logs", traversal, {});
+      await jstransform.remove_stream_function("default", "s", "logs", traversal);
+
+      expect(mockHttpInstance.put.mock.calls[0][0]).toBe(
+        `/api/default/s/functions/${sentTraversal}?type=logs`,
+      );
+      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe(
+        `/api/default/s/functions/${sentTraversal}?type=logs`,
+      );
+      expect(mockHttpInstance.put.mock.calls[1][0]).toBe(
+        `/api/default/streams/s/functions/${sentTraversal}?type=logs`,
+      );
+      expect(mockHttpInstance.delete.mock.calls[1][0]).toBe(
+        `/api/default/streams/s/functions/${sentTraversal}?type=logs`,
+      );
+    });
+
+    it("sends a dot-only name as an inert name, not a path step", async () => {
+      mockHttpInstance.delete.mockResolvedValue({ data: {} });
+
+      await jstransform.delete("default", "..");
+
+      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe("/api/default/functions/%252E%252E");
+    });
+
+    it("encodes the name filter of the list query", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await jstransform.list(1, 20, "name", false, "a&b", "default");
+
+      expect(mockHttpInstance.get.mock.calls[0][0]).toMatch(/&name=a%26b$/);
+    });
+  });
+
   describe("error handling", () => {
     it("should propagate errors from list", async () => {
       const error = new Error("Network error");

@@ -6751,6 +6751,7 @@
     "uploadFile": "Tải lên tệp",
     "fromUrl": "Từ URL",
     "addFunction": "Thêm Hàm",
+    "editFunction": "Sửa Hàm",
     "import": {
       "title": "Nhập hàm",
       "outputMessages": "Thông báo đầu ra",

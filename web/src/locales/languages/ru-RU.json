@@ -6751,6 +6751,7 @@
     "uploadFile": "Загрузить файл",
     "fromUrl": "Из URL",
     "addFunction": "Добавить функцию",
+    "editFunction": "Изменить функцию",
     "import": {
       "title": "Импорт функции",
       "outputMessages": "Выходные сообщения",

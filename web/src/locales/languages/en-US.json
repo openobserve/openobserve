@@ -6751,6 +6751,7 @@
     "uploadFile": "Upload File",
     "fromUrl": "From URL",
     "addFunction": "Add Function",
+    "editFunction": "Edit Function",
     "import": {
       "title": "Import Function",
       "outputMessages": "Output Messages",

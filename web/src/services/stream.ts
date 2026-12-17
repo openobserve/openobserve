@@ -16,13 +16,7 @@
 import type { AxiosRequestConfig } from "axios";
 import http from "./http";
 import analytics from "./product_analytics";
-
-// A dot-only segment is resolved by the browser even when encoded, so it is double-encoded; ":" stays literal
-// because the auth layer reads the raw path and "%3A" would not match a stream named with a colon.
-const segment = (value: string) =>
-  encodeURIComponent(value)
-    .replace(/%3A/g, ":")
-    .replace(/^\.{1,2}$/, (dots) => dots.replace(/\./g, "%252E"));
+import { pathSegment as segment } from "@/utils/url/pathSegment";
 
 const stream = {
   nameList: (
