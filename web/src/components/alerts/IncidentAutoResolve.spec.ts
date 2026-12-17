@@ -411,11 +411,21 @@ const CASE_ROWS: CaseRow[] = [
     },
   },
   {
-    name: "With every new case unchecked, Use a saved one runs a saved AutoResolve once here",
+    name: "Use a saved one attaches to the first checked detection, or with none runs once here",
+    props: { detections: [DETECTION, DETECTION_2, { id: "det-3", name: "Directory Listing" }] },
     before: () => service.listSaved.mockResolvedValue(axiosReply({ autoresolve: [savedOn(true)] })),
     check: async (w) => {
+      const untick = (id: string) =>
+        click(w, `${cs(`composer-detection-${id}`)} [role="checkbox"]`);
       await click(w, cs("set-up"));
-      await click(w, `${cs(`composer-detection-${DETECTION.id}`)} [role="checkbox"]`);
+      await untick(DETECTION.id);
+      await click(w, cs("composer-use-saved"));
+      const picker = w.findComponent(AlertAutoResolvePicker);
+      expect(picker.props("alert")).toMatchObject({ id: DETECTION_2.id });
+      picker.vm.$emit("cancel");
+      await flushPromises();
+      await untick(DETECTION_2.id);
+      await untick("det-3");
       await w.find(cs("composer-use-saved")).trigger("keydown", { key: "Enter" });
       await flushPromises();
       document.querySelector<HTMLElement>(cs(`composer-saved-${RUNNER.id}`))?.click();

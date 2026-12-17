@@ -330,13 +330,9 @@ const forCases = computed(() => checked.value.length > 0);
 const toggle = (id: string, on: boolean) => {
   checked.value = on ? [...checked.value, id] : checked.value.filter((c) => c !== id);
 };
-// None checked means run once (D-C2), so a saved one runs here; several attach to the first free one.
-const attachTarget = computed(() =>
-  checked.value.length
-    ? (checked.value.length === 1 && props.attachTargets.find((d) => d.id === checked.value[0])) ||
-      props.attachTargets[0] ||
-      null
-    : null,
+// A saved one attaches only to a detection the person kept checked; none checked means run once (D-C2).
+const attachTarget = computed(
+  () => props.attachTargets.find((d) => checked.value.includes(d.id)) ?? null,
 );
 // A live run that ends while the box is open frees this case for the run.
 watch(
