@@ -45,7 +45,7 @@ use o2_enterprise::enterprise::{
             ToolsetCreateRequest, ToolsetKind, ToolsetListResponse, ToolsetResponse, ToolsetState,
             ToolsetStatus, ToolsetUpdateRequest, drop_write_header_names,
             keep_stored_write_headers, merge_update_data, needs_credentials,
-            oauth::{TokenError, admit_oauth_url, tokens},
+            oauth::{AccessToken, TokenError, admit_oauth_url, tokens},
             oauth_code::{self, CodeError},
             push::{agent_names, normalize_tool_name, rename_needed},
             shared_app::{
@@ -133,6 +133,22 @@ impl ToolsetTestError {
         Self {
             code: code.to_string(),
             message: message.to_string(),
+        }
+    }
+}
+
+/// Why a test's MCP call failed: a 401, which may be a revoked sign-in token, or anything else.
+#[derive(Debug, PartialEq)]
+enum TestFailure {
+    Unauthorized,
+    Other(ToolsetTestError),
+}
+
+impl From<TestFailure> for ToolsetTestError {
+    fn from(failure: TestFailure) -> Self {
+        match failure {
+            TestFailure::Unauthorized => Self::new("failed", TEST_FAILED),
+            TestFailure::Other(error) => error,
         }
     }
 }
@@ -1984,24 +2000,47 @@ async fn run_discovery(
         None => None,
     };
     let (mut entry, auth) = discover_entry(stored.as_ref(), body)?;
-    authorize_discovery(&mut entry, &auth, stored.as_ref()).await?;
+    let sent = authorize_discovery(&mut entry, &auth, stored.as_ref()).await?;
     let client = get_agent_client().ok_or_else(|| {
         DiscoverFailure::from(DiscoverError::Unavailable(
             "the agent client is not initialized".to_string(),
         ))
     })?;
-    client
-        .discover_toolset(org_id, &entry)
-        .await
-        .map_err(DiscoverFailure::from)
+    let (Some(sent), McpAuth::OauthAuthorizationCode(code), Some(row)) =
+        (sent, &auth, stored.as_ref())
+    else {
+        return client
+            .discover_toolset(org_id, &entry)
+            .await
+            .map_err(DiscoverFailure::from);
+    };
+    let (client, url) = (&client, &entry.url);
+    let discover = |token: AccessToken| {
+        let mut entry = entry.clone();
+        entry.authorize(&token);
+        async move {
+            client
+                .discover_toolset(org_id, &entry)
+                .await
+                .map_err(DiscoverFailure::from)
+        }
+    };
+    let renew = |sent: AccessToken| async move {
+        mark_refused(org_id, &row.id, &sent).await;
+        oauth_code::discover_token(row, code, url, TEST_TIMEOUT)
+            .await
+            .map_err(DiscoverFailure::from)
+    };
+    once_more_after_401(sent, discover, refused_token, renew).await
 }
 
-/// Gives the discovery request the credential the saved toolset would use.
+/// Gives the discovery request the credential the saved toolset would use; `Some` is a sign-in
+/// token.
 async fn authorize_discovery(
     entry: &mut McpEntry,
     auth: &McpAuth,
     stored: Option<&OrgToolset>,
-) -> Result<(), DiscoverFailure> {
+) -> Result<Option<AccessToken>, DiscoverFailure> {
     match (auth, stored) {
         (McpAuth::OauthClientCredentials(oauth_client), _) => {
             // Past the cache: this is the form's connection test.
@@ -2010,6 +2049,7 @@ async fn authorize_discovery(
         (McpAuth::OauthAuthorizationCode(code), Some(row)) => {
             let token = oauth_code::discover_token(row, code, &entry.url, TEST_TIMEOUT).await?;
             entry.authorize(&token);
+            return Ok(Some(token));
         }
         (McpAuth::OauthAuthorizationCode(_), None) => {
             return Err(DiscoverFailure::refused(
@@ -2018,7 +2058,41 @@ async fn authorize_discovery(
         }
         (McpAuth::Headers, _) => {}
     }
-    Ok(())
+    Ok(None)
+}
+
+/// o2-ai's discovery failure for an MCP server that answered 401.
+fn refused_token(failure: &DiscoverFailure) -> bool {
+    failure.code == "discovery_failed" && oauth_code::says_401(&failure.message)
+}
+
+/// `call` with `token`; when the MCP server answered 401, `renew` marks the token refused and
+/// gives the one for a single more `call`, whose answer stands. Plain closures, not async ones:
+/// those leave a handler's future unprovably `Send`.
+async fn once_more_after_401<K: Clone, T, E, Call, Renewed>(
+    token: K,
+    call: impl Fn(K) -> Call,
+    is_401: impl Fn(&E) -> bool,
+    renew: impl FnOnce(K) -> Renewed,
+) -> Result<T, E>
+where
+    Call: Future<Output = Result<T, E>>,
+    Renewed: Future<Output = Result<K, E>>,
+{
+    match call(token.clone()).await {
+        Err(error) if is_401(&error) => {
+            let token = renew(token).await?;
+            call(token).await
+        }
+        answer => answer,
+    }
+}
+
+/// The sign-in token `sent` got a 401, so the next request for one renews it.
+async fn mark_refused(org_id: &str, id: &str, sent: &AccessToken) {
+    if let Err(e) = oauth_code::token_rejected(org_id, id, sent).await {
+        log::warn!("[org_id:{org_id}] toolset {id}: refused token not marked: {e}");
+    }
 }
 
 /// The config to list: the body's own, or the saved row with `overrides` merged as a `PUT` would.
@@ -2258,33 +2332,48 @@ async fn check_toolset(toolset: &OrgToolset) -> Option<ToolsetTestError> {
     }
     match kind {
         ToolsetKind::Mcp => match data.and_then(|d| serde_json::from_value::<McpData>(d).ok()) {
-            Some(mut mcp) => match authorize_test(toolset, &mut mcp).await {
-                Ok(()) => list_mcp_tools(&mcp).await.err(),
-                Err(error) => Some(error),
-            },
+            Some(mcp) => test_mcp(toolset, mcp).await.err(),
             None => invalid(),
         },
         ToolsetKind::Skill | ToolsetKind::Generic => None,
     }
 }
 
+/// Lists the tools; a sign-in token the server answers 401 to is renewed and tried once more.
+async fn test_mcp(toolset: &OrgToolset, mut mcp: McpData) -> Result<(), ToolsetTestError> {
+    let Some(sent) = authorize_test(toolset, &mut mcp).await? else {
+        return Ok(list_mcp_tools(&mcp).await?);
+    };
+    let list = |token: AccessToken| {
+        let mut mcp = mcp.clone();
+        with_bearer(&mut mcp, &token);
+        async move { list_mcp_tools(&mcp).await }
+    };
+    let renew = |sent: AccessToken| async move {
+        mark_refused(&toolset.org, &toolset.id, &sent).await;
+        oauth_code::row_token(toolset, TEST_TIMEOUT)
+            .await
+            .map_err(|e| TestFailure::Other(token_test_error(e)))
+    };
+    let unauthorized = |failure: &TestFailure| *failure == TestFailure::Unauthorized;
+    Ok(once_more_after_401(sent, list, unauthorized, renew).await?)
+}
+
 /// An OAuth toolset is tested with the token a turn would send; a refused token fails the test.
-async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), ToolsetTestError> {
+/// `Some` is a sign-in token.
+async fn authorize_test(
+    toolset: &OrgToolset,
+    mcp: &mut McpData,
+) -> Result<Option<AccessToken>, ToolsetTestError> {
     let client = match &mcp.auth {
-        McpAuth::Headers => return Ok(()),
+        McpAuth::Headers => return Ok(None),
         McpAuth::OauthClientCredentials(client) => client,
         McpAuth::OauthAuthorizationCode(_) => {
             let token = oauth_code::row_token(toolset, TEST_TIMEOUT)
                 .await
-                .map_err(|e| {
-                    log::info!("[toolset test] token not available: {}", e.reason());
-                    token_test_error(e)
-                })?;
-            mcp.headers
-                .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
-            mcp.headers
-                .insert("Authorization".to_string(), token.bearer());
-            return Ok(());
+                .map_err(token_test_error)?;
+            with_bearer(mcp, &token);
+            return Ok(Some(token));
         }
     };
     let token = tokens()
@@ -2294,11 +2383,15 @@ async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), T
             log::info!("[toolset test] token request failed: {}", e.reason());
             ToolsetTestError::new("failed", TEST_FAILED)
         })?;
+    with_bearer(mcp, &token);
+    Ok(None)
+}
+
+fn with_bearer(mcp: &mut McpData, token: &AccessToken) {
     mcp.headers
         .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
     mcp.headers
         .insert("Authorization".to_string(), token.bearer());
-    Ok(())
 }
 
 /// Test error codes for a state the background refresh records itself.
@@ -2306,6 +2399,7 @@ const REFRESH_OWNED: [&str; 2] = ["refreshing", "refresh_failed"];
 
 /// A Test's result for an authorization-code token it did not get.
 fn token_test_error(e: CodeError) -> ToolsetTestError {
+    log::info!("[toolset test] token not available: {}", e.reason());
     match e {
         CodeError::ReconnectRequired => ToolsetTestError::new("reconnect_required", e.reason()),
         CodeError::NotConnected => ToolsetTestError::new("not_connected", e.reason()),
@@ -2324,8 +2418,8 @@ fn records_health(error: Option<&ToolsetTestError>) -> bool {
 }
 
 /// [`list_tools_with`] after the SSRF policy admits the URL; private addresses need the allowlist.
-async fn list_mcp_tools(mcp: &McpData) -> Result<(), ToolsetTestError> {
-    let failed = || ToolsetTestError::new("failed", TEST_FAILED);
+async fn list_mcp_tools(mcp: &McpData) -> Result<(), TestFailure> {
+    let failed = || TestFailure::Other(ToolsetTestError::new("failed", TEST_FAILED));
     if let Err(e) = SsrfGuard::validate_destination_url_with_config_async(&mcp.url).await {
         log::info!("[toolset test] URL refused: {e}");
         return Err(failed());
@@ -2340,7 +2434,7 @@ async fn list_mcp_tools(mcp: &McpData) -> Result<(), ToolsetTestError> {
 }
 
 /// `initialize` then `tools/list` on the toolset's URL with its stored headers.
-async fn list_tools_with(client: &reqwest::Client, mcp: &McpData) -> Result<(), ToolsetTestError> {
+async fn list_tools_with(client: &reqwest::Client, mcp: &McpData) -> Result<(), TestFailure> {
     let initialize = serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {
@@ -2361,7 +2455,7 @@ async fn mcp_call(
     mcp: &McpData,
     session: Option<&str>,
     request: &serde_json::Value,
-) -> Result<Option<String>, ToolsetTestError> {
+) -> Result<Option<String>, TestFailure> {
     let mut builder = client
         .post(&mcp.url)
         .header(
@@ -2375,7 +2469,7 @@ async fn mcp_call(
     if let Some(session) = session {
         builder = builder.header("mcp-session-id", session);
     }
-    let failed = || ToolsetTestError::new("failed", TEST_FAILED);
+    let failed = || TestFailure::Other(ToolsetTestError::new("failed", TEST_FAILED));
     let response = builder.send().await.map_err(|e| {
         log::info!("[toolset test] MCP request failed: {e}");
         failed()
@@ -2389,7 +2483,11 @@ async fn mcp_call(
     let body = response.text().await.unwrap_or_default();
     if !status.is_success() || !has_jsonrpc_result(&body) {
         log::info!("[toolset test] MCP server answered {status}");
-        return Err(failed());
+        return Err(if status == reqwest::StatusCode::UNAUTHORIZED {
+            TestFailure::Unauthorized
+        } else {
+            failed()
+        });
     }
     Ok(session)
 }
@@ -3979,10 +4077,12 @@ mod tests {
         assert_eq!(list_tools_with(&client, &mcp(&ok)).await, Ok(()));
         let refused = mcp_server(vec![REFUSED]).await;
         let error = list_tools_with(&client, &mcp(&refused)).await.unwrap_err();
+        assert_eq!(error, TestFailure::Unauthorized);
+        let error = ToolsetTestError::from(error);
         let gone = list_tools_with(&client, &mcp("http://127.0.0.1:9/mcp"))
             .await
             .unwrap_err();
-        assert_eq!(error, gone);
+        assert_eq!(error, gone.into());
         assert_eq!(
             (error.code.as_str(), error.message.as_str()),
             ("failed", TEST_FAILED)
@@ -3999,6 +4099,133 @@ mod tests {
         );
     }
 
+    /// Answers every request: a result to `Bearer {good}`, else a 401.
+    async fn mcp_server_for(good: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 8192];
+                let read = socket.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..read]).to_lowercase();
+                let signed_in = request.contains(&format!("authorization: bearer {good}\r\n"));
+                let reply = if signed_in { RESULT } else { REFUSED };
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        url
+    }
+
+    /// The Test's retry, as `test_mcp` runs it, with `renewed` as what a renewal gives.
+    async fn test_signed_in(
+        url: &str,
+        renewed: Result<&'static str, ToolsetTestError>,
+    ) -> (Result<(), ToolsetTestError>, usize) {
+        let client = reqwest::Client::new();
+        let renewals = std::sync::atomic::AtomicUsize::new(0);
+        let client = &client;
+        let list = |token: String| {
+            let mut mcp = mcp(url);
+            mcp.headers
+                .insert("Authorization".to_string(), format!("Bearer {token}"));
+            async move { list_tools_with(client, &mcp).await }
+        };
+        let renew = |sent: String| {
+            assert_eq!(sent, "tok-old");
+            renewals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(renewed.map(str::to_string).map_err(TestFailure::Other))
+        };
+        let unauthorized = |failure: &TestFailure| *failure == TestFailure::Unauthorized;
+        let answer = once_more_after_401("tok-old".to_string(), list, unauthorized, renew).await;
+        (answer.map_err(Into::into), renewals.into_inner())
+    }
+
+    #[tokio::test]
+    async fn a_test_renews_a_sign_in_token_the_server_refuses_once() {
+        let url = mcp_server_for("tok-new").await;
+        assert_eq!(test_signed_in(&url, Ok("tok-new")).await, (Ok(()), 1));
+        let failed = ToolsetTestError::new("failed", TEST_FAILED);
+        assert_eq!(
+            test_signed_in(&url, Ok("tok-also-refused")).await,
+            (Err(failed), 1)
+        );
+        let reconnect = ToolsetTestError::new("reconnect_required", "reconnect required");
+        assert_eq!(
+            test_signed_in(&url, Err(reconnect.clone())).await,
+            (Err(reconnect), 1)
+        );
+        let accepted = mcp_server_for("tok-old").await;
+        assert_eq!(test_signed_in(&accepted, Ok("tok-new")).await, (Ok(()), 0));
+    }
+
+    #[tokio::test]
+    async fn a_test_renews_nothing_on_a_403_or_a_failed_connection() {
+        const FORBIDDEN: &str =
+            "HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        let forbidden = mcp_server(vec![FORBIDDEN]).await;
+        let failed = ToolsetTestError::new("failed", TEST_FAILED);
+        for url in [forbidden.as_str(), "http://127.0.0.1:9/mcp"] {
+            assert_eq!(
+                test_signed_in(url, Ok("tok-new")).await,
+                (Err(failed.clone()), 0),
+                "{url}"
+            );
+        }
+    }
+
+    /// Discover's retry, as `run_discovery` runs it, against o2-ai answering `answers` by token.
+    async fn discover_signed_in(
+        answers: impl Fn(&str) -> Result<(), DiscoverError>,
+        renewed: Result<&'static str, CodeError>,
+    ) -> (Result<(), DiscoverFailure>, usize) {
+        let renewals = std::sync::atomic::AtomicUsize::new(0);
+        let discover = |token: String| {
+            std::future::ready(answers(token.as_str()).map_err(DiscoverFailure::from))
+        };
+        let renew = |_: String| {
+            renewals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(renewed.map(str::to_string).map_err(DiscoverFailure::from))
+        };
+        let answer =
+            once_more_after_401("tok-old".to_string(), discover, refused_token, renew).await;
+        (answer, renewals.into_inner())
+    }
+
+    #[tokio::test]
+    async fn discover_renews_a_sign_in_token_the_server_refuses_once() {
+        let failed = |message: &str| DiscoverError::Refused {
+            code: "discovery_failed".to_string(),
+            message: message.to_string(),
+        };
+        let only_new = |token: &str| match token {
+            "tok-new" => Ok(()),
+            _ => Err(failed("vendor answered HTTP 401")),
+        };
+        assert_eq!(
+            discover_signed_in(only_new, Ok("tok-new")).await,
+            (Ok(()), 1)
+        );
+        let (again, renewals) = discover_signed_in(only_new, Ok("tok-other")).await;
+        assert_eq!(renewals, 1);
+        assert!(again.unwrap_err().message.contains("HTTP 401"));
+        let (reconnect, renewals) =
+            discover_signed_in(only_new, Err(CodeError::ReconnectRequired)).await;
+        assert_eq!(renewals, 1);
+        let reconnect = reconnect.unwrap_err();
+        assert_eq!(
+            (reconnect.code, reconnect.message.as_str()),
+            ("discovery_failed", "reconnect required")
+        );
+        let forbidden = |_: &str| Err(failed("vendor answered HTTP 403"));
+        let (refused, renewals) = discover_signed_in(forbidden, Ok("tok-new")).await;
+        assert_eq!(renewals, 0);
+        assert!(refused.unwrap_err().message.contains("HTTP 403"));
+        let down = |_: &str| Err(DiscoverError::Unavailable("HTTP 401".to_string()));
+        assert_eq!(discover_signed_in(down, Ok("tok-new")).await.1, 0);
+    }
+
     #[tokio::test]
     async fn a_test_never_reaches_a_private_or_metadata_address() {
         let local = mcp_server(vec![RESULT, RESULT]).await;
@@ -4010,7 +4237,7 @@ mod tests {
             "http://[fd00::1]/mcp",
             "http://localhost:5080/mcp",
         ] {
-            let error = list_mcp_tools(&mcp(url)).await.unwrap_err();
+            let error = ToolsetTestError::from(list_mcp_tools(&mcp(url)).await.unwrap_err());
             assert_eq!(error.code, "failed", "{url}");
         }
     }
@@ -4485,7 +4712,8 @@ mod tests {
         assert!(matches!(auth, McpAuth::OauthAuthorizationCode(_)));
         let refused = authorize_discovery(&mut entry, &auth, None)
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);
         assert_eq!(refused.code, "discovery_failed");
         assert!(refused.message.contains("connect it"));
@@ -4521,7 +4749,8 @@ mod tests {
         assert_eq!(entry.url, "https://elsewhere.example.com/mcp");
         let refused = authorize_discovery(&mut entry, &auth, Some(&row))
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(refused.code, "discovery_failed");
         assert!(refused.message.contains("connection settings changed"));
         assert!(
