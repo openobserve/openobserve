@@ -6730,6 +6730,7 @@
     "uploadFile": "파일 업로드",
     "fromUrl": "URL에서",
     "addFunction": "함수 추가",
+    "editFunction": "함수 편집",
     "import": {
       "title": "함수 가져오기",
       "outputMessages": "출력 메시지",
