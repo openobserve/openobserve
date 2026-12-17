@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <section class="flex flex-col gap-3" data-test="alert-autoresolve-add">
     <div class="text-text-secondary flex flex-col gap-1 text-xs">
-      <p class="m-0" data-test="alert-autoresolve-add-lead">
+      <p v-if="!hideLead" class="m-0" data-test="alert-autoresolve-add-lead">
         {{
           t(
             askedIn === "slack"
@@ -139,10 +139,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="primary"
               size="sm"
-              :disabled="!ready"
+              :disabled="!ready || locked"
               :loading="busy"
               data-test="alert-autoresolve-add-swap-instead"
-              @click="swapInstead"
+              @click="hold(swapInstead)"
             >
               {{ t("alerts.autoresolve.add.swapInstead") }}
             </OButton>
@@ -232,6 +232,10 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
+import {
+  useAlertAutoResolveLock,
+  type AlertAutoResolveHeld,
+} from "@/components/alerts/useAlertAutoResolveAttach";
 import AutoResolveConnectionPicker from "@/components/autoresolve/AutoResolveConnectionPicker.vue";
 import { NAME_MAX } from "@/components/autoresolve/AutoResolveSavedForm.schema";
 import { useOrgId } from "@/composables/query/useOrgId";
@@ -267,7 +271,11 @@ import {
 import { isOrgAdmin } from "@/utils/orgAdmin";
 import { useLocalAutoResolveMcps } from "@/utils/storage";
 
-const props = defineProps<{ alert: AlertAutoResolveTarget }>();
+const props = defineProps<{
+  alert: AlertAutoResolveTarget;
+  /** The lead is said around the box already, in the words of the page it sits on. */
+  hideLead?: boolean;
+}>();
 
 const emit = defineEmits<{
   /** The person wants to pick a saved AutoResolve instead of typing one. */
@@ -403,6 +411,7 @@ const busy = computed(
     attach.isPending.value ||
     discard.isPending.value,
 );
+const { locked, hold } = useAlertAutoResolveLock(() => props.alert.id);
 const refusal = ref<I18nText | null>(null);
 
 // DR-7: an alert that opens incidents runs one AutoResolve, so a second one can only replace it.
@@ -414,7 +423,7 @@ const ready = computed(
     connectionIds.value.length > 0 &&
     connectionIds.value.length <= maxConnections.value,
 );
-const canAdd = computed(() => ready.value && !runner.value && !busy.value);
+const canAdd = computed(() => ready.value && !runner.value && !busy.value && !locked.value);
 
 const reset = () => {
   goal.value = "";
@@ -469,14 +478,17 @@ const add = async () => {
   refusal.value = null;
   nameError.value = null;
   if (nameIsTaken()) return;
-  const view = await save(true);
-  if (view) added(view);
+  await hold(async (held) => {
+    const view = await save(true);
+    if (!view) return;
+    held.attached();
+    added(view);
+  });
 };
 
-// A swap that fails part-way leaves no unattached AutoResolve behind; the delete is best effort.
 const undoSave = (id: string) => discard.mutateAsync(id).catch(() => undefined);
 
-const swapInstead = async () => {
+const swapInstead = async (held: AlertAutoResolveHeld) => {
   const old = runner.value;
   const link = old ? linkForAlert(old, props.alert.id) : null;
   if (!old || !link || !ready.value || busy.value) return;
@@ -496,13 +508,21 @@ const swapInstead = async () => {
     return;
   }
   try {
-    added(await attach.mutateAsync({ id: view.id, alertId: props.alert.id, kind: "alert" }));
+    const linked = await attach.mutateAsync({
+      id: view.id,
+      alertId: props.alert.id,
+      kind: "alert",
+    });
+    held.attached();
+    added(linked);
   } catch (err) {
-    refusal.value = savedRefusal(err, t);
+    const why = savedRefusal(err, t);
+    refusal.value = why;
     // The old link is already gone: put it back so the alert keeps an AutoResolve.
     const back = { id: old.id, alertId: props.alert.id, kind: "alert" as const };
-    await attach.mutateAsync(back).catch(() => undefined);
-    await undoSave(view.id);
+    const restored = await held.putBack(() => attach.mutateAsync(back), view, why);
+    // Kept when the old one did not come back, so the Retry has the new one to attach.
+    if (restored) await undoSave(view.id);
   }
 };
 

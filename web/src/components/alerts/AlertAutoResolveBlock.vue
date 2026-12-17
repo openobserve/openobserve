@@ -47,6 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :alert="alert"
         :can-act="canAct"
         :nested="nested"
+        :hide-runs="hideRuns"
         @edit="(view) => emit('edit', view)"
         @swap="(view) => emit('swap', view)"
       />
@@ -67,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
             class="ms-auto"
             :loading="retrying"
+            :disabled="locked"
             data-test="alert-autoresolve-block-retry"
             @click="emit('retry')"
           >
@@ -83,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </section>
 
     <section
-      v-if="canAct"
+      v-if="canAct && !(single && (rows.length || notAttached))"
       :class="[
         'flex flex-col gap-3',
         rows.length || notAttached ? 'border-border-subtle border-t pt-4' : '',
@@ -110,6 +112,7 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import AlertAutoResolveAddBox from "@/components/alerts/AlertAutoResolveAddBox.vue";
 import AlertAutoResolveRow from "@/components/alerts/AlertAutoResolveRow.vue";
+import { useAlertAutoResolveLock } from "@/components/alerts/useAlertAutoResolveAttach";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,
@@ -133,8 +136,12 @@ const props = withDefaults(
     nested?: boolean;
     notAttached?: AlertAutoResolveNotAttached | null;
     retrying?: boolean;
+    /** Passed to each row: no last run and no Run now. */
+    hideRuns?: boolean;
+    /** The alert runs one AutoResolve, so the add box leaves once one is attached. */
+    single?: boolean;
   }>(),
-  { nested: false, notAttached: null, retrying: false },
+  { nested: false, notAttached: null, retrying: false, hideRuns: false, single: false },
 );
 
 const emit = defineEmits<{
@@ -158,6 +165,8 @@ const loadError = computed<I18nText>(() => {
   const message = autoresolveForbiddenMessage(error) ?? autoresolveErrorMessage(error);
   return message ? raw(message) : t("alerts.autoresolve.block.loadFailed");
 });
+
+const { locked } = useAlertAutoResolveLock(() => props.alert.id);
 
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
 

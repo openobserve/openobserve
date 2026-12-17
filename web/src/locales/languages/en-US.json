@@ -13226,6 +13226,19 @@
       "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
       "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
       "saveFirst": "Save the alert first, then attach an AutoResolve here or from the alert list.",
+      "detection": {
+        "chip": "{count} AutoResolve starts from this detection: {names} | {count} AutoResolves start from this detection: {names}",
+        "emptyTitle": "No AutoResolve on this detection.",
+        "lead": "It looks for the cause when this detection fires. It asks before it changes anything.",
+        "leadSlack": "It looks for the cause when this detection fires. It asks in Slack before it changes anything.",
+        "runsOnCases": "Runs show on the Response tab of each case this detection opens.",
+        "openCases": "Open its cases",
+        "deleteWarning": "{count} AutoResolve starts from this detection: {names}. It stays saved and keeps its other alerts. Nothing starts it from this detection again. | {count} AutoResolves start from this detection: {names}. They stay saved and keep their other alerts. Nothing starts them from this detection again.",
+        "bulkDeleteLine": "{detection}: {count} AutoResolve starts from this detection: {names}. | {detection}: {count} AutoResolves start from this detection: {names}.",
+        "bulkDeleteTail": "They stay saved and keep their other alerts. Nothing starts them from these detections again.",
+        "deleteUnknown": "Could not check which AutoResolves start from this detection. Any that do stop starting from it. | Could not check which AutoResolves start from these {count} detections. Any that do stop starting from them.",
+        "lineLoadFailed": "Could not load"
+      },
       "drawer": {
         "title": "AutoResolve for {alert}",
         "subtitle": "Changes here save at once",

@@ -76,6 +76,9 @@ import { normalizeTactic, techniqueUrl } from "@/utils/security/mitre";
 import { fetchSourceMatch, sourceTypesQuery } from "@/services/securitySources.queries";
 import type { SourceType } from "@/services/securitySources";
 import SecurityEvidenceEvent from "@/components/security/SecurityEvidenceEvent.vue";
+import AlertAutoResolveDrawer from "@/components/alerts/AlertAutoResolveDrawer.vue";
+import { useDetectionAutoResolve } from "@/composables/security/useDetectionAutoResolve";
+import { andList } from "@/utils/autoresolve/autoresolveText";
 import { detectionEvidenceQuery } from "@/services/securitySigma.queries";
 import type { EvidenceGroup } from "@/services/securitySigma";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
@@ -901,7 +904,7 @@ function investigate() {
 }
 
 // ── Triage: every action lands on the case the firing belongs to ─────────────
-const { canTriage } = useSecurityAccess();
+const { canTriage, canAuthor } = useSecurityAccess();
 const triageIds = computed(() => [
   ...new Set(
     filtered.value
@@ -941,6 +944,22 @@ const caseResponseChip = computed(() => {
     ? { value: "running", label: t("siem.alerts.response.running") }
     : null;
 });
+// The detection's AutoResolve, from the page's one read of every saved one; not this firing's run.
+const {
+  shown: autoResolveShown,
+  failed: autoResolveFailed,
+  reload: reloadAutoResolve,
+  savedFor: autoResolvesOf,
+  drawer: autoResolveDrawer,
+  open: openAutoResolve,
+  setOpen: setAutoResolveOpen,
+} = useDetectionAutoResolve(canAuthor);
+const selectedAutoResolveNames = computed(() =>
+  autoResolvesOf(selected.value?.detection?.alert).map((saved) => saved.name),
+);
+const autoResolveLineShown = computed(
+  () => autoResolveShown.value && !!selected.value?.detection?.alert.id,
+);
 function openCaseResponse() {
   const c = selectedCase.value;
   if (!c) return;
@@ -1310,36 +1329,100 @@ onUnmounted(() => {
 
       <template #tab-overview>
         <div
-          v-if="autoresolveOn && selectedCase"
-          class="rounded-surface border-border-default flex min-w-0 items-center gap-2 border px-3 py-2"
-          data-test="security-alerts-drawer-case-response"
+          v-if="(autoresolveOn && selectedCase) || autoResolveLineShown"
+          class="rounded-surface border-border-default divide-border-subtle flex flex-col divide-y border"
         >
-          <OIcon name="folder-open" size="sm" class="text-text-secondary shrink-0" />
-          <span class="text-text-secondary shrink-0 text-xs">{{
-            t("siem.alerts.response.inCase")
-          }}</span>
-          <span class="text-text-heading min-w-0 truncate text-sm font-medium">{{
-            selectedCase.title || t("alerts.incidents.rcaRun.fromCase.theCase")
-          }}</span>
-          <OTag
-            v-if="caseResponseChip"
-            type="caseResponse"
-            :value="caseResponseChip.value"
-            :label="caseResponseChip.label"
-            size="xs"
-            class="shrink-0"
-            data-test="security-alerts-drawer-case-response-state"
-          />
-          <OButton
-            variant="ghost-primary"
-            size="sm"
-            icon-right="chevron-right"
-            class="ms-auto shrink-0"
-            data-test="security-alerts-drawer-case-response-open"
-            @click="openCaseResponse"
-            >{{ t("siem.alerts.response.open") }}</OButton
+          <div
+            v-if="autoresolveOn && selectedCase"
+            class="flex min-w-0 items-center gap-2 px-3 py-2"
+            data-test="security-alerts-drawer-case-response"
           >
+            <OIcon name="folder-open" size="sm" class="text-text-secondary shrink-0" />
+            <span class="text-text-secondary shrink-0 text-xs">{{
+              t("siem.alerts.response.inCase")
+            }}</span>
+            <span class="text-text-heading min-w-0 truncate text-sm font-medium">{{
+              selectedCase.title || t("alerts.incidents.rcaRun.fromCase.theCase")
+            }}</span>
+            <OTag
+              v-if="caseResponseChip"
+              type="caseResponse"
+              :value="caseResponseChip.value"
+              :label="caseResponseChip.label"
+              size="xs"
+              class="shrink-0"
+              data-test="security-alerts-drawer-case-response-state"
+            />
+            <OButton
+              variant="ghost-primary"
+              size="sm"
+              icon-right="chevron-right"
+              class="ms-auto shrink-0"
+              data-test="security-alerts-drawer-case-response-open"
+              @click="openCaseResponse"
+              >{{ t("siem.alerts.response.open") }}</OButton
+            >
+          </div>
+          <div
+            v-if="autoResolveLineShown"
+            class="flex min-w-0 items-center gap-2 px-3 py-2"
+            data-test="security-alerts-drawer-autoresolve"
+          >
+            <OIcon name="auto-fix-high" size="sm" class="text-text-secondary shrink-0" />
+            <span class="text-text-secondary shrink-0 text-xs">{{
+              t("alerts.autoresolve.label")
+            }}</span>
+            <span
+              v-if="autoResolveFailed"
+              class="text-status-error-text text-sm"
+              data-test="security-alerts-drawer-autoresolve-failed"
+              >{{ t("alerts.autoresolve.detection.lineLoadFailed") }}</span
+            >
+            <span
+              v-else-if="selectedAutoResolveNames.length"
+              class="text-text-heading min-w-0 truncate text-sm font-medium"
+              data-test="security-alerts-drawer-autoresolve-name"
+              >{{ andList(selectedAutoResolveNames, t) }}</span
+            >
+            <span
+              v-else
+              class="text-text-secondary text-sm"
+              data-test="security-alerts-drawer-autoresolve-none"
+              >{{ t("common.none") }}</span
+            >
+            <OButton
+              v-if="autoResolveFailed"
+              variant="ghost-primary"
+              size="sm"
+              class="ms-auto shrink-0"
+              data-test="security-alerts-drawer-autoresolve-retry"
+              @click="reloadAutoResolve"
+              >{{ t("common.retry") }}</OButton
+            >
+            <OButton
+              v-else-if="canAuthor"
+              variant="ghost-primary"
+              size="sm"
+              :icon-left="selectedAutoResolveNames.length ? undefined : 'add'"
+              class="ms-auto shrink-0"
+              data-test="security-alerts-drawer-autoresolve-open"
+              @click="selected.detection && openAutoResolve(selected.detection.alert)"
+              >{{
+                selectedAutoResolveNames.length
+                  ? t("alerts.form.change")
+                  : t("autoresolve.response.attach")
+              }}</OButton
+            >
+          </div>
         </div>
+        <!-- Mounted inside the drawer, so it stacks above the firing it is opened from. -->
+        <AlertAutoResolveDrawer
+          v-if="autoResolveDrawer"
+          :open="autoResolveDrawer.open"
+          :alert="autoResolveDrawer.alert"
+          :can-act="autoResolveDrawer.canAct"
+          @update:open="setAutoResolveOpen"
+        />
         <section
           v-if="canTriageSelected && selectedCase"
           class="flex flex-col gap-2"

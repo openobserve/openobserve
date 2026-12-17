@@ -69,6 +69,14 @@ export function useAlertListAutoResolve(
   const refused = computed(() => [403, 404].includes(autoresolveErrorStatus(list.error.value)));
   const shown = computed(() => enabled.value && !list.isPending.value && !refused.value);
   const byAlert = computed(() => savedByAlert(shown.value ? (list.data.value ?? []) : NONE));
+  // Still reading, or failed for another reason than no access: what starts from an alert is unknown.
+  const unsure = computed(
+    () =>
+      enabled.value &&
+      !!orgId.value &&
+      !refused.value &&
+      (list.isPending.value || list.isError.value),
+  );
 
   const unsupported = (row: AlertListAutoResolveRow) =>
     !!row.is_real_time || row.alert_type === "Composite";
@@ -79,9 +87,13 @@ export function useAlertListAutoResolve(
     (alertId ? (byAlert.value.get(alertId) ?? NONE) : NONE).map((saved) => saved.name);
 
   return reactive({
+    enabled,
     shown,
+    unsure,
     drawer,
     savedFor: (alertId: string) => byAlert.value.get(alertId) ?? NONE,
+    /** Reads the list again; resolves with the new answer. */
+    reload: () => list.refetch(),
     /** The props of `AlertListAutoResolveAction` for a row. */
     action: (row: AlertListAutoResolveRow) => ({
       name: row.name,
