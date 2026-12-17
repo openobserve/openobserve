@@ -22,16 +22,12 @@ export const b64EncodeUnicode = (str: string) => {
 };
 
 export const b64DecodeUnicode = (str: string) => {
-  // A `+` in a link's query string reaches us as a space once the URL is decoded.
   try {
     return decodeURIComponent(
       Array.prototype.map
-        .call(
-          atob(str.replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/").replace(/\./g, "=")),
-          function (c) {
-            return "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2);
-          },
-        )
+        .call(atob(str.replace(/-/g, "+").replace(/_/g, "/").replace(/\./g, "=")), function (c) {
+          return "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2);
+        })
         .join(""),
     );
   } catch (e) {

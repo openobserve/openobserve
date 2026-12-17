@@ -198,7 +198,7 @@ export function initShownSearchFromUrl(query: LocationQuery | Record<string, unk
     inputs: {
       streams: stream ? stream.split(",") : [],
       streamType: firstString(query.stream_type) || "logs",
-      query: encodedQuery ? b64DecodeUnicodeSafe(encodedQuery, "").trim() : "",
+      query: encodedQuery ? b64DecodeUnicodeSafe(encodedQuery.replace(/ /g, "+"), "").trim() : "",
       sqlMode: firstString(query.sql_mode) === "true",
       functionContent: fn ? b64DecodeUnicodeSafe(fn, "") || null : null,
       quickMode: firstString(query.quick_mode) !== "false",

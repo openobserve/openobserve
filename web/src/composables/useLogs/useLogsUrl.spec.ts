@@ -161,6 +161,15 @@ describe("useLogsUrl (4c C7b)", () => {
   });
 
   describe("initShownSearchFromUrl", () => {
+    it("reads a standard-base64 link query whose + arrived as a space", () => {
+      initShownSearchFromUrl({
+        stream: "app",
+        period: "15m",
+        query: "c3RyX21hdGNoKG1lc3NhZ2UsICc Picp",
+      });
+      expect(shownSearch.logs?.inputs.query).toBe("str_match(message, '>>')");
+    });
+
     it("names the link the user opened before anything ran", () => {
       initShownSearchFromUrl({
         stream: "app,web",
