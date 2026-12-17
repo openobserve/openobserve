@@ -140,11 +140,8 @@ pub(crate) async fn search(
     let sql = Arc::new(sql.for_partition(window));
     let request = partition_request(input, trace_id, req, &sql, streaming);
     check_streaming_redaction(
-        &input.org_id,
-        input.stream_type,
+        &sql,
         request.streaming_aggs.as_ref().map(|s| s.state.as_ref()),
-        &sql.stream_names,
-        &sql.raw_streams,
     )?;
 
     // Callers may share one trace_id across concurrent requests, e.g. Grafana via traceparent.

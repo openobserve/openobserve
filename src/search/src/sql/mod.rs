@@ -44,7 +44,7 @@ use sqlparser::{
 };
 
 use crate::{
-    datafusion::request::PartitionRequest,
+    datafusion::{physical_optimizer::sdr_redact, request::PartitionRequest},
     sql::{
         rewriter::track_total_hits::TrackTotalHitsVisitor,
         schema::{
@@ -129,6 +129,17 @@ impl Sql {
             ..self.clone()
         }
     }
+
+    /// The search-time redaction this query reads under, which every cache key it uses carries.
+    pub fn redaction_digest(&self) -> Option<String> {
+        sdr_redact::redaction_digest(
+            &self.org_id,
+            self.stream_type,
+            &self.stream_names,
+            Some(&self.raw_streams),
+        )
+    }
+
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
     /// zones are pinned at the request end, and a total-hits search becomes its count query.
     pub fn prepare_query(query: &mut Query) -> Result<(), Error> {

@@ -72,7 +72,6 @@ pub(crate) async fn plan_partitions(
         PartitionMode::AggCache(fields) => Some(fields),
     };
 
-    let raw_streams = &ctx.sql.raw_streams;
     let streams = ctx.scanned_streams();
     let files =
         collect_stream_files(trace_id, org_id, user_id, &streams, ctx.sql.time_range).await?;
@@ -90,8 +89,7 @@ pub(crate) async fn plan_partitions(
             files.max_query_range,
         );
         let planned = (input.cache != CacheMode::Skip).then_some(input);
-        let (parts, rows_cache) =
-            time_ordered_partitions(trace_id, &ctx, planned, raw_streams, step).await;
+        let (parts, rows_cache) = time_ordered_partitions(trace_id, &ctx, planned, step).await;
         return Ok(PartitionPlan::ByTime { parts, rows_cache });
     };
 
@@ -104,8 +102,7 @@ pub(crate) async fn plan_partitions(
         return Ok(PartitionPlan::Whole);
     }
 
-    let Some(run) = prepare_streaming_aggregate(trace_id, input, &ctx, fields, raw_streams).await?
-    else {
+    let Some(run) = prepare_streaming_aggregate(trace_id, input, &ctx, fields).await? else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
