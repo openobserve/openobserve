@@ -105,4 +105,41 @@ describe("SecurityIntelAddDialog", () => {
     await vi.waitFor(() => expect(threatIntel.upload).toHaveBeenCalled());
     expect(vi.mocked(threatIntel.upload).mock.calls[0][1]).toBe("ioc_manual");
   });
+
+  it("does not upload when a refresh stops confirming the list during validation", async () => {
+    let answer!: (v: unknown) => void;
+    vi.mocked(securityIntel.validate).mockReturnValue(
+      new Promise((resolve) => (answer = resolve)) as never,
+    );
+    wrapper = mount(SecurityIntelAddDialog, {
+      props: {
+        open: true,
+        tables: [list("ioc_manual")],
+        existingKeys: {},
+        tableColumns: {},
+        unwritableTables: [],
+      },
+      global: { plugins: [store] },
+    });
+    await wrapper.find("textarea").setValue("185.220.101.47");
+    await wrapper.find("form").trigger("submit");
+    await vi.waitFor(() => expect(securityIntel.validate).toHaveBeenCalled());
+    await wrapper.setProps({ unwritableTables: ["ioc_manual"] });
+    answer({
+      data: {
+        parsed: {
+          valid: [{ indicator: "185.220.101.47", type: "ip" }],
+          invalid: [],
+          duplicates: 0,
+        },
+        max_indicators: 10_000,
+        room: 9_999,
+      },
+    });
+    await flushPromises();
+    expect(threatIntel.upload).not.toHaveBeenCalled();
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "error", message: expect.stringContaining("ioc_manual") }),
+    );
+  });
 });

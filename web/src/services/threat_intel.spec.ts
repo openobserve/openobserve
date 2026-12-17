@@ -315,4 +315,57 @@ describe("threatIntel.listTables", () => {
     ctrl.abort();
     await expect(listed).rejects.toMatchObject({ name: "AbortError" });
   });
+
+  it("rejects when the caller aborts while only feed status is pending", async () => {
+    vi.mocked(streamService.nameList).mockResolvedValue({
+      data: { list: [{ name: "ioc_manual" }] },
+    } as never);
+    js.get_all_enrichment_table_statuses.mockReturnValue(new Promise(() => {}));
+    const ctrl = new AbortController();
+    const listed = threatIntel.listTables("org1", ctrl.signal);
+    await vi.waitFor(() => expect(js.get_all_enrichment_table_statuses).toHaveBeenCalled());
+    ctrl.abort();
+    await expect(listed).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("aborts both discovery requests once the deadline passes", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(streamService.nameList).mockReturnValue(new Promise(() => {}) as never);
+      js.get_all_enrichment_table_statuses.mockReturnValue(new Promise(() => {}));
+      const listed = threatIntel.listTables("org1");
+      const settled = expect(listed).rejects.toMatchObject({ name: "TimeoutError" });
+      await vi.advanceTimersByTimeAsync(INTEL_READ_TIMEOUT_MS);
+      await settled;
+      const listSignal = (vi.mocked(streamService.nameList).mock.calls[0][8] as any)?.signal;
+      const statusSignal = js.get_all_enrichment_table_statuses.mock.calls[0][1];
+      expect(listSignal?.aborted).toBe(true);
+      expect(statusSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends no request when the caller has already aborted", async () => {
+    const ctrl = new AbortController();
+    ctrl.abort();
+    await expect(threatIntel.listTables("org1", ctrl.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(streamService.nameList).not.toHaveBeenCalled();
+    expect(js.get_all_enrichment_table_statuses).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [true, "no body", { data: null }],
+    [true, "a list instead of a map", { data: [] }],
+    [false, "an empty map", { data: {} }],
+  ])("marks feed status unknown=%s for an answer with %s", async (unknown, _case, answer) => {
+    vi.mocked(streamService.nameList).mockResolvedValue({
+      data: { list: [{ name: "ioc_feed" }] },
+    } as never);
+    js.get_all_enrichment_table_statuses.mockResolvedValue(answer);
+    const [table] = await threatIntel.listTables("org1");
+    expect(table.feedUnknown).toBe(unknown);
+  });
 });

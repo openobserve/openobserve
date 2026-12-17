@@ -48,20 +48,29 @@ const threatIntel = {
   async listTables(orgId: string, signal?: AbortSignal): Promise<IntelTable[]> {
     const [streams, jobs] = await Promise.all([
       within(
-        streamService.nameList(orgId, "enrichment_tables", false),
+        (s) =>
+          streamService.nameList(orgId, "enrichment_tables", false, -1, -1, "", "", false, {
+            signal: s,
+          }),
         INTEL_READ_TIMEOUT_MS,
         signal,
       ),
-      // Feed status is optional for reading, so a failed or stalled request only marks it unknown.
+      // Feed status is optional for reading, so a failed, stalled or malformed answer only marks it unknown.
       within(
-        jsTransformService.get_all_enrichment_table_statuses(orgId),
+        (s) => jsTransformService.get_all_enrichment_table_statuses(orgId, s),
         INTEL_READ_TIMEOUT_MS,
         signal,
       ).then(
-        (res) => (res.data ?? {}) as Record<string, any[]>,
+        (res) => {
+          const data = res?.data;
+          return data && typeof data === "object" && !Array.isArray(data)
+            ? (data as Record<string, any[]>)
+            : null;
+        },
         () => null,
       ),
     ]);
+    if (signal?.aborted) throw abortError();
     return (streams.data?.list ?? [])
       .filter((s: any) => isIntelTable(String(s.name)))
       .map((s: any) => {
@@ -224,26 +233,32 @@ function abortError() {
   return new DOMException("The search was aborted", "AbortError");
 }
 
-/** Settles as `task` does, or rejects once `ms` pass or `signal` aborts, whichever comes first. */
-function within<T>(task: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+/** Runs `task`, aborting its request and rejecting once `ms` pass or `signal` aborts. */
+function within<T>(
+  task: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(abortError());
+  const ctrl = new AbortController();
   return new Promise<T>((resolve, reject) => {
+    const settle = (finish: () => void) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      finish();
+    };
+    const fail = (e: unknown) =>
+      settle(() => {
+        ctrl.abort();
+        reject(e);
+      });
     const onAbort = () => fail(abortError());
     const timer = setTimeout(
       () => fail(new DOMException("The request timed out", "TimeoutError")),
       ms,
     );
-    function fail(e: unknown) {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      reject(e);
-    }
-    if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
-    task.then((value) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve(value);
-    }, fail);
+    task(ctrl.signal).then((value) => settle(() => resolve(value)), fail);
   });
 }
 

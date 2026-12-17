@@ -136,6 +136,11 @@ async function onSubmit(value: IntelAddForm) {
     });
     return;
   }
+  // A refresh during validation can find the list no longer confirmed.
+  if (props.unwritableTables.includes(table)) {
+    toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
+    return;
+  }
   const now = new Date();
   const days = Number(value.expiry);
   const expiresAt = days ? new Date(now.getTime() + days * 86_400_000).toISOString() : "";
