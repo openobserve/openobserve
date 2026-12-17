@@ -22,6 +22,7 @@ use std::{
 use arrow::{array::RecordBatch, datatypes::SchemaRef};
 use datafusion::{
     common::Result,
+    error::DataFusionError,
     execution::{RecordBatchStream, SendableRecordBatchStream},
 };
 use futures::{Stream, StreamExt};
@@ -75,9 +76,9 @@ impl MonitorStream {
     }
 
     /// Counts this partition as done; the last one writes the window to the cache.
-    fn finish_partition(&mut self) {
+    fn finish_partition(&mut self) -> Result<()> {
         if !self.root_cache_buf.lock().finish_partition() {
-            return;
+            return Ok(());
         }
 
         // A failed remote node ends its stream cleanly; keep its window query-local so later
@@ -91,7 +92,7 @@ impl MonitorStream {
             window = window.without_remote_data();
         }
         if window == WindowFile::Skip {
-            return;
+            return Ok(());
         }
 
         let durable = matches!(window, WindowFile::Durable { .. });
@@ -104,24 +105,34 @@ impl MonitorStream {
         let file_path = get_cache_file_path(&self.state.cache_dir, &file_name);
         let records = self.root_cache_buf.lock().take_data();
         let start = std::time::Instant::now();
-        match cache_record_batches_to_disk(
+        let written = cache_record_batches_to_disk(
             &self.state.id,
             &file_path,
             self.schema.clone(),
             records,
             self.state.overwrite_cache,
-        ) {
-            Ok(()) => self.state.add_file(&file_path, !durable),
-            Err(e) => log::error!(
-                "[streaming_id: {}] Error caching streaming aggs record batches to disk file: {file_path}, error: {e:?}",
-                self.state.id
-            ),
-        }
+        );
         log::info!(
             "[streaming_id: {}] cache_record_batches_to_disk time: {} ms",
             self.state.id,
             start.elapsed().as_millis()
         );
+
+        match written {
+            Ok(()) => self.state.add_file(&file_path, !durable),
+            // Later slices merge every window, so a lost one would silently undercount them.
+            Err(e) if window.read_later() => {
+                return Err(DataFusionError::Execution(format!(
+                    "[streaming_id: {}] failed to write the window {file_path}: {e}",
+                    self.state.id
+                )));
+            }
+            Err(e) => log::error!(
+                "[streaming_id: {}] Error caching streaming aggs record batches to disk file: {file_path}, error: {e:?}",
+                self.state.id
+            ),
+        }
+        Ok(())
     }
 }
 
@@ -144,8 +155,7 @@ impl Stream for MonitorStream {
             }
             None => {
                 self.done = true;
-                self.finish_partition();
-                None
+                self.finish_partition().err().map(Err)
             }
             Some(Err(e)) => {
                 // A failed partition must never complete or publish a partial cache entry.
@@ -176,10 +186,7 @@ mod tests {
     use std::sync::Arc;
 
     use arrow::datatypes::Schema;
-    use datafusion::{
-        error::DataFusionError,
-        physical_plan::{memory::MemoryStream, stream::RecordBatchStreamAdapter},
-    };
+    use datafusion::physical_plan::{memory::MemoryStream, stream::RecordBatchStreamAdapter};
 
     use super::*;
 
@@ -282,5 +289,25 @@ mod tests {
         );
         assert!(stream.next().await.is_none());
         assert!(state.files().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_lost_window_fails_only_when_read_later() {
+        async fn run(window: WindowFile) -> Option<Result<RecordBatch>> {
+            // The disk cache refuses a key that escapes its root, so the write fails.
+            let state = state("monitor_lost_window", "../escapes");
+            let input =
+                Box::pin(MemoryStream::try_new(vec![], Arc::new(Schema::empty()), None).unwrap());
+            let cache = Arc::new(Mutex::new(CacheBuf::new(1)));
+            let mut stream = MonitorStream::new(state, window, [0, 1], cache, input, vec![]);
+            stream.next().await
+        }
+
+        assert!(matches!(run(WindowFile::QueryLocal).await, Some(Err(_))));
+        assert!(matches!(
+            run(WindowFile::Durable { read_later: true }).await,
+            Some(Err(_))
+        ));
+        assert!(run(WindowFile::Durable { read_later: false }).await.is_none());
     }
 }

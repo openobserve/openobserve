@@ -42,6 +42,15 @@ impl WindowFile {
             other => other,
         }
     }
+
+    /// A later slice of this search reads the window.
+    pub fn read_later(self) -> bool {
+        match self {
+            Self::Durable { read_later } => read_later,
+            Self::QueryLocal => true,
+            Self::Skip => false,
+        }
+    }
 }
 
 /// Where a streaming aggregation slice gets its window state.
