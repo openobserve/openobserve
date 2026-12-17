@@ -350,9 +350,14 @@ pub async fn get_detection_evidence(
             .unwrap_or((params.start_time, params.end_time)),
         case_span,
     );
-    evidence.stored = firing.groups.is_some();
-    let groups = match firing.groups {
-        Some(groups) => groups_of_case(groups, case_span),
+    // Stored groups none of which meet the case are another case's; the case's span is re-read.
+    let stored = firing
+        .groups
+        .map(|groups| groups_of_case(groups, case_span))
+        .filter(|groups| !groups.is_empty());
+    evidence.stored = stored.is_some();
+    let groups = match stored {
+        Some(groups) => groups,
         None => match &compiled.correlation {
             Some(correlation) if correlation.runnable => {
                 let rows = match try_search_rows(
@@ -579,26 +584,20 @@ fn within_case(window: (i64, i64), case_span: Option<(i64, i64)>) -> (i64, i64) 
     }
 }
 
-/// The fired groups within the case's event span, cut to it; all of them when none is, so
-/// nothing hides.
+/// The fired groups within the case's event span, cut to it.
 fn groups_of_case(groups: Vec<FiredGroup>, case_span: Option<(i64, i64)>) -> Vec<FiredGroup> {
     let Some((first, last)) = case_span else {
         return groups;
     };
-    let inside = |g: &FiredGroup| g.first_seen <= last && first <= g.last_seen;
-    if groups.iter().any(inside) {
-        groups
-            .into_iter()
-            .filter(inside)
-            .map(|g| FiredGroup {
-                first_seen: g.first_seen.max(first),
-                last_seen: g.last_seen.min(last),
-                ..g
-            })
-            .collect()
-    } else {
-        groups
-    }
+    groups
+        .into_iter()
+        .filter(|g| g.first_seen <= last && first <= g.last_seen)
+        .map(|g| FiredGroup {
+            first_seen: g.first_seen.max(first),
+            last_seen: g.last_seen.min(last),
+            ..g
+        })
+        .collect()
 }
 
 /// The fired groups a trigger row stored; `None` for a row written before they were.
@@ -1003,8 +1002,18 @@ mod tests {
             [group(100, 150)],
             "a group reaching past the case is searched only within it"
         );
-        assert_eq!(groups_of_case(groups.clone(), Some((5, 6))), groups);
+        assert!(
+            groups_of_case(groups.clone(), Some((5, 6))).is_empty(),
+            "groups another case's events fired on are none of this case's"
+        );
         assert_eq!(groups_of_case(groups.clone(), None), groups);
+        let case = (22 * HOUR, 24 * HOUR);
+        for g in groups_of_case(vec![group(0, 30 * HOUR), group(HOUR, 2 * HOUR)], Some(case)) {
+            assert!(
+                case.0 <= g.first_seen && g.last_seen <= case.1,
+                "a search window outside the case: {g:?}"
+            );
+        }
     }
 
     #[test]

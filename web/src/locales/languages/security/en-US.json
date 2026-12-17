@@ -749,7 +749,8 @@
         "showingAll": "Showing all rows, including {n} about other entities | Showing all rows, including {n} about other entities",
         "showAll": "Show all rows",
         "onlyEntity": "Only this case's entities",
-        "noneForEntity": "No rows in this firing name this case's entities"
+        "noneForEntity": "No rows in this firing name this case's entities",
+        "noneInCase": "No events within this case's time span"
       },
       "entityCount": {
         "ip": "{n} source IP | {n} source IPs",
