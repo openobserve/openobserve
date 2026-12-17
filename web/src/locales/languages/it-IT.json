@@ -5524,6 +5524,8 @@
     "add": "Aggiungi stream",
     "dataRetention": "Conservazione dei dati (in giorni)",
     "streamNameRequired": "Il nome dello stream è obbligatorio",
+    "streamNameTooLong": "Il nome dello stream può contenere al massimo {max} caratteri",
+    "noStatsYet": "Ancora nessuna statistica",
     "streamTypeRequired": "Seleziona un tipo di stream",
     "dataRetentionMin": "La conservazione dei dati deve essere di almeno 1 giorno",
     "indexType": "Tipo di indice",

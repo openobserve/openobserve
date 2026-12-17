@@ -4367,24 +4367,14 @@ mod tests {
             .partial_success
             .unwrap_or_default();
 
-        let bounded =
-            infra::file_list::stream_key_violation("test_org_id", StreamType::Metrics, &long_name)
-                .is_some();
-        if bounded {
-            assert_eq!(partial.rejected_data_points, 2);
-            assert!(
-                partial.error_message.starts_with("Stream name too long"),
-                "{}",
-                partial.error_message
-            );
-        } else {
-            assert_eq!(partial.rejected_data_points, 0);
-        }
-        assert!(infra::schema::exists("test_org_id", StreamType::Metrics, "test_key_len_ok").await);
-        assert_eq!(
-            infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await,
-            !bounded
+        assert_eq!(partial.rejected_data_points, 2);
+        assert!(
+            partial.error_message.starts_with("Stream name too long"),
+            "{}",
+            partial.error_message
         );
+        assert!(infra::schema::exists("test_org_id", StreamType::Metrics, "test_key_len_ok").await);
+        assert!(!infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await);
     }
 
     /// Nanosecond timestamps now, just past the oldest allowed and just past the newest allowed.

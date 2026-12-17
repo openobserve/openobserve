@@ -5524,6 +5524,8 @@
     "add": "Stream toevoegen",
     "dataRetention": "Bewaring van gegevens (in dagen)",
     "streamNameRequired": "Streamnaam is verplicht",
+    "streamNameTooLong": "Streamnaam mag maximaal {max} tekens bevatten",
+    "noStatsYet": "Nog geen statistieken",
     "streamTypeRequired": "Selecteer een streamtype",
     "dataRetentionMin": "Gegevensbewaring moet minimaal 1 dag zijn",
     "indexType": "Indextype",

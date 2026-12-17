@@ -5524,6 +5524,8 @@
     "add": "New stream",
     "dataRetention": "Data Retention (in days)",
     "streamNameRequired": "Stream name is required",
+    "streamNameTooLong": "Stream name can be at most {max} characters",
+    "noStatsYet": "No stats yet",
     "streamTypeRequired": "Please select a stream type",
     "dataRetentionMin": "Data retention must be at least 1 day",
     "indexType": "Index Type",

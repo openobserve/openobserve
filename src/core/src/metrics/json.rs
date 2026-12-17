@@ -648,24 +648,14 @@ mod tests {
         };
         assert_eq!(status("test_json_key_len_ok").successful, 1);
 
-        let bounded =
-            infra::file_list::stream_key_violation("test_org_id", StreamType::Metrics, &long_name)
-                .is_some();
         let long = status(&long_name);
-        if bounded {
-            assert_eq!((long.successful, long.failed), (0, 2));
-            assert!(
-                long.error.starts_with("Stream name too long"),
-                "{}",
-                long.error
-            );
-        } else {
-            assert_eq!((long.successful, long.failed), (2, 0));
-        }
-        assert_eq!(
-            infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await,
-            !bounded
+        assert_eq!((long.successful, long.failed), (0, 2));
+        assert!(
+            long.error.starts_with("Stream name too long"),
+            "{}",
+            long.error
         );
+        assert!(!infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await);
     }
 
     // cloud builds reject the unknown test org at the trial check

@@ -5524,6 +5524,8 @@
     "add": "تدفق جديد",
     "dataRetention": "الاحتفاظ بالبيانات (بأيام)",
     "streamNameRequired": "اسم التدفق مطلوب",
+    "streamNameTooLong": "يمكن أن يتكون اسم التدفق من {max} حرفًا كحد أقصى",
+    "noStatsYet": "لا توجد إحصاءات بعد",
     "streamTypeRequired": "يرجى اختيار نوع التدفق",
     "dataRetentionMin": "يجب أن يكون الاحتفاظ بالبيانات على الأقل يوم واحد",
     "indexType": "نوع الفهرس",
