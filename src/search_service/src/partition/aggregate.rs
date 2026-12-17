@@ -133,8 +133,8 @@ pub fn run_agg_without_cache(
         && end_time - start_time <= Interval::TwoDays.get_interval_microseconds()
 }
 
-/// Registers a streaming id with its cache-aware partition strategy, or returns `None` when the
-/// cardinality leaves no cache interval.
+/// Plans the slices of a streaming aggregation over the cached windows, or returns `None` when
+/// the disk cache is off or the cardinality leaves no cache interval.
 pub(crate) async fn prepare_streaming_aggregate(
     trace_id: &str,
     input: &SearchInput,
@@ -178,7 +178,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     );
 
     log::info!(
-        "[trace_id {trace_id}] search_partition: using streaming_output, group by fields: {cardinality_map:?}, cardinality level: {cardinality_level:?}, interval: {cache_interval:?}"
+        "[trace_id {trace_id}] search_partition: streaming aggregation, group by fields: {cardinality_map:?}, cardinality level: {cardinality_level:?}, interval: {cache_interval:?}"
     );
 
     let cache_interval_mins = cache_interval.get_duration_minutes();
