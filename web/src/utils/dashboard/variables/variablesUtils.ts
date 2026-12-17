@@ -1,5 +1,6 @@
 import { escapeRegExp } from "@/utils/query/promQLUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
+import type { SqlLiteralSides } from "@/utils/queryUtils";
 
 /** List formats, for multi-value variables. */
 export const LIST_VARIABLE_FORMATS = ["csv", "pipe", "doublequote", "singlequote"] as const;
@@ -47,6 +48,10 @@ export interface VariablePlaceholder<F extends string = VariableFormat> {
   quoted: boolean;
   /** Index of the placeholder in the text. */
   offset: number;
+  /** Length of the placeholder in the text. */
+  length: number;
+  /** The text next to the placeholder, for a value escaped into the author's '…'. */
+  sides: SqlLiteralSides;
 }
 
 export const isDateVariableFormat = (format: unknown): format is DateVariableFormat =>
@@ -404,10 +409,62 @@ export const replaceVariablePlaceholders = <F extends string = VariableFormat>(
         format: mustacheFormat ?? bracedFormat,
         quoted: text[offset - 1] === "'" && text[offset + match.length] === "'",
         offset,
+        length: match.length,
+        sides: {
+          before: text.slice(Math.max(0, offset - 2), offset),
+          after: text.slice(offset + match.length, offset + match.length + 2),
+        },
       });
       return replacement ?? match;
     },
   );
+};
+
+const SQL_TOKEN = /'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\//g;
+const SQL_LITERAL_CHAIN = /^'(?:[^']|'')*'(?: \|\| (?:'(?:[^']|'')*'|chr\(92\)))+$/;
+
+/** Start and end of each '…' the author wrote right after LIKE or ILIKE. */
+const likePatternSpans = (sql: string): [number, number][] => {
+  const spans: [number, number][] = [];
+  let codeStart = 0;
+  for (const token of sql.matchAll(SQL_TOKEN)) {
+    const start = token.index ?? 0;
+    if (token[0][0] === "'" && /\bi?like\s*$/i.test(sql.slice(codeStart, start))) {
+      spans.push([start, start + token[0].length]);
+    }
+    codeStart = start + token[0].length;
+  }
+  return spans;
+};
+
+/**
+ * replaceVariablePlaceholders for SQL. An author's LIKE pattern that a value turned into `||` pieces goes in
+ * parentheses, the only form of it the client parser takes; every other text is left as the resolver wrote it.
+ */
+export const replaceSqlVariablePlaceholders = (
+  text: string,
+  names: Iterable<string>,
+  resolve: (placeholder: VariablePlaceholder) => string | undefined,
+): string => {
+  const moved: [number, number][] = [];
+  let shift = 0;
+  const sql = replaceVariablePlaceholders(text, names, (placeholder) => {
+    const replacement = resolve(placeholder);
+    if (replacement !== undefined) {
+      shift += replacement.length - placeholder.length;
+      moved.push([placeholder.offset + placeholder.length, shift]);
+    }
+    return replacement;
+  });
+  if (!moved.length || typeof sql !== "string") return sql;
+  const at = (index: number) => index + (moved.findLast(([end]) => end <= index)?.[1] ?? 0);
+  return likePatternSpans(text).reduceRight((out, [start, end]) => {
+    const [from, to] = [at(start), at(end)];
+    const pattern = out.slice(from, to);
+    return SQL_LITERAL_CHAIN.test(pattern)
+      ? `${out.slice(0, from)}(${pattern})${out.slice(to)}`
+      : out;
+  }, sql);
 };
 
 export const getReferencedVariableNames = (

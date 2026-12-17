@@ -23,6 +23,7 @@ import {
 import type { I18nText } from "@/types/i18n";
 import { drawnQueryIndex } from "@/utils/dashboard/chartTypeGroups";
 import { quoteSqlIdentifierIfNeeded, stripSqlIdentifierQuotes } from "@/utils/query/sqlIdentifiers";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 
 /** One `field = value` condition; a null value matches rows where the field is empty. */
 export interface FieldFilter {
@@ -455,8 +456,6 @@ export const pointGroupScope = (
   return { filters, unfiltered };
 };
 
-const escSql = (value: string | number): string => String(value).replace(/'/g, "''");
-
 // The quoting writes a blank name, even a quoted one, or `*` bare, and no condition can name either.
 const namesOneColumn = (field: string): boolean =>
   !["", "*"].includes(stripSqlIdentifierQuotes(field).trim());
@@ -467,7 +466,7 @@ export const fieldPredicate = ({ field, value }: FieldFilter): string => {
   const column = quoteSqlIdentifierIfNeeded(field);
   if (value === null || value === undefined) return `${column} IS NULL`;
   if (typeof value === "number") return `${column} = ${value}`;
-  return `${column} = '${escSql(value)}'`;
+  return `${column} = '${escapeSqlLiteral(value)}'`;
 };
 
 /** The panel WHERE AND every condition, or "" when there is neither. */

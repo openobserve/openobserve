@@ -156,8 +156,13 @@ export const useAlertEditorDraft = ({
     kind: ALERT_DRAFT_KIND,
     entityLabel: () => form.t("common.editorDraft.entities.alert"),
     entityId,
-    newVariant: () =>
-      form.router.currentRoute.value.name === "addAnomalyDetection" ? ANOMALY_DRAFT_VARIANT : null,
+    newVariant: () => {
+      const route = form.router.currentRoute.value;
+      if (route.name === "addAnomalyDetection") return ANOMALY_DRAFT_VARIANT;
+      // Continuing another source's draft would replace the alert this source prefilled.
+      const source = route.query.prefill;
+      return typeof source === "string" && source ? `prefill:${source}` : null;
+    },
     snapshot: () => ({ ...content(), tab: tab.get() }),
     // The open tab alone is not an unsaved change.
     contentOf: ({ tab: _tab, ...rest }) => rest,

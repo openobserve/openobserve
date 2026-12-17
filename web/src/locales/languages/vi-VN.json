@@ -13482,6 +13482,7 @@
       "createFailed": "Cảnh báo - {index}: Tạo \"{name}\" thất bại --> \n Lý do: {reason}",
       "unknownError": "Lỗi không xác định",
       "jsonStringEmpty": "Chuỗi JSON trống",
+      "nothingToImport": "Chọn tệp JSON hợp lệ hoặc dán JSON để nhập",
       "invalidJsonFormat": "Định dạng JSON không hợp lệ",
       "invalidSemanticGroupFormat": "Định dạng nhóm ngữ nghĩa không hợp lệ",
       "v2ConditionFieldsRequired": "Cảnh báo - {index}: Điều kiện V2 phải có cột, toán tử và giá trị.",
@@ -20532,7 +20533,7 @@
       "cancel": "Hủy",
       "changeStreamMessage": "Điều này cũng sẽ cập nhật stream trong tab Trace/Span và đặt lại truy vấn hiện có.",
       "errorGettingFunctions": "Lỗi khi lấy hàm",
-      "errorPullingIndex": "Lỗi khi kéo chỉ mục cho tổ chức đã chọn{message}",
+      "errorPullingIndex": "Lỗi khi lấy chỉ mục cho tổ chức đã chọn: {message}",
       "linkQueryUnreadable": "Không thể đọc truy vấn trong liên kết này",
       "errorGettingStreams": "Lỗi khi lấy stream",
       "errorLoadingStreams": "Lỗi khi tải stream",
@@ -42239,6 +42240,8 @@
       "lastRun": "Lần chạy cuối kết thúc {time}, mất {took}, đã bao phủ {covered} trong {total} stream.",
       "storedNote": "Kết quả được lưu trong các stream riêng của tổ chức này. Advisor không gửi thông báo và không tự thay đổi bất cứ điều gì.",
       "rulesHeading": "Cách xác định các phát hiện",
+      "patternRuleLabel": "Mẫu nhật ký",
+      "patternRule": "Nhật ký. 20 nhóm lớn nhất trong trường tìm kiếm toàn văn được lấy mẫu chứa nhiều văn bản nhất. Được liệt kê khi điều kiện của nó khớp với tất cả các hàng được lấy mẫu của chính nó, và các hàng khác chiếm tối đa 5% các kết quả khớp của nó",
       "rulesNote": "Các quy tắc này giống nhau cho mọi tổ chức. Nếu một phát hiện không phù hợp với trường hợp của bạn, hãy bỏ qua phát hiện đó."
     },
     "rule": {
@@ -42335,6 +42338,9 @@
       "pipelineCreate": "Advisor tạo pipeline thời gian thực {name} trên stream này để loại bỏ các hàng này. Nó chiếm suất pipeline duy nhất của stream.",
       "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó, pipeline này sẽ loại bỏ các hàng này.",
       "pipelineAutoNote": "Advisor tự viết điều kiện này: nó giữ lại bản ghi khi bất kỳ thuật ngữ nào trong số này là đúng. Việc tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineCreateField": "Advisor lưu hàm {function}, hàm này xóa trường này, sau đó tạo pipeline thời gian thực {name} trên stream này để chạy nó. Nó chiếm vị trí pipeline duy nhất của stream.",
+      "pipelineExtendField": "Advisor xóa trường này trong hàm {function} của nó, được chạy bởi pipeline {name} của nó.",
+      "pipelineAutoNoteField": "Advisor tự viết hàm này: hàm sẽ xóa trường khỏi mọi bản ghi. Việc tiếp nhận dữ liệu vẫn được tính phí.",
       "draftSaved": "Đã lưu thành bản nháp Fleet và được theo dõi trong Đã áp dụng. Hãy xuất bản và triển khai trong Fleet.",
       "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng"
     },

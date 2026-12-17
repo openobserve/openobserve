@@ -13482,6 +13482,7 @@
       "createFailed": "알림 - {index}: \"{name}\" 생성 실패 --> \n 이유: {reason}",
       "unknownError": "알 수 없는 오류",
       "jsonStringEmpty": "JSON 문자열이 비어 있습니다.",
+      "nothingToImport": "가져올 유효한 JSON 파일을 선택하거나 JSON을 붙여넣으세요",
       "invalidJsonFormat": "잘못된 JSON 형식",
       "invalidSemanticGroupFormat": "잘못된 시맨틱 그룹 형식",
       "v2ConditionFieldsRequired": "알림 - {index}: V2 조건에는 열, 연산자 및 값이 있어야 합니다.",
@@ -20532,7 +20533,7 @@
       "cancel": "취소",
       "changeStreamMessage": "이렇게 하면 트레이스/스팬 탭의 스트림도 업데이트되고 기존 쿼리가 재설정됩니다.",
       "errorGettingFunctions": "함수를 가져오는 중 오류 발생",
-      "errorPullingIndex": "선택한 조직의 인덱스를 가져오는 중 오류 발생{message}",
+      "errorPullingIndex": "선택한 조직의 인덱스를 가져오는 중 오류가 발생했습니다: {message}",
       "linkQueryUnreadable": "이 링크의 쿼리를 읽을 수 없습니다",
       "errorGettingStreams": "스트림을 가져오는 중 오류 발생",
       "errorLoadingStreams": "스트림을 로드하는 중 오류 발생",
@@ -42239,6 +42240,8 @@
       "lastRun": "마지막 실행은 {time}에 완료되었으며, {took}이 걸렸고 {total}개 스트림 중 {covered}개를 다뤘습니다.",
       "storedNote": "결과는 이 조직의 자체 스트림에 저장됩니다. Advisor는 알림을 보내지 않으며 스스로 아무것도 변경하지 않습니다.",
       "rulesHeading": "발견 항목 판정 방식",
+      "patternRuleLabel": "로그 패턴",
+      "patternRule": "로그. 텍스트를 가장 많이 담고 있는 샘플링된 전체 텍스트 검색 필드의 상위 20개 그룹입니다. 조건이 자체 샘플링된 모든 행과 일치하고 다른 행이 해당 일치 항목의 5% 이하일 때 표시됩니다.",
       "rulesNote": "이 규칙은 모든 조직에 동일하게 적용됩니다. 특정 발견 항목이 사용자의 상황에 맞지 않으면 해당 항목은 무시하세요."
     },
     "rule": {
@@ -42335,6 +42338,9 @@
       "pipelineCreate": "어드바이저가 이 스트림에 실시간 파이프라인 {name}을 생성하여 해당 행들을 제거합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
       "pipelineExtend": "어드바이저는 이 행들을 제거하는 자체 파이프라인 {name}에 이 규칙을 추가합니다.",
       "pipelineAutoNote": "어드바이저는 이 조건을 직접 작성합니다. 이 용어 중 하나라도 true이면 레코드를 유지합니다. 수집은 여전히 과금됩니다.",
+      "pipelineCreateField": "어드바이저는 이 필드를 삭제하는 함수 {function}을(를) 저장한 다음, 이를 실행할 실시간 파이프라인 {name}을(를) 이 스트림에 생성합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
+      "pipelineExtendField": "어드바이저는 자체 함수 {function}에서 이 필드를 삭제하며, 이 함수는 자체 파이프라인 {name}에서 실행됩니다.",
+      "pipelineAutoNoteField": "어드바이저가 이 함수를 직접 작성합니다: 모든 레코드에서 해당 필드를 삭제합니다. 수집 사용량은 여전히 측정됩니다.",
       "draftSaved": "Fleet 초안으로 저장되어 적용됨에서 추적됩니다. Fleet에서 게시하고 롤아웃하세요.",
       "pipelineSaved": "파이프라인이 저장되었고 규칙이 적용됨에서 추적됩니다"
     },
