@@ -5500,6 +5500,8 @@
     "add": "Stream mới",
     "dataRetention": "Lưu giữ dữ liệu (ngày)",
     "streamNameRequired": "Tên stream là bắt buộc",
+    "streamNameTooLong": "Tên stream có thể dài tối đa {max} ký tự",
+    "noStatsYet": "Chưa có thống kê",
     "streamTypeRequired": "Vui lòng chọn loại stream",
     "dataRetentionMin": "Lưu giữ dữ liệu phải ít nhất 1 ngày",
     "indexType": "Loại chỉ mục",

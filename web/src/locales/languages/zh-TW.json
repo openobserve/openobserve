@@ -5500,6 +5500,8 @@
     "add": "新增串流",
     "dataRetention": "資料保留期限 (天)",
     "streamNameRequired": "串流名稱為必填項",
+    "streamNameTooLong": "串流名稱最多 {max} 個字元",
+    "noStatsYet": "尚無統計資料",
     "streamTypeRequired": "請選擇串流類型",
     "dataRetentionMin": "資料保留時間必須至少為 1 天",
     "indexType": "索引類型",

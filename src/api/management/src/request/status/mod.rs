@@ -267,6 +267,8 @@ struct ConfigResponse<'a> {
     dashboard_show_symbol_enabled: bool,
     dashboard_show_field_as_json_enabled: bool,
     ingest_flatten_level: u32,
+    /// Longest `org/type/name` stream key the meta store accepts; `0` means no limit.
+    stream_key_max_len: usize,
     #[cfg(feature = "enterprise")]
     #[serde(flatten)]
     license: LicenseConfig,
@@ -864,6 +866,7 @@ pub async fn zo_config(
         dashboard_show_symbol_enabled: cfg.common.dashboard_show_symbol_enabled,
         dashboard_show_field_as_json_enabled: cfg.common.dashboard_show_field_as_json_enabled,
         ingest_flatten_level: cfg.limit.ingest_flatten_level,
+        stream_key_max_len: infra::file_list::stream_key_max_len(),
         log_page_default_field_list: cfg.common.log_page_default_field_list.clone(),
         #[cfg(feature = "enterprise")]
         license,

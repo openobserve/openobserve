@@ -5500,6 +5500,8 @@
     "add": "ストリームを追加",
     "dataRetention": "データ保持期間 (日数)",
     "streamNameRequired": "ストリーム名は必須です",
+    "streamNameTooLong": "ストリーム名は最大 {max} 文字です",
+    "noStatsYet": "統計はまだありません",
     "streamTypeRequired": "ストリームタイプを選択してください",
     "dataRetentionMin": "データ保持期間は1日以上である必要があります",
     "indexType": "インデックスタイプ",

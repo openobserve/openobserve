@@ -5500,6 +5500,8 @@
     "add": "Nowy strumień",
     "dataRetention": "Przechowywanie danych (w dniach)",
     "streamNameRequired": "Nazwa strumienia jest wymagana",
+    "streamNameTooLong": "Nazwa strumienia może mieć maksymalnie {max} znaków",
+    "noStatsYet": "Brak statystyk",
     "streamTypeRequired": "Wybierz typ strumienia",
     "dataRetentionMin": "Przechowywanie danych musi wynosić co najmniej 1 dzień",
     "indexType": "Typ indeksu",

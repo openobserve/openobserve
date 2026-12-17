@@ -5500,6 +5500,8 @@
     "add": "Nuevo stream",
     "dataRetention": "Retención de datos (en días)",
     "streamNameRequired": "El nombre del stream es obligatorio",
+    "streamNameTooLong": "El nombre del stream puede tener como máximo {max} caracteres",
+    "noStatsYet": "Aún no hay estadísticas",
     "streamTypeRequired": "Seleccione un tipo de stream",
     "dataRetentionMin": "La retención de datos debe ser de al menos 1 día",
     "indexType": "Tipo de índice",

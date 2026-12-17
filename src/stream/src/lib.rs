@@ -260,6 +260,13 @@ pub async fn create_stream(
             violation,
         ));
     }
+    if let Some(message) = negative_setting_message([
+        ("data_retention", Some(stream.settings.data_retention)),
+        ("max_query_range", Some(stream.settings.max_query_range)),
+        ("flatten_level", stream.settings.flatten_level),
+    ]) {
+        return Ok(MetaHttpResponse::bad_request(message));
+    }
 
     // check if the stream already exists
     let schema = match infra::schema::get(org_id, stream_name, stream_type).await {
@@ -478,6 +485,13 @@ pub async fn update_stream_settings(
             http::StatusCode::BAD_REQUEST,
             format!("stream '{stream_name}' is reserved and cannot be modified"),
         ));
+    }
+    if let Some(message) = negative_setting_message([
+        ("data_retention", new_settings.data_retention),
+        ("max_query_range", new_settings.max_query_range),
+        ("flatten_level", new_settings.flatten_level),
+    ]) {
+        return Ok(MetaHttpResponse::bad_request(message));
     }
     let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await else {
         return Ok(MetaHttpResponse::not_found("stream not found"));
@@ -1152,6 +1166,15 @@ pub async fn delete_stream_data_by_time_range(
         ended_at: 0,
     };
     db::compact::compactor_manual_jobs::add_job(job).await
+}
+
+/// Readers treat a value below 0 like 0 (the default), so storing one only misleads the reader.
+fn negative_setting_message(values: [(&str, Option<i64>); 3]) -> Option<String> {
+    values.into_iter().find_map(|(name, value)| {
+        value
+            .filter(|v| *v < 0)
+            .map(|v| format!("{name} must not be negative, got {v}"))
+    })
 }
 
 /// Applies the dynamic partition switch, then a level set by hand; refused while the switch is on.
@@ -2305,6 +2328,53 @@ mod tests {
         let settings = settings_test_stream(name).await;
         assert!(settings.enable_distinct_fields);
         assert_eq!(settings.data_retention, 17);
+    }
+
+    #[tokio::test]
+    async fn test_negative_settings_are_refused_and_not_stored() {
+        let name = &format!("negative_{}", now_micros());
+        create_settings_test_stream(name, &[]).await;
+        for update in [
+            UpdateStreamSettings {
+                data_retention: Some(-5),
+                ..Default::default()
+            },
+            UpdateStreamSettings {
+                max_query_range: Some(-3),
+                ..Default::default()
+            },
+            UpdateStreamSettings {
+                flatten_level: Some(-1),
+                ..Default::default()
+            },
+        ] {
+            let resp = update_stream_settings(SETTINGS_TEST_ORG, name, StreamType::Logs, update)
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        }
+        let settings = settings_test_stream(name).await;
+        assert_eq!(
+            (
+                settings.data_retention,
+                settings.max_query_range,
+                settings.flatten_level
+            ),
+            (0, 0, None)
+        );
+
+        let stream = StreamCreate {
+            fields: vec![],
+            settings: StreamSettings {
+                data_retention: -5,
+                ..Default::default()
+            },
+        };
+        let other = &format!("negative_create_{}", now_micros());
+        let resp = create_stream(SETTINGS_TEST_ORG, other, StreamType::Logs, stream)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
     }
 
     #[test]
