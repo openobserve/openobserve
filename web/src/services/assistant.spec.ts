@@ -159,6 +159,19 @@ describe("assistant service", () => {
     await expect(assistant.probeChatAccess("org1")).resolves.toBe("unknown");
   });
 
+  it("stays unknown on a 503 from an unavailable authorization service", async () => {
+    api.post.mockRejectedValueOnce(
+      Object.assign(new Error("request failed"), {
+        response: {
+          status: 503,
+          headers: { "x-o2-authz": "unavailable" },
+          data: { error_code: "authz_unavailable" },
+        },
+      }),
+    );
+    await expect(assistant.probeChatAccess("org1")).resolves.toBe("unknown");
+  });
+
   it("cancels a turn with keepalive and a JSON body carrying turn_id (constraint 15)", async () => {
     await assistant.cancelTurn("org 1", "sid/1", "turn-1");
     expect(api.post).toHaveBeenCalledWith(

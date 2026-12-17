@@ -1220,6 +1220,7 @@ struct EnterpriseLlmEvalPaths;
 #[derive(OpenApi)]
 #[openapi(paths(
     openobserve_api_management::request::users::get,
+    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::password_policy::get_policy,
     openobserve_api_management::request::organization::password_policy::set_policy,
     openobserve_api_management::request::organization::password_policy::get_password_complexity,
@@ -1501,6 +1502,7 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::runs::get_run_live_stream,
     openobserve_api_management::request::autoresolve::runs::approve_run,
     openobserve_api_management::request::autoresolve::runs::decline_run,
+    openobserve_api_management::request::autoresolve::runs::unblock_run,
     openobserve_api_management::request::autoresolve::runs::replan_run,
     openobserve_api_management::request::autoresolve::runs::post_verdict,
     openobserve_api_management::request::autoresolve::runs::add_connection,
@@ -1509,6 +1511,7 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::saved::get_saved,
     openobserve_api_management::request::autoresolve::saved::update_saved,
     openobserve_api_management::request::autoresolve::saved::delete_saved,
+    openobserve_api_management::request::autoresolve::saved::stop_standing,
     openobserve_api_management::request::autoresolve::saved::add_saved_trigger,
     openobserve_api_management::request::autoresolve::saved::set_saved_trigger_enabled,
     openobserve_api_management::request::autoresolve::saved::remove_saved_trigger,
@@ -1534,7 +1537,6 @@ struct EnterpriseAutoPaths;
     openobserve_api_management::request::organization::org::get_paid_overage_status,
     openobserve_api_management::request::organization::org::set_paid_overage_status,
     openobserve_api_management::request::cloud::billings::get_ai_usage,
-    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::org::initiate_org_deletion,
     openobserve_api_management::request::organization::org::set_quota_usage_limit,
 ))]

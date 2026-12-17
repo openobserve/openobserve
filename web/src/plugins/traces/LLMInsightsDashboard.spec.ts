@@ -1510,6 +1510,35 @@ describe("LLMInsightsDashboard — search filter", () => {
     expect(open).toHaveBeenCalledWith("/traces", "_blank");
     open.mockRestore();
   });
+
+  // The Traces link filters on one span, so it carries what the panel counted: LLM spans only.
+  it("opens only LLM spans from a panel that counts them", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    const opened = (selection: Record<string, unknown>) => {
+      state.traceListSelection = { startTime: 1, endTime: 2, ...selection };
+      state.openTraceListInTraces();
+      return b64DecodeUnicode((mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query);
+    };
+
+    const llm = "gen_ai_operation_name IS NOT NULL";
+    expect(opened({ llmSpans: true })).toBe(llm);
+    expect(opened({ llmSpans: true, errored: false })).toBe(llm);
+    // An errored child span of an agent trace carries the agent attributes, so it is an LLM span.
+    expect(opened({ llmSpans: true, errored: true })).toBe(`span_status = 'ERROR' AND ${llm}`);
+    // A Top errors row counted errored LLM spans with that message.
+    expect(
+      opened({ llmSpans: true, errored: true, seriesSql: "msg", seriesValue: "timeout" }),
+    ).toBe(`msg = 'timeout' AND span_status = 'ERROR' AND ${llm}`);
+    // A failing tool or a model selects its own spans.
+    expect(opened({ errored: true, seriesSql: "tool", seriesValue: "grep" })).toBe(
+      "tool = 'grep' AND span_status = 'ERROR'",
+    );
+    expect(opened({ agentOnly: true })).toBe("gen_ai_operation_name = 'invoke_agent'");
+    open.mockRestore();
+  });
 });
 
 describe("LLMInsightsDashboard — traces chart drill", () => {
@@ -1529,8 +1558,27 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
       endTime: 1_700_001_000_000_000,
       startedFrom: at,
       errored: true,
+      llmSpans: true,
     });
     expect((state.traceListSelection as { startedTo: number }).startedTo).toBeGreaterThan(at);
+  });
+
+  // The row counts errored LLM spans; a failing tool's row counts its own spans.
+  it("lists a Top errors row by its LLM spans, and a failing tool by its own", async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const state = (
+      wrapper.vm as unknown as {
+        $: { setupState: Record<string, unknown> & { onDrill: (d: unknown) => void } };
+      }
+    ).$.setupState;
+    const drill = (id: string) => {
+      const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === id);
+      state.onDrill({ panel, series: "timeout", atMicros: null });
+      return state.traceListSelection;
+    };
+    expect(drill("top-errors")).toMatchObject({ seriesValue: "timeout", llmSpans: true });
+    expect(drill("failing-tools")).toMatchObject({ seriesValue: "timeout", llmSpans: undefined });
   });
 });
 

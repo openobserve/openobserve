@@ -5343,17 +5343,29 @@ export default defineComponent({
             alertsService.bulkDelete(org, { ids: rows.map((a: any) => a.alert_id) }, folder),
           ),
         );
-        // Only when every folder's request failed is it the request's error; otherwise those rows count as failed.
+        // A 503 mid-batch still lists the alerts it deleted; those must leave the list.
+        const deletedBeforeFailure = (result: PromiseSettledResult<any>): string[] => {
+          if (result.status !== "rejected") return [];
+          const done = result.reason?.response?.data?.successful;
+          return Array.isArray(done) ? done.map(String) : [];
+        };
+        // Only when every folder's request failed outright is it the request's error; otherwise those rows count as failed.
         const rejected = results.find((r) => r.status === "rejected");
-        if (rejected && results.every((r) => r.status === "rejected")) throw rejected.reason;
-        const replies = results.map((result, i) =>
-          result.status === "fulfilled"
-            ? result.value?.data
-            : {
-                successful: [],
-                unsuccessful: groups[i][1].map((a: any) => ({ alert_id: a.alert_id })),
-              },
-        );
+        if (
+          rejected &&
+          results.every((r) => r.status === "rejected" && !deletedBeforeFailure(r).length)
+        )
+          throw rejected.reason;
+        const replies = results.map((result, i) => {
+          if (result.status === "fulfilled") return result.value?.data;
+          const done = new Set(deletedBeforeFailure(result));
+          return {
+            successful: [...done],
+            unsuccessful: groups[i][1]
+              .filter((a: any) => !done.has(String(a.alert_id)))
+              .map((a: any) => ({ alert_id: a.alert_id })),
+          };
+        });
 
         dismiss();
 

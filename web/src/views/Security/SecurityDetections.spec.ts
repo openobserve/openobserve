@@ -206,6 +206,21 @@ describe("SecurityDetections", () => {
     expect(rowOf(w, RULE_ACCESS_KEY.title)).toBeUndefined();
   });
 
+  it("drops the detections a 503 bulk delete reports as already deleted", async () => {
+    confirmMock.mockResolvedValue(true);
+    vi.mocked(alertsService.bulkDelete).mockRejectedValue({
+      response: { status: 503, data: { successful: ["alert-access-key"] } },
+    });
+    const w = await mountView();
+    const table = w.findComponent('[data-test="security-detections-table"]');
+    table.vm.$emit("update:selectedIds", ["alert-stop-logging", "alert-access-key"]);
+    await flushPromises();
+    await w.find('[data-test="security-detections-bulk-delete"]').trigger("click");
+    await flushPromises();
+    expect(rowOf(w, RULE_ACCESS_KEY.title)).toBeUndefined();
+    expect(rowOf(w, RULE_STOP_LOGGING.title)).toBeDefined();
+  });
+
   it("marks a detection whose notifications fail instead of showing it healthy", async () => {
     const listed = alertListResponse() as { data: { list: Record<string, unknown>[] } };
     listed.data.list[0].last_outcome = "notify_failed";

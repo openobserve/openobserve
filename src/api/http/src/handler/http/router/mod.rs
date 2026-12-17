@@ -2138,6 +2138,7 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/live_stream", get(autoresolve::runs::get_run_live_stream))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/approve", post(autoresolve::runs::approve_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/decline", post(autoresolve::runs::decline_run))
+        .route("/v2/{org_id}/autoresolve/runs/{run_id}/unblock", post(autoresolve::runs::unblock_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/replan", post(autoresolve::runs::replan_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/verdict", post(autoresolve::runs::post_verdict))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/add_connection", post(autoresolve::runs::add_connection))
@@ -2147,6 +2148,7 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result", post(autoresolve::internal::post_step_result))
         .route("/v2/{org_id}/autoresolve/saved", get(autoresolve::saved::list_saved).post(autoresolve::saved::create_saved))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}", get(autoresolve::saved::get_saved).put(autoresolve::saved::update_saved).delete(autoresolve::saved::delete_saved))
+        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop", post(autoresolve::saved::stop_standing))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers", post(autoresolve::saved::add_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers/{trigger_id}", put(autoresolve::saved::set_saved_trigger_enabled).delete(autoresolve::saved::remove_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/run", post(autoresolve::saved::run_saved))
@@ -2948,6 +2950,8 @@ fn service_route_table() -> Router {
             .route("/{org_id}/secrets/backends/{backend_id}/test", post(secret_store::test_backend))
             .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
 
+            .route("/{org_id}/organizations", get(organization::org::all_organizations))
+
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
             .route("/{org_id}/ratelimit/module_list", get(ratelimit::list_module_ratelimit))
@@ -3283,8 +3287,7 @@ fn service_route_table() -> Router {
             )
             .route(
                 "/{org_id}/organizations",
-                get(organization::org::all_organizations)
-                    .delete(organization::org::initiate_org_deletion),
+                delete(organization::org::initiate_org_deletion),
             )
             .route("/{org_id}/all_users", get(users::all_users))
             .route(
@@ -3485,6 +3488,10 @@ fn telemetry_advisor_routes() -> Router {
         .route(
             "/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields",
             get(telemetry_advisor::list_advisor_value_fields),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/patterns",
+            get(telemetry_advisor::list_advisor_log_patterns),
         )
         .route(
             "/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse",
@@ -8605,6 +8612,7 @@ mod tests {
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/approve",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/decline",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/run",
+            "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
         ]);
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }

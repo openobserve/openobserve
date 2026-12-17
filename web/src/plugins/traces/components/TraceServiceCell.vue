@@ -37,7 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import useTraces from "@/composables/useTraces";
+import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import { getServiceIconDataUrl } from "@/utils/traces/convertTraceData";
 import useTheme from "@/composables/useTheme";
 
@@ -48,9 +48,7 @@ const props = defineProps<{
 
 const { isDark } = useTheme();
 
-const { getOrSetServiceColor } = useTraces();
-
-const rootColor = computed(() => getOrSetServiceColor(props.item.service_name) ?? "#9e9e9e");
+const rootColor = computed(() => getOrSetServiceColor(props.item.service_name));
 
 const serviceIconUrl = computed(() => {
   if (props.item.infer_service_system) {

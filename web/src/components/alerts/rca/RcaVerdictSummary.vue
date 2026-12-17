@@ -91,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </OPopover>
       </span>
+      <slot name="aside" />
     </div>
 
     <div class="flex max-w-225 flex-col items-start gap-0.5">
@@ -193,7 +194,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div data-test="rca-fact-incident" class="min-w-0">
         <dt class="text-text-secondary text-xs">
-          {{ t("alerts.incidents.rcaLight.inThisIncident") }}
+          {{
+            subject === "case"
+              ? t("alerts.incidents.rcaLight.inThisCase")
+              : t("alerts.incidents.rcaLight.inThisIncident")
+          }}
         </dt>
         <dd
           data-test="rca-fact-value"
@@ -206,7 +211,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </div>
 
-      <div data-test="rca-fact-now" class="min-w-0">
+      <div v-if="subject === 'incident'" data-test="rca-fact-now" class="min-w-0">
         <dt class="text-text-secondary text-xs">{{ t("alerts.incidents.rcaLight.alertsNow") }}</dt>
         <dd
           data-test="rca-fact-value"
@@ -309,6 +314,8 @@ const props = withDefaults(
     alertsNow?: RcaAlertsNow | null;
     /** The app's time zone. */
     timezone?: string;
+    /** A case has no live firing state, so its card names the case and drops "Alerts now". */
+    subject?: "incident" | "case";
   }>(),
   {
     headline: undefined,
@@ -317,6 +324,7 @@ const props = withDefaults(
     firingScope: null,
     alertsNow: null,
     timezone: "UTC",
+    subject: "incident",
   },
 );
 

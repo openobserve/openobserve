@@ -79,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // would silently drop it from the cache and bring back the refetch-on-return.
 defineOptions({ name: "ErrorViewer" });
 
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import ErrorHeader from "@/components/rum/errorTracking/view/ErrorHeader.vue";
@@ -97,6 +97,7 @@ import useStreams from "@/composables/useStreams";
 import searchService from "@/services/search";
 import { errorTraceId as resolveErrorTraceId } from "@/utils/rum/errorTraceCorrelation";
 import { buildBreadcrumbsSql, type ErrorDetailContext } from "@/utils/rum/errorDetailQueries";
+import { escapeSqlString } from "@/utils/rum/errorIssueUtils";
 import { useI18nTyped } from "@/types/i18n";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -130,13 +131,34 @@ const BREADCRUMBS_AFTER = 5;
 /** Fallback analysis window when the page is opened without one (deep link). */
 const DEFAULT_ANALYSIS_SPAN_US = 86_400_000_000;
 
-onActivated(() => {
+const loadSafely = () => {
   // Each stage already degrades on its own; this only stops an unexpected
   // rejection surfacing as an unhandled promise.
   load().catch(() => {
     isLoading.value = [];
   });
+};
+
+// Set while the page is on screen; a hidden page loads on activation.
+let viewerActive = false;
+onDeactivated(() => {
+  viewerActive = false;
 });
+onActivated(() => {
+  viewerActive = true;
+  loadSafely();
+});
+
+// A link to another error while this page is open (the Service Versions drawer) reuses the page.
+watch(
+  () => [router.currentRoute.value.params?.id, router.currentRoute.value.query?.timestamp],
+  ([id, timestamp], [previousId, previousTimestamp]) => {
+    if (!viewerActive || router.currentRoute.value.name !== "ErrorViewer") return;
+    if (id === previousId && timestamp === previousTimestamp) return;
+    cancelAll();
+    loadSafely();
+  },
+);
 
 // Leaving frees the searches this page started; the server holds a work-group
 // slot until each request completes, so abandoned runs starve the next view.
@@ -162,10 +184,16 @@ const analysisRange = computed(() => {
   return { startTime: end - DEFAULT_ANALYSIS_SPAN_US, endTime: end + 1 };
 });
 
+// Each load takes a number; a response from an older load (a link to another error came first) is dropped.
+let loadGeneration = 0;
+const isCurrentLoad = (generation: number) => generation === loadGeneration;
+
 const load = async () => {
-  await Promise.all([getError(), loadSchema()]);
+  const generation = ++loadGeneration;
+  await Promise.all([getError(generation), loadSchema()]);
+  if (!isCurrentLoad(generation)) return;
   if (!errorDetails.value?.error_id && !errorDetails.value?.error_message) return;
-  getErrorLogs();
+  getErrorLogs(generation);
   fetchDetail({
     signature: {
       error_type: errorDetails.value.error_type,
@@ -203,7 +231,7 @@ const detailContext = computed<ErrorDetailContext>(() => ({
  * happened to receive in the window, i.e. other people's clicks presented as
  * the reproduction steps.
  */
-const getErrorLogs = () => {
+const getErrorLogs = (generation = loadGeneration) => {
   const sessionId = errorDetails.value.session_id;
   if (!sessionId) {
     errorDetails.value.events = [];
@@ -230,6 +258,7 @@ const getErrorLogs = () => {
       "RUM",
     )
     .then((res) => {
+      if (!isCurrentLoad(generation)) return;
       const hits = res.data.hits ?? [];
       const errorIndex = hits.findIndex((hit: any) => hit.error_id === errorDetails.value.error_id);
       // Without the error in the result set, anchor on the tail so the user
@@ -240,7 +269,7 @@ const getErrorLogs = () => {
         .map((event: any) => ({ ...event, category: getErrorCategory(event) }));
     })
     .catch(() => {
-      errorDetails.value.events = [];
+      if (isCurrentLoad(generation)) errorDetails.value.events = [];
     })
     .finally(() => isLoading.value.pop());
 };
@@ -254,7 +283,7 @@ const getErrorCategory = (row: any) => {
   else return row["type"];
 };
 
-const getError = () => {
+const getError = (generation = loadGeneration) => {
   return new Promise((resolve) => {
     const req = {
       query: {
@@ -266,7 +295,11 @@ const getError = () => {
       },
     };
 
-    req.query.sql = `select * from ${errorTrackingState.data.stream.errorStream} where type='error' and ${store.state.zoConfig.timestamp_column}=${getTimestamp.value} order by ${store.state.zoConfig.timestamp_column} desc`;
+    // Two errors can share a timestamp, so the route's error id picks the one the user opened.
+    const errorId = router.currentRoute.value.params?.id;
+    const idFilter =
+      typeof errorId === "string" && errorId ? ` and error_id='${escapeSqlString(errorId)}'` : "";
+    req.query.sql = `select * from ${errorTrackingState.data.stream.errorStream} where type='error' and ${store.state.zoConfig.timestamp_column}=${getTimestamp.value}${idFilter} order by ${store.state.zoConfig.timestamp_column} desc`;
     isLoading.value.push(true);
     searchService
       .search(
@@ -278,6 +311,7 @@ const getError = () => {
         "RUM",
       )
       .then((res) => {
+        if (!isCurrentLoad(generation)) return;
         errorDetails.value = { ...res.data.hits[0] };
         errorDetails.value["category"] = [];
         // Prioritize error_stack (actual application error) over error_handling_stack (Vue internals)

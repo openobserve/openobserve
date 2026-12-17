@@ -17,6 +17,7 @@
 
 import type { CaseOptions } from "@/services/securitySigma";
 import type { I18nText, TranslateFn } from "@/types/i18n";
+import { withoutUnranApprovals } from "@/utils/autoresolve/responseText";
 import type { CaseEntityKind, IncidentEventRaw, TimelineEntry } from "./cases";
 import { securityClock, securityTime } from "./time";
 
@@ -191,9 +192,57 @@ export function caseLinksOf(events: IncidentEventRaw[] | null | undefined): Case
   return links;
 }
 
+/** The case whose escalation opened this incident, else null; a case linked into an existing incident is not it. */
+export function openedFromCase(
+  events: readonly { type?: string; data?: Record<string, unknown> | null }[] | null | undefined,
+): string | null {
+  // The server sets `announced` only on the escalation that opened the incident.
+  const opened = (events ?? []).find(
+    (e) => e.type === "EscalatedFrom" && Array.isArray(e.data?.announced),
+  );
+  const id = opened?.data?.case_id;
+  return typeof id === "string" && id ? id : null;
+}
+
+/** Whose analysis an incident shows: an opening case's, its own, or unknown until its events load. */
+export function analysisSource(
+  events: Parameters<typeof openedFromCase>[0],
+  eventsFailed: boolean,
+  linked: boolean,
+): { caseId: string } | "own" | "loading" | "failed" {
+  if (events) {
+    const caseId = openedFromCase(events);
+    return caseId ? { caseId } : "own";
+  }
+  // Only a linked incident can have been opened by a case's escalation.
+  if (!linked) return "own";
+  return eventsFailed ? "failed" : "loading";
+}
+
+/** How many entities the overview names before "and N more": at least `preview` and every one
+ * waiting for a decision; a single leftover is named rather than counted. */
+export function previewSize(
+  entities: readonly { value: string }[],
+  waiting: ReadonlySet<string>,
+  preview: number,
+): number {
+  const size = Math.max(preview, entities.filter((e) => waiting.has(e.value)).length);
+  return entities.length > size + 1 ? size : entities.length;
+}
+
+/** The entities with those waiting for a decision first, each group in its own order. */
+export function decisionsFirst<T extends { value: string }>(
+  entities: readonly T[],
+  waiting: ReadonlySet<string>,
+): T[] {
+  const first = entities.filter((e) => waiting.has(e.value));
+  return [...first, ...entities.filter((e) => !waiting.has(e.value))];
+}
+
 /** Drops the server's bookkeeping events before the timeline reads them. */
 export function visibleEvents(events: IncidentEventRaw[] | null | undefined): IncidentEventRaw[] {
-  return (events ?? []).filter((e) => !HIDDEN_EVENT_TYPES.has(String(e.type ?? "")));
+  const shown = (events ?? []).filter((e) => !HIDDEN_EVENT_TYPES.has(String(e.type ?? "")));
+  return withoutUnranApprovals(shown);
 }
 
 const isDigest = (e: TimelineEntry) => e.key.startsWith("entitiesDigest.");

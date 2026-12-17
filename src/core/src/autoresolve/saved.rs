@@ -53,7 +53,9 @@ use super::{
     analysis_wait::{self, AUTORESOLVE_DELETED, LINK_PAUSED, LINK_REMOVED},
     approve::{self, ApproveError, Approver, Seams},
     live::{AutoResolveConnectionRef, connection_ref},
-    names_json, saved_connections, start_run_for, validate_connections,
+    names_json, saved_connections,
+    standing::{self, StandingGrant},
+    start_run_for, validate_connections,
 };
 
 /// The most alerts a new AutoResolve attaches to as it is created; each is one permission check.
@@ -147,6 +149,8 @@ pub struct SavedDetail {
     #[serde(flatten)]
     pub autoresolve: SavedView,
     pub approvers: Vec<Approver>,
+    /// Its active standing approvals, newest first; Stop ends them all.
+    pub standing: Vec<StandingGrant>,
 }
 
 /// `GET …/autoresolve/saved`, sorted by name.
@@ -361,9 +365,13 @@ pub async fn get(org: &str, id: &str, reader: &dyn AlertReader) -> Result<SavedD
         .map(|c| c.id.clone())
         .collect();
     let approvers = approve::approvers_for(org, &ids).await;
+    let standing = standing::list(org, id)
+        .await
+        .map_err(|e| SavedError::Db(e.into()))?;
     Ok(SavedDetail {
         autoresolve,
         approvers,
+        standing,
     })
 }
 
