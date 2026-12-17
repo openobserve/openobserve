@@ -291,6 +291,15 @@ const useManagementRoutes = () => {
           beforeEnter: withFeatureGate("passwordPolicy", routeGuard),
         },
         {
+          path: "support_sessions",
+          name: "supportSessions",
+          component: () => import("@/components/settings/SupportSessions.vue"),
+          meta: {
+            titleKey: "routeTitles.supportSessions",
+          },
+          beforeEnter: withFeatureGate("supportSessions", routeGuard),
+        },
+        {
           path: "correlation/:tab?",
           name: "correlationSettings",
           component: () => import("@/components/settings/CorrelationSettings.vue"),

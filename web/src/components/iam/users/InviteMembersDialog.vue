@@ -128,7 +128,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="border-border-subtle text-text-body border-t py-1.5 break-words"
               :data-test="`invite-members-dialog-not-invited-line-${i}`"
             >
-              {{ line }}
+              {{ line.text }}
+              <span
+                v-if="line.why"
+                class="text-text-secondary mt-0.5 block text-xs"
+                :data-test="`invite-members-dialog-not-invited-why-${i}`"
+                >{{ line.why }}</span
+              >
             </li>
           </ul>
         </div>
@@ -336,7 +342,8 @@ const listText = (items: string[]) =>
 const NOT_INVITED_SHOWN = 3;
 
 // One line per reason, naming its invitees, so a batch of many reads as a few lines.
-const notInvitedLines = computed<I18nText[]>(() => {
+// The free-org line states the rule once, never the invitee's own count.
+const notInvitedLines = computed<{ text: I18nText; why?: I18nText }[]>(() => {
   const groups = new Map<string, { row: NotInvitedRow; emails: string[] }>();
   for (const row of notInvited.value) {
     const key = `${row.code ?? ""}:${row.limit ?? ""}`;
@@ -349,16 +356,17 @@ const notInvitedLines = computed<I18nText[]>(() => {
     const names = shortList(emails, NOT_INVITED_SHOWN, locale.value, more);
     if (row.code === "free_org_limit") {
       const limit = row.limit ?? 0;
-      return t("user.notInvitedFreeOrgLimit", { limit, emails: names }, limit);
+      const why = limit > 0 ? t("user.notInvitedFreeOrgLimitWhy", { limit }, limit) : undefined;
+      return { text: t("user.notInvitedFreeOrgLimit", { emails: names }), why };
     }
     if (row.code === "domain_not_allowed") {
       const domains = new Set(emails.map((e) => e.split("@")[1]?.toLowerCase() ?? "")).size;
-      return t("user.notInvitedDomain", { emails: names }, domains);
+      return { text: t("user.notInvitedDomain", { emails: names }, domains) };
     }
     if (row.code === "invalid_email") {
-      return t("user.notInvitedInvalid", { emails: names }, emails.length);
+      return { text: t("user.notInvitedInvalid", { emails: names }, emails.length) };
     }
-    return t("user.notInvitedOther", { emails: names });
+    return { text: t("user.notInvitedOther", { emails: names }) };
   });
 });
 

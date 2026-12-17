@@ -34,6 +34,7 @@ import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { gt } from "@/types/i18n";
+import { endedByUnauthorized } from "@/utils/supportSession";
 
 declare module "axios" {
   interface AxiosRequestConfig {
@@ -274,6 +275,8 @@ const http = ({ headers } = {} as any) => {
           case 401: {
             if (error.config?.anonymous) return Promise.reject(error);
             if (error.config?.assistantManaged) return retryAssistantAfterRefresh(instance, error);
+            // A root session that ended answers 401; its dialog signs in again, so nothing reloads.
+            if (endedByUnauthorized((store.state as any).zoConfig)) return new Promise(() => {});
             const responseUrl: string = error.request?.responseURL || error.config?.url || "";
             // The token was minted moments ago, so a 401 here refuses the sign-in itself.
             if (onSignInCallback()) {

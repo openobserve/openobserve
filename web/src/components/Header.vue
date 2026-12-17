@@ -179,8 +179,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       class="flex shrink-0 items-center justify-end gap-1 pe-3 max-xl:min-w-0 max-xl:shrink max-md:pe-1.5 xl:flex-1 xl:basis-0"
     >
+      <!-- A root session puts its strip in the slot of Starter packs and the edition badge. -->
+      <SupportSessionStrip v-if="inSupportSession" class="me-2" @end="signout" />
       <!-- keyed by org: the chip reads one org's browser copy -->
-      <StarterPackCatalogGate v-if="packsWanted" :org="store.state.selectedOrganization.identifier">
+      <StarterPackCatalogGate
+        v-else-if="packsWanted"
+        :org="store.state.selectedOrganization.identifier"
+      >
         <StarterPackHeaderChip :key="store.state.selectedOrganization.identifier" class="me-1" />
       </StarterPackCatalogGate>
       <!-- SAMPLE DATA: stays visible while the org holds sample data -->
@@ -233,6 +238,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Enterprise/Cloud: ghost-muted badge (informational, opens about dialog) -->
         <!-- Open Source: primary CTA to drive upgrades -->
         <OButton
+          v-if="!inSupportSession"
           :variant="
             config.isEnterprise === 'true' || config.isCloud === 'true'
               ? 'outline-primary'
@@ -551,6 +557,8 @@ import { readSlackOrgConfig } from "@/utils/slackSettings";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
+import SupportSessionStrip from "@/components/supportSession/SupportSessionStrip.vue";
+import { sessionBanner } from "@/utils/supportSession";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
@@ -613,6 +621,7 @@ export default defineComponent({
     SampleDataHeaderChip,
     StarterPackCatalogGate,
     StarterPackHeaderChip,
+    SupportSessionStrip,
     LinkedAccountsDialog,
     OButton,
     OShortcut,
@@ -891,6 +900,8 @@ export default defineComponent({
       return askedElsewhere || hasSavedMatches(org);
     });
 
+    const inSupportSession = computed(() => !!sessionBanner(props.store.state.zoConfig));
+
     // Event handlers that emit to parent component
     const updateOrganization = () => {
       emit("updateOrganization");
@@ -947,6 +958,7 @@ export default defineComponent({
 
     return {
       packsWanted,
+      inSupportSession,
       securityAccess,
       isDark,
       t,

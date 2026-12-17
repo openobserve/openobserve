@@ -24,6 +24,7 @@ import { attemptTokenRefresh, endSession, notifyAuthzUnavailable } from "@/servi
 import { isAuthzOutage } from "@/utils/authzOutage";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import { isNetworkFailure } from "@/utils/networkFailure";
+import { endedByUnauthorized } from "@/utils/supportSession";
 
 const NOT_JSON = Symbol("not-json");
 
@@ -299,6 +300,7 @@ const useHttpStreaming = () => {
       // Handle 401: attempt SSO token refresh then retry the request once.
       // This mirrors the axios interceptor in http.ts for non-streaming requests.
       if (!response.ok && response.status === 401) {
+        if (endedByUnauthorized(store.state.zoConfig)) return;
         try {
           const outcome = await attemptTokenRefresh(url);
           response = await fetch(url, fetchOptions);
