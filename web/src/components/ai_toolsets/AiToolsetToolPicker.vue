@@ -663,6 +663,13 @@ const savedRows = computed<Row[]>(() => {
 
 const allRows = computed(() => [...toolRows.value, ...savedRows.value]);
 
+// Before a listing nothing was checked, so the text claims neither a save nor an unreachable server.
+const savedHelp = computed(() => {
+  if (props.tools) return t("aiToolset.groupSavedHelpListed");
+  if (props.status === "failed") return t("aiToolset.groupSavedHelp");
+  return t("aiToolset.groupSavedHelpUnlisted");
+});
+
 const matches = (row: Row) => {
   const needle = filter.value.trim().toLowerCase();
   const text = `${row.name}\n${row.description ?? ""}\n${row.note ?? ""}`.toLowerCase();
@@ -712,7 +719,7 @@ const groups = computed<Group[]>(() => {
       toolRows.value.filter((row) => row.writes),
       [cell("off"), cell("chat"), noEverywhere()],
     ),
-    make("saved", t("aiToolset.groupSaved"), t("aiToolset.groupSavedHelp"), savedRows.value, [
+    make("saved", t("aiToolset.groupSaved"), savedHelp.value, savedRows.value, [
       cell("off"),
       savedAll("chat"),
       savedAll("everywhere"),
