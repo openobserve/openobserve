@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
               <SyntaxGuide />
               <DateTime
+                :key="datePickerKey"
                 auto-apply
                 menu-align="end"
                 :default-type="sessionState.data.datetime.valueType"
@@ -465,6 +466,7 @@ import {
   defineAsyncComponent,
   computed,
   watch,
+  nextTick,
 } from "vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -806,12 +808,56 @@ const tableColumns = [
   },
 ];
 
-// The filter the list was last built from, so a return that brings a new one (from Product analytics) re-applies it.
+// The filter the list was last built from, so a return that brings a new one (a handoff) re-applies it.
 let lastAppliedUrlFilter: string | null = null;
 
 // The router returns every value as a string, so the list's own numeric from/to must compare as strings too.
 function urlFilterSignature(query: LocationQuery | Record<string, unknown>): string {
   return JSON.stringify(["query", "from", "to", "period"].map((k) => String(query[k] ?? "")));
+}
+
+const isEvidenceLink = (query: LocationQuery) => query.type === "service_versions";
+
+const datePickerKey = ref(0);
+// The remounted picker replays its dates cut to whole seconds, from its mount and its date watcher, and
+// neither replay may replace the link's range. The window closes once the remount has flushed.
+let pickerRemounting = false;
+let pickerRemountSeq = 0;
+function remountDatePicker() {
+  datePickerKey.value++;
+  pickerRemounting = true;
+  const seq = ++pickerRemountSeq;
+  void nextTick()
+    .then(() => nextTick())
+    .then(() => {
+      if (seq === pickerRemountSeq) pickerRemounting = false;
+    });
+}
+
+// The list's next URL write replaces the entry instead of adding one.
+let replaceNextUrlWrite = false;
+function runReplacingUrl() {
+  replaceNextUrlWrite = true;
+  try {
+    getSessions();
+  } finally {
+    replaceNextUrlWrite = false;
+  }
+}
+
+// An evidence link re-applies its filter, and the run replaces the link's history entry, so Back leaves the
+// list and Forward survives.
+function applyEvidenceLink() {
+  lastAppliedUrlFilter = urlFilterSignature(router.currentRoute.value.query);
+  // A segment the link does not name would hide its rows (Clean under an error link), so it starts at All.
+  healthSegment.value = "all";
+  typeSegment.value = "all";
+  deviceSegment.value = "all";
+  restoreUrlQueryParams();
+  syncDateTimeFromSession();
+  // A mounted picker reads its dates only on mount, so a new key remounts it with the link's range.
+  remountDatePicker();
+  runReplacingUrl();
 }
 
 onBeforeMount(() => {
@@ -823,7 +869,8 @@ onMounted(async () => {
   if (router.currentRoute.value.name === "Sessions") {
     isMounted.value = true;
     await getStreamFields();
-    getSessions();
+    if (isEvidenceLink(router.currentRoute.value.query)) runReplacingUrl();
+    else getSessions();
   }
 });
 
@@ -854,15 +901,30 @@ onDeactivated(releaseInFlightSearches);
 // first activation is skipped — otherwise entering the tab would fire the query chain
 // twice, which is exactly the duplicate load this page was just fixed for.
 let activatedBefore = false;
+// Set while the list is on screen, so a link to the open list re-applies at once.
+let sessionsActive = false;
+onDeactivated(() => {
+  sessionsActive = false;
+});
 onActivated(() => {
+  sessionsActive = true;
   if (!activatedBefore) {
     activatedBefore = true;
     return;
   }
   const signature = urlFilterSignature(router.currentRoute.value.query);
+  // An evidence link is a fresh click, so it re-applies even when the list last ran the same filter.
   if (
     router.currentRoute.value.name === "Sessions" &&
-    enteredFromAnalytics &&
+    enteredFromHandoff &&
+    isEvidenceLink(router.currentRoute.value.query)
+  ) {
+    applyEvidenceLink();
+    return;
+  }
+  if (
+    router.currentRoute.value.name === "Sessions" &&
+    enteredFromHandoff &&
     signature !== lastAppliedUrlFilter
   ) {
     lastAppliedUrlFilter = signature;
@@ -1442,6 +1504,7 @@ const fetchWindowAggregates = (baseReq: any, whereClause: string, signal?: Abort
 };
 
 const updateDateChange = (date: any) => {
+  if (pickerRemounting && date.userChangedValue === false) return;
   if (JSON.stringify(date) === JSON.stringify(dateTime.value)) return;
   dateTime.value = {
     startTime: date.startTime,
@@ -1753,14 +1816,25 @@ const getSessionStatusColor = (row: any) => {
 const router = useRouter();
 const { openSessionHeatmap, openingSessionId: heatmapOpening } = useSessionHeatmap();
 
-// A RUM tab switch pushes Performance's range, so only a Product Analytics handoff may replace the list's own.
-let enteredFromAnalytics = false;
+// A RUM tab switch pushes Performance's range, so only a handoff may replace the list's own: Product
+// Analytics, or a Service Versions evidence link, which names itself.
+let enteredFromHandoff = false;
 const stopEntryTracking = router.afterEach((to, from) => {
   if (to.name === "Sessions") {
-    enteredFromAnalytics = from.matched.some((r) => r.name === PA_ROUTES.shell);
+    enteredFromHandoff =
+      from.matched.some((r) => r.name === PA_ROUTES.shell) || isEvidenceLink(to.query);
   }
 });
 onBeforeUnmount(stopEntryTracking);
+// A second evidence link to the open list (the drawer over Sessions) changes only its query.
+watch(
+  () => router.currentRoute.value.query.t,
+  (nonce, previous) => {
+    if (!sessionsActive || router.currentRoute.value.name !== "Sessions") return;
+    if (!nonce || nonce === previous || !isEvidenceLink(router.currentRoute.value.query)) return;
+    applyEvidenceLink();
+  },
+);
 
 const { shareUrl } = useRum();
 const shareButtonRef = ref<InstanceType<typeof ShareButton> | null>(null);
@@ -1894,8 +1968,13 @@ function updateUrlQueryParams() {
   if (deviceSegment.value !== "all") query["device"] = deviceSegment.value;
 
   query["org_identifier"] = store.state.selectedOrganization.identifier;
+  // The replaced entry stays marked, so Back to it from another page re-applies its filter.
+  if (replaceNextUrlWrite && isEvidenceLink(router.currentRoute.value.query)) {
+    query["type"] = "service_versions";
+  }
   lastAppliedUrlFilter = urlFilterSignature(query);
-  router.push({ query });
+  if (replaceNextUrlWrite) router.replace({ query });
+  else router.push({ query });
 }
 
 const getStarted = () => {

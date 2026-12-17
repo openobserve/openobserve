@@ -69,6 +69,25 @@ describe("evidence links", () => {
     expect(sql(url)).toContain("error_message = 'can''t'");
   });
 });
+describe("evidence mark", () => {
+  const params = (url: string | undefined) => new URL(url!, "http://localhost").searchParams;
+  it("marks trace and Sessions links so an open page re-applies and runs them", () => {
+    for (const url of [
+      traceEvidence("org", "checkout", arm, "env:prod", endpoint),
+      serviceErrors("org", "checkout", arm, "env:prod", "s"),
+      rumEvidence("org", "checkout", arm, { error_type: "TypeError", error_message: "m" }),
+      rumPageSessions("org", "checkout", arm, "/docs/:id"),
+    ]) {
+      expect(params(url).get("type")).toBe("service_versions");
+      expect(params(url).get("t")).toMatch(/^\d+$/);
+    }
+  });
+  it("leaves Error details unmarked, since its path names the error", () => {
+    const url = errorDetails("org", { error_message: "m", sample_error_id: "e1", sample_ts: 1 });
+    expect(params(url).has("t")).toBe(false);
+  });
+});
+
 // Callers pass these to router.push, whose base already adds /web.
 describe("router paths", () => {
   const path = (url: string | undefined) => new URL(url!, "http://localhost").pathname;

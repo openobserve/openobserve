@@ -12,6 +12,9 @@ function link(path: string, params: Record<string, string | number>) {
 function versionScope(service: string, arm: CompareArm, where: string) {
   return `service_name = '${literal(service)}' AND o2_service_version = '${literal(arm.version)}' AND o2_service_where = '${literal(where)}'`;
 }
+// Traces and Sessions stay mounted (Service Graph tab, the drawer over a list), so the link names itself
+// and carries a fresh nonce: the open page re-applies it and runs it.
+const evidenceMark = () => ({ type: "service_versions", t: String(Date.now()) });
 function bounded(arm: CompareArm) {
   return Number.isFinite(arm.start_time) && Number.isFinite(arm.end_time);
 }
@@ -39,6 +42,7 @@ export function traceEvidence(
     from: arm.start_time,
     to: arm.end_time,
     query: b64EncodeUnicode(query) ?? "",
+    ...evidenceMark(),
   });
 }
 export function serviceErrors(
@@ -57,6 +61,7 @@ export function serviceErrors(
     from: arm.start_time,
     to: arm.end_time,
     query: b64EncodeUnicode(query) ?? "",
+    ...evidenceMark(),
   });
 }
 export function rumEvidence(org: string, service: string, arm: CompareArm, error: ErrorEvidence) {
@@ -67,6 +72,7 @@ export function rumEvidence(org: string, service: string, arm: CompareArm, error
     from: arm.start_time,
     to: arm.end_time,
     query: b64EncodeUnicode(query) ?? "",
+    ...evidenceMark(),
   });
 }
 export function errorDetails(org: string, error: ErrorEvidence) {
@@ -91,5 +97,6 @@ export function rumPageSessions(org: string, service: string, arm: CompareArm, p
     from: arm.start_time,
     to: arm.end_time,
     query: b64EncodeUnicode(query) ?? "",
+    ...evidenceMark(),
   });
 }
