@@ -2289,8 +2289,7 @@ mod tests {
         let fits = "o".repeat(infra::file_list::ORG_ID_MAX_LEN);
         assert!(validate_auto_created_org_id(&fits).is_ok());
         let long_org = format!("{fits}o");
-        let bounded = infra::file_list::org_id_violation(&long_org).is_some();
-        assert_eq!(validate_auto_created_org_id(&long_org).is_err(), bounded);
+        assert!(validate_auto_created_org_id(&long_org).is_err());
     }
 
     #[test]

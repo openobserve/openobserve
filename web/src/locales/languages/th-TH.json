@@ -5481,6 +5481,8 @@
     "add": "New stream",
     "dataRetention": "Data Retention (in days)",
     "streamNameRequired": "Stream name is required",
+    "streamNameTooLong": "ชื่อสตรีมมีได้สูงสุด {max} อักขระ",
+    "noStatsYet": "ยังไม่มีสถิติ",
     "streamTypeRequired": "Please select a stream type",
     "dataRetentionMin": "Data retention must be at least 1 day",
     "indexType": "Index Type",
