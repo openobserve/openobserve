@@ -4850,9 +4850,9 @@ describe("AlertList - first run and the alert library", () => {
   it("leads the first-run actions with the library, at lg size, when the library is shown", async () => {
     const wrapper = await mountEmpty();
     expect(emptyActions(wrapper)).toEqual([
-      { id: "alert-list-empty-alert-library", variant: "primary", size: "lg" },
-      { id: "alert-list-empty-import", variant: "outline", size: "lg" },
+      { id: "alert-list-empty-alert-library", variant: "outline", size: "lg" },
       { id: "alert-list-empty-new-alert", variant: "outline", size: "lg" },
+      { id: "alert-list-empty-import", variant: "outline", size: "lg" },
     ]);
   });
 
@@ -4894,6 +4894,12 @@ describe("AlertList - first run and the alert library", () => {
       config.isEnterprise = "false";
     });
     const wrapper = await mountEmpty();
+    expect(emptyActions(wrapper).map(({ id }: { id: string }) => id)).toEqual([
+      "alert-list-empty-alert-library",
+      "alert-list-empty-create-with-ai",
+      "alert-list-empty-new-alert",
+      "alert-list-empty-import",
+    ]);
     await wrapper.find(ai).trigger("click");
     await vi.waitFor(() =>
       expect(openAssistant).toHaveBeenCalledWith(

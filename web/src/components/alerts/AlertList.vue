@@ -1160,23 +1160,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <template v-else-if="!listFiltered" #actions>
                     <OButton
                       v-if="showAlertLibrary"
-                      variant="primary"
+                      variant="outline"
                       size="lg"
                       icon-left="menu-book"
                       data-test="alert-list-empty-alert-library"
                       @click="goToAlertLibrary"
                     >
                       {{ t("alerts.alertLibrary") }}
-                    </OButton>
-                    <OButton
-                      v-if="!showAlertLibrary"
-                      variant="primary"
-                      size="lg"
-                      icon-left="add"
-                      data-test="alert-list-empty-new-alert"
-                      @click="startFromEmptyState"
-                    >
-                      {{ t("emptyState.noAlerts.action") }}
                     </OButton>
                     <OButton
                       v-if="alertStarterRef?.aiReady"
@@ -1189,6 +1179,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alertStarter.shell.createWithAi") }}
                     </OButton>
                     <OButton
+                      :variant="showAlertLibrary ? 'outline' : 'primary'"
+                      size="lg"
+                      icon-left="add"
+                      data-test="alert-list-empty-new-alert"
+                      @click="startFromEmptyState"
+                    >
+                      {{ t("emptyState.noAlerts.action") }}
+                    </OButton>
+                    <OButton
                       variant="outline"
                       size="lg"
                       icon-left="file-import"
@@ -1196,16 +1195,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="importAlert"
                     >
                       {{ t("alerts.importAlert") }}
-                    </OButton>
-                    <OButton
-                      v-if="showAlertLibrary"
-                      variant="outline"
-                      size="lg"
-                      icon-left="add"
-                      data-test="alert-list-empty-new-alert"
-                      @click="startFromEmptyState"
-                    >
-                      {{ t("emptyState.noAlerts.action") }}
                     </OButton>
                   </template>
                   <template v-if="showSetupSteps" #extra>
