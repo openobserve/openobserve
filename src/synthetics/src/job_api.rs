@@ -1522,8 +1522,6 @@ pub(crate) async fn resolve_at(
         )?);
 
         // Decrypt top-level cookies and serialize as _AUTH_COOKIES JSON for the probe.
-        // Probe calls context.addCookies(JSON.parse(envVars._AUTH_COOKIES)) regardless of auth
-        // type.
         if !synthetic.cookies.is_empty() {
             let decrypted: Vec<serde_json::Value> = synthetic
                 .cookies
@@ -1566,6 +1564,7 @@ pub(crate) async fn resolve_at(
 
     // Redact password/token from auth before sending — probe uses env_inject instead.
     synthetic.auth = synthetic.auth.map(redact_auth);
+    mark_cookie_auth(&mut synthetic, &env_inject);
     // Redact cookie values — probe reads from env_inject._AUTH_COOKIES instead.
     for c in &mut synthetic.cookies {
         c.value = String::new();
@@ -1728,9 +1727,18 @@ fn build_env_map(auth: &SyntheticAuth, dek: &[u8]) -> anyhow::Result<HashMap<Str
                 );
             }
         }
-        SyntheticAuth::Secret { .. } => {}
+        SyntheticAuth::Secret { .. } | SyntheticAuth::Cookie {} => {}
     }
     Ok(map)
+}
+
+/// The probe calls `context.addCookies` only when `auth.type` is `cookie`, so a check whose only
+/// credential is its cookies is sent with that type. A check with basic or bearer auth keeps its
+/// type, and the probe still skips its cookies.
+fn mark_cookie_auth(synthetic: &mut Synthetic, env_inject: &HashMap<String, String>) {
+    if synthetic.auth.is_none() && env_inject.contains_key("_AUTH_COOKIES") {
+        synthetic.auth = Some(SyntheticAuth::Cookie {});
+    }
 }
 
 /// Keep auth type + non-secret fields (tells probe how to apply), clear secret values.
@@ -4433,6 +4441,40 @@ mod tests {
         assert!(needs_dek(&with_cookies, false, false));
 
         assert!(needs_dek(&Synthetic::default(), true, false));
+    }
+
+    #[test]
+    fn a_check_with_only_cookies_is_sent_with_cookie_auth() {
+        let cookies = HashMap::from([("_AUTH_COOKIES".to_string(), "[]".to_string())]);
+        let mut synthetic = Synthetic::default();
+        mark_cookie_auth(&mut synthetic, &cookies);
+        assert_eq!(
+            serde_json::to_value(&synthetic.auth).unwrap(),
+            serde_json::json!({"type": "cookie"})
+        );
+
+        let mut without_cookies = Synthetic::default();
+        mark_cookie_auth(&mut without_cookies, &HashMap::new());
+        assert!(without_cookies.auth.is_none());
+    }
+
+    #[test]
+    fn cookies_never_replace_a_checks_own_auth() {
+        let cookies = HashMap::from([("_AUTH_COOKIES".to_string(), "[]".to_string())]);
+        let mut synthetic = Synthetic {
+            auth: Some(SyntheticAuth::Bearer {
+                token: String::new(),
+            }),
+            ..Default::default()
+        };
+        mark_cookie_auth(&mut synthetic, &cookies);
+        assert!(matches!(synthetic.auth, Some(SyntheticAuth::Bearer { .. })));
+    }
+
+    #[test]
+    fn a_client_cannot_send_cookie_auth() {
+        let parsed = serde_json::from_value::<SyntheticAuth>(serde_json::json!({"type": "cookie"}));
+        assert!(parsed.is_err());
     }
 
     #[test]

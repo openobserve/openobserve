@@ -493,6 +493,10 @@ pub enum SyntheticAuth {
     Secret {
         secret_name: String,
     },
+    /// Set only on the probe's job payload, never accepted from a client: the probe applies
+    /// `_AUTH_COOKIES` only when `auth.type` is `cookie`.
+    #[serde(skip_deserializing)]
+    Cookie {},
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Default)]
