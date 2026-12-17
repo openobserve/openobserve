@@ -15,7 +15,6 @@
 
 use config::meta::{
     search::{RawStreams, default_use_cache},
-    self_reporting::protected_streams::{ProtectedReader, current_reader},
     stream::StreamType,
 };
 use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
@@ -39,8 +38,6 @@ pub struct Request {
     pub use_index: bool,
     pub overwrite_cache: bool,
     pub histogram_interval: i64,
-    /// The protected-stream reader that issued this request; spawned planning has no task-local.
-    pub protected_reader: Option<ProtectedReader>,
     /// Adds the structured `profile` column to EXPLAIN ANALYZE output.
     pub analyze_profile: bool,
     pub raw_streams: RawStreams,
@@ -63,7 +60,6 @@ impl Default for Request {
             use_index: true,
             overwrite_cache: false,
             histogram_interval: 0,
-            protected_reader: None,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
         }
@@ -98,7 +94,6 @@ impl Request {
             use_index: true,
             overwrite_cache,
             histogram_interval,
-            protected_reader: None,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
         }
@@ -127,11 +122,6 @@ impl Request {
     pub fn set_raw_streams(&mut self, raw_streams: RawStreams) {
         self.raw_streams = raw_streams;
     }
-
-    /// Mark the request with the protected-stream reader whose scope issues it, if any.
-    pub fn mark_protected_reader(&mut self) {
-        self.protected_reader = current_reader();
-    }
 }
 
 impl From<FlightSearchRequest> for Request {
@@ -152,7 +142,6 @@ impl From<FlightSearchRequest> for Request {
             overwrite_cache: req.search_info.clear_cache,
             histogram_interval: req.search_info.histogram_interval,
             // Never carried across nodes.
-            protected_reader: None,
             analyze_profile: false,
             raw_streams: RawStreams::from(req.raw_streams),
         }
@@ -206,7 +195,6 @@ impl From<FlightSearchRequest> for cluster_rpc::FlightSearchRequest {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::self_reporting::protected_streams::as_reader;
     use proto::cluster_rpc::{IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
 
     use super::*;
@@ -279,20 +267,6 @@ mod tests {
         let decoded = cluster_rpc::FlightSearchRequest::decode(old_bytes.as_slice()).unwrap();
         let req = Request::from(FlightSearchRequest::from(decoded));
         assert!(req.raw_streams.is_empty());
-    }
-
-    #[tokio::test]
-    async fn the_mark_is_never_carried_across_nodes() {
-        let reader = ProtectedReader::AlertCalibration;
-        let remote = as_reader(reader, async { Request::from(make_flight_request()) }).await;
-        assert_eq!(remote.protected_reader, None);
-        let local = as_reader(reader, async {
-            let mut req = Request::default();
-            req.mark_protected_reader();
-            req
-        })
-        .await;
-        assert_eq!(local.protected_reader, Some(reader));
     }
 
     #[test]

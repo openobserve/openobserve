@@ -24,7 +24,7 @@ mod progress;
 mod resolve;
 pub mod sorting;
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use config::{
     cluster::LOCAL_NODE,
@@ -55,6 +55,7 @@ use crate::{
         aggregate::StreamingAggsRun,
         by_time::{RowsPartition, RowsSource},
     },
+    sql::Sql,
     vrl::SearchVrl,
 };
 
@@ -64,6 +65,7 @@ pub const EVENT_CHANNEL_SIZE: usize = 100;
 /// What one streaming search carries from partition to partition.
 struct PartitionedSearch<'a> {
     input: &'a SearchInput,
+    sql: Arc<Sql>,
     emit: Emitter,
     finish: ChunkFinish,
     vrl: Option<SearchVrl>,
@@ -85,6 +87,7 @@ impl<'a> PartitionedSearch<'a> {
         Self {
             input,
             emit,
+            sql: resolved.sql,
             finish: resolved.chunk_finish,
             vrl: resolved.vrl,
             pagination: Pagination::new(&input.req),
@@ -116,7 +119,7 @@ impl<'a> PartitionedSearch<'a> {
         let trace_id = &input.trace_id;
         let req = &input.req;
 
-        let plan = partition::plan_partitions(input).await?;
+        let plan = partition::plan_partitions(input, self.sql.clone()).await?;
 
         let uncached = |range| RowsPartition {
             range,
@@ -248,7 +251,7 @@ impl<'a> PartitionedSearch<'a> {
         req: &Request,
         streaming: Option<StreamingAggsSlice>,
     ) -> Result<Response, infra::errors::Error> {
-        let mut res = cluster::search(self.input, trace_id, req, streaming).await?;
+        let mut res = cluster::search(self.input, &self.sql, trace_id, req, streaming).await?;
 
         res.set_trace_id(trace_id.to_string());
         add_partial_error_message(&mut res);
@@ -445,13 +448,35 @@ mod tests {
 
     use super::{
         CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
-        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, StreamingAggsRun,
+        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, Sql, StreamingAggsRun,
         add_partial_error_message, apply_range_warning, apply_row_cap, stream_search,
     };
     use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
 
     fn resolved(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> ResolvedSearch {
+        let sql = Sql {
+            sql: "SELECT * FROM logs".to_string(),
+            is_complex: false,
+            org_id: "org".to_string(),
+            stream_type: StreamType::Logs,
+            stream_names: vec![],
+            equal_items: Default::default(),
+            columns: Default::default(),
+            aliases: vec![],
+            schemas: Default::default(),
+            limit: 0,
+            limit_clause: None,
+            offset: 0,
+            time_range: (0, 0),
+            order_by: vec![],
+            histogram_interval: None,
+            timezone: None,
+            histogram_offset: Some(0),
+            sorted_by_time: true,
+            raw_streams: Default::default(),
+        };
         ResolvedSearch {
+            sql: Arc::new(sql),
             chunk_finish: ChunkFinish {
                 all_streams: "logs".to_string(),
                 is_histogram_eligible: None,

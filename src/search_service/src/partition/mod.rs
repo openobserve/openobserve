@@ -20,6 +20,8 @@ pub mod sql_context;
 pub mod stream_files;
 pub mod ts_order;
 
+use std::sync::Arc;
+
 use config::{get_config, meta::cluster::RoleGroup};
 use infra::errors::Error;
 
@@ -33,6 +35,7 @@ use self::{
 use crate::{
     cache::rows::RowsCacheKey,
     input::{CacheMode, SearchInput},
+    sql::Sql,
 };
 
 /// How a search's window is cut.
@@ -52,11 +55,14 @@ pub(crate) enum PartitionPlan {
 /// Cuts a search's window into partitions around the cached aggregation and row results its
 /// cache mode lets it read.
 #[tracing::instrument(name = "service:search_partition", skip_all)]
-pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan, Error> {
+pub(crate) async fn plan_partitions(
+    input: &SearchInput,
+    sql: Arc<Sql>,
+) -> Result<PartitionPlan, Error> {
     let (trace_id, org_id, req) = (input.trace_id.as_str(), input.org_id.as_str(), &input.req);
     let user_id = input.user_id.as_deref();
 
-    let ctx = PartitionSqlContext::new(trace_id, req, org_id, input.stream_type).await?;
+    let ctx = PartitionSqlContext::new(trace_id, req, sql).await;
     let fields = match &ctx.mode {
         PartitionMode::Single => {
             log::info!("[trace_id {trace_id}] search_partition: return single partition");
@@ -66,12 +72,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
         PartitionMode::AggCache(fields) => Some(fields),
     };
 
-    let raw_streams = match &input.raw_streams {
-        Some(raw_streams) => raw_streams.clone(),
-        None => {
-            crate::raw_streams::resolve(org_id, input.stream_type, &req.query.sql, user_id).await
-        }
-    };
+    let raw_streams = &ctx.sql.raw_streams;
     let streams = ctx.scanned_streams();
     let files =
         collect_stream_files(trace_id, org_id, user_id, &streams, ctx.sql.time_range).await?;
@@ -90,7 +91,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
         );
         let planned = (input.cache != CacheMode::Skip).then_some(input);
         let (parts, rows_cache) =
-            time_ordered_partitions(trace_id, &ctx, planned, &raw_streams, step).await;
+            time_ordered_partitions(trace_id, &ctx, planned, raw_streams, step).await;
         return Ok(PartitionPlan::ByTime { parts, rows_cache });
     };
 
@@ -103,8 +104,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
         return Ok(PartitionPlan::Whole);
     }
 
-    let Some(run) =
-        prepare_streaming_aggregate(trace_id, input, &ctx, fields, &raw_streams).await?
+    let Some(run) = prepare_streaming_aggregate(trace_id, input, &ctx, fields, raw_streams).await?
     else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"

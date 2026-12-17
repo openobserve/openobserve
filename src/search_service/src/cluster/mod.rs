@@ -43,7 +43,6 @@ use crate::{
     datafusion::{physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::Request},
     input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    partition,
     sql::Sql,
 };
 
@@ -87,31 +86,22 @@ impl ClusterScope {
     }
 }
 
-/// Leads one search of `req` for `input` and writes its usage row when `input` asks for one.
+/// Leads one partition `req` of a search the engine prepared as `sql`, and writes its usage row
+/// when `input` asks for one; the engine already validated and authorized it.
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
     input: &SearchInput,
+    sql: &Sql,
     trace_id: &str,
     req: &search::Request,
     streaming: Option<StreamingAggsSlice>,
 ) -> Result<search::Response, Error> {
     let start = Instant::now();
     let started_at = now_micros();
-    log_leader_step(trace_id, "start", None);
-
-    let query: SearchQuery = req.query.clone().try_into()?;
-    let request = build_request(input, trace_id, req, &query, streaming).await?;
-    let sql = Arc::new(Sql::new_from_req(&request, &query).await?);
-    partition::aggregate::check_streaming_redaction(
-        &input.org_id,
-        input.stream_type,
-        request
-            .streaming_aggs
-            .as_ref()
-            .map(|slice| slice.state.as_ref()),
-        &sql.stream_names,
-        &request.raw_streams,
-    )?;
+    let query = &req.query;
+    let window = (query.start_time, query.end_time);
+    let sql = Arc::new(sql.for_window(window, query.size, query.from));
+    let request = leader_request(input, trace_id, req, &sql, streaming);
 
     // Callers may share one trace_id across concurrent requests, e.g. Grafana via traceparent.
     let registration = SEARCH_SERVER.register_leader(
@@ -120,9 +110,9 @@ pub(crate) async fn search(
         LeaderInfo {
             user_id: input.user_id.as_deref(),
             stream_type: input.stream_type.as_str(),
-            sql: &req.query.sql,
-            start_time: req.query.start_time,
-            end_time: req.query.end_time,
+            sql: &query.sql,
+            start_time: query.start_time,
+            end_time: query.end_time,
             search_type: req.search_type.map(|t| t.to_string()),
             search_event_context: req.search_event_context.as_ref(),
         },
@@ -131,7 +121,19 @@ pub(crate) async fn search(
     let scope = ClusterScope::new(req.regions.clone(), req.clusters.clone());
     let result = run(request, registration.tracker(), sql.clone(), scope).await;
     let work_group = registration.finish();
-    log_leader_step(trace_id, "finish", Some(start));
+    log::info!(
+        "{}",
+        search_inspector_fields(
+            format!("[trace_id {trace_id}] in leader task finish"),
+            SearchInspectorFieldsBuilder::new()
+                .trace_id(trace_id.to_string())
+                .node_name(LOCAL_NODE.name.clone())
+                .component("service:search leader finish".to_string())
+                .search_role(search_role())
+                .duration(start.elapsed().as_millis() as usize)
+                .build()
+        )
+    );
 
     let mut res = response::build(trace_id, result?, &sql, start)?;
     res.set_work_group(work_group);
@@ -251,21 +253,21 @@ async fn run(
     }
 }
 
-/// The datafusion request one leader search of `req` runs, with its raw streams resolved.
-async fn build_request(
+/// The request a leader sends its nodes for one partition `req` of `sql`.
+fn leader_request(
     input: &SearchInput,
     trace_id: &str,
     req: &search::Request,
-    query: &SearchQuery,
+    sql: &Sql,
     streaming: Option<StreamingAggsSlice>,
-) -> Result<Request, Error> {
+) -> Request {
     let mut request = Request::new(
         trace_id.to_string(),
         input.org_id.clone(),
         input.stream_type,
         req.timeout,
         input.user_id.clone(),
-        Some((query.start_time, query.end_time)),
+        Some(sql.time_range),
         req.search_type.map(|v| v.to_string()),
         req.query.histogram_interval,
         input.cache == CacheMode::Refresh,
@@ -275,26 +277,8 @@ async fn build_request(
     request.set_use_cache(input.cache == CacheMode::Use);
     request.set_use_index(req.use_index);
     request.set_analyze_profile(req.query.analyze_profile);
-
-    let raw_streams = match &input.raw_streams {
-        Some(raw_streams) => raw_streams.clone(),
-        None => {
-            let user_id = input.user_id.as_deref();
-            crate::raw_streams::resolve_and_audit(
-                trace_id,
-                &input.org_id,
-                input.stream_type,
-                user_id,
-                &req.query.sql,
-            )
-            .await
-        }
-    };
-    request.set_raw_streams(raw_streams);
-
-    // The reader is task-local, and the plan runs again in tasks spawned on the datafusion runtime.
-    request.mark_protected_reader();
-    Ok(request)
+    request.set_raw_streams(sql.raw_streams.clone());
+    request
 }
 
 async fn report_search_usage(
@@ -317,24 +301,6 @@ async fn report_search_usage(
         ..usage_stats(input, trace_id, req, res)
     };
     report_usage(input, &streams, stats, started_at).await;
-}
-
-fn log_leader_step(trace_id: &str, step: &str, start: Option<Instant>) {
-    let mut fields = SearchInspectorFieldsBuilder::new()
-        .trace_id(trace_id.to_string())
-        .node_name(LOCAL_NODE.name.clone())
-        .component(format!("service:search leader {step}"))
-        .search_role(search_role());
-    if let Some(start) = start {
-        fields = fields.duration(start.elapsed().as_millis() as usize);
-    }
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!("[trace_id {trace_id}] in leader task {step}"),
-            fields.build()
-        )
-    );
 }
 
 #[cfg(test)]

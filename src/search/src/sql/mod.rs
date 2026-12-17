@@ -79,6 +79,8 @@ pub struct Sql {
     pub aliases: Vec<(String, String)>,                    // field_name, alias
     pub schemas: HashMap<TableReference, Arc<SchemaCache>>,
     pub limit: i64,
+    /// The SQL's own LIMIT, which wins over any request size.
+    pub limit_clause: Option<i64>,
     pub offset: i64,
     pub time_range: (i64, i64),
     /// One entry per ORDER BY key, named by the column, alias or ordinal target it sorts on,
@@ -99,14 +101,7 @@ impl Sql {
             .search_event_type
             .as_ref()
             .and_then(|s| s.parse::<SearchEventType>().ok());
-        let mut sql = Self::resolve(
-            query,
-            &req.org_id,
-            req.stream_type,
-            search_event_type,
-            req.protected_reader,
-        )
-        .await?;
+        let mut sql = Self::resolve(query, &req.org_id, req.stream_type, search_event_type).await?;
         sql.raw_streams = req.raw_streams.clone();
         Ok(sql)
     }
@@ -117,7 +112,17 @@ impl Sql {
         stream_type: StreamType,
         search_event_type: Option<SearchEventType>,
     ) -> Result<Sql, Error> {
-        Self::resolve(query, org_id, stream_type, search_event_type, None).await
+        Self::resolve(query, org_id, stream_type, search_event_type).await
+    }
+
+    /// This query over `window`, paged by `size` and `from`; nothing is parsed again.
+    pub fn for_window(&self, window: (i64, i64), size: i64, from: i64) -> Self {
+        Self {
+            time_range: window,
+            limit: self.limit_clause.unwrap_or(size),
+            offset: from,
+            ..self.clone()
+        }
     }
 
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
@@ -139,7 +144,6 @@ impl Sql {
         org_id: &str,
         stream_type: StreamType,
         search_event_type: Option<SearchEventType>,
-        marked_reader: Option<ProtectedReader>,
     ) -> Result<Sql, Error> {
         let cfg = get_config();
         let sql = query.sql.clone();
@@ -154,10 +158,9 @@ impl Sql {
             .iter()
             .map(|s| s.stream_name())
             .collect::<Vec<_>>();
-        if let Some(refusal) = protected_stream_refusal(
-            names.iter().map(String::as_str),
-            marked_reader.or_else(current_reader),
-        ) {
+        if let Some(refusal) =
+            protected_stream_refusal(names.iter().map(String::as_str), current_reader())
+        {
             return Err(Error::ErrorCode(refusal));
         }
         let mut total_schemas = HashMap::with_capacity(stream_names.len());
@@ -229,9 +232,8 @@ impl Sql {
             });
 
         // An explicit SQL LIMIT wins over the request size; the plan keeps it anyway.
-        if let Some(n) = column_visitor.limit
-            && n > 0
-        {
+        let limit_clause = column_visitor.limit.filter(|n| *n > 0);
+        if let Some(n) = limit_clause {
             limit = n;
         }
 
@@ -316,6 +318,7 @@ impl Sql {
             aliases,
             schemas: final_schemas,
             limit,
+            limit_clause,
             offset,
             time_range: (query.start_time, query.end_time),
             order_by,
@@ -564,6 +567,44 @@ mod tests {
     }
 
     #[test]
+    fn for_window_rebinds_the_window_and_a_size_the_sql_does_not_limit() {
+        let base = Sql {
+            sql: "SELECT * FROM t".to_string(),
+            is_complex: false,
+            org_id: "org".to_string(),
+            stream_type: StreamType::Logs,
+            stream_names: vec![],
+            equal_items: Default::default(),
+            columns: Default::default(),
+            aliases: vec![],
+            schemas: Default::default(),
+            limit: 100,
+            limit_clause: None,
+            offset: 7,
+            time_range: (0, 100),
+            order_by: vec![],
+            histogram_interval: Some(60),
+            timezone: None,
+            histogram_offset: Some(0),
+            sorted_by_time: true,
+            raw_streams: Default::default(),
+        };
+        let limited = Sql {
+            limit: 10,
+            limit_clause: Some(10),
+            ..base.clone()
+        };
+
+        for (sql, want_limit) in [(&base, 50), (&limited, 10)] {
+            let part = sql.for_window((20, 40), 50, 0);
+            assert_eq!(part.time_range, (20, 40));
+            assert_eq!((part.limit, part.offset), (want_limit, 0));
+            assert_eq!(part.histogram_interval, Some(60));
+            assert_eq!(part.sql, sql.sql);
+        }
+    }
+
+    #[test]
     fn test_re_only_select_matches_star() {
         assert!(RE_ONLY_SELECT.is_match("select * from logs"));
         assert!(RE_ONLY_SELECT.is_match("SELECT * FROM logs"));
@@ -619,24 +660,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_calibration_reader_passes_the_guard_in_scope_and_by_mark() {
+    async fn the_calibration_reader_passes_the_guard_in_scope() {
         let scoped = as_reader(ProtectedReader::AlertCalibration, resolve_sql(DIGEST_SQL)).await;
         let code = refused_as(scoped);
-        assert!(
-            matches!(code, ErrorCodes::SearchStreamNotFound(_)),
-            "{code:?}"
-        );
-
-        let req = Request {
-            org_id: "ops".to_string(),
-            protected_reader: Some(ProtectedReader::AlertCalibration),
-            ..Default::default()
-        };
-        let query = SearchQuery {
-            sql: DIGEST_SQL.to_string(),
-            ..Default::default()
-        };
-        let code = refused_as(Sql::new_from_req(&req, &query).await);
         assert!(
             matches!(code, ErrorCodes::SearchStreamNotFound(_)),
             "{code:?}"

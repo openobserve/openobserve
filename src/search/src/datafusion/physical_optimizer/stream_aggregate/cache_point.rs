@@ -322,6 +322,7 @@ pub(crate) mod tests {
             aliases: vec![],
             schemas: Default::default(),
             limit: 0,
+            limit_clause: None,
             offset: 0,
             time_range: (0, 86_400_000_000),
             order_by: vec![],

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::Arc;
+
 use config::{
     QUERY_WITH_NO_LIMIT, get_config,
     meta::{
@@ -31,8 +33,11 @@ use crate::{
     vrl::SearchVrl,
 };
 
-/// Everything a streaming search decides before it runs, for all its partitions.
+/// Everything a streaming search decides before it runs, for all its partitions; the only step
+/// that validates and authorizes the request.
 pub(crate) struct ResolvedSearch {
+    /// Resolved once for the whole window; a partition only rebinds its window and size.
+    pub(crate) sql: Arc<Sql>,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
     /// The row count a folded search is cut back to.
@@ -43,21 +48,24 @@ impl ResolvedSearch {
     /// Resolves `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         // The histogram interval follows the window, so the max query range cuts it first; SQL
-        // that does not parse skips the cut and fails in `parse_sql`.
+        // that does not parse skips the cut and fails in `resolve_sql`.
         let range_streams = resolve_stream_names(&input.req.query.sql).unwrap_or_default();
         let range_warning = apply_range_limit(input, &range_streams).await;
         let window = (input.req.query.start_time, input.req.query.end_time);
 
-        let (stream_names, row_cap) = parse_sql(input).await?;
-
-        resolve_input(input).await;
-
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
+        let (mut sql, row_cap) = resolve_sql(input).await?;
 
+        resolve_input(input).await;
+        sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
+
+        let stream_names = sql.stream_names.iter().map(|s| s.stream_name());
+        let stream_names = stream_names.collect::<Vec<_>>();
         let query_fn = input.req.query.query_fn.as_deref();
         let all_streams = stream_names.join(",");
         Ok(Self {
+            sql: Arc::new(sql),
             vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
             chunk_finish: ChunkFinish {
                 all_streams,
@@ -87,11 +95,11 @@ impl ChunkFinish {
     }
 }
 
-/// Parses the SQL once: fills in the search type, size and histogram interval, and returns the
-/// stream names and a folded search's row cap.
-async fn parse_sql(
+/// Resolves the SQL, filling in the search type, size and histogram interval, and returns it
+/// with a folded search's row cap.
+async fn resolve_sql(
     input: &mut SearchInput,
-) -> Result<(Vec<String>, Option<usize>), infra::errors::Error> {
+) -> Result<(Sql, Option<usize>), infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = Sql::new(
@@ -127,8 +135,7 @@ async fn parse_sql(
         _ => {}
     }
 
-    let stream_names = sql.stream_names.iter().map(|s| s.stream_name()).collect();
-    Ok((stream_names, row_cap))
+    Ok((sql, row_cap))
 }
 
 #[cfg(test)]

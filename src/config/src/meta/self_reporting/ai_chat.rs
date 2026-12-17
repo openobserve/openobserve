@@ -28,10 +28,8 @@
 //! `search::sql::Sql::resolve`, which refuses this stream (as "not found")
 //! unless the caller runs inside [`as_chat_history_reader`] — so UI searches,
 //! dashboards, alerts, reports and scheduled pipelines all stay out, and the
-//! Chat API (which scopes by owner) is the only reader. The query is planned
-//! again in spawned tasks, where the task-local is gone, so the leader
-//! carries the mark on the internal request
-//! (`search::datafusion::request::Request::protected_reader`).
+//! Chat API (which scopes by owner) is the only reader. The search engine
+//! resolves the query once, in the caller's task, before it plans partitions.
 //! [`is_protected_ai_chat_stream`] additionally keeps it out of stream
 //! listing/management and realtime pipelines.
 
