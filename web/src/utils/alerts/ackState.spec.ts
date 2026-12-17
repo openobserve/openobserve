@@ -21,6 +21,7 @@ import type { AlertGroup } from "@/ts/interfaces/alert";
 import {
   ackEventText,
   ackShortName,
+  ackSourceLabel,
   ackSuppressedBy,
   ackedCount,
   downtimeForGroup,
@@ -261,5 +262,12 @@ describe("ackState", () => {
         t,
       ),
     ).toEqual({ variant: "error", title, message: "On call: bo@acme.io" });
+  });
+});
+
+describe("ackSourceLabel", () => {
+  /// A6-R12, MP-13: an ack from the phone names the mobile app.
+  it("names the mobile app", () => {
+    expect(ackSourceLabel("mobile", t)).toBe("Mobile app");
   });
 });

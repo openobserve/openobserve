@@ -244,6 +244,44 @@ describe("mergedHeadlines", () => {
     );
   });
 
+  it("says parallel model calls of different lengths once, as a range", () => {
+    // An evaluation run: a zero-length root, then judge calls running side by side.
+    const judge = (id: string, endS: number) =>
+      span(id, "root", 0, endS, { ...chat, operation_name: "llm_judge.evaluate" });
+    const steps = headlineSteps(
+      attributeSteps([
+        span("root", "", 2.3, 2.3),
+        judge("j1", 2.26),
+        judge("j2", 1.92),
+        judge("j3", 1.25),
+        judge("j4", 0.4),
+      ]),
+    );
+    expect(steps).toHaveLength(3);
+    const headlines = mergedHeadlines(steps, t);
+    expect(headlines).toEqual([
+      {
+        key: "j1",
+        text: "3 llm_judge.evaluate steps took 1.25s to 2.26s. All of it was the model call.",
+      },
+    ]);
+  });
+
+  it("says how many copies there are in all when only some are slow", () => {
+    const judge = (id: string, endS: number) =>
+      span(id, "root", 0, endS, { ...chat, operation_name: "llm_judge.evaluate" });
+    const all = attributeSteps([
+      span("root", "", 2.3, 2.3),
+      judge("j1", 2.26),
+      judge("j2", 1.92),
+      judge("j3", 1.25),
+      judge("j4", 0.4),
+    ]);
+    expect(mergedHeadlines(headlineSteps(all), t, all)[0].text).toBe(
+      "3 of 4 llm_judge.evaluate steps took 1.25s to 2.26s. All of it was the model call.",
+    );
+  });
+
   it("keeps different sentences apart", () => {
     const headlines = mergedHeadlines(headlineSteps(attributeSteps(supportBot)), t);
     expect(headlines.map((h) => h.key)).toEqual(["lookup"]);

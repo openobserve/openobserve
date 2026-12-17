@@ -120,12 +120,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   }"
                   @click.stop="toggleSpanCollapse((spans as any[])[virtualRow.index].spanId)"
                   :data-test="`trace-tree-span-badge-collapse-btn-${(spans as any[])[virtualRow.index].spanId}`"
-                  :title="
-                    collapseMapping[(spans as any[])[virtualRow.index].spanId]
-                      ? t('traces.traceTree.clickToExpand')
-                      : t('traces.traceTree.clickToCollapse')
-                  "
                 >
+                  <OTooltip
+                    :content="
+                      collapseMapping[(spans as any[])[virtualRow.index].spanId]
+                        ? t('traces.traceTree.clickToExpand')
+                        : t('traces.traceTree.clickToCollapse')
+                    "
+                  />
                   {{ getChildCount((spans as any[])[virtualRow.index]) }}
                   <div
                     v-if="collapseMapping[(spans as any[])[virtualRow.index].spanId]"
@@ -144,36 +146,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                 <div class="flex min-w-0 flex-1 justify-between">
                   <div
-                    class="min-w-0 flex-1 cursor-pointer truncate ps-1"
-                    :class="
-                      isLLMTrace((spans as any[])[virtualRow.index])
-                        ? 'flex-col items-start'
-                        : 'flex items-center'
-                    "
+                    class="flex min-w-0 flex-1 cursor-pointer items-center truncate ps-1"
                     :data-test="`trace-tree-span-select-btn-${(spans as any[])[virtualRow.index].spanId}`"
                   >
-                    <!-- w-full: content-sized, this box shrinks with its own text, so the service name's cap would resolve against the text it is meant to bound. -->
+                    <!-- flex-1: content-sized, this box shrinks with its own text, so the service name's cap would resolve against the text it is meant to bound. -->
                     <div
-                      class="span-name-section-content flex w-full min-w-0 items-center truncate"
+                      class="span-name-section-content flex min-w-0 flex-1 items-center truncate"
                     >
                       <OIcon
                         v-if="(spans as any[])[virtualRow.index].spanStatus === 'ERROR'"
                         name="error"
                         size="sm"
                         class="text-status-error-text! me-1"
-                        :title="t('traces.traceTree.errorSpan')"
                         :data-test="`trace-tree-span-error-icon-${(spans as any[])[virtualRow.index].spanId}`"
-                      />
+                      >
+                        <OTooltip :content="t('traces.traceTree.errorSpan')" />
+                      </OIcon>
                       <!-- The chip on a rule issue's last evidence span. -->
                       <OIcon
                         v-if="issueSpans[(spans as any[])[virtualRow.index].spanId]"
                         name="report-problem"
                         size="sm"
                         class="text-status-warning-text! me-1 cursor-pointer"
-                        :title="issueSpans[(spans as any[])[virtualRow.index].spanId]"
                         :data-test="`trace-tree-span-issue-chip-${(spans as any[])[virtualRow.index].spanId}`"
                         @click.stop="$emit('open-issue', (spans as any[])[virtualRow.index].spanId)"
-                      />
+                      >
+                        <OTooltip
+                          :content="issueSpans[(spans as any[])[virtualRow.index].spanId]"
+                        />
+                      </OIcon>
                       <!-- shrink-0 + a cap, not plain shrink: flex shrinks in proportion to width, so a long operation name would eat a short service name first. -->
                       <OTruncatedText
                         class="me-2 max-w-[50%] shrink-0 text-sm font-bold font-medium"
@@ -193,88 +194,76 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         class="me-1"
                       />
 
-                      <img
+                      <OTooltip
                         v-if="getSpanTechIcon((spans as any[])[virtualRow.index])"
-                        :src="getSpanTechIcon((spans as any[])[virtualRow.index])"
-                        :title="getSpanTech((spans as any[])[virtualRow.index])"
-                        class="me-1 inline-block h-3.5 w-3.5 shrink-0 opacity-60"
-                        aria-hidden="true"
-                        alt=""
-                        :data-test="`trace-tree-span-tech-icon-${(spans as any[])[virtualRow.index].spanId}`"
-                      />
+                        :content="raw(getSpanTech((spans as any[])[virtualRow.index]))"
+                      >
+                        <img
+                          :src="getSpanTechIcon((spans as any[])[virtualRow.index])"
+                          class="me-1 inline-block h-3.5 w-3.5 shrink-0 opacity-60"
+                          aria-hidden="true"
+                          alt=""
+                          :data-test="`trace-tree-span-tech-icon-${(spans as any[])[virtualRow.index].spanId}`"
+                        />
+                      </OTooltip>
                       <OTruncatedText
                         class="text-text-secondary text-sm"
                         :data-test="`trace-tree-span-operation-name-${(spans as any[])[virtualRow.index].spanId}`"
                         >{{ (spans as any[])[virtualRow.index].operationName }}</OTruncatedText
                       >
                     </div>
-                    <!-- LLM Metrics -->
+                    <!-- Fixed-width columns keep tokens, cost and cache aligned down the tree on the row's single line. -->
                     <div
-                      v-if="isLLMTrace((spans as any[])[virtualRow.index])"
-                      class="text-status-error-text! mt-[-0.125rem] mb-0.5 flex items-center text-xs leading-none"
+                      v-if="isLLMTrace((spans as any[])[virtualRow.index]) && metricColumns >= 1"
+                      class="text-2xs text-text-secondary ms-2 flex shrink-0 items-center gap-2 pe-1 tabular-nums"
                     >
                       <span
-                        v-if="(spans as any[])[virtualRow.index].genAiUsage?.total > 0"
-                        class="me-2"
+                        class="flex w-16 items-center justify-end gap-0.5"
+                        :data-test="`trace-tree-span-tokens-${rowMetrics(virtualRow.index).spanId}`"
                       >
-                        <OIcon name="functions" size="xs" />
-                        {{ formatTokens((spans as any[])[virtualRow.index].genAiUsage.total) }}
-                      </span>
-                      <span v-if="(spans as any[])[virtualRow.index].genAiCost?.total > 0">
-                        <OIcon name="attach-money" size="xs" />
-                        {{ formatCost((spans as any[])[virtualRow.index].genAiCost.total) }}
+                        <template v-if="rowMetrics(virtualRow.index).tokens">
+                          <span class="inline-flex items-center gap-0.5">
+                            <OIcon name="functions" size="xs" />
+                            {{ rowMetrics(virtualRow.index).tokens?.text }}
+                          </span>
+                          <OTooltip :content="rowMetrics(virtualRow.index).tokens?.tip" />
+                        </template>
                       </span>
                       <span
-                        v-if="cacheUses[(spans as any[])[virtualRow.index].spanId]"
-                        class="ms-2"
-                        :class="
-                          cacheUses[(spans as any[])[virtualRow.index].spanId].state === 'miss'
-                            ? 'text-status-warning-text! font-medium'
-                            : 'text-text-secondary!'
-                        "
-                        :data-test="`trace-tree-span-cache-${(spans as any[])[virtualRow.index].spanId}`"
-                        :title="
-                          t('traces.threadView.cacheDetail', {
-                            read: formatTokens(
-                              cacheUses[(spans as any[])[virtualRow.index].spanId].readTokens,
-                            ),
-                            written: formatTokens(
-                              cacheUses[(spans as any[])[virtualRow.index].spanId].writeTokens,
-                            ),
-                          })
-                        "
+                        v-if="metricColumns >= 2"
+                        class="flex w-16 items-center justify-end gap-0.5"
+                        :data-test="`trace-tree-span-cost-${rowMetrics(virtualRow.index).spanId}`"
                       >
-                        <template
-                          v-if="
-                            cacheUses[(spans as any[])[virtualRow.index].spanId].state === 'miss'
-                          "
-                        >
-                          <OIcon name="warning-amber" size="xs" />
-                          {{ t("traces.threadView.cacheMiss") }}
+                        <template v-if="rowMetrics(virtualRow.index).cost">
+                          <span class="inline-flex items-center gap-0.5">
+                            <OIcon name="attach-money" size="xs" />
+                            {{ rowMetrics(virtualRow.index).cost?.text }}
+                          </span>
+                          <OTooltip :content="rowMetrics(virtualRow.index).cost?.tip" />
                         </template>
-                        <template
-                          v-else-if="
-                            cacheUses[(spans as any[])[virtualRow.index].spanId].state === 'hit'
-                          "
-                        >
-                          <OIcon name="cached" size="xs" />
-                          {{
-                            t("traces.threadView.cacheHit", {
-                              tokens: formatTokens(
-                                cacheUses[(spans as any[])[virtualRow.index].spanId].readTokens,
-                              ),
-                            })
-                          }}
-                        </template>
-                        <template v-else>
-                          <OIcon name="cached" size="xs" />
-                          {{
-                            t("traces.threadView.cacheWrite", {
-                              tokens: formatTokens(
-                                cacheUses[(spans as any[])[virtualRow.index].spanId].writeTokens,
-                              ),
-                            })
-                          }}
+                      </span>
+                      <span
+                        v-if="metricColumns >= 3"
+                        class="flex w-28 items-center justify-end gap-0.5 whitespace-nowrap"
+                        :class="{
+                          'text-status-warning-text font-medium': rowMetrics(virtualRow.index).cache
+                            ?.miss,
+                        }"
+                        :data-test="`trace-tree-span-cache-${rowMetrics(virtualRow.index).spanId}`"
+                      >
+                        <template v-if="rowMetrics(virtualRow.index).cache">
+                          <span class="inline-flex items-center gap-0.5">
+                            <OIcon
+                              :name="
+                                rowMetrics(virtualRow.index).cache?.miss
+                                  ? 'warning-amber'
+                                  : 'cached'
+                              "
+                              size="xs"
+                            />
+                            {{ rowMetrics(virtualRow.index).cache?.text }}
+                          </span>
+                          <OTooltip :content="rowMetrics(virtualRow.index).cache?.tip" />
                         </template>
                       </span>
                     </div>
@@ -316,10 +305,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         v-else
                         variant="outline"
                         size="icon"
-                        :title="t('traces.viewLogs')"
                         @click.stop="viewSpanLogs((spans as any[])[virtualRow.index])"
                         :data-test="`trace-tree-span-view-logs-btn-${(spans as any[])[virtualRow.index].spanId}`"
                       >
+                        <OTooltip :content="t('traces.viewLogs')" />
                         <OIcon name="search" size="xs" />
                       </OButton>
                     </div>
@@ -330,13 +319,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         backgroundColor: getHttpStatusVars((spans as any[])[virtualRow.index])?.bg,
                         color: getHttpStatusVars((spans as any[])[virtualRow.index])?.text,
                       }"
-                      :title="
-                        t('traces.traceTree.httpStatus', {
-                          status: getHttpStatus((spans as any[])[virtualRow.index]),
-                        })
-                      "
                       :data-test="`trace-tree-span-http-status-${(spans as any[])[virtualRow.index].spanId}`"
                     >
+                      <OTooltip
+                        :content="
+                          t('traces.traceTree.httpStatus', {
+                            status: getHttpStatus((spans as any[])[virtualRow.index]),
+                          })
+                        "
+                      />
                       {{ getHttpStatus((spans as any[])[virtualRow.index]) }}
                     </span>
                     <!-- Honest fallback for the event markers: a marker can only
@@ -361,10 +352,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       "
                       icon="event-note"
                       class="me-1 rounded!"
-                      :title="getEventCountLabel((spans as any[])[virtualRow.index])"
                       data-test="span-event-count-badge"
                       :data-test-span="`trace-tree-span-event-count-${(spans as any[])[virtualRow.index].spanId}`"
                     >
+                      <OTooltip :content="getEventCountLabel((spans as any[])[virtualRow.index])" />
                       {{ getEventSummary((spans as any[])[virtualRow.index]).total }}
                       <template
                         v-if="getEventSummary((spans as any[])[virtualRow.index]).errors > 0"
@@ -439,7 +430,7 @@ import useTheme from "@/composables/useTheme";
 import SpanBlock from "./SpanBlock.vue";
 import { summarizeSpanEvents } from "@/composables/traces/useSpanEvents";
 import SpanKindBadge from "./components/SpanKindBadge.vue";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { toast } from "@/lib/feedback/Toast/useToast";
 
 import { formatTokens, formatCost, isLLMTrace } from "@/utils/llmUtils";
@@ -571,6 +562,65 @@ export default defineComponent({
     );
 
     const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
+    // The tree's spans are untyped rows; these are the LLM fields the metric columns read.
+    const rowMetrics = (index: number) => {
+      const span = props.spans[index] as {
+        spanId: string;
+        genAiUsage?: { input?: number; output?: number; total?: number };
+        genAiCost?: { total?: number };
+      };
+      const tokens = span.genAiUsage?.total ?? 0;
+      const cost = span.genAiCost?.total ?? 0;
+      const cache = props.cacheUses[span.spanId];
+      const costText = t("traces.sessionDetail.currencySymbol") + formatCost(cost);
+      return {
+        spanId: span.spanId,
+        tokens:
+          tokens > 0
+            ? {
+                text: formatTokens(tokens),
+                tip: t("traces.threadView.tokensDetail", {
+                  input: formatTokens(span.genAiUsage?.input ?? 0),
+                  output: formatTokens(span.genAiUsage?.output ?? 0),
+                }),
+              }
+            : null,
+        cost:
+          cost > 0
+            ? { text: formatCost(cost), tip: t("traces.threadView.costDetail", { cost: costText }) }
+            : null,
+        cache: cache
+          ? {
+              miss: cache.state === "miss",
+              text:
+                cache.state === "miss"
+                  ? t("traces.threadView.cacheMiss")
+                  : cache.state === "hit"
+                    ? t("traces.threadView.cacheHit", { tokens: formatTokens(cache.readTokens) })
+                    : t("traces.threadView.cacheWrite", {
+                        tokens: formatTokens(cache.writeTokens),
+                      }),
+              tip:
+                cache.state === "hit"
+                  ? t("traces.threadView.cacheReadDetail", {
+                      tokens: formatTokens(cache.readTokens),
+                    })
+                  : cache.state === "cold"
+                    ? t("traces.threadView.cacheWriteDetail", {
+                        tokens: formatTokens(cache.writeTokens),
+                      })
+                    : t("traces.threadView.cacheDetail", {
+                        read: formatTokens(cache.readTokens),
+                        written: formatTokens(cache.writeTokens),
+                      }),
+            }
+          : null,
+      };
+    };
+    // Narrow label columns drop cache, then cost, then tokens, so the span name stays readable.
+    const metricColumns = computed(() =>
+      props.leftWidth >= 440 ? 3 : props.leftWidth >= 340 ? 2 : props.leftWidth >= 250 ? 1 : 0,
+    );
     const totalSize = computed(() => rowVirtualizer.value.getTotalSize());
 
     const getVirtualRowKey = (row: VirtualItem): string | number => row.key as string | number;
@@ -952,7 +1002,7 @@ export default defineComponent({
      * stream render narrower than one pixel. The badge shows the two tallies
      * as icon-and-number pairs, so this full sentence is what its tooltip says.
      */
-    const getEventCountLabel = (span: any): string => {
+    const getEventCountLabel = (span: any): I18nText => {
       const { total, errors } = getEventSummary(span);
       if (!errors)
         return total === 1
@@ -1005,10 +1055,13 @@ export default defineComponent({
       getEventErrorLabel,
       formatTokens,
       formatCost,
+      metricColumns,
       isLLMTrace,
+      rowMetrics,
       spanServiceIconUrlMap,
       spanTechIconUrlMap,
       getSpanTech,
+      raw,
       getSpanTechIcon,
       getKindIcon,
       getHttpStatus,

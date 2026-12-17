@@ -285,6 +285,7 @@ fn audit_publishes_a_slack_record_to_the_meta_audit_stream() {
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
             v2: Default::default(),

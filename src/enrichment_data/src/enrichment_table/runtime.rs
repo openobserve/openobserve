@@ -17,6 +17,7 @@ use std::{future::Future, sync::Arc};
 
 use config::{QUERY_WITH_NO_LIMIT, ider, meta::stream::StreamType};
 use infra::db as infra_db;
+use search::datafusion::request::Request;
 use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
 /// Keeps `ENRICHMENT_TABLES` in sync, calling `on_put(org, table)` after each local put.
@@ -122,7 +123,7 @@ pub async fn get_enrichment_table_data(
 
     let search_query: proto::cluster_rpc::SearchQuery = query.clone().try_into()?;
     let trace_id = ider::generate_trace_id();
-    let mut request = config::datafusion::request::Request::new(
+    let mut request = Request::new(
         trace_id.clone(),
         org_id.to_string(),
         StreamType::EnrichmentTables,

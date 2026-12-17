@@ -16,11 +16,17 @@
 // Filters are trace-level: a trace matches when any of its spans matches.
 
 import { TRACE_ERROR_SPANS_SQL, TRACE_ERRORED_SQL } from "./llmTraceOutcome";
-import { agentFallbackUsage, MODEL_SERIES_SQL, type LLMPanelDef } from "./config/llmInsightsPanels";
+import {
+  agentFallbackUsage,
+  LLM_SPAN_FILTER,
+  MODEL_SERIES_SQL,
+  type LLMPanelDef,
+} from "./config/llmInsightsPanels";
 import { ATTRIBUTION_COLUMNS, traceUsageSum } from "./llmAttribution";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { timestampToTimezoneDate } from "@/utils/timezone";
+import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 
 /** A clicked chart point: the series value and, on a time axis, the bucket start (µs). */
 export interface LLMPanelDrill {
@@ -62,6 +68,11 @@ export interface TraceListSelection {
   errored?: boolean;
   /** Selects the cost trend's unattributed series, which no model value can. */
   agentOnly?: boolean;
+  /** Only traces whose first span in the window falls in [startedFrom, startedTo) (µs). */
+  startedFrom?: number;
+  startedTo?: number;
+  /** The panel read LLM spans only: a trace is matched, dated and failed by its LLM spans. */
+  llmSpans?: boolean;
 }
 
 export const TRACE_LIST_LIMIT = 50;
@@ -69,7 +80,7 @@ export const TRACE_LIST_LIMIT = 50;
 export function traceRowTimeFormat(sel: TraceListSelection | null, timezone: string): string {
   if (!sel) return "HH:mm:ss";
   const day = (us: number) => timestampToTimezoneDate(us, timezone, "yyyy-MM-dd");
-  return day(sel.startTime) === day(sel.endTime) ? "HH:mm:ss" : "MMM d HH:mm:ss";
+  return day(sel.startTime) === day(sel.endTime) ? "HH:mm:ss" : LLM_EVENT_TIME_FORMAT;
 }
 
 /** An errored series needs one span that is both: a failed LLM call is not a failed tool. */
@@ -79,20 +90,35 @@ export function traceListSql(stream: string, sel: TraceListSelection, scope: str
     sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
       : "";
-  if (series && sel.errored) {
-    having.push(`max(CASE WHEN ${series} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1`);
-  } else if (series) {
-    having.push(`max(CASE WHEN ${series} THEN 1 ELSE 0 END) = 1`);
+  // The spans the panel counted: those of the series, kept to LLM spans where it read only those.
+  const spans = [series, sel.llmSpans ? LLM_SPAN_FILTER : ""].filter(Boolean).join(" AND ");
+  const anySpan = (predicate: string) => `max(CASE WHEN ${predicate} THEN 1 ELSE 0 END)`;
+  if (spans && sel.errored) {
+    having.push(`${anySpan(`${spans} AND span_status = 'ERROR'`)} = 1`);
+  } else if (spans) {
+    having.push(`${anySpan(spans)} = 1`);
+    if (sel.errored === false) having.push(`${anySpan(`${spans} AND span_status = 'ERROR'`)} = 0`);
   } else if (sel.errored !== undefined) {
     having.push(`${TRACE_ERRORED_SQL} = ${sel.errored ? 1 : 0}`);
   }
   if (sel.agentOnly) having.push(`${agentFallbackUsage("gen_ai_usage_cost")} > 0`);
+  if (sel.startedFrom !== undefined && sel.startedTo !== undefined) {
+    // The chart bins a trace by the first span it read.
+    const first = sel.llmSpans
+      ? `MIN(_timestamp) FILTER (WHERE ${LLM_SPAN_FILTER})`
+      : "MIN(_timestamp)";
+    having.push(`${first} >= ${sel.startedFrom} AND ${first} < ${sel.startedTo}`);
+  }
+  // The row's status follows the panel's rule, so a trace listed as OK is not shown as failed.
+  const errorSpans = sel.llmSpans
+    ? `sum(CASE WHEN ${LLM_SPAN_FILTER} AND span_status = 'ERROR' THEN 1 ELSE 0 END)`
+    : TRACE_ERROR_SPANS_SQL;
   return [
     "SELECT trace_id, MIN(_timestamp) AS ts, MAX(end_time) - MIN(start_time) AS duration_ns,",
     "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC)",
     "FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') AS input,",
     `MAX(gen_ai_response_model) AS model, ${traceUsageSum("gen_ai_usage_cost")} AS cost,`,
-    `${TRACE_ERROR_SPANS_SQL} AS error_spans`,
+    `${errorSpans} AS error_spans`,
     `FROM ${quoteStream(stream)}`,
     scope ? `WHERE ${scope}` : "",
     "GROUP BY trace_id",

@@ -545,6 +545,17 @@ pub struct CorrelatedIncident {
     pub notify_error: Option<String>,
     /// Whether a notification was due and had a destination to go to.
     pub notify_attempted: bool,
+    /// Each case the firing touched, one per partition; `outcome` is only the first.
+    pub cases: Vec<CaseOutcome>,
+}
+
+/// One case a firing touched, and the entity it brought there.
+#[derive(Debug, Clone)]
+pub struct CaseOutcome {
+    pub outcome: IncidentCorrelationOutcome,
+    pub entity: Option<config::meta::alerts::incidents::JoinedEntity>,
+    /// The newest event of the firing's rows on this case, else when it fired.
+    pub evidence_at_us: i64,
 }
 
 /// A finding to open or join an incident for, as the AutoObserve investigation port hands it over.
@@ -1715,6 +1726,8 @@ pub async fn correlate_alert_to_incident(
             )
         })
         .await?;
+        let rows = std::slice::from_ref(result_row);
+        let correlated = with_case(correlated, entity.as_ref(), rows, historical, triggered_at);
         record_correlation(alert, correlated.as_ref());
         return Ok(correlated);
     }
@@ -1752,6 +1765,14 @@ pub async fn correlate_alert_to_incident(
             )
         })
         .await?;
+        let entity = part.entity.as_ref();
+        let correlated = with_case(
+            correlated,
+            entity,
+            &part.rows,
+            part.historical,
+            triggered_at,
+        );
         record_correlation(alert, correlated.as_ref());
         merged = merge_correlations(merged, correlated);
     }
@@ -1804,20 +1825,47 @@ fn resolved_before_join(e: &anyhow::Error) -> bool {
     })
 }
 
-/// The first partition's incident, with every partition's notification outcome.
+/// The case one `correlate_rows` call touched, for AutoResolve; a backfill partition reports none.
+fn with_case(
+    correlated: Option<CorrelatedIncident>,
+    entity: Option<&o2_enterprise::enterprise::security::cases::Entity>,
+    rows: &[Map<String, Value>],
+    historical: bool,
+    triggered_at: i64,
+) -> Option<CorrelatedIncident> {
+    use o2_enterprise::enterprise::security::cases;
+    let mut correlated = correlated?;
+    if !historical {
+        correlated.cases = vec![CaseOutcome {
+            outcome: correlated.outcome.clone(),
+            entity: entity.map(|e| config::meta::alerts::incidents::JoinedEntity {
+                kind: e.kind().to_string(),
+                value: e.value.clone(),
+            }),
+            evidence_at_us: cases::event_span(rows).map_or(triggered_at, |(_, last)| last),
+        }];
+    }
+    Some(correlated)
+}
+
+/// The first partition's incident, with every partition's notification outcome and case.
 fn merge_correlations(
     merged: Option<CorrelatedIncident>,
     next: Option<CorrelatedIncident>,
 ) -> Option<CorrelatedIncident> {
     match (merged, next) {
-        (Some(first), Some(next)) => Some(CorrelatedIncident {
-            notify_error: match (first.notify_error, next.notify_error) {
-                (Some(a), Some(b)) => Some(format!("{a}; {b}")),
-                (a, b) => a.or(b),
-            },
-            notify_attempted: first.notify_attempted || next.notify_attempted,
-            outcome: first.outcome,
-        }),
+        (Some(mut first), Some(next)) => {
+            first.cases.extend(next.cases);
+            Some(CorrelatedIncident {
+                notify_error: match (first.notify_error, next.notify_error) {
+                    (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+                    (a, b) => a.or(b),
+                },
+                notify_attempted: first.notify_attempted || next.notify_attempted,
+                outcome: first.outcome,
+                cases: first.cases,
+            })
+        }
         (first, next) => first.or(next),
     }
 }
@@ -2392,6 +2440,7 @@ async fn correlate_rows(
             outcome,
             notify_error: None,
             notify_attempted: false,
+            cases: Vec::new(),
         }));
     }
     // D23: a firing joining an acknowledged incident is acknowledged too, so nobody is re-paged.
@@ -2545,6 +2594,7 @@ async fn correlate_rows(
         outcome,
         notify_error,
         notify_attempted,
+        cases: Vec::new(),
     }))
 }
 
@@ -8507,6 +8557,10 @@ async fn change_status_in(
     let again = status == "resolved" && before.as_ref().is_some_and(|m| m.status == "resolved");
     let updated = match before {
         Some(m) if again => m,
+        #[cfg(feature = "enterprise")]
+        Some(m) if status == "resolved" && m.security_case => {
+            crate::autoresolve::approve::close_case(org_id, incident_id).await?
+        }
         _ => infra::table::alert_incidents::update_status(org_id, incident_id, status).await?,
     };
 
@@ -9414,45 +9468,26 @@ async fn announce_escalation(
             .await,
         );
     }
-    // Analysis waits for the page: whether L0 runs depends on the record that paged.
-    let routed = if pending(ESCALATION_PAGED_STEP) {
+    let paged = if pending(ESCALATION_PAGED_STEP) {
         match page_escalated(org_id, incident_id, case, &opening, pager).await {
-            Ok(record) => {
+            Ok(_) => {
                 let marked =
                     mark_escalation_step(org_id, incident_id, &case.id, ESCALATION_PAGED_STEP);
                 failed.extend(marked.await.err());
-                Some(record)
+                true
             }
             Err(e) => {
                 failed.push(e);
-                None
-            }
-        }
-    } else if pager.enabled() {
-        match OncallPager.record(org_id, incident_id).await {
-            Ok(record) => Some(record),
-            Err(e) => {
-                failed.push(e);
-                None
+                false
             }
         }
     } else {
-        Some(None)
+        true
     };
-    if let Some(routed) = routed
-        && pending(ESCALATION_ANALYSED_STEP)
-    {
-        let ran = start_new_incident_rca(org_id, incident_id, routed.as_ref()).await;
-        failed.extend(
-            record_escalation_step(
-                org_id,
-                incident_id,
-                &case.id,
-                ESCALATION_ANALYSED_STEP,
-                ran.map(drop),
-            )
-            .await,
-        );
+    // The incident shows its case's analysis, so the step is marked without starting one.
+    if paged && pending(ESCALATION_ANALYSED_STEP) {
+        let marked = mark_escalation_step(org_id, incident_id, &case.id, ESCALATION_ANALYSED_STEP);
+        failed.extend(marked.await.err());
     }
     failed.extend(notify_escalated(org_id, &incident, &case.id, &opening.title, &done).await);
     if failed.is_empty() {
@@ -15554,10 +15589,9 @@ mod tests {
             .map(|l| l.alert_id)
             .collect();
         assert!(
-            linked.contains(&"powershell".to_string())
-                && linked.contains(&"office-macro".to_string())
+            linked.iter().any(|l| l == "powershell") && linked.iter().any(|l| l == "office-macro")
         );
-        assert!(!linked.contains(&"rare-dns".to_string()));
+        assert!(!linked.iter().any(|l| l == "rare-dns"));
     }
 
     /// A case spans its evidence, stays historical while every firing is, and an event widens it.
@@ -17454,5 +17488,54 @@ mod tests {
     fn test_only_an_ops_incident_replicates_its_create_with_its_id() {
         assert_eq!(replicated_create_id(false, "ops-id"), Some("ops-id"));
         assert_eq!(replicated_create_id(true, "case-id"), None);
+    }
+
+    #[test]
+    fn merge_correlations_keeps_every_case() {
+        let joined = |id: &str| IncidentCorrelationOutcome::NewAlertTypeJoined {
+            incident_id: id.to_string(),
+            service_name: String::new(),
+        };
+        let opened = |id: &str| IncidentCorrelationOutcome::NewIncidentCreated {
+            incident_id: id.to_string(),
+            service_name: String::new(),
+        };
+        let correlated = |outcomes: Vec<IncidentCorrelationOutcome>| {
+            Some(CorrelatedIncident {
+                outcome: outcomes[0].clone(),
+                notify_error: None,
+                notify_attempted: false,
+                cases: outcomes
+                    .into_iter()
+                    .map(|outcome| CaseOutcome {
+                        outcome,
+                        entity: None,
+                        evidence_at_us: 0,
+                    })
+                    .collect(),
+            })
+        };
+        // (merged so far, next partition, the episode's incident, every case in order)
+        let cases = [
+            (None, correlated(vec![opened("a")]), "a", vec!["a"]),
+            (correlated(vec![joined("a")]), None, "a", vec!["a"]),
+            (
+                correlated(vec![joined("a")]),
+                correlated(vec![opened("b")]),
+                "a",
+                vec!["a", "b"],
+            ),
+            (
+                correlated(vec![joined("a"), opened("b")]),
+                correlated(vec![joined("c")]),
+                "a",
+                vec!["a", "b", "c"],
+            ),
+        ];
+        for (merged, next, first, all) in cases {
+            let got = merge_correlations(merged, next).unwrap();
+            let ids: Vec<&str> = got.cases.iter().map(|c| c.outcome.incident_id()).collect();
+            assert_eq!((got.outcome.incident_id(), ids), (first, all));
+        }
     }
 }

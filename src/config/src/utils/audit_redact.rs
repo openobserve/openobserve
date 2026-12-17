@@ -56,7 +56,7 @@ pub fn is_url_field(name: &str) -> bool {
 
 /// Whether a field holds a credential; `url`, `endpoint` and headers carry webhook secrets.
 pub fn is_secret_field(name: &str) -> bool {
-    const SECRET_KEYS: [&str; 8] = [
+    const SECRET_KEYS: [&str; 9] = [
         "apikey",
         "accesskey",
         "privatekey",
@@ -65,11 +65,12 @@ pub fn is_secret_field(name: &str) -> bool {
         "signingkey",
         "accountkey",
         "encryptionkey",
+        "payloadkey",
     ];
     let name = name.to_ascii_lowercase().replace(['-', '_'], "");
     matches!(
         name.as_str(),
-        "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode"
+        "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode" | "pairingcode"
     ) || name.ends_with("headers")
         || name.ends_with("token")
         || name.ends_with("proof")

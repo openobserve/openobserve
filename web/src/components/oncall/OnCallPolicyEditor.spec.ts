@@ -34,6 +34,7 @@ vi.mock("@/services/oncall", () => ({
     getTeamChannel: vi.fn(),
     setTeamChannel: vi.fn(),
     getContact: vi.fn(),
+    teamReachability: vi.fn(),
   },
 }));
 vi.mock("@/services/alert_destination", () => ({ default: { list: vi.fn() } }));
@@ -136,6 +137,10 @@ describe("OnCallPolicyEditor", () => {
     vi.clearAllMocks();
     service.setPolicy.mockResolvedValue({ data: {} } as any);
     service.getContact.mockResolvedValue({ data: contact(true) } as any);
+    service.teamReachability.mockReturnValue(new Promise(() => {}));
+  });
+  afterEach(() => {
+    delete store.state.zoConfig.oncall_push_on;
   });
 
   it.each(["getContact", "getTeamChannel", "listMembers", "whoIsOnCall"] as const)(
@@ -152,7 +157,8 @@ describe("OnCallPolicyEditor", () => {
     },
   );
 
-  it("offers the deliverable channels in the order Email, SMS, Voice call, Chat / webhook", async () => {
+  it("offers the deliverable channels in the order Email, Mobile app, SMS, Voice call, Chat / webhook", async () => {
+    store.state.zoConfig.oncall_push_on = true;
     const wrapper = render();
     await flushPromises();
 
@@ -161,10 +167,176 @@ describe("OnCallPolicyEditor", () => {
       .map((el) => [el.attributes("data-test"), el.text()]);
     expect(ticks).toEqual([
       ["oncall-policy-channel-1-email", "Email"],
+      ["oncall-policy-channel-1-push", "Mobile app"],
       ["oncall-policy-channel-1-sms", "SMS"],
       ["oncall-policy-channel-1-voice", "Voice call"],
       ["oncall-policy-channel-1-webhook", "Chat / webhook"],
     ]);
+  });
+
+  /// MP-3, A6-R7: Mobile app never pages without Email; the box shows exactly while push is on.
+  describe("the Mobile app tick", () => {
+    const withPush = {
+      ...policy,
+      rungs: [policy.rungs[0], { ...policy.rungs[1], channels: ["email", "push"] }],
+    } as OnCallPolicy;
+    const renderWith = (p: OnCallPolicy) =>
+      mount(OnCallPolicyEditor, {
+        props: { teamId: "team_1", policy: p, open: true, rotations: ROTATIONS },
+        global: { plugins: [i18n, store], stubs },
+      });
+    const box = (wrapper: ReturnType<typeof renderWith>, channel: string) =>
+      wrapper.findComponent(`[data-test="oncall-policy-channel-1-${channel}"]`);
+    beforeEach(() => {
+      store.state.zoConfig.oncall_push_on = true;
+    });
+
+    beforeEach(() => queryClient.clear());
+    const member = (verified: number) => ({
+      user_email: `m${verified}@o2.ai`,
+      push: { devices: verified, verified, not_loud: 0, signed_out: 0, signs_out_at: null },
+    });
+    const reachable = (push_on: boolean, members = [member(1), member(0)]) =>
+      service.teamReachability.mockResolvedValue({ data: { push_on, members } } as any);
+    const input = (wrapper: ReturnType<typeof renderWith>) =>
+      wrapper.find('[data-test="oncall-policy-channel-1-push"] input');
+    const hint = (wrapper: ReturnType<typeof renderWith>) =>
+      wrapper.find('[data-test="oncall-policy-push-hint"]');
+    const off = (wrapper: ReturnType<typeof renderWith>) =>
+      wrapper.find('[data-test="oncall-policy-push-off"]');
+
+    it("is shown and enabled, with no hint, while reachability is loading", async () => {
+      const wrapper = renderWith(policy);
+      await flushPromises();
+      expect(input(wrapper).attributes("disabled")).toBeUndefined();
+      expect(hint(wrapper).exists()).toBe(false);
+      expect(off(wrapper).exists()).toBe(false);
+    });
+
+    it("counts the members with the app while the priority lacks it", async () => {
+      reachable(true);
+      const wrapper = renderWith(policy);
+      await flushPromises();
+      expect(hint(wrapper).text()).toBe("1 of 2 members have the OpenObserve app set up");
+      expect(input(wrapper).attributes("disabled")).toBeUndefined();
+    });
+
+    it("has no hint when nobody has the app or the priority already has it", async () => {
+      reachable(true, [member(0)]);
+      const none = renderWith(policy);
+      await flushPromises();
+      expect(hint(none).exists()).toBe(false);
+
+      queryClient.clear();
+      reachable(true);
+      const ticked = renderWith(withPush);
+      await flushPromises();
+      ticked.find('[data-test="oncall-policy-priority-4"]').trigger("click");
+      await flushPromises();
+      expect(hint(ticked).exists()).toBe(false);
+    });
+
+    /// The deployment's oncall_push_on is the one signal; reachability's push_on gates nothing.
+    it("stays enabled with no off line when reachability says push is off", async () => {
+      reachable(false);
+      const wrapper = renderWith(policy);
+      await flushPromises();
+      expect(input(wrapper).attributes("disabled")).toBeUndefined();
+      expect(off(wrapper).exists()).toBe(false);
+    });
+
+    /// While push is off the editor reads as before Mobile app existed, and a save keeps a stored tick.
+    describe.each([false, undefined])("while oncall_push_on is %s", (pushOn) => {
+      const p1Push = {
+        ...policy,
+        rungs: [{ ...policy.rungs[0], channels: ["email", "push"] }, policy.rungs[1]],
+      } as OnCallPolicy;
+      beforeEach(() => {
+        store.state.zoConfig.oncall_push_on = pushOn;
+      });
+
+      it("hides the box with no stored tick", async () => {
+        const wrapper = renderWith(policy);
+        await flushPromises();
+        expect(box(wrapper, "push").exists()).toBe(false);
+        expect(off(wrapper).exists()).toBe(false);
+      });
+
+      /// A stored tick stays untickable, else its Email warning could never clear.
+      it("shows a stored tick with the off line, leaves Email unlocked, and clears the warning once unticked", async () => {
+        const wrapper = renderWith(p1Push);
+        await flushPromises();
+        expect(input(wrapper).attributes("disabled")).toBeUndefined();
+        expect(off(wrapper).text()).toBe("Mobile app paging is turned off for this deployment");
+        expect(wrapper.find('[data-test="oncall-policy-email-locked-push"]').exists()).toBe(false);
+        const email = wrapper.find('[data-test="oncall-policy-channel-1-email"] input');
+        expect(email.attributes("disabled")).toBeUndefined();
+        const warning = () => wrapper.find('[data-test="oncall-policy-phone-without-email"]');
+
+        box(wrapper, "email").vm.$emit("update:modelValue", false);
+        await flushPromises();
+        expect(warning().exists()).toBe(true);
+        box(wrapper, "push").vm.$emit("update:modelValue", false);
+        await flushPromises();
+        expect(warning().exists()).toBe(false);
+        expect(box(wrapper, "push").exists()).toBe(true);
+      });
+
+      it("shows no reachability line and reads no reachability", async () => {
+        reachable(true);
+        const before = service.teamReachability.mock.calls.length;
+        const wrapper = renderWith(policy);
+        await flushPromises();
+        expect(hint(wrapper).exists()).toBe(false);
+        expect(off(wrapper).exists()).toBe(false);
+        expect(service.teamReachability.mock.calls.length).toBe(before);
+      });
+
+      it("keeps the stored push channel in the saved body", async () => {
+        const wrapper = renderWith(p1Push);
+        await flushPromises();
+        await wrapper.find('[data-test="oncall-policy-save"]').trigger("click");
+        await flushPromises();
+        expect(service.setPolicy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              rungs: expect.arrayContaining([
+                expect.objectContaining({ priority: 1, channels: ["email", "push"] }),
+              ]),
+            }),
+          }),
+        );
+      });
+    });
+
+    it("sits after Email when any priority of the loaded policy has push", async () => {
+      const wrapper = renderWith(withPush);
+      await flushPromises();
+      const ticks = wrapper
+        .findAll('[data-test^="oncall-policy-channel-1-"]')
+        .map((el) => el.attributes("data-test"));
+      expect(ticks.slice(0, 2)).toEqual([
+        "oncall-policy-channel-1-email",
+        "oncall-policy-channel-1-push",
+      ]);
+      expect(box(wrapper, "push").text()).toBe("Mobile app");
+    });
+
+    it("ticks and locks Email with the reason", async () => {
+      const wrapper = renderWith(withPush);
+      await flushPromises();
+      box(wrapper, "email").vm.$emit("update:modelValue", false);
+      box(wrapper, "push").vm.$emit("update:modelValue", true);
+      await flushPromises();
+
+      const email = wrapper.find('[data-test="oncall-policy-channel-1-email"] input');
+      expect((email.element as HTMLInputElement).checked).toBe(true);
+      expect(email.attributes("disabled")).toBeDefined();
+      expect(wrapper.find('[data-test="oncall-policy-email-locked"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="oncall-policy-email-locked-push"]').text()).toBe(
+        "Email stays on with the mobile app: people without the app on a phone still get the email.",
+      );
+    });
   });
 
   /// DM-2: Slack is offered only while the org has Slack on, and never pages without Email.
@@ -184,8 +356,9 @@ describe("OnCallPolicyEditor", () => {
       store.state.zoConfig.slack_enabled = undefined;
     });
 
-    it("sits after Email while Slack is on for the org", async () => {
+    it("sits after Email and Push while Slack is on for the org", async () => {
       store.state.zoConfig.slack_enabled = true;
+      store.state.zoConfig.oncall_push_on = true;
       const wrapper = render();
       await flushPromises();
 
@@ -194,6 +367,7 @@ describe("OnCallPolicyEditor", () => {
         .map((el) => el.attributes("data-test"));
       expect(ticks).toEqual([
         "oncall-policy-channel-1-email",
+        "oncall-policy-channel-1-push",
         "oncall-policy-channel-1-slack",
         "oncall-policy-channel-1-sms",
         "oncall-policy-channel-1-voice",
@@ -289,7 +463,7 @@ describe("OnCallPolicyEditor", () => {
 
       await tick(wrapper, "email", false);
       expect(error(wrapper).text()).toBe(
-        "Texts and calls need Email too: people without a phone would get nothing.",
+        "Texts, calls, Slack and the mobile app need Email too: people they cannot reach would get nothing.",
       );
 
       await wrapper.find('[data-test="oncall-policy-save"]').trigger("click");

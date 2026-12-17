@@ -49,44 +49,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- What the reviewer will be scoring against, before they start: the pinned
          Score Config versions and where accepted goldens land. -->
     <template #subnav>
-      <div
-        class="px-page-edge flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2"
-        data-test="ai-queue-detail-meta"
-      >
-        <span class="text-text-secondary text-xs">
-          {{
-            t("aiObservability.queues.detail.scoreConfigs", {
-              count: queue?.scoreConfigs.length ?? 0,
-            })
-          }}
-        </span>
-        <div v-if="queue?.scoreConfigs.length" class="flex flex-wrap items-center gap-1">
-          <OTag
-            v-for="cfg in queue.scoreConfigs"
-            :key="cfg.scoreConfigId"
-            :variant="isStale(cfg) ? 'orange-soft' : 'default-soft'"
-            shape="rounded"
+      <div class="px-page-edge py-2" data-test="ai-queue-detail-meta">
+        <ODescriptionList :columns="2" dense label-width="narrow">
+          <ODescriptionItem
+            :label="
+              t('aiObservability.queues.detail.scoreConfigs', {
+                count: queue?.scoreConfigs.length ?? 0,
+              })
+            "
           >
-            {{ raw(`${cfg.name} v${cfg.version}`) }}
-          </OTag>
-        </div>
-        <span v-else class="text-text-secondary text-xs">{{ DASH }}</span>
-
-        <OSeparator vertical class="h-4" />
-
-        <OButton
-          v-if="queue?.targetDatasetId"
-          variant="ghost"
-          size="sm"
-          icon-left="table-chart"
-          data-test="ai-queue-detail-dataset"
-          @click="openDataset"
-        >
-          {{ raw(queue.targetDatasetName) || t("aiObservability.queues.detail.targetDataset") }}
-        </OButton>
-        <span v-else class="text-text-secondary text-xs">
-          {{ t("aiObservability.queues.detail.noTargetDataset") }}
-        </span>
+            <span v-if="queue?.scoreConfigs.length" class="flex flex-wrap items-center gap-1">
+              <OTag
+                v-for="cfg in queue.scoreConfigs"
+                :key="cfg.scoreConfigId"
+                :variant="isStale(cfg) ? 'orange-soft' : 'default-soft'"
+                shape="rounded"
+              >
+                {{ raw(`${cfg.name} v${cfg.version}`) }}
+              </OTag>
+            </span>
+          </ODescriptionItem>
+          <ODescriptionItem :label="t('aiObservability.queues.detail.targetDataset')">
+            <OButton
+              v-if="queue?.targetDatasetId"
+              variant="ghost-primary"
+              size="sm"
+              icon-right="arrow-forward"
+              data-test="ai-queue-detail-dataset"
+              @click="openDataset"
+            >
+              {{ raw(queue.targetDatasetName) || t("aiObservability.queues.detail.targetDataset") }}
+            </OButton>
+          </ODescriptionItem>
+        </ODescriptionList>
       </div>
     </template>
 
@@ -111,26 +106,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @row-click="startReviewing"
       >
         <template #toolbar-trailing>
-          <OButton
-            variant="outline"
-            size="icon-sm"
-            icon-left="refresh"
-            :loading="loading"
-            data-test="ai-queue-detail-refresh-btn"
-            @click="refresh"
-          >
-            <OTooltip side="bottom" :content="t('common.refresh')" />
-          </OButton>
+          <AiRefreshControls
+            data-test="ai-queue-detail"
+            :is-loading="loading"
+            :last-run-at="lastUpdatedAt"
+            :cancellable="false"
+            shortcut-id="aiQueueItemsRefresh"
+            @refresh="refresh()"
+          />
         </template>
 
         <template #toolbar>
-          <OSearchInput
-            v-model="search"
-            class="min-w-0 flex-1 md:min-w-48"
-            :placeholder="t('aiObservability.queues.detail.searchPlaceholder')"
-            data-test="ai-queue-detail-search-input"
-            clearable
-          />
           <OStatStrip
             :items="summaryStats"
             :loading="loading"
@@ -142,6 +128,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="max-md:order-last"
             data-test="ai-queue-detail-summary"
             @update:selected-keys="statusFilters = $event as LlmQueueItemStatus[]"
+          />
+          <OSearchInput
+            v-model="search"
+            class="min-w-0 flex-1 md:min-w-48"
+            :placeholder="t('aiObservability.queues.detail.searchPlaceholder')"
+            data-test="ai-queue-detail-search-input"
+            clearable
           />
         </template>
 
@@ -191,19 +184,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-actions="{ row }">
-          <div class="flex justify-end">
+          <div class="flex items-center justify-end gap-1">
             <OButton
-              variant="outline"
-              size="sm-toolbar"
-              icon-right="arrow-forward"
+              variant="ghost-destructive"
+              size="icon-sm"
+              icon-left="delete"
+              :data-test="`ai-queue-detail-remove-${row.id}`"
+              @click.stop="removeItem(row)"
+            >
+              <OTooltip side="bottom" :content="t('common.remove')" />
+            </OButton>
+            <OButton
+              variant="ghost"
+              size="icon-sm"
+              :icon-left="row.status === 'reviewed' ? 'replay' : 'play-arrow'"
+              :aria-label="reviewLabel(row)"
               :data-test="`ai-queue-detail-review-${row.id}`"
               @click.stop="startReviewing(row)"
             >
-              {{
-                row.status === "reviewed"
-                  ? t("aiObservability.queues.detail.reviewAgain")
-                  : t("aiObservability.queues.review")
-              }}
+              <OTooltip side="bottom" :content="reviewLabel(row)" />
             </OButton>
           </div>
         </template>
@@ -220,11 +219,13 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import useSmartBack from "@/composables/useSmartBack";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
@@ -233,6 +234,8 @@ import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import llmQueuesService, {
   type LlmQueue,
   type LlmQueueBinding,
@@ -241,6 +244,7 @@ import llmQueuesService, {
   type QueueRefType,
 } from "@/services/llm-queues.service";
 import { matchesAnyKey } from "@/utils/filterKeys";
+import { useConfirmDialog } from "@/composables/useConfirmDialog";
 
 defineOptions({ name: "AIQueueDetailPage" });
 
@@ -250,6 +254,7 @@ const { t } = useI18nTyped();
 const store = useStore();
 const route = useRoute();
 const router = useRouter();
+const { confirm } = useConfirmDialog();
 
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const orgQuery = computed(() => ({ org_identifier: orgId.value }));
@@ -258,6 +263,7 @@ const queueId = computed<string>(() => String(route.params.id ?? ""));
 const queue = ref<LlmQueue | null>(null);
 const items = ref<LlmQueueItem[]>([]);
 const loading = ref(false);
+const lastUpdatedAt = ref<number | null>(null);
 const search = ref("");
 const statusFilters = ref<LlmQueueItemStatus[]>([]);
 
@@ -369,8 +375,17 @@ const columns = computed<OTableColumnDef<LlmQueueItem>[]>(() => [
     accessorKey: "actions",
     sortable: false,
     isAction: true,
-    size: 140,
+    size: 104,
     meta: { align: "right" },
+  },
+]);
+
+useShortcuts([
+  {
+    id: "aiQueueItemsRefresh",
+    handler: () => {
+      if (!isInputFocused()) refresh();
+    },
   },
 ]);
 
@@ -387,6 +402,7 @@ async function refresh() {
     ]);
     queue.value = queueRow;
     items.value = queueItems;
+    lastUpdatedAt.value = Date.now();
   } catch {
     toast({ variant: "error", message: t("aiObservability.queues.detail.loadError") });
   } finally {
@@ -396,12 +412,37 @@ async function refresh() {
 
 // The Workbench owns the review itself; a row opens it ON that item so the
 // reviewer lands where they clicked instead of at the first pending one.
+function reviewLabel(row: LlmQueueItem) {
+  return row.status === "reviewed"
+    ? t("aiObservability.queues.detail.reviewAgain")
+    : t("aiObservability.queues.review");
+}
+
 function startReviewing(row?: LlmQueueItem) {
   router.push({
     name: "aiQueueWorkbench",
     params: { id: queueId.value },
     query: row?.id ? { ...orgQuery.value, item: row.id } : orgQuery.value,
   });
+}
+
+async function removeItem(row: LlmQueueItem) {
+  const ok = await confirm({
+    title: t("aiObservability.queues.detail.removeItemTitle"),
+    messageKeypath: "aiObservability.queues.detail.removeItemMessage",
+    messageName: row.refId,
+    confirmLabel: t("common.remove"),
+    cancelLabel: t("common.cancel"),
+    confirmVariant: "destructive",
+  });
+  if (!ok) return;
+  try {
+    await llmQueuesService.removeItems(orgId.value, queueId.value, [row.id]);
+    toast({ variant: "success", message: t("aiObservability.queues.detail.removeItemSuccess") });
+    await refresh();
+  } catch {
+    toast({ variant: "error", message: t("aiObservability.queues.detail.removeItemError") });
+  }
 }
 
 function openDataset() {

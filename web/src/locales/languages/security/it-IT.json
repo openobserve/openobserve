@@ -456,6 +456,13 @@
         "action": "Azione",
         "object": "Oggetto",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "Nel caso",
+        "waiting": "Risposta in attesa di approvazione | {n} risposte in attesa di approvazione",
+        "running": "Risposta in esecuzione",
+        "unavailable": "Risposta non caricata",
+        "open": "Aperta"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Panoramica",
         "alerts": "Avvisi",
         "timeline": "Cronologia",
-        "analysis": "Analisi"
+        "analysis": "Analisi",
+        "response": "Risposta"
       },
       "detections": "Rilevamenti in questo caso",
       "noDetections": "Nessun rilevamento registrato finora",
@@ -868,7 +876,40 @@
       "showAllEntities": "Mostra tutti {label}",
       "moreEntitiesHidden": "e altri {n}",
       "showFewerEntities": "Mostra meno",
-      "linkedIncidentTip": "Escalato in {n} incidenti"
+      "linkedIncidentTip": "Escalato in {n} incidenti",
+      "response": {
+        "analyzing": "Analisi in corso",
+        "analyzingFor": "Analisi in corso · {elapsed}",
+        "analysisFailed": "Analisi non riuscita",
+        "needsApproval": "Richiede approvazione",
+        "responseRunning": "Risposta in esecuzione",
+        "responseFailed": "Risposta non riuscita",
+        "responseUnavailable": "Risposta non caricata",
+        "countFailed": "Impossibile caricare il numero di risposte che richiedono approvazione.",
+        "statusFailed": "Impossibile caricare gli stati delle risposte.",
+        "waitingTip": "Richiede approvazione: {n}",
+        "closeWaiting": "La risposta in attesa di approvazione verrà rifiutata.",
+        "closePlanning": "La risposta in fase di pianificazione verrà rifiutata quando il piano sarà pronto.",
+        "closeRunning": "La risposta in esecuzione verrà completata."
+      },
+      "analysis": {
+        "off": "L'analisi non è disponibile qui: {reason}",
+        "running": "Analisi in corso · {elapsed}",
+        "runningNote": "Puoi continuare a lavorare; il risultato apparirà qui.",
+        "stage": "Passaggio {n} di {total}: {stage}",
+        "stop": "Interrompi",
+        "failed": "L'analisi si è interrotta senza produrre un risultato.",
+        "earlier": "Analisi precedenti",
+        "report": "Report",
+        "state": {
+          "running": "In esecuzione",
+          "waiting_input": "In attesa di una risposta",
+          "completed": "Completata",
+          "failed": "Non riuscita",
+          "cancelled": "Annullata"
+        },
+        "stepRunning": "in esecuzione"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

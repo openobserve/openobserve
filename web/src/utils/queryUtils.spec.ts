@@ -757,6 +757,16 @@ describe("getCronIntervalDifferenceInSeconds", () => {
     expect(result).toBe(300);
   });
 
+  it("reads a year field, and spaces around a shorthand, as the server does", () => {
+    expect(getCronIntervalDifferenceInSeconds("0 */5 * * * * *")).toBe(300);
+    expect(getCronIntervalDifferenceInSeconds(" @daily ")).toBe(86400);
+  });
+
+  it("throws for a weekday the server has no number for", () => {
+    expect(() => getCronIntervalDifferenceInSeconds("0 0 9 * * 0")).toThrow();
+    expect(() => getCronIntervalDifferenceInSeconds("0 0 9 * * 8")).toThrow();
+  });
+
   it("throws for invalid cron expression", () => {
     expect(() => getCronIntervalDifferenceInSeconds("not-a-cron")).toThrow(
       "Invalid cron expression",
@@ -859,6 +869,24 @@ describe("describeCron", () => {
     const result = describeCron(gt, "99 99 99 99 99 99");
     expect(result).toBe("invalid cron expression");
   });
+
+  it("reads a numbered weekday as the server does, 1 as Sunday", () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 0, 7, 12) }); // a Wednesday
+    try {
+      expect(describeCron(gt, "0 0 9 * * 1", "UTC")).toContain("11/01/2026");
+      expect(describeCron(gt, "0 0 9 * * SUN", "UTC")).toContain("11/01/2026");
+      expect(describeCron(gt, "0 0 9 * * 7", "UTC")).toContain("10/01/2026");
+      expect(describeCron(gt, "0 0 9 * * 0", "UTC")).toBe("invalid cron expression");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the server's optional year field", () => {
+    expect(describeCron(gt, "0 0 9 * * * *", "UTC")).toBe("daily at 09:00 (UTC)");
+    expect(describeCron(gt, "0 0 9 * * * 2030", "UTC")).toBe("");
+    expect(describeCron(gt, "0 0 9 * * * soon", "UTC")).toBe("invalid cron expression");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -896,7 +924,7 @@ describe("convertMinutesToCron", () => {
 
   it("runs daily and weekly schedules without restarting on the 1st", () => {
     expect(convertMinutesToCron(1440)).toBe("0 0 0 * * *");
-    expect(convertMinutesToCron(10080)).toBe("0 0 0 * * 0");
+    expect(convertMinutesToCron(10080)).toBe("0 0 0 * * SUN");
   });
 
   it("returns '' for an interval no cron step can keep evenly", () => {

@@ -3,7 +3,7 @@
 // rate, avg latency) come from a single rollup query; the runs table comes from
 // a separate hits query that's lazily fired only when the Runs tab is active.
 
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, getCurrentScope, onScopeDispose, ref, watch, type Ref } from "vue";
 import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import {
@@ -154,9 +154,13 @@ export function useScorerRuns(
   runsEnabled: Ref<boolean>,
   agentFilter?: Ref<AgentFilterSelection | null | undefined>,
 ) {
-  const { executeQuery } = useLLMStreamQuery();
+  const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
   const isLoadingKpis = ref(false);
   const isLoadingRuns = ref(false);
+  const lastRunAt = ref<number | null>(null);
+  // Only the latest read of each kind lands, so a slower earlier window never overwrites a newer one.
+  let kpiSeq = 0;
+  let runsSeq = 0;
   const kpis = ref<RunKpis>({ ...EMPTY_KPIS });
   const runs = ref<RunRow[]>([]);
 
@@ -209,12 +213,15 @@ export function useScorerRuns(
   async function refreshKpis() {
     if (!scorerId.value || !kpiSql.value) return;
     const { startUs, endUs } = dateWindow.value;
+    const mine = ++kpiSeq;
     isLoadingKpis.value = true;
     try {
       const kpiHits = await executeQuery(kpiSql.value, startUs, endUs, "traces").catch((err) => {
         console.warn("[ScorerRuns:kpis] failed", err);
         return [] as KpiRow[];
       });
+      if (mine !== kpiSeq) return;
+      lastRunAt.value = Date.now();
       const k = (kpiHits as KpiRow[])[0] ?? null;
       if (k) {
         const total = toNumber(k.total_runs) ?? 0;
@@ -229,19 +236,21 @@ export function useScorerRuns(
         kpis.value = { ...EMPTY_KPIS };
       }
     } finally {
-      isLoadingKpis.value = false;
+      if (mine === kpiSeq) isLoadingKpis.value = false;
     }
   }
 
   async function refreshRuns() {
     if (!runsEnabled.value || !scorerId.value || !runsSql.value) return;
     const { startUs, endUs } = dateWindow.value;
+    const mine = ++runsSeq;
     isLoadingRuns.value = true;
     try {
       const runHits = await executeQuery(runsSql.value, startUs, endUs, "traces").catch((err) => {
         console.warn("[ScorerRuns:runs] failed", err);
         return [] as RawRunRow[];
       });
+      if (mine !== runsSeq) return;
       runs.value = (runHits as RawRunRow[]).map((r): RunRow => {
         const score = extractScore(r.attributes_response);
         return {
@@ -261,13 +270,23 @@ export function useScorerRuns(
         };
       });
     } finally {
-      isLoadingRuns.value = false;
+      if (mine === runsSeq) isLoadingRuns.value = false;
     }
   }
 
   async function refresh() {
     await Promise.all([refreshKpis(), refreshRuns()]);
   }
+
+  // Cancelled streams never settle, so the loads are dropped and the rows on screen stay.
+  function cancel() {
+    kpiSeq++;
+    runsSeq++;
+    cancelAll();
+    isLoadingKpis.value = false;
+    isLoadingRuns.value = false;
+  }
+  if (getCurrentScope()) onScopeDispose(cancel);
 
   // KPIs are eager — fire whenever scorerId or window changes, regardless of tab.
   watch(
@@ -290,11 +309,13 @@ export function useScorerRuns(
   );
 
   return {
+    lastRunAt,
     isLoadingKpis,
     isLoadingRuns,
     kpis,
     runs,
     refresh,
+    cancel,
     refreshKpis,
     refreshRuns,
   };

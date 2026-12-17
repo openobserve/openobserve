@@ -345,7 +345,7 @@ impl AlertFindingsRead for ReaderDigest<'_> {
 }
 
 /// Whether the caller may create an alert in each alert folder, keyed by folder id.
-#[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct WritableFolders {
     pub folders: BTreeMap<String, bool>,
 }
@@ -532,27 +532,6 @@ pub async fn coverage_history(
     .await
 }
 
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/autoobserve/folders/writable",
-    context_path = "/api",
-    tag = "AutoObserve",
-    operation_id = "AutoObserveWritableFolders",
-    summary = "List the alert folders the caller may create alerts in",
-    description = "Each alert folder the caller may list or create alerts in, and the default folder, with whether the caller may create an alert in it. The answer is the permission check alert creation makes, so a folder that reads false refuses the create.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = WritableFolders),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
-        (status = 500, description = "The alert folders could not be read", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn writable_folders(
     Path(org_id): Path<String>,
     Headers(user): Headers<UserEmail>,

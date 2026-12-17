@@ -456,6 +456,13 @@
         "action": "Aktion",
         "object": "Objekt",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "Im Fall",
+        "waiting": "Reaktion wartet auf Genehmigung | {n} Reaktionen warten auf Genehmigung",
+        "running": "Reaktion läuft",
+        "unavailable": "Reaktion nicht geladen",
+        "open": "Offen"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Übersicht",
         "alerts": "Alarme",
         "timeline": "Zeitachse",
-        "analysis": "Analyse"
+        "analysis": "Analyse",
+        "response": "Reaktion"
       },
       "detections": "Detektionen in diesem Fall",
       "noDetections": "Noch keine Detektionen aufgezeichnet",
@@ -868,7 +876,40 @@
       "showAllEntities": "Alle {label} anzeigen",
       "moreEntitiesHidden": "und {n} weitere",
       "showFewerEntities": "Weniger anzeigen",
-      "linkedIncidentTip": "Zu {n} Vorfällen eskaliert"
+      "linkedIncidentTip": "Zu {n} Vorfällen eskaliert",
+      "response": {
+        "analyzing": "Analyse läuft",
+        "analyzingFor": "Analyse läuft · {elapsed}",
+        "analysisFailed": "Analyse fehlgeschlagen",
+        "needsApproval": "Genehmigung erforderlich",
+        "responseRunning": "Reaktion läuft",
+        "responseFailed": "Reaktion fehlgeschlagen",
+        "responseUnavailable": "Reaktion nicht geladen",
+        "countFailed": "Die Anzahl der Elemente mit „Genehmigung erforderlich“ konnte nicht geladen werden.",
+        "statusFailed": "Die Reaktionszustände konnten nicht geladen werden.",
+        "waitingTip": "Genehmigung erforderlich: {n}",
+        "closeWaiting": "Die auf Genehmigung wartende Reaktion wird abgelehnt.",
+        "closePlanning": "Die in Planung befindliche Reaktion wird abgelehnt, sobald ihr Plan bereit ist.",
+        "closeRunning": "Die laufende Reaktion wird abgeschlossen."
+      },
+      "analysis": {
+        "off": "Die Analyse ist hier nicht verfügbar: {reason}",
+        "running": "Analyse läuft · {elapsed}",
+        "runningNote": "Sie können weiterarbeiten; das Ergebnis erscheint hier.",
+        "stage": "Schritt {n} von {total}: {stage}",
+        "stop": "Stoppen",
+        "failed": "Die Analyse wurde ohne Ergebnis beendet.",
+        "earlier": "Frühere Analysen",
+        "report": "Bericht",
+        "state": {
+          "running": "Läuft",
+          "waiting_input": "Wartet auf eine Antwort",
+          "completed": "Abgeschlossen",
+          "failed": "Fehlgeschlagen",
+          "cancelled": "Abgebrochen"
+        },
+        "stepRunning": "läuft"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

@@ -17,7 +17,7 @@
 //! the run when a turn ends without moving it on.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -49,7 +49,7 @@ use o2_enterprise::enterprise::{
         },
         toolsets::{
             McpEntry,
-            push::{autoresolve_entries, normalize_tool_name},
+            push::{autoresolve_entries, load_agent_names, normalize_tool_name},
         },
     },
     autoresolve::token::mint,
@@ -61,9 +61,11 @@ use serde_json::{Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-    AutoResolveError, after_transition, approve, chosen_steps, json_or_text, live::MCP_KIND,
-    mark_not_run, run_connection_ids, token_ttl_secs, transition_with, trigger_label,
-    turn_deadline_us,
+    AutoResolveError, after_transition, approve, chosen_steps, json_or_text,
+    live::MCP_KIND,
+    mark_not_run, run_connection_ids,
+    standing::{self, LiveStanding, PlanTarget},
+    token_ttl_secs, transition_with, trigger_label, turn_deadline_us,
 };
 use crate::ai_chat::{
     StreamChatStore,
@@ -159,6 +161,8 @@ struct TurnExtras {
     corrections: Vec<CorrectionRow>,
     /// After approval: other runs' changes to the run's MCPs since its plan.
     changed: Vec<StepRow>,
+    /// Planning: the case's entities the run was not given, and how each stands.
+    left_alone: Vec<PlanTarget>,
 }
 
 /// Launches and cancels a run's turns; tests pass a recording fake.
@@ -233,25 +237,38 @@ pub(crate) async fn load_tools(
     ids: &[String],
 ) -> Result<Vec<McpEntry>, AutoResolveError> {
     let listed = org_ai_toolsets::list_described(org, MCP_KIND).await?;
-    load_listed(org, &listed, ids).await
+    let keys = connection_keys(org, listed.iter().map(|(id, ..)| id)).await?;
+    load_listed(org, &listed, &keys, ids, None).await
 }
 
-/// The org's MCP connections the run does not have, each with its key, sorted by key, at most
-/// `cap`; a key that several toolsets share is left out, as no run could load it.
+/// The agent names of the org's toolsets among `ids`, by id: the keys plans and steps use.
+pub(super) async fn connection_keys<'a>(
+    org: &str,
+    ids: impl IntoIterator<Item = &'a String>,
+) -> Result<HashMap<String, String>, AutoResolveError> {
+    let ids: HashSet<&String> = ids.into_iter().collect();
+    let mut keys = load_agent_names(org).await?;
+    keys.retain(|id, _| ids.contains(id));
+    Ok(keys)
+}
+
+/// The org's MCP connections the run does not have, each with its key from `keys`, sorted by key,
+/// at most `cap`; a key that several toolsets share is left out, as no run could load it.
 pub(super) fn not_connected<'a>(
     listed: &'a [Listed],
+    keys: &HashMap<String, String>,
     run_ids: &[String],
     cap: usize,
 ) -> Vec<(String, &'a Listed)> {
-    let mut per_key: HashMap<String, usize> = HashMap::new();
-    for (_, name, _) in listed {
-        *per_key.entry(normalize_tool_name(name)).or_default() += 1;
+    let mut per_key: HashMap<&str, usize> = HashMap::new();
+    for key in listed.iter().filter_map(|(id, ..)| keys.get(id)) {
+        *per_key.entry(key).or_default() += 1;
     }
     let mut out: Vec<(String, &Listed)> = listed
         .iter()
         .filter(|(id, ..)| !run_ids.contains(id))
-        .map(|entry| (normalize_tool_name(&entry.1), entry))
-        .filter(|(key, _)| per_key.get(key) == Some(&1))
+        .filter_map(|entry| Some((keys.get(&entry.0)?.clone(), entry)))
+        .filter(|(key, _)| per_key.get(key.as_str()) == Some(&1))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out.truncate(cap);
@@ -476,13 +493,14 @@ fn newest_corrections(
 fn not_connected_context(
     org: &str,
     listed: &[Listed],
+    keys: &HashMap<String, String>,
     permitted: Option<&[String]>,
     run_ids: &[String],
     cap: usize,
 ) -> Vec<(String, Option<String>)> {
-    not_connected(listed, run_ids, usize::MAX)
+    not_connected(listed, keys, run_ids, usize::MAX)
         .into_iter()
-        .filter(|(_, (id, ..))| approve::is_permitted(org, id, permitted))
+        .filter(|(_, (id, ..))| crate::ai_chat::grants::is_toolset_permitted(org, id, permitted))
         .take(cap)
         .map(|(key, (_, _, description))| {
             (key, description.clone().filter(|d| !d.trim().is_empty()))
@@ -493,7 +511,9 @@ fn not_connected_context(
 async fn load_listed(
     org: &str,
     listed: &[Listed],
+    keys: &HashMap<String, String>,
     ids: &[String],
+    permitted: Option<&[String]>,
 ) -> Result<Vec<McpEntry>, AutoResolveError> {
     let mut chosen = Vec::with_capacity(ids.len());
     for id in ids
@@ -504,8 +524,7 @@ async fn load_listed(
             chosen.push(toolset);
         }
     }
-    let names: Vec<String> = listed.iter().map(|(_, name, _)| name.clone()).collect();
-    tools_of(org, &names, chosen)
+    tools_of(org, keys, chosen, permitted)
 }
 
 /// The run's tools and the context extras, read once per turn; a planning turn also records
@@ -516,7 +535,17 @@ async fn turn_inputs(
 ) -> Result<(Vec<McpEntry>, TurnExtras), AutoResolveError> {
     let run_ids = run_connection_ids(run)?;
     let listed = org_ai_toolsets::list_described(&run.org, MCP_KIND).await?;
-    let mcps = load_listed(&run.org, &listed, &run_ids).await?;
+    let keys = connection_keys(&run.org, listed.iter().map(|(id, ..)| id)).await?;
+    // Each turn rechecks the run identity's GET, so a revoked grant drops its connection.
+    let grants = crate::ai_chat::grants::turn_grants(&run.org, &run.turn_identity).await;
+    let mcps = load_listed(
+        &run.org,
+        &listed,
+        &keys,
+        &run_ids,
+        grants.toolsets.as_deref(),
+    )
+    .await?;
     let permitted = planner_listable(run).await;
     let this_run = autoresolve_corrections::for_run(&run.org, &run.id).await?;
     let active = match &run.autoresolve_id {
@@ -531,12 +560,17 @@ async fn turn_inputs(
         not_connected: not_connected_context(
             &run.org,
             &listed,
+            &keys,
             permitted.as_deref(),
             &run_ids,
             get_o2_config().autoresolve.max_connections,
         ),
         corrections: newest_corrections(this_run, active),
         changed: Vec::new(),
+        left_alone: match phase {
+            Phase::Plan => planning_left_alone(run).await,
+            _ => Vec::new(),
+        },
     };
     if phase == Phase::Plan {
         let ids: Vec<&str> = extras.corrections.iter().map(|c| c.id.as_str()).collect();
@@ -551,13 +585,28 @@ async fn turn_inputs(
     Ok((mcps, extras))
 }
 
+/// The case entities a planning turn is told to leave alone; on a read error it is told none, as
+/// the planning commit still checks what the plan acts on.
+async fn planning_left_alone(run: &RunRow) -> Vec<PlanTarget> {
+    let db = infra::db::get_orm_client_ro().await;
+    standing::left_alone(db, &LiveStanding, run)
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!(
+                "[autoresolve] run {}: entities to leave alone not read: {e}",
+                run.id
+            );
+            Vec::new()
+        })
+}
+
 /// A person's own run names to its planner only the MCPs that person may list; a saved or
 /// triggered run names every one.
 async fn planner_listable(run: &RunRow) -> Option<Vec<String>> {
     if run.trigger_kind != TriggerKind::Person.as_str() || run.autoresolve_id.is_some() {
         return None;
     }
-    approve::permitted_connections(&run.org, &run.requester, "LIST")
+    crate::ai_chat::grants::permitted_toolsets(&run.org, &run.requester, "LIST")
         .await
         .unwrap_or_else(|e| {
             log::error!(
@@ -682,10 +731,13 @@ async fn admit(run: &RunRow, phase: Phase, trace_id: &str) -> Result<AdmittedTur
 
 fn tools_of(
     org: &str,
-    mcp_names: &[String],
+    mcp_keys: &HashMap<String, String>,
     chosen: Vec<OrgToolset>,
+    permitted: Option<&[String]>,
 ) -> Result<Vec<McpEntry>, AutoResolveError> {
-    let mcps = autoresolve_entries(org, mcp_names, chosen);
+    let mcps = autoresolve_entries(org, mcp_keys, chosen, |id| {
+        crate::ai_chat::grants::is_toolset_permitted(org, id, permitted)
+    });
     if mcps.is_empty() {
         return Err(AutoResolveError::NoConnections);
     }
@@ -739,13 +791,27 @@ fn autoresolve_context(
             })
         })
         .collect();
+    let mut trigger_context = run.trigger_context.as_deref().map(json_or_text);
+    if let Some(fields) = trigger_context.as_mut().and_then(Value::as_object_mut)
+        && !extras.left_alone.is_empty()
+    {
+        // o2-ai shows the model the trigger context, so the scope rides in it.
+        fields.insert(
+            "plan_only_for".into(),
+            standing::candidate_values(run).into(),
+        );
+        fields.insert(
+            "leave_alone".into(),
+            leave_alone_context(&extras.left_alone),
+        );
+    }
     let mut context = json!({
         "run_id": run.id,
         "phase": phase.as_str(),
         "trigger": {
             "kind": run.trigger_kind,
             "label": trigger_label(run),
-            "context": run.trigger_context.as_deref().map(json_or_text),
+            "context": trigger_context,
         },
         "note": note,
         "connections": connections,
@@ -789,6 +855,18 @@ fn turn_window(run: &RunRow) -> Value {
         None => ("run_started", run.created_at_us),
     };
     json!({ "anchor": anchor, "anchor_us": anchor_us, "look_back_minutes": look_back })
+}
+
+/// Each entity the plan must not act on, with why in the words a standing approval refuses with.
+fn leave_alone_context(targets: &[PlanTarget]) -> Value {
+    let shown = targets.iter().map(|t| {
+        json!({
+            "kind": t.kind,
+            "value": t.value,
+            "why": standing::why_not_own(t),
+        })
+    });
+    Value::Array(shown.collect())
 }
 
 fn step_context(step: &StepRow) -> Value {
@@ -945,6 +1023,9 @@ async fn on_end(
             launch_check(db, &LiveTurns, &org, &run_id).await;
         }
         Ok(Some(to)) => after_transition(&org, &run_id, to).await,
+        Ok(None) if phase == Phase::Plan => {
+            approve::start_standing(&org, &run_id, claim.turn_deadline_us).await;
+        }
         Ok(None) => {}
         Err(e) => {
             log::error!("[autoresolve] could not settle run {run_id}: {e}; the sweeper ends it")
@@ -1413,6 +1494,53 @@ mod tests {
         assert_eq!(run.error.as_deref(), Some(note));
     }
 
+    fn normalized_keys(listed: &[Listed]) -> HashMap<String, String> {
+        listed
+            .iter()
+            .map(|(id, name, _)| (id.clone(), normalize_tool_name(name)))
+            .collect()
+    }
+
+    #[test]
+    fn a_numbered_connection_is_offered_and_loaded_by_its_numbered_key() {
+        use o2_enterprise::enterprise::ai::toolsets::push::agent_names;
+        let mcp = |id: &str, name: &str| OrgToolset {
+            id: id.into(),
+            org: ORG.into(),
+            name: name.into(),
+            kind: "mcp".into(),
+            description: None,
+            data: Some(json!({"url": "https://pg.example"}).to_string()),
+            created_by: "rita@example.com".into(),
+            created_at: 0,
+            updated_at: 0,
+            enabled: true,
+            status_state: None,
+            status_since: None,
+            last_error: None,
+            last_used_at: None,
+            region_only: false,
+            origin_region: None,
+        };
+        let org = [
+            mcp("c1", "code-host"),
+            mcp("o1", "Postgres"),
+            mcp("o2", "postgres"),
+        ];
+        let keys = agent_names(&org);
+        let listed: Vec<Listed> = org
+            .iter()
+            .map(|t| (t.id.clone(), t.name.clone(), None))
+            .collect();
+        let offered: Vec<String> = not_connected(&listed, &keys, &["c1".to_string()], 10)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(offered, ["postgres", "postgres-type-1"]);
+        let loaded = tools_of(ORG, &keys, vec![org[2].clone()], None).unwrap();
+        assert_eq!(loaded[0].name, "postgres-type-1");
+    }
+
     #[test]
     fn a_turn_loads_only_the_run_connections_that_still_exist() {
         let mcp = |id: &str, name: &str| OrgToolset {
@@ -1434,7 +1562,8 @@ mod tests {
             origin_region: None,
         };
         let org = [mcp("c1", "code-host"), mcp("c2", "k8s")];
-        let names: Vec<String> = org.iter().map(|t| t.name.clone()).collect();
+        let keys: HashMap<String, String> =
+            org.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
         type Case = (
             &'static str,
             &'static [&'static str],
@@ -1451,7 +1580,7 @@ mod tests {
                 .filter(|t| ids.contains(&t.id))
                 .cloned()
                 .collect();
-            let got = tools_of(ORG, &names, chosen);
+            let got = tools_of(ORG, &keys, chosen, None);
             let names = got
                 .as_ref()
                 .ok()
@@ -1618,12 +1747,14 @@ mod tests {
                 not_connected: not_connected_context(
                     ORG,
                     &listed,
+                    &normalized_keys(&listed),
                     permitted.as_deref(),
                     &run_ids,
                     cap,
                 ),
                 corrections: newest_corrections(this_run, active),
                 changed: Vec::new(),
+                left_alone: Vec::new(),
             };
             let context = turn_context(&run, Phase::Plan, None, &[], &[], &extras);
             assert_eq!(context["org_id"], ORG, "{name}");

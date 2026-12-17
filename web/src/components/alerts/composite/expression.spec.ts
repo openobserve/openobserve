@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   childOptionsFrom,
   letteredToRaw,
+  operatorsToWords,
   rawToLettered,
   removeExpressionOperand,
 } from "./expression";
@@ -37,6 +38,23 @@ describe("removeExpressionOperand", () => {
     expect(removeExpressionOperand("{a} || {b} || {c}", "b")).toBe("{a} || {c}");
   });
 
+  it.each([
+    ["{a} && {b} || {c}", "b", "{a} || {c}"],
+    ["{a} || {b} && {c}", "b", "{a} || {c}"],
+    ["{a} && {b} && {c} || {d}", "b", "{a} && {c} || {d}"],
+    ["{a} && !{b} || {c}", "b", "{a} || {c}"],
+  ])("keeps the OR of %s without %s", (expression, id, left) => {
+    expect(removeExpressionOperand(expression, id)).toBe(left);
+  });
+
+  it("drops a NOT whose whole group was removed", () => {
+    const saved = "(((!({a} || {b})) && {c}) && {d})";
+    const left = removeExpressionOperand(removeExpressionOperand(saved, "a"), "b");
+    expect(left).not.toContain("!");
+    expect(left.replace(/[\s()]/g, "")).toBe("{c}&&{d}");
+    expect(isBalanced(left)).toBe(true);
+  });
+
   it("collapses a nested canonical expression into a valid form", () => {
     const nested = "((({a} && {b}) && {c}) && {d})";
     const result = removeExpressionOperand(nested, "a");
@@ -54,12 +72,25 @@ describe("removeExpressionOperand", () => {
 describe("lettered <-> raw expression", () => {
   const children = [{ alert_id: "id-a" }, { alert_id: "id-b" }, { alert_id: "id-c" }];
 
-  it("renders the stored form as letters", () => {
-    expect(rawToLettered("{id-a} && {id-b}", children)).toBe("A && B");
+  it("renders the stored form as letters joined by words", () => {
+    expect(rawToLettered("{id-a} || ({id-b} && !{id-c})", children)).toBe("A OR ( B AND NOT C )");
   });
 
-  it("translates letters back to the stored form", () => {
-    expect(letteredToRaw("A || (B && !C)", children)).toBe("{id-a} || ({id-b} && !{id-c})");
+  it.each([
+    ["A OR ( B AND NOT C )", "{id-a} || ( {id-b} && ! {id-c} )"],
+    ["a and not b", "a && ! b"],
+    ["A || (B && !C)", "{id-a} || ({id-b} && !{id-c})"],
+    ["{id-c} AND B", "{id-c} && {id-b}"],
+  ])("translates %s back to the stored form", (lettered, stored) => {
+    expect(letteredToRaw(lettered, children)).toBe(stored);
+  });
+
+  it.each([
+    ["A && (B || C)", "A AND (B OR C)"],
+    ["A&&!B", "A AND NOT B"],
+    ["(!A) || B AND C", "(NOT A) OR B AND C"],
+  ])("shows typed symbols in %s as words", (typed, words) => {
+    expect(operatorsToWords(typed)).toBe(words);
   });
 
   it("leaves unknown letters untouched for validation to reject", () => {
@@ -68,13 +99,14 @@ describe("lettered <-> raw expression", () => {
 });
 
 describe("childOptionsFrom", () => {
-  it("offers scheduled and SLO alerts but no composite or anomaly rows", () => {
+  it("offers scheduled and SLO alerts but no composite, anomaly or real-time rows", () => {
     const rows = [
       { alert_id: "s1", name: "scheduled", alert_type: "scheduled" },
       { alert_id: "slo1", name: "slo", alert_type: "slo" },
       { alert_id: "c1", name: "composite", alert_type: "composite" },
       { alert_id: "a1", name: "anomaly", alert_type: "anomaly_detection" },
       { id: "s2", name: "legacy id field", alert_type: "scheduled" },
+      { alert_id: "rt1", name: "real-time", alert_type: "scheduled", is_real_time: true },
     ];
     expect(childOptionsFrom(rows).map((option) => option.alert_id)).toEqual(["s1", "slo1", "s2"]);
   });

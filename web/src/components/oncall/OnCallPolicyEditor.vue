@@ -381,8 +381,33 @@
                   />
                 </div>
                 <div class="flex flex-col items-start gap-2 ps-34 max-md:ps-0">
-                  <OText v-if="emailLocked" variant="meta" data-test="oncall-policy-email-locked">
+                  <OText
+                    v-if="pushOn && pushHint(reachRead.data.value, current.channels, t)"
+                    variant="meta"
+                    data-test="oncall-policy-push-hint"
+                  >
+                    {{ pushHint(reachRead.data.value, current.channels, t) }}
+                  </OText>
+                  <OText
+                    v-if="current.channels.includes('slack')"
+                    variant="meta"
+                    data-test="oncall-policy-email-locked"
+                  >
                     {{ t("oncall.policyEmailLockedBySlack") }}
+                  </OText>
+                  <OText
+                    v-if="pushOn && current.channels.includes('push')"
+                    variant="meta"
+                    data-test="oncall-policy-email-locked-push"
+                  >
+                    {{ t("oncall.policyEmailLockedByPush") }}
+                  </OText>
+                  <OText
+                    v-if="!pushOn && storedPush"
+                    variant="meta"
+                    data-test="oncall-policy-push-off"
+                  >
+                    {{ t("oncall.policyPushOff") }}
                   </OText>
                   <span
                     v-if="phoneWithoutEmail(current)"
@@ -627,6 +652,7 @@ import {
   setTeamChannelMutation,
   setTeamPolicyMutation,
   teamMembersQuery,
+  teamReachabilityQuery,
   whoIsOnCallQuery,
 } from "@/services/oncall.queries";
 import { useMutation, useQuery } from "@tanstack/vue-query";
@@ -652,7 +678,9 @@ import {
   describeTarget,
   phoneWithoutEmail,
   priorityLabel,
+  pushHint,
   resolveLadder,
+  shownChannels,
 } from "@/utils/oncall";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { serverMessageOf } from "@/utils/slackLink";
@@ -894,14 +922,36 @@ async function saveChannelAfterPolicy(): Promise<boolean> {
 
 const slackEnabled = computed(() => readSlackOrgConfig(store.state.zoConfig).enabled);
 
+const pushOn = computed(() => store.state.zoConfig?.oncall_push_on === true);
+// A loaded Push tick at this priority; read from the loaded policy so the box stays after an untick.
+const storedPush = computed(
+  () =>
+    props.policy?.rungs
+      .find((rung) => rung.priority === current.value?.priority)
+      ?.channels.includes("push") === true,
+);
 // Only channels a Notifier can send; a stored Slack tick stays while Slack is off so it can be unticked.
+// Mobile app shows while this deployment sends push, or while push is off to untick a stored tick.
 const channels = computed(() =>
   DELIVERABLE_CHANNELS.filter(
-    (c) => c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack"),
+    (c) =>
+      (c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack")) &&
+      (c !== "push" || pushOn.value || storedPush.value),
   ),
 );
-/// DM-2: a page never goes by Slack alone, so Email stays ticked and locked while Slack is.
-const emailLocked = computed(() => current.value?.channels.includes("slack") ?? false);
+/// Channels that tick and lock Email: each reaches only the people set up for it; Mobile app only while push is on.
+const emailLocking = computed(() => shownChannels<Channel>(["slack", "push"], pushOn.value));
+// Read only for the "N of M have the app" hint, so not while push is off.
+const reachRead = useQuery(() =>
+  Object.assign(teamReachabilityQuery(orgId.value, props.teamId), {
+    enabled: !!props.open && !!orgId.value && pushOn.value,
+  }),
+);
+watch(reachRead.error, noteDenial);
+/// DM-2, MP-3: a page never goes by Slack or Mobile app alone, so Email stays ticked and locked while either is.
+const emailLocked = computed(() =>
+  emailLocking.value.some((c) => current.value?.channels.includes(c) ?? false),
+);
 const savingSlack = ref(false);
 
 /// The Slack card's change, written now with the team's stored list; the list's draft is left alone.
@@ -1287,7 +1337,9 @@ function addStep(rung: PriorityRung) {
 function toggleChannel(rung: PriorityRung, channel: Channel, on: boolean) {
   if (on) {
     if (!rung.channels.includes(channel)) rung.channels.push(channel);
-    if (channel === "slack" && !rung.channels.includes("email")) rung.channels.push("email");
+    if (emailLocking.value.includes(channel) && !rung.channels.includes("email")) {
+      rung.channels.push("email");
+    }
   } else {
     rung.channels = rung.channels.filter((c) => c !== channel);
   }

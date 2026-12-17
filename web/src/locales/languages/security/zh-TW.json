@@ -456,6 +456,13 @@
         "action": "動作",
         "object": "物件",
         "host": "主機"
+      },
+      "response": {
+        "inCase": "案件內",
+        "waiting": "回應等待核准 | {n} 個回應等待核准",
+        "running": "回應執行中",
+        "unavailable": "回應未載入",
+        "open": "開啟"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "概觀",
         "alerts": "警示",
         "timeline": "時間軸",
-        "analysis": "分析"
+        "analysis": "分析",
+        "response": "回應"
       },
       "detections": "此案件中的偵測",
       "noDetections": "尚未記錄任何偵測",
@@ -868,7 +876,40 @@
       "showAllEntities": "顯示全部 {label}",
       "moreEntitiesHidden": "以及另外 {n} 個",
       "showFewerEntities": "顯示較少",
-      "linkedIncidentTip": "已升級至 {n} 個事件"
+      "linkedIncidentTip": "已升級至 {n} 個事件",
+      "response": {
+        "analyzing": "分析中",
+        "analyzingFor": "分析中 · {elapsed}",
+        "analysisFailed": "分析失敗",
+        "needsApproval": "需要核准",
+        "responseRunning": "回應執行中",
+        "responseFailed": "回應失敗",
+        "responseUnavailable": "回應未載入",
+        "countFailed": "無法載入「需要核准」的數量。",
+        "statusFailed": "無法載入回應狀態。",
+        "waitingTip": "需要核准：{n}",
+        "closeWaiting": "等待核准的回應將被拒絕。",
+        "closePlanning": "規劃中的回應會在計畫就緒時被拒絕。",
+        "closeRunning": "執行中的回應會完成。"
+      },
+      "analysis": {
+        "off": "此處無法使用分析：{reason}",
+        "running": "分析進行中 · {elapsed}",
+        "runningNote": "您可以繼續作業；結果會顯示在這裡。",
+        "stage": "第 {n} 步，共 {total} 步：{stage}",
+        "stop": "停止",
+        "failed": "分析已中止，未產生結果。",
+        "earlier": "先前的分析",
+        "report": "報表",
+        "state": {
+          "running": "執行中",
+          "waiting_input": "等待回答",
+          "completed": "已完成",
+          "failed": "失敗",
+          "cancelled": "已取消"
+        },
+        "stepRunning": "執行中"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

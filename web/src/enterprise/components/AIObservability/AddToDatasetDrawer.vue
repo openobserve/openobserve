@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     side="right"
     size="lg"
     :title="t('aiObservability.traceActions.dataset.title')"
+    :sub-title="refLabel"
     form-id="add-to-dataset-form"
     :primary-button-label="t('aiObservability.traceActions.dataset.confirm')"
     :secondary-button-label="t('common.cancel')"
@@ -31,11 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @update:open="(value: boolean) => emit('update:open', value)"
     @click:secondary="emit('update:open', false)"
   >
-    <OForm id="add-to-dataset-form" :form="form" class="flex flex-col gap-5">
-      <span class="text-text-secondary text-xs">
-        {{ t("aiObservability.traceActions.dataset.hint", { ref: refLabel }) }}
-      </span>
-
+    <OForm id="add-to-dataset-form" :form="form" class="flex flex-col gap-4">
       <OFormSelect
         name="datasetId"
         :label="t('aiObservability.traceActions.dataset.datasetLabel')"
@@ -44,31 +41,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         value-key="value"
         :loading="loading"
         :placeholder="t('aiObservability.traceActions.dataset.datasetPlaceholder')"
+        :help-text="
+          !loading && !datasetOptions.length
+            ? t('aiObservability.traceActions.dataset.noDatasets')
+            : undefined
+        "
         required
         data-test="trace-dataset-select"
       />
-      <span v-if="!loading && !datasetOptions.length" class="text-text-secondary text-2xs">
-        {{ t("aiObservability.traceActions.dataset.noDatasets") }}
-      </span>
 
       <!-- The input is read-only: the server re-reads it from the trace, so what
            is shown here is exactly what the golden will carry. -->
-      <div v-if="inputPreview" class="flex flex-col gap-1.5">
-        <span class="inline-flex items-center gap-1">
-          <span class="o-input-label text-compact text-input-label-text leading-tight font-medium">
-            {{ t("aiObservability.traceActions.dataset.inputLabel") }}
-          </span>
-          <span class="text-text-secondary text-2xs font-normal">
-            {{ t("aiObservability.traceActions.dataset.inputReadOnly") }}
-          </span>
-        </span>
-        <div
-          class="border-border-default bg-code-bg rounded-default text-text-body max-h-40 overflow-auto border px-3 py-2 font-mono text-xs wrap-break-word whitespace-pre-wrap"
-          data-test="trace-dataset-input-preview"
-        >
-          {{ inputPreview }}
-        </div>
-      </div>
+      <OTextarea
+        v-if="inputPreview"
+        :model-value="inputPreview"
+        :label="t('aiObservability.traceActions.dataset.inputLabel')"
+        readonly
+        autogrow
+        :max-rows="8"
+        data-test="trace-dataset-input-preview"
+      />
 
       <OFormTextarea
         name="expectedOutput"
@@ -78,19 +70,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="trace-dataset-expected"
       />
 
-      <div class="flex flex-col gap-1.5">
-        <span class="inline-flex items-center gap-1">
-          <span class="o-input-label text-compact text-input-label-text leading-tight font-medium">
-            {{ t("aiObservability.datasets.create.tagsLabel") }}
-          </span>
-          <span class="text-text-secondary text-2xs font-normal">{{ t("common.optional") }}</span>
-        </span>
-        <OFormTagInput
-          name="tags"
-          :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
-          data-test="trace-dataset-tags"
-        />
-      </div>
+      <OFormTagInput
+        name="tags"
+        :label="t('aiObservability.datasets.create.tagsLabel')"
+        :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
+        data-test="trace-dataset-tags"
+      />
     </OForm>
   </ODrawer>
 </template>
@@ -103,6 +88,7 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
+import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OFormTagInput from "@/lib/forms/TagInput/OFormTagInput.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import llmDatasetsService, { type LlmDataset } from "@/services/llm-datasets.service";

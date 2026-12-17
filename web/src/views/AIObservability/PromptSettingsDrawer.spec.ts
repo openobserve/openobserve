@@ -19,6 +19,7 @@ import analytics from "@/services/product_analytics";
 import PromptSettingsDrawer from "./PromptSettingsDrawer.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 
 const settings = { protectedLabels: ["production"], webhook: null };
 function mountSettings() {
@@ -65,9 +66,8 @@ describe("prompt settings recovery", () => {
     expect(analytics.track).not.toHaveBeenCalled();
     expect(wrapper.emitted("updated")).toHaveLength(1);
     expect(wrapper.emitted("update:open")).toBeUndefined();
-    expect(wrapper.find('[data-test="prompt-settings-save-error"]').text()).toContain(
-      "secretSavePartial",
-    );
+    expect(wrapper.findComponent(OBanner).props("dataTest")).toBe("prompt-settings-save-error");
+    expect(wrapper.findComponent(OBanner).text()).toContain("secretSavePartial");
     expect(form.state.values.secret).toBe("test-only-secret");
   });
 

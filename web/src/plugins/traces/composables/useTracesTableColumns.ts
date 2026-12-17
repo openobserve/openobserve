@@ -41,6 +41,7 @@ import { formatTimeWithSuffix } from "@/utils/formatters";
 import { raw, useI18nTyped, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
+import { LOGS_FIELD_COL_MAX_WIDTH } from "@/utils/logs/logsTableLayout";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import {
   SPAN_ERROR_COLUMN_ID,
@@ -59,6 +60,9 @@ export const SPAN_DERIVED_COLUMN_IDS = new Set([SPAN_ERROR_COLUMN_ID, SPAN_EVENT
 const RESULT_TIME_COLUMNS = new Set(["_timestamp", "first_seen", "last_seen"]);
 const EXACT_NS_KEYS = new Set(["start_time", "end_time"]);
 const RESULT_DURATION_COLUMN = /^(duration|trace_duration|p(50|75|90|95|99)(_duration)?)$/;
+// The server writes a timestamp-typed result, such as a histogram() bucket, as a UTC time with no zone.
+const ZONELESS_UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/;
+const RESULT_COLUMN_MIN_WIDTH = 160;
 
 /**
  * Known column metadata. Any field name NOT in this map gets a generic
@@ -200,6 +204,27 @@ function spanDerivedColumns(
   ];
 }
 
+function resultCellValue(row: any, key: string): unknown {
+  // JSON.parse rounds 19-digit ns times; nsFieldsPatch keeps the exact digits in a string copy.
+  const value = EXACT_NS_KEYS.has(key) ? (row?.[`_${key}_ns`] ?? row?.[key]) : row?.[key];
+  return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
+}
+
+function resultColumnWidth(
+  key: string,
+  rows: Record<string, any>[],
+  notDuration: boolean,
+  timeBucket: boolean,
+): number {
+  // Shown text can be longer than the raw value; the formats are fixed-width, so any zone measures it.
+  const format =
+    resultColumnFormat(key, "UTC", notDuration, timeBucket) ?? ((value: unknown) => value);
+  let chars = key.length + 2;
+  for (const row of rows.slice(0, 5))
+    chars = Math.max(chars, String(format(resultCellValue(row, key)) ?? "").length);
+  return Math.min(Math.max(chars * 8 + 24, RESULT_COLUMN_MIN_WIDTH), LOGS_FIELD_COL_MAX_WIDTH);
+}
+
 /** Marks the last non-timestamp column to absorb leftover width, which clamps every other column to its size. */
 export function fillLastColumn<TRow>(cols: OTableColumnDef<TRow>[], timestampCol: string): void {
   for (const col of cols) {
@@ -223,8 +248,11 @@ export function buildResultColumns(
   keys: string[],
   hints: Record<string, I18nText> = {},
   notDurationNames: string[] = [],
+  rows: Record<string, any>[] = [],
+  timeBucketNames: string[] = [],
 ): OTableColumnDef<Record<string, any>>[] {
   const notDuration = new Set(notDurationNames.map((name) => name.toLowerCase()));
+  const timeBucket = new Set(timeBucketNames.map((name) => name.toLowerCase()));
   const cols: OTableColumnDef<Record<string, any>>[] = keys.map((key) => ({
     id: key,
     header: hints[key]
@@ -239,26 +267,29 @@ export function buildResultColumns(
             }),
           ])
       : raw(key),
-    size: 160,
+    size: resultColumnWidth(
+      key,
+      rows,
+      notDuration.has(key.toLowerCase()),
+      timeBucket.has(key.toLowerCase()),
+    ),
     meta: {
       ...(hints[key] ? { headerTooltip: hints[key] } : {}),
       ...(notDuration.has(key.toLowerCase()) ? { notDuration: true } : {}),
+      ...(timeBucket.has(key.toLowerCase()) ? { timeBucket: true } : {}),
     },
-    accessorFn: (row: any) => {
-      // JSON.parse rounds 19-digit ns times; nsFieldsPatch keeps the exact digits in a string copy.
-      const value = EXACT_NS_KEYS.has(key) ? (row?.[`_${key}_ns`] ?? row?.[key]) : row?.[key];
-      return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
-    },
+    accessorFn: (row: any) => resultCellValue(row, key),
   }));
   fillLastColumn(cols, "");
   return cols;
 }
 
-/** Display formatter for a typed-SQL result column, by name: µs durations and µs epoch timestamps; numbers only. */
+/** Display formatter for a typed-SQL result column: µs durations, µs epoch times and computed zoneless UTC times. */
 export function resultColumnFormat(
   key: string,
   timezone: string,
   notDuration = false,
+  timeBucket = false,
 ): ((value: unknown) => unknown) | undefined {
   if (RESULT_TIME_COLUMNS.has(key))
     return (value) =>
@@ -267,6 +298,12 @@ export function resultColumnFormat(
         : value;
   if (!notDuration && RESULT_DURATION_COLUMN.test(key))
     return (value) => (typeof value === "number" ? formatTimeWithSuffix(value) : value);
+  // Only a time bucket function returns such a time; other text keeps its value.
+  if (timeBucket)
+    return (value) =>
+      typeof value === "string" && ZONELESS_UTC_TIME.test(value)
+        ? timestampToTimezoneDate(Date.parse(`${value}Z`), timezone, "yyyy-MM-dd HH:mm:ss.SSS")
+        : value;
   return undefined;
 }
 

@@ -3,7 +3,8 @@
     <!-- The graph's own legend lives in the canvas, so switching Graph/Tree never resizes this row. -->
     <div
       data-test="service-graph-toolbar"
-      class="flex flex-wrap items-center gap-2 gap-y-1 p-1.5 pb-0"
+      class="flex flex-wrap items-center gap-2 gap-y-1"
+      :class="pageEdge ? 'px-page-edge pt-1.5' : 'p-1.5 pb-0'"
     >
       <!-- Stream selector (hidden when a parent drives selection, e.g. the
            Agent Graph page which selects by agent). -->
@@ -185,10 +186,23 @@
                 :key="chartKey"
                 render-type="svg"
                 class="h-full"
+                :class="{ invisible: !filteredGraphData.nodes.length }"
                 @click="handleNodeClick"
               />
 
+              <!-- Laid over the chart: the hover handlers are bound to its instance. -->
+              <OEmptyState
+                v-if="!filteredGraphData.nodes.length"
+                size="hero"
+                filtered
+                :title="t('emptyState.noServicesCatalog.title')"
+                class="absolute! inset-0"
+                data-test="service-graph-filter-empty"
+                @action="clearFilters"
+              />
+
               <ChartZoomControls
+                v-if="filteredGraphData.nodes.length"
                 data-test-prefix="service-graph"
                 @zoom-in="zoomIn"
                 @zoom-out="zoomOut"
@@ -196,6 +210,7 @@
               />
 
               <div
+                v-if="filteredGraphData.nodes.length"
                 data-test="service-graph-legend"
                 class="rounded-default border-border-default bg-surface-panel text-text-secondary pointer-events-none absolute start-3 bottom-3 z-10 flex flex-col gap-1 border px-2 py-1.5 text-xs"
               >
@@ -339,6 +354,7 @@ import IncidentMapNodeIncidents from "@/components/alerts/incidentMap/IncidentMa
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ServiceGraphNoDataState from "./ServiceGraphNoDataState.vue";
 import ChartZoomControls from "@/components/traces/ChartZoomControls.vue";
 import useChartZoom from "@/composables/traces/useChartZoom";
@@ -370,6 +386,7 @@ export default defineComponent({
     OCheckbox,
     OToggleGroup,
     OToggleGroupItem,
+    OEmptyState,
     ServiceGraphNoDataState,
     IncidentMapNodeIncidents,
   },
@@ -384,6 +401,11 @@ export default defineComponent({
     },
     // Hide the built-in stream dropdown when the parent owns selection.
     hideStreamSelector: {
+      type: Boolean,
+      default: false,
+    },
+    /** A full-bleed page: the toolbar sits on the page's edge, in line with the scope row above. */
+    pageEdge: {
       type: Boolean,
       default: false,
     },
@@ -525,6 +547,26 @@ export default defineComponent({
 
     const chartRendererRef = ref<any>(null);
     const graphContainerRef = ref<HTMLElement | null>(null);
+    // clientWidth is not reactive, so the layout tracks the container through an observer; whole pixels stop sub-pixel rebuilds.
+    const containerWidth = ref(0);
+    let containerObserver: ResizeObserver | null = null;
+    const measureContainer = (el: HTMLElement) => {
+      const width = Math.round(el.clientWidth);
+      if (width !== containerWidth.value) containerWidth.value = width;
+    };
+    watch(
+      graphContainerRef,
+      (el) => {
+        containerObserver?.disconnect();
+        containerObserver = null;
+        if (!el) return;
+        measureContainer(el);
+        if (typeof ResizeObserver === "undefined") return;
+        containerObserver = new ResizeObserver(() => measureContainer(el));
+        containerObserver.observe(el);
+      },
+      { immediate: true, flush: "post" },
+    );
 
     const searchFilter = ref("");
 
@@ -667,15 +709,16 @@ export default defineComponent({
     // Counts the raw topology, so a boundary node never counts as one entity and collapse state never changes the totals.
     const kindCounts = computed(() => countNodesByKind(graphData.value.nodes || []));
 
-    const entityCountLabel = computed(() =>
-      lastRunAt.value === null
-        ? t("traces.serviceGraph.entityCount", { count: "—" }, 2)
-        : t(
-            "traces.serviceGraph.entityCount",
-            { count: kindCounts.value.total },
-            kindCounts.value.total,
-          ),
-    );
+    const shownEntityCount = ref(0);
+
+    const entityCountLabel = computed(() => {
+      if (lastRunAt.value === null) return t("traces.serviceGraph.entityCount", { count: "—" }, 2);
+      const total = kindCounts.value.total;
+      const count = isFiltered.value
+        ? t("common.countOfTotal", { count: shownEntityCount.value, total })
+        : total;
+      return t("traces.serviceGraph.entityCount", { count }, total);
+    });
 
     const healthCounts = computed(() => countNodesByHealth(graphData.value.nodes || []));
     const healthFilters = ref<ServiceHealthStatus[]>([]);
@@ -766,6 +809,20 @@ export default defineComponent({
     // filtered — the "Show types" button reflects this (active state + count).
     const activeFilterCount = computed(() => hiddenKinds.value.size);
 
+    const isFiltered = computed(
+      () =>
+        !!searchFilter.value?.trim() ||
+        healthFilters.value.length > 0 ||
+        hiddenKinds.value.size > 0,
+    );
+    const clearFilters = () => {
+      searchFilter.value = "";
+      healthFilters.value = [];
+      hiddenKinds.value = new Set();
+      lastChartOptions = null;
+      applyFilters();
+    };
+
     const { chartKey, zoomIn, zoomOut, fitToScreen } = useChartZoom(
       () => chartRendererRef.value?.chart,
       () => {
@@ -811,7 +868,7 @@ export default defineComponent({
     // A focus view opens its side panel, so the graph is laid out in the width beside it and drawn
     // there at full size; a redraw keeps it there with no pan or zoom.
     const networkCanvas = () => {
-      const chartWidth = graphContainerRef.value?.clientWidth || 1200;
+      const chartWidth = containerWidth.value || 1200;
       return {
         width: props.focusNode ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
         height: graphContainerRef.value?.clientHeight || 700,
@@ -864,6 +921,7 @@ export default defineComponent({
               graphContainerRef.value?.clientHeight || 700,
               // Agent highlighting (tint/size/ping) only on the Agent Graph page.
               props.agentHighlight,
+              canvas.chartWidth,
             )
           : convertServiceGraphToNetwork(
               filteredGraphData.value,
@@ -1655,8 +1713,18 @@ export default defineComponent({
     );
 
     let unmounted = false;
+    // The in-flight topology request, aborted by Cancel and on unmount.
+    let loadController: AbortController | null = null;
+    const cancel = () => {
+      loadController?.abort();
+      loadController = null;
+      loading.value = false;
+    };
     onBeforeUnmount(() => {
       unmounted = true;
+      containerObserver?.disconnect();
+      containerObserver = null;
+      cancel();
       edgeHover.dispose();
       // Clear any pending tooltip setup
       if (pendingTooltipSetup) {
@@ -1696,6 +1764,8 @@ export default defineComponent({
 
       loading.value = true;
       error.value = null;
+      const controller = new AbortController();
+      loadController = controller;
 
       // Clear cache to force chart regeneration with fresh data
       lastChartOptions = null;
@@ -1726,6 +1796,7 @@ export default defineComponent({
           around: props.around,
           incidents: props.incidents,
           aroundIncidents: props.incidents && props.aroundIncidents,
+          signal: controller.signal,
         });
         const raw: TopologyResponse = response?.data ?? {};
         const { nodes, edges } = mapTopologyResponse(raw);
@@ -1771,6 +1842,7 @@ export default defineComponent({
         lastRunAt.value = Date.now();
         loadedInputs = inputs;
       } catch (err: any) {
+        if (controller.signal.aborted) return;
         console.error("Failed to load service graph:", err);
         emit("load-failed", err.response?.status);
 
@@ -1790,7 +1862,10 @@ export default defineComponent({
             err.response?.data?.message || err.message || t("traces.serviceGraph.errorLoadFailed");
         }
       } finally {
-        loading.value = false;
+        if (loadController === controller) {
+          loadController = null;
+          loading.value = false;
+        }
       }
       if (!unmounted && loadInputsKey() !== inputs) await loadServiceGraph();
     };
@@ -1804,6 +1879,10 @@ export default defineComponent({
         search: searchFilter.value ?? "",
         tiers: healthFilters.value,
       });
+
+      shownEntityCount.value = countNodesByKind(
+        nodes.filter((n) => !hiddenKinds.value.has(n.service_type ?? "")),
+      ).total;
 
       // Adaptive collapse: fold large dependency fan-outs into boundary nodes,
       // drop hidden kinds, honoring the current mode/expand/hide state.
@@ -2035,6 +2114,7 @@ export default defineComponent({
     // unwraps refs, which would hand the parent a non-reactive snapshot).
     expose({
       refresh: loadServiceGraph,
+      cancel,
       loading,
       lastRunAt,
       onStreamFilterChange,
@@ -2056,6 +2136,7 @@ export default defineComponent({
       entityCountLabel,
       kindRows,
       activeFilterCount,
+      clearFilters,
       healthStats,
       healthFilters,
       healthRanges,
