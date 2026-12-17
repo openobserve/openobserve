@@ -221,6 +221,21 @@ describe("SharedOAuthAppsTab", () => {
     expect(w.text()).toContain(en.aiToolset.tokenUrlHttps);
   });
 
+  it("refuses to save over a change made after Edit, without a request", async () => {
+    const w = (wrapper = await mountTab());
+    await w.find('[data-test="ai-shared-app-pagerduty-edit"]').trigger("click");
+    vi.mocked(aiToolsets.sharedApps).mockResolvedValue({
+      data: { allow_org_override: true, apps: [SLACK, { ...PAGERDUTY, scope: "services.read" }] },
+    } as never);
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(aiToolsets.saveSharedApp).not.toHaveBeenCalled();
+    expect(w.find('[data-test="ai-shared-app-save-error"]').text()).toContain(
+      en.aiToolset.sharedApps.changedSinceEdit,
+    );
+    expect(w.find("form").exists()).toBe(true);
+  });
+
   it("shows the server's message when a save is refused, and keeps the form open", async () => {
     vi.mocked(aiToolsets.saveSharedApp).mockRejectedValue({
       response: { status: 400, data: { message: "token_url resolves to a private address" } },

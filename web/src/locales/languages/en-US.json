@@ -21063,6 +21063,7 @@
       "secretKeepHint": "*** keeps the stored client secret. Type a new one to replace it.",
       "saved": "{name} app saved",
       "saveFailed": "The app could not be saved. Please try again.",
+      "changedSinceEdit": "This app was changed after you opened it. Cancel and edit it again to load the latest values.",
       "deleteTitle": "Delete the {name} app?",
       "deleteMessage": "Toolsets that use this app show reconnect required and make no vendor calls until an app is set up again and they connect again.",
       "deleted": "{name} app deleted",

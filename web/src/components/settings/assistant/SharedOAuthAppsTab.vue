@@ -169,7 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 type="submit"
                 variant="primary"
                 size="sm-action"
-                :loading="saving.isPending.value"
+                :loading="checking || saving.isPending.value"
                 data-test="ai-shared-app-save"
               >
                 {{ t("common.save") }}
@@ -220,6 +220,8 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
 
 interface AppDraft {
+  /** The app as Edit loaded it, to tell whether someone changed it before Save. */
+  base: SharedOAuthApp;
   presetId: string;
   clientId: string;
   clientSecret: string;
@@ -248,6 +250,7 @@ const switchKey = ref(0);
 const editing = ref<AppDraft | null>(null);
 const errors = reactive<Record<string, I18nText | undefined>>({});
 const saveError = ref<I18nText | null>(null);
+const checking = ref(false);
 
 function copyRedirectUri() {
   const uri = redirectUri.data.value?.redirect_uri;
@@ -259,6 +262,7 @@ function startEdit(app: SharedOAuthApp) {
   Object.keys(errors).forEach((key) => delete errors[key]);
   saveError.value = null;
   editing.value = {
+    base: app,
     presetId: app.preset_id,
     clientId: app.client_id ?? "",
     clientSecret: app.configured ? REDACTED : "",
@@ -282,10 +286,34 @@ function validate(draft: AppDraft): boolean {
   return Object.values(errors).every((error) => !error);
 }
 
+/** The fields a save would overwrite; the secret is masked, so it can't be compared. */
+const sameApp = (a: SharedOAuthApp, b: SharedOAuthApp) =>
+  a.configured === b.configured &&
+  (a.client_id ?? "") === (b.client_id ?? "") &&
+  a.authorize_url === b.authorize_url &&
+  a.token_url === b.token_url &&
+  (a.scope ?? "") === (b.scope ?? "");
+
+/** Re-reads the apps, so a save never writes back values someone changed after Edit. */
+async function changedSinceEdit(draft: AppDraft): Promise<I18nText | null> {
+  const latest = await apps.refetch();
+  if (latest.isError) return errorText(latest.error, t("aiToolset.sharedApps.saveFailed"));
+  const now = latest.data?.apps.find((app) => app.preset_id === draft.presetId);
+  return now && sameApp(draft.base, now) ? null : t("aiToolset.sharedApps.changedSinceEdit");
+}
+
 async function save(app: SharedOAuthApp) {
   const draft = editing.value;
-  if (!draft || saving.isPending.value || !validate(draft)) return;
+  if (!draft || checking.value || saving.isPending.value || !validate(draft)) return;
   saveError.value = null;
+  checking.value = true;
+  const changed = await changedSinceEdit(draft).finally(() => (checking.value = false));
+  // Cancelled, or another app opened, while the apps were re-read.
+  if (editing.value !== draft) return;
+  if (changed) {
+    saveError.value = changed;
+    return;
+  }
   try {
     await saving.mutateAsync({
       presetId: app.preset_id,
