@@ -25,7 +25,7 @@ use infra::{
 use {
     crate::QueryPhase,
     config::meta::search::SearchEventType,
-    infra::errors::ErrorCodes,
+    infra::{errors::ErrorCodes, runtime::DATAFUSION_RUNTIME},
     o2_enterprise::enterprise::{
         common::config::get_config as get_o2_config,
         search::{
@@ -170,18 +170,19 @@ impl QueueAdmission<'_> {
         self.search_type != Some(SearchEventType::PublicDashboard)
     }
 
-    async fn lock(&self, secs: u64) -> Result<Option<dist_lock::Locker>> {
+    async fn lock(&self, secs: u64) -> Result<HeldLock> {
         let cfg = get_config();
-        if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
-            return Ok(None);
-        }
-        dist_lock::lock_with_trace_id(self.trace_id, self.locker_key, secs)
-            .await
-            .map_err(|e| Error::Message(e.to_string()))
-    }
-
-    async fn unlock(&self, lock: Option<dist_lock::Locker>) -> Result<()> {
-        dist_lock::unlock_with_trace_id(self.trace_id, &lock).await
+        let lock = if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
+            None
+        } else {
+            dist_lock::lock_with_trace_id(self.trace_id, self.locker_key, secs)
+                .await
+                .map_err(|e| Error::Message(e.to_string()))?
+        };
+        Ok(HeldLock {
+            trace_id: self.trace_id.to_string(),
+            lock,
+        })
     }
 
     async fn need_wait(&self) -> Result<(bool, ConcurrencyStatus)> {
@@ -213,6 +214,38 @@ impl QueueAdmission<'_> {
                 .await
                 .map_err(|e| Error::Message(e.to_string()))
         }
+    }
+}
+
+/// The admission lock; a caller dropped while holding it would skip `unlock`, so `Drop` unlocks.
+#[cfg(feature = "enterprise")]
+struct HeldLock {
+    trace_id: String,
+    lock: Option<dist_lock::Locker>,
+}
+
+#[cfg(feature = "enterprise")]
+impl HeldLock {
+    async fn unlock(mut self) -> Result<()> {
+        let lock = self.lock.take();
+        dist_lock::unlock_with_trace_id(&self.trace_id, &lock).await
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        let Some(lock) = self.lock.take() else {
+            return;
+        };
+        let trace_id = std::mem::take(&mut self.trace_id);
+        DATAFUSION_RUNTIME.spawn(async move {
+            if let Err(e) = dist_lock::unlock_with_trace_id(&trace_id, &Some(lock)).await {
+                log::error!(
+                    "[trace_id {trace_id}] search: failed to unlock a dropped admission: {e}"
+                );
+            }
+        });
     }
 }
 
@@ -504,7 +537,7 @@ async fn admit_in_order(
             _ = &mut *abort => break Err(canceled_in_queue(trace_id)),
         }
     };
-    match adm.unlock(lock).await {
+    match lock.unlock().await {
         Ok(()) => admitted,
         // Dropping the admitted slot frees it.
         Err(e) if admitted.is_ok() => Err(e),
@@ -575,7 +608,7 @@ async fn try_admit(
         Ok((true, _)) => Ok(None),
         Err(e) => Err(e),
     };
-    match adm.unlock(lock).await {
+    match lock.unlock().await {
         Ok(()) => admitted,
         // Dropping the admitted slot frees it.
         Err(e) if matches!(admitted, Ok(Some(_))) => Err(e),
@@ -631,6 +664,43 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    /// (pending, running) for `org_id`; each test uses its own org, as the gauges are global.
+    fn counted(org_id: &str) -> (i64, i64) {
+        (
+            metrics::QUERY_PENDING_NUMS
+                .with_label_values(&[org_id])
+                .get(),
+            metrics::QUERY_RUNNING_NUMS
+                .with_label_values(&[org_id])
+                .get(),
+        )
+    }
+
+    #[test]
+    fn a_gauge_dropped_while_pending_uncounts_it() {
+        let org = "gauge_pending_org";
+        let gauge = QueryGauge::pending(org);
+        assert_eq!(counted(org), (1, 0));
+
+        drop(gauge);
+        assert_eq!(counted(org), (0, 0));
+    }
+
+    #[test]
+    fn a_gauge_moves_to_running_once_and_drops_to_zero() {
+        let org = "gauge_running_org";
+        let mut gauge = QueryGauge::pending(org);
+        gauge.mark_running();
+        gauge.mark_running();
+        assert_eq!(counted(org), (0, 1));
+
+        drop(gauge);
+        assert_eq!(counted(org), (0, 0));
+
+        drop(QueryGauge::running(org));
+        assert_eq!(counted(org), (0, 0));
+    }
 
     #[test]
     fn secs_left_rounds_up_and_ends_at_the_deadline() {
