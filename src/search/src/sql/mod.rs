@@ -157,9 +157,7 @@ impl Sql {
             .iter()
             .map(|s| s.stream_name())
             .collect::<Vec<_>>();
-        if let Some(refusal) =
-            protected_stream_refusal(names.iter().map(String::as_str), current_reader())
-        {
+        if let Some(refusal) = check_streams(names.iter().map(String::as_str), current_reader()) {
             return Err(Error::ErrorCode(refusal));
         }
         let mut total_schemas = HashMap::with_capacity(stream_names.len());
@@ -378,7 +376,7 @@ pub fn parse_statement(sql: &str) -> Result<Statement, Error> {
 }
 
 /// The refusal for the first of `names` that `reader` may not search, worded by its owner.
-pub fn protected_stream_refusal<'a>(
+pub fn check_streams<'a>(
     names: impl IntoIterator<Item = &'a str>,
     reader: Option<ProtectedReader>,
 ) -> Option<ErrorCodes> {
@@ -666,7 +664,7 @@ mod tests {
     #[tokio::test]
     async fn an_unmarked_query_passes_the_guard_on_the_advisor_streams() {
         use config::meta::telemetry_advisor::STREAMS;
-        assert!(protected_stream_refusal(STREAMS, None).is_none());
+        assert!(check_streams(STREAMS, None).is_none());
         for stream in STREAMS {
             let code = refused_as(resolve_sql(&format!(r#"SELECT * FROM "{stream}""#)).await);
             assert!(

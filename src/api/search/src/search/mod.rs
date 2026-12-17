@@ -980,7 +980,7 @@ fn calibration_refusal(
     trace_id: &str,
 ) -> Option<context::Refusal> {
     let names = streams.iter().map(|(stream, _)| stream.as_str());
-    match search::sql::protected_stream_refusal(names, None) {
+    match search::sql::check_streams(names, None) {
         // The chat stream keeps answering "not found" from the search itself.
         Some(code @ infra::errors::ErrorCodes::SearchStreamProtected(_)) => Some(
             context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id),
@@ -991,7 +991,7 @@ fn calibration_refusal(
 
 /// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
 fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<context::Refusal> {
-    search::sql::protected_stream_refusal([stream_name], None)
+    search::sql::check_streams([stream_name], None)
         .map(|code| context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id))
 }
 
