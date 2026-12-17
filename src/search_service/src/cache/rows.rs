@@ -49,6 +49,8 @@ pub struct RowsCacheKey {
     is_descending: bool,
     /// The page size, which no later partition of the page exceeds.
     cell_rows: i64,
+    /// An explicit SQL LIMIT, which a search returns whatever size it asks for; 0 when unset.
+    sql_limit: i64,
 }
 
 impl RowsCacheKey {
@@ -60,6 +62,7 @@ impl RowsCacheKey {
         input: &SearchInput,
         redaction_digest: Option<&str>,
         is_descending: bool,
+        sql_limit: i64,
     ) -> Option<Self> {
         let req = &input.req;
         let query = &req.query;
@@ -93,6 +96,7 @@ impl RowsCacheKey {
             dir: format!("results/{org_id}/{stream_type}/{stream_name}/{hash}"),
             is_descending,
             cell_rows: query.size,
+            sql_limit,
         })
     }
 
@@ -121,6 +125,8 @@ impl RowsCacheKey {
             planned,
             digest.as_deref(),
             is_descending,
+            // The engine's `limit` carries the request size when the SQL has no LIMIT.
+            sql.limit_clause.unwrap_or(0),
         )?;
 
         let (start, end) = sql.time_range;
@@ -174,11 +180,12 @@ impl RowsCacheKey {
             ordered.reverse();
         }
 
+        let shown = self.rows_shown(need);
         let mut joined: Option<Response> = None;
         for range in ordered {
             let full = joined
                 .as_ref()
-                .is_some_and(|res| need >= 0 && res.hits.len() as i64 >= need);
+                .is_some_and(|res| shown >= 0 && res.hits.len() as i64 >= shown);
             if full {
                 break;
             }
@@ -206,11 +213,12 @@ impl RowsCacheKey {
 
     /// Cuts a cell search's rows to what a search for `need` rows returns.
     pub fn fit(&self, res: &mut Response, need: i64) {
-        if need >= 0 {
-            res.hits.truncate(need as usize);
+        let shown = self.rows_shown(need);
+        if shown >= 0 {
+            res.hits.truncate(shown as usize);
         }
         res.total = res.hits.len();
-        res.size = need;
+        res.size = shown;
     }
 
     /// Caches a cell's search result in the background so the next partition does not wait;
@@ -242,6 +250,15 @@ impl RowsCacheKey {
             return;
         }
         tokio::spawn(async move { store(file, Bytes::from(data)).await });
+    }
+
+    /// An explicit SQL LIMIT wins over the size a search asks for.
+    fn rows_shown(&self, need: i64) -> i64 {
+        if self.sql_limit > 0 {
+            self.sql_limit
+        } else {
+            need
+        }
     }
 
     async fn read(&self, range: [i64; 2]) -> Option<Response> {
@@ -346,13 +363,22 @@ mod tests {
         SearchInput::new("t", "o", StreamType::Logs, req).with_cache(CacheMode::Use)
     }
 
-    fn disk_key() -> RowsCacheKey {
+    fn disk_key(sql_limit: i64) -> RowsCacheKey {
         let req = page(
             &format!("SELECT * FROM t -- {}", config::ider::ksuid()),
             100,
             0,
         );
-        RowsCacheKey::new("rows_io_org", StreamType::Logs, "t", &req, None, true).unwrap()
+        RowsCacheKey::new(
+            "rows_io_org",
+            StreamType::Logs,
+            "t",
+            &req,
+            None,
+            true,
+            sql_limit,
+        )
+        .unwrap()
     }
 
     async fn wait_for(key: &RowsCacheKey, cells: &[[i64; 2]]) {
@@ -368,7 +394,7 @@ mod tests {
     #[test]
     fn only_the_first_page_is_cached_and_keyed_by_its_size() {
         let key =
-            |req: &SearchInput| RowsCacheKey::new("o", StreamType::Logs, "t", req, None, true);
+            |req: &SearchInput| RowsCacheKey::new("o", StreamType::Logs, "t", req, None, true, 0);
         let first = key(&page("SELECT * FROM t", 50, 0)).unwrap();
 
         assert_eq!(first.cell_rows(), 50);
@@ -382,8 +408,16 @@ mod tests {
 
     #[test]
     fn a_cell_is_fit_to_what_its_partition_asked_for() {
-        let key =
-            RowsCacheKey::new("o", StreamType::Logs, "t", &page("x", 100, 0), None, true).unwrap();
+        let key = RowsCacheKey::new(
+            "o",
+            StreamType::Logs,
+            "t",
+            &page("x", 100, 0),
+            None,
+            true,
+            0,
+        )
+        .unwrap();
         let mut res = rows(100);
         key.fit(&mut res, 30);
         assert_eq!((res.hits.len(), res.total, res.size), (30, 30, 30));
@@ -393,9 +427,26 @@ mod tests {
         assert_eq!((all.hits.len(), all.size), (40, -1));
     }
 
+    #[test]
+    fn a_sql_limit_wins_over_the_partition_size() {
+        let key = RowsCacheKey::new(
+            "o",
+            StreamType::Logs,
+            "t",
+            &page("x", 500, 0),
+            None,
+            true,
+            500,
+        )
+        .unwrap();
+        let mut res = rows(500);
+        key.fit(&mut res, 30);
+        assert_eq!((res.hits.len(), res.size), (500, 500));
+    }
+
     #[tokio::test]
     async fn adjacent_cells_join_newest_first_until_the_page_is_full() {
-        let key = disk_key();
+        let key = disk_key(0);
         let (older, newer) = ([0, FIVE_MINUTES], [FIVE_MINUTES, 2 * FIVE_MINUTES]);
         key.write(older, &rows(40));
         let mut newest = rows(30);
@@ -422,7 +473,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_full_page_stops_reading_the_older_cells() {
-        let key = disk_key();
+        let key = disk_key(0);
         let (older, newer) = ([0, FIVE_MINUTES], [FIVE_MINUTES, 2 * FIVE_MINUTES]);
         key.write(newer, &rows(60));
         wait_for(&key, &[newer]).await;
@@ -441,7 +492,7 @@ mod tests {
 
     #[tokio::test]
     async fn partial_results_are_not_written() {
-        let key = disk_key();
+        let key = disk_key(0);
         let range = [0, FIVE_MINUTES];
         let mut partial = rows(10);
         partial.is_partial = true;
@@ -460,7 +511,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_written_cell_reads_back_until_cleared() {
-        let key = disk_key();
+        let key = disk_key(0);
         let range = [0, FIVE_MINUTES];
         key.write(range, &rows(40));
         wait_for(&key, &[range]).await;
@@ -523,7 +574,7 @@ mod tests {
     #[test]
     fn the_key_skips_uncacheable_requests_and_tracks_what_shapes_the_rows() {
         let mut input = page("SELECT * FROM t", 50, 0);
-        let key = |input: &SearchInput, t| RowsCacheKey::new("o", t, "t", input, None, true);
+        let key = |input: &SearchInput, t| RowsCacheKey::new("o", t, "t", input, None, true, 0);
 
         let plain = key(&input, StreamType::Logs).unwrap();
         assert!(key(&input, StreamType::EnrichmentTables).is_none());
