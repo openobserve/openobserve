@@ -307,6 +307,14 @@ describe("Schema Component Tests", () => {
       expect(wrapper.text()).not.toContain("1970");
     });
 
+    it("claims no stats only after the stream has loaded", async () => {
+      wrapper.vm.indexData.name = "test-stream";
+      wrapper.vm.indexData.stats = {};
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.statsLoaded).toBe(false);
+      expect(wrapper.find('[data-test="schema-stats-pending"]').exists()).toBe(false);
+    });
+
     it("should compute hasUserDefinedSchema correctly", () => {
       // Initially false
       expect(wrapper.vm.hasUserDefinedSchema).toBe(false);

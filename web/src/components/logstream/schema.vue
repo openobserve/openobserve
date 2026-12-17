@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          subtitle (structured ODrawer header). -->
     <template #header-right>
       <div
-        v-if="indexData.name"
+        v-if="indexData.name && statsLoaded"
         class="rounded-default bg-surface-panel border-border-default flex items-center gap-1.5 border px-2 py-1 max-md:hidden"
       >
         <img
@@ -1019,6 +1019,8 @@ export default defineComponent({
     );
     const indexData: any = ref(defaultValue());
     // Stats come from a background job, so a just-created stream reports 0 for every figure.
+    // The header opens before the stream loads; until then, saying "no stats" would be wrong.
+    const statsLoaded = computed(() => indexData.value.stats?.original_doc_time_max !== undefined);
     const hasStats = computed(() => Number(indexData.value.stats?.original_doc_time_max ?? 0) > 0);
     const noValue = raw("—");
     const updateSettingsForm: any = ref(null);
@@ -2598,6 +2600,7 @@ export default defineComponent({
       raw,
       store,
       displayTimezone,
+      statsLoaded,
       hasStats,
       noValue,
       config,
