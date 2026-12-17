@@ -17058,6 +17058,7 @@
       "alsoMatch": "Ayrıca {values} ile eşleştir",
       "lead": "Bilmeniz gerekenler",
       "loading": {
+        "metric": "{stream} etiketleri okunuyor.",
         "field": "Bir alan önermek için {stream} akışındaki son olaylar okunuyor. Şimdi kendiniz de bir tane seçebilirsiniz.",
         "label": "Bir etiket önermek için {stream} akışının son serileri okunuyor. Şimdi kendiniz de bir tane seçebilirsiniz.",
         "value": "Bir değer önermek için {field} alanının son değerleri okunuyor. Şimdi kendiniz de bir tane seçebilirsiniz."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "Önce {row} satırında bir alan ve değer seçin",
         "waitsLabelValue": "Önce {row} satırında bir etiket ve değer seçin",
         "waitsValue": "Önce {row} satırında bir değer seçin",
+        "fieldsFailed": "{stream} etiketleri yüklenemedi. Yeniden denemek için {chip} seçeneğini tekrar seçin.",
         "waitsMeasure": "Önce {row} satırında bir alan seçin",
         "aggOfMeasure": "{measure} için {agg}",
         "aggOfRate": "saniyedeki {metric} için {agg}"

@@ -459,6 +459,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :sentence="showsSentence"
                   @apply="applyIntent"
                   @pending="onIntentPending"
+                  @reload-columns="reloadStreamFields"
                   @scratch="startFromScratch"
                   @update:period="setLookBack"
                   @threshold="onSentenceThreshold"
@@ -1014,7 +1015,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <OIcon name="edit" size="lg" class="opacity-20" />
                         <span class="text-text-secondary text-center text-sm font-medium">
-                          {{ intentStartRef?.loadingText ?? t("alerts.intent.previewWaits") }}
+                          {{
+                            intentStartRef?.loadingText ??
+                            intentStartRef?.fieldsFailedText ??
+                            t("alerts.intent.previewWaits")
+                          }}
                         </span>
                       </div>
                       <PreviewAlert
@@ -1685,11 +1690,13 @@ export default defineComponent({
         if (!queryHeld.value) return undefined;
         toast({
           variant: "error",
-          message: alertForm.t(
-            pendingIntent.value || intentStartRef.value?.needsChoice
-              ? "alerts.messages.finishChoiceBeforeSaving"
-              : "alerts.messages.fixPromqlErrorBeforeSaving",
-          ),
+          message:
+            intentStartRef.value?.fieldsFailedText ??
+            alertForm.t(
+              pendingIntent.value || intentStartRef.value?.needsChoice
+                ? "alerts.messages.finishChoiceBeforeSaving"
+                : "alerts.messages.fixPromqlErrorBeforeSaving",
+            ),
         });
         return "watch";
       },
@@ -3069,6 +3076,7 @@ export default defineComponent({
     const intentStartRef = ref<{
       choose: (id: IntentId, restored?: boolean) => Promise<void>;
       loadingText: I18nText | null;
+      fieldsFailedText: I18nText | null;
       needsChoice: boolean;
     } | null>(null);
     // Each event and Count events watch the same filter, so a new Alert Type moves the pick to its own starter.
@@ -3176,13 +3184,13 @@ export default defineComponent({
           return;
         }
         // The fields decide the query, so the chip waits for them and stays waiting if they fail.
-        await onIntentPending({ intent: chip });
-        await fields;
-        if (alertForm.form.state.values.stream_name === stream)
-          await intentStartRef.value?.choose(chip, true);
+        await intentStartRef.value?.choose(chip, true);
       };
       await Promise.all([fields, keepChip()]);
     };
+    // The chip says when this fails too, so nothing is left to report here.
+    const reloadStreamFields = () =>
+      alertForm.updateStreamFields(alertForm.formData.value.stream_name).catch(() => undefined);
     // Whether a metric is a counter or a histogram decides what its query reads as, so an edit waits for both lists.
     const savedQueryReady = computed(() => {
       const fd = alertForm.formData.value;
@@ -3259,6 +3267,7 @@ export default defineComponent({
       onIntentPending,
       onAlertTypePick,
       onStreamPick,
+      reloadStreamFields,
       startFromScratch,
       openExistingAlert,
       ...alertForm,

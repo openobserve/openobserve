@@ -641,6 +641,8 @@ const emit = defineEmits<{
   (e: "update:period", minutes: number | ""): void;
   /** The user typed a threshold in the sentence, so it is theirs as if typed in step 2. */
   (e: "threshold"): void;
+  /** A press on a stream whose fields never loaded asks for them again. */
+  (e: "reload-columns"): void;
 }>();
 
 const { t } = useI18nTyped();
@@ -763,8 +765,10 @@ const measureCandidates = computed(() =>
 );
 // Defaults come only from a ranking over the data, so a chip waits for its searches to answer.
 const rankingSettled = computed(() => {
-  if (orgAlerts.isPending.value && orgAlerts.fetchStatus.value !== "idle") return false;
   if (props.columnsLoading) return false;
+  // Failed fields leave nothing to rank, so the chip says so at once.
+  if (isMetrics.value && !props.columns.length) return true;
+  if (orgAlerts.isPending.value && orgAlerts.fetchStatus.value !== "idle") return false;
   if (isMetrics.value) return !props.streamName || !!series.value[props.streamName];
   const sample = sampleSearch.state.value;
   if (!props.columns.length || sample === "failed") return true;
@@ -1190,16 +1194,22 @@ watch(
   (id) => (openedUnfiltered.value = id && !valueSource.value ? id : null),
   { immediate: true },
 );
-/** The slot the intent cannot run without that is still empty. */
-const missingSlotFor = (id: IntentId): "value" | "measure" | null =>
-  (wantsValue(id) &&
-    id !== openedUnfiltered.value &&
-    (!valueSource.value || !slots.values?.length)) ||
-  (id === "unusualVolume" && !!slots.field && !slots.values?.length)
-    ? "value"
-    : id === "percentile" && !isMetrics.value && !slots.measure && slots.agg !== "total_events"
-      ? "measure"
-      : null;
+// A metric always has fields, so none means they failed to load; a histogram would read as a plain metric.
+const fieldsUnknown = computed(
+  () => isMetrics.value && (!props.columns.length || (!!choosing.value && !!props.columnsLoading)),
+);
+/** What the intent cannot run without: the metric's own fields, or a slot that is still empty. */
+const missingSlotFor = (id: IntentId): "fields" | "value" | "measure" | null =>
+  fieldsUnknown.value
+    ? "fields"
+    : (wantsValue(id) &&
+          id !== openedUnfiltered.value &&
+          (!valueSource.value || !slots.values?.length)) ||
+        (id === "unusualVolume" && !!slots.field && !slots.values?.length)
+      ? "value"
+      : id === "percentile" && !isMetrics.value && !slots.measure && slots.agg !== "total_events"
+        ? "measure"
+        : null;
 const missingFor = (id: IntentId) => missingSlotFor(id) !== null;
 /** Says what the form is reading while a pressed chip waits for its suggestions. */
 const loadingText = computed<I18nText | null>(() => {
@@ -1207,6 +1217,7 @@ const loadingText = computed<I18nText | null>(() => {
   const missing = id ? missingSlotFor(id) : null;
   if (!id || !missing) return null;
   const stream = raw(props.streamName);
+  if (missing === "fields") return t("alerts.intent.loading.metric", { stream });
   if (missing === "value" && valueSource.value)
     return t("alerts.intent.loading.value", { field: raw(valueSource.value) });
   return isMetrics.value
@@ -1219,6 +1230,15 @@ const valueSuggesting = computed(
 );
 const missingSlot = computed(() => (props.active ? missingSlotFor(props.active) : null));
 const needsChoice = computed(() => missingSlot.value !== null);
+/** Nothing is empty for the user to fill: the fields did not load, and another press tries again. */
+const fieldsFailedText = computed<I18nText | null>(() =>
+  props.active && missingSlot.value === "fields" && !props.columnsLoading
+    ? t("alerts.intent.rows.fieldsFailed", {
+        stream: raw(props.streamName),
+        chip: intentLabel(props.active),
+      })
+    : null,
+);
 // The empty slot shows as a field error only after a Save, like the form's other fields.
 // A default starter nobody picked saves as it stands, on every event, so its empty filter is no error.
 const submitAttempted = form?.useStore(
@@ -1255,6 +1275,7 @@ const threshold = computed(() => {
 // Names the row and what it still needs; the preview's Test it waits with the same words.
 const waitsText = computed<I18nText>(() => {
   if (loadingText.value) return loadingText.value;
+  if (fieldsFailedText.value) return fieldsFailedText.value;
   if (missingSlot.value === "measure")
     return t("alerts.intent.rows.waitsMeasure", { row: t("alerts.intent.rows.watch") });
   const row = t("alerts.intent.rows.where");
@@ -1396,7 +1417,10 @@ const seedValues = async (id: IntentId) => {
 /** `restored`: a new stream fills the chip again, which is no press of the user's. */
 const choose = async (id: IntentId, restored = false) => {
   // Pressing the chip already applied keeps what the user set; only another chip starts over.
-  if (id === props.active && props.applied) return;
+  if (id === props.active && props.applied) {
+    if (fieldsUnknown.value && !props.columnsLoading) emit("reload-columns");
+    return;
+  }
   state.scratch = false;
   if (!restored) {
     analytics.track("alert_intent_applied", { intent: id, stream_type: props.streamType });
@@ -1405,6 +1429,10 @@ const choose = async (id: IntentId, restored = false) => {
   choosing.value = id;
   const stream = state.stream;
   const outdated = () => choosing.value !== id || state.stream !== stream;
+  if (!props.columns.length && !props.columnsLoading) {
+    emit("reload-columns");
+    await nextTick();
+  }
   // The chip and its sentence show at once; what the searches suggest fills in after.
   // A metric's fields say whether it is a histogram, which decides the query.
   if (missingFor(id) || props.columnsLoading) {
@@ -1434,7 +1462,7 @@ watch(
   },
 );
 // `needsChoice`: the sentence shows an empty slot, whatever the form still holds from before.
-defineExpose({ choose, loadingText, needsChoice });
+defineExpose({ choose, loadingText, fieldsFailedText, needsChoice });
 
 const reapply = () => props.active && apply(props.active);
 

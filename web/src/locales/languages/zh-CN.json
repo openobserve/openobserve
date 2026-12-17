@@ -17058,6 +17058,7 @@
       "alsoMatch": "同时匹配 {values}",
       "lead": "需要了解",
       "loading": {
+        "metric": "正在读取 {stream} 的标签。",
         "field": "正在读取 {stream} 中的近期事件以推荐字段。您现在也可以自行选择一个。",
         "label": "正在读取 {stream} 的近期序列以推荐标签。您现在也可以自行选择一个。",
         "value": "正在读取 {field} 的近期值以推荐一个值。您现在也可以自行选择一个。"
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "请先在 {row} 中选择字段和值",
         "waitsLabelValue": "请先在 {row} 中选择标签和值",
         "waitsValue": "请先在 {row} 中选择值",
+        "fieldsFailed": "无法加载 {stream} 的标签。请再次选择 {chip} 重试。",
         "waitsMeasure": "请先在 {row} 中选择字段",
         "aggOfMeasure": "{measure} 的 {agg}",
         "aggOfRate": "每秒 {metric} 的 {agg}"

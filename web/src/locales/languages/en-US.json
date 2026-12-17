@@ -17056,6 +17056,7 @@
       "alsoMatch": "Also match {values}",
       "lead": "What to know",
       "loading": {
+        "metric": "Reading the labels of {stream}.",
         "field": "Reading recent events in {stream} to suggest a field. You can also pick one now.",
         "label": "Reading recent series of {stream} to suggest a label. You can also pick one now.",
         "value": "Reading recent values of {field} to suggest one. You can also pick one now."
@@ -17082,6 +17083,7 @@
         "waitsFieldValue": "Pick a field and value in {row} first",
         "waitsLabelValue": "Pick a label and value in {row} first",
         "waitsValue": "Pick a value in {row} first",
+        "fieldsFailed": "Could not load the labels of {stream}. Select {chip} again to retry.",
         "waitsMeasure": "Pick a field in {row} first",
         "aggOfMeasure": "{agg} of {measure}",
         "aggOfRate": "{agg} of {metric} per second"

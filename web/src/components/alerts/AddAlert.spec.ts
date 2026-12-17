@@ -3078,9 +3078,82 @@ describe("AddAlert (OForm owner)", () => {
           await wrapper.get('[data-test="add-alert-submit-btn"]').trigger("click");
           await flushPromises();
           expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-          await wrapper.vm.intentStartRef.choose("percentile");
+          expect(wrapper.find('[data-test="add-alert-preview-intent-pending"]').text()).toContain(
+            "Could not load the labels of mem",
+          );
+          // A press while the fields still fail writes nothing, and neither does a pick in the sentence.
+          const press = async () => {
+            await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+            await flushPromises();
+          };
+          await press();
+          wrapper
+            .findComponent('[data-test="add-alert-intent-slot-group"]')
+            .vm.$emit("update:modelValue", ["host"]);
+          await flushPromises();
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          // Once they load, the same press reads the metric as the histogram it is.
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          await press();
           await vi.waitFor(() => expect(wrapper.vm.appliedIntent?.fill.intent).toBe("percentile"));
-          expect(query().type).toBe("custom");
+          expect(query().promql).toContain("histogram_quantile(0.95");
+          expect(wrapper.vm.pendingIntent).toBeNull();
+        });
+
+        it.each([
+          ["its fields load", true],
+          ["its fields fail", false],
+        ])(
+          "a gauge's percentile survives the counter default of a histogram when %s",
+          async (_, loads) => {
+            await open("metrics");
+            const meta = (name: string, metric_type: string) => ({
+              name,
+              metrics_meta: { metric_type },
+            });
+            wrapper.vm.schemaList = [meta("cpu", "gauge"), meta("latency_bucket", "counter")];
+            await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+            onTestFinished(() => {
+              getStreamMock.mockReset();
+              getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+            });
+            getStreamMock.mockImplementation(
+              async (name: string, _type: string, schema: boolean) => {
+                if (!schema) return meta(name, "counter");
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                if (!loads) throw new Error("down");
+                return { ...meta(name, "counter"), schema: [{ name: "le", type: "Utf8" }] };
+              },
+            );
+            set("stream_name", "latency_bucket");
+            await wrapper.vm.onStreamPick("latency_bucket").catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            await flushPromises();
+            expect(pressed("percentile")).toBe("true");
+            if (loads) expect(query().promql).toContain("histogram_quantile(0.95");
+            else expect(wrapper.vm.pendingIntent).toBe("percentile");
+          },
+        );
+
+        it("an applied chip whose fields fail on a reload loads them again when pressed", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          const before = query().promql;
+          getStreamMock.mockRejectedValue(new Error("down"));
+          await wrapper.vm.updateStreamFields("cpu").catch(() => undefined);
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(true);
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(false);
+          expect(query().promql).toBe(before);
         });
 
         it("Build It Myself stays picked", async () => {

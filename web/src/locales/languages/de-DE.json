@@ -17058,6 +17058,7 @@
       "alsoMatch": "Auch {values} abgleichen",
       "lead": "Was Sie wissen sollten",
       "loading": {
+        "metric": "Labels von {stream} werden gelesen.",
         "field": "Liest aktuelle Ereignisse in {stream}, um ein Feld vorzuschlagen. Sie können jetzt auch eines auswählen.",
         "label": "Liest aktuelle Zeitreihen von {stream}, um ein Label vorzuschlagen. Sie können jetzt auch eines auswählen.",
         "value": "Liest aktuelle Werte von {field}, um einen vorzuschlagen. Sie können jetzt auch einen auswählen."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "Wählen Sie zuerst ein Feld und einen Wert in {row} aus",
         "waitsLabelValue": "Wählen Sie zuerst ein Label und einen Wert in {row} aus",
         "waitsValue": "Wählen Sie zuerst einen Wert in {row} aus",
+        "fieldsFailed": "Die Labels von {stream} konnten nicht geladen werden. Wählen Sie {chip} erneut aus, um es noch einmal zu versuchen.",
         "waitsMeasure": "Wählen Sie zuerst ein Feld in {row} aus",
         "aggOfMeasure": "{agg} von {measure}",
         "aggOfRate": "{agg} von {metric} pro Sekunde"

@@ -17058,6 +17058,7 @@
       "alsoMatch": "{values}도 일치",
       "lead": "알아둘 사항",
       "loading": {
+        "metric": "{stream}의 레이블을 읽는 중입니다.",
         "field": "필드를 제안하기 위해 {stream}의 최근 이벤트를 읽는 중입니다. 지금 직접 선택할 수도 있습니다.",
         "label": "레이블을 제안하기 위해 {stream}의 최근 시계열을 읽는 중입니다. 지금 직접 선택할 수도 있습니다.",
         "value": "값을 제안하기 위해 {field}의 최근 값을 읽는 중입니다. 지금 직접 선택할 수도 있습니다."
@@ -17084,6 +17085,7 @@
         "waitsFieldValue": "먼저 {row}에서 필드와 값을 선택하세요",
         "waitsLabelValue": "먼저 {row}에서 레이블과 값을 선택하세요",
         "waitsValue": "먼저 {row}에서 값을 선택하세요",
+        "fieldsFailed": "{stream}의 레이블을 불러올 수 없습니다. 다시 시도하려면 {chip}을(를) 다시 선택하세요.",
         "waitsMeasure": "먼저 {row}에서 필드를 선택하세요",
         "aggOfMeasure": "{agg} ({measure} 기준)",
         "aggOfRate": "{agg} ({metric} 기준, 초당)"
