@@ -230,6 +230,16 @@ async fn run() -> Result<(), anyhow::Error> {
             } else {
                 log::info!("MCP is disabled, skipping MCP tool registry");
             }
+            #[cfg(feature = "enterprise")]
+            {
+                let ai = &o2_enterprise::enterprise::common::config::get_config().ai;
+                let passthrough = &ai.passthrough_headers;
+                if let Some(warning) =
+                    o2_enterprise::enterprise::common::config::Ai::passthrough_warning(passthrough)
+                {
+                    log::warn!("[AI] {warning}");
+                }
+            }
 
             // init enterprise
             #[cfg(feature = "enterprise")]
