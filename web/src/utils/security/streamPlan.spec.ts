@@ -87,6 +87,46 @@ describe("planStream", () => {
     expect(plan.failure).toBeNull();
     expect(plan.outcomeColumn).toBeNull();
   });
+
+  it("plans the destination IP beside the source IP for IP hunts", () => {
+    const vpc = planStream(
+      "vpc_flow",
+      ["_timestamp", "srcaddr", "dstaddr", "dst_endpoint_ip", "action"],
+      SOURCE_TYPE_BY_ID.get("aws_vpc_flow")!,
+    );
+    expect(vpc.columns.ip).toBe("srcaddr");
+    expect(vpc.dstIpColumn).toBe("dstaddr");
+    const ocsf = planStream("fw", ["_timestamp", "src_endpoint_ip", "dst_endpoint_ip"], null);
+    expect(ocsf.dstIpColumn).toBe("dst_endpoint_ip");
+    expect(planStream("auth", authFields, null).dstIpColumn).toBeNull();
+  });
+
+  it("plans a request path as free text an IP hunt also searches", () => {
+    const web = planStream(
+      "web_access",
+      ["_timestamp", "client_ip", "method", "path", "status"],
+      SOURCE_TYPE_BY_ID.get("webserver_access")!,
+    );
+    expect(web.columns.ip).toBe("client_ip");
+    expect(web.urlColumn).toBe("path");
+    expect(planStream("auth", authFields, null).urlColumn).toBeNull();
+  });
+
+  it("picks a path the message does not already cover", () => {
+    const web = planStream(
+      "web_access",
+      ["_timestamp", "client_ip", "url", "path"],
+      SOURCE_TYPE_BY_ID.get("webserver_access")!,
+    );
+    expect(web.messageColumn).toBe("url");
+    expect(web.urlColumn).toBe("path");
+    const urlOnly = planStream(
+      "web_access",
+      ["_timestamp", "client_ip", "url"],
+      SOURCE_TYPE_BY_ID.get("webserver_access")!,
+    );
+    expect(urlOnly.urlColumn).toBeNull();
+  });
 });
 
 describe("stream volume", () => {

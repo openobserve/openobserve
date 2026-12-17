@@ -246,7 +246,7 @@
       "excludeFailed": "Could not remove {name} from Security",
       "hunt": {
         "title": "Search every security source at once",
-        "hint": "Type an IP address, a user or a host. Each source is searched with its own columns, and every row says which source it came from.",
+        "hint": "Type an IP address or network, a user or a host. An IP is matched as source, destination and in message or path text. Each row says which source it came from.",
         "noMatches": "No matches in this window",
         "noMatchesHint": "Widen the time range, or search any field instead of one kind.",
         "noFields": "Fields differ per source. Pick one source to browse its fields.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP address, user, host or text",
           "user": "dave, ACME\\dave or dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 or 185.220.101.0/24",
           "host": "Host name"
         },
         "column": {
@@ -271,6 +271,7 @@
           "source": "Source",
           "user": "User",
           "ip": "Source IP",
+          "dstIp": "Destination IP",
           "host": "Host",
           "action": "Action",
           "outcome": "Outcome",

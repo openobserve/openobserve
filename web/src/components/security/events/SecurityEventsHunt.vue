@@ -187,6 +187,7 @@ const COLUMN_SIZE: Partial<Record<HuntColumn, number>> = {
   time: 170,
   source: 160,
   ip: 140,
+  dstIp: 140,
   outcome: 100,
   message: 360,
 };
@@ -329,6 +330,9 @@ function onRow(row: HuntRow) {
     </template>
     <template #cell-ip="{ row }">
       <span class="truncate font-mono text-xs">{{ row.ip || "—" }}</span>
+    </template>
+    <template #cell-dstIp="{ row }">
+      <span class="truncate font-mono text-xs">{{ row.dstIp || "—" }}</span>
     </template>
 
     <template #empty>

@@ -41,6 +41,34 @@ export const ENTITY_FALLBACKS: Record<EntityKind, string[]> = {
   host: ["host", "hostname", "device_hostname", "computer", "computer_name", "host_name"],
 };
 
+/** Destination IP spellings, tried when the source's map has none. */
+export const DST_IP_FALLBACKS = [
+  "dst_ip",
+  "dest_ip",
+  "destination_ip",
+  "dst_endpoint_ip",
+  "dstaddr",
+  "dst_addr",
+  "dst",
+  "dstip",
+  "destinationip",
+];
+
+/** URL or request-path columns, free text an IP hunt also searches. */
+export const URL_FALLBACKS = [
+  "url",
+  "uri",
+  "path",
+  "request",
+  "request_uri",
+  "requesturi",
+  "cs-uri-stem",
+  "cs-uri",
+  "c-uri",
+  "http_request_url_url_string",
+  "http_request_url_path",
+];
+
 // Tried when the source maps none; trusted only after sampling shows readable values.
 const OUTCOME_FALLBACKS = ["outcome", "status", "result", "event_outcome", "action_result"];
 
@@ -71,6 +99,9 @@ export interface StreamPlan {
   /** Columns the cross-source hunt shows as action and message; absent when unmapped. */
   actionColumn?: string | null;
   messageColumn?: string | null;
+  /** Destination IP, which IP hunts search with the source IP. */
+  dstIpColumn?: string | null;
+  urlColumn?: string | null;
 }
 
 export interface StreamVolume {
@@ -118,11 +149,20 @@ export function planStream(
   source: SourceType | null,
 ): StreamPlan {
   const index = new FieldIndex(fields);
+  const messageColumn =
+    resolveFirst(index, source?.map?.message as string[] | undefined) ??
+    resolveFirst(index, ["message", "msg", "log"]);
   const display = {
     actionColumn: resolveFirst(index, source?.map?.activity as string[] | undefined),
-    messageColumn:
-      resolveFirst(index, source?.map?.message as string[] | undefined) ??
-      resolveFirst(index, ["message", "msg", "log"]),
+    messageColumn,
+    dstIpColumn:
+      resolveFirst(index, source?.map?.dstIp as string[] | undefined) ??
+      resolveFirst(index, DST_IP_FALLBACKS),
+    // The message is searched already; a second text column must add one, such as the path.
+    urlColumn: resolveFirst(
+      index,
+      URL_FALLBACKS.filter((name) => index.resolve(name) !== messageColumn),
+    ),
   };
   const columns: Partial<Record<EntityKind, string>> = {};
   for (const kind of ENTITY_KINDS) {
