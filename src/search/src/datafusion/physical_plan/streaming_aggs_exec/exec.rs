@@ -36,7 +36,7 @@ use super::{
 };
 use crate::datafusion::{
     distributed::remote_scan::remote_scan_exec::RemoteScanExec,
-    physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsSlice},
+    physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsSlice, WindowFile},
 };
 
 #[derive(Debug)]
@@ -175,13 +175,18 @@ impl ExecutionPlan for StreamingAggsExec {
         let SliceSource::Run(window) = self.slice.source else {
             return internal_err!("StreamingAggsExec: a complete hit has no input partition");
         };
+        let input_partition = partition - cached_partitions;
+        // No window is written, so there is nothing to buffer.
+        if window == WindowFile::Skip {
+            return self.input.execute(input_partition, context);
+        }
 
         Ok(Box::pin(MonitorStream::new(
             Arc::clone(&self.slice.state),
             window,
             self.slice.range,
             self.cache_buf.clone(),
-            self.input.execute(partition - cached_partitions, context)?,
+            self.input.execute(input_partition, context)?,
             collect_remote_partial_errs(&self.input)?,
         )))
     }
@@ -206,16 +211,18 @@ fn collect_remote_partial_errs(plan: &Arc<dyn ExecutionPlan>) -> Result<Vec<Arc<
 
 #[cfg(test)]
 mod tests {
-    use arrow::datatypes::{DataType, Field, Schema};
-    use datafusion::physical_plan::{
-        ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec,
+    use arrow::{
+        array::{Int64Array, RecordBatch},
+        datatypes::{DataType, Field, Schema},
+    };
+    use datafusion::{
+        datasource::memory::MemorySourceConfig,
+        physical_plan::{ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec},
     };
     use futures::StreamExt;
 
     use super::*;
-    use crate::datafusion::physical_plan::streaming_aggs_exec::state::{
-        StreamingAggsState, WindowFile,
-    };
+    use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
 
     fn exec(files: usize, complete_hit: bool) -> StreamingAggsExec {
         let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
@@ -269,5 +276,20 @@ mod tests {
 
         let err = exec.replace_children(vec![], options).unwrap_err();
         assert!(err.to_string().contains("expected 1 child"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn test_skipped_window_is_not_buffered() {
+        let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
+        let batch =
+            RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))]).unwrap();
+        let input = MemorySourceConfig::try_new_exec(&[vec![batch]], schema, None).unwrap();
+        let mut exec = exec(0, false);
+        exec.input = input;
+
+        let stream = exec.execute(0, Arc::new(TaskContext::default())).unwrap();
+
+        assert_eq!(stream.collect::<Vec<_>>().await.len(), 1);
+        assert!(exec.cache_buf.lock().take_data().is_empty());
     }
 }
