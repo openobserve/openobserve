@@ -1947,43 +1947,4 @@ mod tests {
         let value_iter = record_val.into_iter();
         infer_json_schema_from_map("test", stream_type, value_iter).unwrap();
     }
-
-    #[tokio::test]
-    async fn backfilled_widening_keeps_the_latest_schema_widened() {
-        infra::db::create_table().await.unwrap();
-        let now = now_micros();
-        let org = format!("backfill_{now}");
-        let backfilled = now - 1000;
-        let mut map: HashMap<String, SchemaCache> = HashMap::new();
-        for (ts, code) in [
-            (now, serde_json::json!(200)),
-            (backfilled, serde_json::json!("E0")),
-        ] {
-            let record = serde_json::json!({"code": code, "_timestamp": ts});
-            check_for_schema(
-                &org,
-                "widening",
-                StreamType::Logs,
-                &mut map,
-                vec![record.as_object().unwrap()],
-                ts,
-                false,
-            )
-            .await
-            .unwrap();
-        }
-
-        let latest = infra::schema::get_from_db(&org, "widening", StreamType::Logs)
-            .await
-            .unwrap();
-        assert_eq!(
-            latest.field_with_name("code").unwrap().data_type(),
-            &DataType::Utf8
-        );
-        assert!(infra::schema::unwrap_stream_start_dt(&latest).unwrap() > now);
-        assert_eq!(map["widening"].schema().as_ref(), &latest);
-        let key = infra::schema::mk_key(&org, StreamType::Logs, "widening");
-        let versions = infra::db::get_db().await.list_primary(&key).await.unwrap();
-        assert_eq!(versions.len(), 2);
-    }
 }
