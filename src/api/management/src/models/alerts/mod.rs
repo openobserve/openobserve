@@ -255,6 +255,11 @@ pub struct Alert {
     /// Notify once per state change instead of on every firing evaluation. Enterprise only.
     #[serde(default)]
     pub suppress_repeats: bool,
+
+    /// Withholds the notification while the rule holds; scheduled alerts only. Enterprise only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<config::meta::alerts::suppression::Suppression>)]
+    pub suppression: Option<config::meta::alerts::suppression::SuppressionRule>,
 }
 
 /// Configuration for when and how an alert should be triggered.
@@ -664,6 +669,7 @@ impl From<(meta_alerts::alert::Alert, Option<Trigger>)> for Alert {
             notify_on_recovery: alert.notify_on_recovery,
             keep_firing_for: alert.keep_firing_for,
             suppress_repeats: alert.suppress_repeats,
+            suppression: alert.suppression,
         }
     }
 }
@@ -887,6 +893,7 @@ impl From<Alert> for meta_alerts::alert::Alert {
         alert.warning_destinations = value.warning_destinations;
         alert.keep_firing_for = value.keep_firing_for.max(0);
         alert.suppress_repeats = value.suppress_repeats;
+        alert.suppression = value.suppression;
         alert.normalize_promql_rule_mode();
 
         alert

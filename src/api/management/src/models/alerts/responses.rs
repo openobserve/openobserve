@@ -208,6 +208,13 @@ pub struct ListAlertsResponseBodyItem {
     /// The open incident the current firing belongs to. Enterprise only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incident: Option<AlertIncidentLink>,
+    /// Whether the alert carries a suppression rule.
+    #[serde(default)]
+    pub has_suppression: bool,
+    /// Why the alert's suppression rule withheld its latest run; absent once a run is not
+    /// withheld by the rule, and on disabled alerts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppression_summary: Option<String>,
     /// Anomaly rows only: the identity the anomaly scheduler matches downtimes on.
     #[serde(skip)]
     pub downtime_dimensions: HashMap<String, String>,
@@ -552,6 +559,8 @@ impl TryFrom<(meta_folders::Folder, meta_alerts::Alert, Option<Trigger>)>
         // alert — but treat it as "no stream" defensively rather than send a
         // stream_name/stream_type pair where one half is a lie.
         let has_stream = !alert.stream_name.is_empty();
+        // Only a build that evaluates the rule says the alert has one; OSS keeps it stored.
+        let has_suppression = alert.active_suppression().is_some();
         Ok(Self {
             alert_id: alert.id.ok_or(())?,
             folder_id: folder.folder_id,
@@ -599,6 +608,8 @@ impl TryFrom<(meta_folders::Folder, meta_alerts::Alert, Option<Trigger>)>
             ack: None,
             leases: vec![],
             incident: None,
+            has_suppression,
+            suppression_summary: None,
             downtime_dimensions: HashMap::new(),
         })
     }
@@ -739,6 +750,8 @@ pub fn anomaly_config_to_list_item(v: &serde_json::Value) -> Option<ListAlertsRe
         ack: None,
         leases: vec![],
         incident: None,
+        has_suppression: false,
+        suppression_summary: None,
         downtime_dimensions: HashMap::new(),
     })
 }
@@ -791,6 +804,28 @@ pub async fn fill_active_leases(org: &str, list: &mut [ListAlertsResponseBodyIte
     }
 }
 
+/// The suppression chip's reason: one read of the rule summaries the listed alerts' last runs left.
+pub async fn fill_suppression_summaries(list: &mut [ListAlertsResponseBodyItem]) {
+    let ids: Vec<String> = list
+        .iter()
+        .filter(|item| shows_rule_suppression(item))
+        .map(|item| item.alert_id.to_string())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let summaries = match infra::table::alert_states::last_suppressions(&ids).await {
+        Ok(summaries) => summaries,
+        Err(e) => {
+            log::warn!("[ALERTS] could not read suppression summaries: {e}");
+            return;
+        }
+    };
+    for item in list.iter_mut().filter(|item| shows_rule_suppression(item)) {
+        item.suppression_summary = summaries.get(&item.alert_id.to_string()).cloned();
+    }
+}
+
 /// The Muted chip, from the cache or from the downtime the last firing recorded.
 #[cfg(feature = "enterprise")]
 pub async fn fill_active_downtimes(org: &str, list: &mut [ListAlertsResponseBodyItem]) {
@@ -822,6 +857,12 @@ pub async fn fill_active_downtimes(org: &str, list: &mut [ListAlertsResponseBody
 
 #[cfg(not(feature = "enterprise"))]
 pub async fn fill_active_downtimes(_org: &str, _list: &mut [ListAlertsResponseBodyItem]) {}
+
+/// The rule clears the stored summary on its next unsuppressed run, so a stored one is current.
+/// `last_outcome` cannot tell: the state row records a withheld run as `firing`.
+fn shows_rule_suppression(item: &ListAlertsResponseBodyItem) -> bool {
+    item.has_suppression && item.enabled
+}
 
 #[cfg(feature = "enterprise")]
 fn list_item_downtime(
@@ -1008,6 +1049,8 @@ mod tests {
             ack: None,
             leases: vec![],
             incident: None,
+            has_suppression: false,
+            suppression_summary: None,
             downtime_dimensions: HashMap::new(),
         };
         let json = serde_json::to_value(&item).unwrap();

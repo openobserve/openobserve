@@ -142,6 +142,12 @@ import { anomalySchedule, compareRule } from "@/utils/alerts/alertIntents";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
 import type { AlertSectionId } from "@/components/alerts/alertFormSections";
 import {
+  placeSuppressionError,
+  suppressionFromWire,
+  suppressionToWire,
+} from "@/utils/alerts/suppression";
+import type { SuppressionServerState } from "@/components/alerts/alertFormContext";
+import {
   anomalyBandWidthPrefill,
   anomalyBudgetPerDay,
   anomalyIntervalSeconds,
@@ -244,6 +250,8 @@ export const defaultAlertValue: any = () => {
     keep_firing_for: 0,
     // Off by default: on, a still-firing alert sends nothing until its state changes.
     suppress_repeats: false,
+    // No "Suppress When" rule; the editor's shape, turned into the stored one at save.
+    suppression: null,
     // Feature 2 (PT-1/PT-6). `null` (not 0) is unset — 0 is not a valid
     // priority id, and the payload layer drops null so pre-Feature-2 alerts
     // serialize unchanged.
@@ -715,6 +723,7 @@ export function useAlertForm(
     const freq = frequencyDisplay(obj);
     return {
       ...alert,
+      suppression: suppressionFromWire(alert.suppression),
       logGroupBy: groupBy,
       _ui: obj?._ui ?? {
         checkEvery: freq.checkEvery,
@@ -2099,7 +2108,22 @@ export function useAlertForm(
     window.location.reload();
   };
 
+  // The server's verdict on the "Suppress When" rule, shown on its rows instead of a toast.
+  const suppressionServer = ref<SuppressionServerState | null>(null);
+  const suppressionRuleKey = () =>
+    JSON.stringify(suppressionToWire(formData.value?.suppression) ?? null);
+
   const handleAlertError = (err: any) => {
+    const placed = placeSuppressionError(
+      err,
+      formData.value?.suppression,
+      formData.value?.id || props.modelValue?.id,
+      t,
+    );
+    if (placed) {
+      suppressionServer.value = { rule: suppressionRuleKey(), errors: placed };
+      return;
+    }
     if (isEditConflict(err)) {
       toast({
         variant: "error",
@@ -2138,6 +2162,7 @@ export function useAlertForm(
     // The JSON is the wire shape, which the JSON Save sends as is: seconds, not the form's minutes.
     data.pending_period_sec = Math.round((Number(data.pending_period_sec) || 0) * 60);
     data.context_attributes = contextAttributesMap(data.context_attributes) as any;
+    data.suppression = suppressionToWire(data.suppression) as any;
     return data;
   });
 
@@ -2772,6 +2797,7 @@ export function useAlertForm(
   // success toast and never in place of it: the save did happen, and an
   // operator who meant it is entitled to keep it.
   const showSaveWarnings = (res: { data?: { warnings?: string[] } }) => {
+    suppressionServer.value = null;
     for (const message of res?.data?.warnings ?? []) {
       toast({ variant: "warning", message: raw(message), timeout: 10000 });
     }
@@ -3700,6 +3726,7 @@ export function useAlertForm(
     previewAlert,
     focusOnFirstError,
     handleAlertError,
+    suppressionServer,
     getParser,
     initializeFormData,
 

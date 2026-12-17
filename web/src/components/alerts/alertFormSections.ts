@@ -113,6 +113,7 @@ const FIELD_SECTION_PREFIXES: ReadonlyArray<[string, AlertSectionId]> = [
   ["context_attributes", "notify"],
   ["oncall_team", "notify"],
   ["suppress_repeats", "condition"],
+  ["suppression", "condition"],
   ["name", "notify"],
   ["description", "notify"],
   ["priority", "notify"],

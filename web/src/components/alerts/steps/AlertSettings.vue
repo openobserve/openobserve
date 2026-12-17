@@ -383,6 +383,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="alert-suppress-repeats-toggle"
             />
           </OSettingRow>
+
+          <OSettingRow
+            v-if="repeatSuppressionAvailable && tierShows('suppressWhen')"
+            :label="t('alerts.alertSettings.suppressWhen')"
+            :description="t('alerts.suppressWhen.help')"
+            :error="suppressionRowError"
+            fill
+            data-test="alert-suppress-when-row"
+          >
+            <AlertSuppressionEditor
+              :model-value="fv('suppression') ?? null"
+              :alert-id="fv('id') || null"
+              :stream-type="fv('stream_type') || 'logs'"
+              :period-minutes="Number(fv('trigger_condition.period')) || 0"
+              :errors="suppressionShownErrors"
+              @update:model-value="setFV('suppression', $event)"
+              @update:reference-problems="suppressionReferenceProblems = $event"
+            />
+          </OSettingRow>
+        </Teleport>
+
+        <!-- A real-time alert keeps no firing state, so the rule is shown unavailable with the reason. -->
+        <Teleport
+          v-if="isRealTime === 'true' && repeatSuppressionAvailable"
+          :to="silenceTarget"
+          :disabled="!silenceTarget"
+        >
+          <OSettingRow
+            :label="t('alerts.alertSettings.suppressWhen')"
+            :description="t('alerts.suppressWhen.realtimeHelp')"
+            disabled
+            fill
+            data-test="alert-suppress-when-realtime-row"
+          >
+            <AlertSuppressionEditor :model-value="null" disabled />
+          </OSettingRow>
         </Teleport>
       </div>
     </div>
@@ -401,7 +437,7 @@ import {
   watchEffect,
   type PropType,
 } from "vue";
-import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useQuery } from "@tanstack/vue-query";
 import config from "@/aws-exports";
@@ -413,6 +449,10 @@ import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
+import AlertSuppressionEditor from "@/components/alerts/suppression/AlertSuppressionEditor.vue";
+import { suppressionToWire } from "@/utils/alerts/suppression";
+import { firstFieldError } from "@/lib/forms/Form/fieldError";
+import { shownFieldMeta } from "@/composables/alerts/shownFieldError";
 import AlertDestinationsField from "@/components/alerts/AlertDestinationsField.vue";
 import { useDestinationGuess } from "@/composables/alerts/useDestinationGuess";
 import AlertSentenceRow from "@/components/alerts/AlertSentenceRow.vue";
@@ -456,6 +496,7 @@ export default defineComponent({
     OSettingRow,
     AlertDestinationsField,
     AlertSentenceRow,
+    AlertSuppressionEditor,
     AlertMessageLine,
   },
   props: {
@@ -592,6 +633,42 @@ export default defineComponent({
       void destinationUsage.refetch();
     };
     const pendingPeriodError = fieldError("_ui.pendingPeriod");
+
+    // The rule's schema errors, as its fields would show them now (after Save or a touched field).
+    const shownMeta = form ? shownFieldMeta(form) : null;
+    const suppressionErrors = computed<Record<string, I18nText | undefined>>(() =>
+      Object.fromEntries(
+        Object.entries(shownMeta?.value ?? {})
+          .filter(([path]) => path === "suppression" || path.startsWith("suppression."))
+          .map(([path, meta]) => [path, firstFieldError(meta?.errors)])
+          .filter(([, message]) => !!message)
+          .map(([path, message]) => [path, raw(message as string)]),
+      ),
+    );
+    // A refused save's messages stay while the rule is the one the server judged.
+    const suppressionServer = computed(() => {
+      const state = formContext?.suppressionServer?.value;
+      if (!state) return null;
+      const current = JSON.stringify(suppressionToWire(fv("suppression")) ?? null);
+      return state.rule === current ? state : null;
+    });
+    const suppressionShownErrors = computed<Record<string, I18nText | undefined>>(() => ({
+      ...(suppressionServer.value?.errors ?? {}),
+      ...suppressionErrors.value,
+    }));
+    watch(
+      () => formContext?.suppressionServer?.value,
+      (state) => {
+        if (state && Object.keys(state.errors).length)
+          void formContext?.openSetting?.("suppressWhen");
+      },
+    );
+    const suppressionReferenceProblems = ref(0);
+    const suppressionRowError = computed(() => {
+      const count =
+        Object.keys(suppressionShownErrors.value).length + suppressionReferenceProblems.value;
+      return count ? t("alerts.suppressWhen.fieldsNeedFixing", { count }, count) : undefined;
+    });
 
     // General field get/set — same shape as QueryConfig's `fv`/`setFV`: a
     // reactive snapshot registers the dependency, the synchronous
@@ -1160,6 +1237,13 @@ export default defineComponent({
       silenceHint,
       holdWindowNote,
       notifyLines,
+      suppressionErrors,
+      suppressionShownErrors,
+      suppressionServer,
+      suppressionReferenceProblems,
+      suppressionRowError,
+      fv,
+      setFV,
       destinationDetails,
       refreshDestinations,
       // Field refs for the parent focus manager

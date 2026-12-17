@@ -364,6 +364,8 @@ pub enum AlertError {
     RecoveryOnRealtimeAlert,
     #[error("Realtime alerts cannot suppress repeat notifications")]
     RepeatSuppressionOnRealtimeAlert,
+    #[error("Invalid suppression rule: {0}")]
+    Suppression(config::meta::alerts::suppression::SuppressionError),
     #[error("recovery destinations were set without notify_on_recovery, so nothing would use them")]
     RecoveryDestinationsWithoutRecovery,
     #[error(
@@ -492,6 +494,7 @@ pub async fn save(
     // TODO: Get the folder id
     match db::alerts::alert::set(org_id, alert, create).await {
         Ok(alert) => {
+            forget_rule_hold(&alert).await;
             if name.is_empty() {
                 set_ownership(
                     org_id,
@@ -1202,6 +1205,20 @@ async fn prepare_alert(
     if alert.is_real_time && alert.suppress_repeats {
         return Err(AlertError::RepeatSuppressionOnRealtimeAlert);
     }
+    alert.suppression = alert
+        .suppression
+        .take()
+        .and_then(config::meta::alerts::suppression::SuppressionRule::normalized);
+    if alert.is_real_time && alert.suppression.is_some() {
+        return Err(AlertError::Suppression(
+            config::meta::alerts::suppression::SuppressionError::RealtimeAlert,
+        ));
+    }
+    if !suppression_unchanged(org_id, alert, create).await? {
+        super::suppression::validate(alert)
+            .await
+            .map_err(AlertError::Suppression)?;
+    }
 
     // Multi-level thresholds (alerts_2.md Feature 1). Rejected at write time so
     // an unreachable warning level can never reach the evaluator.
@@ -1518,6 +1535,51 @@ pub fn record_ack_suppressed_run(
     count_suppressed_run(&data.org, module);
 }
 
+/// Whether an update keeps the stored rule as it is, on the same stream type. Such a rule is not
+/// checked again, so a reference deleted since, or a function from a newer build, cannot block
+/// enabling, moving or re-saving the alert; the run reports a rule that no longer evaluates.
+async fn suppression_unchanged(
+    org_id: &str,
+    alert: &Alert,
+    create: bool,
+) -> Result<bool, AlertError> {
+    let (false, Some(_), Some(id)) = (create, alert.suppression.as_ref(), alert.id) else {
+        return Ok(false);
+    };
+    let client = infra::db::get_orm_client_ro().await;
+    Ok(table::alerts::get_by_id(client, org_id, id)
+        .await?
+        .is_some_and(|(_, stored)| {
+            stored.suppression == alert.suppression && stored.stream_type == alert.stream_type
+        }))
+}
+
+/// A save that leaves the alert without a rule forgets the hold its last run recorded, which other
+/// rules read as "not firing" (decision 21). Clearing touches no row that has none.
+async fn forget_rule_hold(alert: &Alert) {
+    if alert.suppression.is_some() {
+        return;
+    }
+    let Some(id) = alert.id else {
+        return;
+    };
+    if let Err(e) = infra::table::alert_states::set_last_suppression(&id.to_string(), None).await {
+        log::warn!("[ALERTS] could not clear the suppression hold of {id}: {e}");
+    }
+}
+
+/// A run the alert's suppression rule kept silent: `Suppressed` with the rule's record, counted.
+pub fn record_rule_suppressed_run(
+    data: &mut config::meta::self_reporting::usage::TriggerData,
+    module: &str,
+    record: &config::meta::alerts::suppression::SuppressionRecord,
+) {
+    data.status = config::meta::self_reporting::usage::RunOutcome::Suppressed;
+    data.suppressed_by = config::utils::json::to_string(record).ok();
+    data.delivery_attempted = Some(false);
+    count_suppressed_run(&data.org, module);
+}
+
 /// Runs the checks [`create`] (given a folder) or [`update`] makes on a copy, writing nothing.
 pub async fn validate_save(
     org_id: &str,
@@ -1790,6 +1852,7 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     let Some(alert) = saved.await? else {
         return Ok(None);
     };
+    forget_rule_hold(&alert).await;
     // After the write, so a refused save leaves them alone, and before the announcement can fail.
     #[cfg(feature = "enterprise")]
     if let (Some(id), Some(old_workflows)) = (alert.id, old_workflows)

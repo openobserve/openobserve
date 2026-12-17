@@ -54,6 +54,8 @@ export interface AlertFormContext {
   thresholdGuide?: ShallowRef<ThresholdGuide | null>;
   /** What the starter sentence still waits for, set while it hides the threshold for a missing pick. */
   conditionWaits?: Ref<I18nText | null>;
+  /** The server's last verdict on the "Suppress When" rule. */
+  suppressionServer?: Ref<SuppressionServerState | null>;
   /** The preview's verdict at the latest window: how many groups would fire now. */
   previewStatus?: ComputedRef<{
     wouldTrigger: boolean;
@@ -61,6 +63,14 @@ export interface AlertFormContext {
     atLeast?: boolean;
     grouped?: boolean;
   } | null>;
+}
+
+/** A save the server refused for the "Suppress When" rule, kept for the rule it judged. */
+export interface SuppressionServerState {
+  /** The rule as sent (JSON of its wire shape); edits after it hide the messages. */
+  rule: string;
+  /** Messages by form path, as `placeSuppressionError` files them. */
+  errors: Record<string, I18nText>;
 }
 
 export const ALERT_FORM_CONTEXT_KEY: InjectionKey<AlertFormContext> = Symbol("alertFormContext");

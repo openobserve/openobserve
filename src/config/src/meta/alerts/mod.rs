@@ -52,6 +52,7 @@ pub mod rca_steering;
 pub mod recovery;
 pub mod state;
 pub mod state_level;
+pub mod suppression;
 pub mod tags;
 
 /// Minimum silence applied to a realtime alert after each notification, even

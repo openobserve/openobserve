@@ -2533,6 +2533,7 @@ export default defineComponent({
       thresholdGuide: shallowRef(null),
       conditionWaits,
       previewStatus: activeEvaluationStatus,
+      suppressionServer: alertForm.suppressionServer,
     });
 
     // An enabled alert checking at least daily should have recent checks; none is then a problem.

@@ -96,6 +96,7 @@ pub mod slack_destination;
 pub mod slack_investigate;
 pub mod slack_publish;
 pub mod slack_view;
+pub mod suppression;
 pub mod templates;
 
 #[async_trait]
@@ -832,7 +833,7 @@ impl QueryConditionExt for QueryCondition {
 }
 
 /// Checks that every stream in the alert SQL exists and allows the alert period.
-async fn check_query_streams(
+pub(crate) async fn check_query_streams(
     org_id: &str,
     stream_type: StreamType,
     sql: &str,
@@ -906,7 +907,7 @@ fn alert_count(resp: config::meta::search::Response) -> Result<(f64, i64), anyho
 }
 
 /// The response with its permissible function errors cleared, or Err if it is still partial. [pure]
-fn complete_response(
+pub(crate) fn complete_response(
     mut resp: config::meta::search::Response,
 ) -> Result<config::meta::search::Response, anyhow::Error> {
     if is_permissable_function_error(&resp.function_error) {

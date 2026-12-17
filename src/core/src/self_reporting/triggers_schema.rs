@@ -43,7 +43,7 @@ pub const REQUIRED_COLUMNS: [&str; 11] = [
 ];
 
 /// `Option` `TriggerData` fields, which a stream lacks until a row set one, as ingest drops nulls.
-pub const OPTIONAL_COLUMNS: [&str; 39] = [
+pub const OPTIONAL_COLUMNS: [&str; 40] = [
     "skipped_alerts_count",
     "error",
     "success_response",
@@ -76,6 +76,7 @@ pub const OPTIONAL_COLUMNS: [&str; 39] = [
     "taken_over_from",
     "delivery_attempted",
     "repeat_suppressed",
+    "suppressed_by",
     "trigger_source",
     "triggered_by",
     "recipient_count",

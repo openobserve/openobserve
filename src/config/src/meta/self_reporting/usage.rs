@@ -402,6 +402,9 @@ pub struct TriggerData {
     /// Set when `suppress_repeats` withheld a notification that repeated the last delivered state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat_suppressed: Option<bool>,
+    /// JSON `SuppressionRecord` of the alert's suppression rule that withheld this run's send.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppressed_by: Option<String>,
     /// "scheduled" or "manual"; None on older rows, which read as scheduled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_source: Option<String>,
@@ -473,6 +476,7 @@ impl Default for TriggerData {
             taken_over_from: None,
             delivery_attempted: None,
             repeat_suppressed: None,
+            suppressed_by: None,
             trigger_source: None,
             triggered_by: None,
             recipient_count: None,
@@ -543,6 +547,7 @@ impl TriggerData {
             taken_over_from: Some(String::new()),
             delivery_attempted: Some(true),
             repeat_suppressed: None,
+            suppressed_by: None,
             trigger_source: Some(String::new()),
             triggered_by: Some(String::new()),
             recipient_count: Some(0),
@@ -2206,6 +2211,7 @@ mod tests {
             taken_over_from: None,
             delivery_attempted: None,
             repeat_suppressed: None,
+            suppressed_by: None,
             trigger_source: None,
             triggered_by: None,
             recipient_count: None,

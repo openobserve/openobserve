@@ -23,6 +23,7 @@ use config::meta::{
             Alert as MetaAlert, AlertSortField as MetaAlertSortField, AlertTypeFilter,
             ListAlertsParams,
         },
+        suppression::SuppressionRule,
     },
     folder::{Folder as MetaFolder, FolderType},
     stream::StreamType as MetaStreamType,
@@ -284,6 +285,7 @@ impl TryFrom<alerts::Model> for MetaAlert {
         alert.warning_destinations = warning_destinations;
         alert.keep_firing_for = value.keep_firing_for_seconds.unwrap_or(0);
         alert.suppress_repeats = value.suppress_repeats.unwrap_or(false);
+        alert.suppression = value.suppression.map(|raw| read_suppression(&id, raw));
 
         Ok(alert)
     }
@@ -699,6 +701,49 @@ pub async fn link_rows_by_ids<C: ConnectionTrait>(
         .into_model::<AlertLinkRow>()
         .all(conn)
         .await?)
+}
+
+/// `(folder_id, row)` for every alert in the org's alert folders among `folder_ids`, in one query.
+pub async fn link_rows_in_folders<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    folder_ids: &[&str],
+) -> Result<Vec<(String, AlertLinkRow)>, errors::Error> {
+    if folder_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = alerts::Entity::find()
+        .select_only()
+        .column(folders::Column::FolderId)
+        .columns([
+            alerts::Column::Id,
+            alerts::Column::Name,
+            alerts::Column::IsRealTime,
+            alerts::Column::Enabled,
+            alerts::Column::CreatesIncident,
+        ])
+        .join(JoinType::InnerJoin, alerts::Relation::Folders.def())
+        .filter(folders::Column::Type.eq::<i16>(folder_type_into_i16(FolderType::Alerts)))
+        .filter(folders::Column::Org.eq(org_id))
+        .filter(folders::Column::FolderId.is_in(folder_ids.iter().copied()))
+        .into_tuple::<(String, String, String, bool, bool, bool)>()
+        .all(conn)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(folder_id, id, name, is_real_time, enabled, creates_incident)| {
+                let row = AlertLinkRow {
+                    id,
+                    name,
+                    is_real_time,
+                    enabled,
+                    creates_incident,
+                };
+                (folder_id, row)
+            },
+        )
+        .collect())
 }
 
 /// Lists every alert in the org as [`AlertSummaryRow`], selecting only the columns it needs.
@@ -1125,6 +1170,14 @@ fn alert_row_key(alert: &alerts::Model) -> String {
     format!("org={} id={}", alert.org, alert.id)
 }
 
+/// Text that is not JSON is kept as a string, so the alert still loads and its runs report it.
+fn read_suppression(id: &Ksuid, raw: String) -> SuppressionRule {
+    serde_json::from_str(&raw).unwrap_or_else(|e| {
+        log::warn!("alert {id} has an unreadable suppression value: {e}");
+        SuppressionRule::Unparsed(serde_json::Value::String(raw))
+    })
+}
+
 /// Lists all alert ORM models.
 async fn list_all_models<C: ConnectionTrait>(
     conn: &C,
@@ -1266,6 +1319,11 @@ fn update_mutable_fields(
     };
     let keep_firing_for_seconds = alert.keep_firing_for;
     let suppress_repeats = alert.suppress_repeats;
+    let suppression = alert
+        .suppression
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
 
     alert_am.name = Set(name);
     alert_am.is_real_time = Set(is_real_time);
@@ -1327,6 +1385,7 @@ fn update_mutable_fields(
     alert_am.warning_destinations = Set(warning_destinations);
     alert_am.keep_firing_for_seconds = Set(Some(keep_firing_for_seconds));
     alert_am.suppress_repeats = Set(Some(suppress_repeats));
+    alert_am.suppression = Set(suppression);
     Ok(())
 }
 
@@ -1410,6 +1469,7 @@ pub(super) mod tests {
             warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
+            suppression: None,
         }
     }
 
@@ -1421,6 +1481,35 @@ pub(super) mod tests {
         assert_eq!(alert.org_id, "myorg");
         assert!(alert.enabled);
         assert!(!alert.creates_incident);
+    }
+
+    #[test]
+    fn suppression_text_round_trips_and_unreadable_text_still_loads() {
+        let id = Ksuid::new(None, None).to_string();
+        let rule = r#"{"conditions":{"match":"any","items":[{"fn":"alert_firing","args":{"alert_id":"a"},"negate":false}]}}"#;
+        let mut model = make_model(&id);
+        model.suppression = Some(rule.to_string());
+        let alert = MetaAlert::try_from(model).unwrap();
+        assert!(alert.suppression.as_ref().unwrap().parsed().is_ok());
+        let mut alert_am: alerts::ActiveModel = make_model(&id).into();
+        update_mutable_fields(&mut alert_am, alert).unwrap();
+        assert_eq!(alert_am.suppression, Set(Some(rule.to_string())));
+
+        for raw in [
+            r#"{"conditions":{"items":[{"fn":"later","args":{}}]}}"#,
+            "not json",
+        ] {
+            let mut model = make_model(&id);
+            model.suppression = Some(raw.to_string());
+            let alert = MetaAlert::try_from(model).unwrap();
+            assert!(alert.suppression.unwrap().parsed().is_err(), "{raw}");
+        }
+        assert!(
+            MetaAlert::try_from(make_model(&id))
+                .unwrap()
+                .suppression
+                .is_none()
+        );
     }
 
     // ── Feature 2: priority & tags storage mapping (PT-2, PT-6) ────────────
@@ -1612,7 +1701,7 @@ pub(super) mod tests {
         use crate::table::{
             alerts::{
                 KvFence, WriteGuard, get_by_id, get_versioned_by_id, intermediate, last_written_us,
-                link_rows_by_ids, list_models, list_names_by_oncall_team,
+                link_rows_by_ids, link_rows_in_folders, list_models, list_names_by_oncall_team,
                 list_slo_burn_window_pairs, update, update_where,
             },
             entity::{alerts, folders, kv_store},
@@ -3130,6 +3219,33 @@ pub(super) mod tests {
             ];
             assert_eq!(seen, want);
             assert!(link_rows_by_ids(&db, ORG, &[]).await.unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn folder_link_rows_cover_only_the_asked_folders_of_this_org() {
+            let db = db_with_folder().await;
+            seed_folder(&db, FOLDER_B_PK, ORG, "second").await;
+            seed_folder(&db, FOLDER_OTHER_ORG_PK, OTHER_ORG, "default").await;
+            let (a, b, theirs) = (alert_id(), alert_id(), alert_id());
+            insert_alert(&db, AlertSpec::plain(&a, "a")).await;
+            insert_alert(&db, AlertSpec::plain(&b, "b").in_folder(ORG, FOLDER_B_PK)).await;
+            let other_org = AlertSpec::plain(&theirs, "theirs");
+            insert_alert(&db, other_org.in_folder(OTHER_ORG, FOLDER_OTHER_ORG_PK)).await;
+
+            let rows = link_rows_in_folders(&db, ORG, &["default", "gone"])
+                .await
+                .unwrap();
+            let seen: Vec<_> = rows
+                .iter()
+                .map(|(f, r)| (f.as_str(), r.id.as_str()))
+                .collect();
+            assert_eq!(seen, [("default", a.as_str())]);
+            assert!(
+                link_rows_in_folders(&db, ORG, &[])
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
     #[test]

@@ -41,6 +41,7 @@ export type AlertSettingId =
   | "warningDestinations"
   | "keepFiring"
   | "suppressRepeats"
+  | "suppressWhen"
   | "oncall"
   | "anomalyRecordOnly"
   | "description"
@@ -81,6 +82,7 @@ export interface AlertTierForm {
   warning_destinations?: unknown[];
   keep_firing_for?: unknown;
   suppress_repeats?: boolean;
+  suppression?: { items?: unknown[]; query?: unknown } | null;
   oncall_team?: unknown;
   pending_period_sec?: unknown;
   logGroupBy?: unknown[];
@@ -136,6 +138,7 @@ export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
   { id: "cooldown", section: "condition", rules: true },
   { id: "keepFiring", section: "condition", rules: true },
   { id: "suppressRepeats", section: "condition", rules: true },
+  { id: "suppressWhen", section: "condition", rules: true },
   { id: "recovery", section: "notify", rules: true },
   { id: "warningDestinations", section: "notify", rules: true },
   { id: "oncall", section: "notify" },
@@ -162,6 +165,7 @@ export type OptionalItemId =
   | "cooldown"
   | "keepFiring"
   | "suppressRepeats"
+  | "suppressWhen"
   | "createsIncident"
   | "recovery"
   | "warningDestinations";
@@ -174,6 +178,7 @@ export const OPTIONAL_CONDITION_ITEMS: readonly OptionalItemId[] = [
   "cooldown",
   "keepFiring",
   "suppressRepeats",
+  "suppressWhen",
 ];
 export const OPTIONAL_NOTIFY_ITEMS: readonly OptionalItemId[] = [
   "createsIncident",
@@ -189,6 +194,7 @@ export const OPTIONAL_ITEM_NAMES: Record<OptionalItemId, I18nKey> = {
   cooldown: "alerts.form.remind.label",
   keepFiring: "alerts.tiers.names.keepFiring",
   suppressRepeats: "alerts.tiers.names.suppressRepeats",
+  suppressWhen: "alerts.tiers.names.suppressWhen",
   createsIncident: "alerts.plain.openIncident",
   recovery: "alerts.tiers.names.recovery",
   warningDestinations: "alerts.tiers.names.warningDestinations",
@@ -255,7 +261,9 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
     case "warningDestinations":
     case "keepFiring":
       return scheduled;
+    // Same build gate as Suppress Repeats: both are enforced only by the enterprise server.
     case "suppressRepeats":
+    case "suppressWhen":
       return scheduled && ctx.suppressRepeatsEnabled;
     case "holdFor":
       return scheduled || ctx.kind === "composite";
@@ -361,6 +369,8 @@ export function tierIsSet(id: AlertSettingId, v: AlertTierValues): boolean {
       return Number(fd.keep_firing_for) > 0;
     case "suppressRepeats":
       return fd.suppress_repeats === true;
+    case "suppressWhen":
+      return (fd.suppression?.items ?? []).length > 0 || !!fd.suppression?.query;
     case "oncall":
       return has(fd.oncall_team);
     case "cooldown":

@@ -1212,6 +1212,7 @@ describe("AddAlert (OForm owner)", () => {
           "warning_destinations",
           "keep_firing_for",
           "suppress_repeats",
+          "suppression",
         ].sort(),
       );
 

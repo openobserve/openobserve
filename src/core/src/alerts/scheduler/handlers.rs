@@ -3556,6 +3556,145 @@ pub(crate) async fn record_last_downtime(org: &str, alert_id: &str, downtime_id:
     }
 }
 
+/// Keeps the alert's recorded hold in step with this run; a failed write only logs. The summary
+/// is what the list shows and what other rules read as "held, so not firing" (decision 21), so a
+/// run that no active rule held clears it, including after the rule was removed or went inactive.
+/// The clear touches no row that has nothing to clear.
+async fn record_rule_summary(
+    alert: &config::meta::alerts::alert::Alert,
+    held: Option<&config::meta::alerts::suppression::SuppressionRecord>,
+    status: &RunOutcome,
+) {
+    let Some(alert_id) = alert.id.as_ref() else {
+        return;
+    };
+    let alert_id = alert_id.to_string();
+    let summary = rule_summary(alert.active_suppression().is_some(), held, status);
+    if let Err(e) = infra::table::alert_states::set_last_suppression(&alert_id, summary).await {
+        log::warn!("[SCHEDULER] could not record the suppression of {alert_id}: {e}");
+    }
+}
+
+/// The summary a run records: only an active rule's hold of a run that ended suppressed.
+fn rule_summary<'a>(
+    rule_active: bool,
+    held: Option<&'a config::meta::alerts::suppression::SuppressionRecord>,
+    status: &RunOutcome,
+) -> Option<&'a str> {
+    held.filter(|_| rule_active && *status == RunOutcome::Suppressed)
+        .map(|record| record.summary.as_str())
+}
+
+type SuppressionCheck = Result<
+    config::meta::alerts::suppression::SuppressionRecord,
+    config::meta::alerts::suppression::SuppressionError,
+>;
+
+/// The alert's rule, checked last and only on a send still due: it may cost a search, the checks
+/// before it cost none.
+async fn check_suppression<T>(
+    trace_id: &str,
+    alert: &config::meta::alerts::alert::Alert,
+    delivers: bool,
+    rows: Option<&[T]>,
+    window: (i64, i64),
+) -> Option<SuppressionCheck> {
+    let stored = alert.active_suppression()?;
+    let send_due = delivers
+        && rows.is_some_and(|rows| {
+            should_notify_rows(rows.is_empty(), alert.query_condition.multi_alert_enabled())
+        });
+    if !send_due {
+        return None;
+    }
+    Some(crate::alerts::suppression::check(trace_id, alert, stored, window).await)
+}
+
+/// The record of a check whose rule holds the run back; an errored check holds nothing.
+fn held_by_rule(
+    checked: Option<&SuppressionCheck>,
+) -> Option<&config::meta::alerts::suppression::SuppressionRecord> {
+    checked
+        .and_then(|checked| checked.as_ref().ok())
+        .filter(|record| record.verdict)
+}
+
+/// Decision 22: whether the incident path delivered this run's notification, so the rule's hold
+/// is released. Without workflows the incident owns the whole send; with them, only a send it
+/// attempted counts.
+fn incident_delivered(
+    incident_handled: bool,
+    has_workflows: bool,
+    notify_attempted: Option<bool>,
+) -> bool {
+    incident_handled && (!has_workflows || notify_attempted == Some(true))
+}
+
+/// Releases a rule hold the incident path overrode by delivering, and reschedules the run as a
+/// delivered one: `Some(opens_silence)` when released.
+fn release_hold_for_incident(
+    alert: &config::meta::alerts::alert::Alert,
+    new_trigger: &mut db::scheduler::Trigger,
+    incident_handled: bool,
+    notify_attempted: Option<bool>,
+    opens_silence: bool,
+) -> Result<Option<bool>, anyhow::Error> {
+    if !incident_delivered(
+        incident_handled,
+        !alert.workflows.is_empty(),
+        notify_attempted,
+    ) {
+        return Ok(None);
+    }
+    new_trigger.next_run_at = alert.trigger_condition.get_next_trigger_time(
+        true,
+        alert.tz_offset,
+        opens_silence,
+        None,
+    )?;
+    if opens_silence {
+        new_trigger.is_silenced = true;
+    }
+    Ok(Some(opens_silence))
+}
+
+/// A run the rule held back: recorded as suppressed with its reason, no destination sent, and no
+/// silence window or delivered level stamped.
+fn mark_held_run(
+    stream: &mut TriggerData,
+    trigger_data: &mut ScheduledTriggerData,
+    record: &config::meta::alerts::suppression::SuppressionRecord,
+    incident_handled: bool,
+    period_end_time: Option<i64>,
+) {
+    let incident_attempted = stream.delivery_attempted;
+    crate::alerts::alert::record_rule_suppressed_run(stream, "alerts", record);
+    if incident_handled {
+        stream.delivery_attempted = incident_attempted;
+    }
+    trigger_data.notified_destinations.clear();
+    trigger_data.period_end_time = period_end_time;
+}
+
+/// A failed check holds nothing back: the run notifies, and its record says why the rule did not
+/// apply.
+fn note_suppression_error(
+    trace_id: &str,
+    alert: &config::meta::alerts::alert::Alert,
+    checked: Option<&SuppressionCheck>,
+    stream: &mut TriggerData,
+) {
+    let Some(Err(e)) = checked else {
+        return;
+    };
+    log::warn!(
+        "[SCHEDULER trace_id {trace_id}] suppression check failed for {}/{}, notified anyway: {e}",
+        alert.org_id,
+        alert.name
+    );
+    stream.error = crate::alerts::suppression::with_suppression_error(stream.error.take(), e);
+}
+
 /// An ended one-time row is off the live path, but the mute it recorded can still hold a page open.
 #[cfg(feature = "enterprise")]
 fn mute_may_linger(rows: &[config::meta::downtimes::Downtime]) -> bool {
@@ -4372,10 +4511,20 @@ async fn handle_alert_triggers(
         }
         (None, None) => level_delivery,
     };
+    let suppression = check_suppression(
+        &scheduler_trace_id,
+        &alert,
+        delivery.should_deliver(),
+        trigger_results.data.as_deref(),
+        (start_time, trigger_results.end_time),
+    )
+    .await;
+    // Withholds only the destination send; incidents and paging run as for a delivering run.
+    let mut rule_suppressed = held_by_rule(suppression.as_ref());
     // D6: a suppressed run starts no silence window, so the first run after the window delivers.
     if starts_silence_window(
         trigger_results.data.is_some(),
-        delivery.withheld(),
+        delivery.withheld() || rule_suppressed.is_some(),
         alert.trigger_condition.silence,
         evaluates_through_silence,
     ) {
@@ -4635,6 +4784,24 @@ async fn handle_alert_triggers(
         trigger_data_stream.start_time = alert_start_time;
         trigger_data_stream.end_time = alert_end_time;
 
+        if rule_suppressed.is_some()
+            && let Some(silenced) = release_hold_for_incident(
+                &alert,
+                &mut new_trigger,
+                incident_handled_notification,
+                trigger_data_stream.delivery_attempted,
+                starts_silence_window(
+                    condition_matched,
+                    delivery.withheld(),
+                    alert.trigger_condition.silence,
+                    evaluates_through_silence,
+                ),
+            )?
+        {
+            rule_suppressed = None;
+            should_store_last_end_time &= !silenced;
+            trigger_data_stream.next_run_at = new_trigger.next_run_at;
+        }
         if !should_dispatch_after_incident(
             incident_handled_notification,
             !alert.workflows.is_empty(),
@@ -4648,6 +4815,16 @@ async fn handle_alert_triggers(
             } else {
                 None
             };
+            new_trigger.data = json::to_string(&trigger_data).unwrap();
+            db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
+        } else if let Some(record) = rule_suppressed {
+            mark_held_run(
+                &mut trigger_data_stream,
+                &mut trigger_data,
+                record,
+                incident_handled_notification,
+                should_store_last_end_time.then_some(trigger_results.end_time),
+            );
             new_trigger.data = json::to_string(&trigger_data).unwrap();
             db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
         } else if !incident_handled_notification
@@ -4680,6 +4857,12 @@ async fn handle_alert_triggers(
                 // full interval later with the firing silently unpaged.
                 trigger_data_stream.status = RunOutcome::Error;
                 trigger_data_stream.error = Some(dispatch.errors.join("; "));
+                note_suppression_error(
+                    &scheduler_trace_id,
+                    &alert,
+                    suppression.as_ref(),
+                    &mut trigger_data_stream,
+                );
                 log::error!(
                     "[SCHEDULER trace_id {scheduler_trace_id}] alert {}/{}: per-group state \
                      unavailable, nothing dispatched; retrying",
@@ -5054,6 +5237,12 @@ async fn handle_alert_triggers(
         trigger_data_stream.end_time = trigger_results.end_time;
     }
 
+    note_suppression_error(
+        &scheduler_trace_id,
+        &alert,
+        suppression.as_ref(),
+        &mut trigger_data_stream,
+    );
     // Persist durable run state BEFORE the lossy stream publish (Part IV of
     // alerts.md). `alert.id` is the ksuid the state rows are keyed on.
     //
@@ -5079,6 +5268,7 @@ async fn handle_alert_triggers(
         )
         .await;
     }
+    record_rule_summary(&alert, rule_suppressed, &trigger_data_stream.status).await;
     // A partial mute names its downtime in history, but the alert still fired, so no Muted chip.
     #[cfg(feature = "enterprise")]
     if let (Some(alert_id), Some(downtime_id), RunOutcome::Suppressed) = (
@@ -10071,6 +10261,162 @@ mod tests {
                 .await
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_run_whose_notification_the_incident_delivered_is_not_held_by_the_rule() {
+        // (incident handled, has workflows, incident attempted a send) -> released
+        assert!(incident_delivered(true, false, Some(false)));
+        assert!(incident_delivered(true, false, None));
+        assert!(incident_delivered(true, true, Some(true)));
+        assert!(!incident_delivered(true, true, Some(false)));
+        assert!(!incident_delivered(false, false, Some(true)));
+
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.trigger_condition.frequency = 60;
+        alert.trigger_condition.silence = 30;
+        let mut trigger = db::scheduler::Trigger::default();
+        assert_eq!(
+            release_hold_for_incident(&alert, &mut trigger, false, Some(true), true).unwrap(),
+            None
+        );
+        assert_eq!(
+            trigger.next_run_at, 0,
+            "a kept hold leaves the schedule alone"
+        );
+        // Released: the run takes the silence window a delivered run takes.
+        assert_eq!(
+            release_hold_for_incident(&alert, &mut trigger, true, Some(true), true).unwrap(),
+            Some(true)
+        );
+        assert!(trigger.is_silenced);
+        let silenced_until = trigger.next_run_at;
+        let mut plain = db::scheduler::Trigger::default();
+        release_hold_for_incident(&alert, &mut plain, true, Some(true), false).unwrap();
+        assert!(!plain.is_silenced);
+        assert!(silenced_until > plain.next_run_at);
+    }
+
+    #[test]
+    fn a_held_run_is_recorded_suppressed_with_its_reason() {
+        use config::meta::alerts::suppression::{Combine, QueryRecord, SuppressionRecord};
+        let record = SuppressionRecord {
+            summary: "Suppressed: Alert is firing: db".into(),
+            conditions: Vec::new(),
+            query: QueryRecord::default(),
+            combine: Combine::Or,
+            verdict: true,
+            error: None,
+        };
+        assert_eq!(held_by_rule(Some(&Ok(record.clone()))), Some(&record));
+        let not_held = SuppressionRecord {
+            verdict: false,
+            ..record.clone()
+        };
+        assert_eq!(held_by_rule(Some(&Ok(not_held))), None);
+        let mut stream = TriggerData::default();
+        let mut data = ScheduledTriggerData {
+            notified_destinations: vec!["slack".into()],
+            ..Default::default()
+        };
+        stream.delivery_attempted = Some(true);
+        mark_held_run(&mut stream, &mut data, &record, true, Some(7));
+        assert_eq!(stream.status, RunOutcome::Suppressed);
+        assert!(
+            stream
+                .suppressed_by
+                .as_deref()
+                .unwrap()
+                .contains("Alert is firing: db")
+        );
+        // The incident's own send is still reported; destinations were not sent to.
+        assert_eq!(stream.delivery_attempted, Some(true));
+        assert!(data.notified_destinations.is_empty());
+        assert_eq!(data.period_end_time, Some(7));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_rule_holds_nothing_and_the_run_records_why() {
+        use config::meta::alerts::suppression::{SuppressionError, SuppressionRule};
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.name = "a".into();
+        alert.suppression = Some(
+            config::utils::json::from_str::<SuppressionRule>(
+                r#"{"conditions":{"items":[{"fn":"from_a_newer_build","args":{}}]}}"#,
+            )
+            .unwrap(),
+        );
+        let rows = [1];
+        let checked = check_suppression("t", &alert, true, Some(&rows[..]), (0, 1)).await;
+        if !cfg!(feature = "enterprise") {
+            assert!(checked.is_none(), "only enterprise evaluates rules");
+            return;
+        }
+        assert!(matches!(
+            checked,
+            Some(Err(SuppressionError::UnknownFunction(_)))
+        ));
+        assert_eq!(
+            held_by_rule(checked.as_ref()),
+            None,
+            "the run still notifies"
+        );
+        let mut stream = TriggerData {
+            error: Some("webhook down".into()),
+            ..Default::default()
+        };
+        note_suppression_error("t", &alert, checked.as_ref(), &mut stream);
+        assert_eq!(
+            stream.error.as_deref(),
+            Some(
+                "webhook down; suppression: UnknownFunction: unknown suppression function 'from_a_newer_build'"
+            )
+        );
+        // A send that is not due never runs the check.
+        assert!(
+            check_suppression("t", &alert, false, Some(&rows[..]), (0, 1))
+                .await
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_run_no_active_rule_held_clears_the_recorded_hold() {
+        use config::meta::alerts::suppression::{Combine, QueryRecord, SuppressionRecord};
+        let record = SuppressionRecord {
+            summary: "Suppressed: Query returned 2+ rows".into(),
+            conditions: Vec::new(),
+            query: QueryRecord::default(),
+            combine: Combine::Or,
+            verdict: true,
+            error: None,
+        };
+        let held = Some(&record);
+        assert_eq!(
+            rule_summary(true, held, &RunOutcome::Suppressed),
+            Some("Suppressed: Query returned 2+ rows")
+        );
+        // Released for the incident (decision 22): the run ends firing, so nothing is recorded.
+        assert_eq!(rule_summary(true, held, &RunOutcome::Firing), None);
+        // The rule was removed or went inactive: the old hold is cleared, never kept.
+        assert_eq!(rule_summary(false, held, &RunOutcome::Suppressed), None);
+        assert_eq!(rule_summary(false, None, &RunOutcome::Firing), None);
+    }
+
+    #[test]
+    fn an_errored_check_is_noted_on_the_record() {
+        use config::meta::alerts::suppression::SuppressionError;
+        let alert = config::meta::alerts::alert::Alert::default();
+        let failed: SuppressionCheck = Err(SuppressionError::Query("search timed out".into()));
+        let mut stream = TriggerData::default();
+        note_suppression_error("t", &alert, Some(&failed), &mut stream);
+        assert_eq!(
+            stream.error.as_deref(),
+            Some("suppression: Query: search timed out")
+        );
+        let mut clean = TriggerData::default();
+        note_suppression_error("t", &alert, None, &mut clean);
+        assert_eq!(clean.error, None);
     }
 
     #[test]

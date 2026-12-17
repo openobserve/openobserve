@@ -65,6 +65,22 @@ pub fn group_by_columns(query: &str) -> Vec<String> {
         .collect()
 }
 
+/// One SELECT that aggregates with no GROUP BY or HAVING, so it always returns exactly one row.
+pub fn is_bare_aggregate_query(query: &str) -> bool {
+    let Ok(ast) = Parser::parse_sql(&GenericDialect {}, query) else {
+        return false;
+    };
+    let [Statement::Query(query)] = ast.as_slice() else {
+        return false;
+    };
+    let SetExpr::Select(select) = query.body.as_ref() else {
+        return false;
+    };
+    !has_group_by(query)
+        && select.having.is_none()
+        && select.projection.iter().any(is_aggregate_item)
+}
+
 fn result_column(key: &Expr, projection: &[SelectItem]) -> Option<String> {
     if let Some(position) = ordinal(key) {
         return projected_column(projection.get(position.checked_sub(1)?)?);
@@ -134,6 +150,22 @@ fn is_time_bucket(expr: &Expr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bare_aggregate_queries_always_return_one_row() {
+        for (sql, want) in [
+            ("SELECT count(*) FROM t WHERE a = 1", true),
+            ("SELECT round(avg(x)) AS m FROM t", true),
+            ("SELECT count(*) FROM t GROUP BY a", false),
+            ("SELECT count(*) AS c FROM t HAVING count(*) > 0", false),
+            ("SELECT a FROM t", false),
+            ("SELECT 1 FROM t", false),
+            ("SELECT count(*) FROM t; SELECT 1", false),
+            ("not sql", false),
+        ] {
+            assert_eq!(is_bare_aggregate_query(sql), want, "{sql}");
+        }
+    }
 
     #[test]
     fn detects_group_by_clause() {

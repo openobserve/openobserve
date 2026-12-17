@@ -1871,6 +1871,12 @@ export const BADGE_GROUPS = {
         icon: "schedule",
         labelKey: "components.badge.alertState.pending",
       },
+      // Matched but withheld by a downtime or a suppression rule; quiet like "Firing · muted".
+      suppressed: {
+        variant: "default-soft",
+        icon: "notifications-paused",
+        labelKey: "components.badge.alertState.suppressed",
+      },
 
       // ── acknowledged: someone owns a firing; blue keeps it apart from firing red and muted amber ──
       acknowledged: {

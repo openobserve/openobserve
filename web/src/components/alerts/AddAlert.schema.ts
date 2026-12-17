@@ -43,6 +43,8 @@ import {
 } from "./steps/QueryConfig.schema";
 import { createAlertSettingsSchema } from "./steps/AlertSettings.schema";
 import { validateExpression } from "./composite/expression";
+import { suppressionIssues } from "@/utils/alerts/suppression";
+import type { TranslateFn } from "@/types/i18n";
 
 // Topbar messages are i18n-driven, resolved via the injected `t`:
 //   name required      → alerts.nameRequired
@@ -165,6 +167,7 @@ export const makeAddAlertSchema = (t: Translator) =>
       row_template: z.string().optional(),
       row_template_type: z.string().optional(),
       runbook_url: z.string().nullable().optional(),
+      suppression: z.looseObject({}).nullable().optional(),
       // Required by the composed queryConfigSchema; QueryConfig keeps it fresh.
       _meta: z.looseObject({}).optional(),
     })
@@ -302,6 +305,12 @@ export const makeAddAlertSchema = (t: Translator) =>
       // AlertSettings rules. Period is enforced ≥ 1 for scheduled only; realtime
       // keeps period rule-free (createAlertSettingsSchema toggles it). silence ≥ 0
       // applies in both non-anomaly modes.
+      if (mode === "false") {
+        for (const issue of suppressionIssues(val.suppression, t as unknown as TranslateFn)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: issue.path, message: issue.message });
+        }
+      }
+
       const isRealTime = mode === "true";
       const as = createAlertSettingsSchema(t, isRealTime).safeParse(val);
       if (!as.success) {

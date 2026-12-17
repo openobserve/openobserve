@@ -1432,7 +1432,7 @@ pub static ALERT_RUNS_SUPPRESSED_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     IntCounterVec::new(
         Opts::new(
             "alert_runs_suppressed_total",
-            "Total number of runs whose notification a downtime suppressed",
+            "Total number of runs whose notification a downtime, an ack or a suppression rule withheld",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),

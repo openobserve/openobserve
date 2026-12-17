@@ -62,6 +62,9 @@ pub struct Model {
     /// Group rows only: the group's label map as serialized JSON.
     #[sea_orm(column_type = "Text", nullable)]
     pub group_label_set: Option<String>,
+    /// Rollup row only: summary of the suppression rule that withheld the latest firing run.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub last_suppression: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

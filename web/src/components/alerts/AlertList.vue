@@ -1,4 +1,4 @@
-﻿<!-- Copyright 2026 OpenObserve Inc.
+<!-- Copyright 2026 OpenObserve Inc.
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU Affero General Public License as published by
@@ -322,6 +322,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :data-test="`alert-list-${row.name}-autoresolve-chip`"
                     @open="alertAutoResolve.open(row)"
                   />
+                  <AlertListSuppressionChip
+                    :has-rule="row.has_suppression === true"
+                    :suppression="row.suppression"
+                    :name-of="suppressionNameOf"
+                    :data-test="`alert-list-${row.name}-suppression-chip`"
+                  />
                   <template v-if="row.alert_type === 'Composite'">
                     <OTag
                       variant="warning-soft"
@@ -601,6 +607,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :data-test="`alert-list-${row.name}-last-outcome`"
                     />
                   </router-link>
+                </OTooltip>
+                <OTooltip
+                  v-else-if="showRunOutcome(row) && isRuleSuppressed(row)"
+                  :content="runOutcomeTooltip(row)"
+                >
+                  <OTag
+                    variant="default-soft"
+                    icon="notifications-paused"
+                    size="sm"
+                    :label="t('alerts.suppressWhen.list.firingSuppressed')"
+                    :data-test="`alert-list-${row.name}-last-outcome`"
+                  />
                 </OTooltip>
                 <OTooltip v-else-if="isAckedFiring(row)" :content="runOutcomeTooltip(row)">
                   <OTag
@@ -1589,6 +1607,8 @@ import AckChip from "./AckChip.vue";
 import AlertAutoResolveDrawer from "./AlertAutoResolveDrawer.vue";
 import AlertListAutoResolveAction from "./AlertListAutoResolveAction.vue";
 import AlertListAutoResolveChip from "./AlertListAutoResolveChip.vue";
+import AlertListSuppressionChip from "./AlertListSuppressionChip.vue";
+import { summaryReason } from "@/utils/alerts/suppression";
 import { useAlertListAutoResolve } from "./useAlertListAutoResolve";
 import AlertMuteUntilDialog from "./AlertMuteUntilDialog.vue";
 import {
@@ -1725,6 +1745,7 @@ export default defineComponent({
     AlertAutoResolveDrawer,
     AlertListAutoResolveAction,
     AlertListAutoResolveChip,
+    AlertListSuppressionChip,
     AlertMuteUntilDialog,
     MuteMenuItems,
     RowMuteMenu,
@@ -2169,7 +2190,37 @@ export default defineComponent({
 
     // Never present the outcome as live state: it is the result of the LAST
     // evaluation, so it is always qualified with when that ran.
+    // Alert and folder names this folder's rows know, for the suppression chip's rule text.
+    const suppressionNames = computed(() => {
+      const names = new Map<string, string>();
+      for (const row of allAlerts.value ?? []) {
+        if (row?.alert_id && row?.name) names.set(row.alert_id, row.name);
+        if (row?.folder_name?.id && row?.folder_name?.name)
+          names.set(row.folder_name.id, row.folder_name.name);
+      }
+      return names;
+    });
+    const suppressionNameOf = (id: string) => suppressionNames.value.get(id);
+
+    // The stored outcome of a run the rule held back stays "firing"; the summary marks it.
+    const isRuleSuppressed = (row: any): boolean => !!row?.suppression_summary;
+
     const runOutcomeTooltip = (row: any) => {
+      if (isRuleSuppressed(row)) {
+        const reason = raw(summaryReason(row.suppression_summary));
+        return row.last_outcome_at
+          ? t("alerts.suppressWhen.list.suppressedAt", {
+              time: raw(
+                formatTimestampInTimezoneOrLocal(
+                  row.last_outcome_at,
+                  "HH:mm",
+                  store.state.timezone,
+                ),
+              ),
+              reason,
+            })
+          : t("alerts.suppressWhen.list.suppressed", { reason });
+      }
       const at = row?.last_outcome_at
         ? formatTimestampInTimezoneOrLocal(
             row.last_outcome_at,
@@ -3159,6 +3210,10 @@ export default defineComponent({
             // This is the LAST RUN outcome, not a live firing flag — always
             // paired with last_outcome_at so the UI can say "as of <time>".
             last_outcome: data.last_outcome ?? null,
+            // Read-only, from the list response: the alert's "Suppress When" rule, and why its last run was withheld.
+            has_suppression: data.has_suppression === true,
+            suppression_summary: data.suppression_summary ?? null,
+            suppression: data.suppression ?? null,
             // Configured priority & tags (Feature 2). Must be carried
             // explicitly: this mapping builds the row object field by field,
             // so anything not listed here is invisible to the table no matter
@@ -5500,6 +5555,7 @@ export default defineComponent({
       alertDoor,
       alertRca,
       alertAutoResolve,
+      suppressionNameOf,
       toBeClonedID,
       assistantGlyph,
       downtimesEnabled,
@@ -5636,6 +5692,7 @@ export default defineComponent({
       extendUntilOpen,
       extendUntilRow,
       runOutcomeTooltip,
+      isRuleSuppressed,
       toggleAlertState,
       templates,
       routeTo,

@@ -101,6 +101,7 @@ const ALERT_ID_LITERALS: &[&str] = &[
     "incidents",
     "move",
     "rca_runs",
+    "suppression",
     "tags",
 ];
 /// Router literals that axum hands to their own routes instead of the `{pipeline_id}` slot.
