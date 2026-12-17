@@ -448,6 +448,15 @@ pub async fn watch_pattern_associations() -> Result<(), anyhow::Error> {
                 degrade_unsupported_policies(org, stream, stype, &mut updates.add);
 
                 let mgr = get_pattern_manager().await?;
+                // The pattern event may arrive later, and its insert never rebuilds this block.
+                for item in updates.add.iter() {
+                    if let Err(e) = ensure_pattern_loaded(mgr, org, &item.pattern_id).await {
+                        log::error!(
+                            "[SDR] could not load pattern {} for association {org}/{stype}/{stream}: {e}",
+                            item.pattern_id
+                        );
+                    }
+                }
                 mgr.update_associations(org, stype, stream, updates.remove, updates.add)?;
                 invalidate_public_dashboards(org).await;
             }
