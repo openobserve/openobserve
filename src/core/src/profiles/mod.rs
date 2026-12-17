@@ -2071,9 +2071,6 @@ mod tests {
     #[tokio::test]
     async fn too_long_stream_key_is_an_invalid_argument() {
         let name = "p".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
-        let bounded =
-            infra::file_list::stream_key_violation("test_org_id", StreamType::Profiles, &name)
-                .is_some();
         let result = handle_otlp_request(
             "test_org_id",
             ExportProfilesServiceRequest::default(),
@@ -2082,11 +2079,10 @@ mod tests {
             IngestUser::from_user_email("a@a.com"),
         )
         .await;
-        let rejected = matches!(
+        assert!(matches!(
             &result,
             Err(ProfilesExportError::InvalidArgument(msg)) if msg.starts_with("Stream name too long")
-        );
-        assert_eq!(rejected, bounded);
+        ));
     }
 
     #[test]

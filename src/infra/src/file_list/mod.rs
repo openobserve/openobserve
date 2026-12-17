@@ -40,9 +40,10 @@ pub mod sqlite;
 
 const STREAM_SCAN_WINDOW_MICROS: i64 = 3600 * 1_000_000;
 const STREAMS_PER_QUERY: usize = 1000;
-/// Longest org id the PostgreSQL file_list and schema_history `org` columns hold.
+/// Longest org id; enforced on every meta store so a deployment can move to PostgreSQL's columns.
 pub const ORG_ID_MAX_LEN: usize = 100;
-/// Longest `{org}/{stream_type}/{stream}` key the PostgreSQL file_list `stream` columns hold.
+/// Longest `{org}/{stream_type}/{stream}` key; enforced on every meta store like
+/// [`ORG_ID_MAX_LEN`].
 pub const STREAM_KEY_MAX_LEN: usize = 256;
 
 static CLIENT: Lazy<Box<dyn FileList>> = Lazy::new(connect_default);
@@ -79,26 +80,11 @@ pub fn stream_key_violation(
     stream_type: StreamType,
     stream_name: &str,
 ) -> Option<String> {
-    if !file_list_keys_bounded() {
-        return None;
-    }
     stream_key_length_violation(org_id, stream_type, stream_name)
-}
-
-/// The longest `org/type/name` key the meta store accepts; 0 when it sets no limit.
-pub fn stream_key_max_len() -> usize {
-    if file_list_keys_bounded() {
-        STREAM_KEY_MAX_LEN
-    } else {
-        0
-    }
 }
 
 /// Why an org id cannot be stored in the file_list `org` columns, if it cannot.
 pub fn org_id_violation(org_id: &str) -> Option<String> {
-    if !file_list_keys_bounded() {
-        return None;
-    }
     org_id_length_violation(org_id)
 }
 
@@ -937,11 +923,6 @@ fn validate_time_range(time_range: (i64, i64)) -> Result<()> {
     Ok(())
 }
 
-fn file_list_keys_bounded() -> bool {
-    // only the PostgreSQL backend bounds these columns; Nats keeps file_list in SQLite
-    MetaStore::from(get_config().common.meta_store.as_str()) == MetaStore::PostgreSQL
-}
-
 // VARCHAR(n) counts characters, not bytes
 fn org_id_length_violation(org_id: &str) -> Option<String> {
     let org_len = org_id.chars().count();
@@ -1238,19 +1219,14 @@ mod tests {
         );
     }
 
-    /// CI runs this under both meta stores; only PostgreSQL bounds the file_list key.
+    /// The default test meta store is SQLite, which must enforce the same limits as PostgreSQL.
     #[test]
-    fn test_stream_key_violation_follows_meta_store() {
+    fn test_stream_key_violation_holds_on_every_meta_store() {
         let over = "s".repeat(STREAM_KEY_MAX_LEN);
-        let bounded =
-            MetaStore::from(get_config().common.meta_store.as_str()) == MetaStore::PostgreSQL;
-        assert_eq!(
-            stream_key_violation("org", StreamType::Logs, &over).is_some(),
-            bounded
-        );
+        assert!(stream_key_violation("org", StreamType::Logs, &over).is_some());
         assert!(stream_key_violation("org", StreamType::Logs, "s").is_none());
         let long_org = "o".repeat(ORG_ID_MAX_LEN + 1);
-        assert_eq!(org_id_violation(&long_org).is_some(), bounded);
+        assert!(org_id_violation(&long_org).is_some());
         assert!(org_id_violation("org").is_none());
     }
 

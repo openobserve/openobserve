@@ -3926,19 +3926,11 @@ mod tests {
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
     async fn test_too_long_stream_key_is_rejected_on_entry() {
-        use config::meta::stream::StreamType;
         use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 
         let org_id = "test_org_id";
         let long_name = "t".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
-        let bounded =
-            infra::file_list::stream_key_violation(org_id, StreamType::Traces, &long_name)
-                .is_some();
-        let expected = if bounded {
-            axum::http::StatusCode::BAD_REQUEST
-        } else {
-            axum::http::StatusCode::OK
-        };
+        let expected = axum::http::StatusCode::BAD_REQUEST;
 
         let resp = super::handle_otlp_request(
             org_id,
@@ -3974,9 +3966,6 @@ mod tests {
 
         let org_id = "test_org_id";
         let long_name = "t".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
-        let bounded =
-            infra::file_list::stream_key_violation(org_id, StreamType::Traces, &long_name)
-                .is_some();
         let now = config::utils::time::now_micros();
         let span = json!({
             "_timestamp": now,
@@ -4004,21 +3993,14 @@ mod tests {
         .await
         .unwrap();
 
-        if bounded {
-            assert_eq!(partial_success.rejected_spans, 2);
-            assert!(
-                partial_success
-                    .error_message
-                    .starts_with("Stream name too long")
-            );
-        } else {
-            assert_eq!(partial_success.rejected_spans, 0);
-        }
-        assert!(infra::schema::exists(org_id, StreamType::Traces, "test_traces_key_len_ok").await);
-        assert_eq!(
-            infra::schema::exists(org_id, StreamType::Traces, &long_name).await,
-            !bounded
+        assert_eq!(partial_success.rejected_spans, 2);
+        assert!(
+            partial_success
+                .error_message
+                .starts_with("Stream name too long")
         );
+        assert!(infra::schema::exists(org_id, StreamType::Traces, "test_traces_key_len_ok").await);
+        assert!(!infra::schema::exists(org_id, StreamType::Traces, &long_name).await);
     }
 
     async fn ingest_and_read_service_names(
