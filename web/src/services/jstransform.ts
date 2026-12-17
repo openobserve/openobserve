@@ -15,8 +15,11 @@
 
 import http from "./http";
 import analytics from "./product_analytics";
-import { pathSegment } from "@/utils/url/pathSegment";
 import { TestFunctionPayload } from "@/ts/interfaces/function";
+
+// Only the characters that would end or split the path: the permission check reads the raw path, so any
+// other encoding would stop it matching the stored function name.
+const nameSegment = (name: string) => name.replace(/[/?#%]/g, encodeURIComponent);
 
 const jstransform = {
   list: (
@@ -40,18 +43,18 @@ const jstransform = {
       });
   },
   getAssociatedPipelines: (org_identifier: string, name: string) => {
-    return http().get(`/api/${org_identifier}/functions/${pathSegment(name)}`);
+    return http().get(`/api/${org_identifier}/functions/${nameSegment(name)}`);
   },
   update: (org_identifier: string, data: any) => {
     return http()
-      .put(`/api/${org_identifier}/functions/${pathSegment(data.name)}`, data)
+      .put(`/api/${org_identifier}/functions/${nameSegment(data.name)}`, data)
       .then((res) => {
         analytics.track("function_updated");
         return res;
       });
   },
   delete: (org_identifier: string, transform_name: string, force?: boolean) => {
-    const url = `/api/${org_identifier}/functions/${pathSegment(transform_name)}`;
+    const url = `/api/${org_identifier}/functions/${nameSegment(transform_name)}`;
     const config = force ? { params: { force: true } } : {};
     return http()
       .delete(url, config)
@@ -76,7 +79,7 @@ const jstransform = {
     data: any,
   ) => {
     return http().put(
-      `/api/${org_identifier}/${stream_name}/functions/${pathSegment(data.name)}?type=${stream_type}`,
+      `/api/${org_identifier}/${stream_name}/functions/${nameSegment(data.name)}?type=${stream_type}`,
       data,
     );
   },
@@ -87,7 +90,7 @@ const jstransform = {
     transform_name: string,
   ) => {
     return http().delete(
-      `/api/${org_identifier}/${stream_name}/functions/${pathSegment(transform_name)}?type=${stream_type}`,
+      `/api/${org_identifier}/${stream_name}/functions/${nameSegment(transform_name)}?type=${stream_type}`,
     );
   },
   stream_function: (org_identifier: string, stream_name: string, stream_type: string) => {
@@ -103,7 +106,7 @@ const jstransform = {
     data: any,
   ) => {
     return http().put(
-      `/api/${org_identifier}/streams/${stream_name}/functions/${pathSegment(function_name)}?type=${stream_type}`,
+      `/api/${org_identifier}/streams/${stream_name}/functions/${nameSegment(function_name)}?type=${stream_type}`,
       data,
     );
   },
@@ -114,7 +117,7 @@ const jstransform = {
     function_name: string,
   ) => {
     return http().delete(
-      `/api/${org_identifier}/streams/${stream_name}/functions/${pathSegment(function_name)}?type=${stream_type}`,
+      `/api/${org_identifier}/streams/${stream_name}/functions/${nameSegment(function_name)}?type=${stream_type}`,
     );
   },
   create_enrichment_table: (

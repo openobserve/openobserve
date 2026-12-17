@@ -54,6 +54,7 @@ const FN_IN_USE: &str =
 const FN_NAME_MAX_LEN: usize = 256;
 /// Static routes under `/functions/` that would shadow a function of the same name.
 const FN_RESERVED_NAMES: [&str; 2] = ["bulk", "test"];
+const FN_NAME_RULE: &str = "Function name must start with a letter or underscore and use only letters, numbers and underscores";
 
 pub enum FunctionDeleteError {
     NotFound,
@@ -593,8 +594,14 @@ fn fn_name_refusal(name: &str) -> Option<String> {
     if name.is_empty() {
         return Some("Function name cannot be empty".to_string());
     }
-    if name.contains('/') {
-        return Some("Function name cannot contain '/'".to_string());
+    // The UI's rule: the permission check reads the raw URL path, so other characters can miss the
+    // grant.
+    let mut chars = name.chars();
+    let starts_well = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if !starts_well || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Some(FN_NAME_RULE.to_string());
     }
     if FN_RESERVED_NAMES.contains(&name) {
         return Some(format!("Function name '{name}' is reserved"));
@@ -933,15 +940,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_name_its_own_url_cannot_reach_is_refused_and_not_stored() {
+    async fn a_name_its_own_url_or_query_cannot_use_is_refused_and_not_stored() {
         use http_body_util::BodyExt;
 
         let org = "fn_bad_name_org";
         infra::db::create_table().await.unwrap();
         let too_long = "f".repeat(257);
         let cases = [
-            ("trav/../victim", "Function name cannot contain '/'"),
-            ("del/me2", "Function name cannot contain '/'"),
+            ("trav/../victim", FN_NAME_RULE),
+            ("del/me2", FN_NAME_RULE),
+            ("a@b", FN_NAME_RULE),
+            ("my-func", FN_NAME_RULE),
+            ("..", FN_NAME_RULE),
+            ("1fn", FN_NAME_RULE),
             ("bulk", "Function name 'bulk' is reserved"),
             ("test", "Function name 'test' is reserved"),
             (

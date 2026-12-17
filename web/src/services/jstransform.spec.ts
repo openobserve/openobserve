@@ -714,12 +714,20 @@ describe("jstransform service", () => {
       );
     });
 
-    it("sends a dot-only name as an inert name, not a path step", async () => {
+    it("encodes the characters that would end or split the path", async () => {
       mockHttpInstance.delete.mockResolvedValue({ data: {} });
 
-      await jstransform.delete("default", "..");
+      await jstransform.delete("default", "a?b#c%d");
 
-      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe("/api/default/functions/%252E%252E");
+      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe("/api/default/functions/a%3Fb%23c%25d");
+    });
+
+    it("keeps other characters literal, as the permission check reads the raw path", async () => {
+      mockHttpInstance.delete.mockResolvedValue({ data: {} });
+
+      await jstransform.delete("default", "a@b:c+d");
+
+      expect(mockHttpInstance.delete.mock.calls[0][0]).toBe("/api/default/functions/a@b:c+d");
     });
 
     it("encodes the name filter of the list query", async () => {
