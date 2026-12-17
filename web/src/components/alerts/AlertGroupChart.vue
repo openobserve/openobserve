@@ -271,6 +271,12 @@ const buildChart = async () => {
   const groupCols: string[] = (agg?.group_by || []).filter((f: string) => f && f.trim() !== "");
   const composite = groupCols.length > 1 ? withCompositeGroupLabel(chartQuery, groupCols) : null;
   if (composite) chartQuery = composite;
+  // With no LIMIT the server keeps an arbitrary 1,000 rows, so ask for every point the chart can draw.
+  if (period > 0) {
+    const points = Math.ceil(RANGE_MS[range.value] / (period * 60_000)) + 2;
+    const lines = groupCols.length ? (store.state.zoConfig?.max_dashboard_series ?? 100) : 1;
+    chartQuery += ` ORDER BY zo_sql_key DESC LIMIT ${points * lines}`;
+  }
 
   const panel: any = cloneDeep(getDefaultDashboardPanelData());
   panel.data.type = "line";

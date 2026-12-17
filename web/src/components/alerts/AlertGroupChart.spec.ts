@@ -301,6 +301,36 @@ describe("AlertGroupChart — the query handed to the renderer", () => {
     },
   );
 
+  it.each([
+    ["no group-by", 'SELECT _timestamp FROM "logs"', null, 1],
+    [
+      "one group-by column",
+      'SELECT svc, count(*) AS alert_agg_value FROM "logs" GROUP BY svc',
+      { group_by: ["svc"], function: "count" },
+      100,
+    ],
+    [
+      "two group-by columns",
+      'SELECT svc, region, count(*) AS alert_agg_value FROM "logs" GROUP BY svc, region',
+      { group_by: ["svc", "region"], function: "count" },
+      100,
+    ],
+  ])("asks for every point of every line it can draw: %s", async (_n, sql, agg, lines) => {
+    vi.mocked(alertsService.generate_sql).mockResolvedValue({ data: { sql } } as any);
+    wrapper = await mountChart({
+      stream_name: "logs",
+      stream_type: "logs",
+      query_condition: { type: "custom", aggregation: agg },
+      trigger_condition: { threshold: 100, period: 5 },
+    });
+    const tail = (points: number) => ` ORDER BY zo_sql_key DESC LIMIT ${points * lines}`;
+    expect(chartQuery(wrapper).endsWith(tail(12 + 2))).toBe(true);
+
+    wrapper.findComponent({ name: "OToggleGroup" }).vm.$emit("update:modelValue", "24h");
+    await flushPromises();
+    expect(chartQuery(wrapper).endsWith(tail(288 + 2))).toBe(true);
+  });
+
   it("keeps automatic buckets for a real-time alert, which has no window", async () => {
     wrapper = await mountChart({
       stream_name: "logs",
@@ -310,6 +340,7 @@ describe("AlertGroupChart — the query handed to the renderer", () => {
       trigger_condition: { threshold: 1, period: 5 },
     });
     expect(chartQuery(wrapper)).toContain("histogram(_timestamp) ");
+    expect(chartQuery(wrapper)).not.toContain("LIMIT");
   });
 
   it.each([5, 7, 60, 1440, 10080])(
