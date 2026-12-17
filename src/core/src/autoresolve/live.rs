@@ -24,8 +24,8 @@ use config::{
     meta::{
         alerts::incidents::JoinedEntity,
         autoresolve::{
-            PlanInput, PlanReplan, PlanRevision, RunState, StepKind, StepRef,
-            mcp_short_description, result_text,
+            AUTORESOLVE_TOOL_PREFIX, PlanInput, PlanReplan, PlanRevision, RunState, StepKind,
+            StepRef, StepState, mcp_short_description, named_mcps, result_text,
         },
         oncall::{
             agent::Confidence,
@@ -56,12 +56,12 @@ use super::{
     incident, json_or_text,
     plan::{OPTION_IDS, parse_missing_connection},
     standing, trigger_by, trigger_label,
-    turn::{Listed, connection_keys, is_unreachable_note, not_connected},
+    turn::{Listed, connection_keys, is_investigation_timeout, is_unreachable_note, not_connected},
 };
 use crate::{
     ai_chat::{
         rca_ledger::{decode_run_with, org_tool_classes},
-        rca_thread::{self, RcaThread, Transcript},
+        rca_thread::{self, RcaThread, ToolCallStatus, Transcript},
         read_committed_prefix,
     },
     alerts::rca_live::{LIVE_STREAM_MAX, LiveFrame},
@@ -278,8 +278,13 @@ pub struct AutoResolveOutcome {
     pub error: Option<String>,
     /// `worse` when an earlier attempt in this run made things worse, whatever the run ended as.
     pub prior_verdict: Option<String>,
-    /// `error` names MCPs that did not answer when the investigation started.
+    /// An MCP of the run did not answer: `mcp_unreachable_note` names it, else `error` does.
     pub mcp_unreachable: bool,
+    /// From the run's own calls, in one sentence: the MCPs whose every call failed, or all of
+    /// them when the run called none. Null when each called MCP answered.
+    pub mcp_unreachable_note: Option<String>,
+    /// The investigation ran into its time limit and was stopped.
+    pub investigation_timed_out: bool,
 }
 
 /// A change another run sent to one of this run's MCPs after this run's plan was made.
@@ -698,6 +703,16 @@ impl Loaded {
         let (thread, tool_log) = self.thread(&names).await;
         let mut plan = self.plan(&names, &tool_log);
         let mut outcome = self.outcome();
+        if let Some(outcome) = outcome.as_mut() {
+            // A run that planned or reached its own verdict chose its calls; only one that got
+            // nowhere "could not" call its MCPs.
+            let note = match unanswered(&self.mcps(&names), &thread, &self.steps) {
+                Some(Unanswered::NoCall(_)) if !self.got_nowhere() => None,
+                unanswered => unanswered.map(|u| u.sentence()),
+            };
+            outcome.mcp_unreachable |= note.is_some();
+            outcome.mcp_unreachable_note = note;
+        }
         if let Some(plan) = plan.as_mut() {
             self.hide_unlisted_missing(plan, outcome.as_mut(), &names, listable.as_deref());
         }
@@ -853,6 +868,27 @@ impl Loaded {
 
     fn run_ids(&self) -> Vec<String> {
         serde_json::from_str(&self.run.connection_ids).unwrap_or_default()
+    }
+
+    /// Whether the run ended with nothing to show: it failed before any plan, or its plan found
+    /// no MCP of the run that can make the fix.
+    fn got_nowhere(&self) -> bool {
+        let run = &self.run;
+        let unplanned = self.state() == Some(RunState::Failed) && run.plan.is_none();
+        unplanned || evidence::cannot_act(&run.state, run.plan.as_deref())
+    }
+
+    /// The run's MCPs the org still has; a removed one has no key to find its calls by.
+    fn mcps(&self, names: &ConnectionNames) -> Vec<RunMcp> {
+        let mcp = |id: String| {
+            let (key, name) = (names.keys.get(&id)?, names.current.get(&id)?);
+            Some(RunMcp {
+                key: key.clone(),
+                name: name.clone(),
+                id,
+            })
+        };
+        self.run_ids().into_iter().filter_map(mcp).collect()
     }
 
     async fn names(&self) -> Result<ConnectionNames, AutoResolveError> {
@@ -1114,6 +1150,8 @@ impl Loaded {
             error: run.error.clone(),
             prior_verdict: run.prior_verdict.clone(),
             mcp_unreachable: run.error.as_deref().is_some_and(is_unreachable_note),
+            mcp_unreachable_note: None,
+            investigation_timed_out: run.error.as_deref().is_some_and(is_investigation_timeout),
         })
     }
 
@@ -1182,6 +1220,31 @@ impl ConnectionNames {
                 .cloned()
                 .unwrap_or_else(|| key.to_string())
         })
+    }
+}
+
+/// One MCP of a run: its calls in the transcript carry `key`, its step rows carry `id`.
+struct RunMcp {
+    id: String,
+    key: String,
+    name: String,
+}
+
+/// The run's MCPs, by name, that answered none of its calls.
+#[derive(Debug, PartialEq, Eq)]
+enum Unanswered {
+    /// Each was called, and every call to it failed.
+    EveryCallFailed(Vec<String>),
+    /// The AI worked and no call reached any MCP; these are all of the run's.
+    NoCall(Vec<String>),
+}
+
+impl Unanswered {
+    fn sentence(&self) -> String {
+        match self {
+            Self::EveryCallFailed(names) => format!("Every call to {} failed.", named_mcps(names)),
+            Self::NoCall(names) => format!("The run made no call to {}.", named_mcps(names)),
+        }
     }
 }
 
@@ -1397,6 +1460,48 @@ async fn decision_rights(org: &str, email: &str, plan: &AutoResolvePlan) -> (Vec
                 .all(|s| may.get(s.connection.id.as_str()) == Some(&true))
     });
     (approve::approvers_for(org, &ids).await, can_approve)
+}
+
+/// The run's MCPs that answered none of its calls: each whose calls all failed, or every one
+/// when the AI worked and called none. `None` when the transcript has gaps.
+fn unanswered(mcps: &[RunMcp], thread: &RcaThread, steps: &[StepRow]) -> Option<Unanswered> {
+    if thread.transcript != Transcript::Available || thread.truncated {
+        return None;
+    }
+    // Whether a call to each MCP answered, by its id; an MCP no call reached has no entry.
+    let mut answered: HashMap<&str, bool> = HashMap::new();
+    // A rename moves an MCP's key, so a call under a key none has now still reached an MCP.
+    let mut reached_unnamed = false;
+    // The planning guard refuses a held change itself, so that call never reached its MCP.
+    let calls = thread.steps.iter().flat_map(|step| &step.tool_calls);
+    for call in calls.filter(|call| !call.held) {
+        let tool = call.tool.strip_prefix(AUTORESOLVE_TOOL_PREFIX);
+        let Some((key, _)) = tool.and_then(|tool| tool.split_once('_')) else {
+            continue;
+        };
+        match mcps.iter().find(|mcp| mcp.key == key) {
+            Some(mcp) => *answered.entry(&mcp.id).or_default() |= call.status == ToolCallStatus::Ok,
+            None => reached_unnamed = true,
+        }
+    }
+    for step in steps.iter().filter(|step| step.consumed_at_us.is_some()) {
+        if let Some(mcp) = mcps.iter().find(|mcp| mcp.id == step.connection_id) {
+            *answered.entry(&mcp.id).or_default() |= step.state == StepState::Done.as_str();
+        }
+    }
+    let names = |unanswered: &dyn Fn(&RunMcp) -> bool| -> Vec<String> {
+        let unanswered = mcps.iter().filter(|mcp| unanswered(mcp));
+        unanswered.map(|mcp| mcp.name.clone()).collect()
+    };
+    if answered.is_empty() {
+        // Output tokens or a call show the AI worked; a run that never did called nothing either.
+        let worked = thread.stats.tool_calls > 0 || thread.stats.tokens.output > 0;
+        let all = names(&|_| true);
+        let called_none = worked && !reached_unnamed && !all.is_empty();
+        return called_none.then_some(Unanswered::NoCall(all));
+    }
+    let failed = names(&|mcp| answered.get(mcp.id.as_str()) == Some(&false));
+    (!failed.is_empty()).then_some(Unanswered::EveryCallFailed(failed))
 }
 
 /// The run's chosen connections under their current names, or the names stored at launch.
@@ -1694,6 +1799,8 @@ mod tests {
                 error: None,
                 prior_verdict: None,
                 mcp_unreachable: false,
+                mcp_unreachable_note: None,
+                investigation_timed_out: false,
             };
             loaded.hide_unlisted_missing(
                 &mut plan,
@@ -1792,6 +1899,169 @@ mod tests {
             };
             let got = loaded.outcome().map(|o| o.mcp_unreachable);
             assert_eq!(got, want, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ended_run_says_when_its_investigation_hit_the_time_limit() {
+        use crate::autoresolve::turn::{TURN_TIMED_OUT, end_message};
+
+        let db = memory_db().await;
+        autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        let run = autoresolve_runs::get_with(&db, ORG, "r1")
+            .await
+            .unwrap()
+            .unwrap();
+        let investigating = RunState::Investigating;
+        let limit = end_message(investigating, "", None, Some(TURN_TIMED_OUT), None, None);
+        let note = unreachable_text(&["hang".to_string()]).unwrap();
+        let with_note = format!("{limit} {note}");
+        let cases = [
+            ("the limit", Some(limit.as_str()), true),
+            (
+                "the limit and an MCP that did not answer",
+                Some(&*with_note),
+                true,
+            ),
+            ("another end", Some("The run ended without a plan"), false),
+            ("no error", None, false),
+        ];
+        for (case, error, want) in cases {
+            let loaded = Loaded {
+                run: RunRow {
+                    state: "failed".into(),
+                    error: error.map(str::to_string),
+                    ..run.clone()
+                },
+                steps: Vec::new(),
+                session: None,
+                changed: Vec::new(),
+            };
+            let got = loaded.outcome().map(|o| o.investigation_timed_out);
+            assert_eq!(got, Some(want), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ended_run_names_the_mcps_that_answered_none_of_its_calls() {
+        use crate::ai_chat::rca_thread::tests::{Session, T};
+
+        let refused = format!(
+            "{}. Add it as a step.",
+            config::meta::autoresolve::PLANNING_HELD_PREFIX
+        );
+        let failed = || json!({"error": "tool call carries no session"});
+        let ok = || json!({"output": "3 pods"});
+        // The transcript of an investigation that made `calls`, each (tool, status, result).
+        let thread = |calls: Vec<(&str, &str, Value)>, tokens: u64| {
+            let mut s = Session::new();
+            s.message("msg_u1", "user", json!({"created": T}));
+            s.message("msg_a1", "assistant", json!({"created": T + 100}));
+            for (i, (tool, status, result)) in (0..).zip(calls) {
+                let id = format!("prt_t{i}");
+                s.tool("msg_a1", &id, tool, status, json!({}), result, 200, 300);
+            }
+            if tokens > 0 {
+                s.tokens("msg_a1", "prt_f1", 10, tokens, 0, 0);
+            }
+            rca_thread::project_autoresolve_thread(&s.events, &[], false, HashMap::new())
+        };
+        let mcps =
+            [("c1", "github", "GitHub"), ("c2", "k8s", "K8s prod")].map(|(id, key, name)| RunMcp {
+                id: id.into(),
+                key: key.into(),
+                name: name.into(),
+            });
+        let db = memory_db().await;
+        autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        let sent = autoresolve_steps::NewStep {
+            state: config::meta::autoresolve::StepState::Done,
+            consumed_at_us: Some(1),
+            ..new_step("r1", "s1", "A", 1, "c2", "k8s")
+        };
+        autoresolve_steps::insert_many(&db, vec![sent])
+            .await
+            .unwrap();
+        let sent = autoresolve_steps::list_for_run_with(&db, ORG, "r1").await;
+        let sent = sent.unwrap();
+
+        let every_k8s = Some("Every call to the K8s prod MCP failed.");
+        let none = Some("The run made no call to the GitHub and K8s prod MCPs.");
+        #[rustfmt::skip]
+        let cases: [(&str, RcaThread, &[StepRow], Option<&str>); 10] = [
+            ("every call to one MCP failed", thread(vec![("ar_k8s_pods", "error", failed()), ("ar_k8s_logs", "error", failed()), ("ar_github_prs", "completed", ok())], 40), &[], every_k8s),
+            ("a call still running when the run ended", thread(vec![("ar_k8s_pods", "running", json!({}))], 40), &[], every_k8s),
+            ("one call to it answered", thread(vec![("ar_k8s_pods", "error", failed()), ("ar_k8s_logs", "completed", ok())], 40), &[], None),
+            ("every call to each MCP failed", thread(vec![("ar_k8s_pods", "error", failed()), ("ar_github_prs", "error", failed())], 40), &[], Some("Every call to the GitHub and K8s prod MCPs failed.")),
+            ("the AI worked and called no MCP", thread(vec![("o2_search", "completed", ok())], 40), &[], none),
+            ("only a change the planning guard held", thread(vec![("ar_k8s_restart", "error", json!({"error": refused}))], 40), &[], none),
+            ("no call, and a sent step that ran", thread(vec![], 40), sent.as_slice(), None),
+            ("the AI never worked", thread(vec![], 0), &[], None),
+            ("another MCP's call", thread(vec![("ar_gone_merge", "error", failed()), ("ar_k8s_pods", "completed", ok())], 40), &[], None),
+            // A rename moves an MCP's key, so its calls are known only as calls to some MCP.
+            ("only calls under a key no MCP has now", thread(vec![("ar_k8s-old_pods", "error", failed())], 40), &[], None),
+        ];
+        for (case, thread, steps, want) in cases {
+            let got = unanswered(&mcps, &thread, steps).map(|u| u.sentence());
+            assert_eq!(got.as_deref(), want, "{case}");
+        }
+
+        let mut lost = thread(vec![("ar_k8s_pods", "error", failed())], 40);
+        lost.truncated = true;
+        assert_eq!(unanswered(&mcps, &lost, &[]), None, "the end is lost");
+        let unread = RcaThread::without_transcript("r1", String::new(), false, Transcript::None);
+        assert_eq!(unanswered(&mcps, &unread, &[]), None, "no transcript");
+    }
+
+    #[tokio::test]
+    async fn only_a_run_that_got_nowhere_could_not_call_its_mcps() {
+        let db = memory_db().await;
+        autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        let run = autoresolve_runs::get_with(&db, ORG, "r1")
+            .await
+            .unwrap()
+            .unwrap();
+        let plan = |options: Value, missing: Value| {
+            json!({"options": options, "omitted_count": 0, "omitted_reason": null,
+                "missing_capability": missing})
+            .to_string()
+        };
+        let no_mcp_can = plan(json!([]), json!("VACUUM public.orders"));
+        let refused = plan(
+            json!([]),
+            json!("Its plans did not pass OpenObserve's checks."),
+        );
+        let cases = [
+            ("failed before any plan", "failed", None, true),
+            (
+                "no MCP of the run can make the fix",
+                "no_change",
+                Some(&no_mcp_can),
+                true,
+            ),
+            ("its own verdict, with no plan", "no_change", None, false),
+            ("its plans were refused", "no_change", Some(&refused), false),
+            ("failed after a plan", "failed", Some(&no_mcp_can), false),
+            ("declined before it started", "declined", None, false),
+        ];
+        for (case, state, plan, want) in cases {
+            let loaded = Loaded {
+                run: RunRow {
+                    state: state.into(),
+                    plan: plan.cloned(),
+                    ..run.clone()
+                },
+                steps: Vec::new(),
+                session: None,
+                changed: Vec::new(),
+            };
+            assert_eq!(loaded.got_nowhere(), want, "{case}");
         }
     }
 

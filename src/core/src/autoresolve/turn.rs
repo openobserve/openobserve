@@ -96,6 +96,8 @@ const MODEL_SUBJECT: &str = "The AI model";
 const UNREACHABLE_TAIL: &str = "did not answer when the investigation started.";
 /// [unreachable_note]'s sentence for turned-off MCPs ends with it and "it." or "them.".
 const TURNED_OFF_TAIL: &str = "turned off, so the investigation went without";
+/// The start of [investigation_timed_out]'s sentence, which [is_investigation_timeout] reads back.
+const INVESTIGATION_TIMED_OUT_HEAD: &str = "The investigation took longer than";
 const CHECK_NOT_STARTED: &str = "the AI service could not start the check";
 /// How many earlier corrections a planning turn reads.
 const CONTEXT_CORRECTIONS: usize = 5;
@@ -340,7 +342,12 @@ fn investigation_timed_out(limit_secs: u64) -> String {
         60 => "1 minute".to_string(),
         s => format!("{s} seconds"),
     };
-    format!("The investigation took longer than {limit} and was stopped.")
+    format!("{INVESTIGATION_TIMED_OUT_HEAD} {limit} and was stopped.")
+}
+
+/// Whether a run's error opens with [investigation_timed_out]'s sentence.
+pub(crate) fn is_investigation_timeout(error: &str) -> bool {
+    error.starts_with(INVESTIGATION_TIMED_OUT_HEAD)
 }
 
 /// Why a run ended `outcome_unknown`, wherever that is decided.

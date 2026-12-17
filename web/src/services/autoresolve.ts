@@ -340,8 +340,12 @@ export interface AutoResolveOutcome {
   explanation: string | null;
   /** The run's own error, kept apart from the model's explanation. */
   error?: string | null;
-  /** `error` names MCPs that did not answer when the investigation started. */
+  /** An MCP of the run did not answer: `mcp_unreachable_note` names it, else `error` does. */
   mcp_unreachable?: boolean;
+  /** From the run's own calls: the MCPs whose every call failed, or all when it called none. */
+  mcp_unreachable_note?: string | null;
+  /** The investigation ran into its time limit and was stopped. */
+  investigation_timed_out?: boolean;
 }
 
 /** Who may approve: an IAM role, a group holding such a role, or org admins. */
