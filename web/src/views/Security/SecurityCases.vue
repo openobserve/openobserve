@@ -1043,10 +1043,14 @@ let timelineSeq = 0;
 const summary = computed<CaseRow | IncidentWithAlerts | null>(
   () => detail.value ?? cases.value.find((c) => c.id === selectedId.value) ?? null,
 );
+// A case built from attached firings spans their firing times, not their events, so it bounds
+// nothing; only a span the scheduler took from the events scopes the evidence.
 const caseSpan = computed<[number, number] | undefined>(() => {
   const c = summary.value;
   const span: [number, number] = [Number(c?.first_alert_at), Number(c?.last_alert_at)];
-  return span.every((at) => at > 0) ? span : undefined;
+  const fired = new Set((detail.value?.triggers ?? []).map((t) => Number(t.alert_fired_at)));
+  const firingTimes = span.every((at) => fired.has(at));
+  return span.every((at) => at > 0) && !firingTimes ? span : undefined;
 });
 const selectedIndex = computed(() => {
   const i = cases.value.findIndex((c) => c.id === selectedId.value);
