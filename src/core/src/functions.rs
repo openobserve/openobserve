@@ -377,7 +377,8 @@ pub async fn update_function_checked(
     };
 
     if func == existing_fn {
-        return Ok(MetaHttpResponse::json(func));
+        let unchanged = config::meta::audit::AuditChange::default().if_changed(false);
+        return Ok(unchanged.attach(MetaHttpResponse::json(func)));
     }
 
     // An explicit "transType": null deserialises to None, which the field default cannot cover.
@@ -909,6 +910,28 @@ mod tests {
         );
 
         assert!(delete_function(org, name).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_save_of_the_same_function_marks_its_request_unchanged() {
+        let (org, name) = ("fn_resave_org", "resave_fn");
+        infra::db::create_table().await.unwrap();
+        infra::pipeline::init().await.unwrap();
+        let stored = stored_vrl_function(org, name).await;
+        let edited = Transform {
+            function: ".b = 2".to_string(),
+            ..stored
+        };
+        let first = update_function(org, name, edited).await.unwrap();
+        let resaved = db::functions::get(org, name).await.unwrap();
+        let second = update_function(org, name, resaved).await.unwrap();
+        assert!(delete_function(org, name).await.is_ok());
+        let unchanged = [first, second].map(|resp| {
+            assert_eq!(resp.status(), http::StatusCode::OK);
+            let mark = resp.extensions().get::<config::meta::audit::AuditChange>();
+            mark.is_some_and(|mark| mark.unchanged)
+        });
+        assert_eq!(unchanged, [false, true]);
     }
 
     #[tokio::test]
