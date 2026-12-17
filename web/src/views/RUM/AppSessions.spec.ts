@@ -9,8 +9,13 @@ import { PA_ROUTES } from "@/utils/rum/productAnalyticsRoutes";
 import ShareButton from "@/components/common/ShareButton.vue";
 import searchService from "@/services/search";
 import analytics from "@/services/product_analytics";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast: vi.fn(),
+}));
 
 // Mock the composables
 const mockSessionState = {
@@ -1616,6 +1621,99 @@ describe("AppSessions.vue", () => {
           ],
         },
       });
+    });
+  });
+
+  describe("device, OS and browser of sessions without a replay", () => {
+    const uaSchema = [
+      ...mockStreamData.schema,
+      { name: "user_agent_os_family", type: "UTF8" },
+      { name: "user_agent_user_agent_family", type: "UTF8" },
+    ];
+    let sqls: string[];
+
+    const loadSessions = async (rumHits: any[], replayError?: any) => {
+      mockStreams.getStream.mockResolvedValueOnce({ schema: uaSchema });
+      wrapper.vm.schemaMapping = {};
+      await wrapper.vm.getStreamFields();
+      vi.mocked(searchService.search).mockClear();
+      vi.mocked(toast).mockClear();
+      sqls = [];
+      vi.mocked(searchService.search).mockImplementation(async (params: any) => {
+        const sql = params?.query?.query?.sql ?? "";
+        sqls.push(sql);
+        if (sql.includes('FROM "_sessionreplay"')) throw replayError;
+        return { data: { hits: sql.includes("GROUP BY session_id") ? rumHits : [] } };
+      });
+      wrapper.vm.getSessions();
+      await flushPromises();
+      await flushPromises();
+    };
+
+    const rumHit = (id: string, ua: Record<string, string>, extra = {}) => ({
+      session_id: id,
+      zo_sql_timestamp: 1672531200000000,
+      zo_sql_end_timestamp: 1672531260000000,
+      has_replay: 0,
+      ...ua,
+      ...extra,
+    });
+
+    it("reads browser, OS and device from _rumdata and counts a phone session as mobile", async () => {
+      await loadSessions([
+        rumHit("iphone-1", { browser: "Mobile Safari", os: "iOS", device_family: "iPhone" }),
+        rumHit("pixel-1", { browser: "Chrome Mobile", os: "Android", device_family: "Pixel 7" }),
+        rumHit("mac-1", { browser: "Chrome", os: "Mac OS X", device_family: "Mac" }),
+      ]);
+
+      const mainSql = sqls.find((sql) => sql.includes('FROM "_rumdata"'));
+      expect(mainSql).toContain("min(NULLIF(user_agent_device_family, '')) as device_family");
+      expect(mainSql).toContain("min(NULLIF(user_agent_os_family, '')) as os");
+      expect(mainSql).toContain("min(NULLIF(user_agent_user_agent_family, '')) as browser");
+      expect(wrapper.vm.sessionsSummary.deviceCounts).toEqual({ desktop: 1, mobile: 2, tablet: 0 });
+    });
+
+    it("leaves the _rumdata user agent in place when the replay row has none or an empty one", async () => {
+      mockStreams.getStream.mockResolvedValueOnce({ schema: uaSchema });
+      wrapper.vm.schemaMapping = {};
+      await wrapper.vm.getStreamFields();
+      vi.mocked(searchService.search).mockImplementation(async (params: any) => {
+        const sql = params?.query?.query?.sql ?? "";
+        if (sql.includes('FROM "_sessionreplay"')) {
+          return {
+            data: {
+              hits: [{ session_id: "iphone-1", start_time: 1, end_time: 2, device_family: "" }],
+            },
+          };
+        }
+        const hits = sql.includes("GROUP BY session_id")
+          ? [rumHit("iphone-1", { os: "iOS", device_family: "iPhone" }, { has_replay: 1 })]
+          : [];
+        return { data: { hits } };
+      });
+      wrapper.vm.getSessions();
+      await flushPromises();
+      await flushPromises();
+
+      expect(wrapper.vm.enrichedRows[0].device_type).toBe("mobile");
+      expect(wrapper.vm.enrichedRows[0].device_family).toBe("iPhone");
+    });
+
+    it("marks a session as having a replay only when session_has_replay is true", async () => {
+      await loadSessions([]);
+
+      const mainSql = sqls.find((sql) => sql.includes('FROM "_rumdata"'));
+      expect(mainSql).toContain("CAST(session_has_replay AS VARCHAR) = 'true'");
+      expect(mainSql).not.toContain("session_has_replay IS NOT NULL");
+    });
+
+    it("raises no toast when the _sessionreplay stream does not exist", async () => {
+      await loadSessions([rumHit("replay-1", {}, { has_replay: 1 })], {
+        response: { data: { code: 20002, message: "Search stream not found: _sessionreplay" } },
+      });
+
+      expect(sqls.some((sql) => sql.includes('FROM "_sessionreplay"'))).toBe(true);
+      expect(toast).not.toHaveBeenCalled();
     });
   });
 

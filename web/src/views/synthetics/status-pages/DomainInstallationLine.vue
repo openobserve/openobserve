@@ -232,7 +232,7 @@ onMounted(async () => {
     const res = await statusPagesService.getDomainInstallation(props.orgIdentifier);
     installation.value = res.data;
   } catch (err: any) {
-    // A 403 means the user is not an installation admin: the line is not for them, not an error.
+    // A 403 means the user may not create status pages here: the line is not for them, not an error.
     if (err?.response?.status !== 403) {
       console.error("[status-pages] failed to load the domain installation", err);
     }
