@@ -157,10 +157,13 @@ function onPage({ page: p, size }: { page: number; size: number }) {
 }
 
 function onSort({ column, order }: { column: string; order: "asc" | "desc" }) {
-  // A cleared sort arrives as an empty column; the server only knows real ones.
-  sort.value = HUNT_COLUMNS.includes(column as HuntColumn)
-    ? { column: column as HuntColumn, order }
-    : { column: "time", order: "desc" };
+  // OTable clears a descending column with an empty one; on Time that must cycle to oldest first.
+  if (HUNT_COLUMNS.includes(column as HuntColumn)) {
+    sort.value = { column: column as HuntColumn, order };
+  } else {
+    const timeDesc = sort.value.column === "time" && sort.value.order === "desc";
+    sort.value = { column: "time", order: timeDesc ? "asc" : "desc" };
+  }
   page.value = 1;
   void run({ recount: false });
 }
