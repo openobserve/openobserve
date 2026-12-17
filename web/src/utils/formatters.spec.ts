@@ -128,12 +128,6 @@ describe("b64DecodeUnicode", () => {
     expect(b64DecodeUnicode(encoded)).toBe(input);
   });
 
-  it("decodes standard base64 whose + reached us as a space after URL decoding", () => {
-    expect(b64DecodeUnicode("c3RyX21hdGNoKG1lc3NhZ2UsICc Picp")).toBe("str_match(message, '>>')");
-    expect(b64DecodeUnicode("c3RyX21hdGNoKG1lc3NhZ2UsICc+Picp")).toBe("str_match(message, '>>')");
-    expect(b64DecodeUnicode("c3RyX21hdGNoKG1lc3NhZ2UsICc-Picp")).toBe("str_match(message, '>>')");
-  });
-
   it("returns undefined and logs on invalid base64", () => {
     const result = b64DecodeUnicode("!!!invalid!!!");
 

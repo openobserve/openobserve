@@ -419,6 +419,18 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.freeTextScan).toEqual({});
     });
 
+    it("restores a standard-base64 query whose + arrived as a space", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: "c3RyX21hdGNoKG1lc3NhZ2UsICc Picp",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("str_match(message, '>>')");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("str_match(message, '>>')");
+    });
+
     it("turns SQL mode off and warns when a sql_mode link's query cannot be decoded, and stays silent for a readable one", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       const warned = () =>
