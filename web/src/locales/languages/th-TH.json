@@ -20530,7 +20530,7 @@
       "cancel": "ยกเลิก",
       "changeStreamMessage": "This will also update the stream in the Traces/Spans tab and reset existing query.",
       "errorGettingFunctions": "Error while getting functions",
-      "errorPullingIndex": "Error while pulling index for selected organization{message}",
+      "errorPullingIndex": "เกิดข้อผิดพลาดขณะดึงดัชนีสำหรับองค์กรที่เลือก: {message}",
       "linkQueryUnreadable": "ไม่สามารถอ่านคิวรีในลิงก์นี้ได้",
       "errorGettingStreams": "Error while getting streams",
       "errorLoadingStreams": "Error while loading streams",
