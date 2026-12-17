@@ -488,7 +488,8 @@ export interface AutoResolveResponseRun {
   live: boolean;
   name: string | null;
   goal: string;
-  trigger: Pick<AutoResolveTrigger, "kind" | "label">;
+  trigger: Pick<AutoResolveTrigger, "kind" | "label"> &
+    Partial<Pick<AutoResolveTrigger, "alert_id">>;
   created_at_us: number;
   ended_at_us: number | null;
   approval_deadline_us: number | null;

@@ -89,7 +89,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </OBanner>
 
-    <AutoResolveLiveRun v-for="r in liveRuns" :key="r.run_id" :summary="r" />
+    <AutoResolveLiveRun
+      v-for="r in liveRuns"
+      :key="r.run_id"
+      :summary="r"
+      :wrap-header="wrapHeader"
+      :alert-names="alertNames"
+    />
 
     <section v-if="entities.length" class="flex min-w-0 flex-col gap-1.5">
       <h4
@@ -216,8 +222,12 @@ const props = withDefaults(
     entities: readonly AutoResolveResponseEntity[];
     /** How many entities the case holds, so the rest can be counted; null when unknown. */
     entityCount?: number | null;
+    /** Passed to each live run: its header wraps instead of cutting who started it. */
+    wrapHeader?: boolean;
+    /** Passed to each live run: display names by alert id for who started it. */
+    alertNames?: ReadonlyMap<string, string>;
   }>(),
-  { entityCount: null },
+  { entityCount: null, wrapHeader: false, alertNames: undefined },
 );
 
 const { t } = useI18nTyped();
