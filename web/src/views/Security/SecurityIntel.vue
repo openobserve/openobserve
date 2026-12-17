@@ -123,6 +123,7 @@ const noIndicatorColumn = ref<string[]>([]);
 /** Non-blank rows that are not a recognisable indicator, per table. */
 const skippedRows = ref<{ table: string; n: number }[]>([]);
 let loadSeq = 0;
+let loadController: AbortController | null = null;
 
 /** Row identity that survives a reload: list, indicator, and which repeat of it. */
 const uids = new WeakMap<Indicator, string>();
@@ -132,13 +133,15 @@ const uidOf = (i: Indicator) => uids.get(i) ?? "";
 async function loadIndicators(): Promise<boolean> {
   if (!orgId.value) return true;
   const mySeq = ++loadSeq;
+  loadController?.abort();
+  const { signal } = (loadController = new AbortController());
   loading.value = true;
   loadError.value = "";
   loadRefusal.value = null;
   try {
     const list = await threatIntel.listTables(orgId.value);
     const reads = (
-      await runPool(list.map((tb) => () => threatIntel.readTable(orgId.value, tb.name)))
+      await runPool(list.map((tb) => () => threatIntel.readTable(orgId.value, tb.name, { signal })))
     ).map((r) => (r.status === "fulfilled" ? r.value : null));
     if (mySeq !== loadSeq) return false;
     tables.value = list;
@@ -221,6 +224,7 @@ onMounted(refresh);
 watch(orgId, refresh);
 onBeforeUnmount(() => {
   disposed = true;
+  loadController?.abort();
   sweepController?.abort();
 });
 function onRangeChange(value: unknown) {
