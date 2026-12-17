@@ -158,6 +158,42 @@ fn connection_refusal(context: &str, e: ConnectionRefusal) -> Response {
     reasoned(StatusCode::BAD_REQUEST, message, reason, more)
 }
 
+/// The alert and its folder id; `None` when it is gone or the id is no KSUID.
+async fn find_alert(org_id: &str, alert_id: &str) -> Result<Option<(String, Alert)>, Response> {
+    let Ok(id) = Ksuid::from_str(alert_id) else {
+        return Ok(None);
+    };
+    match alert::get_by_id(get_orm_client_rw().await, org_id, id).await {
+        Ok((folder, alert)) => Ok(Some((folder.folder_id, alert))),
+        Err(AlertError::AlertNotFound) => Ok(None),
+        Err(e) => Err(failed("read alert", e)),
+    }
+}
+
+/// Whether the caller holds `method` on the alert in `folder`, as the alert routes check it; a
+/// permission check that cannot be made is the 503.
+async fn alert_allows(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    folder: &str,
+    method: &str,
+) -> Result<bool, Response> {
+    try_check_permissions(
+        alert_id,
+        org_id,
+        user_id,
+        "alerts",
+        method,
+        Some(folder),
+        false,
+        true,
+        false,
+    )
+    .await
+    .map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))
+}
+
 /// The alert when the caller may update it, as the alert routes check it; `None` when it is gone.
 async fn updatable_alert(
     org_id: &str,
@@ -165,22 +201,10 @@ async fn updatable_alert(
     alert_id: &str,
 ) -> Result<Option<Alert>, Response> {
     let alert_id = alert_id.trim();
-    let Ok(id) = Ksuid::from_str(alert_id) else {
+    let Some((folder, alert)) = find_alert(org_id, alert_id).await? else {
         return Ok(None);
     };
-    let (folder, alert) = match alert::get_by_id(get_orm_client_rw().await, org_id, id).await {
-        Ok(found) => found,
-        Err(AlertError::AlertNotFound) => return Ok(None),
-        Err(e) => return Err(failed("read alert", e)),
-    };
-    let folder = Some(folder.folder_id.as_str());
-    let allowed = try_check_permissions(
-        alert_id, org_id, user_id, "alerts", "PUT", folder, false, true, false,
-    );
-    let allowed = allowed
-        .await
-        .map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))?;
-    if !allowed {
+    if !alert_allows(org_id, user_id, alert_id, &folder, "PUT").await? {
         let message = "You cannot update this alert.".to_string();
         return Err(reasoned(
             StatusCode::FORBIDDEN,
@@ -194,8 +218,30 @@ async fn updatable_alert(
     Ok(Some(alert))
 }
 
+/// The alert when the caller may read it; `None` when it is gone or hidden, so a refusal does not
+/// tell a hidden alert from a missing one.
+async fn readable_alert(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+) -> Result<Option<Alert>, Response> {
+    let alert_id = alert_id.trim();
+    let Some((folder, alert)) = find_alert(org_id, alert_id).await? else {
+        return Ok(None);
+    };
+    if !alert_allows(org_id, user_id, alert_id, &folder, "GET").await? {
+        return Ok(None);
+    }
+    let siem = security::marks_siem(alert.context_attributes.as_ref());
+    let shown = !siem
+        || security::try_security_allowed(org_id, user_id, "GET")
+            .await
+            .map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))?;
+    Ok(shown.then_some(alert))
+}
+
 /// What a person's run works on, from the ids a start body carries; blank ids count as absent.
-/// A run on an alert makes that alert start work, so it needs what attaching to it needs.
+/// A run on an alert is told the alert's query and condition, so it needs read on the alert.
 async fn run_subject(
     org_id: &str,
     user_id: &str,
@@ -209,7 +255,7 @@ async fn run_subject(
     match (given(incident_id), given(alert_id)) {
         (Some(_), Some(_)) => Err(refusal(StatusCode::BAD_REQUEST, ONE_SUBJECT)),
         (Some(incident_id), None) => Ok(RunSubject::Incident(incident_id)),
-        (None, Some(alert_id)) => match updatable_alert(org_id, user_id, &alert_id).await? {
+        (None, Some(alert_id)) => match readable_alert(org_id, user_id, &alert_id).await? {
             Some(alert) => Ok(RunSubject::Alert(Box::new(alert))),
             None => Err(refusal(StatusCode::NOT_FOUND, ALERT_NOT_FOUND)),
         },

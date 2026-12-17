@@ -297,7 +297,7 @@ pub enum RunSubject {
     Nothing,
     /// The incident takes one live run; the run starts from its newest completed analysis.
     Incident(String),
-    /// The caller has checked that the person may update this alert.
+    /// The caller has checked that the person may read this alert.
     Alert(Box<Alert>),
 }
 

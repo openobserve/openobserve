@@ -706,16 +706,14 @@ describe("AlertAutoResolveDrawer", () => {
 
     it("a refused start stays open with the server's sentence under the box", async () => {
       alertRuns = [autoresolveRunRow({ connections: [CLUSTER] })];
-      service.startRun.mockRejectedValue(autoresolveRefusal(403, "You cannot update this alert."));
+      service.startRun.mockRejectedValue(autoresolveRefusal(404, "Alert not found."));
       const push = vi.spyOn(router, "push");
       const w = await mountDrawer(ALERT, {}, { start: "triage" });
 
       await w.find(START).trigger("click");
       await flushPromises();
 
-      expect(w.find('[data-test="autoresolve-goal-box-error"]').text()).toBe(
-        "You cannot update this alert.",
-      );
+      expect(w.find('[data-test="autoresolve-goal-box-error"]').text()).toBe("Alert not found.");
       expect(w.find(TITLE).text()).toBe("Triage Gateway 5xx with AutoResolve");
       expect(w.emitted("update:open")).toBeUndefined();
       expect(push).not.toHaveBeenCalled();

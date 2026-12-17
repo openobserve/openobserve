@@ -806,23 +806,28 @@ def test_a_person_starts_a_run_on_an_alert_and_the_alert_lists_it(api, toolset, 
     assert _runs_on(api, alert_id=other["id"]) == []
 
 
-def test_a_run_on_an_alert_needs_one_subject_an_alert_that_exists_and_the_right_to_update_it(
-    api, toolset, alert, alert_stranger
+def test_a_run_on_an_alert_needs_one_subject_and_an_alert_the_caller_may_read(
+    api, toolset, alert, alert_stranger, alert_reader
 ):
     body = {"goal": "Fix it", "connection_ids": [toolset["id"]]}
     stranger = api.as_user(alert_stranger)
+    reader = api.as_user(alert_reader)
     # OpenFGA tuple writes are not read-your-writes: the module grant is what opens the routes.
-    wait_until(lambda: stranger.get("summary").status_code == 200, timeout=60, msg="the module grant never reached the user")
+    for user in (stranger, reader):
+        wait_until(lambda: user.get("summary").status_code == 200, timeout=60, msg="the module grant never reached the user")
 
     both = api.post("runs", {**body, "alert_id": alert["id"], "incident_id": unique("incident")})
     gone = api.post("runs", {**body, "alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz"})
-    refused = stranger.post("runs", {**body, "alert_id": alert["id"]})
+    hidden = stranger.post("runs", {**body, "alert_id": alert["id"]})
 
     assert (both.status_code, both.json()["message"]) == (400, "Choose an alert or an incident, not both.")
     assert (gone.status_code, gone.json()["message"]) == (404, "Alert not found.")
-    assert refused.status_code == 403, refused.text
-    assert (refused.json()["message"], refused.json()["reason"]) == ("You cannot update this alert.", "no_alert_rights")
+    # A hidden alert is refused as a missing one, so the answer does not tell them apart.
+    assert (hidden.status_code, hidden.json()["message"]) == (404, "Alert not found.")
     assert _runs_on(api, alert_id=alert["id"]) == []
+    # Read is enough: the reader may not update the alert, and still starts a run on it.
+    run_id = _started(reader, reader.post("runs", {**body, "alert_id": alert["id"]}))
+    assert _runs_on(api, alert_id=alert["id"]) == [run_id]
 
 
 def test_run_now_on_an_alert_holds_the_autoresolve_on_that_alert_only(api, toolset, saved_ids, alert, new_alert):

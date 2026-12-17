@@ -493,8 +493,8 @@ pub async fn remove_saved_trigger(
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
         (status = 400, description = "The body is not valid, or names both an incident and an alert", content_type = "application/json", body = Object),
-        (status = 403, description = "The caller may not list one of its MCPs (the body names it), or may not update the alert (`reason` \"no_alert_rights\")", content_type = "application/json", body = Object),
-        (status = 404, description = "Not found, the incident or the alert is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 403, description = "The caller may not list one of its MCPs (the body names it)", content_type = "application/json", body = Object),
+        (status = 404, description = "Not found, the incident is not found, the alert is not found or the caller may not read it, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "A run of this AutoResolve on the same alert is still in progress, or one on no alert is when the body names none, or a run on the incident is; runs on other alerts do not block it", content_type = "application/json", body = Object),
         (status = 422, description = "Its connections were all deleted", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),

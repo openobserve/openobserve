@@ -354,6 +354,15 @@ def alert_stranger(root, base, toolset):
 
 
 @pytest.fixture
+def alert_reader(root, base, toolset, alert):
+    """A user who may start runs over the toolset and read `alert`, but not update it. Needs OpenFGA."""
+    module = f"autoresolve:_all_{ORG_ID}"
+    toolset_grants = [(f"ai_toolsets:{toolset['id']}", grant) for grant in ("AllowList", "AllowPut")]
+    grants = [(module, "AllowGet"), (module, "AllowPost"), *toolset_grants, (f"alert:{alert['id']}", "AllowGet")]
+    yield from _user_with_grants(root, base, "alert_reader", grants)
+
+
+@pytest.fixture
 def autoresolve_creator(root, base, toolset):
     """A user who may list and create AutoResolves and change through the toolset, but may not edit them. Needs OpenFGA."""
     module = f"autoresolve:_all_{ORG_ID}"
