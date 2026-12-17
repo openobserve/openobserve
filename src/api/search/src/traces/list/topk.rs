@@ -217,6 +217,25 @@ mod tests {
     }
 
     #[test]
+    fn test_topk_heap_breaks_ties_by_the_second_column() {
+        let cols = [("cnt".to_string(), true), ("level".to_string(), false)];
+        let mut heap = TopKHeap::new(3, &cols);
+        heap.push_hits(make_hits(&[
+            ("d", 5),
+            ("b", 5),
+            ("e", 5),
+            ("a", 5),
+            ("c", 5),
+        ]));
+        let levels: Vec<_> = heap
+            .into_sorted_vec(1)
+            .iter()
+            .map(|hit| hit["level"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(levels, ["b", "c"]);
+    }
+
+    #[test]
     fn test_topk_heap_asc_order() {
         // is_descending=false → ASC sort
         let mut heap = TopKHeap::new(1000, &[("cnt".to_string(), false)]);

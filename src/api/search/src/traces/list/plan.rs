@@ -274,7 +274,8 @@ impl TraceSort {
             "zo_sql_timestamp"
         };
         let order = if self.ascending { "ASC" } else { "DESC" };
-        format!("{field} {order}")
+        // trace_id is unique after GROUP BY, so every page's LIMIT cuts equal keys the same way.
+        format!("{field} {order}, trace_id ASC")
     }
 
     // A crossing trace reaches the candidate (longest span or local range) in one partition.
@@ -290,11 +291,14 @@ impl TraceSort {
                 hit.start_time
             }
         };
-        if self.ascending {
-            hits.sort_by_key(key);
-        } else {
-            hits.sort_by_key(|hit| std::cmp::Reverse(key(hit)));
-        }
+        hits.sort_by(|a, b| {
+            let order = if self.ascending {
+                key(a).cmp(&key(b))
+            } else {
+                key(b).cmp(&key(a))
+            };
+            order.then_with(|| a.trace_id.cmp(&b.trace_id))
+        });
     }
 }
 
@@ -493,7 +497,7 @@ mod tests {
             assert!(
                 sql.contains("reference_parent_span_id IS NULL OR reference_parent_span_id = ''")
             );
-            assert!(sql.ends_with("FROM \"trace\"\" stream\" WHERE service_name = 'api' OR span_status = 'ERROR' GROUP BY trace_id ORDER BY zo_sql_duration ASC"));
+            assert!(sql.ends_with("FROM \"trace\"\" stream\" WHERE service_name = 'api' OR span_status = 'ERROR' GROUP BY trace_id ORDER BY zo_sql_duration ASC, trace_id ASC"));
         }
     }
 
@@ -577,11 +581,17 @@ mod tests {
             (
                 "desc",
                 [
-                    "zo_sql_duration DESC",
+                    "zo_sql_duration DESC, trace_id ASC",
                     "zo_sql_candidate DESC, trace_id ASC",
                 ],
             ),
-            ("asc", ["zo_sql_duration ASC", "zo_sql_duration ASC"]),
+            (
+                "asc",
+                [
+                    "zo_sql_duration ASC, trace_id ASC",
+                    "zo_sql_duration ASC, trace_id ASC",
+                ],
+            ),
         ] {
             let mut query = query();
             query.insert("sort_by".to_string(), "duration".to_string());
@@ -627,7 +637,10 @@ mod tests {
         query.insert("sort_by".to_string(), "start_time".to_string());
         let sort = TraceSort::parse(&query).unwrap();
         assert!(!sort.ranks_by_candidate(TraceListMode::Streaming));
-        assert_eq!(sort.sql(TraceListMode::Streaming), "zo_sql_timestamp DESC");
+        assert_eq!(
+            sort.sql(TraceListMode::Streaming),
+            "zo_sql_timestamp DESC, trace_id ASC"
+        );
     }
 
     #[test]
