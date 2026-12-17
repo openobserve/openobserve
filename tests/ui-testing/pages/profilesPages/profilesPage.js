@@ -1078,6 +1078,13 @@ export class ProfilesPage {
     }).toPass({ timeout: 15000 });
   }
 
+  // Reka keeps a closing menu's popper layer mounted, and it swallows the next click on the page.
+  async closeMobileViewMenu() {
+    await this.page.keyboard.press('Escape');
+    await expect(this.page.locator('[data-test="profiles-view-top-item"]')).toBeHidden();
+    await expect(this.page.locator('[data-test="profiles-view-dropdown-btn"]')).not.toHaveAttribute('aria-expanded', 'true');
+  }
+
   async mobileViewMenuItems() {
     return this.page.locator('[data-test^="profiles-view-"][data-test$="-item"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-test')));
   }
