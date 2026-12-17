@@ -13482,6 +13482,7 @@
       "createFailed": "Alert - {index}: не удалось создать \"{name}\" --> \n Причина: {reason}",
       "unknownError": "Неизвестная ошибка",
       "jsonStringEmpty": "JSON-строка пуста",
+      "nothingToImport": "Выберите корректный JSON-файл или вставьте JSON для импорта",
       "invalidJsonFormat": "Неверный формат JSON",
       "invalidSemanticGroupFormat": "Неверный формат семантической группы",
       "v2ConditionFieldsRequired": "Оповещение - {index}: условие V2 должно содержать столбец, оператор и значение.",

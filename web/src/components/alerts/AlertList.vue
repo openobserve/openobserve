@@ -3370,7 +3370,7 @@ export default defineComponent({
       return false;
     };
 
-    const getAlertById = async (id: string, folderId: string) => {
+    const getAlertById = async (id: string, folderId?: string) => {
       const dismiss = toast({
         variant: "loading",
         message: t("toastMessages.alerts.pleaseWaitWhileLoadingAlert"),
@@ -3748,11 +3748,22 @@ export default defineComponent({
         const alertId = router.currentRoute.value.query.alert_id as string;
         editFolderId.value = String(router.currentRoute.value.query.folder ?? "");
         try {
-          const alert = await getAlertById(alertId, editFolderId.value || activeFolderId.value);
-          // A link without ?folder= edits the alert in its own folder, not the one on screen.
-          editFolderId.value ||= String(alert?.folder_id ?? alert?.folderId ?? "");
+          // Without ?folder= the read names no folder, as /alerts/edit/<id> does: the sidebar's is not the alert's.
+          const alert = await getAlertById(alertId, editFolderId.value || undefined);
           if (!(await divertSloAlert(alert))) {
-            showAddUpdateFn({ row: alert });
+            // A link without ?folder= edits, saves and returns to the alert's own folder, as /alerts/edit/<id> does.
+            const ownFolder = editFolderId.value
+              ? ""
+              : String(alert?.folder_id || alert?.folderId || "");
+            if (ownFolder) editFolderId.value = ownFolder;
+            await showAddUpdateFn({ row: alert });
+            // Only once the URL names it: the folder-list watcher resets a folder the URL does not name.
+            if (ownFolder && ownFolder !== activeFolderId.value) {
+              activeFolderId.value = ownFolder;
+              // The folder watcher skips a folder the URL already names, so its list is loaded here.
+              await getAlertsByFolderId(store, ownFolder);
+              filterAlertsByTab();
+            }
           }
         } catch (error: any) {
           console.error("AlertList: Failed to load alert", error);
@@ -4833,6 +4844,8 @@ export default defineComponent({
         }
         await getAlertsByFolderId(store, newVal);
         filterAlertsByTab();
+        // A folder set while this one reloaded (an old edit link's own folder) is newer; don't restore this one over it.
+        if (activeFolderId.value != newVal) return;
       }
       // When restoring state from a prior navigation, skip clearing search filters
       if (isRestoringState.value) {

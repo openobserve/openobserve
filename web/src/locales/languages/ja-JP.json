@@ -13482,6 +13482,7 @@
       "createFailed": "アラート - {index}: \"{name}\" の作成に失敗しました --> \n 理由: {reason}",
       "unknownError": "不明なエラー",
       "jsonStringEmpty": "JSON 文字列が空です",
+      "nothingToImport": "インポートするには、有効な JSON ファイルを選択するか、JSON を貼り付けてください",
       "invalidJsonFormat": "JSON 形式が無効です",
       "invalidSemanticGroupFormat": "セマンティックグループの形式が無効です",
       "v2ConditionFieldsRequired": "アラート - {index}: V2 条件には column、operator、value が必要です。",
