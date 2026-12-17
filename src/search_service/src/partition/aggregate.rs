@@ -35,6 +35,7 @@ use config::{
         time::{now_micros, second_micros},
     },
 };
+use datafusion::common::TableReference;
 use infra::errors::Error;
 
 use crate::{
@@ -97,6 +98,27 @@ pub(crate) async fn agg_cache_group_by_fields(
             None
         }
     }
+}
+
+/// Fails a streaming search whose redaction differs from the one its cache key was built with,
+/// since its results would land under the other class's key; a retry re-partitions.
+pub fn check_streaming_redaction(
+    org_id: &str,
+    stream_type: config::meta::stream::StreamType,
+    streaming: Option<&StreamingAggsState>,
+    streams: &[TableReference],
+    raw_streams: &RawStreams,
+) -> Result<(), Error> {
+    let Some(state) = streaming else {
+        return Ok(());
+    };
+    let current = redaction_digest(org_id, stream_type, streams, Some(raw_streams));
+    if state.redaction_digest != current {
+        return Err(Error::Message(
+            "search-time redaction changed while the query ran; run it again".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// A cache-admitted aggregation runs as one uncached piece only when it is cheap and short;
@@ -264,6 +286,8 @@ fn histogram_zone_is_pinned(req: &search::Request) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::stream::StreamType;
+
     use super::*;
 
     #[test]
@@ -275,5 +299,22 @@ mod tests {
         assert!(!run_agg_without_cache(0, two_days + 1, 1, 3));
         assert!(!run_agg_without_cache(0, 60 * 24 * hour, 1, 3));
         assert!(!run_agg_without_cache(0, hour, 4, 3));
+    }
+
+    #[test]
+    fn a_streaming_search_must_match_its_partition_redaction() {
+        let streams = [TableReference::from("app")];
+        let raw = RawStreams::default();
+        let check = |state: Option<&StreamingAggsState>| {
+            check_streaming_redaction("org", StreamType::Logs, state, &streams, &raw)
+        };
+        let with_digest =
+            |digest| StreamingAggsState::new("sdr".into(), String::new(), digest, false);
+
+        assert!(check(None).is_ok());
+        let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));
+        assert!(check(Some(&with_digest(current))).is_ok());
+        let stale = with_digest(Some("sdr=logs/app=stale".to_string()));
+        assert!(check(Some(&stale)).is_err());
     }
 }
