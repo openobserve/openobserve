@@ -431,6 +431,17 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.data.editorValue).toBe("str_match(message, '>>')");
     });
 
+    it("opens the stream with an empty editor when the link repeats the query parameter", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: ["Zm9v", "YmFy"],
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+    });
+
     it("turns SQL mode off and warns when a sql_mode link's query cannot be decoded, and stays silent for a readable one", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       const warned = () =>

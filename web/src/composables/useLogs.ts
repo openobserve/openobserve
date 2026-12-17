@@ -473,7 +473,7 @@ const useLogs = (t: TranslateFn) => {
 
     if (queryParams.query) {
       // A `+` in the link's base64 reaches us as a space once the URL is decoded.
-      const decodedQuery = b64DecodeUnicode(queryParams.query.replace(/ /g, "+")) ?? "";
+      const decodedQuery = b64DecodeUnicode(String(queryParams.query).replace(/ /g, "+")) ?? "";
       // SQL mode with no SQL would send an empty statement.
       searchObj.meta.sqlMode = queryParams.sql_mode == "true" && decodedQuery !== "";
       // Added nextTick() for a purpose, don't remove.
