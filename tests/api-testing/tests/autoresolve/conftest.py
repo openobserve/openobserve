@@ -357,7 +357,8 @@ def alert_stranger(root, base, toolset):
 def alert_reader(root, base, toolset, alert):
     """A user who may start runs over the toolset and read `alert`, but not update it. Needs OpenFGA."""
     module = f"autoresolve:_all_{ORG_ID}"
-    toolset_grants = [(f"ai_toolsets:{toolset['id']}", grant) for grant in ("AllowList", "AllowPut")]
+    # A run's turns load a toolset only with read on it; list is what lets the person choose it.
+    toolset_grants = [(f"ai_toolsets:{toolset['id']}", grant) for grant in ("AllowList", "AllowGet")]
     grants = [(module, "AllowGet"), (module, "AllowPost"), *toolset_grants, (f"alert:{alert['id']}", "AllowGet")]
     yield from _user_with_grants(root, base, "alert_reader", grants)
 

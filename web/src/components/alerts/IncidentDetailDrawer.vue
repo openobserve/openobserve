@@ -1340,8 +1340,6 @@ import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert
 import { incidentRefusalToast, incidentStatusToast } from "@/utils/alerts/ackState";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { firingAlertsQuery } from "@/services/alerts.queries";
-import { autoresolveIncidentQuery } from "@/services/autoresolve.queries";
-import { useAutoResolveEnabled } from "@/composables/useAutoResolveAccess";
 import { useNowMicros } from "@/composables/downtimes/useNowMicros";
 import { FIRING_CLOCK_MS } from "@/utils/alerts/firingAlerts";
 import {
@@ -2114,20 +2112,10 @@ export default defineComponent({
     // J5: this routed page hands Ask to MainLayout; a new chat with the analysis attached.
     const askAboutRca = (payload: RcaAskPayload) => emit("sendToAiChat", payload);
 
-    const autoResolveEnabled = useAutoResolveEnabled();
-    // The Analysis tab's AutoResolve section reads the same key, so both share one cached answer.
-    const autoResolveIncident = useQuery(() =>
-      Object.assign(
-        autoresolveIncidentQuery(incidentOrgId.value, incidentDetails.value?.id ?? ""),
-        {
-          enabled: autoResolveEnabled.value && !!incidentOrgId.value && !!incidentDetails.value?.id,
-        },
-      ),
-    );
     // No answer means AutoResolve is off or refused the person, and then nothing of it is drawn.
-    const autoResolveShown = computed(() => !!autoResolveIncident.data.value);
+    const autoResolveShown = computed(() => !!autoresolveResponse.data.value);
     const autoResolveLiveRunId = computed(() => {
-      const run = autoResolveIncident.data.value?.run;
+      const run = autoresolveResponse.data.value?.run;
       return run?.live ? run.run_id : null;
     });
     const autoResolveCompose = ref(0);
