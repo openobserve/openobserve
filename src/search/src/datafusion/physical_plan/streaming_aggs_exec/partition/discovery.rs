@@ -16,6 +16,7 @@
 use std::{cmp::Reverse, collections::BTreeMap};
 
 use config::meta::search::Interval;
+use infra::cache::file_data::disk;
 
 use crate::datafusion::physical_plan::streaming_aggs_exec::files::STREAMING_AGGS_CACHE_DIR;
 
@@ -38,37 +39,29 @@ impl CacheEntry {
     }
 }
 
-/// The disjoint cache files inside the query range, sorted by start; a missing directory has none.
+/// The disjoint cache files inside the query range, sorted by start.
 pub async fn discover_cache_files(
     cache_file_path: &str,
     query_start: i64,
     query_end: i64,
     query_interval: Interval,
-) -> std::io::Result<Vec<CacheEntry>> {
-    let cache_path = format!(
-        "{}{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}",
-        config::get_config().common.data_cache_dir,
-    );
-    let mut read_dir = match tokio::fs::read_dir(&cache_path).await {
-        Ok(read_dir) => read_dir,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-
-    let mut entries = Vec::new();
-    while let Some(file) = read_dir.next_entry().await? {
-        let file_name = file.file_name();
-        // A `_tmp` file belongs to one running query.
-        let Some(name) = file_name.to_str().filter(|name| !name.contains("_tmp")) else {
-            continue;
-        };
-        if let Some(entry) = parse_cache_file_name(cache_file_path, name)
-            && entry.is_within(query_start, query_end, query_interval)
-        {
-            entries.push(entry);
-        }
-    }
-    Ok(select_disjoint_cache_entries(entries))
+) -> Vec<CacheEntry> {
+    // The disk cache places keys under its bucket prefix and spreads them over its multi dirs.
+    let prefix = format!("{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}");
+    let entries = disk::scan_keys(&prefix, "arrow")
+        .await
+        .into_iter()
+        .filter_map(|key| {
+            let name = key.rsplit('/').next()?;
+            // A `_tmp` file belongs to one running query.
+            if name.contains("_tmp") {
+                return None;
+            }
+            parse_cache_file_name(cache_file_path, name)
+        })
+        .filter(|entry| entry.is_within(query_start, query_end, query_interval))
+        .collect();
+    select_disjoint_cache_entries(entries)
 }
 
 fn select_disjoint_cache_entries(mut cache_entries: Vec<CacheEntry>) -> Vec<CacheEntry> {
@@ -243,5 +236,31 @@ mod tests {
         assert_eq!(Interval::from(1440), Interval::OneDay);
         assert_eq!(Interval::from(2880), Interval::TwoDays);
         assert_eq!(Interval::from(999), Interval::Zero); // Unknown interval
+    }
+
+    #[tokio::test]
+    async fn test_discover_finds_windows_where_the_disk_cache_writes_them() {
+        let hour = 60 * MICROS_PER_MINUTE;
+        let dir = "org_a/logs/s/discover_disk_paths";
+        let names = [
+            format!("0_{hour}.arrow"),
+            format!("{hour}_{}_id_tmp.arrow", 2 * hour),
+        ];
+        let paths = names
+            .iter()
+            .map(|name| {
+                let key = format!("{STREAMING_AGGS_CACHE_DIR}/{dir}/{name}");
+                let path = disk::get_file_path(&key).unwrap();
+                std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+                std::fs::write(&path, b"x").unwrap();
+                path
+            })
+            .collect::<Vec<_>>();
+
+        let found = discover_cache_files(dir, 0, 2 * hour, Interval::OneHour).await;
+
+        paths.iter().for_each(|path| _ = std::fs::remove_file(path));
+        let found = found.iter().map(|e| e.file_path.as_str()).collect::<Vec<_>>();
+        assert_eq!(found, [format!("{STREAMING_AGGS_CACHE_DIR}/{dir}/{}", names[0])]);
     }
 }

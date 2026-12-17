@@ -209,14 +209,7 @@ pub(crate) async fn prepare_streaming_aggregate(
         Vec::new()
     } else {
         let (start, end) = (req.query.start_time, req.query.end_time);
-        discover_cache_files(&cache_file_path, start, end, cache_interval)
-            .await
-            .unwrap_or_else(|e| {
-                log::warn!(
-                    "[trace_id {trace_id}] [streaming_id: {streaming_id}] Failed to discover cache: {e}, proceeding without cache optimization"
-                );
-                Vec::new()
-            })
+        discover_cache_files(&cache_file_path, start, end, cache_interval).await
     };
     let cached_files = cache_files.len();
 
