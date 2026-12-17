@@ -120,12 +120,6 @@ impl Sql {
             ..self.clone()
         }
     }
-
-    /// The rows a search of `size` returns: the SQL's own LIMIT wins.
-    pub fn limit_for(&self, size: i64) -> i64 {
-        self.limit_clause.unwrap_or(size)
-    }
-
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
     /// zones are pinned at the request end, and a total-hits search becomes its count query.
     pub fn prepare_query(query: &mut Query) -> Result<(), Error> {
@@ -558,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn for_partition_rebinds_the_window_and_the_sql_limit_wins_over_a_size() {
+    fn for_partition_rebinds_only_the_window() {
         let base = Sql {
             sql: "SELECT * FROM t".to_string(),
             is_complex: false,
@@ -578,18 +572,10 @@ mod tests {
             sorted_by_time: true,
             raw_streams: Default::default(),
         };
-        let limited = Sql {
-            limit_clause: Some(10),
-            ..base.clone()
-        };
-
-        for (sql, want_limit) in [(&base, 50), (&limited, 10)] {
-            let part = sql.for_partition((20, 40));
-            assert_eq!(part.time_range, (20, 40));
-            assert_eq!(part.limit_for(50), want_limit);
-            assert_eq!(part.histogram_interval, Some(60));
-            assert_eq!(part.sql, sql.sql);
-        }
+        let part = base.for_partition((20, 40));
+        assert_eq!(part.time_range, (20, 40));
+        assert_eq!(part.histogram_interval, Some(60));
+        assert_eq!(part.sql, base.sql);
     }
 
     #[test]

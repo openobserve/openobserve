@@ -40,7 +40,7 @@ pub(super) fn build(
     } = result;
     scan_stats.format_to_mb();
     let wait_in_queue = scan_stats.wait_in_queue as usize;
-    let mut res = Response::new(req.query.from, sql.limit_for(req.query.size));
+    let mut res = Response::new(req.query.from, req.query.size);
 
     let batches = batches.iter().collect::<Vec<_>>();
     let rows = record_batches_to_json_rows(&batches)

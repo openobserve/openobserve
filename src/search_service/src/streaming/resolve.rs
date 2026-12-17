@@ -116,7 +116,8 @@ async fn resolve_sql(
     }
 
     let default_limit = get_config().limit.query_default_limit;
-    let limit = sql.limit_for(req.query.size);
+    // The SQL's own LIMIT wins; every partition's size derives from this one.
+    let limit = sql.limit_clause.unwrap_or(req.query.size);
     let unlimited = limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0;
     // A page of a partitioned search is the default limit; the next page reads on.
     let is_page = input.mode == SearchMode::Partitions && limit == 0;

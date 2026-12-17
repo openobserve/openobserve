@@ -185,7 +185,7 @@ pub async fn search_batches(
     scope: ClusterScope,
 ) -> Result<SearchResult, Error> {
     let sql = Arc::new(Sql::new_from_req(&req, query).await?);
-    req.limit = sql.limit_for(query.size as i64);
+    req.limit = query.size as i64;
     req.offset = query.from as i64;
     let registration = SEARCH_SERVER.register_leader(
         &req.org_id,
@@ -279,7 +279,7 @@ fn partition_request(
     request.set_use_index(req.use_index);
     request.set_analyze_profile(req.query.analyze_profile);
     request.set_raw_streams(sql.raw_streams.clone());
-    request.limit = sql.limit_for(req.query.size);
+    request.limit = req.query.size;
     request.offset = req.query.from;
     request
 }
