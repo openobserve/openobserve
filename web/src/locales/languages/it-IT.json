@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Qualcosa è andato storto",
       "description": "Non siamo riusciti a caricare questi dati. Di solito è temporaneo: riprova tra un attimo.",
+      "reloadPage": "Parte di questa pagina non è stata scaricata. Ricarica la pagina per riprovare.",
       "action": "Riprova",
       "actionDesc": "Prova a caricare nuovamente i dati"
     },

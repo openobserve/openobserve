@@ -396,6 +396,7 @@
     "loadError": {
       "title": "發生錯誤",
       "description": "我們無法載入此資料。這通常是暫時性的 — 請稍後再試一次。",
+      "reloadPage": "此頁面部分內容未能下載。請重新載入頁面以重試。",
       "action": "重試",
       "actionDesc": "再次嘗試載入資料"
     },

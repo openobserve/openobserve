@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Er is iets misgegaan",
       "description": "We konden deze gegevens niet laden. Het is meestal tijdelijk — probeer het zo meteen nog eens.",
+      "reloadPage": "Een deel van deze pagina is niet gedownload. Herlaad de pagina om het opnieuw te proberen.",
       "action": "Probeer het opnieuw",
       "actionDesc": "Probeer de gegevens opnieuw te laden"
     },

@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Something went wrong",
       "description": "We couldn't load this data. It's usually temporary — give it another try in a moment.",
+      "reloadPage": "บางส่วนของหน้านี้ดาวน์โหลดไม่สำเร็จ โหลดหน้านี้ใหม่อีกครั้งเพื่อลองอีกครั้ง",
       "action": "Retry",
       "actionDesc": "Try loading the data again"
     },

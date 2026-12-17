@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Etwas ist schief gelaufen",
       "description": "Wir konnten diese Daten nicht laden. Es ist normalerweise vorübergehend — versuchen Sie es gleich noch einmal.",
+      "reloadPage": "Ein Teil dieser Seite konnte nicht heruntergeladen werden. Laden Sie die Seite neu, um es erneut zu versuchen.",
       "action": "Erneut versuchen",
       "actionDesc": "Versuchen Sie erneut, die Daten zu laden"
     },

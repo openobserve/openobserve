@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Coś poszło nie tak",
       "description": "Nie udało się załadować tych danych. Zwykle jest to tymczasowe — spróbuj ponownie za chwilę.",
+      "reloadPage": "Nie udało się pobrać części tej strony. Odśwież stronę, aby spróbować ponownie.",
       "action": "Spróbuj ponownie",
       "actionDesc": "Spróbuj załadować dane ponownie"
     },
