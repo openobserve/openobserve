@@ -42239,6 +42239,8 @@
       "lastRun": "Letzter Lauf beendet {time}, Dauer {took}, {covered} von {total} Streams abgedeckt.",
       "storedNote": "Ergebnisse werden in den eigenen Streams dieser Organisation gespeichert. Der Advisor sendet keine Benachrichtigung und ändert von sich aus nichts.",
       "rulesHeading": "Wie Befunde entschieden werden",
+      "patternRuleLabel": "Log-Muster",
+      "patternRule": "Logs. Die 20 größten Gruppen im abgetasteten Volltextsuchfeld mit dem meisten Text. Wird aufgeführt, wenn seine Bedingung auf alle seiner abgetasteten Zeilen zutrifft und andere Zeilen höchstens 5 % seiner Treffer ausmachen",
       "rulesNote": "Diese Regeln sind für jede Organisation gleich. Wenn ein Befund nicht zu Ihrem Fall passt, ignorieren Sie diesen Befund."
     },
     "rule": {
@@ -42335,6 +42337,9 @@
       "pipelineCreate": "Der Advisor erstellt die Echtzeit-Pipeline {name} auf diesem Stream, um diese Zeilen zu verwerfen. Sie belegt den einzigen Pipeline-Slot des Streams.",
       "pipelineExtend": "Der Advisor fügt diese Regel seiner Pipeline {name} hinzu, die diese Zeilen verwirft.",
       "pipelineAutoNote": "Der Advisor schreibt diese Bedingung selbst: Sie behält einen Datensatz, wenn einer dieser Begriffe zutrifft. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineCreateField": "Der Advisor speichert die Funktion {function}, die dieses Feld löscht, und erstellt danach die Echtzeit-Pipeline {name} für diesen Stream, um sie auszuführen. Sie belegt den einzigen Pipeline-Slot des Streams.",
+      "pipelineExtendField": "Der Advisor löscht dieses Feld in seiner Funktion {function}, die von seiner Pipeline {name} ausgeführt wird.",
+      "pipelineAutoNoteField": "Der Advisor schreibt diese Funktion selbst: Sie löscht das Feld aus jedem Datensatz. Die Datenerfassung wird weiterhin abgerechnet.",
       "draftSaved": "Als Fleet-Entwurf gespeichert und unter Angewendet verfolgt. In Fleet veröffentlichen und ausrollen.",
       "pipelineSaved": "Die Pipeline ist gespeichert und die Regel wird unter Angewendet verfolgt"
     },

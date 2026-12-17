@@ -42239,6 +42239,8 @@
       "lastRun": "上次运行完成于 {time}，耗时 {took}，覆盖了 {total} 个数据流中的 {covered} 个。",
       "storedNote": "结果存储在当前组织自己的数据流中。Advisor 不会发送通知，也不会自行更改任何内容。",
       "rulesHeading": "发现项的判定方式",
+      "patternRuleLabel": "日志模式",
+      "patternRule": "日志。在采样的全文搜索字段中，包含文本最多的 20 个最大分组。当其条件匹配其自身所有采样行，且其他行最多占其匹配项的 5% 时列出",
       "rulesNote": "这些规则对每个组织都相同。如果某个发现项不适用于你的情况，请忽略该发现项。"
     },
     "rule": {
@@ -42335,6 +42337,9 @@
       "pipelineCreate": "顾问会在该数据流上创建实时流水线 {name} 以丢弃这些行。它会占用该数据流唯一的流水线槽位。",
       "pipelineExtend": "顾问会将此规则添加到其流水线 {name}，该流水线会丢弃这些行。",
       "pipelineAutoNote": "顾问会自行编写此条件：当这些词项中的任意一项为 true 时保留记录。摄取仍会计量。",
+      "pipelineCreateField": "遥测顾问会保存函数 {function}（用于删除此字段），然后在此数据流上创建实时流水线 {name} 来运行它。它会占用该数据流唯一的流水线槽位。",
+      "pipelineExtendField": "遥测顾问会在其函数 {function} 中删除此字段，该函数由其流水线 {name} 运行。",
+      "pipelineAutoNoteField": "遥测顾问会自行编写此函数：它会从每条记录中删除该字段。数据摄取仍会计量。",
       "draftSaved": "已保存为 Fleet 草稿，并在“已应用”中跟踪。请在 Fleet 中发布并上线。",
       "pipelineSaved": "流水线已保存，规则已在“已应用”中跟踪"
     },

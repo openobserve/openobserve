@@ -42234,6 +42234,8 @@
       "lastRun": "上次執行於 {time} 完成，耗時 {took}，涵蓋 {total} 個串流中的 {covered} 個。",
       "storedNote": "結果會儲存在此組織自己的串流中。Advisor 不會傳送任何通知，也不會自行變更任何內容。",
       "rulesHeading": "發現項目的判定方式",
+      "patternRuleLabel": "日誌模式",
+      "patternRule": "日誌。取樣全文搜尋欄位中包含最多文字的 20 個最大群組。當其條件符合其自身的所有取樣列，且其他列最多只占其相符項的 5% 時列出",
       "rulesNote": "這些規則對每個組織都相同。若某個發現項目不符合您的情況，請忽略該發現項目。"
     },
     "rule": {
@@ -42330,6 +42332,9 @@
       "pipelineCreate": "遙測顧問在此串流上建立即時管線 {name} 以丟棄這些資料列。它會佔用此串流唯一的管線名額。",
       "pipelineExtend": "遙測顧問將此規則加入其管線 {name}，該管線會丟棄這些資料列。",
       "pipelineAutoNote": "遙測顧問會自行寫入此條件：當這些詞彙中任一為真時保留記錄。資料擷取仍會計量。",
+      "pipelineCreateField": "顧問會儲存函式 {function}，該函式會刪除此欄位，接著在此串流上建立即時管線 {name} 來執行它。它會佔用此串流唯一的管線槽位。",
+      "pipelineExtendField": "顧問會在其函式 {function} 中刪除此欄位，該函式由其管線 {name} 執行。",
+      "pipelineAutoNoteField": "顧問會自行撰寫此函式：它會從每筆記錄中刪除此欄位。資料擷取仍會計量。",
       "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
       "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤"
     },
