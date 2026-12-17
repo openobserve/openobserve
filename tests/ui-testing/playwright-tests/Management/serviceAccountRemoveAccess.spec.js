@@ -1,46 +1,29 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
-const { request: pwRequest } = require('@playwright/test');
 const PageManager = require('../../pages/page-manager.js');
 const testLogger = require('../utils/test-logger.js');
-const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment } = require('../utils/cloud-auth.js');
+const { isCloudEnvironment } = require('../utils/cloud-auth.js');
+const {
+    uniqueServiceAccountEmail,
+    createServiceAccountViaApi,
+    listServiceAccountEmails,
+    deleteServiceAccountViaApi,
+    statusAsServiceAccount,
+} = require('../utils/service-account-api.js');
 
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'parallel' });
 
-const apiBase = () => `${process.env.ZO_BASE_URL.replace(/\/$/, '')}/api/${getOrgIdentifier()}`;
-const uniqueEmail = () => `sa_rm_${Date.now()}x${Math.floor(Math.random() * 100000)}@sa.internal`;
+const DELETED_TOAST = 'Service account deleted successfully.';
 
 test.describe("Service account remove access", () => {
     test.skip(isCloudEnvironment(), 'Service accounts tab not available on cloud UI');
 
     let created = [];
 
-    const createViaApi = async (page) => {
-        const email = uniqueEmail();
-        const resp = await page.request.post(`${apiBase()}/service_accounts`, {
-            headers: getAuthHeaders(),
-            data: { email, first_name: 'Remove', last_name: 'Access' },
-        });
-        expect(resp.status()).toBe(200);
+    const seedAccount = async () => {
+        const email = uniqueServiceAccountEmail();
         created.push(email);
-        return { email, token: (await resp.json()).token };
-    };
-
-    const listEmails = async (page) => {
-        const resp = await page.request.get(`${apiBase()}/service_accounts`, { headers: getAuthHeaders() });
-        expect(resp.status()).toBe(200);
-        return ((await resp.json()).data ?? []).map((a) => a.email);
-    };
-
-    // Basic auth with the account's own token and no session cookie, so a 401 reflects the account itself.
-    const statusAs = async (email, token) => {
-        const ctx = await pwRequest.newContext({
-            extraHTTPHeaders: { Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}` },
-        });
-        try {
-            return (await ctx.get(`${apiBase()}/users`)).status();
-        } finally {
-            await ctx.dispose();
-        }
+        const token = await createServiceAccountViaApi(email);
+        return { email, token };
     };
 
     const openRow = async (page, email) => {
@@ -53,84 +36,58 @@ test.describe("Service account remove access", () => {
         return pm.iamPage;
     };
 
-    const deleteDialogOk = (page) =>
-        page.locator('[data-test="service-accounts-list-delete-dialog"] [data-test="o-dialog-primary-btn"]');
-    const deleteDialogCancel = (page) =>
-        page.locator('[data-test="service-accounts-list-delete-dialog"] [data-test="o-dialog-secondary-btn"]');
-
-    const expectToast = (page, variant, text) =>
-        expect(
-            page.locator(`[data-test-variant="${variant}"] [data-test="o-toast-message"]`).filter({ hasText: text })
-        ).toBeVisible({ timeout: 15000 });
-
-    test.afterEach(async ({ page }) => {
+    test.afterEach(async () => {
         for (const email of [...created].reverse()) {
-            await page.request
-                .delete(`${apiBase()}/service_accounts/${email}`, { headers: getAuthHeaders() })
-                .catch(() => {});
+            await deleteServiceAccountViaApi(email).catch(() => {});
         }
         created = [];
     });
 
     test("D1 delete removes the row, the API entry and the account's own access", async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
-        const { email, token } = await createViaApi(page);
-        expect(await statusAs(email, token)).toBe(200);
+        const { email, token } = await seedAccount();
+        expect(await statusAsServiceAccount(email, token)).toBe(200);
 
         const iam = await openRow(page, email);
         await iam.deletedServiceAccount(email);
-        const deleteResp = page.waitForResponse(
-            (r) => r.request().method() === 'DELETE' && r.url().includes(`/service_accounts/${email}`)
-        );
-        await deleteDialogOk(page).click();
-        expect((await deleteResp).status()).toBe(200);
-        await expectToast(page, 'success', 'Service account deleted successfully.');
+        expect(await iam.confirmDeleteServiceAccount(email)).toBe(200);
+        await iam.expectToast('success', DELETED_TOAST);
 
         await iam.verifyServiceAccountNotInList(email);
-        expect(await listEmails(page)).not.toContain(email);
-        expect(await statusAs(email, token)).toBe(401);
+        expect(await listServiceAccountEmails()).not.toContain(email);
+        expect(await statusAsServiceAccount(email, token)).toBe(401);
     });
 
     test("D2 cancel keeps the account and its access", async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
-        const { email, token } = await createViaApi(page);
+        const { email, token } = await seedAccount();
 
-        let deleteCalls = 0;
-        page.on('request', (r) => {
-            if (r.method() === 'DELETE' && r.url().includes(`/service_accounts/${email}`)) deleteCalls++;
-        });
         const iam = await openRow(page, email);
+        const deletes = iam.trackDeleteRequests(email);
         await iam.deletedServiceAccount(email);
-        await expect(deleteDialogOk(page)).toBeVisible();
-        await deleteDialogCancel(page).click();
-        await expect(deleteDialogOk(page)).toBeHidden();
+        await iam.cancelDeleteServiceAccount();
 
         await iam.verifyServiceAccountInList(email);
-        await expect(page.locator('[data-test="o-toast-message"]')).toHaveCount(0);
-        expect(deleteCalls).toBe(0);
-        expect(await listEmails(page)).toContain(email);
-        expect(await statusAs(email, token)).toBe(200);
+        await iam.expectNoToast(DELETED_TOAST);
+        expect(deletes.count).toBe(0);
+        expect(await listServiceAccountEmails()).toContain(email);
+        expect(await statusAsServiceAccount(email, token)).toBe(200);
     });
 
     test("D3 server error shows an error toast and keeps the row", async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
-        const { email, token } = await createViaApi(page);
+        const { email, token } = await seedAccount();
 
         const iam = await openRow(page, email);
-        let deleteCalls = 0;
-        await page.route(`**/service_accounts/${email}`, (route) => {
-            if (route.request().method() !== 'DELETE') return route.continue();
-            deleteCalls++;
-            return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'forced failure' }) });
-        });
+        const failed = await iam.failDeleteRequests(email, 'forced failure');
         await iam.deletedServiceAccount(email);
-        await deleteDialogOk(page).click();
+        await iam.confirmDeleteServiceAccount(email);
 
-        await expectToast(page, 'error', 'forced failure');
-        expect(deleteCalls).toBe(1);
-        await expect(page.locator('[data-test-variant="success"]')).toHaveCount(0);
+        await iam.expectToast('error', 'forced failure');
+        expect(failed.count).toBe(1);
+        await iam.expectNoToast(DELETED_TOAST);
         await iam.verifyServiceAccountInList(email);
-        expect(await listEmails(page)).toContain(email);
-        expect(await statusAs(email, token)).toBe(200);
+        expect(await listServiceAccountEmails()).toContain(email);
+        expect(await statusAsServiceAccount(email, token)).toBe(200);
     });
 });

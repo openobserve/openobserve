@@ -165,14 +165,18 @@ def test_create_service_account_with_invalid_email_returns_400(
 SA_LOCKOUT_POLL_TIMEOUT_S = 10
 
 
+def _enc(email: str) -> str:
+    return quote(email, safe="")
+
+
 @pytest.fixture
 def sa_factory(client: OpenObserveClient) -> Generator:
     """Return a creator of service accounts; teardown deletes exactly the ones it made."""
     created: list[str] = []
 
-    def _create(email: str | None = None, **overrides) -> tuple[str, str]:
+    def _create(email: str | None = None, body: dict | None = None, **overrides) -> tuple[str, str]:
         email = email or unique_email("sa")
-        resp = client.post("service_accounts", json=_sa_payload(email, **overrides))
+        resp = client.post("service_accounts", json=body or _sa_payload(email, **overrides))
         assert resp.status_code == HTTPStatus.OK, f"create {email}: {resp.status_code} {resp.text}"
         created.append(email)
         return email, resp.json()["token"]
@@ -188,10 +192,6 @@ def sa_factory(client: OpenObserveClient) -> Generator:
 def _listed(client: OpenObserveClient, email: str) -> dict | None:
     data = client.get("service_accounts").json()["data"]
     return next((a for a in data if a["email"] == email), None)
-
-
-def _enc(email: str) -> str:
-    return quote(email, safe="")
 
 
 def _wait_until_unauthorized(sa: OpenObserveClient, path: str) -> int:
@@ -312,11 +312,11 @@ def test_service_account_cannot_rotate_another_accounts_token(
     ],
 )
 def test_create_with_bad_input_returns_client_error(client: OpenObserveClient, body: dict, expected: int):
-    """Malformed bodies get the pinned 4xx and create nothing."""
+    """Malformed bodies get the pinned 4xx and no account is created for a given email."""
     resp = client.post("service_accounts", json=body)
     assert resp.status_code == expected, f"{resp.status_code} {resp.text}"
-    emails = [a["email"] for a in client.get("service_accounts").json()["data"]]
-    assert body.get("email") not in emails, emails
+    if body.get("email"):
+        assert _listed(client, body["email"]) is None, f"{body['email']} was created"
 
 
 @pytest.mark.parametrize(
@@ -330,7 +330,7 @@ def test_create_with_bad_input_returns_client_error(client: OpenObserveClient, b
 def test_create_with_missing_names_or_very_long_values_is_accepted(client: OpenObserveClient, sa_factory, build):
     """Omitted names and very long values are accepted (200) and stored as sent."""
     body = build(unique_email("sa"))
-    email, _ = sa_factory(body["email"], **{k: v for k, v in body.items() if k in ("first_name", "last_name")})
+    email, _ = sa_factory(body["email"], body=body)
     listed = _listed(client, email)
     assert listed is not None, f"{email} missing from list"
     assert listed["first_name"] == body.get("first_name", ""), listed["first_name"][:50]
