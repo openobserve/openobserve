@@ -13483,6 +13483,7 @@
       "createFailed": "Alarm - {index}: \"{name}\" aanmaken mislukt --> \n Reden: {reason}",
       "unknownError": "Onbekende fout",
       "jsonStringEmpty": "JSON-string is leeg",
+      "nothingToImport": "Kies een geldig JSON-bestand of plak JSON om te importeren",
       "invalidJsonFormat": "Ongeldig JSON-formaat",
       "invalidSemanticGroupFormat": "Ongeldige semantische groepindeling",
       "v2ConditionFieldsRequired": "Alarm - {index}: V2-voorwaarde moet kolom, operator en waarde bevatten.",
@@ -42240,6 +42241,8 @@
       "lastRun": "Laatste run voltooid {time}, duurde {took}, omvatte {covered} van {total} streams.",
       "storedNote": "Resultaten worden opgeslagen in de eigen streams van deze organisatie. De Advisor verstuurt geen meldingen en wijzigt zelf niets.",
       "rulesHeading": "Hoe bevindingen worden bepaald",
+      "patternRuleLabel": "Logpatroon",
+      "patternRule": "Logs. De 20 grootste groepen in het bemonsterde fulltextzoekveld met de meeste tekst. Getoond wanneer de voorwaarde overeenkomt met al zijn eigen bemonsterde rijen en andere rijen maximaal 5% van de overeenkomsten vormen.",
       "rulesNote": "Deze regels zijn hetzelfde voor elke organisatie. Als een bevinding niet bij je situatie past, negeer die bevinding."
     },
     "rule": {
@@ -42336,6 +42339,9 @@
       "pipelineCreate": "De Advisor maakt de realtime pipeline {name} op deze stream om deze rijen te verwijderen. Het gebruikt de enige pipeline-slot van de stream.",
       "pipelineExtend": "De Advisor voegt deze regel toe aan zijn pipeline {name}, die deze rijen verwijdert.",
       "pipelineAutoNote": "De Advisor schrijft deze conditie zelf: het behoudt een record wanneer een van deze termen waar is. Ingestie wordt nog steeds gemeten.",
+      "pipelineCreateField": "De Advisor slaat de functie {function} op, die dit veld verwijdert, en maakt vervolgens de realtime pipeline {name} aan op deze stream om die uit te voeren. Hiermee wordt de enige pipeline-slot van de stream ingenomen.",
+      "pipelineExtendField": "De Advisor verwijdert dit veld in zijn functie {function}, uitgevoerd door zijn pipeline {name}.",
+      "pipelineAutoNoteField": "De Advisor schrijft deze functie zelf: deze verwijdert het veld uit elk record. Ingestie wordt nog steeds gemeten.",
       "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet.",
       "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast"
     },

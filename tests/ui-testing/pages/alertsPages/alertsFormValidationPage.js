@@ -110,6 +110,7 @@ export class AlertsFormValidationPage {
     this.toastSuccess = '[data-test-variant="success"]';
     this.toastMessage = '[data-test="o-toast-message"]';
     this.importJsonEmptyMessage = 'JSON string is empty';
+    this.alertImportNothingMessage = 'Choose a valid JSON file or paste JSON to import';
 
     // ── Alert wizard — navigation ─────────────────────────────────────────────
 
@@ -343,7 +344,7 @@ export class AlertsFormValidationPage {
   }
 
   async expectEmptyAlertImportRefused() {
-    await this.expectEmptyImportRefused(this.alertImportJsonBtn);
+    await this.expectEmptyImportRefused(this.alertImportJsonBtn, this.alertImportNothingMessage);
   }
 
   async switchToAlertFileTab() {
@@ -377,15 +378,15 @@ export class AlertsFormValidationPage {
   }
 
   /**
-   * BaseImport disables Import only mid-import, so an empty editor or file tab is refused on
-   * click with en-US alerts.import / alert_destinations.import jsonStringEmpty.
+   * BaseImport disables Import only mid-import, so an empty editor or file tab is refused on click:
+   * en-US alerts.import.nothingToImport for alerts, alert_destinations.import.jsonStringEmpty for destinations.
    */
-  async expectEmptyImportRefused(importBtnSelector) {
+  async expectEmptyImportRefused(importBtnSelector, message = this.importJsonEmptyMessage) {
     const importBtn = this.page.locator(importBtnSelector);
     await expect(importBtn).toBeEnabled();
     await importBtn.click();
     await expect(
-      this.page.locator(this.toastError).filter({ hasText: this.importJsonEmptyMessage }).first(),
+      this.page.locator(this.toastError).filter({ hasText: message }).first(),
     ).toBeVisible({ timeout: 8000 });
     // The refusal resets BaseImport's importing flag and stays on the import page.
     await expect(importBtn).toBeEnabled();

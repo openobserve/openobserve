@@ -21,13 +21,14 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::meta::{
+    audit::{ChangeAction, ObjectType},
     dashboards::reports::{Report, ReportListFilters},
     folder::DEFAULT_FOLDER,
     self_reporting::usage::{RunOutcome, TriggerData},
     triggers::{Trigger, TriggerModule},
 };
 use db::scheduler;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::try_check_permissions;
 #[cfg(feature = "enterprise")]
@@ -434,10 +435,15 @@ pub async fn delete_report_bulk(
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    // A report already gone counts as successful but records no delete.
+    let mut deleted = Vec::with_capacity(req.ids.len());
 
     for name in req.ids {
         match reports::delete(&org_id, DEFAULT_FOLDER, &name).await {
-            Ok(_) => successful.push(name),
+            Ok(_) => {
+                deleted.push(name.clone());
+                successful.push(name);
+            }
             Err(e) => match e {
                 ReportError::ReportNotFound => successful.push(name),
                 e => {
@@ -448,11 +454,14 @@ pub async fn delete_report_bulk(
             },
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = deleted.iter().map(|id| (ObjectType::Report, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// EnableReport
@@ -937,10 +946,15 @@ pub async fn delete_report_bulk_v2(
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    // A report already gone counts as successful but records no delete.
+    let mut deleted = Vec::with_capacity(req.ids.len());
 
     for report_id in req.ids {
         match reports::delete_by_id(&org_id, &report_id).await {
-            Ok(_) => successful.push(report_id),
+            Ok(_) => {
+                deleted.push(report_id.clone());
+                successful.push(report_id);
+            }
             Err(ReportError::ReportNotFound) => successful.push(report_id), // idempotent
             Err(e) => {
                 log::error!("error deleting report {org_id}/{report_id}: {e}");
@@ -949,11 +963,14 @@ pub async fn delete_report_bulk_v2(
             }
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = deleted.iter().map(|id| (ObjectType::Report, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// EnableReportV2

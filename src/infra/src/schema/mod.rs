@@ -819,12 +819,24 @@ pub async fn update_setting(
     stream_type: StreamType,
     metadata: impl Into<Metadata>,
 ) -> Result<()> {
+    update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    Ok(())
+}
+
+/// [update_setting], also saying whether it created the stream's schema row.
+pub async fn update_setting_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: impl Into<Metadata>,
+) -> Result<bool> {
     let metadata = metadata.into();
     let stream_name = stream_name.trim();
     if stream_name.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let key = mk_key(org_id, stream_type, stream_name);
+    let (tx, rx) = tokio::sync::oneshot::channel();
     let db = infra_db::get_db().await;
     db.get_for_update(
         &key.clone(),
@@ -858,6 +870,7 @@ pub async fn update_setting(
                 schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
             }
             let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
+            tx.send(not_exists).ok();
             if not_exists {
                 Ok(Some((
                     None,
@@ -876,8 +889,7 @@ pub async fn update_setting(
         }),
     )
     .await?;
-
-    Ok(())
+    rx.await.map_err(|e| Error::Message(e.to_string()))
 }
 
 pub async fn delete_fields(
