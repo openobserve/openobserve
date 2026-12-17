@@ -5481,6 +5481,8 @@
     "add": "Nouveau flux",
     "dataRetention": "Rétention des données (en jours)",
     "streamNameRequired": "Le nom du flux est obligatoire",
+    "streamNameTooLong": "Le nom du flux peut comporter au maximum {max} caractères",
+    "noStatsYet": "Pas encore de statistiques",
     "streamTypeRequired": "Veuillez sélectionner un type de flux",
     "dataRetentionMin": "La rétention des données doit être d'au moins 1 jour",
     "indexType": "Type d'index",

@@ -180,7 +180,8 @@ pub async fn save_stream_settings(
     mut settings: StreamSettings,
 ) -> std::result::Result<SavedStreamSettings, StreamSettingsError> {
     validate_stream_settings(org_id, stream_name, stream_type, &mut settings)?;
-    let schema = infra::schema::get(org_id, stream_name, stream_type)
+    // The cache lags a merge made just before this save, which would drop the new field from UDS.
+    let schema = infra::schema::get_from_db(org_id, stream_name, stream_type)
         .await
         .map_err(|_| StreamSettingsError::NotFound("stream not found".to_string()))?;
     let saved =
@@ -1664,6 +1665,49 @@ mod tests {
                 .unwrap()
                 .enable_distinct_fields
         );
+    }
+
+    /// A field merged just before the save is not in this node's cache until the watcher runs.
+    #[tokio::test]
+    async fn test_save_stream_settings_keeps_uds_field_merged_before_the_save() {
+        let (org_id, stream_type) = ("uds_merge_org", StreamType::Logs);
+        let stream_name = format!("uds_merge_{}", now_micros());
+        let fields = |names: &[&str]| {
+            Schema::new(
+                names
+                    .iter()
+                    .map(|name| Field::new(*name, DataType::Utf8, true))
+                    .collect::<Vec<_>>(),
+            )
+        };
+
+        infra::db::create_table().await.unwrap();
+        infra::schema::merge(
+            org_id,
+            &stream_name,
+            stream_type,
+            &fields(&["a", "b"]),
+            None,
+        )
+        .await
+        .unwrap();
+        infra::schema::get_cache(org_id, &stream_name, stream_type)
+            .await
+            .unwrap();
+        infra::schema::merge(org_id, &stream_name, stream_type, &fields(&["c"]), None)
+            .await
+            .unwrap();
+
+        let settings = StreamSettings {
+            defined_schema_fields: vec!["a".to_string(), "b".to_string(), "c".to_string()],
+            ..Default::default()
+        };
+        let saved = save_stream_settings(org_id, &stream_name, stream_type, settings)
+            .await
+            .unwrap();
+
+        let uds = &saved.settings.defined_schema_fields;
+        assert!(uds.iter().any(|field| field == "c"), "{uds:?}");
     }
 
     #[test]

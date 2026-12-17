@@ -85,6 +85,15 @@ pub fn stream_key_violation(
     stream_key_length_violation(org_id, stream_type, stream_name)
 }
 
+/// The longest `org/type/name` key the meta store accepts; 0 when it sets no limit.
+pub fn stream_key_max_len() -> usize {
+    if file_list_keys_bounded() {
+        STREAM_KEY_MAX_LEN
+    } else {
+        0
+    }
+}
+
 /// Why an org id cannot be stored in the file_list `org` columns, if it cannot.
 pub fn org_id_violation(org_id: &str) -> Option<String> {
     if !file_list_keys_bounded() {
@@ -951,10 +960,12 @@ fn stream_key_length_violation(
     if let Some(violation) = org_id_length_violation(org_id) {
         return Some(violation);
     }
-    let len = org_id.chars().count() + stream_type.as_str().len() + stream_name.chars().count() + 2;
-    (len > STREAM_KEY_MAX_LEN).then(|| {
+    let name_len = stream_name.chars().count();
+    let prefix_len = org_id.chars().count() + stream_type.as_str().len() + 2;
+    (prefix_len + name_len > STREAM_KEY_MAX_LEN).then(|| {
+        let max = STREAM_KEY_MAX_LEN.saturating_sub(prefix_len);
         format!(
-            "Stream name too long: {org_id}/{stream_type}/{stream_name} is {len} characters, only {STREAM_KEY_MAX_LEN} accepted"
+            "Stream name too long: {stream_name} is {name_len} characters, at most {max} accepted for a {stream_type} stream in this organization"
         )
     })
 }
@@ -1205,7 +1216,11 @@ mod tests {
         let over = format!("{fits}m");
         let violation = stream_key_length_violation("org", StreamType::Metrics, &over).unwrap();
         assert!(violation.starts_with("Stream name too long"), "{violation}");
-        assert!(violation.contains("is 257 characters"), "{violation}");
+        assert!(
+            violation.contains("is 245 characters, at most 244 accepted"),
+            "{violation}"
+        );
+        assert!(!violation.contains("org/"), "{violation}");
         // a multi-byte name is measured in characters, as the VARCHAR column is
         let wide = "é".repeat(STREAM_KEY_MAX_LEN - 12);
         assert!(stream_key_length_violation("org", StreamType::Metrics, &wide).is_none());
