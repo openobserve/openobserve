@@ -47,6 +47,10 @@ const SLICE_RANGE: &str = "300001ms";
 const SLICE_EDGE_BY: &str = "trace_stream, agent_env, client, server, client_type";
 /// The day before a narrowed view's end, plus the millisecond the live read adds.
 const NEIGHBOURHOOD_RANGE_MS: i64 = 86_400_001;
+/// The Hosts page's liveness series, and its guard against language SDKs' own `system.*` metrics.
+pub(crate) const M_HOST_LOAD: &str = "system_cpu_load_average_15m";
+const HOST_PRODUCER_GUARD: &str =
+    "instrumentation_library_name!~\".*instrumentation.system_metrics.*\"";
 const EDGE_BY: &str = "client, client_type, server, connection_type";
 const EDGE_BY_ENV: &str = "client, client_type, server, connection_type, agent_env";
 const LABEL_AGENT_ENV: &str = "agent_env";
@@ -236,6 +240,15 @@ pub fn q_callers(server: &str, range_secs: i64) -> Result<String, String> {
     Ok(format!(
         "sum by (client, client_type, connection_type) (increase({}[{range_secs}s]))",
         selector(M_REQUEST_TOTAL, &label_eq("server", server)?)
+    ))
+}
+
+/// Reports of the host load gauge per host in the last `range_secs`, for the named hosts.
+pub fn q_host_reports(hosts: &[String], range_secs: i64) -> Result<String, String> {
+    let matcher = format!("{},{HOST_PRODUCER_GUARD}", label_in("host_name", hosts)?);
+    Ok(format!(
+        "sum by (host_name) (count_over_time({}[{range_secs}s]))",
+        selector(M_HOST_LOAD, &matcher)
     ))
 }
 
@@ -1887,6 +1900,15 @@ mod tests {
             q_instances(BOTH, true, 60_000),
             "sum by (server, agent_env) (max_over_time(traces_service_graph_agent_instances{trace_stream=\"default\",agent_env=\"prod\"}[60000ms]))"
         );
+    }
+
+    #[test]
+    fn test_host_reports_query_names_hosts_and_the_producer_guard() {
+        assert_eq!(
+            q_host_reports(&["db-vm-1".to_string(), "a.b".to_string()], 600).unwrap(),
+            "sum by (host_name) (count_over_time(system_cpu_load_average_15m{host_name=~\"db\\\\-vm\\\\-1|a\\\\.b\",instrumentation_library_name!~\".*instrumentation.system_metrics.*\"}[600s]))"
+        );
+        assert!(q_host_reports(&[], 600).is_err());
     }
 
     #[test]

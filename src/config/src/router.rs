@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 56] = [
+const QUERIER_ROUTES: [(&str, usize); 57] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -63,6 +63,7 @@ const QUERIER_ROUTES: [(&str, usize); 56] = [
     ("playground", 2),        // /api/{org_id}/playground/...
     ("service_versions", 2),
     ("service_identity", 2),
+    ("traces/service_graph/topology/current", 2),
     ("service_streams", 2),     // /api/{org_id}/service_streams/...
     ("node/list", 2),           // /api/_meta/node/list
     ("gen_ai/data_health", 2),  // /api/{org_id}/gen_ai/data_health
@@ -266,6 +267,12 @@ mod tests {
         assert!(is_querier_route("/api/org1/prometheus/api/v1/query"));
         assert!(is_querier_route("/api/org1/prometheus/api/v1/query_range"));
 
+        assert!(is_querier_route(
+            "/api/org1/traces/service_graph/topology/current"
+        ));
+        assert!(!is_querier_route(
+            "/api/org1/traces/service_graph/edge_history"
+        ));
         // Test service_streams routes
         assert!(is_querier_route("/api/org1/service_streams/_analytics"));
         assert!(is_querier_route("/api/org1/service_streams/_correlate"));
