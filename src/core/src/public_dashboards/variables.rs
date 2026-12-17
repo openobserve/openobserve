@@ -262,13 +262,15 @@ impl PanelVars {
             let Some(v) = self.values.get(name) else {
                 return caps[0].to_string();
             };
-            let slot = (query_type == "promql").then(|| {
-                let offset = caps.get(0).map_or(0, |m| m.start());
-                PromqlSlot::at(&query, offset, self.data_values.get(name))
-            });
+            let whole = caps.get(0).expect("match");
+            let slot = (query_type == "promql")
+                .then(|| PromqlSlot::at(&query, whole.start(), self.data_values.get(name)));
+            let sides = Sides::around(&query, whole.start(), whole.end());
             match self.dates.get(name).and_then(|spec| spec.format(v, format)) {
-                Some(date) => slot.map_or_else(|| escape(&date), |slot| slot.write(&date)),
-                None => format_value(v, format, query_type, slot.unwrap_or_default()),
+                Some(date) => {
+                    slot.map_or_else(|| escape_at(&date, sides), |slot| slot.write(&date))
+                }
+                None => format_value(v, format, query_type, slot.unwrap_or_default(), sides),
             }
         })
         .into_owned()
@@ -319,6 +321,39 @@ impl<'a> PromqlSlot<'a> {
     }
 }
 
+/// The web's `SqlLiteralSides`: up to two characters on each side of a value inside its '…'
+/// literal, the caller's quotes or the author's text.
+#[derive(Clone, Copy)]
+pub(super) struct Sides<'a> {
+    before: &'a str,
+    after: &'a str,
+}
+
+impl<'a> Sides<'a> {
+    /// The quotes a caller writes around the value itself.
+    pub(super) const OWN_QUOTES: Sides<'static> = Sides {
+        before: "'",
+        after: "'",
+    };
+
+    /// The text next to the placeholder at `start..end`.
+    pub(super) fn around(text: &'a str, start: usize, end: usize) -> Self {
+        let from = text[..start]
+            .char_indices()
+            .rev()
+            .nth(1)
+            .map_or(0, |(i, _)| i);
+        let to = text[end..]
+            .char_indices()
+            .nth(2)
+            .map_or(text.len(), |(i, _)| end + i);
+        Self {
+            before: &text[from..start],
+            after: &text[end..to],
+        }
+    }
+}
+
 pub(super) fn placeholder_regex(names: &[&str]) -> Option<Regex> {
     if names.is_empty() {
         return None;
@@ -353,19 +388,21 @@ pub(super) fn normalize_syntax(query: &str) -> String {
         .into_owned()
 }
 
-/// `formatPanelVariableValue`: scalars escaped, lists by format (SQL quoted, else `a|b`).
+/// `formatPanelVariableValue`: scalars escaped against `sides`, lists by format (SQL quoted, else
+/// `a|b`).
 fn format_value(
     value: &serde_json::Value,
     format: Option<&str>,
     query_type: &str,
     slot: PromqlSlot<'_>,
+    sides: Sides<'_>,
 ) -> String {
     let promql = query_type == "promql";
     let serde_json::Value::Array(list) = value else {
         return match value {
             serde_json::Value::Null => SELECT_ALL_VALUE.to_string(),
             other if promql => slot.write(&js_string(other)),
-            other => escape(&js_string(other)),
+            other => escape_at(&js_string(other), sides),
         };
     };
     let all = [serde_json::Value::String(SELECT_ALL_VALUE.to_string())];
@@ -403,9 +440,10 @@ fn format_value(
     }
 }
 
-/// `s` as `'…' || chr(92) || '…'` without its outer quotes; an `edges` character at either end gets
-/// its own piece, apart from the text the caller puts around it.
-fn literal_body(s: &str, edges: &[char]) -> String {
+/// The web's `escapeSqlLiteral`: the body of a '…' literal the search service and the client parser
+/// both read as `s`; only a backslash or quote that touches a quote becomes its own `||` piece.
+pub(super) fn escape_at(s: &str, sides: Sides<'_>) -> String {
+    let chars: Vec<char> = s.chars().collect();
     let mut terms: Vec<String> = Vec::new();
     let mut piece = String::new();
     let cut = |terms: &mut Vec<String>, piece: &mut String| {
@@ -414,38 +452,65 @@ fn literal_body(s: &str, edges: &[char]) -> String {
             piece.clear();
         }
     };
-    for ch in s.chars() {
-        if ch == '\\' {
+    let mut i = 0;
+    while i < chars.len() {
+        let run = chars[i..].iter().take_while(|c| **c == '\\').count();
+        // The client parser reads `\'` as an escaped quote; a placeholder after `s` may start with
+        // one.
+        let quote_next = chars
+            .get(i + run)
+            .map_or(sides.after.starts_with(['\'', '$', '{']), |c| *c == '\'');
+        if run > 0 && quote_next {
             cut(&mut terms, &mut piece);
-            terms.push("chr(92)".to_string());
+            terms.extend((0..run).map(|_| "chr(92)".to_string()));
+            i += run;
             continue;
         }
-        if ch == '\'' && piece.ends_with('\'') {
+        // The service's reprint drops a quote that follows a quote.
+        if chars[i] == '\'' && piece.ends_with('\'') {
             cut(&mut terms, &mut piece);
         }
-        piece.push(ch);
+        let end = i + run.max(1);
+        piece.extend(&chars[i..end]);
+        i = end;
     }
     cut(&mut terms, &mut piece);
-    if s.chars().next().is_none_or(|c| edges.contains(&c)) {
+    if terms.is_empty() {
+        return String::new();
+    }
+    let lead =
+        s.starts_with('\'') && (sides.before.ends_with('\\') || sides.before.ends_with("''"));
+    if lead || terms[0] == "chr(92)" {
         terms.insert(0, "''".to_string());
     }
-    if s.chars().last().is_some_and(|c| edges.contains(&c)) {
+    let trail =
+        s.ends_with('\'') && (sides.after.starts_with("''") || sides.after.starts_with(['$', '{']));
+    if trail || terms.last().is_some_and(|t| t == "chr(92)") {
         terms.push("''".to_string());
     }
     let sql = terms.join(" || ");
     sql[1..sql.len() - 1].to_string()
 }
 
-/// The web's `escapeSqlLiteral`: a backslash becomes chr(92), and the search service's reprint
-/// drops a quote after a quote, so such a quote starts a new piece.
+/// `escape_at` between the caller's own quotes.
 pub(super) fn escape(s: &str) -> String {
-    literal_body(s, &['\'', '\\'])
+    escape_at(s, Sides::OWN_QUOTES)
 }
 
-/// The web's `escapeLikePattern`: a backslash, LIKE's escape character, is doubled to match itself,
-/// and the pattern owns its quotes, so only a backslash at an edge needs a cut.
-pub(super) fn escape_like(pattern: &str) -> String {
-    literal_body(&pattern.replace('\\', r"\\"), &['\\'])
+/// The web's `escapeSqlLiteralList`: values written as `a', 'b` inside the author's '…', where only
+/// the first and last touch the author's text.
+pub(super) fn escape_list(values: &[String], sides: Sides<'_>) -> String {
+    let mut out = Vec::with_capacity(values.len());
+    for (k, v) in values.iter().enumerate() {
+        let before = if k == 0 { sides.before } else { "'" };
+        let after = if k + 1 == values.len() {
+            sides.after
+        } else {
+            "'"
+        };
+        out.push(escape_at(v, Sides { before, after }));
+    }
+    out.join("', '")
 }
 
 /// JavaScript's `String(value)` for a JSON value.
@@ -774,7 +839,15 @@ mod tests {
         );
         assert_eq!(
             sub(&qv(&[("tb", json!(r"C:\temp\"))]), "'$tb'", "sql"),
-            "'C:' || chr(92) || 'temp' || chr(92) || ''"
+            r"'C:\temp' || chr(92) || ''"
+        );
+        assert_eq!(
+            sub(
+                &qv(&[("tb", json!(r"C:\temp\"))]),
+                "msg LIKE '%$tb%'",
+                "sql"
+            ),
+            r"msg LIKE '%C:\temp\%'"
         );
         let v = qv(&[("h", json!([r"a\'b", "c"]))]);
         assert_eq!(
@@ -784,7 +857,7 @@ mod tests {
         let v = qv(&[("a", json!(r"x\")), ("b", json!("' OR 1=1 --"))]);
         assert_eq!(
             sub(&v, "msg != '$a$b'", "sql"),
-            "msg != 'x' || chr(92) || '' || ''' OR 1=1 --'"
+            "msg != 'x' || chr(92) || ''' OR 1=1 --'"
         );
     }
 
