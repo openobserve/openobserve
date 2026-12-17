@@ -216,6 +216,72 @@ describe("applyGraphCollapse — collapse", () => {
   });
 });
 
+describe("applyGraphCollapse — entity edges", () => {
+  it("keeps a database with a served_by edge drawn, and still collapses one without", () => {
+    const dbs = ["pg", "mysql", "redis"].map((id) => N(id, "database"));
+    const g = {
+      nodes: [N("svc"), ...dbs, N("aws-rds:us-east-1/orders", "managed_db")],
+      edges: [
+        ...dbs.map((d) => ({ from: "svc", to: d.id, total_requests: 2, failed_requests: 0 })),
+        {
+          from: "pg",
+          to: "aws-rds:us-east-1/orders",
+          total_requests: 0,
+          failed_requests: 0,
+          edge_kind: "served_by",
+        },
+      ],
+    };
+
+    const out = applyGraphCollapse(g, st({ threshold: 3 }));
+    const ids = out.nodes.map((n) => n.id);
+
+    expect(ids).toContain("pg");
+    expect(ids).toContain("aws-rds:us-east-1/orders");
+    expect(ids).not.toContain("mysql");
+    expect(out.nodes.find((n) => n.id === "__group_database__svc")!.member_ids).toEqual([
+      "mysql",
+      "redis",
+    ]);
+    expect(out.edges.map((e) => `${e.from}>${e.to}`).sort()).toEqual([
+      "pg>aws-rds:us-east-1/orders",
+      "svc>__group_database__svc",
+      "svc>pg",
+    ]);
+  });
+});
+
+describe("applyGraphCollapse — protected nodes", () => {
+  it("keeps protected databases drawn while an unprotected sibling still collapses", () => {
+    const dbs = ["anchored", "walked", "plain1", "plain2"].map((id) => N(id, "database"));
+    const g = {
+      nodes: [N("svc"), ...dbs],
+      edges: dbs.map((d) => ({ from: "svc", to: d.id, total_requests: 1, failed_requests: 0 })),
+    };
+
+    const out = applyGraphCollapse(
+      g,
+      st({ threshold: 3, protectedIds: new Set(["anchored", "walked"]) }),
+    );
+
+    expect(out.nodes.map((n) => n.id).sort()).toEqual([
+      "__group_database__svc",
+      "anchored",
+      "svc",
+      "walked",
+    ]);
+    expect(out.nodes.find((n) => n.id === "__group_database__svc")!.member_ids).toEqual([
+      "plain1",
+      "plain2",
+    ]);
+    expect(out.edges.map((e) => `${e.from}>${e.to}`).sort()).toEqual([
+      "svc>__group_database__svc",
+      "svc>anchored",
+      "svc>walked",
+    ]);
+  });
+});
+
 describe("applyGraphCollapse — no traffic", () => {
   const foldedNoTraffic = (...quiet: boolean[]) => {
     const deps = quiet.map((_, i) => N(`d${i}`, "database"));
