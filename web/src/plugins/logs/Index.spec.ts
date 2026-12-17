@@ -1197,22 +1197,26 @@ describe("Logs Index", async () => {
   });
 
   it("fullSQLMode false clears an AI-written SELECT even while the AI bar (nlpMode) stays open", async () => {
-    wrapper.vm.searchObj.shouldIgnoreWatcher = true;
-    wrapper.vm.searchObj.meta.sqlMode = true;
-    await flushPromises();
+    try {
+      wrapper.vm.searchObj.shouldIgnoreWatcher = true;
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      await flushPromises();
 
-    const aiSql = "-- show error logs\nSELECT * FROM \"k8s_e2e_logs\" WHERE level = 'error'";
-    wrapper.vm.searchObj.meta.nlpMode = true;
-    wrapper.vm.searchObj.data.query = aiSql;
-    wrapper.vm.searchObj.data.editorValue = aiSql;
-    wrapper.vm.searchObj.meta.sqlModeEditTransition = false;
+      const aiSql = "-- show error logs\nSELECT * FROM \"k8s_e2e_logs\" WHERE level = 'error'";
+      wrapper.vm.searchObj.meta.nlpMode = true;
+      wrapper.vm.searchObj.data.query = aiSql;
+      wrapper.vm.searchObj.data.editorValue = aiSql;
+      wrapper.vm.searchObj.meta.sqlModeEditTransition = false;
 
-    wrapper.vm.searchObj.meta.sqlMode = false;
-    await flushPromises();
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      await flushPromises();
 
-    expect(wrapper.vm.searchObj.data.query).toBe("");
-    expect(wrapper.vm.searchObj.data.editorValue).toBe("");
-    wrapper.vm.searchObj.meta.nlpMode = false;
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+    } finally {
+      wrapper.vm.searchObj.meta.nlpMode = false;
+      wrapper.vm.searchObj.shouldIgnoreWatcher = false;
+    }
   });
 
   it("fullSQLMode true -> must NOT overwrite the restored query while a URL/share-link restore is in progress (shouldIgnoreWatcher guard)", async () => {
