@@ -898,6 +898,137 @@ describe("stream picker", () => {
     expect(fields().stream).toBe("error_logs");
   });
 
+  describe("join clause fields that read the panel's own stream (#17954)", () => {
+    const withJoin = () => {
+      query().joins = [
+        {
+          stream: "metric_stream",
+          streamAlias: "stream_0",
+          streamType: "metrics",
+          joinType: "left",
+          conditions: [
+            {
+              leftField: { streamAlias: "", field: "k8s_app_name" },
+              rightField: { streamAlias: "stream_0", field: "service" },
+              logicalOperator: "AND",
+              operation: "=",
+            },
+            {
+              leftField: { field: "host" },
+              rightField: { streamAlias: "stream_0", field: "host" },
+              logicalOperator: "AND",
+              operation: "=",
+            },
+          ],
+        },
+      ];
+      return () =>
+        (query().joins[0] as { conditions: Record<string, { field: string }>[] }).conditions.map(
+          (c) => [c.leftField.field, c.rightField.field],
+        );
+    };
+
+    it("clears them when another stream is picked", () => {
+      const clauses = withJoin();
+      const source = mountSource()();
+      source.selectStreams(["error_logs"]);
+      expect(clauses()).toEqual([
+        ["", "service"],
+        ["", "host"],
+      ]);
+    });
+
+    it("clears them when the stream type changes", () => {
+      const clauses = withJoin();
+      const source = mountSource()();
+      source.changeStreamType("traces");
+      expect(clauses()).toEqual([
+        ["", "service"],
+        ["", "host"],
+      ]);
+    });
+
+    it("clears the fields of a join that follows the panel's type when that type changes", () => {
+      withJoin();
+      const joins = query().joins as { conditions: Record<string, { field: string }>[] }[];
+      joins.push({
+        stream: "app_logs",
+        streamAlias: "stream_1",
+        joinType: "inner",
+        conditions: [
+          {
+            leftField: { streamAlias: "stream_0", field: "service" },
+            rightField: { streamAlias: "stream_1", field: "service" },
+          },
+        ],
+      } as never);
+      const source = mountSource()();
+
+      source.changeStreamType("traces");
+
+      const clauses = joins.map((join) =>
+        join.conditions.map((c) => [c.leftField.field, c.rightField.field]),
+      );
+      expect(clauses).toEqual([
+        [
+          ["", "service"],
+          ["", "host"],
+        ],
+        [["service", ""]],
+      ]);
+    });
+
+    it("drops the chart fields of a join that follows the panel's type when that type changes", () => {
+      withJoin();
+      (query().joins as unknown[]).push({
+        stream: "app_logs",
+        streamAlias: "stream_1",
+        joinType: "inner",
+        conditions: [],
+      });
+      const fieldArg = (field: string, streamAlias?: string) => ({
+        type: "field",
+        value: { field, streamAlias },
+      });
+      fields().y = [
+        { alias: "y_axis_1", functionName: "count", args: [fieldArg("value", "stream_1")] },
+        { alias: "y_axis_2", functionName: "avg", args: [fieldArg("value", "stream_0")] },
+        { alias: "y_axis_3", functionName: "count", args: [fieldArg("_timestamp")] },
+      ];
+      const source = mountSource()();
+
+      source.changeStreamType("traces");
+
+      expect((fields().y as { alias: string }[]).map((item) => item.alias)).toEqual([
+        "y_axis_2",
+        "y_axis_3",
+      ]);
+    });
+
+    it("clears them when the loaded list no longer holds the panel's stream", async () => {
+      const clauses = withJoin();
+      fields().stream = "deleted_logs";
+      mountSource("dashboard", true);
+      await flushPromises();
+
+      expect(fields().stream).toBe("app_logs");
+      expect(clauses()).toEqual([
+        ["", "service"],
+        ["", "host"],
+      ]);
+    });
+
+    it("keeps them when the same stream is picked again", () => {
+      const clauses = withJoin();
+      const source = mountSource()();
+      source.selectStreams(["app_logs"]);
+      expect(clauses()).toEqual([
+        ["k8s_app_name", "service"],
+        ["host", "host"],
+      ]);
+    });
+  });
+
   it("badges a metrics stream with its type initial", () => {
     fields().stream_type = "metrics";
     panel().meta.stream.streamResults = [

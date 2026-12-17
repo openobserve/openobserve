@@ -1535,6 +1535,16 @@ describe("AlertList - router query behaviors", () => {
     expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", "team-b");
   });
 
+  it("the editor fetches the alert with no folder when its Edit link names none, as /alerts/edit/<id> does", async () => {
+    // The sidebar's folder is not the alert's, and a grant on the alert's folder alone could be refused for it.
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a7" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", undefined);
+  });
+
   it("an edit link without a folder opens the alert in its own folder, in a fresh form", async () => {
     const wrapper: any = await mountAlertList();
     await flushPromises();
@@ -3815,6 +3825,25 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       expect(
         wrapper.find('[data-test="alerts-composite-reference-parent-parent-1"]').exists(),
       ).toBe(true);
+    });
+
+    it("drops the alerts a 503 bulk delete reports as already deleted", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      wrapper.vm.filteredResults[0].selected = true;
+      wrapper.vm.filteredResults[1].selected = true;
+      await wrapper.vm.$nextTick();
+      const [deleted, kept] = wrapper.vm.selectedAlerts.map((alert: AlertV2) => alert.alert_id);
+      alertsSvc.bulkDelete.mockRejectedValueOnce({
+        response: { status: 503, data: { successful: [deleted] } },
+      });
+
+      await wrapper.vm.bulkDeleteAlerts();
+      await flushPromises();
+
+      const ids = wrapper.vm.filteredResults.map((alert: AlertV2) => alert.alert_id);
+      expect(ids).not.toContain(deleted);
+      expect(ids).toContain(kept);
     });
   }, 15000);
 

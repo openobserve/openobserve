@@ -227,7 +227,13 @@ async fn run(
     let non_ts_is_desc = !plan.sort.ascending;
     let mut candidate_merge = ranks_by_candidate.then(|| CandidateMerge::new(heap_k));
     let mut topk_heap: Option<TopKHeap> = if is_non_ts_order_by && !ranks_by_candidate {
-        Some(TopKHeap::new(heap_k, &[(non_ts_col, non_ts_is_desc)]))
+        Some(TopKHeap::new(
+            heap_k,
+            &[
+                (non_ts_col, non_ts_is_desc),
+                ("trace_id".to_string(), false),
+            ],
+        ))
     } else {
         None
     };
@@ -340,6 +346,7 @@ async fn run(
         let deliverable_q1 = select_timestamp_page(
             deduped_hits,
             &mut seen_trace_ids,
+            plan.sort.ascending,
             hits_to_skip - hits_seen_before,
             (hits_to_deliver - hits_delivered) as usize,
         );
@@ -505,14 +512,22 @@ async fn load_batch(
 fn select_timestamp_page(
     mut hits: Vec<json::Value>,
     seen_trace_ids: &mut HashSet<String>,
+    ascending: bool,
     skip: i64,
     need: usize,
 ) -> Vec<json::Value> {
+    // The Q1 ORDER BY, so the skip lands where that partition's LIMIT cut.
+    let timestamp =
+        |hit: &json::Value| json::get_int_value(hit.get("zo_sql_timestamp").unwrap_or_default());
     hits.sort_by(|a, b| {
-        let a_t = json::get_int_value(a.get("trace_start_time").unwrap_or_default());
-        let b_t = json::get_int_value(b.get("trace_start_time").unwrap_or_default());
-        b_t.cmp(&a_t)
+        let by_time = if ascending {
+            timestamp(a).cmp(&timestamp(b))
+        } else {
+            timestamp(b).cmp(&timestamp(a))
+        };
+        by_time.then_with(|| trace_id_of(a).cmp(&trace_id_of(b)))
     });
+
     // Skipped IDs must also be remembered because their spans can appear in later partitions.
     for item in &hits {
         if let Some(tid) = item.get("trace_id").and_then(json::Value::as_str)
@@ -664,30 +679,66 @@ mod tests {
         assert_eq!(page(&partitions, 2, 2, false), ["C", "D"]);
     }
 
+    fn ts_row(trace_id: &str, timestamp: i64) -> json::Value {
+        json::json!({"trace_id": trace_id, "zo_sql_timestamp": timestamp})
+    }
+
+    fn timestamp_pages(hits: &[json::Value], ascending: bool, size: usize) -> Vec<Vec<String>> {
+        (0..hits.len().div_ceil(size))
+            .map(|page| {
+                let mut seen = HashSet::new();
+                let mut shuffled = hits.to_vec();
+                shuffled.rotate_left(page % hits.len());
+                let rows = select_timestamp_page(
+                    shuffled,
+                    &mut seen,
+                    ascending,
+                    (page * size) as i64,
+                    size,
+                );
+                ids(&rows).into_iter().map(str::to_string).collect()
+            })
+            .collect()
+    }
+
     #[test]
     fn timestamp_pagination_remembers_skipped_and_undelivered_ids() {
-        let hits = vec![
-            json::json!({"trace_id": "old", "trace_start_time": 1}),
-            json::json!({"trace_id": "new", "trace_start_time": 3}),
-            json::json!({"trace_id": "middle", "trace_start_time": 2}),
-        ];
+        let hits = vec![ts_row("old", 1), ts_row("new", 3), ts_row("middle", 2)];
         let mut seen = HashSet::new();
-        let page = select_timestamp_page(hits, &mut seen, 1, 1);
-        assert_eq!(
-            page,
-            [json::json!({"trace_id": "middle", "trace_start_time": 2})]
-        );
+        let page = select_timestamp_page(hits, &mut seen, false, 1, 1);
+        assert_eq!(page, [ts_row("middle", 2)]);
         assert_eq!(
             seen,
             HashSet::from(["old".to_string(), "new".to_string(), "middle".to_string()])
         );
-        let later = select_timestamp_page(
-            vec![json::json!({"trace_id": "later", "trace_start_time": 0})],
-            &mut seen,
-            -1,
-            1,
-        );
+        let later = select_timestamp_page(vec![ts_row("later", 0)], &mut seen, false, -1, 1);
         assert_eq!(later.len(), 1);
         assert!(seen.contains("later"));
+    }
+
+    #[test]
+    fn traces_sharing_a_timestamp_page_once_each_whatever_order_the_partition_returns() {
+        // Each page is a fresh query, so equal timestamps arrive in a different order every time.
+        let hits: Vec<_> = ["d", "b", "f", "a", "e", "c"]
+            .into_iter()
+            .map(|id| ts_row(id, 7))
+            .collect();
+        for ascending in [false, true] {
+            let pages = timestamp_pages(&hits, ascending, 2);
+            assert_eq!(pages, [["a", "b"], ["c", "d"], ["e", "f"]], "{ascending}");
+        }
+    }
+
+    #[test]
+    fn ascending_timestamp_pages_move_forward_instead_of_repeating_the_first() {
+        let hits: Vec<_> = (1..=4).map(|t| ts_row(&format!("t{t}"), t)).collect();
+        assert_eq!(
+            timestamp_pages(&hits, true, 2),
+            [["t1", "t2"], ["t3", "t4"]]
+        );
+        assert_eq!(
+            timestamp_pages(&hits, false, 2),
+            [["t4", "t3"], ["t2", "t1"]]
+        );
     }
 }

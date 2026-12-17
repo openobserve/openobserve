@@ -1161,6 +1161,37 @@ pub enum IncidentEventType {
         announced: Option<Vec<String>>,
     },
 
+    /// An AutoResolve run planned a change for these entities and waits for approval.
+    #[serde(rename = "autoresolve_proposed")]
+    AutoResolveProposed {
+        run_id: String,
+        entities: Vec<JoinedEntity>,
+    },
+
+    /// A run's plan was approved or declined; `reason` is `standing_approval`, `case_closed`,
+    /// `lapsed` or `standing_stopped` when no person decided on this plan.
+    #[serde(rename = "autoresolve_decided")]
+    AutoResolveDecided {
+        run_id: String,
+        approved: bool,
+        by: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+
+    /// A run ended in `verdict`; `skipped` names the allowlist that kept its entities out of a run.
+    #[serde(rename = "autoresolve_ended")]
+    AutoResolveEnded {
+        run_id: String,
+        verdict: String,
+        entities: Vec<JoinedEntity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowlist: Option<String>,
+        /// Whether a change step of the approved option started; unset for a run never approved.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change_started: Option<bool>,
+    },
+
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
     /// During a rolling deploy an old node reads rows written by a newer node. Without
@@ -1222,6 +1253,9 @@ impl IncidentEventType {
         "EntitiesDigestClaimed",
         "EscalatedTo",
         "EscalatedFrom",
+        "autoresolve_proposed",
+        "autoresolve_decided",
+        "autoresolve_ended",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -1388,6 +1422,42 @@ impl IncidentEvent {
         Self::now(IncidentEventType::EscalatedFrom {
             case_id: case_id.into(),
             announced: opened.then(Vec::new),
+        })
+    }
+
+    pub fn autoresolve_proposed(run_id: impl Into<String>, entities: Vec<JoinedEntity>) -> Self {
+        Self::now(IncidentEventType::AutoResolveProposed {
+            run_id: run_id.into(),
+            entities,
+        })
+    }
+
+    pub fn autoresolve_decided(
+        run_id: impl Into<String>,
+        approved: bool,
+        by: impl Into<String>,
+        reason: Option<&str>,
+    ) -> Self {
+        Self::now(IncidentEventType::AutoResolveDecided {
+            run_id: run_id.into(),
+            approved,
+            by: by.into(),
+            reason: reason.map(str::to_string),
+        })
+    }
+
+    pub fn autoresolve_ended(
+        run_id: impl Into<String>,
+        verdict: impl Into<String>,
+        entities: Vec<JoinedEntity>,
+        (allowlist, change_started): (Option<String>, Option<bool>),
+    ) -> Self {
+        Self::now(IncidentEventType::AutoResolveEnded {
+            run_id: run_id.into(),
+            verdict: verdict.into(),
+            entities,
+            allowlist,
+            change_started,
         })
     }
 
@@ -2279,6 +2349,23 @@ mod tests {
             IncidentEventType::EscalatedFrom {
                 case_id: "c".into(),
                 announced: None,
+            },
+            IncidentEventType::AutoResolveProposed {
+                run_id: "r".into(),
+                entities: Vec::new(),
+            },
+            IncidentEventType::AutoResolveDecided {
+                run_id: "r".into(),
+                approved: true,
+                by: "b".into(),
+                reason: None,
+            },
+            IncidentEventType::AutoResolveEnded {
+                run_id: "r".into(),
+                verdict: "worked".into(),
+                entities: Vec::new(),
+                allowlist: None,
+                change_started: None,
             },
         ];
 

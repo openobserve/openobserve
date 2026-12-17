@@ -41,6 +41,8 @@ export const securityCaseKeys = {
   open: (org: string) => orgKey(org, "security", "cases", "open"),
   search: (org: string, params: CaseSearchParams) =>
     orgKey(org, "security", "cases", "search", params),
+  /** Every case search: the list, its tile counts and the response filter. */
+  searches: (org: string) => orgKey(org, "security", "cases", "search"),
   matchIds: (org: string, filters: CaseSearchFilters) =>
     orgKey(org, "security", "cases", "match_ids", filters),
   suppressions: (org: string) => orgKey(org, "security", "suppressions"),

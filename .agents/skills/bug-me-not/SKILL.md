@@ -5,7 +5,7 @@ description: File a well-structured bug in the right OpenObserve repo (openobser
 
 # bug-me-not
 
-Turns "this is broken" plus an optional screenshot or video into a GitHub issue that anyone can read at the top and an engineer can act on underneath. It runs as your own `gh` login and creates exactly one issue per run. Start the Claude session in your openobserve checkout: this skill and bounty-board live only in its `.claude/skills/`, so a session started in another checkout never loads them. Filing uses only `gh`, so it can still file in the private repo from there; triage of items whose fix is in private code needs the private checkout as a sibling of this one.
+Turns "this is broken" plus an optional screenshot or video into a GitHub issue that anyone can read at the top and an engineer can act on underneath. It runs as your own `gh` login and creates exactly one issue per run. Start the Claude session in your openobserve checkout: this skill and bounty-board live only in its `.agents/skills/`, so a session started in another checkout never loads them. Filing uses only `gh`, so it can still file in the private repo from there; triage of items whose fix is in private code needs the private checkout as a sibling of this one.
 
 ## Input
 
@@ -15,7 +15,7 @@ Only `description` is required. Accept bare tokens (`private P2 Minor no`) or `k
 
 ## Repos
 
-Run `"<this checkout>/.claude/skills/bounty-board/scripts/checkouts.sh"`. It prints `openobserve=<path>` and, when a private repo config is found next to this checkout, `private=<path>` and `private_repo=<name>`. Then `cat "<private path>/.claude/bounty-board.private.json"` for the private repo's facts: `repo`, `bug_labels`, `issue_template`, `edition`, `file_here_when`, and the optional `infra` block. No config found → only openobserve is available; if the user asked for the private repo, say "no private-repo config found next to this checkout" and stop.
+Run `"<this checkout>/.agents/skills/bounty-board/scripts/checkouts.sh"`. It prints `openobserve=<path>` and, when a private repo config is found next to this checkout, `private=<path>` and `private_repo=<name>`. Then `cat "<private path>/.claude/bounty-board.private.json"` for the private repo's facts: `repo`, `bug_labels`, `issue_template`, `edition`, `file_here_when`, and the optional `infra` block. No config found → only openobserve is available; if the user asked for the private repo, say "no private-repo config found next to this checkout" and stop.
 
 | Repo | Template | Bug label | Edition |
 |---|---|---|---|
@@ -173,7 +173,7 @@ gh api graphql -f query='mutation { updateIssue(input:{id:"<node id>", issueType
 ```
 Confirm the response shows `issueType.name == "Bug"`. Repo automation may already have set it; setting it again is safe.
 
-c. Run autofix triage on the new issue: follow `/bounty-board triage <REPO> <N>` (`.claude/skills/bounty-board/SKILL.md`), where `<REPO>` is `openobserve` or the private repo name from the config. Run it for every filed issue, including one whose items are all P0/P1: triage then declines them all and the issue gets `autofix-declined` and the standard verdict comment, so every `bug-me-not` issue ends up in the same state. Triage shows its comment and asks before posting. If the bounty-board skill is not present in this checkout (`git pull` main), say so and leave the issue untriaged; never fix anything from here.
+c. Run autofix triage on the new issue: follow `/bounty-board triage <REPO> <N>` (`.agents/skills/bounty-board/SKILL.md`), where `<REPO>` is `openobserve` or the private repo name from the config. Run it for every filed issue, including one whose items are all P0/P1: triage then declines them all and the issue gets `autofix-declined` and the standard verdict comment, so every `bug-me-not` issue ends up in the same state. Triage shows its comment and asks before posting. If the bounty-board skill is not present in this checkout (`git pull` main), say so and leave the issue untriaged; never fix anything from here.
 
 **7. Report.**
 - The issue URL.

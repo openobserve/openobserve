@@ -456,6 +456,13 @@
         "action": "Akcja",
         "object": "Obiekt",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "W sprawie",
+        "waiting": "Reakcja oczekuje na zatwierdzenie | {n} reakcji oczekujących na zatwierdzenie",
+        "running": "Reakcja w toku",
+        "unavailable": "Nie wczytano reakcji",
+        "open": "Otwarta"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Przegląd",
         "alerts": "Alerty",
         "timeline": "Oś czasu",
-        "analysis": "Analiza"
+        "analysis": "Analiza",
+        "response": "Reakcja"
       },
       "detections": "Wykrycia w tej sprawie",
       "noDetections": "Brak zarejestrowanych wykryć",
@@ -868,7 +876,40 @@
       "showAllEntities": "Pokaż wszystkie {label}",
       "moreEntitiesHidden": "i {n} więcej",
       "showFewerEntities": "Pokaż mniej",
-      "linkedIncidentTip": "Eskalowano do {n} incydentów"
+      "linkedIncidentTip": "Eskalowano do {n} incydentów",
+      "response": {
+        "analyzing": "Analizowanie",
+        "analyzingFor": "Analizowanie · {elapsed}",
+        "analysisFailed": "Analiza nie powiodła się",
+        "needsApproval": "Wymaga zatwierdzenia",
+        "responseRunning": "Reakcja w toku",
+        "responseFailed": "Reakcja nie powiodła się",
+        "responseUnavailable": "Nie wczytano reakcji",
+        "countFailed": "Nie udało się wczytać liczby elementów wymagających zatwierdzenia.",
+        "statusFailed": "Nie udało się wczytać statusów reakcji.",
+        "waitingTip": "Wymaga zatwierdzenia: {n}",
+        "closeWaiting": "Reakcja oczekująca na zatwierdzenie zostanie odrzucona.",
+        "closePlanning": "Reakcja w fazie planowania zostanie odrzucona, gdy jej plan będzie gotowy.",
+        "closeRunning": "Trwająca reakcja zostanie dokończona."
+      },
+      "analysis": {
+        "off": "Analiza nie jest tu dostępna: {reason}",
+        "running": "Analiza w toku · {elapsed}",
+        "runningNote": "Możesz kontynuować pracę; wynik pojawi się tutaj.",
+        "stage": "Krok {n} z {total}: {stage}",
+        "stop": "Zatrzymaj",
+        "failed": "Analiza zatrzymała się bez wyniku.",
+        "earlier": "Wcześniejsze analizy",
+        "report": "Raport",
+        "state": {
+          "running": "W toku",
+          "waiting_input": "Oczekiwanie na odpowiedź",
+          "completed": "Ukończono",
+          "failed": "Niepowodzenie",
+          "cancelled": "Anulowano"
+        },
+        "stepRunning": "w toku"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

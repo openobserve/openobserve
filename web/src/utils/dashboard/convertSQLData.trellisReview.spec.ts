@@ -142,10 +142,15 @@ describe("bar track with an independent trellis (item 1)", () => {
     expect(out.valueAxes.map((axis) => axis.max)).toEqual([50, 50, 50]);
   });
 
-  it("keeps the shared track pinned to the overall max", async () => {
-    const out = await run("h-bar", { show_bar_track: true, trellis: { layout: "auto" } }, [
-      rowsFor("v1", peaks),
-    ]);
+  it.each([
+    ["single query", [rowsFor("v1", peaks)]],
+    ["multi query", [rowsFor("v1", peaks), rowsFor("v2", { small: 1, big: 100, mid: 20 })]],
+  ])("keeps the shared track pinned to the overall max for a %s", async (_name, data) => {
+    const out = await run(
+      "h-bar",
+      { show_bar_track: true, trellis: { layout: "auto" } },
+      data as Record<string, unknown>[][],
+    );
     expect(out.valueAxes.map((axis) => axis.max)).toEqual([200, 200, 200]);
   });
 });
@@ -192,9 +197,10 @@ describe("independent label room (items 4, 6, 7, 8, 9)", () => {
       rowsFor("v1", { a: 1234567, b: 1, c: 1 }),
       rowsFor("v2", { a: 1, b: 1, c: 1 }),
     ]);
-    // The cloned axes carry no formatter, so ECharts draws its default comma-grouped text.
-    expect(typeof out.valueAxes[1].axisLabel.formatter).not.toBe("function");
-    const needed = 15 + calculateWidthText("1,400,000") + 8;
+    // Cells carry the unit formatter, as with one query.
+    const top = out.valueAxes[0].axisLabel.formatter(1_400_000);
+    expect(top).toMatch(/MB$/);
+    const needed = 15 + calculateWidthText(top) + 8;
     for (const gap of gapsPx(out)) expect(gap).toBeGreaterThanOrEqual(needed);
   });
 

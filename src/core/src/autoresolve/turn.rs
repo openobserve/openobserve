@@ -61,8 +61,11 @@ use serde_json::{Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-    AutoResolveError, after_transition, chosen_steps, json_or_text, live::MCP_KIND, mark_not_run,
-    run_connection_ids, token_ttl_secs, transition_with, trigger_label, turn_deadline_us,
+    AutoResolveError, after_transition, approve, chosen_steps, json_or_text,
+    live::MCP_KIND,
+    mark_not_run, run_connection_ids,
+    standing::{self, LiveStanding, PlanTarget},
+    token_ttl_secs, transition_with, trigger_label, turn_deadline_us,
 };
 use crate::ai_chat::{
     StreamChatStore,
@@ -160,6 +163,8 @@ struct TurnExtras {
     corrections: Vec<CorrectionRow>,
     /// After approval: other runs' changes to the run's MCPs since its plan.
     changed: Vec<StepRow>,
+    /// Planning: the case's entities the run was not given, and how each stands.
+    left_alone: Vec<PlanTarget>,
 }
 
 /// Launches and cancels a run's turns; tests pass a recording fake.
@@ -592,6 +597,10 @@ async fn turn_inputs(
         ),
         corrections: newest_corrections(this_run, active),
         changed: Vec::new(),
+        left_alone: match phase {
+            Phase::Plan => planning_left_alone(run).await,
+            _ => Vec::new(),
+        },
     };
     if phase == Phase::Plan {
         let ids: Vec<&str> = extras.corrections.iter().map(|c| c.id.as_str()).collect();
@@ -604,6 +613,21 @@ async fn turn_inputs(
         }
     }
     Ok((mcps, extras))
+}
+
+/// The case entities a planning turn is told to leave alone; on a read error it is told none, as
+/// the planning commit still checks what the plan acts on.
+async fn planning_left_alone(run: &RunRow) -> Vec<PlanTarget> {
+    let db = infra::db::get_orm_client_ro().await;
+    standing::left_alone(db, &LiveStanding, run)
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!(
+                "[autoresolve] run {}: entities to leave alone not read: {e}",
+                run.id
+            );
+            Vec::new()
+        })
 }
 
 /// A person's own run names to its planner only the MCPs that person may list; a saved or
@@ -797,13 +821,27 @@ fn autoresolve_context(
             })
         })
         .collect();
+    let mut trigger_context = run.trigger_context.as_deref().map(json_or_text);
+    if let Some(fields) = trigger_context.as_mut().and_then(Value::as_object_mut)
+        && !extras.left_alone.is_empty()
+    {
+        // o2-ai shows the model the trigger context, so the scope rides in it.
+        fields.insert(
+            "plan_only_for".into(),
+            standing::candidate_values(run).into(),
+        );
+        fields.insert(
+            "leave_alone".into(),
+            leave_alone_context(&extras.left_alone),
+        );
+    }
     let mut context = json!({
         "run_id": run.id,
         "phase": phase.as_str(),
         "trigger": {
             "kind": run.trigger_kind,
             "label": trigger_label(run),
-            "context": run.trigger_context.as_deref().map(json_or_text),
+            "context": trigger_context,
         },
         "note": note,
         "connections": connections,
@@ -847,6 +885,18 @@ fn turn_window(run: &RunRow) -> Value {
         None => ("run_started", run.created_at_us),
     };
     json!({ "anchor": anchor, "anchor_us": anchor_us, "look_back_minutes": look_back })
+}
+
+/// Each entity the plan must not act on, with why in the words a standing approval refuses with.
+fn leave_alone_context(targets: &[PlanTarget]) -> Value {
+    let shown = targets.iter().map(|t| {
+        json!({
+            "kind": t.kind,
+            "value": t.value,
+            "why": standing::why_not_own(t),
+        })
+    });
+    Value::Array(shown.collect())
 }
 
 fn step_context(step: &StepRow) -> Value {
@@ -1003,6 +1053,9 @@ async fn on_end(
             launch_check(db, &LiveTurns, &org, &run_id).await;
         }
         Ok(Some(to)) => after_transition(&org, &run_id, to).await,
+        Ok(None) if phase == Phase::Plan => {
+            approve::start_standing(&org, &run_id, claim.turn_deadline_us).await;
+        }
         Ok(None) => {}
         Err(e) => {
             log::error!("[autoresolve] could not settle run {run_id}: {e}; the sweeper ends it")
@@ -1740,6 +1793,7 @@ mod tests {
                 ),
                 corrections: newest_corrections(this_run, active),
                 changed: Vec::new(),
+                left_alone: Vec::new(),
             };
             let context = turn_context(&run, Phase::Plan, None, &[], &[], &extras);
             assert_eq!(context["org_id"], ORG, "{name}");
