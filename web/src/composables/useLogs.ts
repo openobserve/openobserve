@@ -472,12 +472,13 @@ const useLogs = (t: TranslateFn) => {
     }
 
     if (queryParams.query) {
-      searchObj.meta.sqlMode = queryParams.sql_mode == "true" ? true : false;
+      const decodedQuery = b64DecodeUnicode(queryParams.query) ?? "";
+      // SQL mode with no SQL would send an empty statement.
+      searchObj.meta.sqlMode = queryParams.sql_mode == "true" && decodedQuery !== "";
       // Added nextTick() for a purpose, don't remove.
       // If value of sqlMode is changed, watcher gets called which resets the editor and query value
       // The editor value and query value assigned below, is overrided by the watcher
       await nextTick();
-      const decodedQuery = b64DecodeUnicode(queryParams.query) ?? "";
       if (!decodedQuery) showWarningNotification(t("search.invalidQueryInLink"));
       searchObj.data.editorValue = decodedQuery;
       searchObj.data.query = decodedQuery;

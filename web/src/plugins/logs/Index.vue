@@ -5431,7 +5431,6 @@ export default defineComponent({
           // whatever they typed so it becomes a filter expression in non-SQL mode.
           this.searchObj.meta.sqlModeEditTransition = false;
         } else {
-          // nlpMode stays true after the AI writes SQL, so it must not gate this clear.
           this.searchObj.data.query = "";
           this.searchObj.data.editorValue = "";
           this.clearDrillDownForClearedQuery();
