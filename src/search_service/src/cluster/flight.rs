@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    future::Future,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -95,7 +94,43 @@ pub async fn search(
         log::info!("{msg}");
         return Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery(msg)));
     };
-    let mut res = execute(req, sql, nodes.into_arc_vec(), assigned, abort).await?;
+
+    let timeout = Duration::from_secs(req.timeout as u64);
+    let streams = sql
+        .stream_names
+        .iter()
+        .map(|s| (s.get_stream_type(sql.stream_type), s.stream_name()))
+        .collect_vec();
+    let span = info_span!(
+        "service:search:flight:datafusion",
+        org_id = sql.org_id,
+        stream_name = json::to_string(&streams).unwrap_or_default(),
+    );
+    let nodes = nodes.into_arc_vec();
+    let task_trace_id = trace_id.to_string();
+    let query_task = DATAFUSION_RUNTIME.spawn(
+        async move { run_datafusion(&task_trace_id, req, sql, nodes, assigned).await }
+            .instrument(span),
+    );
+    tokio::pin!(query_task);
+    let res = tokio::select! {
+        ret = &mut query_task => ret.map_err(|e| {
+            log::error!("[trace_id {trace_id}] flight->search: datafusion execute error: {e}");
+            Error::Message(e.to_string())
+        })?,
+        _ = tokio::time::sleep(timeout) => {
+            query_task.abort();
+            log::error!("[trace_id {trace_id}] flight->search: search timeout");
+            Err(Error::ErrorCode(ErrorCodes::SearchTimeout("flight->search: search timeout".to_string())))
+        },
+        _ = abort => {
+            query_task.abort();
+            log::info!("[trace_id {trace_id}] flight->search: search canceled");
+            Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery("flight->search: search canceled".to_string())))
+        }
+    };
+    let mut res = res?;
+    res.scan_stats.format_to_mb();
 
     log::info!(
         "[trace_id {trace_id}] flight->search: search finished, total: {} ms, file list: {} ms, wait in queue: {} ms",
@@ -464,56 +499,6 @@ async fn assign_files(
         "[trace_id {trace_id}] flight->search: get files num: {files}, need ingester num: {ingesters}, need querier num: {queriers}",
     );
     Ok(assigned)
-}
-
-/// Runs the plan on the datafusion runtime until it ends, times out or `abort` fires.
-async fn execute(
-    req: Request,
-    sql: Arc<Sql>,
-    nodes: Vec<Arc<dyn NodeInfo>>,
-    partitioned_file_lists: HashMap<TableReference, Vec<Vec<i64>>>,
-    abort: impl Future<Output = ()>,
-) -> Result<SearchResult> {
-    let trace_id = req.trace_id.clone();
-    let timeout = Duration::from_secs(req.timeout as u64);
-    let streams = sql
-        .stream_names
-        .iter()
-        .map(|s| (s.get_stream_type(sql.stream_type), s.stream_name()))
-        .collect_vec();
-    let span = info_span!(
-        "service:search:flight:datafusion",
-        org_id = sql.org_id,
-        stream_name = json::to_string(&streams).unwrap_or_default(),
-    );
-
-    let task_trace_id = trace_id.clone();
-    let query_task = DATAFUSION_RUNTIME.spawn(
-        async move { run_datafusion(&task_trace_id, req, sql, nodes, partitioned_file_lists).await }
-            .instrument(span),
-    );
-    tokio::pin!(query_task);
-
-    let res = tokio::select! {
-        ret = &mut query_task => ret.map_err(|e| {
-            log::error!("[trace_id {trace_id}] flight->search: datafusion execute error: {e}");
-            Error::Message(e.to_string())
-        })?,
-        _ = tokio::time::sleep(timeout) => {
-            query_task.abort();
-            log::error!("[trace_id {trace_id}] flight->search: search timeout");
-            Err(Error::ErrorCode(ErrorCodes::SearchTimeout("flight->search: search timeout".to_string())))
-        },
-        _ = abort => {
-            query_task.abort();
-            log::info!("[trace_id {trace_id}] flight->search: search canceled");
-            Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery("flight->search: search canceled".to_string())))
-        }
-    };
-
-    let mut res = res?;
-    res.scan_stats.format_to_mb();
-    Ok(res)
 }
 
 #[tracing::instrument(name = "service:search:cluster:flight:run_datafusion", skip_all)]
