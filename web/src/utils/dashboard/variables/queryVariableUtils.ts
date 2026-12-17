@@ -17,7 +17,12 @@ import { escapeRegExp } from "lodash-es";
 import { gt } from "@/types/i18n";
 import { CUSTOM_VALUE, SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { splitQuotedString } from "@/utils/zincutils";
-import { escapeSqlLiteral, escapeSqlLiteralList, type SqlLiteralSides } from "@/utils/queryUtils";
+import {
+  escapeSqlLiteral,
+  escapeSqlLiteralList,
+  sqlStringExpr,
+  type SqlLiteralSides,
+} from "@/utils/queryUtils";
 import {
   promqlEscape,
   promqlStringContextAt,
@@ -294,11 +299,11 @@ const sqlCondition = (filter: VariableFilterRow): string => {
     return `${SQL_FILTER_FUNCTIONS[operator]}(${column}, ${sqlString(value)})`;
   switch (operator) {
     case "Not Contains":
-      return `${column} NOT LIKE ${sqlString(`%${value}%`)}`;
+      return `${column} NOT LIKE ${sqlStringExpr(`%${value}%`)}`;
     case "Starts With":
-      return `${column} LIKE ${sqlString(`${value}%`)}`;
+      return `${column} LIKE ${sqlStringExpr(`${value}%`)}`;
     case "Ends With":
-      return `${column} LIKE ${sqlString(`%${value}`)}`;
+      return `${column} LIKE ${sqlStringExpr(`%${value}`)}`;
     case "Is Null":
       return `${column} IS NULL`;
     case "Is Not Null":

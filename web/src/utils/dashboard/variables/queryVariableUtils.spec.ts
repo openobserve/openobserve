@@ -272,6 +272,8 @@ describe("buildAutoSqlQuery", () => {
     expect(where("Not Contains")).toBe(`"c" NOT LIKE '%v%'`);
     expect(where("Starts With")).toBe(`"c" LIKE 'v%'`);
     expect(where("Ends With")).toBe(`"c" LIKE '%v'`);
+    expect(where("Ends With", "logs\\")).toBe(`"c" LIKE ('%logs' || chr(92) || '')`);
+    expect(where("Starts With", "a''b")).toBe(`"c" LIKE ('a''' || '''b%')`);
     expect(where("Is Null")).toBe(`"c" IS NULL`);
     expect(where("Is Not Null")).toBe(`"c" IS NOT NULL`);
   });

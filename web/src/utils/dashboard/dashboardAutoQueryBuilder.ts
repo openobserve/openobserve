@@ -1,6 +1,6 @@
 import { escapeRegExp } from "lodash-es";
 import { splitQuotedString, escapeSingleQuotes } from "@/utils/zincutils";
-import { escapeSqlLiteral } from "@/utils/queryUtils";
+import { escapeSqlLiteral, sqlStringExpr } from "@/utils/queryUtils";
 import functionValidation from "@/components/dashboards/addPanel/dynamicFunction/functionValidation.json";
 import { DEFAULT_CAST_TARGET_TYPE, isCastTargetType } from "@/utils/dashboard/castSuggestion";
 import { DISTRIBUTION_ROW_LIMIT, isRawValueChart } from "@/utils/dashboard/chartTypeGroups";
@@ -888,13 +888,13 @@ export const buildCondition = (condition: any, dashboardPanelData: any) => {
           }`;
           break;
         case "Not Contains":
-          selectFilter += `NOT LIKE '${escapeSqlLiteral(`%${condition.value}%`)}'`;
+          selectFilter += `NOT LIKE ${sqlStringExpr(`%${condition.value}%`)}`;
           break;
         case "Starts With":
-          selectFilter += `LIKE '${escapeSqlLiteral(`${condition.value}%`)}'`;
+          selectFilter += `LIKE ${sqlStringExpr(`${condition.value}%`)}`;
           break;
         case "Ends With":
-          selectFilter += `LIKE '${escapeSqlLiteral(`%${condition.value}`)}'`;
+          selectFilter += `LIKE ${sqlStringExpr(`%${condition.value}`)}`;
           break;
         default:
           selectFilter += `${condition.operator} ${formatValue(

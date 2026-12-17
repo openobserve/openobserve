@@ -33,6 +33,7 @@ import {
   escapeSingleQuotes,
   escapeSqlLiteral,
   escapeSqlLiteralList,
+  sqlStringExpr,
   splitQuotedString,
   arraysMatch,
   deepCopy,
@@ -457,6 +458,19 @@ describe("escapeSqlLiteral", () => {
     expect(`'${escapeSqlLiteral("x'", { before: " '", after: "$b" })}${b}'`).toBe(
       "'x''' || ''' OR 1=1 --'",
     );
+  });
+});
+
+describe("sqlStringExpr", () => {
+  it.each([
+    ["it's", "'it''s'"],
+    ["", "''"],
+    ["%50\\%", "'%50\\%'"],
+    ["%logs\\", "('%logs' || chr(92) || '')"],
+    ["a''b%", "('a''' || '''b%')"],
+    ["a\\'b%", "('a' || chr(92) || '''b%')"],
+  ])("writes %j as one literal, or as its pieces in parentheses, as %j", (value, sql) => {
+    expect(sqlStringExpr(value)).toBe(sql);
   });
 });
 

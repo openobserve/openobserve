@@ -187,12 +187,12 @@ export interface SqlLiteralSides {
 
 const OWN_QUOTES: SqlLiteralSides = { before: "'", after: "'" };
 
-/** The body of a '…' SQL literal the search service and the client parser both read as `value`. Only a backslash or
- * quote that touches a quote becomes its own `||` piece, since the client parser rejects `LIKE 'a' || 'b'`. */
-export const escapeSqlLiteral = (
+/** The quoted pieces and chr(92) terms that the search service and the client parser both read as `value`. Only a
+ * backslash or quote that touches a quote starts a new piece, since the client parser rejects `LIKE 'a' || 'b'`. */
+export const sqlLiteralTerms = (
   value: string,
   { before, after }: SqlLiteralSides = OWN_QUOTES,
-): string => {
+): string[] => {
   const terms: string[] = [];
   let piece = "";
   const cut = () => {
@@ -219,7 +219,18 @@ export const escapeSqlLiteral = (
   if (terms.at(-1) === "chr(92)" || (value.endsWith("'") && /^(''|[${])/.test(after))) {
     terms.push("''");
   }
-  return terms.join(" || ").slice(1, -1);
+  return terms;
+};
+
+/** The body of a '…' SQL literal: its terms joined with `||`, inside the quotes the caller writes. */
+export const escapeSqlLiteral = (value: string, sides: SqlLiteralSides = OWN_QUOTES): string =>
+  sqlLiteralTerms(value, sides).join(" || ").slice(1, -1);
+
+/** `value` as a whole SQL string: one literal, or its pieces in parentheses, the only form the client parser takes
+ * after LIKE. */
+export const sqlStringExpr = (value: string): string => {
+  const terms = sqlLiteralTerms(value);
+  return terms.length > 1 ? `(${terms.join(" || ")})` : `'${escapeSqlLiteral(value)}'`;
 };
 
 /** Values written as `a', 'b` inside the author's '…', where only the first and last touch the author's text. */

@@ -1,5 +1,5 @@
 import { splitQuotedString } from "@/utils/zincutils";
-import { escapeSqlLiteral } from "@/utils/queryUtils";
+import { escapeSqlLiteral, sqlLiteralTerms } from "@/utils/queryUtils";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 
 const EXPLAIN_HEAD = /^EXPLAIN\s+(?:ANALYZE|VERBOSE|FORMAT|SELECT|WITH)\b/i;
@@ -199,6 +199,25 @@ const formatValue = (value: any): string | null => {
   return tempValue;
 };
 
+const chr92Node = (): SqlAstNode => ({
+  type: "function",
+  name: { name: [{ type: "default", value: "chr" }] },
+  args: { type: "expr_list", value: [{ type: "number", value: 92 }] },
+});
+
+// The parser rejects `LIKE 'a' || 'b'`, so a pattern written in pieces goes in parentheses, as sqlStringExpr writes it.
+const likePatternNode = (pattern: string): SqlAstNode => {
+  const terms = sqlLiteralTerms(pattern);
+  if (terms.length < 2) return { type: "string", value: escapeSqlLiteral(pattern) };
+  const nodes = terms.map((term) =>
+    term === "chr(92)" ? chr92Node() : { type: "string", value: term.slice(1, -1) },
+  );
+  return {
+    ...nodes.reduce((left, right) => ({ type: "binary_expr", operator: "||", left, right })),
+    parentheses: true,
+  };
+};
+
 export const addLabelToSQlQuery = async (
   originalQuery: any,
   label: any,
@@ -220,6 +239,7 @@ export const addLabelToSQlQuery = async (
   } else if (operator === "re_not_match") {
     condition = `re_not_match(${label}, ${formatValue(value)})`;
   } else {
+    let pattern: SqlAstNode | undefined;
     switch (operator) {
       // case "Contains":
       //   operator = "LIKE";
@@ -227,15 +247,15 @@ export const addLabelToSQlQuery = async (
       //   break;
       case "Not Contains":
         operator = "NOT LIKE";
-        value = escapeSqlLiteral(`%${value}%`);
+        pattern = likePatternNode(`%${value}%`);
         break;
       case "Starts With":
         operator = "LIKE";
-        value = escapeSqlLiteral(`${value}%`);
+        pattern = likePatternNode(`${value}%`);
         break;
       case "Ends With":
         operator = "LIKE";
-        value = escapeSqlLiteral(`%${value}`);
+        pattern = likePatternNode(`%${value}`);
         break;
       case "Is Null":
         operator = "IS NULL";
@@ -298,7 +318,7 @@ export const addLabelToSQlQuery = async (
               table: null,
               column: label,
             },
-            right: {
+            right: pattern ?? {
               type: operator === "IN" || operator === "NOT IN" ? "expr_list" : "string",
               value: value,
             },
