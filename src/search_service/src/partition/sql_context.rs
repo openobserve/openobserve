@@ -61,10 +61,16 @@ impl PartitionSqlContext {
         let sql = Sql::new(&query, org_id, stream_type, None).await?;
 
         let ts_column = get_ts_col_order_by(&sql).map(|(v, _)| v);
-        let mode = match agg_cache_group_by_fields(trace_id, req, &sql).await {
-            Some(fields) => PartitionMode::AggCache(fields),
-            None if splits_rows_by_time(req, &sql, ts_column.as_deref()) => PartitionMode::ByTime,
-            None => PartitionMode::Single,
+        let mode = if reads_only_enrichment_tables(&sql) {
+            PartitionMode::Single
+        } else {
+            match agg_cache_group_by_fields(trace_id, req, &sql).await {
+                Some(fields) => PartitionMode::AggCache(fields),
+                None if splits_rows_by_time(req, &sql, ts_column.as_deref()) => {
+                    PartitionMode::ByTime
+                }
+                None => PartitionMode::Single,
+            }
         };
 
         let sql_order_by = sql
@@ -114,6 +120,15 @@ pub enum PartitionMode {
     AggCache(Vec<String>),
     /// Time-ordered rows, whose partitions' results concatenate.
     ByTime,
+}
+
+/// Enrichment tables read no time-range cache, so slicing them only repeats the search per slice.
+fn reads_only_enrichment_tables(sql: &Sql) -> bool {
+    !sql.schemas.is_empty()
+        && sql
+            .schemas
+            .keys()
+            .all(|stream| stream.get_stream_type(sql.stream_type) == StreamType::EnrichmentTables)
 }
 
 /// Agg cache slices merge state; any other split concatenates final rows, which only
@@ -300,6 +315,48 @@ mod tests {
         ] {
             let ctx = ctx_for(sql, None).await;
             assert_eq!(ctx.mode, PartitionMode::ByTime, "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_enrichment_table_query_runs_as_one_partition() {
+        let schema = Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("indicator", DataType::Utf8, true),
+        ]);
+        infra::db_init().await.unwrap();
+        infra::schema::merge(
+            "enrich_partition_test",
+            "ioc_list",
+            StreamType::EnrichmentTables,
+            &schema,
+            Some(1_700_000_000_000_000),
+        )
+        .await
+        .unwrap();
+        for sql in [
+            r#"SELECT COUNT(*) AS n FROM "ioc_list""#,
+            r#"SELECT indicator, count(*) AS c FROM "ioc_list" GROUP BY indicator"#,
+            r#"SELECT * FROM "ioc_list" ORDER BY _timestamp DESC"#,
+        ] {
+            let req = Request {
+                query: config::meta::search::Query {
+                    sql: sql.to_string(),
+                    start_time: 1_000_000,
+                    end_time: 1_800_000_000_000_000,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let ctx = PartitionSqlContext::new(
+                "enrich_partition_test",
+                &req,
+                "enrich_partition_test",
+                StreamType::EnrichmentTables,
+            )
+            .await
+            .unwrap();
+            assert_eq!(ctx.mode, PartitionMode::Single, "{sql}");
         }
     }
 
