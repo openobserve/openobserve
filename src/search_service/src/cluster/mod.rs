@@ -83,6 +83,24 @@ impl ClusterScope {
     pub fn new(_regions: Vec<String>, _clusters: Vec<String>) -> Self {
         Self::Local
     }
+
+    /// Leads the planned query on the clusters this scope selects; register it with
+    /// `SEARCH_SERVER` first.
+    async fn search(
+        self,
+        req: Request,
+        query_tracker: &QueryTracker,
+        sql: Arc<Sql>,
+    ) -> Result<SearchResult, Error> {
+        match self {
+            Self::Local => flight::search(query_tracker, sql, req).await,
+            #[cfg(feature = "enterprise")]
+            Self::SuperCluster { regions, clusters } => {
+                crate::super_cluster::leader::search(query_tracker, sql, req, regions, clusters)
+                    .await
+            }
+        }
+    }
 }
 
 /// Leads one partition `req` of a search the engine prepared as `sql`, and writes its usage row
@@ -118,7 +136,9 @@ pub(crate) async fn search(
     );
 
     let scope = ClusterScope::new(req.regions.clone(), req.clusters.clone());
-    let result = run(request, registration.tracker(), sql.clone(), scope).await;
+    let result = scope
+        .search(request, registration.tracker(), sql.clone())
+        .await;
     let work_group = registration.finish();
     log::info!(
         "{}",
@@ -162,7 +182,7 @@ pub async fn search_batches(
             search_event_context: None,
         },
     );
-    run(req, registration.tracker(), sql, scope).await
+    scope.search(req, registration.tracker(), sql).await
 }
 
 /// The id a leader search runs under: the caller's, else the span's, else a fresh one.
@@ -213,22 +233,6 @@ pub(crate) fn usage_stats(
         result_cache_ratio: Some(res.result_cache_ratio),
         dashboard_info: input.dashboard_info.clone(),
         ..Default::default()
-    }
-}
-
-/// Runs a planned query on the clusters `scope` selects; register it with `SEARCH_SERVER` first.
-async fn run(
-    req: Request,
-    query_tracker: &QueryTracker,
-    sql: Arc<Sql>,
-    scope: ClusterScope,
-) -> Result<SearchResult, Error> {
-    match scope {
-        ClusterScope::Local => flight::search(query_tracker, sql, req).await,
-        #[cfg(feature = "enterprise")]
-        ClusterScope::SuperCluster { regions, clusters } => {
-            crate::super_cluster::leader::search(query_tracker, sql, req, regions, clusters).await
-        }
     }
 }
 
