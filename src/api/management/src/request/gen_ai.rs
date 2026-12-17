@@ -79,6 +79,12 @@ pub struct GenAiAgentListItem {
     pub version: Option<String>,
     pub first_seen: Option<i64>,
     pub last_seen: Option<i64>,
+    /// The source stream stores root agents, so this agent's filter can include its subagents.
+    pub tracks_subagents: bool,
+    /// The source stream has `gen_ai_agent_name`; a destination of subagent spans alone may not.
+    pub has_owner_column: bool,
+    /// The source stream has `gen_ai_agent_env`; a destination may lack it, independently.
+    pub has_env_column: bool,
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -525,13 +531,35 @@ async fn load_agent_list(
     )
     .await?;
     let mut items = Vec::with_capacity(rows.len());
+    // A stream gets the root-agent column on its first ingest after the column was added.
+    let mut stream_columns: HashMap<(String, String), (bool, bool, bool)> = HashMap::new();
 
     for row in rows {
         let permission_key = (row.stream_type.clone(), row.stream_name.clone());
         if permission_cache.get(&permission_key) != Some(&true) {
             continue;
         }
-        if let Some(item) = agent_item_from_registry_row(row) {
+        let (tracked, has_owner, has_env) = match stream_columns.get(&permission_key) {
+            Some(columns) => *columns,
+            None => {
+                let columns = infra::schema::get_cache(
+                    org_id,
+                    &row.stream_name,
+                    config::meta::stream::StreamType::from(row.stream_type.as_str()),
+                )
+                .await
+                .map_or((false, false, false), |schema| {
+                    (
+                        schema.contains_field(config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN),
+                        schema.contains_field("gen_ai_agent_name"),
+                        schema.contains_field("gen_ai_agent_env"),
+                    )
+                });
+                stream_columns.insert(permission_key, columns);
+                columns
+            }
+        };
+        if let Some(item) = agent_item_from_registry_row(row, tracked, has_owner, has_env) {
             items.push(item);
         }
     }
@@ -622,6 +650,9 @@ async fn can_read_stream(
 #[cfg(feature = "enterprise")]
 fn agent_item_from_registry_row(
     row: infra::table::entity::gen_ai_agents::Model,
+    tracks_subagents: bool,
+    has_owner_column: bool,
+    has_env_column: bool,
 ) -> Option<GenAiAgentListItem> {
     let name = row.agent_name.clone().or_else(|| row.agent_id.clone())?;
 
@@ -634,6 +665,9 @@ fn agent_item_from_registry_row(
         version: row.agent_version,
         first_seen: Some(row.first_seen),
         last_seen: Some(row.last_seen),
+        tracks_subagents,
+        has_owner_column,
+        has_env_column,
     })
 }
 
