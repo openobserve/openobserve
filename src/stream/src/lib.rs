@@ -1742,15 +1742,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_stream_rejects_a_stream_key_too_long() {
         infra::db::create_table().await.unwrap();
-        // unique per run: where the key is not bounded the stream is created and a rerun would
-        // clash
-        let name = format!(
-            "{}{}",
-            config::utils::time::now_micros(),
-            "s".repeat(infra::file_list::STREAM_KEY_MAX_LEN)
-        );
-        let bounded =
-            infra::file_list::stream_key_violation("org1", StreamType::Logs, &name).is_some();
+        let name = "s".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
         let stream = StreamCreate {
             fields: vec![],
             settings: StreamSettings::default(),
@@ -1758,16 +1750,8 @@ mod tests {
         let resp = create_stream("org1", &name, StreamType::Logs, stream)
             .await
             .unwrap();
-        let expected = if bounded {
-            http::StatusCode::BAD_REQUEST
-        } else {
-            http::StatusCode::OK
-        };
-        assert_eq!(resp.status(), expected);
-        assert_eq!(
-            infra::schema::exists("org1", StreamType::Logs, &name).await,
-            !bounded
-        );
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        assert!(!infra::schema::exists("org1", StreamType::Logs, &name).await);
     }
 
     async fn create_update_fields_test_stream(name: &str) {
