@@ -3758,7 +3758,12 @@ export default defineComponent({
             if (ownFolder) editFolderId.value = ownFolder;
             await showAddUpdateFn({ row: alert });
             // Only once the URL names it: the folder-list watcher resets a folder the URL does not name.
-            if (ownFolder) activeFolderId.value = ownFolder;
+            if (ownFolder && ownFolder !== activeFolderId.value) {
+              activeFolderId.value = ownFolder;
+              // The folder watcher skips a folder the URL already names, so its list is loaded here.
+              await getAlertsByFolderId(store, ownFolder);
+              filterAlertsByTab();
+            }
           }
         } catch (error: any) {
           console.error("AlertList: Failed to load alert", error);
@@ -4839,6 +4844,8 @@ export default defineComponent({
         }
         await getAlertsByFolderId(store, newVal);
         filterAlertsByTab();
+        // A folder set while this one reloaded (an old edit link's own folder) is newer; don't restore this one over it.
+        if (activeFolderId.value != newVal) return;
       }
       // When restoring state from a prior navigation, skip clearing search filters
       if (isRestoringState.value) {

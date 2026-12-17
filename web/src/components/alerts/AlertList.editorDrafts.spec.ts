@@ -140,7 +140,7 @@ const editScope: EditorDraftScope = {
 };
 
 const stubs = {
-  FolderList: { template: '<div data-test="stub-folder-list" />' },
+  FolderList: { name: "FolderListStub", template: '<div data-test="stub-folder-list" />' },
   AlertHistoryDrawer: true,
   ImportAlert: true,
   QueryConfig: true,
@@ -279,5 +279,86 @@ describe("AlertList with the real editor: an edit link without a folder", () => 
     expect(vi.mocked(alertsService.update_by_alert_id).mock.calls[0][2]).toBe("team-b");
     await vi.waitFor(() => expect(editor().exists()).toBe(false));
     expect(router.currentRoute.value.query.folder).toBe("team-b");
+  });
+
+  it("lists the alert's own folder after Cancel, not the folder loaded on mount", async () => {
+    const teamBAlert = { ...savedAlert, folder_id: "team-b", folder_name: "Team B" };
+    vi.mocked(alertsService.get_by_alert_id).mockResolvedValue({ data: teamBAlert } as never);
+    vi.mocked(alertsService.listByFolderId).mockImplementation(((...args: unknown[]) =>
+      Promise.resolve({
+        data: {
+          list: args.includes("team-b")
+            ? [teamBAlert]
+            : [{ ...savedAlert, alert_id: "default-only", name: "Default_Only" }],
+        },
+      })) as never);
+    queryClient.setQueryData(foldersQuery("default", "alerts").queryKey, [
+      { folderId: "default", name: "default" },
+      { folderId: "team-b", name: "Team B" },
+    ] as never);
+    await mountApp(
+      { action: "update", alert_id: ALERT_ID, name: savedAlert.name },
+      { org_identifier: "default" },
+    );
+    await vi.waitFor(() => expect(editor().exists()).toBe(true), { timeout: 5000 });
+    await flushPromises();
+
+    editor().vm.$emit("cancel:hideform");
+    await vi.waitFor(() => expect(editor().exists()).toBe(false));
+    await flushPromises();
+
+    expect(router.currentRoute.value.query.folder).toBe("team-b");
+    await vi.waitFor(() =>
+      expect(byTest("alert-list-Memory_Utilization-name-cell")).not.toBeNull(),
+    );
+    expect(byTest("alert-list-Default_Only-name-cell")).toBeNull();
+  });
+
+  it("keeps the alert's own folder when the sidebar's mount-time Default reload lands after it", async () => {
+    const teamBAlert = { ...savedAlert, folder_id: "team-b", folder_name: "Team B" };
+    let releaseAlert!: () => void;
+    let releaseDefault!: () => void;
+    vi.mocked(alertsService.get_by_alert_id).mockReturnValue(
+      new Promise(
+        (resolve) => (releaseAlert = () => resolve({ data: teamBAlert } as never)),
+      ) as never,
+    );
+    const defaultList = new Promise((resolve) => {
+      releaseDefault = () =>
+        resolve({
+          data: { list: [{ ...savedAlert, alert_id: "default-only", name: "Default_Only" }] },
+        });
+    });
+    vi.mocked(alertsService.listByFolderId).mockImplementation(((...args: unknown[]) =>
+      args.includes("team-b")
+        ? Promise.resolve({ data: { list: [teamBAlert] } })
+        : defaultList) as never);
+    queryClient.setQueryData(foldersQuery("default", "alerts").queryKey, [
+      { folderId: "default", name: "default" },
+      { folderId: "team-b", name: "Team B" },
+    ] as never);
+    await mountApp(
+      { action: "update", alert_id: ALERT_ID, name: savedAlert.name },
+      { org_identifier: "default" },
+    );
+    // The sidebar resolves its folder before the alert loads: the URL names none yet, so it picks Default.
+    wrapper!.findComponent({ name: "FolderListStub" }).vm.$emit("update:activeFolderId", "default");
+    await flushPromises();
+
+    releaseAlert();
+    await vi.waitFor(() => expect(editor().exists()).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(router.currentRoute.value.query.folder).toBe("team-b"));
+    releaseDefault();
+    await flushPromises();
+    expect(router.currentRoute.value.query.folder).toBe("team-b");
+
+    editor().vm.$emit("cancel:hideform");
+    await vi.waitFor(() => expect(editor().exists()).toBe(false));
+    await flushPromises();
+    expect(router.currentRoute.value.query.folder).toBe("team-b");
+    await vi.waitFor(() =>
+      expect(byTest("alert-list-Memory_Utilization-name-cell")).not.toBeNull(),
+    );
+    expect(byTest("alert-list-Default_Only-name-cell")).toBeNull();
   });
 });
