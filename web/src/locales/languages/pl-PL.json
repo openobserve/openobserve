@@ -18770,7 +18770,7 @@
       "cancel": "Anuluj",
       "changeStreamMessage": "Spowoduje to również aktualizację strumienia w zakładce Trace/Spany i zresetowanie istniejącego zapytania.",
       "errorGettingFunctions": "Błąd podczas pobierania funkcji",
-      "errorPullingIndex": "Błąd podczas pobierania indeksu dla wybranej organizacji{message}",
+      "errorPullingIndex": "Błąd podczas pobierania indeksu dla wybranej organizacji: {message}",
       "linkQueryUnreadable": "Nie udało się odczytać zapytania z tego linku",
       "errorGettingStreams": "Błąd podczas pobierania strumieni",
       "errorLoadingStreams": "Błąd podczas ładowania strumieni",

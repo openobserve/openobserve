@@ -1781,6 +1781,31 @@ describe("Index.vue (Main Traces Page)", () => {
       mockSearchObj.data.errorDetail = "";
     });
 
+    it("separates the toast text from the reason when the stream list fails to load", async () => {
+      mockToast.mockClear();
+      mockGetStreams.mockRejectedValue(new Error("stream list unavailable"));
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+          },
+        },
+      });
+      await flushPromises();
+
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "Error while pulling index for selected organization: stream list unavailable",
+      });
+    });
+
     it("renders a planning error with its raw detail hidden", async () => {
       await mountForErrors();
 

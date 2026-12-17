@@ -18770,7 +18770,7 @@
       "cancel": "Cancelar",
       "changeStreamMessage": "Isto também atualizará o stream no separador Traces/Spans e reporá a consulta existente.",
       "errorGettingFunctions": "Erro ao obter funções",
-      "errorPullingIndex": "Erro ao obter índice para a organização selecionada{message}",
+      "errorPullingIndex": "Erro ao obter o índice da organização selecionada: {message}",
       "linkQueryUnreadable": "Não foi possível ler a consulta nesta ligação.",
       "errorGettingStreams": "Erro ao obter streams",
       "errorLoadingStreams": "Erro ao carregar streams",

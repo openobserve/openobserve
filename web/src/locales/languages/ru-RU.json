@@ -18770,7 +18770,7 @@
       "cancel": "Отмена",
       "changeStreamMessage": "Это также обновит поток на вкладке «Трейсы/Спаны» и сбросит текущий запрос.",
       "errorGettingFunctions": "Ошибка при получении функций",
-      "errorPullingIndex": "Ошибка при загрузке индекса для выбранной организации{message}",
+      "errorPullingIndex": "Ошибка при получении индекса для выбранной организации: {message}",
       "linkQueryUnreadable": "Не удалось прочитать запрос из этой ссылки",
       "errorGettingStreams": "Ошибка при получении потоков",
       "errorLoadingStreams": "Ошибка при загрузке потоков",

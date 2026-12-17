@@ -413,6 +413,56 @@ describe("TraceDetails", () => {
       }
     });
 
+    describe("Enter in the search field", () => {
+      const pressEnter = (init: KeyboardEventInit = {}) =>
+        wrapper
+          .get('[data-test="trace-details-search-input"] input')
+          .trigger("keydown", { key: "Enter", ...init });
+
+      const treeMethods = () => mountOptions.global.stubs["trace-tree"].methods;
+
+      const showMatches = async (count: number, tab = "waterfall") => {
+        wrapper.vm.activeTab = tab;
+        wrapper.vm.searchResults = count;
+        await flushPromises();
+      };
+
+      it("moves to the next match once", async () => {
+        await showMatches(5);
+        await pressEnter();
+        expect(treeMethods().nextMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("moves to the previous match once with Shift", async () => {
+        await showMatches(5);
+        await pressEnter({ shiftKey: true });
+        expect(treeMethods().prevMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["there are no matches", 0, {}],
+        ["the key is held down", 5, { repeat: true }],
+        ["an IME composition is being confirmed", 5, { isComposing: true }],
+        ["the key event belongs to an IME", 5, { keyCode: 229 }],
+      ])("does not move when %s", async (_case, count, init) => {
+        await showMatches(count);
+        await pressEnter(init);
+        await pressEnter({ ...init, shiftKey: true });
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("stays silent on a tab without the span tree", async () => {
+        await showMatches(5, "dag");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        await pressEnter();
+        await pressEnter({ shiftKey: true });
+        expect(warn).not.toHaveBeenCalled();
+      });
+    });
+
     it("should show search navigation buttons when there are results", async () => {
       // Search is a waterfall-view affordance — it is hidden on the flame-graph,
       // map and thread tabs.

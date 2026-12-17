@@ -18770,7 +18770,7 @@
       "cancel": "取消",
       "changeStreamMessage": "这也将更新 Traces/Spans 选项卡中的流并重置现有查询。",
       "errorGettingFunctions": "获取函数时出错",
-      "errorPullingIndex": "拉取所选组织的索引时出错{message}",
+      "errorPullingIndex": "为所选组织拉取索引时出错：{message}",
       "linkQueryUnreadable": "无法读取此链接中的查询",
       "errorGettingStreams": "获取流时出错",
       "errorLoadingStreams": "加载流时出错",

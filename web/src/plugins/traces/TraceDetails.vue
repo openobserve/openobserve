@@ -512,6 +512,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   size="sm"
                   class="text-xs!"
                   @update:model-value="handleSearchQueryChange"
+                  @keydown.enter="handleSearchEnter"
                 />
               </div>
               <!-- Search Results Navigation -->
@@ -2340,6 +2341,12 @@ export default defineComponent({
         traceTreeRef.value.prevMatch();
       }
     };
+    const handleSearchEnter = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing || event.keyCode === 229) return;
+      if (!traceTreeRef.value || !searchResults.value) return;
+      if (event.shiftKey) prevMatch();
+      else nextMatch();
+    };
     const handleIndexUpdate = (newIndex: any) => {
       currentIndex.value = newIndex; // Update the parent's state with the child's emitted value
     };
@@ -3904,6 +3911,7 @@ export default defineComponent({
       traceTreeRef,
       nextMatch,
       prevMatch,
+      handleSearchEnter,
       currentIndex,
       handleIndexUpdate,
       handleSearchResult,
