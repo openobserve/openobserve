@@ -164,6 +164,25 @@ pub async fn save_folder(
     Ok(folder)
 }
 
+fn default_folder() -> Folder {
+    Folder {
+        folder_id: DEFAULT_FOLDER.to_owned(),
+        name: DEFAULT_FOLDER.to_owned(),
+        description: DEFAULT_FOLDER.to_owned(),
+        icon: None,
+    }
+}
+
+/// Lists the default folder the first downtime creates, so an empty list only means no access.
+fn with_first_use_default(mut folders: Vec<Folder>, folder_type: FolderType) -> Vec<Folder> {
+    if folder_type == FolderType::Downtimes
+        && !folders.iter().any(|f| f.folder_id == DEFAULT_FOLDER)
+    {
+        folders.insert(0, default_folder());
+    }
+    folders
+}
+
 /// Returns the org's default folder of the given type, creating it if this is the first use.
 ///
 /// Safe to call concurrently: the folder is created idempotently, so a request that loses the race
@@ -174,15 +193,8 @@ pub async fn ensure_default_folder(
     org_id: &str,
     folder_type: FolderType,
 ) -> Result<Folder, FolderError> {
-    let default_folder = Folder {
-        folder_id: DEFAULT_FOLDER.to_owned(),
-        name: DEFAULT_FOLDER.to_owned(),
-        description: DEFAULT_FOLDER.to_owned(),
-        icon: None,
-    };
-
     let (_id, folder, created) =
-        table::folders::get_or_create(org_id, default_folder, folder_type).await?;
+        table::folders::get_or_create(org_id, default_folder(), folder_type).await?;
     if !created {
         return Ok(folder);
     }
@@ -261,6 +273,7 @@ pub async fn list_folders(
 ) -> Result<Vec<Folder>, FolderError> {
     let permitted_folders = permitted_folders(org_id, user_id, folder_type).await?;
     let folders = table::folders::list_folders(org_id, folder_type).await?;
+    let folders = with_first_use_default(folders, folder_type);
     #[cfg(feature = "enterprise")]
     let folder_ofga_model = match folder_type {
         FolderType::Dashboards => OFGA_MODELS.get("folders").unwrap().key,
@@ -689,6 +702,29 @@ mod tests {
             folder_id: slug.to_string(),
             name: slug.to_string(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_default_downtime_folder_is_listed_before_first_use() {
+        let ids =
+            |folders: Vec<Folder>| folders.into_iter().map(|f| f.folder_id).collect::<Vec<_>>();
+        for (folder_type, stored, listed) in [
+            (FolderType::Downtimes, vec![], vec!["default"]),
+            (
+                FolderType::Downtimes,
+                vec!["payments"],
+                vec!["default", "payments"],
+            ),
+            (
+                FolderType::Downtimes,
+                vec!["payments", "default"],
+                vec!["payments", "default"],
+            ),
+            (FolderType::Alerts, vec![], vec![]),
+        ] {
+            let stored = stored.into_iter().map(alert_folder).collect();
+            assert_eq!(ids(with_first_use_default(stored, folder_type)), listed);
         }
     }
 
