@@ -36,7 +36,7 @@ use db::{self, user::is_root_user};
 use hashbrown::HashMap;
 use infra::table::org_users::OrgUserRecord;
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::password_policy;
+use o2_enterprise::enterprise::{password_policy, support_session::meta_change_refused};
 #[cfg(feature = "enterprise")]
 use o2_openfga::{
     authorizer::authz::delete_service_account_from_org, config::get_config as get_openfga_config,
@@ -584,6 +584,10 @@ pub async fn update_user(
     // if the User Role is Root, we do not change the Role
     // Admins Role can still be mutable.
     {
+        #[cfg(feature = "enterprise")]
+        if meta_change_refused(org_id, initiator_id, None).await {
+            return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+        }
         let new_org_role = UserOrgRole::from(&role);
         #[cfg(feature = "cloud")]
         if !is_allowed_role_change(&local_user.role, &new_org_role.base_role) {
@@ -890,6 +894,11 @@ pub async fn add_user_to_org(
             }
         }
         let base_role = get_role(&role);
+        // OpenFGA lets an Editor manage members, but `_meta` membership is staff access.
+        #[cfg(feature = "enterprise")]
+        if meta_change_refused(org_id, initiator_id, Some(&base_role)).await {
+            return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+        }
         let is_allowed =
             initiating_user.role.eq(&UserRole::Root) || initiating_user.role.eq(&UserRole::Admin);
         #[cfg(feature = "enterprise")]
@@ -1278,6 +1287,10 @@ pub async fn remove_user_from_org_with(
         }
     };
 
+    #[cfg(feature = "enterprise")]
+    if meta_change_refused(org_id, initiator_id, None).await {
+        return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+    }
     let is_allowed =
         initiating_user.role.eq(&UserRole::Root) || initiating_user.role.eq(&UserRole::Admin);
     #[cfg(feature = "enterprise")]
@@ -3892,5 +3905,70 @@ mod tests {
             let refusal = service_account_refusal(email, existing, controls);
             assert_eq!(refusal.is_none(), allowed, "{email}: {refusal:?}");
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn non_admin_cannot_change_meta_membership() {
+        use config::META_ORG_ID;
+
+        // SAFETY: nextest runs this test alone in its process; the settings are read after this.
+        unsafe { std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test") };
+        o2_dex::config::refresh_config().unwrap();
+        let _guard = set_up().await;
+        let (editor, admin, member, outsider) = (
+            "ed@staff.test",
+            "ad@staff.test",
+            "member@staff.test",
+            "out@staff.test",
+        );
+        create_member(editor, &[(META_ORG_ID, UserRole::Editor)]).await;
+        create_member(admin, &[(META_ORG_ID, UserRole::Admin)]).await;
+        create_member(member, &[(META_ORG_ID, UserRole::Viewer)]).await;
+        create_member(outsider, &[("dummy", UserRole::Viewer)]).await;
+        let promote = |initiator: &'static str| {
+            update_user(
+                META_ORG_ID,
+                member,
+                UserUpdateMode::OtherUpdate,
+                initiator,
+                UpdateUser {
+                    token: None,
+                    first_name: None,
+                    last_name: None,
+                    old_password: None,
+                    new_password: None,
+                    role: Some(common::meta::user::UserRoleRequest {
+                        role: "editor".to_string(),
+                        custom: None,
+                    }),
+                    change_password: false,
+                    remove_lockout: false,
+                },
+            )
+        };
+        let editor_role = UserOrgRole {
+            base_role: UserRole::Editor,
+            custom_role: None,
+        };
+        for openfga in ["false", "true"] {
+            // SAFETY: as above.
+            unsafe { std::env::set_var("O2_OPENFGA_ENABLED", openfga) };
+            o2_openfga::config::refresh_config().unwrap();
+            let promoted = promote(editor).await.unwrap();
+            let added = add_user_to_org(META_ORG_ID, outsider, editor_role.clone(), editor)
+                .await
+                .unwrap();
+            let removed = remove_user_from_org(META_ORG_ID, member, editor, RemovalTarget::Any)
+                .await
+                .unwrap();
+            for (change, response) in [("role", promoted), ("add", added), ("remove", removed)] {
+                assert_eq!(response.status(), 403, "{change} with OpenFGA {openfga}");
+            }
+        }
+        // SAFETY: as above.
+        unsafe { std::env::set_var("O2_OPENFGA_ENABLED", "false") };
+        o2_openfga::config::refresh_config().unwrap();
+        assert_eq!(promote(admin).await.unwrap().status(), 200);
     }
 }

@@ -33,7 +33,10 @@ use infra::table::{
 #[cfg(feature = "enterprise")]
 use o2_dex::config::get_config as get_dex_config;
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::password_policy::lockout::{self, LoginAttemptOutcome};
+use o2_enterprise::enterprise::{
+    password_policy::lockout::{self, LoginAttemptOutcome},
+    support_session::{SUPPORT_SESSION_PREFIX, live_root_session},
+};
 #[cfg(feature = "enterprise")]
 pub use openobserve_core::auth::get_user_email_from_auth_str;
 pub use openobserve_core::authz::{check_permissions, list_objects_for_user};
@@ -55,10 +58,7 @@ use crate::common::{
     infra::config::ORG_INGESTION_TOKENS,
     meta::{
         ingestion_routes,
-        user::{
-            AuthTokensExt, TokenValidationResponse, TokenValidationResponseBuilder,
-            get_default_user_role,
-        },
+        user::{TokenValidationResponse, TokenValidationResponseBuilder, get_default_user_role},
     },
     utils::redirect_response::RedirectResponseBuilder,
 };
@@ -278,24 +278,18 @@ pub async fn validator(
 ) -> Result<AuthValidationResult, AuthError> {
     let uri_path = req_data.uri.path();
     let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
-    match if auth_info.auth.starts_with("{\"auth_ext\":") {
-        let auth_token: AuthTokensExt =
-            config::utils::json::from_str(&auth_info.auth).unwrap_or_default();
-        let method = req_data.method.to_string();
-        validate_credentials_ext(user_id, password, path, auth_token, &method).await
-    } else {
-        // from_session, NOT auth_info.bypass_check: a route that bypasses the
-        // permission check must still enforce the allow_static_token policy.
-        validate_credentials(
-            user_id,
-            password.trim(),
-            path,
-            req_data.route.as_deref(),
-            &req_data.method,
-            from_session,
-        )
-        .await
-    } {
+    // from_session, NOT auth_info.bypass_check: a route that bypasses the
+    // permission check must still enforce the allow_static_token policy.
+    match validate_credentials(
+        user_id,
+        password.trim(),
+        path,
+        req_data.route.as_deref(),
+        &req_data.method,
+        from_session,
+    )
+    .await
+    {
         Ok(res) => authorize_validated(req_data, user_id, password, auth_info, path, res).await,
         Err(err) => {
             log::debug!("Token Validation Error: {err:#?}");
@@ -335,6 +329,24 @@ async fn native_session_validator(
     let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
     let res = validate_native_session(user_id, path).await?;
     authorize_validated(req_data, user_id, "", auth_info, path, res).await
+}
+
+/// A root session acts as root, so the switches that refuse root's own password do not apply.
+#[cfg(feature = "enterprise")]
+async fn support_session_validator(
+    req_data: &RequestData,
+    auth_info: &AuthExtractor,
+    path_prefix: &str,
+) -> Result<AuthValidationResult, AuthError> {
+    let root = get_config().auth.root_user_email.clone();
+    let uri_path = req_data.uri.path();
+    let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
+    let path_columns = request_path_columns(path);
+    let res = match lookup_request_user(&root, path, &path_columns).await {
+        Some(user) => user_route_response(user, &root, path)?,
+        None => TokenValidationResponse::default(),
+    };
+    authorize_validated(req_data, &root, "", auth_info, path, res).await
 }
 
 /// The org and permission checks every credential faces once it has proven who the caller is.
@@ -1057,136 +1069,6 @@ fn user_route_response(
     }
 }
 
-#[cfg(feature = "enterprise")]
-pub async fn validate_credentials_ext(
-    user_id: &str,
-    in_password: &str,
-    path: &str,
-    auth_token: AuthTokensExt,
-    method: &str,
-) -> Result<TokenValidationResponse, AuthError> {
-    let password_ext_salt = &config::get_ext_auth_salt();
-    // Strip leading slash if present
-    let path = path.strip_prefix('/').unwrap_or(path);
-    let mut path_columns = path.split('/').collect::<Vec<&str>>();
-    if let Some(v) = path_columns.last()
-        && v.is_empty()
-    {
-        path_columns.pop();
-    }
-
-    let user = if is_top_level_org_route(&path_columns) {
-        let db_user = db::user::get_db_user(user_id).await;
-        match db_user {
-            Ok(user) => {
-                let all_users = user.get_all_users();
-                if all_users.is_empty() {
-                    None
-                } else {
-                    // For organizations endpoint, specifically look for user in _meta org
-                    // since permission check at line 966 expects the user to be in _meta
-                    all_users
-                        .iter()
-                        .find(|u| u.org == config::META_ORG_ID)
-                        .cloned()
-                        .or_else(|| all_users.first().cloned())
-                }
-            }
-            Err(_) => None,
-        }
-    } else {
-        match path.find('/') {
-            Some(_) => {
-                let org_id = org_from_path(&path_columns);
-                if is_root_user(user_id) {
-                    users::get_user(Some(DEFAULT_ORG), user_id).await
-                } else {
-                    users::get_user(Some(org_id), user_id).await
-                }
-            }
-            None => {
-                if path_columns.len() == 1 && path_columns[0] == "license" {
-                    // for license requests, we only need to check if part of o2
-                    // rest rbac is done in the handlers themselves
-                    if method == "GET" {
-                        if let Ok(v) = db::user::get_user_record(user_id).await {
-                            Some(config::meta::user::User {
-                                email: v.email,
-                                first_name: v.first_name,
-                                last_name: v.last_name,
-                                password: v.password,
-                                salt: v.salt,
-                                token: "".into(),
-                                rum_token: None,
-                                role: config::meta::user::UserRole::User,
-                                org: "".into(),
-                                is_external: v.user_type == config::meta::user::UserType::External,
-                                password_ext: v.password_ext,
-                            })
-                        } else {
-                            None
-                        }
-                    } else {
-                        users::get_user(Some("_meta"), user_id).await
-                    }
-                } else {
-                    users::get_user(None, user_id).await
-                }
-            }
-        }
-    };
-
-    if user.is_none() {
-        return Ok(TokenValidationResponse::default());
-    }
-    let user = user.unwrap();
-
-    // System-wide blocklist — this is the `auth_ext` / passcode-ingestion path. Deny blocked
-    // external SSO service accounts here too. This fn is already enterprise-gated.
-    if blocked_external(&user).await {
-        log::warn!(
-            "Blocked external identity attempted passcode/ingest access: {}",
-            user.email
-        );
-        return Ok(TokenValidationResponse::default());
-    }
-
-    let Some(password_ext) = user.password_ext.as_deref().filter(|ext| !ext.is_empty()) else {
-        return Ok(TokenValidationResponse::default());
-    };
-    let hashed_pass = password_ext_credential(
-        password_ext,
-        &auth_token.request_time.to_string(),
-        auth_token.expires_in,
-        password_ext_salt,
-    );
-    if !hashed_pass.eq(&in_password) {
-        return Ok(TokenValidationResponse::default());
-    }
-    if !path.contains("/user")
-        || (path.contains("/user")
-            && (user.role.eq(&UserRole::Admin)
-                || user.role.eq(&UserRole::Root)
-                || user.email.eq(user_id)))
-    {
-        Ok(TokenValidationResponse {
-            is_valid: true,
-            user_email: user.email,
-            is_internal_user: !user.is_external,
-            user_role: Some(user.role),
-            user_name: user.first_name.to_owned(),
-            family_name: user.last_name,
-            given_name: user.first_name,
-        })
-    } else {
-        Err(AuthError::RoleRefused {
-            user_email: user.email,
-            message: "Not allowed".to_string(),
-            mobile: None,
-        })
-    }
-}
-
 /// Creates the org if all the below conditions satisfied
 /// - The org does not exist in the meta table
 /// - The user is a root user
@@ -1243,17 +1125,6 @@ async fn check_and_create_org(
     } else {
         Ok(())
     }
-}
-
-#[cfg(not(feature = "enterprise"))]
-pub async fn validate_credentials_ext(
-    _user_id: &str,
-    _in_password: &str,
-    _path: &str,
-    _auth_token: AuthTokensExt,
-    _method: &str,
-) -> Result<TokenValidationResponse, AuthError> {
-    Err(AuthError::Forbidden("Not allowed".to_string()))
 }
 
 // External users are stored without a salt: they have no password to match, and argon2 rejects it.
@@ -1371,23 +1242,6 @@ pub async fn validate_user(
         user_password,
         None,
         0,
-        &config::get_ext_auth_salt(),
-    )
-    .await
-}
-
-pub async fn validate_user_for_query_params(
-    user_id: &str,
-    user_password: &str,
-    req_time: Option<&String>,
-    exp_in: i64,
-) -> Result<TokenValidationResponse, AuthError> {
-    let db_user = db::user::get_db_user(user_id).await;
-    validate_user_from_db(
-        db_user,
-        user_password,
-        req_time,
-        exp_in,
         &config::get_ext_auth_salt(),
     )
     .await
@@ -1603,6 +1457,11 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
 
 // The marker alone proves nothing: only a live session still holding this exact token does.
 async fn session_grants_token(session_id: &str, token: &str) -> bool {
+    // The session cache can outlive an ended root session, so its row is read from the table.
+    #[cfg(feature = "enterprise")]
+    if token.starts_with(SUPPORT_SESSION_PREFIX) {
+        return live_root_session(session_id, token).await.is_some();
+    }
     matches!(db::session::get(session_id).await, Ok(stored) if stored == token)
 }
 
@@ -1622,6 +1481,13 @@ async fn oo_validator_internal(
         None => (false, auth_info.auth.clone()),
     };
 
+    #[cfg(feature = "enterprise")]
+    if auth_str.starts_with(SUPPORT_SESSION_PREFIX) {
+        if !is_from_session {
+            return Err(AuthError::Unauthorized("Unauthorized Access".to_string()));
+        }
+        return support_session_validator(req_data, auth_info, path_prefix).await;
+    }
     if let Some(email) = auth_str.strip_prefix(NATIVE_SESSION_PREFIX) {
         // Only a session row may say "this browser signed in as": from a client it is a forgery.
         if !is_from_session {
@@ -1696,35 +1562,6 @@ async fn oo_validator_internal(
         let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
         let oauth_on = openobserve_core::mcp_oauth::o2_oauth_on();
         unless_switched_off(bearer_switched_off(path, oauth_on, &result).await, result)
-    } else if let Ok(auth_tokens) = config::utils::json::from_str::<AuthTokensExt>(&auth_info.auth)
-    {
-        log::debug!("Auth ext token found");
-        if auth_tokens.has_expired() {
-            Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
-        } else {
-            log::debug!("Auth ext token found: decoding");
-            let Some(encoded) = auth_tokens.auth_ext.strip_prefix("auth_ext") else {
-                return Err(AuthError::Unauthorized("Unauthorized Access".to_string()));
-            };
-            let decoded = match base64::decode(encoded.trim()) {
-                Ok(val) => val,
-                Err(_) => return Err(AuthError::Unauthorized("Unauthorized Access".to_string())),
-            };
-            let (username, password) = match get_user_details(&decoded) {
-                Some(value) => value,
-                None => return Err(AuthError::Unauthorized("Unauthorized Access".to_string())),
-            };
-            log::info!("Auth ext token found: validating: {username}");
-            validator(
-                req_data,
-                &username,
-                &password,
-                auth_info,
-                path_prefix,
-                false,
-            )
-            .await
-        }
     } else {
         // Missing or unrecognized auth - return WWW-Authenticate header
         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1885,6 +1722,10 @@ mod tests {
     };
     #[cfg(feature = "enterprise")]
     use o2_enterprise::enterprise::password_policy::meta::{LockoutPolicy, PasswordPolicy};
+    #[cfg(feature = "enterprise")]
+    use o2_enterprise::enterprise::support_session::REQUEST_PREFIXES;
+    #[cfg(feature = "enterprise")]
+    use openobserve_core::auth::resolve_session;
     use openobserve_core::{auth::V2_ORG_MODULES, organization, users};
 
     use super::*;
@@ -2363,26 +2204,6 @@ CN5lTowpVXP2OIiiNTGa75Fj
         assert!(resp_from_builder.user_name.eq(&resp.user_name));
         assert!(resp_from_builder.family_name.eq(&resp.family_name));
         assert!(resp_from_builder.given_name.eq(&resp.given_name));
-    }
-
-    #[test]
-    fn password_ext_credential_matches_the_presigned_url() {
-        let (salt, pwd, time, exp_in) = ("openobserve", "Complexpass#123", 1_700_000_000, 300);
-        let url = openobserve_core::auth::generate_presigned_url(
-            "u@example.com",
-            pwd,
-            salt,
-            "http://o2",
-            exp_in,
-            time,
-        );
-        let auth = url.split("auth=").nth(1).unwrap();
-        let (_, carried) = get_user_details(base64::decode(auth).unwrap()).unwrap();
-        let password_ext = get_hash(pwd, salt);
-        assert_eq!(
-            password_ext_credential(&password_ext, &time.to_string(), exp_in, salt),
-            carried
-        );
     }
 
     #[tokio::test]
@@ -3333,7 +3154,6 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
         #[cfg(feature = "enterprise")]
         {
-            failures.extend(routed_org_failures(&auth_ext_for_kv_member().await, "auth_ext").await);
             let sso_member = sso_member_of_kv().await;
             failures.extend(routed_org_failures(&dex_bearer_for(sso_member).await, "Bearer").await);
         }
@@ -3375,43 +3195,6 @@ CN5lTowpVXP2OIiiNTGa75Fj
             }
         }
         failures
-    }
-
-    #[cfg(feature = "enterprise")]
-    async fn auth_ext_for_kv_member() -> AuthExtractor {
-        let email = "kv-ext-member@example.com";
-        let salt = config::get_ext_auth_salt();
-        let password_ext = get_hash("kv-ext-secret", &salt);
-        infra::table::users::add(infra::table::users::UserRecord {
-            email: email.to_string(),
-            first_name: "Ext".to_string(),
-            last_name: "Member".to_string(),
-            password: get_hash("Complexpass#123", "ext-member-salt"),
-            salt: "ext-member-salt".to_string(),
-            is_root: false,
-            password_ext: Some(password_ext.clone()),
-            user_type: UserType::Internal,
-            created_at: 0,
-            updated_at: 0,
-            must_reset_password: false,
-            password_reset_reason: None,
-            flagged_at: None,
-            password_updated_at: None,
-        })
-        .await
-        .unwrap();
-        db::org_users::add_with_flags("kv", email, UserRole::Admin, "kv-ext-tok", None, true)
-            .await
-            .unwrap();
-        let now = Utc::now().timestamp();
-        let credential = password_ext_credential(&password_ext, &now.to_string(), 300, &salt);
-        let encoded = base64::encode(&format!("{email}:{credential}"));
-        AuthExtractor::bypass(
-            format!(
-                r#"{{"auth_ext":"auth_ext{encoded}","refresh_token":"","request_time":{now},"expires_in":300}}"#
-            ),
-            String::new(),
-        )
     }
 
     // A native member is refused on every Dex path, so the Bearer case needs an SSO-created one.
@@ -3618,25 +3401,6 @@ CN5lTowpVXP2OIiiNTGa75Fj
             accepted.is_empty(),
             "empty password accepted: {accepted:#?}"
         );
-
-        #[cfg(feature = "enterprise")]
-        for email in [sre_agent, plain_user] {
-            let auth_token = AuthTokensExt {
-                auth_ext: String::new(),
-                refresh_token: String::new(),
-                request_time: 1_700_000_000,
-                expires_in: 300,
-            };
-            let salt = config::get_ext_auth_salt();
-            let unbacked = password_ext_credential("", "1700000000", 300, &salt);
-            assert!(
-                !validate_credentials_ext(email, &unbacked, "default/streams", auth_token, "GET")
-                    .await
-                    .unwrap()
-                    .is_valid,
-                "auth_ext for {email} without a password_ext must be refused"
-            );
-        }
     }
 
     /// A real user whose password happens to start `o2ft_` still cannot log in with it.
@@ -4509,7 +4273,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
     fn test_role_refused_sites_are_pinned_with_no_auth_error_after_their_role_check() {
         const GUARDS: [&str; 2] = ["check_permissions(", "path.contains(\"/user\")"];
         for (file, source, sites) in [
-            ("validator.rs", include_str!("validator.rs"), 3),
+            ("validator.rs", include_str!("validator.rs"), 2),
             ("token.rs", include_str!("token.rs"), 1),
             ("delegation.rs", include_str!("delegation.rs"), 1),
         ] {
@@ -4675,6 +4439,144 @@ CN5lTowpVXP2OIiiNTGa75Fj
             }
             unsafe { std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", "true") };
             o2_dex::config::refresh_config().unwrap();
+        }
+    }
+
+    /// A live root session for `root`, who is the configured root user, and its id.
+    #[cfg(feature = "enterprise")]
+    async fn root_session(root: &str, id: &str) -> String {
+        // SAFETY: nextest runs each test alone in its process; config is read after this.
+        unsafe {
+            std::env::set_var("ZO_ROOT_USER_EMAIL", root);
+            std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", "false");
+        }
+        config::refresh_config().unwrap();
+        o2_dex::config::refresh_config().unwrap();
+        let _ = get_orm_client_rw().await;
+        let _ = infra_db::create_table().await;
+        let _ = infra_table::create_user_tables().await;
+        for org in [DEFAULT_ORG, "sst-second", config::META_ORG_ID] {
+            let _ = organization::check_and_create_org_without_ofga(org).await;
+        }
+        let _ = db::user::add(&DBUser {
+            email: root.to_string(),
+            password: get_hash("Complexpass#123", "root-salt"),
+            salt: "root-salt".to_string(),
+            first_name: "root".to_string(),
+            last_name: String::new(),
+            is_external: false,
+            organizations: vec![config::meta::user::UserOrg {
+                role: UserRole::Root,
+                name: DEFAULT_ORG.to_string(),
+                org_name: DEFAULT_ORG.to_string(),
+                token: "root-token".to_string(),
+                rum_token: None,
+            }],
+            password_ext: None,
+        })
+        .await;
+        let _ = db::user::cache().await;
+        let _ = db::org_users::cache().await;
+        let text = format!(
+            "{SUPPORT_SESSION_PREFIX}{}",
+            serde_json::json!({"email": "eng@staff.test", "request_id": "sr-v", "org": "default", "reason": "r"})
+        );
+        let live = Utc::now().timestamp_micros() + 3_600_000_000;
+        infra_table::sessions::set_with_expiry(id, &text, 0, live)
+            .await
+            .unwrap();
+        db::session::cache_session(id, &text, live, Utc::now().timestamp_micros());
+        text
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn request_to(org: &str) -> RequestData {
+        RequestData {
+            route: None,
+            uri: format!("/{org}/streams").parse().unwrap(),
+            method: Method::GET,
+            headers: HeaderMap::new(),
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn support_session_acts_as_root_with_native_login_off() {
+        let root = "root-sst@example.com";
+        root_session(root, "sst-acts").await;
+        let auth = AuthExtractor::bypass(resolve_session("sst-acts").await, String::new());
+        for org in [DEFAULT_ORG, "sst-second", config::META_ORG_ID] {
+            let result = oo_validator(&request_to(org), &auth).await;
+            assert_eq!(
+                result.map(|r| r.user_email).ok().as_deref(),
+                Some(root),
+                "{org}"
+            );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn ended_support_session_is_refused_on_the_next_request() {
+        root_session("root-sst@example.com", "sst-ended").await;
+        let resolved = resolve_session("sst-ended").await;
+        let auth = AuthExtractor::bypass(resolved.clone(), String::new());
+        assert!(oo_validator(&request_to(DEFAULT_ORG), &auth).await.is_ok());
+
+        infra_table::sessions::delete("sst-ended").await.unwrap();
+        assert!(
+            db::session::get("sst-ended").await.is_ok(),
+            "the session cache still holds the row"
+        );
+        assert_eq!(resolve_session("sst-ended").await, "");
+        assert!(matches!(
+            oo_validator(&request_to(DEFAULT_ORG), &auth).await,
+            Err(AuthError::Unauthorized(_))
+        ));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn client_sent_support_value_is_refused() {
+        let text = root_session("root-sst@example.com", "sst-client").await;
+        for auth in [
+            text.clone(),
+            format!("{SESSION_AUTH_MARKER}sst-other::{text}"),
+            format!("Bearer {text}"),
+        ] {
+            let auth = AuthExtractor::bypass(auth, String::new());
+            assert!(
+                oo_validator(&request_to(DEFAULT_ORG), &auth).await.is_err(),
+                "{}",
+                auth.auth
+            );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn request_row_is_never_a_session() {
+        root_session("root-sst@example.com", "sst-unused").await;
+        let live = Utc::now().timestamp_micros() + 3_600_000_000;
+        for (n, prefix) in REQUEST_PREFIXES.into_iter().enumerate() {
+            let id = format!("sr-{n:0>24}");
+            let text =
+                format!(r#"{prefix}{{"email":"eng@staff.test","org":"default","reason":"r"}}"#);
+            infra_table::sessions::set_with_expiry(&id, &text, 0, live)
+                .await
+                .unwrap();
+            db::session::cache_session(&id, &text, live, Utc::now().timestamp_micros());
+            for auth in [
+                resolve_session(&id).await,
+                format!("{SESSION_AUTH_MARKER}{id}::{text}"),
+            ] {
+                let auth = AuthExtractor::bypass(auth, String::new());
+                assert!(
+                    oo_validator(&request_to(DEFAULT_ORG), &auth).await.is_err(),
+                    "{prefix}: {}",
+                    auth.auth
+                );
+            }
         }
     }
 }

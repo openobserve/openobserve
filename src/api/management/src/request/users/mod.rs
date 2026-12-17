@@ -23,18 +23,15 @@ use axum::{
 };
 #[cfg(feature = "cloud")]
 use common::meta::user::UserList;
-use config::{
-    get_config,
-    meta::{
-        audit::{ChangeAction, ObjectType},
-        user::UserRole,
-    },
+use config::meta::{
+    audit::{ChangeAction, ObjectType},
+    user::UserRole,
 };
 use openobserve_api_common::{
     auth::validator::AuthError, extractors::Headers, request::bulk_change,
 };
 use openobserve_core::{
-    auth::{UserEmail, generate_presigned_url, is_valid_email},
+    auth::{UserEmail, is_valid_email},
     users,
 };
 #[cfg(feature = "enterprise")]
@@ -815,105 +812,6 @@ pub async fn authentication(
     }
 }
 
-#[derive(serde::Deserialize)]
-pub struct PresignedURLGenerator {
-    #[serde(default = "default_exp_in")]
-    exp_in: u32,
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-struct PresignedURLGeneratorResponse {
-    url: String,
-}
-
-const fn default_exp_in() -> u32 {
-    600
-}
-
-pub async fn get_presigned_url(
-    Query(_query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-    #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
-    Query(params): Query<PresignedURLGenerator>,
-) -> Response {
-    // Extract basic auth from Authorization header
-    let auth_header = match headers.get(header::AUTHORIZATION) {
-        Some(h) => h.to_str().unwrap_or(""),
-        None => {
-            return Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .body(Body::from("Missing Authorization header"))
-                .unwrap();
-        }
-    };
-
-    // Parse Basic auth
-    let (user_id, password) = if let Some(encoded) = auth_header.strip_prefix("Basic ") {
-        let decoded = config::utils::base64::decode(encoded).unwrap_or_default();
-        let parts: Vec<&str> = decoded.splitn(2, ':').collect();
-        if parts.len() != 2 {
-            return Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .body(Body::from("Invalid Authorization header"))
-                .unwrap();
-        }
-        (parts[0].to_string(), parts[1].to_string())
-    } else {
-        return Response::builder()
-            .status(StatusCode::UNAUTHORIZED)
-            .body(Body::from("Invalid Authorization header"))
-            .unwrap();
-    };
-
-    let cfg = get_config();
-    let time = chrono::Utc::now().timestamp();
-    let password_ext_salt = &config::get_ext_auth_salt();
-
-    let base_url = format!("{}{}", cfg.common.web_url, cfg.common.base_uri);
-    let url = generate_presigned_url(
-        &user_id,
-        &password,
-        password_ext_salt,
-        &base_url,
-        params.exp_in as i64,
-        time,
-    );
-
-    let payload = PresignedURLGeneratorResponse { url };
-    #[cfg(feature = "enterprise")]
-    {
-        let query_string = config::utils::audit_redact::redact_query_pairs(&_query);
-        let audit_message = AuditMessage {
-            login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
-            user_agent: crate::request::audit_user_agent(&headers),
-            user_email: user_id,
-            org_id: "".to_string(),
-            _timestamp: now_micros(),
-            protocol: Protocol::Http,
-            response_meta: ResponseMeta {
-                http_method: "GET".to_string(),
-                http_path: "/auth/presigned-url".to_string(),
-                http_body: "".to_string(),
-                http_query_params: query_string,
-                http_response_code: 200,
-                error_msg: None,
-                trace_id: None,
-            },
-            delegated: None,
-            mobile: None,
-            fleet_id: None,
-            target: None,
-            v2: Default::default(),
-        };
-        audit(audit_message).await;
-    }
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_string(&payload).unwrap()))
-        .unwrap()
-}
-
 pub async fn get_auth(
     headers: http::HeaderMap,
     #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
@@ -921,15 +819,11 @@ pub async fn get_auth(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        use openobserve_api_common::auth::validator::ID_TOKEN_HEADER;
-
-        use crate::common::meta::user::AuthTokensExt;
+        use o2_dex::service::auth::get_user_from_token;
+        use openobserve_api_common::auth::validator::{ID_TOKEN_HEADER, validate_user};
 
         let mut resp = SignInResponse::default();
-
-        let mut request_time = None;
-        let mut expires_in = 300;
-        let mut req_ts = 0;
+        let expires_in = 300;
 
         let mut audit_message = AuditMessage {
             login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
@@ -955,187 +849,80 @@ pub async fn get_auth(
             v2: Default::default(),
         };
 
-        let (name, password) = {
-            let auth_header = if let Some(s) = query.get("auth") {
-                match query.get("request_time") {
-                    Some(req_time_str) => {
-                        if let Ok(ts) = config::utils::time::parse_str_to_time(req_time_str) {
-                            req_ts = ts.timestamp();
-                        } else {
-                            audit_login_failure(
-                                audit_message,
-                                LoginFailure::InvalidLoginLink,
-                                StatusCode::UNAUTHORIZED,
-                            )
-                            .await;
-                            return unauthorized_error(resp);
-                        }
-                        request_time = Some(req_time_str);
-                    }
-                    None => {
-                        audit_login_failure(
-                            audit_message,
-                            LoginFailure::InvalidLoginLink,
-                            StatusCode::UNAUTHORIZED,
-                        )
-                        .await;
-                        return unauthorized_error(resp);
-                    }
-                };
-
-                match query.get("exp_in").and_then(|v| v.parse::<i64>().ok()) {
-                    Some(exp_in) => {
-                        expires_in = exp_in;
-                    }
-                    None => {
-                        audit_login_failure(
-                            audit_message,
-                            LoginFailure::InvalidLoginLink,
-                            StatusCode::UNAUTHORIZED,
-                        )
-                        .await;
-                        return unauthorized_error(resp);
-                    }
-                };
-                if AuthTokensExt::is_expired(req_ts, expires_in) {
-                    audit_login_failure(
-                        audit_message,
-                        LoginFailure::LoginLinkExpired,
-                        StatusCode::UNAUTHORIZED,
-                    )
-                    .await;
-                    return unauthorized_error(resp);
-                }
-                format!("q_auth {s}")
-            } else if let Some(auth_header) = headers.get(header::AUTHORIZATION) {
-                match auth_header.to_str() {
-                    Ok(auth_header_str) => auth_header_str.to_string(),
-                    Err(_) => {
-                        audit_unauthorized_error(audit_message).await;
-                        return unauthorized_error(resp);
-                    }
-                }
-            } else {
-                audit_unauthorized_error(audit_message).await;
-                return unauthorized_error(resp);
-            };
-
-            use o2_dex::service::auth::get_user_from_token;
-            use openobserve_api_common::auth::validator::{
-                validate_user, validate_user_for_query_params,
-            };
-
-            let credential_failure = if request_time.is_some() {
-                LoginFailure::InvalidLoginLink
-            } else {
-                LoginFailure::InvalidCredentials
-            };
-            let (name, password) = if let Some((name, password)) = get_user_from_token(&auth_header)
-            {
-                let token_validation_response = match request_time {
-                    Some(req_ts) => {
-                        log::debug!("Validating user for query params");
-                        validate_user_for_query_params(&name, &password, Some(req_ts), expires_in)
-                            .await
-                    }
-                    None => {
-                        log::debug!("Validating user for basic auth header");
-                        validate_user(&name, &password).await
-                    }
-                };
-
-                audit_message.user_email = name.clone();
-                match token_validation_response {
-                    Ok(v) => {
-                        if v.is_valid {
-                            resp.status = true;
-                            (v.user_email, password)
-                        } else {
-                            audit_login_failure(
-                                audit_message,
-                                credential_failure,
-                                StatusCode::UNAUTHORIZED,
-                            )
-                            .await;
-                            return unauthorized_error(resp);
-                        }
-                    }
-                    Err(AuthError::Locked { .. }) => {
-                        audit_login_failure(
-                            audit_message,
-                            LoginFailure::AccountLocked,
-                            StatusCode::UNAUTHORIZED,
-                        )
-                        .await;
-                        return unauthorized_error(resp);
-                    }
-                    Err(_) => {
-                        audit_login_failure(
-                            audit_message,
-                            credential_failure,
-                            StatusCode::UNAUTHORIZED,
-                        )
-                        .await;
-                        return unauthorized_error(resp);
-                    }
-                }
-            } else {
-                audit_login_failure(audit_message, credential_failure, StatusCode::UNAUTHORIZED)
-                    .await;
-                return unauthorized_error(resp);
-            };
-            (name, password)
+        // A sign-in link carries a credential in its URL, where history and logs keep it.
+        if query.contains_key("auth") {
+            audit_login_failure(
+                audit_message,
+                LoginFailure::InvalidLoginLink,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await;
+            return unauthorized_error(resp);
+        }
+        let Some(Ok(auth_header)) = headers.get(header::AUTHORIZATION).map(|h| h.to_str()) else {
+            audit_unauthorized_error(audit_message).await;
+            return unauthorized_error(resp);
         };
 
-        if resp.status {
-            let cfg = get_config();
-            let id_token = config::utils::json::json!({
-                "email": name,
-                "name": name,
-            });
-            let credential = match request_time {
-                Some(request_time) => {
-                    session::Credential::Link(&password, request_time, expires_in)
-                }
-                None => session::Credential::Password(&password),
-            };
-            let auth_cookie = match session::link_session_expiry(req_ts, expires_in) {
-                Some(session_expiry) => {
-                    session::sign_in(&headers, &name, credential, now_micros(), session_expiry)
-                        .await
-                }
-                None => None,
-            };
-            let Some(auth_cookie) = auth_cookie else {
-                audit_login_failure(
-                    audit_message,
-                    LoginFailure::InvalidLoginLink,
-                    StatusCode::UNAUTHORIZED,
-                )
-                .await;
+        let Some((name, password)) = get_user_from_token(auth_header) else {
+            audit_login_failure(
+                audit_message,
+                LoginFailure::InvalidCredentials,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await;
+            return unauthorized_error(resp);
+        };
+        audit_message.user_email = name.clone();
+        let validated = match validate_user(&name, &password).await {
+            Ok(v) if v.is_valid => Ok(v.user_email),
+            Err(AuthError::Locked { .. }) => Err(LoginFailure::AccountLocked),
+            _ => Err(LoginFailure::InvalidCredentials),
+        };
+        let name = match validated {
+            Ok(email) => email,
+            Err(failure) => {
+                audit_login_failure(audit_message, failure, StatusCode::UNAUTHORIZED).await;
                 return unauthorized_error(resp);
-            };
+            }
+        };
+        resp.status = true;
 
-            let url = format!(
-                "{}{}/web/cb#id_token={}.{}",
-                cfg.common.web_url,
-                cfg.common.base_uri,
-                ID_TOKEN_HEADER,
-                config::utils::base64::encode(&id_token.to_string())
-            );
-            audit_message._timestamp = chrono::Utc::now().timestamp_micros();
-            audit(audit_message).await;
-            Response::builder()
-                .status(StatusCode::FOUND)
-                .header(header::LOCATION, url)
-                .header(header::SET_COOKIE, auth_cookie.to_string())
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(serde_json::to_string(&resp).unwrap()))
-                .unwrap()
-        } else {
-            audit_unauthorized_error(audit_message).await;
-            unauthorized_error(resp)
-        }
+        let cfg = config::get_config();
+        let id_token = config::utils::json::json!({
+            "email": name,
+            "name": name,
+        });
+        let session_expiry = time::OffsetDateTime::now_utc() + time::Duration::seconds(expires_in);
+        let credential = session::Credential::Password(&password);
+        let Some(auth_cookie) =
+            session::sign_in(&headers, &name, credential, now_micros(), session_expiry).await
+        else {
+            audit_login_failure(
+                audit_message,
+                LoginFailure::InvalidCredentials,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await;
+            return unauthorized_error(resp);
+        };
+
+        let url = format!(
+            "{}{}/web/cb#id_token={}.{}",
+            cfg.common.web_url,
+            cfg.common.base_uri,
+            ID_TOKEN_HEADER,
+            config::utils::base64::encode(&id_token.to_string())
+        );
+        audit_message._timestamp = chrono::Utc::now().timestamp_micros();
+        audit(audit_message).await;
+        Response::builder()
+            .status(StatusCode::FOUND)
+            .header(header::LOCATION, url)
+            .header(header::SET_COOKIE, auth_cookie.to_string())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_string(&resp).unwrap()))
+            .unwrap()
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -1654,36 +1441,29 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "enterprise")]
     #[tokio::test]
-    async fn login_with_a_non_numeric_exp_in_is_unauthorized() {
-        let query = HashMap::from([
-            ("auth".to_string(), "x".to_string()),
-            (
-                "request_time".to_string(),
-                chrono::Utc::now().timestamp().to_string(),
-            ),
-            ("exp_in".to_string(), "abc".to_string()),
-        ]);
-        let resp = get_auth(http::HeaderMap::new(), None, Query(query)).await;
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    }
+    async fn login_with_link_parameters_is_refused() {
+        use tower::ServiceExt;
 
-    #[test]
-    fn test_presigned_url_generator_default() {
-        let generator = PresignedURLGenerator {
-            exp_in: default_exp_in(),
-        };
-        assert_eq!(generator.exp_in, 600);
-    }
+        let app = axum::Router::new().route("/auth/login", axum::routing::get(get_auth));
+        let link = axum::http::Request::builder()
+            .uri("/auth/login?request_time=1700000000&exp_in=300&auth=dTpw")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(link).await.unwrap();
+        assert!(resp.status().is_client_error(), "{}", resp.status());
+        assert!(resp.headers().get(header::SET_COOKIE).is_none());
 
-    #[test]
-    fn test_presigned_url_generator_response_serialization() {
-        let response = PresignedURLGeneratorResponse {
-            url: "https://example.com/presigned".to_string(),
-        };
-        let json = serde_json::to_string(&response).unwrap();
-        assert!(json.contains("https://example.com/presigned"));
+        let ext =
+            r#"{"auth_ext":"auth_ext dTpw","refresh_token":"","request_time":0,"expires_in":0}"#;
+        let mut headers = HeaderMap::new();
+        let cookie = format!("auth_ext={}", config::utils::base64::encode(ext));
+        headers.insert(header::COOKIE, cookie.parse().unwrap());
+        assert_eq!(
+            openobserve_core::auth::extract_auth_str_from_headers(&headers).await,
+            "",
+            "an auth_ext cookie names no credential"
+        );
     }
 
     #[test]

@@ -86,6 +86,9 @@ use {
         block_feature_for_report_failure, check_features, last_reported_timestamp,
         runtime_definition,
     },
+    o2_enterprise::enterprise::support_session::{
+        Banner, REQUEST_PREFIXES, SUPPORT_SESSION_PREFIX, banner,
+    },
     o2_openfga::config::{
         get_config as get_openfga_config, refresh_config as refresh_openfga_config,
     },
@@ -345,6 +348,10 @@ struct ConfigResponse<'a> {
     feature_revision: u32,
     features: HashMap<Feature, FeatureState>,
     feature_names: HashMap<String, String>,
+    /// The root session this browser is in, for the banner; absent in any other session.
+    #[cfg(feature = "enterprise")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    support_session: Option<Banner>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -574,6 +581,7 @@ pub async fn zo_config_bootstrap() -> impl IntoResponse {
 pub async fn zo_config(
     Path(org_id): Path<String>,
     user_email: Option<Headers<UserEmail>>,
+    #[cfg(feature = "enterprise")] headers: HeaderMap,
 ) -> impl IntoResponse {
     let cfg = get_config();
 
@@ -925,6 +933,8 @@ pub async fn zo_config(
         feature_revision: runtime_definition().feature_revision,
         features: featuremap,
         feature_names,
+        #[cfg(feature = "enterprise")]
+        support_session: banner(&headers).await,
     })
 }
 
@@ -2051,7 +2061,11 @@ async fn renewable_dex_session(cookie: &str) -> Result<(String, String, String),
     // Native and assumed rows hold a scheme; an SSO row holds the bare IdP token.
     let sso = !token.starts_with(openobserve_core::session::NATIVE_SESSION_PREFIX)
         && !token.starts_with("Basic ")
-        && !token.starts_with("Bearer ");
+        && !token.starts_with("Bearer ")
+        && !token.starts_with(SUPPORT_SESSION_PREFIX)
+        && !REQUEST_PREFIXES
+            .iter()
+            .any(|prefix| token.starts_with(prefix));
     if !sso {
         return Err(refresh_refused().await);
     }
@@ -2644,6 +2658,7 @@ pub async fn cache_reload(
 #[cfg(test)]
 mod tests {
     use arrow_schema::Schema;
+    use axum::http::HeaderMap;
     use serde_json;
 
     use super::*;
@@ -3404,9 +3419,7 @@ mod tests {
     #[tokio::test]
     async fn test_zo_config_serves_the_ingest_window_and_cluster_name() {
         let cfg = get_config();
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3422,7 +3435,7 @@ mod tests {
     #[tokio::test]
     async fn test_zo_config_says_whether_an_orgs_incidents_page_someone() {
         async fn paging(org: &str) -> serde_json::Value {
-            let response = zo_config(Path(org.to_string()), None).await.into_response();
+            let response = config_response(org, HeaderMap::new()).await;
             let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap();
@@ -3449,9 +3462,7 @@ mod tests {
     /// Merge gate: the web reads whether push is on from the config; off without a relay.
     #[tokio::test]
     async fn test_zo_config_says_push_is_off_without_a_relay() {
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3476,9 +3487,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-        let response = zo_config(Path(org_id.to_string()), None)
-            .await
-            .into_response();
+        let response = config_response(org_id, HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3499,9 +3508,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_zo_config_serves_the_public_dashboard_refresh_floor() {
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3532,7 +3539,7 @@ mod tests {
             "edition"
         };
         for org in ["default", "acme_eu", "_meta"] {
-            let response = zo_config(Path(org.to_string()), None).await.into_response();
+            let response = config_response(org, HeaderMap::new()).await;
             let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap();
@@ -3568,10 +3575,78 @@ mod tests {
         assert_eq!(smtp_keys, vec!["smtp_enabled"]);
     }
 
+    /// `zo_config` as the router calls it; only an enterprise build reads the request headers.
+    async fn config_response(org: &str, headers: HeaderMap) -> Response {
+        #[cfg(feature = "enterprise")]
+        let response = zo_config(Path(org.to_string()), None, headers).await;
+        #[cfg(not(feature = "enterprise"))]
+        let response = {
+            drop(headers);
+            zo_config(Path(org.to_string()), None).await
+        };
+        response.into_response()
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn config_carries_the_banner_only_in_a_root_session() {
+        crate::request::security::tests::meta_store().await;
+        let expires_at = now_micros() + 3_600_000_000;
+        let root_session = format!(
+            "{SUPPORT_SESSION_PREFIX}{}",
+            serde_json::json!({
+                "email": "eng@staff.test",
+                "request_id": "sr-banner",
+                "org": "default",
+                "reason": "Checking a stalled ingest",
+            })
+        );
+        let native = format!(
+            "{}eng@staff.test",
+            openobserve_core::session::NATIVE_SESSION_PREFIX
+        );
+        for (id, text) in [("banner-root", &root_session), ("banner-native", &native)] {
+            infra::table::sessions::set_with_expiry(id, text, 0, expires_at)
+                .await
+                .unwrap();
+        }
+        let cookie = |id: &str| {
+            let tokens = format!(r#"{{"access_token":"session {id}","refresh_token":""}}"#);
+            let mut headers = HeaderMap::new();
+            let value = format!("auth_tokens={}", config::utils::base64::encode(&tokens));
+            headers.insert(header::COOKIE, value.parse().unwrap());
+            headers
+        };
+        let banner_of = async |headers: HeaderMap| {
+            let response = config_response("default", headers).await;
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["support_session"].clone()
+        };
+        assert_eq!(
+            banner_of(cookie("banner-root")).await,
+            serde_json::json!({
+                "actor": "eng@staff.test",
+                "reason": "Checking a stalled ingest",
+                "expires_at": expires_at,
+            })
+        );
+        for (name, headers) in [
+            ("native session", cookie("banner-native")),
+            ("no cookie", HeaderMap::new()),
+        ] {
+            assert!(banner_of(headers).await.is_null(), "{name}");
+        }
+        infra::table::sessions::delete("banner-root").await.unwrap();
+        assert!(
+            banner_of(cookie("banner-root")).await.is_null(),
+            "ended session"
+        );
+    }
+
     async fn zo_config_json() -> serde_json::Value {
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();

@@ -91,6 +91,7 @@ use {
         fleet::opamp,
         license::check_features,
         secret_store::handlers as secret_store,
+        support_session::{handlers as support_session, request_scope, stamp_layer_row},
     },
     o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission},
     openobserve_api_common::auth::{delegation::DelegatedCaller, mobile::MobileCaller},
@@ -1251,7 +1252,10 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
     let route = matched_route(&request);
     let ctx = request_audit_ctx(&request);
-    if get_o2_config().common.audit_enabled && !skips_audit(&http_method, &path, route.as_deref()) {
+    let (ctx, support_reason) = request_scope(request.headers(), ctx).await;
+    let skipped = skips_audit(&http_method, &path, route.as_deref());
+    // Every request in a root session is on record, including the routes audit normally skips.
+    if get_o2_config().common.audit_enabled && (support_reason.is_some() || !skipped) {
         let query_params = resource_search_audit_query(request.uri());
         let org_id = audit_org_id(audit_org);
 
@@ -1345,6 +1349,10 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                 Protocol::Http
             };
             let body = slack_chat.unwrap_or_else(|| {
+                // Its handler's own row chooses what content to keep; this one keeps ids and sizes.
+                if skipped {
+                    return ai_content_audit_body(&request_body);
+                }
                 audit_body(
                     &http_method,
                     &path,
@@ -1365,7 +1373,7 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
             let routed = route_object(permission.as_ref(), &query_params, &path, route.as_deref());
             let object = change_object(routed, change, keeps_state);
             let v2 = request_audit_fields(&ctx, action, object);
-            audit(AuditMessage {
+            let mut row = AuditMessage {
                 login_ip,
                 user_agent,
                 user_email,
@@ -1393,8 +1401,9 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                         })
                     }),
                 v2,
-            })
-            .await;
+            };
+            stamp_layer_row(&mut row, &ctx, support_reason.as_deref());
+            audit(row).await;
             if fleet_mutation(&http_method, &path) {
                 tokio::spawn(audit::flush());
             }
@@ -1787,14 +1796,14 @@ pub fn basic_routes() -> Router {
     }
 
     // Auth routes (no authentication required)
-    let auth_routes = Router::new()
-        .route("/login", post(users::authentication).get(users::get_auth))
-        .route("/presigned-url", get(users::get_presigned_url));
+    let auth_routes =
+        Router::new().route("/login", post(users::authentication).get(users::get_auth));
     router = router.nest("/auth", auth_routes);
 
     let node_routes = node_routes()
         // Listed first, so it wraps closer to the route and runs after authentication.
         .layer(middleware::from_fn(password_policy_middleware))
+        .layer(middleware::from_fn(audit_middleware))
         .layer(middleware::from_fn(auth_middleware));
 
     router = router.nest("/node", node_routes);
@@ -1809,6 +1818,7 @@ pub fn basic_routes() -> Router {
             .route("/profile/stats", get(profiling::jemalloc_stats));
         let debug_routes = debug_routes
             .layer(middleware::from_fn(password_policy_middleware))
+            .layer(middleware::from_fn(audit_middleware))
             .layer(middleware::from_fn(auth_middleware));
 
         router = router.nest("/debug", debug_routes);
@@ -2013,6 +2023,8 @@ pub fn config_routes() -> Router {
     Router::new()
         .route("/reload", get(status::config_reload))
         .route_layer(middleware::from_fn(password_policy_middleware))
+        // Without its scope the reload's own row would name root alone in a root session.
+        .route_layer(middleware::from_fn(audit_middleware))
         .route_layer(middleware::from_fn(auth_middleware))
         .route("/", get(status::zo_config_bootstrap))
         .route("/logout", get(status::logout))
@@ -2966,6 +2978,12 @@ fn service_route_table() -> Router {
             .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
 
             .route("/{org_id}/organizations", get(organization::org::all_organizations))
+
+            // Staff root sessions
+            .route("/_meta/support_sessions", get(support_session::list).post(support_session::create))
+            .route("/_meta/support_sessions/{id}", delete(support_session::end))
+            .route("/_meta/support_sessions/{id}/approve", post(support_session::approve))
+            .route("/_meta/support_sessions/{id}/start", post(support_session::start))
 
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
@@ -5413,6 +5431,210 @@ mod tests {
         seen[0].clone()
     }
 
+    #[cfg(feature = "enterprise")]
+    const AUDIT_ROOT: &str = "root-audit@example.com";
+    #[cfg(feature = "enterprise")]
+    const ENGINEER: &str = "eng@staff.test";
+    #[cfg(feature = "enterprise")]
+    const REASON: &str = "Checking a stalled ingest";
+
+    /// Auditing on, [`AUDIT_ROOT`] the root user, and a live root session; answers its cookie.
+    #[cfg(feature = "enterprise")]
+    async fn root_session_audit() -> String {
+        // SAFETY: nextest runs each test alone in its process; config is read after this.
+        unsafe {
+            std::env::set_var("O2_AUDIT_ENABLED", "true");
+            std::env::set_var("ZO_ROOT_USER_EMAIL", AUDIT_ROOT);
+        }
+        config::refresh_config().unwrap();
+        o2_enterprise::enterprise::common::config::refresh_config().unwrap();
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        let _ =
+            openobserve_core::organization::check_and_create_org_without_ofga(config::DEFAULT_ORG)
+                .await;
+        let _ = db::user::add(&config::meta::user::DBUser {
+            email: AUDIT_ROOT.to_string(),
+            password: openobserve_core::auth::get_hash("Complexpass#123", "root-salt"),
+            salt: "root-salt".to_string(),
+            first_name: "root".to_string(),
+            last_name: String::new(),
+            is_external: false,
+            organizations: vec![config::meta::user::UserOrg {
+                role: config::meta::user::UserRole::Root,
+                name: config::DEFAULT_ORG.to_string(),
+                org_name: config::DEFAULT_ORG.to_string(),
+                token: "root-token".to_string(),
+                rum_token: None,
+            }],
+            password_ext: None,
+        })
+        .await;
+        let _ = db::user::cache().await;
+        let _ = db::org_users::cache().await;
+        let session = format!(
+            "{}{}",
+            o2_enterprise::enterprise::support_session::SUPPORT_SESSION_PREFIX,
+            serde_json::json!({
+                "email": ENGINEER, "request_id": "sr-audit", "org": "default", "reason": REASON,
+            })
+        );
+        infra::table::sessions::set_with_expiry(
+            "rs-audit",
+            &session,
+            0,
+            now_micros() + 3_600_000_000,
+        )
+        .await
+        .unwrap();
+        let tokens = r#"{"access_token":"session rs-audit","refresh_token":""}"#;
+        format!("auth_tokens={}", config::utils::base64::encode(tokens))
+    }
+
+    /// The rows the audit buffer holds, which it then forgets.
+    #[cfg(feature = "enterprise")]
+    async fn drain_audit_rows() -> Vec<Value> {
+        let rows = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let sink = rows.clone();
+        o2_enterprise::enterprise::common::auditor::publish_existing_audits("_meta", |req, _| {
+            let sink = sink.clone();
+            async move {
+                let batch: Vec<Value> = serde_json::from_slice(&req.data.expect("rows").data)?;
+                sink.lock().unwrap().extend(batch);
+                Ok(Default::default())
+            }
+        })
+        .await;
+        std::mem::take(&mut *rows.lock().unwrap())
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn names_the_engineer(row: &Value) -> bool {
+        row["user_email"] == ENGINEER
+            && row["actor"] == ENGINEER
+            && row["on_behalf_of"] == AUDIT_ROOT
+            && row["agent_session_id"].as_str().map(str::len) == Some(16)
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn search_in_a_root_session_is_audited_under_the_engineer() {
+        let cookie = root_session_audit().await;
+        // As in the search handler, the search's own outcome row is written by a spawned task.
+        let search = || async {
+            let row = AuditMessage {
+                user_email: AUDIT_ROOT.to_string(),
+                org_id: "default".to_string(),
+                _timestamp: now_micros(),
+                protocol: Protocol::Http,
+                login_ip: None,
+                user_agent: None,
+                response_meta: ResponseMeta {
+                    http_method: "POST".to_string(),
+                    http_path: "/api/default/_search_stream".to_string(),
+                    http_body: String::new(),
+                    http_query_params: String::new(),
+                    http_response_code: 200,
+                    error_msg: None,
+                    trace_id: None,
+                },
+                delegated: None,
+                mobile: None,
+                fleet_id: None,
+                target: None,
+                v2: Default::default(),
+            };
+            audit_ctx::spawn(audit(row)).await.unwrap();
+            "ok"
+        };
+        let app = Router::new()
+            .route("/{org_id}/_search_stream", post(search))
+            .route("/{org_id}/ai/chat_stream", post(|| async { "ok" }))
+            .layer(middleware::from_fn(audit_middleware));
+        let request = |cookie: Option<&str>| {
+            let builder = Request::post("/default/_search_stream").header("user_id", AUDIT_ROOT);
+            let builder = match cookie {
+                Some(cookie) => builder.header(header::COOKIE, cookie),
+                None => builder,
+            };
+            builder.body(Body::from("{}")).unwrap()
+        };
+        drain_audit_rows().await;
+
+        app.clone().oneshot(request(Some(&cookie))).await.unwrap();
+        let rows = drain_audit_rows().await;
+        assert_eq!(
+            rows.len(),
+            2,
+            "the layer's row and the search's own: {rows:#?}"
+        );
+        assert!(rows.iter().all(names_the_engineer), "{rows:#?}");
+        let with_reason: Vec<_> = rows.iter().filter(|row| row["reason"] == REASON).collect();
+        assert_eq!(with_reason.len(), 1, "{rows:#?}");
+        assert_eq!(with_reason[0]["http_path"], "default/_search_stream");
+
+        let chat = Request::post("/default/ai/chat_stream")
+            .header("user_id", AUDIT_ROOT)
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"messages":[{"role":"user","content":"private customer prompt"}]}"#,
+            ))
+            .unwrap();
+        app.clone().oneshot(chat).await.unwrap();
+        let rows = drain_audit_rows().await;
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert!(names_the_engineer(&rows[0]), "{rows:#?}");
+        assert!(
+            !rows[0].to_string().contains("private customer"),
+            "{rows:#?}"
+        );
+
+        // Outside a root session the layer skips a search, which names its own caller.
+        app.oneshot(request(None)).await.unwrap();
+        let rows = drain_audit_rows().await;
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert_eq!(rows[0]["user_email"], AUDIT_ROOT);
+        assert!(rows[0].get("on_behalf_of").is_none(), "{rows:#?}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn node_route_in_a_root_session_is_audited() {
+        let cookie = root_session_audit().await;
+        drain_audit_rows().await;
+        let request = Request::get("/node/status")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = basic_routes().oneshot(request).await.unwrap();
+        assert_ne!(response.status(), StatusCode::UNAUTHORIZED);
+        let rows = drain_audit_rows().await;
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert!(names_the_engineer(&rows[0]), "{rows:#?}");
+        assert_eq!(rows[0]["reason"], REASON);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn config_reload_row_never_names_root_alone() {
+        let cookie = root_session_audit().await;
+        drain_audit_rows().await;
+        let request = Request::get("/reload")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = config_routes().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let rows = drain_audit_rows().await;
+        assert_eq!(
+            rows.len(),
+            2,
+            "the layer's row and the reload's own: {rows:#?}"
+        );
+        assert!(rows.iter().all(names_the_engineer), "{rows:#?}");
+    }
+
     #[tokio::test]
     async fn a_slack_secret_write_is_redacted_as_the_audit_layer_sees_it() {
         let secret =
@@ -6720,6 +6942,27 @@ mod tests {
             .unwrap()
             .status();
         assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // The literal `_meta` routes sit beside `/{org_id}/..` without taking over org paths.
+        let table = Router::new().nest("/api", service_route_table());
+        let answer = async |method: Method, uri: &str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let response = table.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&body).to_string()
+        };
+        // With the staff settings unset, only the enterprise handler answers SA-06.
+        let support = answer(Method::POST, "/api/_meta/support_sessions").await;
+        assert!(support.contains("SA-06"), "{support}");
+        let streams = answer(Method::GET, "/api/default/streams").await;
+        assert!(!streams.contains("SA-0"), "{streams}");
     }
 
     #[cfg(feature = "enterprise")]
@@ -8470,7 +8713,6 @@ mod tests {
             "/login",
             "/marketplace/aws/register",
             "/metrics",
-            "/presigned-url",
             "/profile/cpu",
             "/profile/memory",
             "/profile/stats",

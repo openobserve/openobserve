@@ -276,6 +276,7 @@ async fn run() -> Result<(), anyhow::Error> {
                     log::warn!("[AI] {warning}");
                 }
                 openobserve_api_management::request::ai::grants::register_grant_check();
+                openobserve_api_common::auth::support_session::register();
             }
 
             // init enterprise
