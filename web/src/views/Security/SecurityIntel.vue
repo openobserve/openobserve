@@ -118,6 +118,16 @@ const accessDenials = computed(() =>
 const truncated = ref<string[]>([]);
 /** Tables that could not be read at all. */
 const unreadTables = ref<string[]>([]);
+/** Tables read only in part (an interrupted stream or an unconfirmed count), below the row limit. */
+const incompleteTables = ref<string[]>([]);
+/** Tables whose stored rows or feed status are not known in full, so nothing may be written to them. */
+const unwritableTables = computed(() => [
+  ...new Set([
+    ...unreadTables.value,
+    ...incompleteTables.value,
+    ...tables.value.filter((tb) => tb.feedUnknown).map((tb) => tb.name),
+  ]),
+]);
 /** Tables with rows but no indicator column (e.g. a feed of another shape). */
 const noIndicatorColumn = ref<string[]>([]);
 /** Non-blank rows that are not a recognisable indicator, per table. */
@@ -130,7 +140,7 @@ let disposed = false;
 const uids = new WeakMap<Indicator, string>();
 const uidOf = (i: Indicator) => uids.get(i) ?? "";
 
-/** Resolves false when a newer load superseded this one, so the caller must not act on it. */
+/** Resolves false when the caller must not sweep: the load failed or a newer one superseded it. */
 async function loadIndicators(): Promise<boolean> {
   const mySeq = ++loadSeq;
   loadController?.abort();
@@ -141,6 +151,7 @@ async function loadIndicators(): Promise<boolean> {
     tables.value = [];
     indicators.value = [];
     unreadTables.value = [];
+    incompleteTables.value = [];
     loading.value = false;
     return false;
   }
@@ -149,7 +160,7 @@ async function loadIndicators(): Promise<boolean> {
   loadError.value = "";
   loadRefusal.value = null;
   try {
-    const list = await threatIntel.listTables(orgId.value);
+    const list = await threatIntel.listTables(orgId.value, signal);
     const reads = (
       await runPool(list.map((tb) => () => threatIntel.readTable(orgId.value, tb.name, { signal })))
     ).map((r) => (r.status === "fulfilled" ? r.value : null));
@@ -176,8 +187,9 @@ async function loadIndicators(): Promise<boolean> {
       selected.value = all.find((x) => uidOf(x) === id) ?? null;
     }
     unreadTables.value = list.filter((_, i) => !reads[i]).map((tb) => tb.name);
-    truncated.value = list
-      .filter((_, i) => reads[i] && reads[i]!.rowCount > reads[i]!.raw.length)
+    truncated.value = list.filter((_, i) => reads[i]?.truncated).map((tb) => tb.name);
+    incompleteTables.value = list
+      .filter((_, i) => reads[i] && !reads[i]!.complete && !reads[i]!.truncated)
       .map((tb) => tb.name);
     noIndicatorColumn.value = list
       .filter(
@@ -190,8 +202,13 @@ async function loadIndicators(): Promise<boolean> {
       .filter((x) => x.n > 0);
   } catch (e: any) {
     if (mySeq !== loadSeq) return false;
+    // The lists are unknown now, so nothing stale may be shown, written to or swept.
+    tables.value = [];
+    indicators.value = [];
     if (isForbiddenError(e)) loadRefusal.value = e;
+    else if (e instanceof DOMException) loadError.value = t("siem.intel.loadFailed");
     else loadError.value = e?.response?.data?.message ?? e?.message ?? t("siem.intel.loadFailed");
+    return false;
   } finally {
     if (mySeq === loadSeq) loading.value = false;
   }
@@ -212,10 +229,12 @@ const now = ref(Date.now());
 const liveIndicators = computed(() => indicators.value.filter((i) => !isExpired(i, now.value)));
 
 const sweep = useIntelSweep();
-/** Last sweep's matches, minus lists this load could not read, whose indicators are not shown. */
+/** Last sweep's matches of indicators still loaded; a removed or unread one's match is stale. */
 const matches = computed(() => {
-  const unread = new Set(unreadTables.value);
-  return sweep.matches.value.filter((m) => !unread.has(m.indicator.table));
+  const loaded = new Set(indicators.value.map((i) => `${i.table}|${indicatorKey(i)}`));
+  return sweep.matches.value.filter((m) =>
+    loaded.has(`${m.indicator.table}|${indicatorKey(m.indicator)}`),
+  );
 });
 let sweepController: AbortController | null = null;
 
@@ -331,6 +350,17 @@ const notices = computed<SecurityNotice[]>(() => {
         "siem.intel.unreadTables",
         { lists: unreadTables.value.join(", ") },
         unreadTables.value.length,
+      ),
+    );
+  }
+  if (incompleteTables.value.length) {
+    add(
+      "incomplete-tables",
+      "warning",
+      t(
+        "siem.intel.incompleteTables",
+        { lists: incompleteTables.value.join(", ") },
+        incompleteTables.value.length,
       ),
     );
   }
@@ -822,7 +852,8 @@ const selectedTable = computed(
 /** Enrichment tables have no row delete, so the whole list is rewritten without the indicator. */
 async function removeIndicator() {
   const i = selected.value;
-  if (!i || selectedTable.value?.feed || !canAdmin.value) return;
+  if (!i || selectedTable.value?.feed || selectedTable.value?.feedUnknown || !canAdmin.value)
+    return;
   const ok = await confirm({
     title: t("siem.intel.remove.title"),
     message: t("siem.intel.remove.message", { indicator: i.indicator, table: i.table }),
@@ -1530,12 +1561,16 @@ async function onSaved() {
           variant="outline-destructive"
           size="sm-action"
           icon-left="delete"
-          :disabled="!!selectedTable?.feed"
+          :disabled="!!selectedTable?.feed || !!selectedTable?.feedUnknown"
           data-test="security-intel-drawer-remove"
           @click="removeIndicator"
         >
           {{ t("siem.intel.remove.action") }}
           <OTooltip v-if="selectedTable?.feed" :content="t('siem.intel.remove.feedHint')" />
+          <OTooltip
+            v-else-if="selectedTable?.feedUnknown"
+            :content="t('siem.intel.remove.feedUnknown')"
+          />
         </OButton>
         <OButton
           variant="primary"
@@ -1555,7 +1590,7 @@ async function onSaved() {
       :tables="tables"
       :existing-keys="existingKeys"
       :table-columns="tableColumns"
-      :unread-tables="unreadTables"
+      :unwritable-tables="unwritableTables"
       @saved="onSaved"
     />
     <SecurityIntelImportDialog
@@ -1565,7 +1600,7 @@ async function onSaved() {
       :tables="tables"
       :existing-keys="existingKeys"
       :table-columns="tableColumns"
-      :unread-tables="unreadTables"
+      :unwritable-tables="unwritableTables"
       @update:open="(v: boolean) => !v && (importMode = null)"
       @saved="onSaved"
     />

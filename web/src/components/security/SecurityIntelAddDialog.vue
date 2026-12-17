@@ -29,8 +29,8 @@ const props = defineProps<{
   existingKeys: Record<string, string[]>;
   /** Stored columns per list; an append must use exactly these. */
   tableColumns: Record<string, string[]>;
-  /** Lists this page could not read, so their columns and indicators are unknown. */
-  unreadTables: string[];
+  /** Lists whose stored rows or feed status the page could not confirm; nothing may be appended. */
+  unwritableTables: string[];
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean]; saved: [table: string] }>();
 
@@ -69,9 +69,9 @@ async function onSubmit(value: IntelAddForm) {
     toast({ variant: "error", message: t("siem.intel.form.feedReadOnly", { table }) });
     return;
   }
-  // An append needs the list's columns and current indicators, which an unread list lacks.
-  if (props.unreadTables.includes(table)) {
-    toast({ variant: "error", message: t("siem.intel.form.unreadList", { table }) });
+  // An append needs the list's columns, current indicators and feed status, all confirmed.
+  if (props.unwritableTables.includes(table)) {
+    toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
     return;
   }
   const already = new Set(props.existingKeys[table] ?? []);

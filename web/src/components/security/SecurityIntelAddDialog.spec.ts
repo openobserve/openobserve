@@ -49,14 +49,16 @@ import SecurityIntelAddDialog from "./SecurityIntelAddDialog.vue";
 
 let wrapper: VueWrapper | null = null;
 
-const addTo = async (unreadTables: string[]) => {
+const list = (name: string) => ({ name, docs: 1, createdAt: null, feed: null, feedUnknown: false });
+
+const addTo = async (unwritableTables: string[]) => {
   wrapper = mount(SecurityIntelAddDialog, {
     props: {
       open: true,
-      tables: [{ name: "ioc_manual", docs: 1, createdAt: null, feed: null }],
+      tables: [list("ioc_manual"), list("ioc_other")],
       existingKeys: {},
       tableColumns: {},
-      unreadTables,
+      unwritableTables,
     },
     global: { plugins: [store] },
   });
@@ -72,7 +74,7 @@ afterEach(() => {
 });
 
 describe("SecurityIntelAddDialog", () => {
-  it("refuses to append to a list the page could not read", async () => {
+  it("refuses to append to a list the page could not confirm", async () => {
     await addTo(["ioc_manual"]);
     await vi.waitFor(() =>
       expect(toastMock).toHaveBeenCalledWith(
@@ -86,7 +88,7 @@ describe("SecurityIntelAddDialog", () => {
     expect(threatIntel.upload).not.toHaveBeenCalled();
   });
 
-  it("appends to a list that was read", async () => {
+  it("still appends to a confirmed list while another list is unconfirmed", async () => {
     vi.mocked(securityIntel.validate).mockResolvedValue({
       data: {
         parsed: {
@@ -99,7 +101,7 @@ describe("SecurityIntelAddDialog", () => {
       },
     } as never);
     vi.mocked(threatIntel.upload).mockResolvedValue({ data: {} } as never);
-    await addTo([]);
+    await addTo(["ioc_other"]);
     await vi.waitFor(() => expect(threatIntel.upload).toHaveBeenCalled());
     expect(vi.mocked(threatIntel.upload).mock.calls[0][1]).toBe("ioc_manual");
   });

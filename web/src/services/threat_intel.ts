@@ -29,6 +29,8 @@ export interface IntelTable {
   createdAt: number | null;
   /** Latest feed-URL job status, when the table is fed from a URL. */
   feed: { url: string; status: string; error: string | null } | null;
+  /** Feed status could not be fetched, so the list may be a feed and must not be written. */
+  feedUnknown: boolean;
 }
 
 /** Most rows read from one table. Past this the page says the list is partial. */
@@ -43,20 +45,27 @@ export interface ReadTableOptions {
 }
 
 const threatIntel = {
-  async listTables(orgId: string): Promise<IntelTable[]> {
-    const [streams, statuses] = await Promise.all([
-      streamService.nameList(orgId, "enrichment_tables", false),
-      // Feed status is optional; a stalled status request must not keep the lists from loading.
-      Promise.race([
+  async listTables(orgId: string, signal?: AbortSignal): Promise<IntelTable[]> {
+    const [streams, jobs] = await Promise.all([
+      within(
+        streamService.nameList(orgId, "enrichment_tables", false),
+        INTEL_READ_TIMEOUT_MS,
+        signal,
+      ),
+      // Feed status is optional for reading, so a failed or stalled request only marks it unknown.
+      within(
         jsTransformService.get_all_enrichment_table_statuses(orgId),
-        new Promise((resolve) => setTimeout(resolve, INTEL_READ_TIMEOUT_MS, { data: {} })),
-      ]).catch(() => ({ data: {} })) as Promise<{ data?: Record<string, any[]> }>,
+        INTEL_READ_TIMEOUT_MS,
+        signal,
+      ).then(
+        (res) => (res.data ?? {}) as Record<string, any[]>,
+        () => null,
+      ),
     ]);
-    const jobs = (statuses.data ?? {}) as Record<string, any[]>;
     return (streams.data?.list ?? [])
       .filter((s: any) => isIntelTable(String(s.name)))
       .map((s: any) => {
-        const tableJobs = Array.isArray(jobs[s.name]) ? jobs[s.name] : [];
+        const tableJobs = Array.isArray(jobs?.[s.name]) ? jobs![s.name] : [];
         const latest = [...tableJobs].sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))[0];
         return {
           name: String(s.name),
@@ -69,6 +78,7 @@ const threatIntel = {
                 error: latest.error_message ?? null,
               }
             : null,
+          feedUnknown: jobs === null,
         };
       });
   },
@@ -145,10 +155,7 @@ const threatIntel = {
     const read = await this.readTable(orgId, target.table);
     // The table is rewritten from this read, so any row it may have missed would be lost.
     if (!read.complete) {
-      throw new RemoveRefused(
-        read.rowCount > read.raw.length ? "partial" : "unverified",
-        read.rowCount,
-      );
+      throw new RemoveRefused(read.truncated ? "partial" : "unverified", read.rowCount);
     }
     const classified = await classifyValues(orgId, removalCells(read.raw));
     const { kept, removed } = rowsWithout(read.raw, target, classified);
@@ -198,13 +205,14 @@ async function readTableWithin(
   });
   const columns = rowColumns(raw);
   const counted = count.hits[0]?.zo_n;
-  const total = Number(counted);
-  const countKnown = counted != null && Number.isInteger(total) && total >= 0;
+  const countKnown = typeof counted === "number" && Number.isInteger(counted) && counted >= 0;
+  const whole = !rows.partial && !count.partial && !rows.functionError && !count.functionError;
   return {
     raw,
     indicators,
-    rowCount: countKnown ? total : raw.length,
-    complete: countKnown && !rows.partial && !count.partial && total === raw.length,
+    rowCount: countKnown ? counted : raw.length,
+    complete: countKnown && whole && counted === raw.length,
+    truncated: countKnown && raw.length >= INTEL_READ_LIMIT && counted > raw.length,
     skipped,
     blank,
     columns,
@@ -214,6 +222,29 @@ async function readTableWithin(
 
 function abortError() {
   return new DOMException("The search was aborted", "AbortError");
+}
+
+/** Settles as `task` does, or rejects once `ms` pass or `signal` aborts, whichever comes first. */
+function within<T>(task: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => fail(abortError());
+    const timer = setTimeout(
+      () => fail(new DOMException("The request timed out", "TimeoutError")),
+      ms,
+    );
+    function fail(e: unknown) {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(e);
+    }
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    task.then((value) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    }, fail);
+  });
 }
 
 function uploadCsv(orgId: string, table: string, csv: string, append: boolean) {
@@ -239,6 +270,8 @@ export interface IntelTableRead {
   rowCount: number;
   /** Both searches finished whole and the count matches the rows read, so a rewrite loses nothing. */
   complete: boolean;
+  /** The read stopped at the row limit of a table known to hold more. */
+  truncated: boolean;
   /** Non-blank rows that are not a recognisable indicator. */
   skipped: number;
   /** Empty rows, as left by an emptied list. */
