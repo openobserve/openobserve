@@ -3321,6 +3321,7 @@ pub(crate) async fn correlate_muted_incident(
 }
 
 /// A repeat still correlates, or a continuous firing lets its incident go stale and auto-resolve.
+/// Returns the cases it touched: a withheld firing still brings new entities to them.
 #[cfg(feature = "enterprise")]
 async fn correlate_repeated_incident(
     trace_id: &str,
@@ -3330,16 +3331,16 @@ async fn correlate_repeated_incident(
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     actual_value: Option<f64>,
     history_before: Option<i64>,
-) {
+) -> Vec<crate::alerts::incidents::CaseOutcome> {
     let Some(first_row) = rows.first() else {
-        return;
+        return Vec::new();
     };
     let incidents_enabled = crate::alerts::incidents::incidents_enabled();
     if !correlates_repeated_firing(alert.creates_incident, incidents_enabled) {
-        return;
+        return Vec::new();
     }
     // Correlation itself stays silent on a repeat and only notifies a new or escalated incident.
-    if let Err(e) = crate::alerts::incidents::correlate_alert_to_incident(
+    match crate::alerts::incidents::correlate_alert_to_incident(
         alert,
         first_row,
         rows,
@@ -3351,11 +3352,15 @@ async fn correlate_repeated_incident(
     )
     .await
     {
-        log::error!(
-            "[SCHEDULER trace_id {trace_id}] repeat incident correlation failed for {}/{}: {e}",
-            alert.org_id,
-            alert.name
-        );
+        Ok(correlated) => correlated.map(|c| c.cases).unwrap_or_default(),
+        Err(e) => {
+            log::error!(
+                "[SCHEDULER trace_id {trace_id}] repeat incident correlation failed for {}/{}: {e}",
+                alert.org_id,
+                alert.name
+            );
+            Vec::new()
+        }
     }
 }
 
@@ -4456,7 +4461,7 @@ async fn handle_alert_triggers(
             && o2_enterprise::enterprise::security::detection::attaches_withheld_firing(&delivery)))
         && let Some(rows) = trigger_results.data.as_deref()
     {
-        correlate_repeated_incident(
+        let cases = correlate_repeated_incident(
             &scheduler_trace_id,
             &alert,
             rows,
@@ -4466,6 +4471,8 @@ async fn handle_alert_triggers(
             siem_history_before,
         )
         .await;
+        // These decisions never deliver, so the branch below cannot dispatch this firing again.
+        crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &cases);
     }
 
     // What this evaluation DELIVERED, not what it decided to: the episode opens on a landed send.
@@ -4503,6 +4510,8 @@ async fn handle_alert_triggers(
         // AutoResolve waits for correlation: a firing that opens an incident links its run to it.
         #[cfg(feature = "enterprise")]
         let mut fired_into = crate::autoresolve::triggers::FiredInto::NoIncident;
+        #[cfg(feature = "enterprise")]
+        let mut siem_cases = Vec::new();
         #[cfg(feature = "enterprise")]
         let unmuted_rows = unmuted_group_rows(&alert, &folder_id, &data, now).await;
         #[cfg(feature = "enterprise")]
@@ -4545,6 +4554,7 @@ async fn handle_alert_triggers(
                         }
                         _ => crate::autoresolve::triggers::FiredInto::Joined,
                     };
+                    siem_cases = correlated.cases;
                     trigger_data_stream.delivery_attempted = Some(correlated.notify_attempted);
                     (true, correlated.notify_error)
                 }
@@ -4570,7 +4580,9 @@ async fn handle_alert_triggers(
         };
 
         #[cfg(feature = "enterprise")]
-        crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
+        if !crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &siem_cases) {
+            crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
+        }
 
         #[cfg(not(feature = "enterprise"))]
         let incident_handled_notification = false;
@@ -10357,6 +10369,50 @@ mod tests {
         assert!(correlates_repeated_firing(true, true));
         assert!(!correlates_repeated_firing(false, true));
         assert!(!correlates_repeated_firing(true, false));
+    }
+
+    /// The cases drive the SIEM follow-up runs, so a repeat's new entity must come back.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_repeat_hands_back_the_entity_it_brought_to_its_case() {
+        const HOUR: i64 = 3_600_000_000;
+        let _db = crate::alerts::rca_runs::tests::db().await;
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+            None, None,
+        ));
+        alert.org_id = format!("repeat_case_{}", now_micros());
+        alert.name = "kerberoasting".to_string();
+        alert.creates_incident = true;
+        alert.context_attributes = Some(
+            [
+                ("siem", "true"),
+                ("sigma_title", "Kerberoasting"),
+                ("sigma_level", "high"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into(),
+        );
+        let mut joined = Vec::new();
+        for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
+            let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
+            let rows = [row.as_object().unwrap().clone()];
+            let cases = correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
+            joined.extend(cases.into_iter().map(|c| {
+                (
+                    c.outcome.incident_id().to_string(),
+                    c.entity.map(|e| e.value),
+                )
+            }));
+        }
+        let case = joined[0].0.clone();
+        assert_eq!(
+            joined,
+            [
+                (case.clone(), Some("198.51.100.7".to_string())),
+                (case, Some("198.51.100.9".to_string())),
+            ]
+        );
     }
 
     #[cfg(feature = "enterprise")]

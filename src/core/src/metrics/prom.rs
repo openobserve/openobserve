@@ -230,9 +230,13 @@ pub async fn remote_write(
             json::to_string(&metadata).unwrap(),
         );
         log::info!("Metadata for stream {org_id}/metrics/{metric_name} needs to be updated");
-        if let Err(e) =
-            db::schema::update_setting(org_id, &metric_name, StreamType::Metrics, extra_metadata)
-                .await
+        if let Err(e) = ::schema::update_stream_metadata(
+            org_id,
+            &metric_name,
+            StreamType::Metrics,
+            extra_metadata,
+        )
+        .await
         {
             log::error!("Error updating metadata for stream: {org_id}/{metric_name}, err: {e}");
         }

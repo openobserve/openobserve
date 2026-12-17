@@ -587,21 +587,7 @@ pub async fn authorize_orphan_page(
 }
 
 /// Whether `may_edit` admits the alert, or any alert of the incident (D24). [strong] (reads)
-#[cfg(feature = "enterprise")]
-pub async fn may_edit_any_alert_with<F, Fut>(p: &Problem, may_edit: F) -> bool
-where
-    F: Fn(AckTarget) -> Fut,
-    Fut: std::future::Future<Output = bool>,
-{
-    let answer = try_may_edit_any_alert_with(p, |target| {
-        let allowed = may_edit(target);
-        async move { Ok(allowed.await) }
-    })
-    .await;
-    matches!(answer, Ok(true))
-}
-
-/// [`may_edit_any_alert_with`] where an outage is `Err` unless another alert admits the actor.
+/// An outage is `Err` unless another alert admits the actor.
 #[cfg(feature = "enterprise")]
 pub async fn try_may_edit_any_alert_with<F, Fut>(
     p: &Problem,

@@ -58,6 +58,8 @@ pub const MAX_AGENT_NAMES: usize = 10;
 const LLM_SPAN_COLUMN: &str = "gen_ai_operation_name";
 const AGENT_NAME_COLUMN: &str = "gen_ai_agent_name";
 const AGENT_ID_COLUMN: &str = "gen_ai_agent_id";
+const ROOT_AGENT_COLUMN: &str = config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN;
+const ROOT_AGENT_ID_COLUMN: &str = config::meta::traces::GEN_AI_ROOT_AGENT_ID_COLUMN;
 const AGENT_ENV_COLUMN: &str = "gen_ai_agent_env";
 const AGENT_VERSION_COLUMN: &str = "gen_ai_agent_version";
 const TOKENS_COLUMN: &str = "gen_ai_usage_total_tokens";
@@ -72,11 +74,13 @@ pub struct DataHealthQuery {
     pub start_time: i64,
     /// Window end, microseconds.
     pub end_time: i64,
-    /// Only spans of this agent name (`gen_ai_agent_name`); ignored when `agent_id` is set.
+    /// Only spans of this agent name, subagents included when the stream stores a root agent;
+    /// ignored when `agent_id` is set.
     #[serde(default)]
     pub agent: Option<String>,
-    /// Only spans of this agent id (`gen_ai_agent_id`). Agents that emit only an id are
-    /// listed with the id as their name, so the id is the filter that matches their spans.
+    /// Only spans of this agent id (`gen_ai_agent_id`), subagents included when the stream
+    /// stores a root agent id. Agents that emit only an id are listed with the id as their
+    /// name, so the id is the filter that matches their spans.
     #[serde(default)]
     pub agent_id: Option<String>,
     /// Only spans of this environment (`gen_ai_agent_env`).
@@ -247,7 +251,8 @@ fn check_pred(id: CheckId, cols: &Columns, pricing_enabled: bool) -> Pred {
         }
         CheckId::UnpricedModels => Pred::Never,
         CheckId::MissingAgentIdentity => {
-            let present: Vec<String> = [AGENT_NAME_COLUMN, AGENT_ID_COLUMN]
+            // A span that rolls up to a root agent has an identity even with no agent of its own.
+            let present: Vec<String> = [AGENT_NAME_COLUMN, AGENT_ID_COLUMN, ROOT_AGENT_COLUMN]
                 .into_iter()
                 .filter(|c| cols.has(c))
                 .map(blank)
@@ -283,8 +288,8 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 /// The LLM-span and scope predicates every check query shares; `None` when the stream has no
 /// LLM spans in scope at all (a scope column or the operation column is absent).
 ///
-/// The agent is matched on `gen_ai_agent_id` when an id is given, else on its name, as the
-/// Insights panels do.
+/// The agent is matched on its id when one is given, else on its name, with its subagents
+/// either way, as the Insights panels do.
 fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
     if !cols.has(LLM_SPAN_COLUMN) {
         return None;
@@ -302,12 +307,35 @@ fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
         let Some(value) = value else {
             continue;
         };
-        if !cols.has(column) {
+        // A destination may hold only spans whose root is known, so its owner column can be absent.
+        let root = root_column(column).filter(|root| cols.has(root));
+        if !cols.has(column) && root.is_none() {
             return None;
         }
-        preds.push(format!("{column} = {}", quote_sql_string(value)));
+        preds.push(scope_pred(cols, column, root, quote_sql_string(value)));
     }
     Some(preds.join(" AND "))
+}
+
+/// Mirrors `buildAgentTraceFilter`: an agent also selects spans that name it as their root
+/// agent, and spans stored before the root column existed still match on their own column.
+fn scope_pred(cols: &Columns, column: &str, root: Option<&str>, literal: String) -> String {
+    let Some(root) = root else {
+        return format!("{column} = {literal}");
+    };
+    if !cols.has(column) {
+        return format!("{root} = {literal}");
+    }
+    format!("({root} = {literal} OR ({root} IS NULL AND {column} = {literal}))")
+}
+
+/// The column naming a span's root agent by the same identity (name or id) as `column`.
+fn root_column(column: &str) -> Option<&'static str> {
+    match column {
+        AGENT_NAME_COLUMN => Some(ROOT_AGENT_COLUMN),
+        AGENT_ID_COLUMN => Some(ROOT_AGENT_ID_COLUMN),
+        _ => None,
+    }
 }
 
 /// The one window-wide search behind the checks: per-model unpriced `spans`/`tokens` rows, each
@@ -1280,6 +1308,68 @@ mod tests {
         // A stream without the id column has none of that agent's spans.
         q.agent_id = Some("a23ca1dd38a1ff350".into());
         assert!(base_where(&cols(&["gen_ai_operation_name", "gen_ai_agent_name"]), &q).is_none());
+    }
+
+    #[test]
+    fn an_agent_name_scopes_on_its_rollup_when_the_stream_stores_a_root_agent() {
+        let mut q = query();
+        q.agent = Some("claude-code".into());
+        let mut with_root = FULL.to_vec();
+        with_root.push("gen_ai_root_agent_name");
+        assert_eq!(
+            base_where(&cols(&with_root), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND (gen_ai_root_agent_name = 'claude-code' OR \
+             (gen_ai_root_agent_name IS NULL AND gen_ai_agent_name = 'claude-code'))"
+        );
+        // A stream stored before the column existed matches on the name alone.
+        assert_eq!(
+            base_where(&cols(FULL), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND gen_ai_agent_name = 'claude-code'"
+        );
+        // A destination with roots but no owner column scopes on the root alone.
+        assert_eq!(
+            base_where(
+                &cols(&["gen_ai_operation_name", "gen_ai_root_agent_name"]),
+                &q
+            )
+            .unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND gen_ai_root_agent_name = 'claude-code'"
+        );
+        // An id rolls up the same way, on the column holding the root agent's id.
+        q.agent_id = Some("agent-1".into());
+        assert_eq!(
+            base_where(&cols(&with_root), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND gen_ai_agent_id = 'agent-1'"
+        );
+        with_root.push("gen_ai_root_agent_id");
+        assert_eq!(
+            base_where(&cols(&with_root), &q).unwrap(),
+            "gen_ai_operation_name IS NOT NULL AND (gen_ai_root_agent_id = 'agent-1' OR \
+             (gen_ai_root_agent_id IS NULL AND gen_ai_agent_id = 'agent-1'))"
+        );
+    }
+
+    #[test]
+    fn a_span_with_a_root_agent_has_an_agent_identity() {
+        let with_root = cols(&[
+            "gen_ai_operation_name",
+            "gen_ai_agent_name",
+            "gen_ai_agent_id",
+            "gen_ai_root_agent_name",
+        ]);
+        let Pred::Sql(sql) = check_pred(CheckId::MissingAgentIdentity, &with_root, true) else {
+            panic!("the check reads the identity columns");
+        };
+        assert!(
+            sql.ends_with("AND (gen_ai_root_agent_name IS NULL OR gen_ai_root_agent_name = '')"),
+            "{sql}"
+        );
+        // Without the column nothing changes: only the name and id decide.
+        let without = cols(&["gen_ai_operation_name", "gen_ai_agent_name"]);
+        assert_eq!(
+            check_pred(CheckId::MissingAgentIdentity, &without, true),
+            Pred::Sql("(gen_ai_agent_name IS NULL OR gen_ai_agent_name = '')".into())
+        );
     }
 
     #[test]

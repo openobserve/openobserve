@@ -13,4 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-pub mod request;
+export const browserOsLabel = (
+  browser: string | null | undefined,
+  os: string | null | undefined,
+  unknown: string,
+): string => [browser, os].filter(Boolean).join(", ") || unknown;

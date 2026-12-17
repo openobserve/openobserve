@@ -105,9 +105,7 @@ use {
 };
 #[cfg(any(feature = "enterprise", test))]
 use {
-    config::utils::audit_redact::{
-        is_secret_field, is_url_field, redact_secret_fields, url_origin_or_redacted,
-    },
+    config::utils::audit_redact::{redact_form_fields, redact_query, redact_secret_fields},
     openobserve_api_management::request::OutboundAudit,
 };
 
@@ -758,6 +756,9 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if paths_after_org(&segments).any(is_credential_family_write) {
         return true;
     }
+    if method == Method::POST && paths_after_org(&segments).any(is_one_time_code_write) {
+        return true;
+    }
     if let Some(slack) = slack_path(&segments) {
         return is_slack_secret_write(method, slack);
     }
@@ -822,6 +823,17 @@ fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a
     own.into_iter().chain(prefixed)
 }
 
+/// A Slack OAuth exchange or an on-call contact confirmation: the body is a one-time code, in a
+/// `code` field too common to redact on every route.
+#[cfg(any(feature = "enterprise", test))]
+fn is_one_time_code_write(rest: &[&str]) -> bool {
+    matches!(
+        rest,
+        ["alerts", "destinations", "slack", "oauth", "exchange"]
+            | ["oncall", "contacts", _, "verify", "confirm"]
+    )
+}
+
 /// The segments after `{org}/slack/`: the audit layer runs below `/api` and the base URI.
 #[cfg(any(feature = "enterprise", test))]
 fn slack_path<'a>(segments: &'a [&'a str]) -> Option<&'a [&'a str]> {
@@ -868,7 +880,7 @@ fn audit_org_and_next<'a>(path_columns: &[&'a str]) -> (&'a str, &'a str) {
     (org, next)
 }
 
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 fn resource_search_audit_query(uri: &Uri) -> String {
     if uri
         .path()
@@ -877,7 +889,7 @@ fn resource_search_audit_query(uri: &Uri) -> String {
     {
         return uri.query().map_or_else(String::new, |_| "…".to_owned());
     }
-    uri.query().unwrap_or("").to_owned()
+    uri.query().map(redact_query).unwrap_or_default()
 }
 
 /// A delegated `/ai/chat` is audited like a Slack `chat_stream` turn: no question text.
@@ -1020,21 +1032,6 @@ fn is_audit_id(name: &str, value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
-}
-
-#[cfg(any(feature = "enterprise", test))]
-fn redact_form_fields(body: &[u8]) -> String {
-    let mut out = url::form_urlencoded::Serializer::new(String::new());
-    for (name, value) in url::form_urlencoded::parse(body) {
-        if is_url_field(&name) {
-            out.append_pair(&name, &url_origin_or_redacted(&value));
-        } else if is_secret_field(&name) {
-            out.append_pair(&name, "[REDACTED]");
-        } else {
-            out.append_pair(&name, &value);
-        }
-    }
-    out.finish()
 }
 
 /// A failed call is audited only when it is a 403, an authz outage, or an outbound test, whose
@@ -2138,6 +2135,7 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/live_stream", get(autoresolve::runs::get_run_live_stream))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/approve", post(autoresolve::runs::approve_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/decline", post(autoresolve::runs::decline_run))
+        .route("/v2/{org_id}/autoresolve/runs/{run_id}/unblock", post(autoresolve::runs::unblock_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/replan", post(autoresolve::runs::replan_run))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/verdict", post(autoresolve::runs::post_verdict))
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/add_connection", post(autoresolve::runs::add_connection))
@@ -2147,6 +2145,7 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result", post(autoresolve::internal::post_step_result))
         .route("/v2/{org_id}/autoresolve/saved", get(autoresolve::saved::list_saved).post(autoresolve::saved::create_saved))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}", get(autoresolve::saved::get_saved).put(autoresolve::saved::update_saved).delete(autoresolve::saved::delete_saved))
+        .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop", post(autoresolve::saved::stop_standing))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers", post(autoresolve::saved::add_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers/{trigger_id}", put(autoresolve::saved::set_saved_trigger_enabled).delete(autoresolve::saved::remove_saved_trigger))
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/run", post(autoresolve::saved::run_saved))
@@ -2948,6 +2947,8 @@ fn service_route_table() -> Router {
             .route("/{org_id}/secrets/backends/{backend_id}/test", post(secret_store::test_backend))
             .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
 
+            .route("/{org_id}/organizations", get(organization::org::all_organizations))
+
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
             .route("/{org_id}/ratelimit/module_list", get(ratelimit::list_module_ratelimit))
@@ -3283,8 +3284,7 @@ fn service_route_table() -> Router {
             )
             .route(
                 "/{org_id}/organizations",
-                get(organization::org::all_organizations)
-                    .delete(organization::org::initiate_org_deletion),
+                delete(organization::org::initiate_org_deletion),
             )
             .route("/{org_id}/all_users", get(users::all_users))
             .route(
@@ -3485,6 +3485,10 @@ fn telemetry_advisor_routes() -> Router {
         .route(
             "/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields",
             get(telemetry_advisor::list_advisor_value_fields),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/patterns",
+            get(telemetry_advisor::list_advisor_log_patterns),
         )
         .route(
             "/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse",
@@ -4492,6 +4496,7 @@ fn datadog_routes() -> Router {
 #[cfg(test)]
 mod tests {
     use axum::{body::Body, http::Request};
+    use config::utils::audit_redact::is_secret_field;
     use serde_json::Value;
     use tower::ServiceExt;
     use utoipa::OpenApi;
@@ -4523,17 +4528,29 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "enterprise")]
     #[test]
-    fn resource_search_audit_omits_query_text_and_offset() {
-        let uri: Uri = "/acme/resources/_search?%71=private-name&offset=40"
-            .parse()
-            .unwrap();
-        assert_eq!(resource_search_audit_query(&uri), "…");
-        let unrelated: Uri = "/acme/dashboards?title=overview".parse().unwrap();
-        assert_eq!(resource_search_audit_query(&unrelated), "title=overview");
-        let no_query: Uri = "/acme/resources/_search".parse().unwrap();
-        assert_eq!(resource_search_audit_query(&no_query), "");
+    fn the_audited_query_masks_secret_fields_and_omits_resource_search_text() {
+        for (uri, want) in [
+            ("/acme/resources/_search?%71=private-name&offset=40", "…"),
+            ("/acme/resources/_search", ""),
+            ("/acme/dashboards", ""),
+            ("/acme/dashboards?title=overview", "title=overview"),
+            (
+                "/acme/alerts?state=firing&key=x&code=7&q=a%20b",
+                "state=firing&key=x&code=7&q=a%20b",
+            ),
+            (
+                "/acme/alerts?token=t-1&password=p-1&api_key=k-1&state=firing",
+                "token=%5BREDACTED%5D&password=%5BREDACTED%5D&api_key=%5BREDACTED%5D&state=firing",
+            ),
+            (
+                "/acme/short?url=https://hooks.example.com/services/T1/secret",
+                "url=https%3A%2F%2Fhooks.example.com",
+            ),
+        ] {
+            let parsed: Uri = uri.parse().unwrap();
+            assert_eq!(resource_search_audit_query(&parsed), want, "{uri}");
+        }
     }
 
     /// A2b-R14, A4-R15: under `/api/v1/mobile` only the app's six routes reach a handler.
@@ -5263,8 +5280,18 @@ mod tests {
     }
 
     #[test]
-    fn slack_secret_writes_are_redacted() {
+    fn slack_and_one_time_code_writes_are_redacted() {
         for (method, path) in [
+            (Method::POST, "org/alerts/destinations/slack/oauth/exchange"),
+            (
+                Method::POST,
+                "api/org/alerts/destinations/slack/oauth/exchange",
+            ),
+            (Method::POST, "org/oncall/contacts/a@acme.io/verify/confirm"),
+            (
+                Method::POST,
+                "api/org/oncall/contacts/a@acme.io/verify/confirm",
+            ),
             (Method::POST, "org/slack/install/exchange"),
             (Method::POST, "org/slack/installations"),
             (Method::PUT, "org/slack/installations/I1/credentials"),
@@ -5281,6 +5308,9 @@ mod tests {
             );
         }
         for (method, path) in [
+            (Method::POST, "org/alerts/destinations/slack/oauth/start"),
+            (Method::POST, "org/oncall/contacts/a@acme.io/verify"),
+            (Method::PUT, "org/oncall/contacts/a@acme.io"),
             (Method::GET, "org/slack/installations"),
             (Method::POST, "org/slack/install/start"),
             (Method::POST, "org/slack/installations/I1/connection/start"),
@@ -8605,6 +8635,7 @@ mod tests {
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/approve",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/decline",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/run",
+            "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
         ]);
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }

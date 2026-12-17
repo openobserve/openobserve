@@ -437,8 +437,9 @@ const sharedStubs = {
     },
   },
   SyntaxGuide: {
-    template: '<div data-test="traces-search-bar-syntax-guide-btn" class="syntax-guide-stub" />',
-    props: ["sqlmode", "menuItem"],
+    template:
+      '<div data-test="traces-search-bar-syntax-guide-btn" class="syntax-guide-stub" :data-stream="stream" />',
+    props: ["sqlmode", "menuItem", "stream"],
   },
   ShareButton: {
     template: '<button data-test="logs-search-bar-share-link-btn" class="share-btn-stub" />',
@@ -806,6 +807,17 @@ describe("SearchBar", () => {
       expect(wrapper.emitted("service-graph-refresh")).toBeTruthy();
     });
 
+    it("disables the Service Graph refresh with the reason while the org has no trace stream", async () => {
+      searchObjInstance.meta.searchMode = "service-graph";
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+
+      expect(wrapper.findComponent({ name: "ORefreshButton" }).props()).toMatchObject({
+        disabled: true,
+        tooltip: "search.sendDataFirst",
+      });
+    });
+
     it("shows how long ago the Service Graph last loaded beside its refresh control", async () => {
       searchObjInstance.meta.searchMode = "service-graph";
       const lastRunAt = Date.now() - 3 * 60 * 1000;
@@ -948,6 +960,14 @@ describe("SearchBar", () => {
       await flushPromises();
 
       expect(wrapper.find('[data-test="traces-search-bar-syntax-guide-btn"]').exists()).toBe(true);
+    });
+
+    it("should pass the selected stream to the Syntax Guide", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      const guide = wrapper.find('[data-test="traces-search-bar-syntax-guide-btn"]');
+      expect(guide.attributes("data-stream")).toBe("default");
     });
 
     it.each(["service-graph", "services-catalog"] as const)(
@@ -2174,16 +2194,71 @@ describe("SearchBar", () => {
       searchObjInstance.meta.sqlMode = false;
     });
 
-    it("keeps the user's text and says the question needs SQL when no filter fits", async () => {
+    it("writes the generated SQL itself when no filter fits, and Spans turns SQL Mode on", async () => {
       nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = false;
+      searchObjInstance.data.stream.streamLists = [{ label: "default", value: "default" }] as any;
       wrapper = mountSearchBar();
       await flushPromises();
       const sql = "SELECT service_name, count(*) FROM default GROUP BY service_name";
-      expect(editor().props("transformGeneratedQuery")(sql)).toBeNull();
-      expect(toastMock).toHaveBeenCalledWith({
-        message: "traces.nlNeedsSql",
-        variant: "warning",
-      });
+      const written = editor().props("transformGeneratedQuery")(sql);
+      expect(written).toBe(sql);
+      expect(toastMock).not.toHaveBeenCalled();
+
+      editor().vm.$emit("update:query", written);
+      await flushPromises();
+      expect(searchObjInstance.meta.sqlMode).toBe(true);
+      expect(searchObjInstance.data.editorValue).toBe(sql);
+      expect(wrapper.emitted("searchdata")).toBeUndefined();
+    });
+
+    it("turns SQL Mode on for generated SQL whose stream the page does not list, keeping the filter", async () => {
+      nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = false;
+      searchObjInstance.data.stream.streamLists = [{ label: "default", value: "default" }] as any;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      editor().vm.$emit("update:query", "service_name = 'cart'");
+      const sql =
+        "SELECT extract(hour FROM _timestamp) AS h, count(*) FROM default GROUP BY extract(hour FROM _timestamp)";
+      editor().vm.$emit("update:query", editor().props("transformGeneratedQuery")(sql));
+      await flushPromises();
+      expect(searchObjInstance.meta.sqlMode).toBe(true);
+      expect(searchObjInstance.data.editorValue).toBe(sql);
+      wrapper.vm.setSqlMode(false);
+      expect(searchObjInstance.data.editorValue).toBe("service_name = 'cart'");
+    });
+
+    it("gives back a filter that came from a link and never ran when SQL Mode turns off", async () => {
+      nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = false;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      editor().vm.$emit("update:query", "duration > 10");
+      searchObjInstance.data.editorValue = "service_name = 'cart'";
+      editor().props("transformGeneratedQuery")("SELECT count(*) FROM default");
+      wrapper.vm.setSqlMode(false);
+      expect(searchObjInstance.data.editorValue).toBe("service_name = 'cart'");
+    });
+
+    it("leaves SQL Mode off in the Traces view when the generated SQL needs it", async () => {
+      nlFilterMock.mockReturnValue(null);
+      searchObjInstance.meta.searchMode = "traces";
+      searchObjInstance.meta.sqlMode = false;
+      searchObjInstance.data.stream.streamLists = [{ label: "default", value: "default" }] as any;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      const sql = "SELECT service_name, count(*) FROM default GROUP BY service_name";
+      const written = editor().props("transformGeneratedQuery")(sql);
+      expect(written).toBe(sql);
+
+      editor().vm.$emit("update:query", written);
+      await flushPromises();
+      expect(searchObjInstance.meta.sqlMode).toBe(false);
+      expect(toastMock).not.toHaveBeenCalled();
     });
 
     it("keeps the builder toggle beside the AI button in both modes, and hides it in AI mode", async () => {
@@ -2532,6 +2607,27 @@ describe("SearchBar", () => {
         relative_period: "1h",
       });
       expect(analytics.track).not.toHaveBeenCalledWith("Button Click", expect.anything());
+    });
+
+    it("keeps a queued absolute change when only the Cancel state turns on, as a groups re-sort does", async () => {
+      store.state.zoConfig = { auto_query_enabled: true };
+      searchObjInstance.meta.liveMode = true;
+      wrapper = mountSearchBar({ isLoading: false });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        await (wrapper.vm as any).updateDateTime({
+          startTime: 1000,
+          endTime: 2000,
+          valueType: "absolute",
+          userChangedValue: true,
+        });
+        await wrapper.setProps({ isLoading: true });
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.emitted("searchdata")).toEqual([[]]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("discards queued absolute changes on Run without a loading transition", async () => {
@@ -2946,10 +3042,7 @@ describe("SearchBar", () => {
     let widthSpy: ReturnType<typeof mockToolbarWidth>;
 
     const expectedData = () => ({
-      version: 2,
-      sqlMode: false,
-      scope: "all",
-      groupBy: "",
+      version: 1,
       stream: { label: "default", value: "default" },
       editorValue: "span_status = 'ERROR'",
       datetime: { type: "relative", relativeTimePeriod: "1h", startTime: 10, endTime: 20 },
@@ -2957,6 +3050,13 @@ describe("SearchBar", () => {
       sortBy: "duration",
       sortOrder: "asc",
       selectedFields: ["service_name", "duration"],
+    });
+    const expectedV2Data = () => ({
+      ...expectedData(),
+      version: 2,
+      sqlMode: false,
+      scope: "all",
+      groupBy: "",
     });
 
     beforeEach(() => {
@@ -3081,7 +3181,48 @@ describe("SearchBar", () => {
       });
     });
 
-    it("saves the Spans view's Group by with the view", async () => {
+    it("saves a plain view as version 1 without the sqlMode, scope and groupBy keys", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).newViewName = "plain view";
+      await (wrapper.vm as any).saveAsNewView();
+
+      const data = mockSavedViewsPost.mock.calls[0][1].data;
+      expect(data.version).toBe(1);
+      expect(data).not.toHaveProperty("sqlMode");
+      expect(data).not.toHaveProperty("scope");
+      expect(data).not.toHaveProperty("groupBy");
+    });
+
+    it("saves a view with an unknown scope as version 1", async () => {
+      searchObjInstance.meta.scope = "bogus" as any;
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).newViewName = "odd scope";
+      await (wrapper.vm as any).saveAsNewView();
+
+      expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual(expectedData());
+    });
+
+    it("saves a Traces view as version 1 when Spans left a scope and Group by behind", async () => {
+      searchObjInstance.meta.searchMode = "traces";
+      searchObjInstance.meta.scope = "root";
+      searchObjInstance.meta.groupBy = "service_name";
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).newViewName = "traces view";
+      await (wrapper.vm as any).saveAsNewView();
+
+      expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
+        ...expectedData(),
+        searchMode: "traces",
+      });
+    });
+
+    it("saves the Spans view's Group by with the view as version 2", async () => {
       searchObjInstance.meta.groupBy = "service_name";
       wrapper = mountSearchBar();
       await flushPromises();
@@ -3090,26 +3231,29 @@ describe("SearchBar", () => {
       await (wrapper.vm as any).saveAsNewView();
 
       expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
-        ...expectedData(),
+        ...expectedV2Data(),
         groupBy: "service_name",
       });
     });
 
-    it("saves the Spans view's scope with the view", async () => {
-      searchObjInstance.meta.scope = "entrypoint";
-      wrapper = mountSearchBar();
-      await flushPromises();
+    it.each(["root", "entrypoint"] as const)(
+      "saves the Spans view's %s scope with the view as version 2",
+      async (scope) => {
+        searchObjInstance.meta.scope = scope;
+        wrapper = mountSearchBar();
+        await flushPromises();
 
-      (wrapper.vm as any).newViewName = "entry view";
-      await (wrapper.vm as any).saveAsNewView();
+        (wrapper.vm as any).newViewName = "scoped view";
+        await (wrapper.vm as any).saveAsNewView();
 
-      expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
-        ...expectedData(),
-        scope: "entrypoint",
-      });
-    });
+        expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
+          ...expectedV2Data(),
+          scope,
+        });
+      },
+    );
 
-    it("saves SQL mode with the view", async () => {
+    it("saves SQL mode with the view as version 2", async () => {
       searchObjInstance.meta.sqlMode = true;
       searchObjInstance.data.editorValue = `SELECT * FROM "default"`;
       wrapper = mountSearchBar();
@@ -3119,7 +3263,7 @@ describe("SearchBar", () => {
       await (wrapper.vm as any).saveAsNewView();
 
       expect(mockSavedViewsPost.mock.calls[0][1].data).toEqual({
-        ...expectedData(),
+        ...expectedV2Data(),
         sqlMode: true,
         editorValue: `SELECT * FROM "default"`,
       });

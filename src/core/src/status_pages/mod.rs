@@ -531,7 +531,7 @@ pub async fn release_shadowed_domains() -> Result<u64, anyhow::Error> {
     enterprise_required()
 }
 
-/// The installation status root users read: one body in every state. Licensed.
+/// The installation status: one body in every state. Licensed.
 #[cfg(feature = "enterprise")]
 pub async fn installation_status()
 -> Result<config::meta::status_pages::DomainInstallationView, anyhow::Error> {

@@ -361,6 +361,11 @@ describe("IAM Service", () => {
           expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`);
         }
       });
+
+      it("queries target_org on _meta for cross-organization role discovery", async () => {
+        await getRoles("_meta", { targetOrg: "Org+X" });
+        expect(mockHttp.get).toHaveBeenCalledWith("/api/_meta/roles?target_org=Org%2BX");
+      });
     });
 
     describe("getRole", () => {

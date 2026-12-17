@@ -3105,6 +3105,19 @@ async fn bulk_delete_conflict(
     }))
 }
 
+/// 503 that still lists the alerts already deleted, so the caller can drop them.
+fn bulk_delete_unavailable(
+    err: openobserve_core::authz::unavailable::AuthzUnavailable,
+    successful: Vec<String>,
+) -> Response {
+    use openobserve_core::authz::unavailable::{
+        SITE_PERMISSION_CHECK, authz_unavailable_response_with, unavailable,
+    };
+    let mut extra = serde_json::Map::new();
+    extra.insert("successful".to_string(), successful.into());
+    authz_unavailable_response_with(unavailable(SITE_PERMISSION_CHECK, err), extra)
+}
+
 /// Checks every id, and a composite's own folder, before any delete: a deny (403) or an
 /// outage (503) must leave the whole batch untouched.
 #[cfg(feature = "enterprise")]
@@ -3173,6 +3186,8 @@ where
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = BulkDeleteAlertResponse),
         (status = 500, description = "Failure",  content_type = "application/json", body = ()),
+        (status = 503, description = "Permission service unavailable; `successful` lists the alerts deleted before the outage", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "delete"})),
@@ -3253,19 +3268,17 @@ pub async fn delete_alert_bulk(
     let mut deleted = Vec::with_capacity(req.ids.len());
 
     let client = get_orm_client_rw().await;
-    let mut ids = req.ids.into_iter();
-    for id in ids.by_ref() {
+    for id in req.ids {
         // already checked this is valid, so ok to unwrap
         let alert_id = Ksuid::from_str(&id).unwrap();
         let mut parents = None;
-        let mut outage = None;
         let is_regular_alert = alert::get_by_id(client, &org_id, alert_id).await.is_ok();
         let mut kind = if is_regular_alert {
             ObjectType::Alert
         } else {
             ObjectType::AnomalyDetection
         };
-        let mut result = if is_regular_alert {
+        let result = if is_regular_alert {
             match alert::delete_by_id_user(client, &org_id, alert_id).await {
                 Ok(()) => Ok(()),
                 Err(AlertError::AlertReferencedByComposites {
@@ -3299,10 +3312,7 @@ pub async fn delete_alert_bulk(
             > = Ok(true);
             match allowed {
                 Err(unavailable) => {
-                    let res = openobserve_core::authz::unavailable::unavailable_response(
-                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                        unavailable,
-                    );
+                    let res = bulk_delete_unavailable(unavailable, successful);
                     return bulk_change(&org_id, ChangeAction::Delete, deleted).attach(res);
                 }
                 Ok(false) => Err("Unauthorized Access".to_string()),
@@ -3335,8 +3345,8 @@ pub async fn delete_alert_bulk(
             match bulk_delete_conflict(&org_id, &_user_id, &id, parents).await {
                 Ok(conflict) => conflicts.push(conflict),
                 Err(unavailable) => {
-                    outage = Some(unavailable);
-                    result = Err(unavailable.to_string());
+                    let res = bulk_delete_unavailable(unavailable, successful);
+                    return bulk_change(&org_id, ChangeAction::Delete, deleted).attach(res);
                 }
             }
         }
@@ -3351,16 +3361,7 @@ pub async fn delete_alert_bulk(
                 err = Some(e);
             }
         }
-        // Stop on an outage but still report the ids already deleted.
-        if let Some(unavailable) = outage {
-            openobserve_core::authz::unavailable::unavailable(
-                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                unavailable,
-            );
-            break;
-        }
     }
-    unsuccessful.extend(ids);
 
     let change = bulk_change(&org_id, ChangeAction::Delete, deleted);
     change.attach(MetaHttpResponse::json(serde_json::json!({
@@ -6065,6 +6066,21 @@ mod tests {
                 "{ids:?} must be refused with a 400"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_bulk_delete_outage_still_lists_the_deleted_alerts() {
+        use openobserve_core::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let resp = super::bulk_delete_unavailable(outage, vec!["deleted".to_string()]);
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["successful"], serde_json::json!(["deleted"]));
     }
 
     #[cfg(feature = "enterprise")]

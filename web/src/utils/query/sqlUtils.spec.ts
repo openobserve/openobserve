@@ -3329,7 +3329,7 @@ describe("sqlUtils", () => {
 
     it("should handle strings with multiple consecutive quotes", () => {
       const result = formatValue("test''''multiple");
-      expect(result).toBe("'test''''''''multiple'");
+      expect(result).toBe("'test''' || '''' || '''' || '''multiple'");
     });
 
     it("should handle strings with mixed quote types", () => {
