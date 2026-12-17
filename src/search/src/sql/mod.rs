@@ -70,27 +70,34 @@ pub static RE_ONLY_SELECT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)select[ ]
 pub struct Sql {
     pub sql: String,
     pub is_complex: bool,
+
     pub org_id: String,
     pub stream_type: StreamType,
     pub stream_names: Vec<TableReference>,
-    pub equal_items: HashMap<TableReference, Vec<(String, String)>>, /* table_name ->
-                                                                      * [(field_name, value)] */
-    pub columns: HashMap<TableReference, HashSet<String>>, // table_name -> [field_name]
-    pub aliases: Vec<(String, String)>,                    // field_name, alias
     pub schemas: HashMap<TableReference, Arc<SchemaCache>>,
-    /// The SQL's own LIMIT, which wins over any request size.
-    pub limit_clause: Option<i64>,
+    /// Protected streams this query reads unredacted, so their index fields stay usable.
+    pub raw_streams: RawStreams,
+
+    /// table name -> the field names the query reads.
+    pub columns: HashMap<TableReference, HashSet<String>>,
+    /// (field name, alias) pairs.
+    pub aliases: Vec<(String, String)>,
+    /// table name -> (field name, value) pairs the top-level WHERE pins with `=` or `IN`.
+    pub equal_items: HashMap<TableReference, Vec<(String, String)>>,
+
     pub time_range: (i64, i64),
+    pub histogram_interval: Option<i64>,
+    /// Shifted-time offset of every `histogram()` in microseconds; `None` when they disagree.
+    pub histogram_offset: Option<i64>,
+    pub timezone: Option<String>,
+
     /// One entry per ORDER BY key, named by the column, alias or ordinal target it sorts on,
     /// else by its expression text. Empty only when the query has no ORDER BY.
     pub order_by: Vec<(String, OrderBy)>,
-    pub histogram_interval: Option<i64>,
-    pub timezone: Option<String>,
-    /// Shifted-time offset of every `histogram()` in microseconds; `None` when they disagree.
-    pub histogram_offset: Option<i64>,
-    pub sorted_by_time: bool, // if a plain scan only orders by _timestamp
-    /// Protected streams this query reads unredacted, so their index fields stay usable.
-    pub raw_streams: RawStreams,
+    /// A plain scan that only orders by `_timestamp`.
+    pub sorted_by_time: bool,
+    /// The SQL's own LIMIT, which wins over any request size.
+    pub limit_clause: Option<i64>,
 }
 
 impl Sql {
@@ -301,18 +308,18 @@ impl Sql {
             org_id: org_id.to_string(),
             stream_type,
             stream_names,
-            equal_items: partition_column_visitor.equal_items,
+            schemas: final_schemas,
+            raw_streams: RawStreams::default(),
             columns,
             aliases,
-            schemas: final_schemas,
-            limit_clause,
+            equal_items: partition_column_visitor.equal_items,
             time_range: (query.start_time, query.end_time),
-            order_by,
             histogram_interval,
-            timezone: query.timezone.clone(),
             histogram_offset,
+            timezone: query.timezone.clone(),
+            order_by,
             sorted_by_time: need_sort_by_time,
-            raw_streams: RawStreams::default(),
+            limit_clause,
         })
     }
 
