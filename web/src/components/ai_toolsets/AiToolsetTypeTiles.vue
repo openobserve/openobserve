@@ -48,6 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :src="tile.image"
         alt=""
         class="mb-2 h-12 w-12 object-contain [transition:all_0.3s_ease]"
+        :class="{ 'dark:invert': tile.invertInDark }"
       />
       <OIcon
         v-else-if="tile.icon"
@@ -84,6 +85,8 @@ export interface ToolsetTypeTile {
   /** Full description, shown in the card's tooltip. */
   tip: I18nText;
   image?: string;
+  /** A dark logo that would vanish on the dark theme. */
+  invertInDark?: boolean;
   icon?: IconName;
 }
 

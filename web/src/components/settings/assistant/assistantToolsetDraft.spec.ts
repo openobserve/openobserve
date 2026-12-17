@@ -87,4 +87,38 @@ describe("assistantToolsetDraft", () => {
     expect(values.mcp.preset_params).toEqual({});
     expect(values.skill).toEqual({ content: "" });
   });
+
+  it("keeps the authorization-code type and drops a token-bearing authorize URL and the secret", () => {
+    const values = toolsetFormDefaults();
+    values.mcp.auth.type = "oauth_authorization_code";
+    values.mcp.auth.authorize_url = "https://idp.example/authorize?client_secret=abc";
+    values.mcp.auth.token_url = "https://idp.example/token";
+    values.mcp.auth.secret.value = "s3cr3t";
+    const { data, paths } = redactToolsetDraft(toolsetDraftOf(values));
+    expect(JSON.stringify(data)).not.toMatch(/abc|s3cr3t/);
+    expect(paths).toEqual(["/mcp/auth/authorize_url", "/mcp/auth/secret/value"]);
+    expect(draftRedactedLabels(paths, data)).toEqual([
+      { kind: "authorize_url" },
+      { kind: "client_secret" },
+    ]);
+    expect(paths.map(draftFieldName)).toEqual(["mcp.auth.authorize_url", "mcp.auth.secret.value"]);
+    expect(toolsetFormOfDraft(data).mcp.auth).toMatchObject({
+      type: "oauth_authorization_code",
+      token_url: "https://idp.example/token",
+      authorize_url: "",
+    });
+  });
+
+  it("reads the method of a draft written before the choice from its OAuth fields", () => {
+    const draft = (auth: Record<string, unknown>, preset = true) => ({
+      mcp: { auth, extra: preset ? { preset: { id: "jira" } } : {} },
+    });
+    const method = (d: unknown) => toolsetFormOfDraft(d).mcp.method;
+    expect(method(draft({ type: "oauth_authorization_code" }))).toBe("oauth_authorization_code");
+    expect(method(draft({ type: "oauth_client_credentials", client_id: "svc" }))).toBe(
+      "oauth_client_credentials",
+    );
+    expect(method(draft({ type: "oauth_client_credentials" }))).toBe("headers");
+    expect(method(draft({ client_id: "svc" }, false))).toBeNull();
+  });
 });
