@@ -57,9 +57,9 @@ pub struct SearchResult {
     pub partial_err: String,
 }
 
-/// The clusters a leader query runs on.
+/// Which clusters a leader search reads: only this one, or the super cluster members it selects.
 #[derive(Clone, Debug)]
-pub enum Target {
+pub enum ClusterScope {
     Local,
     #[cfg(feature = "enterprise")]
     SuperCluster {
@@ -68,7 +68,7 @@ pub enum Target {
     },
 }
 
-impl Target {
+impl ClusterScope {
     /// The super cluster when it is on, unless the request names only this cluster.
     #[cfg(feature = "enterprise")]
     pub fn new(regions: Vec<String>, clusters: Vec<String>) -> Self {
@@ -128,8 +128,8 @@ pub(crate) async fn search(
         },
     );
 
-    let target = Target::new(req.regions.clone(), req.clusters.clone());
-    let result = run(request, registration.tracker(), sql.clone(), target).await;
+    let scope = ClusterScope::new(req.regions.clone(), req.clusters.clone());
+    let result = run(request, registration.tracker(), sql.clone(), scope).await;
     let work_group = registration.finish();
     log_leader_step(trace_id, "finish", Some(start));
 
@@ -145,7 +145,7 @@ pub(crate) async fn search(
 pub async fn search_batches(
     req: Request,
     query: &SearchQuery,
-    target: Target,
+    scope: ClusterScope,
 ) -> Result<SearchResult, Error> {
     let sql = Arc::new(Sql::new_from_req(&req, query).await?);
     let registration = SEARCH_SERVER.register_leader(
@@ -161,7 +161,7 @@ pub async fn search_batches(
             search_event_context: None,
         },
     );
-    run(req, registration.tracker(), sql, target).await
+    run(req, registration.tracker(), sql, scope).await
 }
 
 /// The id a leader search runs under: the caller's, else the span's, else a fresh one.
@@ -235,17 +235,17 @@ pub(crate) async fn report_usage(
     .await;
 }
 
-/// Runs a planned query on `target`; the caller registers it with `SEARCH_SERVER` first.
+/// Runs a planned query on the clusters `scope` selects; register it with `SEARCH_SERVER` first.
 async fn run(
     req: Request,
     query_tracker: &QueryTracker,
     sql: Arc<Sql>,
-    target: Target,
+    scope: ClusterScope,
 ) -> Result<SearchResult, Error> {
-    match target {
-        Target::Local => flight::search(query_tracker, sql, req).await,
+    match scope {
+        ClusterScope::Local => flight::search(query_tracker, sql, req).await,
         #[cfg(feature = "enterprise")]
-        Target::SuperCluster { regions, clusters } => {
+        ClusterScope::SuperCluster { regions, clusters } => {
             crate::super_cluster::leader::search(query_tracker, sql, req, regions, clusters).await
         }
     }
@@ -359,8 +359,8 @@ mod tests {
     #[test]
     fn test_oss_runs_every_search_on_the_local_cluster() {
         assert!(matches!(
-            Target::new(vec![], vec!["other".to_string()]),
-            Target::Local
+            ClusterScope::new(vec![], vec!["other".to_string()]),
+            ClusterScope::Local
         ));
     }
 }
