@@ -36,6 +36,7 @@ pub(super) fn build(
         scan_stats,
         wait_in_queue,
         mut partial_err,
+        work_group,
     } = result;
     let mut res = Response::new(sql.offset, sql.limit);
 
@@ -60,6 +61,7 @@ pub(super) fn build(
     res.set_partial(!partial_err.is_empty(), partial_err);
     res.set_took(took);
     res.set_wait_in_queue(wait_in_queue);
+    res.set_work_group(work_group);
     res.set_search_took(
         took.saturating_sub(wait_in_queue),
         scan_stats.file_list_took as usize,

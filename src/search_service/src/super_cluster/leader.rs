@@ -244,5 +244,6 @@ async fn run_datafusion(
         scan_stats: visit.scan_stats,
         wait_in_queue: 0,
         partial_err: visit.partial_err,
+        work_group: None,
     })
 }

@@ -53,6 +53,8 @@ pub struct SearchResult {
     pub wait_in_queue: usize,
     /// Empty unless the result is partial.
     pub partial_err: String,
+    /// The queue the search waited in; only the enterprise cluster leader picks one.
+    pub work_group: Option<String>,
 }
 
 /// Which clusters a leader search reads: only this one, or the super cluster members it selects.
@@ -139,7 +141,7 @@ pub(crate) async fn search(
     let result = scope
         .search(request, registration.tracker(), sql.clone())
         .await;
-    let work_group = registration.finish();
+    drop(registration);
     log::info!(
         "{}",
         search_inspector_fields(
@@ -154,8 +156,7 @@ pub(crate) async fn search(
         )
     );
 
-    let mut res = response::build(trace_id, result?, &sql, start)?;
-    res.set_work_group(work_group);
+    let res = response::build(trace_id, result?, &sql, start)?;
     if input.usage.reports(req.search_type) {
         report_search_usage(input, trace_id, req, &sql, &res, started_at).await;
     }

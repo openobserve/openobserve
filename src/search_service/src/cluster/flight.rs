@@ -269,6 +269,10 @@ pub async fn search(
     );
     res.scan_stats.file_list_took += file_id_list_took as i64;
     res.wait_in_queue = _took_wait;
+    #[cfg(feature = "enterprise")]
+    {
+        res.work_group = Some(work_group.to_string());
+    }
     Ok(res)
 }
 
@@ -657,6 +661,7 @@ async fn run_datafusion(
         scan_stats: visit.scan_stats,
         wait_in_queue: 0,
         partial_err: visit.partial_err,
+        work_group: None,
     })
 }
 
