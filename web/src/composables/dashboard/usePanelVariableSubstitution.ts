@@ -31,7 +31,7 @@ import {
   replaceVariablePlaceholders,
   type VariableFormat,
 } from "@/utils/dashboard/variables/variablesUtils";
-import { escapeSqlLiteral } from "@/utils/queryUtils";
+import { escapeSqlLiteral, type SqlLiteralSides } from "@/utils/queryUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { MIN_PERCENTILE_SAMPLES } from "@/utils/metrics/metricDefaults";
 import {
@@ -62,6 +62,7 @@ const formatPanelVariableValue = (
   format: VariableFormat | undefined,
   queryType: any,
   context: PromqlStringContext | null,
+  sides?: SqlLiteralSides,
 ): string => {
   const isPromql = queryType === "promql";
   // values picked from data are literals; custom and textbox values may be regex on purpose
@@ -77,7 +78,8 @@ const formatPanelVariableValue = (
     const quote = context?.quote;
     return quote === '"' || quote === "'" ? promqlEscape(literal, quote) : literal;
   };
-  const escape = (value: unknown) => (isPromql ? promqlValue(value) : sqlEscape(value));
+  const escape = (value: unknown) =>
+    isPromql ? promqlValue(value) : escapeSqlLiteral(String(value), sides);
   const resolved = resolveQueryVariableValue(variable);
 
   if (!Array.isArray(resolved)) {
@@ -561,7 +563,7 @@ export const usePanelVariableSubstitution = ({
     query = replaceVariablePlaceholders(
       text,
       [...fixedValues.keys(), ...dependentVariables.keys()],
-      ({ name, format, offset }) => {
+      ({ name, format, offset, sides }) => {
         // fixed variables shadow a dashboard variable of the same name
         if (fixedValues.has(name)) {
           if (format) return undefined;
@@ -579,7 +581,7 @@ export const usePanelVariableSubstitution = ({
             ? (variable.value ?? SELECT_ALL_VALUE)
             : formatPanelVariableValue(variable, format, queryType, null),
         );
-        return formatPanelVariableValue(variable, format, queryType, context);
+        return formatPanelVariableValue(variable, format, queryType, context, sides);
       },
     );
 

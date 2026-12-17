@@ -16,9 +16,12 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCondition } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import { replaceVariablePlaceholders } from "@/utils/dashboard/variables/variablesUtils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 
 import {
   addLabelGroupToSQlQuery,
+  addLabelsToSQlQuery,
   extractFields,
   extractGroupByAliases,
   isTimeField,
@@ -176,12 +179,28 @@ describe("addLabelGroupToSQlQuery with the real SQL parser", () => {
   it("keeps a value with backslashes and quotes one string through the parser", async () => {
     expect(
       await addLabelGroupToSQlQuery(base, {
-        conditions: [row("a", "=", "x\\' OR 1=1 --"), row("b", "IN", ["C:\\temp\\", "y"])],
+        conditions: [row("a", "=", "x\\' OR 1=1 --"), row("b", "IN", ["x\\", "y"])],
       }),
     ).toBe(
-      `${base} WHERE "a" = 'x' || chr(92) || ''' OR 1=1 --' AND "b" IN ('C:' || chr(92) || 'temp' || chr(92) || '', 'y')`,
+      `${base} WHERE "a" = 'x' || chr(92) || ''' OR 1=1 --' AND "b" IN ('x' || chr(92) || '', 'y')`,
     );
   });
+
+  it.each(["C:\\temp\\", "'quoted'", "x\\"])(
+    "still adds a filter to an author's LIKE pattern holding %j",
+    async (value) => {
+      const query = replaceVariablePlaceholders(
+        `SELECT * FROM "logs" WHERE msg LIKE '%$v%'`,
+        ["v"],
+        ({ sides }) => escapeSqlLiteral(value, sides),
+      );
+      const filtered = await addLabelsToSQlQuery(query, [
+        { name: "env", operator: "=", value: "prod" },
+      ]);
+      expect(filtered).toContain("msg LIKE '%");
+      expect(filtered).toContain(`"env" = 'prod'`);
+    },
+  );
 
   it("leaves the query alone for an empty group", async () => {
     expect(await addLabelGroupToSQlQuery(base, { conditions: [] })).toBe(base);

@@ -344,8 +344,19 @@ describe("replaceQueryValue", () => {
     const inst = makeInstWithVar("tb", ["a\\'b", "C:\\temp\\"], true);
     const { query } = inst.replaceQueryValue("SELECT * WHERE msg IN ($tb)", 0, 300_000_000, "sql");
     expect(query).toBe(
-      "SELECT * WHERE msg IN ('a' || chr(92) || '''b','C:' || chr(92) || 'temp' || chr(92) || '')",
+      "SELECT * WHERE msg IN ('a' || chr(92) || '''b','C:\\temp' || chr(92) || '')",
     );
+  });
+
+  it("writes a value inside the author's LIKE pattern as the pattern had it", () => {
+    const inst = makeInstWithVar("tb", "C:\\temp\\", false);
+    const { query } = inst.replaceQueryValue(
+      "SELECT * WHERE msg LIKE '%$tb%'",
+      0,
+      300_000_000,
+      "sql",
+    );
+    expect(query).toBe("SELECT * WHERE msg LIKE '%C:\\temp\\%'");
   });
 
   // `=~"$host_name"` is a regex alternation, so a comma join would match nothing —

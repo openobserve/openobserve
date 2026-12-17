@@ -1,5 +1,6 @@
 import { escapeRegExp } from "@/utils/query/promQLUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
+import type { SqlLiteralSides } from "@/utils/queryUtils";
 
 /** List formats, for multi-value variables. */
 export const LIST_VARIABLE_FORMATS = ["csv", "pipe", "doublequote", "singlequote"] as const;
@@ -47,6 +48,8 @@ export interface VariablePlaceholder<F extends string = VariableFormat> {
   quoted: boolean;
   /** Index of the placeholder in the text. */
   offset: number;
+  /** The text next to the placeholder, for a value escaped into the author's '…'. */
+  sides: SqlLiteralSides;
 }
 
 export const isDateVariableFormat = (format: unknown): format is DateVariableFormat =>
@@ -404,6 +407,10 @@ export const replaceVariablePlaceholders = <F extends string = VariableFormat>(
         format: mustacheFormat ?? bracedFormat,
         quoted: text[offset - 1] === "'" && text[offset + match.length] === "'",
         offset,
+        sides: {
+          before: text.slice(Math.max(0, offset - 2), offset),
+          after: text.slice(offset + match.length, offset + match.length + 2),
+        },
       });
       return replacement ?? match;
     },

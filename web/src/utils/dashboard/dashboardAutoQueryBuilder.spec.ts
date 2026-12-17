@@ -1587,7 +1587,9 @@ describe("dashboardAutoQueryBuilder", () => {
 
     it.each([
       ["!=", "\\' OR 1=1 --", "status != '' || chr(92) || ''' OR 1=1 --'"],
-      ["Starts With", "a\\'b", "status LIKE 'a' || chr(92) || chr(92) || '''b%'"],
+      ["Starts With", "a\\'b", "status LIKE 'a' || chr(92) || '''b%'"],
+      ["Starts With", "50\\%", "status LIKE '50\\%%'"],
+      ["Ends With", "C:\\temp", "status LIKE '%C:\\temp'"],
       ["Not Contains", "a''b", "status NOT LIKE '%a''' || '''b%'"],
       ["IN", "a\\'b,c", "status IN ('a' || chr(92) || '''b', 'c')"],
     ])("keeps a quote after a backslash or quote inside the %s value", (operator, value, sql) => {

@@ -17,7 +17,7 @@ import { escapeRegExp } from "lodash-es";
 import { gt } from "@/types/i18n";
 import { CUSTOM_VALUE, SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { splitQuotedString } from "@/utils/zincutils";
-import { escapeSqlLiteral } from "@/utils/queryUtils";
+import { escapeSqlLiteral, escapeSqlLiteralList, type SqlLiteralSides } from "@/utils/queryUtils";
 import {
   promqlEscape,
   promqlStringContextAt,
@@ -518,6 +518,7 @@ const formatSqlValues = (
   isArray: boolean,
   quoted: boolean,
   format: VariableFormat | undefined,
+  sides: SqlLiteralSides,
 ): string => {
   const escaped = values.map((value) => escapeSqlLiteral(value));
   switch (format) {
@@ -530,9 +531,11 @@ const formatSqlValues = (
     case "singlequote":
       return escaped.map((value) => `'${value}'`).join(",");
     default:
-      if (!isArray) return escaped[0];
+      if (!isArray) return escapeSqlLiteral(values[0], sides);
       // '$name' already supplies the outer quotes: '$name' -> 'a', 'b'
-      return quoted ? escaped.join("', '") : escaped.map((value) => `'${value}'`).join(", ");
+      return quoted
+        ? escapeSqlLiteralList(values, sides)
+        : escaped.map((value) => `'${value}'`).join(", ");
   }
 };
 
@@ -585,20 +588,24 @@ export const substituteQueryVariables = (
   }
 
   const text = normalizeVariableSyntax(query);
-  return replaceVariablePlaceholders(text, byName.keys(), ({ name, format, quoted, offset }) => {
-    const variable = byName.get(name);
-    if (!variable || variable.isVariablePartialLoaded === false) return undefined;
-    const resolved = resolveQueryVariableValue(variable);
-    const isArray = Array.isArray(resolved);
-    const rawValues: unknown[] = isArray ? resolved : [resolved];
-    const values = rawValues
-      .filter((value) => value !== null && value !== undefined)
-      .map(stripCustomSuffix);
-    if (!values.length) return undefined;
-    return language === "promql"
-      ? formatPromValues(values, format, variable, promqlStringContextAt(text, offset))
-      : formatSqlValues(values, isArray, quoted, format);
-  });
+  return replaceVariablePlaceholders(
+    text,
+    byName.keys(),
+    ({ name, format, quoted, offset, sides }) => {
+      const variable = byName.get(name);
+      if (!variable || variable.isVariablePartialLoaded === false) return undefined;
+      const resolved = resolveQueryVariableValue(variable);
+      const isArray = Array.isArray(resolved);
+      const rawValues: unknown[] = isArray ? resolved : [resolved];
+      const values = rawValues
+        .filter((value) => value !== null && value !== undefined)
+        .map(stripCustomSuffix);
+      if (!values.length) return undefined;
+      return language === "promql"
+        ? formatPromValues(values, format, variable, promqlStringContextAt(text, offset))
+        : formatSqlValues(values, isArray, quoted, format, sides);
+    },
+  );
 };
 
 const toOptionText = (value: unknown): string | null => {

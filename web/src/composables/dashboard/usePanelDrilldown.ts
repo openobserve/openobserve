@@ -664,20 +664,21 @@ export function usePanelDrilldown({
       if (!variablesByName.has(variable.name)) variablesByName.set(variable.name, variable);
     });
 
-    return replaceVariablePlaceholders(query, variablesByName.keys(), ({ name, format }) => {
+    return replaceVariablePlaceholders(query, variablesByName.keys(), ({ name, format, sides }) => {
       const variable = variablesByName.get(name);
-      const escape = (value: any) => escapeSqlLiteral(String(value));
 
       if (!Array.isArray(variable.value)) {
         const dateText = formatDateVariable(variable, format);
         return dateText !== undefined
-          ? escape(dateText)
+          ? escapeSqlLiteral(String(dateText), sides)
           : variable.value === null
             ? ""
-            : `${escape(variable.value)}`;
+            : escapeSqlLiteral(String(variable.value), sides);
       }
 
-      const singleQuoted = variable.value.map((value: any) => `'${escape(value)}'`).join(",");
+      const singleQuoted = variable.value
+        .map((value: any) => `'${escapeSqlLiteral(String(value))}'`)
+        .join(",");
       switch (format) {
         case "csv":
           return variable.value.join(",");

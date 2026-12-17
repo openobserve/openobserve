@@ -179,38 +179,59 @@ export const escapeSingleQuotes = (value: any) => {
   return value?.replace(/'/g, "''");
 };
 
-const sqlStringBody = (value: string, edges: boolean): string => {
+/** Up to two characters on each side of a value inside its '…' literal: the caller's quotes or the author's text. */
+export interface SqlLiteralSides {
+  before: string;
+  after: string;
+}
+
+const OWN_QUOTES: SqlLiteralSides = { before: "'", after: "'" };
+
+/** The body of a '…' SQL literal the search service and the client parser both read as `value`. Only a backslash or
+ * quote that touches a quote becomes its own `||` piece, since the client parser rejects `LIKE 'a' || 'b'`. */
+export const escapeSqlLiteral = (
+  value: string,
+  { before, after }: SqlLiteralSides = OWN_QUOTES,
+): string => {
   const terms: string[] = [];
   let piece = "";
   const cut = () => {
     if (piece) terms.push(`'${piece.replace(/'/g, "''")}'`);
     piece = "";
   };
-  for (const ch of value) {
-    if (ch === "\\") {
+  const parts = value.match(/\\+|[^\\]/gu) ?? [];
+  for (const [k, part] of parts.entries()) {
+    // The client parser reads `\'` as an escaped quote; a placeholder after the value may start with a quote.
+    const quoteNext = k === parts.length - 1 ? /^['${]/.test(after) : parts[k + 1] === "'";
+    if (part[0] === "\\" && quoteNext) {
       cut();
-      terms.push("chr(92)");
+      terms.push(...Array.from(part, () => "chr(92)"));
       continue;
     }
-    if (ch === "'" && piece.endsWith("'")) cut();
-    piece += ch;
+    // The service's reprint drops a quote that follows a quote or a backslash.
+    if (part === "'" && piece.endsWith("'")) cut();
+    piece += part;
   }
   cut();
-  // Text around a template's placeholder may end or start with `\` or `'`, so an edge quote gets its own piece too.
-  const edge = edges ? /['\\]/ : /\\/;
-  if (!value || edge.test(value[0])) terms.unshift("''");
-  if (value && edge.test(value[value.length - 1])) terms.push("''");
+  if (terms[0] === "chr(92)" || (value.startsWith("'") && /(\\|'')$/.test(before))) {
+    terms.unshift("''");
+  }
+  if (terms.at(-1) === "chr(92)" || (value.endsWith("'") && /^(''|[${])/.test(after))) {
+    terms.push("''");
+  }
   return terms.join(" || ").slice(1, -1);
 };
 
-/** The body of a '…' SQL literal the search service and the client parser both read as `value`: their backslash
- * rules differ, so a backslash is chr(92), and the service's reprint drops a quote after a quote, so it starts a piece. */
-export const escapeSqlLiteral = (value: string): string => sqlStringBody(value, true);
-
-/** escapeSqlLiteral for a whole LIKE pattern: a backslash, LIKE's escape character, is doubled to match
- * itself, and the pattern owns its quotes, so only a backslash at an edge needs a cut. */
-export const escapeLikePattern = (pattern: string): string =>
-  sqlStringBody(pattern.replace(/\\/g, "\\\\"), false);
+/** Values written as `a', 'b` inside the author's '…', where only the first and last touch the author's text. */
+export const escapeSqlLiteralList = (values: string[], sides: SqlLiteralSides): string =>
+  values
+    .map((value, k) =>
+      escapeSqlLiteral(value, {
+        before: k === 0 ? sides.before : "'",
+        after: k === values.length - 1 ? sides.after : "'",
+      }),
+    )
+    .join("', '");
 
 export const splitQuotedString = (input: any) => {
   if (input == null) {

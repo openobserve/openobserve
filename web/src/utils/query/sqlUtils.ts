@@ -1,5 +1,5 @@
 import { splitQuotedString } from "@/utils/zincutils";
-import { escapeLikePattern, escapeSqlLiteral } from "@/utils/queryUtils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 
 const EXPLAIN_HEAD = /^EXPLAIN\s+(?:ANALYZE|VERBOSE|FORMAT|SELECT|WITH)\b/i;
@@ -227,15 +227,15 @@ export const addLabelToSQlQuery = async (
       //   break;
       case "Not Contains":
         operator = "NOT LIKE";
-        value = escapeLikePattern(`%${value}%`);
+        value = escapeSqlLiteral(`%${value}%`);
         break;
       case "Starts With":
         operator = "LIKE";
-        value = escapeLikePattern(`${value}%`);
+        value = escapeSqlLiteral(`${value}%`);
         break;
       case "Ends With":
         operator = "LIKE";
-        value = escapeLikePattern(`%${value}`);
+        value = escapeSqlLiteral(`%${value}`);
         break;
       case "Is Null":
         operator = "IS NULL";
