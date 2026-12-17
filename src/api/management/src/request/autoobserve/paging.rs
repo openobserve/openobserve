@@ -28,7 +28,6 @@ use o2_enterprise::enterprise::autoobserve::{
     api::ApiError, paging_settings, plugins::stream::StreamPager,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use utoipa::ToSchema;
 
 use super::{deployment_disabled, serve};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -38,21 +37,18 @@ pub const UNAVAILABLE_ERROR: &str = "paging_unavailable";
 pub const UNAVAILABLE_MESSAGE: &str = "Paging is turned off for this deployment.";
 const UNKNOWN_TEAM_MESSAGE: &str = "There is no on-call team with this id in this organization.";
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PagingBody {
     pub page_on_stop: bool,
     /// Left out, the stored budget is kept; 0 is refused because `page_on_stop` is the off switch.
     #[serde(default)]
-    #[schema(value_type = Option<u32>, minimum = 1)]
     pub pages_per_day: Option<NonZeroU32>,
     /// Left out, the saved team is kept; `null` or "" clears it.
     #[serde(default, deserialize_with = "present")]
-    #[schema(value_type = Option<String>)]
     pub team_id: Option<Option<String>>,
     /// Unacknowledged pages of one alert in a day before a snooze is proposed; left out, kept.
     #[serde(default)]
-    #[schema(minimum = 2)]
     pub snooze_after_pages: Option<u32>,
 }
 
@@ -68,27 +64,6 @@ struct PagingAnswer {
 /// Fewer than 2 would offer a snooze on an alert's first repeat, before anyone could answer it.
 const MIN_SNOOZE_AFTER_PAGES: u32 = 2;
 
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/autoobserve/settings/paging",
-    context_path = "/api",
-    tag = "AutoObserve",
-    operation_id = "AutoObserveGetPagingSettings",
-    summary = "Read whether AutoObserve pages for this organization",
-    description = "`page_on_stop` says whether a stream that stops sending data opens an incident and pages on-call through the organization's routing rules. It is off until someone turns it on. `pages_per_day` is the organization's page budget: at most that many AutoObserve pages reach a team in any `O2_AUTOOBSERVE_PAGE_BUDGET_WINDOW_HOURS` window; an organization that set none reads `O2_AUTOOBSERVE_PAGES_PER_DAY`. A stop past the budget still opens an incident and gets its analysis, but pages nobody. `available` says whether this deployment lets AutoObserve page at all (`O2_AUTOOBSERVE_PAGING_ENABLED`); while it is false nothing pages, whatever the organization chose. `team_id`, when set, is the on-call team every AutoObserve page goes to, ahead of ownership rules and the default team; other alerts never use it. `team_name` is that team's name; a `team_id` without a `team_name` means the team was deleted, and AutoObserve pages route as if none were set.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
-        (status = 503, description = "The engine is not running on this node", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_paging_settings(Path(org_id): Path<String>) -> Response {
     if let Some(disabled) = deployment_disabled() {
         return disabled;
@@ -101,31 +76,6 @@ pub async fn get_paging_settings(Path(org_id): Path<String>) -> Response {
     .await
 }
 
-#[utoipa::path(
-    put,
-    path = "/v2/{org_id}/autoobserve/settings/paging",
-    context_path = "/api",
-    tag = "AutoObserve",
-    operation_id = "AutoObservePutPagingSettings",
-    summary = "Turn AutoObserve paging on or off for this organization",
-    description = "With `page_on_stop` true, a stream that stops sending data opens an incident and pages on-call: the team in `team_id` when one is set, otherwise an ownership rule on the stream's service, otherwise the organization's default team, otherwise it waits on the unrouted queue. Streams that stop together share one incident and one page. `pages_per_day`, optional and at least 1, caps how many AutoObserve pages reach a team in any `O2_AUTOOBSERVE_PAGE_BUDGET_WINDOW_HOURS` window; left out, the stored value is kept. A stop past it still opens an incident and gets its analysis, but pages nobody. `snooze_after_pages`, optional and at least 2, is how many unacknowledged pages of one alert in a day make AutoObserve propose snoozing it; left out, the stored value is kept. `team_id` sends AutoObserve pages, and no other alert's, to that on-call team; left out, the saved team is kept, and `null` or an empty string clears it. A `team_id` that is not an on-call team of this organization is refused. Needs the permission that changes on-call routing.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = inline(PagingBody), content_type = "application/json"),
-    responses(
-        (status = 200, description = "The setting as stored", content_type = "application/json", body = Object),
-        (status = 400, description = "A query string, an invalid body, or a `team_id` that is not an on-call team of this organization", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
-        (status = 409, description = "Paging is turned off for this deployment: `{error: \"paging_unavailable\", message}`", content_type = "application/json", body = Object),
-        (status = 500, description = "The write failed", content_type = "application/json", body = Object),
-        (status = 503, description = "The engine is not running on this node", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn put_paging_settings(
     Path(org_id): Path<String>,
     RawQuery(query): RawQuery,

@@ -45,7 +45,6 @@ use openobserve_mcp::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::{IntoParams, ToSchema};
 
 use super::{
     capabilities,
@@ -64,8 +63,7 @@ const MESSAGE_MAX_CHARS: usize = 256;
 const SKIP_CHANGED_SINCE: &str = "changed_since";
 const SKIP_RECHECK_FAILED: &str = "recheck_failed";
 
-#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct ActivityQuery {
     /// Microseconds, inclusive.
     pub from: Option<i64>,
@@ -80,14 +78,14 @@ pub struct ActivityQuery {
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActivityPage {
     pub rows: Vec<ActivityRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActivityRow {
     pub id: String,
     pub at: i64,
@@ -148,7 +146,7 @@ impl ActivityRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Target {
     #[serde(rename = "type")]
     pub kind: String,
@@ -159,7 +157,7 @@ pub struct Target {
     pub deleted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Approval {
     /// `approved` | `standing` | `none`.
     pub kind: String,
@@ -176,7 +174,7 @@ pub struct Approval {
     pub grant_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActionResult {
     /// `done` | `failed` | `undone`.
     pub state: String,
@@ -184,7 +182,7 @@ pub struct ActionResult {
     pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Undo {
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -218,7 +216,7 @@ impl Undo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UndoResponse {
     /// The undo's own ledger row.
     pub id: String,
@@ -239,27 +237,6 @@ impl Recorder for LedgerRecorder {
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/activity",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ListAiActivity",
-    summary = "What Autobot changed",
-    description = "Rows of Autobot's action ledger, newest first: every change it made \
-                   through the MCP tools for a member, and what `/confirm` relayed. Org admins \
-                   read the org's rows and may filter by `actor`; other members read their \
-                   own. History starts when this server version was deployed; older changes \
-                   are only in the `_audit` stream.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), ActivityQuery),
-    responses(
-        (status = 200, description = "One page of rows", body = ActivityPage),
-        (status = 400, description = "Malformed cursor", body = Object),
-        (status = 403, description = "Not a member of the organization", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn list_activity(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -287,35 +264,6 @@ pub async fn list_activity(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/activity/{id}/undo",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "UndoAiAction",
-    summary = "Undo one change Autobot made",
-    description = "The member it was made for, or an org admin, within 24 h. A delete is \
-                   re-created from the stored copy, an update reverted to it, a create \
-                   deleted, an alert's quick mute cancelled. The reverse call runs as the caller through the same permission \
-                   check as any API call, so a caller who lost access is refused (403). If \
-                   the object changed after the action the undo is refused with 409 \
-                   `changed_since`, and nothing is overwritten. The undo is a new ledger row; \
-                   the original is marked undone.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Activity row id"),
-    ),
-    responses(
-        (status = 200, description = "Undone", body = UndoResponse),
-        (status = 400, description = "This action cannot be undone (`reason`)", body = Object),
-        (status = 403, description = "The caller may not make the reverse change", body = Object),
-        (status = 404, description = "No such row visible to the caller", body = Object),
-        (status = 409, description = "Already undone, or `changed_since` with `changed_by` and `at`", body = Object),
-        (status = 410, description = "The undo window passed (`undo_expired`)", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn undo_action(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,

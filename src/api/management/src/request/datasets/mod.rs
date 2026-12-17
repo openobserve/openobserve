@@ -186,7 +186,7 @@ pub async fn list_datasets(
     .await
     {
         Ok(list) => list,
-        Err(err) => return MetaHttpResponse::forbidden(err.to_string()),
+        Err(err) => return openobserve_core::authz::unavailable::list_error_response(&err),
     };
     match datasets::list(&org_id).await {
         Ok(datasets) => {
@@ -643,7 +643,7 @@ pub async fn push_annotation_queue_item_to_dataset(
     .await
     {
         Ok(list) => list,
-        Err(err) => return MetaHttpResponse::forbidden(err.to_string()),
+        Err(err) => return openobserve_core::authz::unavailable::list_error_response(&err),
     };
     if !is_ofga_object_visible(
         &org_id,

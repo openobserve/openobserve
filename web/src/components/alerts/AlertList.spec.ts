@@ -88,8 +88,17 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
     },
   });
 });
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { listSaved: vi.fn() } });
+});
 
+import { justAddedAlerts, markJustAdded } from "@/utils/alerts/justAddedAlerts";
 import AlertList from "@/components/alerts/AlertList.vue";
+import AlertListAutoResolveAction from "@/components/alerts/AlertListAutoResolveAction.vue";
+import AutoResolveService from "@/services/autoresolve";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
@@ -267,9 +276,24 @@ async function mountAlertList({ renderTable = true, realFolders = false, keepRou
         ODrawer: ODrawerStub,
         ConfirmDialog: {
           name: "ConfirmDialog",
-          props: ["modelValue", "title", "message", "messageKeypath", "messageName", "okVariant"],
+          props: [
+            "modelValue",
+            "title",
+            "message",
+            "messageKeypath",
+            "messageName",
+            "warningMessage",
+            "okVariant",
+          ],
           emits: ["update:ok", "update:cancel", "update:modelValue"],
           template: '<div class="confirm-dialog-stub" :data-open="modelValue"></div>',
+        },
+        AlertAutoResolveDrawer: {
+          name: "AlertAutoResolveDrawer",
+          props: ["open", "alert", "canAct"],
+          emits: ["update:open"],
+          template:
+            '<div data-test="alert-autoresolve-drawer-stub" :data-open="open" :data-alert="alert.id"></div>',
         },
         // Real reka-ui toggle groups slow every mount, and this file mounts 70 times — enough to push borderline tests past their timeouts.
         OToggleGroup: {
@@ -967,7 +991,7 @@ describe("AlertList - row actions", () => {
       .filter((tip) =>
         [
           i18n.global.t("alerts.pause"),
-          i18n.global.t("alerts.start"),
+          i18n.global.t("alerts.resume"),
           i18n.global.t("alerts.edit"),
           i18n.global.t("alerts.clone"),
         ].includes(tip.props("content")),
@@ -1511,6 +1535,33 @@ describe("AlertList - router query behaviors", () => {
     expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", "team-b");
   });
 
+  it("the editor fetches the alert with no folder when its Edit link names none, as /alerts/edit/<id> does", async () => {
+    // The sidebar's folder is not the alert's, and a grant on the alert's folder alone could be refused for it.
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a7" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", undefined);
+  });
+
+  it("an edit link without a folder opens the alert in its own folder, in a fresh form", async () => {
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    await wrapper.vm.handleActionQuery("add");
+    await flushPromises();
+    const form = () => wrapper.find("add-alert-stub");
+    const addForm = form().element;
+    (alertsSvc.get_by_alert_id as any).mockResolvedValue({
+      data: { ...alertsDB[0], id: "a8", folder_id: "team-c" },
+    });
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a8" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(wrapper.vm.editFolderId).toBe("team-c");
+    expect(form().element).not.toBe(addForm);
+  });
+
   // The editor opens an alert from its detail cache (getAlertById), and a save
   // reaches the list through update:list → refreshList.
   it("refreshList marks cached alert copies stale so reopening the editor shows the save", async () => {
@@ -1547,6 +1598,26 @@ describe("AlertList - pagination restoration", () => {
     expect(wrapper.vm.oTableRef.table.getState().pagination.pageIndex).toBe(2);
   });
 
+  it("a save hand-off opens on the saved alert's page and marks its row", async () => {
+    (store.state as any).organizationData.allAlertsListByFolderId = {};
+    alertsDB = Array.from({ length: 15 }, (_, i) => makeAlert(i + 1));
+    Object.assign(useListViewState("alerts", {}), { perPage: 5, currentPage: 1 });
+    router.currentRoute.value.query = { state: ALERT_LIST_ALL_STATES, saved: "alert-12" };
+    const replace = vi.spyOn(router, "replace");
+    const wrapper: any = await mountAlertList({ keepRoute: true });
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+
+    const table = wrapper.vm.oTableRef.table;
+    const rows = table.getPrePaginationRowModel().rows;
+    const at = rows.findIndex((r: any) => r.original.alert_id === "alert-12");
+    expect(table.getState().pagination.pageIndex).toBe(Math.floor(at / 5));
+    expect(wrapper.vm.landedRowIndex).toBe(rows[at].index);
+    expect(replace).toHaveBeenCalledWith({ query: { state: ALERT_LIST_ALL_STATES } });
+    replace.mockRestore();
+  });
+
   it("resets the persisted page on a folder switch so it is not restored onto the new folder", async () => {
     (store.state as any).organizationData.allAlertsListByFolderId = {};
     alertsDB = Array.from({ length: 15 }, (_, i) => makeAlert(i + 1));
@@ -1580,6 +1651,10 @@ describe("AlertList - row actions keep the view", () => {
     wrapper.find(`[data-test="alert-list-${name}-pause-start-alert"]`);
   const errorToasts = () =>
     (toast as any).mock.calls.filter(([opts]: any[]) => opts?.variant === "error");
+  const successToasts = () =>
+    (toast as any).mock.calls
+      .map(([opts]: any[]) => opts)
+      .filter((opts: any) => opts?.variant === "success");
 
   // 25 active alerts, five a page, opened on page 2 under the Active tile.
   const mountOnPageTwo = async (stateFilter: string | null = "active") => {
@@ -1626,56 +1701,51 @@ describe("AlertList - row actions keep the view", () => {
     expect(wrapper.vm.selectedAlertIds).toEqual(["alert-7"]);
     expect(toggleBtn(wrapper, "Alert 6").attributes("aria-busy")).toBeUndefined();
     expect(toggleBtn(wrapper, "Alert 6").attributes("data-row-action")).toBe("resume");
-    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
   });
 
-  it("announces a row leaving the filter once, politely, with no toast", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const wrapper = await mountOnPageTwo();
+  it.each([
+    ["active", false, "Alert 6 paused. No longer matches filter"],
+    ["paused", true, "Alert 6 resumed. No longer matches filter"],
+    [null, false, "Alert 6 paused"],
+  ])(
+    "confirms one row's write once, in a toast with Undo (filter %s)",
+    async (filter, enabled, message) => {
+      const wrapper = await mountOnPageTwo(enabled ? "active" : filter);
+      if (enabled) {
+        await toggleBtn(wrapper, "Alert 6").trigger("click");
+        await flushPromises();
+        wrapper.vm.stateFilters = [filter];
+        await flushPromises();
+      }
       vi.mocked(announcePolite).mockClear();
       (toast as any).mockClear();
 
       await toggleBtn(wrapper, "Alert 6").trigger("click");
       await flushPromises();
-      vi.advanceTimersByTime(100);
+      expect(successToasts()).toEqual([
+        expect.objectContaining({ message, action: expect.objectContaining({ label: "Undo" }) }),
+      ]);
+      expect(announcePolite).not.toHaveBeenCalled();
+    },
+  );
 
-      expect(announcePolite).toHaveBeenCalledTimes(1);
-      expect(announcePolite).toHaveBeenCalledWith("Alert 6 paused. No longer matches filter");
-      expect(document.querySelector('[data-test="region-announcer"]')?.textContent).toBe(
-        "Alert 6 paused. No longer matches filter",
-      );
-      expect(
-        document.querySelector('[data-test="region-announcer"]')?.getAttribute("aria-live"),
-      ).toBe("polite");
-      expect(toast).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("names the resume when a resumed row leaves the Paused tile", async () => {
-    const wrapper = await mountOnPageTwo();
-    await toggleBtn(wrapper, "Alert 6").trigger("click");
-    await flushPromises();
-    wrapper.vm.stateFilters = ["paused"];
-    await flushPromises();
-    vi.mocked(announcePolite).mockClear();
-    alertsSvc.toggle_state_by_alert_id.mockResolvedValueOnce({ data: { enabled: true } });
-
-    await toggleBtn(wrapper, "Alert 6").trigger("click");
-    await flushPromises();
-    expect(announcePolite).toHaveBeenCalledTimes(1);
-    expect(announcePolite).toHaveBeenCalledWith("Alert 6 resumed. No longer matches filter");
-  });
-
-  it("says nothing when the toggled row still matches the filter", async () => {
+  it("Undo writes the previous state back and offers no second Undo", async () => {
     const wrapper = await mountOnPageTwo(null);
-    vi.mocked(announcePolite).mockClear();
+    expect(toggleBtn(wrapper, "Alert 6").attributes("aria-label")).toBeTruthy();
     await toggleBtn(wrapper, "Alert 6").trigger("click");
     await flushPromises();
-    expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(false);
-    expect(announcePolite).not.toHaveBeenCalled();
+    const undo = successToasts()[0].action.handler;
+    (toast as any).mockClear();
+    alertsSvc.toggle_state_by_alert_id.mockClear();
+
+    undo();
+    await flushPromises();
+    expect(alertsSvc.toggle_state_by_alert_id.mock.calls.map((c: any[]) => c.slice(1, 3))).toEqual([
+      ["alert-6", true],
+    ]);
+    expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
+    expect(successToasts()).toEqual([expect.objectContaining({ message: "Alert 6 resumed" })]);
+    expect(successToasts()[0].action).toBeUndefined();
   });
 
   it("announces a bulk write once, naming one row and counting many", async () => {
@@ -2586,6 +2656,9 @@ describe("AlertList - filters from the Overview links", () => {
       wrapper.vm.stateFilters = [];
       await flushPromises();
       expect(wrapper.find('[data-test="alert-list-status-unavailable"]').exists()).toBe(true);
+      // An unread state is unknown, so the row must not claim the alert never ran.
+      expect(wrapper.find('[data-test="alert-list-Alert 93-update-alert"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="alert-list-Alert 93-last-outcome"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
 
       // A search that empties a folder holding alerts is a filtered list, not a first run.
@@ -3236,6 +3309,10 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
       const add = wrapper.find('[data-test="alert-list-add-alert-btn"]');
       expect(add.attributes("disabled")).toBeDefined();
       expect(wrapper.find('[data-test="alert-list-add-anomaly-lock"]').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+      await flushPromises();
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
     });
 
     it("locks editing anomaly rows but not scheduled ones", async () => {
@@ -3748,6 +3825,25 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       expect(
         wrapper.find('[data-test="alerts-composite-reference-parent-parent-1"]').exists(),
       ).toBe(true);
+    });
+
+    it("drops the alerts a 503 bulk delete reports as already deleted", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      wrapper.vm.filteredResults[0].selected = true;
+      wrapper.vm.filteredResults[1].selected = true;
+      await wrapper.vm.$nextTick();
+      const [deleted, kept] = wrapper.vm.selectedAlerts.map((alert: AlertV2) => alert.alert_id);
+      alertsSvc.bulkDelete.mockRejectedValueOnce({
+        response: { status: 503, data: { successful: [deleted] } },
+      });
+
+      await wrapper.vm.bulkDeleteAlerts();
+      await flushPromises();
+
+      const ids = wrapper.vm.filteredResults.map((alert: AlertV2) => alert.alert_id);
+      expect(ids).not.toContain(deleted);
+      expect(ids).toContain(kept);
     });
   }, 15000);
 
@@ -4725,20 +4821,6 @@ describe("AlertList - first run and the alert library", () => {
       .findAllComponents({ name: "OEmptyState" })
       .find((c: any) => c.props("preset") === "no-alerts");
 
-  it("puts an Alert library button in the header that opens the library", async () => {
-    const wrapper: any = await mountList();
-    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
-
-    const button = wrapper.find('[data-test="alert-list-alert-library-btn"]');
-    expect(button.text()).toContain("Alert library");
-    await button.trigger("click");
-
-    expect(push).toHaveBeenCalledWith({
-      name: "alertLibrary",
-      query: { org_identifier: store.state.selectedOrganization.identifier },
-    });
-  });
-
   it("shows the first-run empty state at block size with New alert, Alert library and Import", async () => {
     const wrapper = await mountEmpty();
     const state = emptyState(wrapper);
@@ -4778,17 +4860,53 @@ describe("AlertList - first run and the alert library", () => {
     ]);
   });
 
-  it("starts a new alert from the empty state, as the header's New alert does", async () => {
+  it("opens the starter from the empty state's New alert, as the header's does", async () => {
     const wrapper = await mountEmpty();
     const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
     await wrapper.find('[data-test="alert-list-empty-new-alert"]').trigger("click");
     await flushPromises();
-    expect(push).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "alertList",
-        query: expect.objectContaining({ action: "add" }),
-      }),
-    );
+    expect(push).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-test="create-starter-menu"]')).not.toBeNull();
+    wrapper.unmount();
+  });
+
+  it("The form in New alert's menu opens the add-alert form the way New alert did before", async () => {
+    const wrapper = await mountList();
+    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    await wrapper.find('[data-test="alert-list-add-alert-btn"]').trigger("click");
+    await flushPromises();
+    document.body.querySelector<HTMLElement>('[data-test="create-starter-use-form"]')!.click();
+    await flushPromises();
+    expect(push).toHaveBeenCalledWith({
+      name: "alertList",
+      query: {
+        ...wrapper.vm.router.currentRoute.value.query,
+        action: "add",
+        org_identifier: store.state.selectedOrganization.identifier,
+        folder: "default",
+        alert_type: wrapper.vm.activeTab,
+      },
+    });
+    wrapper.unmount();
+  });
+
+  it("lands a starter's new alerts in their folder and marks only their rows", async () => {
+    const wrapper = await mountList();
+    vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    const name = alertsDB[1].name;
+    markJustAdded({ folderId: "default", names: [name] });
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await flushPromises();
+    const marked = wrapper
+      .findAll('[data-test="alert-list-table"] tbody tr')
+      .filter((tr: any) => tr.classes().includes("outline-accent"));
+    expect([marked.length, marked[0]?.text().includes(name), justAddedAlerts.value]).toEqual([
+      1,
+      true,
+      null,
+    ]);
+    wrapper.unmount();
   });
 
   it("opens the library from the empty state", async () => {
@@ -4832,7 +4950,7 @@ describe("AlertList - first run and the alert library", () => {
     expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(2);
     expect(stepDone(wrapper)).toEqual([true, false, false]);
     expect(setupSteps(wrapper).text()).toContain(
-      "Optional. The alert still runs and records its history, but no destination is notified.",
+      i18n.global.t("alerts.alertSettings.noDestinationNote"),
     );
 
     const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
@@ -5271,15 +5389,223 @@ describe("AlertList - first run and the alert library", () => {
       },
     );
 
-    it("opens the editor from the New alert shortcut, with no toast, once a template exists", async () => {
+    it("opens the starter from the New alert shortcut, with no toast, once a template exists", async () => {
       const wrapper = await mountList();
-      const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+      const openStarter = vi.spyOn(wrapper.vm.alertStarterRef, "openStarter");
       vi.mocked(toast).mockClear();
 
       await pressNewAlertShortcut();
 
-      expect(addAlertPushes(push)).toHaveLength(1);
+      expect(openStarter).toHaveBeenCalledTimes(1);
       expect(toast).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("AlertList - AutoResolve", () => {
+  const autoresolveSvc = vi.mocked(AutoResolveService);
+  const SCHEDULED = "Scheduled Alert A";
+  const REAL_TIME = "RealTime Alert B";
+  const DRAWER = '[data-test="alert-autoresolve-drawer-stub"]';
+  const wrench = (name: string) => `[data-test="alert-list-${name}-autoresolve"]`;
+  const chip = (name: string) => `[data-test="alert-list-${name}-autoresolve-chip"]`;
+  const zoConfig = store.state.zoConfig as Record<string, unknown>;
+  let before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+
+  const onAlert1 = (id: string, name: string) =>
+    autoresolveSaved({
+      id,
+      name,
+      triggers: [autoresolveSavedTrigger({ id: `t-${id}`, alert_id: "alert-1" })],
+    });
+  const SAVED = [
+    onAlert1("s1", "Restart payments pods"),
+    onAlert1("s2", "Page the payments lead"),
+    autoresolveSaved({ id: "s3", name: "Starts from no alert" }),
+  ];
+
+  const mountList = async (saved: unknown = SAVED) => {
+    if (saved instanceof Error) autoresolveSvc.listSaved.mockRejectedValue(saved);
+    else autoresolveSvc.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    return wrapper;
+  };
+  const refused = (status: number) => Object.assign(new Error("refused"), { response: { status } });
+
+  beforeEach(() => {
+    before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+    config.isEnterprise = "true";
+    zoConfig.autoresolve_enabled = true;
+    queryClient.clear();
+  });
+
+  afterEach(() => {
+    config.isEnterprise = before.isEnterprise;
+    for (const key of Object.keys(zoConfig)) if (!(key in before.zoConfig)) delete zoConfig[key];
+    Object.assign(zoConfig, before.zoConfig);
+    queryClient.clear();
+  });
+
+  it("counts the AutoResolves of each alert from one read of the saved list", async () => {
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved.mock.calls).toEqual([["default", undefined, true]]);
+    expect(wrapper.find(chip(SCHEDULED)).text()).toBe("2");
+    expect(wrapper.find(chip(SCHEDULED)).attributes("aria-label")).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead",
+    );
+    expect(wrapper.find(chip("Scheduled Alert C")).exists()).toBe(false);
+    expect(wrapper.find(chip(REAL_TIME)).exists()).toBe(false);
+  });
+
+  it.each([
+    ["an OSS build", "false", true],
+    ["autoresolve_enabled is off", "true", false],
+  ])("draws no wrench and no chip, and reads nothing, when %s", async (_case, ent, flag) => {
+    config.isEnterprise = ent;
+    zoConfig.autoresolve_enabled = flag;
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved).not.toHaveBeenCalled();
+    expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(true);
+  });
+
+  it.each([403, 404])(
+    "draws nothing of AutoResolve when the read is refused with %i",
+    async (status) => {
+      const wrapper = await mountList(refused(status));
+
+      expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(
+        true,
+      );
+      expect(wrapper.find(DRAWER).exists()).toBe(false);
+    },
+  );
+
+  it("keeps the wrench, without chips, when the read fails for another reason", async () => {
+    const wrapper = await mountList(refused(500));
+
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench sits in each row's actions and is disabled on a real-time row, with the reason", async () => {
+    const wrapper = await mountList();
+
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("aria-label")).toBe("AutoResolve");
+    expect(wrapper.find(wrench(REAL_TIME)).attributes("disabled")).toBeDefined();
+    const action = wrapper
+      .findAllComponents(AlertListAutoResolveAction)
+      .find((candidate) => candidate.props("name") === REAL_TIME);
+    expect(action?.findComponent(OTooltip).props("content")).toBe(
+      "AutoResolve starts from scheduled alerts.",
+    );
+  });
+
+  it.each([
+    ["an anomaly row", { type: "anomaly", is_real_time: "anomaly" }],
+    ["a composite row", { alert_type: "Composite", is_real_time: "composite" }],
+  ])("the wrench is disabled on %s", async (_case, fields) => {
+    const wrapper = await mountList();
+    const row = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "x-1",
+      uuid: "x-1",
+      name: "Other",
+      ...fields,
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, row];
+    await flushPromises();
+
+    expect(wrapper.find(wrench("Other")).attributes("disabled")).toBeDefined();
+  });
+
+  it("the wrench is disabled exactly when the row's Edit is", async () => {
+    zoConfig.build_type = "enterprise";
+    zoConfig.anomaly_detection_enabled = true;
+    zoConfig.features = { anomaly_detection: "locked" };
+    const wrapper = await mountList();
+    const slo = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "slo-1",
+      uuid: "slo-1",
+      name: "SLO burn",
+      type: "slo",
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, slo];
+    await flushPromises();
+    const edit = (name: string) => wrapper.find(`[data-test="alert-list-${name}-update-alert"]`);
+
+    expect(edit("SLO burn").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(wrench("SLO burn")).attributes("disabled")).toBeDefined();
+    expect(edit(SCHEDULED).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench opens the drawer for that row's alert", async () => {
+    const wrapper = await mountList();
+    expect(wrapper.find(DRAWER).exists()).toBe(false);
+
+    await wrapper.find(wrench("Scheduled Alert C")).trigger("click");
+
+    const drawer = wrapper.findComponent({ name: "AlertAutoResolveDrawer" });
+    expect(drawer.props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-3", name: "Scheduled Alert C", unsupported: false },
+      canAct: true,
+    });
+
+    drawer.vm.$emit("update:open", false);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props("open")).toBe(false);
+  });
+
+  it("the count chip opens the same drawer", async () => {
+    const wrapper = await mountList();
+
+    await wrapper.find(chip(SCHEDULED)).trigger("click");
+
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-1", name: SCHEDULED },
+    });
+  });
+
+  it("the delete dialog names the AutoResolves that start from the alert", async () => {
+    const wrapper = await mountList();
+    const warning = () =>
+      wrapper
+        .findAllComponents({ name: "ConfirmDialog" })
+        .find((dialog) => dialog.props("messageKeypath") === "alerts.deleteAlertMessage")
+        ?.props("warningMessage");
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[0] });
+    expect(warning()).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
+    );
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[2] });
+    expect(warning()).toBeUndefined();
+  });
+
+  it("the clone dialog says AutoResolves are not copied, only when the source has any", async () => {
+    const wrapper = await mountList();
+    const note = '[data-test="to-be-clone-autoresolve-note"]';
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[2]);
+    await flushPromises();
+    expect(wrapper.find(note).exists()).toBe(false);
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[0]);
+    await flushPromises();
+    expect(wrapper.find(note).text()).toBe(
+      "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
+    );
   });
 });

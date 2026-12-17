@@ -25,25 +25,6 @@ use axum::{
 
 const NOT_ENABLED: &str = "AI chat is only available in enterprise version";
 
-/// HandoffSummaryAiChat
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/handoff_summary",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "HandoffSummaryAiChat",
-    summary = "Summarise one of your AI conversations as a prompt for a coding agent",
-    description = "Enterprise only: this build answers `403` with `code: not_enabled`.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID"),
-    ),
-    responses(
-        (status = 403, description = "The assistant is not part of this build (`code: not_enabled`)", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn handoff_summary(Path((_org_id, _session_id)): Path<(String, String)>) -> Response {
     not_enabled()
 }

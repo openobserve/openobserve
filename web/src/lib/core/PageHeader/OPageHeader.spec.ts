@@ -21,12 +21,17 @@ import i18n from "@/locales";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import { providePageHeaderStatus } from "@/lib/core/PageHeader/pageHeaderStatus";
 import { raw } from "@/types/i18n";
+import {
+  PAGE_LAYOUT_SIDEBAR_KEY,
+  type PageLayoutSidebarContext,
+} from "@/lib/core/PageLayout/pageLayoutSidebar";
 import OAccessHeaderChip from "@/components/access/OAccessHeaderChip.vue";
 import { viewDenial } from "@/composables/useAccessStore";
 
 const lgUp = ref(true);
+const mobile = ref(false);
 vi.mock("@/composables/useBreakpoint", () => ({
-  default: () => ({ isMobile: computed(() => false), lgUp: computed(() => lgUp.value) }),
+  default: () => ({ isMobile: computed(() => mobile.value), lgUp: computed(() => lgUp.value) }),
 }));
 
 const entries = shallowRef([viewDenial("templates", "list", ["GET /api/default/templates"])]);
@@ -165,6 +170,57 @@ describe("OPageHeader with a status", () => {
     header.unmount();
   });
 
+  it("keeps a short fixed title whole with content, so the trail shrinks instead", () => {
+    const header = mount(OPageHeader, {
+      props: { title: raw("Session detail"), titleMinWidth: "content" },
+      global: { plugins: [i18n, createRouter({ history: createMemoryHistory(), routes: [] })] },
+    });
+    const className = header.find("h1").element.closest(".flex-col")!.className;
+    expect(className).toContain("shrink-0");
+    expect(className).not.toContain("min-w-40");
+    header.unmount();
+  });
+
+  const trailBlock = (props: Record<string, unknown>) => {
+    const header = mount(OPageHeader, {
+      props: { title: raw("Session detail"), titleMinWidth: true, ...props },
+      slots: { "title-trail": "<span data-test='trail'>id</span>" },
+      global: { plugins: [i18n, createRouter({ history: createMemoryHistory(), routes: [] })] },
+    });
+    const className = header.find('[data-test="trail"]').element.parentElement!.className;
+    header.unmount();
+    return className;
+  };
+
+  it("gives the title and its trail 24rem in a wrapping row when asked, so the actions wrap below", () => {
+    const className = trailBlock({ trailMinWidth: true });
+    expect(className).toContain("md:@max-4xl/page:min-w-96");
+    expect(className).toContain("md:max-lg:min-w-96");
+    expect(className).not.toContain("md:@max-4xl/page:min-w-40");
+  });
+
+  it("puts the actions on their own line below xl only when asked", () => {
+    const header = (props: Record<string, unknown>) =>
+      mount(OPageHeader, {
+        props: { title: raw("Trace"), ...props },
+        slots: { actions: "<button data-test='act'>Go</button>" },
+        global: { plugins: [i18n, createRouter({ history: createMemoryHistory(), routes: [] })] },
+      });
+    const wrapped = header({ wrapBelowXl: true });
+    expect(wrapped.find("header").classes()).toContain("max-xl:flex-wrap");
+    expect(wrapped.find("h1").element.closest(".flex-1")!.className).toContain("max-xl:basis-full");
+    wrapped.unmount();
+    const plain = header({});
+    expect(plain.html()).not.toContain("max-xl:");
+    plain.unmount();
+  });
+
+  it("keeps a floored title's 10rem row floor unless the trail floor is asked for", () => {
+    const className = trailBlock({});
+    expect(className).toContain("md:@max-4xl/page:min-w-40");
+    expect(className).not.toContain("min-w-96");
+  });
+
   it("keeps the title's own floor when no status is shown", async () => {
     await mountHeader(false, false);
     expect(wrapper!.html()).toContain("md:max-lg:min-w-32");
@@ -211,5 +267,66 @@ describe("OPageHeader with the access chip", () => {
     expect(announcer().textContent).toBe(before.text);
     expect(changes).toHaveLength(0);
     expect(card()).not.toBeNull();
+  });
+});
+
+describe("OPageHeader phone sidebar triggers", () => {
+  afterEach(() => {
+    mobile.value = false;
+  });
+
+  const sidebar = (nav: boolean, parent: PageLayoutSidebarContext | null = null) => ({
+    owner: ref<symbol | null>(null),
+    open: vi.fn(),
+    nav,
+    parent,
+  });
+
+  const mountInside = (context: PageLayoutSidebarContext) =>
+    mount(OPageHeader, {
+      props: { title: raw("Prompts") },
+      global: { plugins: [i18n], provide: { [PAGE_LAYOUT_SIDEBAR_KEY]: context } },
+    });
+
+  it("opens a module nav from a chevron beside the title, with no hamburger", async () => {
+    mobile.value = true;
+    const nav = sidebar(true);
+    const w = mountInside(nav);
+    await flushPromises();
+
+    expect(w.find('[data-test="o-page-layout-mobile-sidebar-btn"]').exists()).toBe(false);
+    await w.find('[data-test="o-page-layout-mobile-nav-btn"]').trigger("click");
+    expect(nav.open).toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("claims every sidebar up the chain, giving the page panel the hamburger and the module nav the chevron", async () => {
+    mobile.value = true;
+    const nav = sidebar(true);
+    const panel = sidebar(false, nav);
+    const w = mountInside(panel);
+    await flushPromises();
+
+    const hamburger = w.find('[data-test="o-page-layout-mobile-sidebar-btn"]');
+    const chevron = w.find('[data-test="o-page-layout-mobile-nav-btn"]');
+    expect(hamburger.attributes("aria-label")).toBe("Side panel");
+    expect(chevron.attributes("aria-label")).toBe("Show sections");
+    await hamburger.trigger("click");
+    await chevron.trigger("click");
+    expect(panel.open).toHaveBeenCalledTimes(1);
+    expect(nav.open).toHaveBeenCalledTimes(1);
+
+    w.unmount();
+    expect(nav.owner.value).toBeNull();
+    expect(panel.owner.value).toBeNull();
+  });
+
+  it("shows neither trigger above the phone breakpoint", async () => {
+    const w = mountInside(sidebar(false, sidebar(true)));
+    await flushPromises();
+
+    expect(w.find('[data-test="o-page-layout-mobile-sidebar-btn"]').exists()).toBe(false);
+    expect(w.find('[data-test="o-page-layout-mobile-nav-btn"]').exists()).toBe(false);
+    w.unmount();
   });
 });

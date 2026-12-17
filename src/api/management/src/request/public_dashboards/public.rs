@@ -39,12 +39,15 @@ use infra::table::{
     entity::{public_dashboard_org_settings::Model as OrgSettings, public_dashboards::Model},
     public_dashboards as table,
 };
-use openobserve_core::public_dashboards::{
-    self as core_pd, ENGINE, access,
-    flight::FLIGHTS,
-    formula,
-    materialize::{self, MIN_RETRY_SECS, ReadRequest, Served},
-    store,
+use openobserve_core::{
+    authz::unavailable::AUTHZ_HEADER,
+    public_dashboards::{
+        self as core_pd, ENGINE, access,
+        flight::FLIGHTS,
+        formula,
+        materialize::{self, MIN_RETRY_SECS, ReadRequest, Served},
+        store,
+    },
 };
 use sea_orm::ConnectionTrait;
 use serde::Deserialize;
@@ -346,9 +349,13 @@ fn respond(pd: &Model, served: Served, now: i64) -> Response {
             };
             not_ready(StatusCode::SERVICE_UNAVAILABLE, body, secs.max(1))
         }
-        Served::Unavailable { retry_after } => {
+        Served::Unavailable { retry_after, authz } => {
             let mut resp = unavailable();
             set_header(&mut resp, header::RETRY_AFTER, &retry_after.to_string());
+            if authz {
+                let name = header::HeaderName::from_static(AUTHZ_HEADER);
+                set_header(&mut resp, name, "unavailable");
+            }
             resp
         }
         Served::Gone | Served::NotModified { .. } => unavailable(),
@@ -977,9 +984,36 @@ mod tests {
         let resp = respond(&pd, cooldown, 0);
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(resp.headers()[header::RETRY_AFTER], "91");
-        let resp = respond(&pd, Served::Unavailable { retry_after: 6 }, 0);
+        let resp = respond(
+            &pd,
+            Served::Unavailable {
+                retry_after: 6,
+                authz: false,
+            },
+            0,
+        );
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(resp.headers()[header::RETRY_AFTER], "6");
+        assert!(resp.headers().get(AUTHZ_HEADER).is_none());
+    }
+
+    #[test]
+    fn only_an_authz_outage_at_the_deadline_check_is_labelled() {
+        let pd = Model {
+            slug: config::ider::ksuid(),
+            ..link()
+        };
+        let served = |authz| Served::Unavailable {
+            retry_after: 60,
+            authz,
+        };
+        let resp = respond(&pd, served(true), 0);
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
+        assert_eq!(resp.headers()[AUTHZ_HEADER], "unavailable");
+        let resp = respond(&pd, served(false), 0);
+        assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
+        assert!(resp.headers().get(AUTHZ_HEADER).is_none());
     }
 
     async fn sqlite() -> sea_orm::DatabaseConnection {

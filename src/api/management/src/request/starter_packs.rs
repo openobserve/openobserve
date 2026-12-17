@@ -23,7 +23,7 @@ use {
 };
 
 #[cfg(feature = "enterprise")]
-#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Serialize)]
 pub struct StarterPackCatalog {
     pub catalog_version: String,
     pub source: CatalogSource,
@@ -31,7 +31,7 @@ pub struct StarterPackCatalog {
 }
 
 #[cfg(feature = "enterprise")]
-#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CatalogSource {
     Remote,
@@ -39,26 +39,6 @@ pub enum CatalogSource {
 }
 
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/starter_packs/catalog",
-    context_path = "/api",
-    tag = "Starter Packs",
-    operation_id = "GetStarterPacksCatalog",
-    summary = "Get the Starter Packs catalog",
-    description = "Returns the packs offered on the Starter Packs page. `source` is `seed` until the server has downloaded the published catalog.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = StarterPackCatalog),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Starter Packs", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_catalog(_org_id: Path<String>) -> Response {
     let catalog = STARTER_PACKS_DEFAULTS.get();
     let body = StarterPackCatalog {
@@ -78,26 +58,6 @@ pub async fn get_catalog(_org_id: Path<String>) -> Response {
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/starter_packs/catalog",
-    context_path = "/api",
-    tag = "Starter Packs",
-    operation_id = "GetStarterPacksCatalog",
-    summary = "Get the Starter Packs catalog",
-    description = "Starter Packs are an Enterprise feature; this build always answers 403.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 403, description = "Forbidden - Enterprise feature"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Starter Packs", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_catalog(_org_id: Path<String>) -> Response {
     axum::response::Response::builder()
         .status(axum::http::StatusCode::FORBIDDEN)

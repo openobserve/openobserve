@@ -26,7 +26,8 @@ use common::meta::{
 #[cfg(feature = "enterprise")]
 use config::meta::stream::{PatternAssociation, UpdateSettingsWrapper};
 use config::{
-    META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config, is_local_disk_storage,
+    ALL_VALUES_COL_NAME, META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config,
+    is_local_disk_storage,
     meta::{
         promql,
         promql::get_metadata_from_schema as get_prom_metadata_from_schema,
@@ -539,10 +540,13 @@ pub async fn update_stream_settings(
     ) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
-    if let Some(v) = new_settings.index_original_data {
-        settings.index_original_data = v;
-    }
+    // `_all_values` is a derived FTS field, so turning it on is an FTS add
     if let Some(v) = new_settings.index_all_values {
+        if v && !settings.index_all_values {
+            settings
+                .index_fields_updated_at
+                .insert(ALL_VALUES_COL_NAME.to_string(), now_micros());
+        }
         settings.index_all_values = v;
     }
     if let Some(v) = new_settings.enable_log_patterns_extraction {
@@ -1678,7 +1682,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_delete_fields_allows_uds_columns_when_feature_disabled() {
-        // _original is only reserved when store_original_data/index_original_data is set
+        // _original is only reserved when store_original_data is set
         let result = delete_fields(
             "org1",
             "stream1",

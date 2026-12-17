@@ -98,22 +98,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
     ),
     ("ent", "POST", "/api/license/refresh", "200", JSON, "object"),
     (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "image/png",
-        "binary",
-    ),
-    (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "application/zip",
-        "binary",
-    ),
-    (
         "ent",
         "PUT",
         "/api/{org_id}/query_manager/cancel",
@@ -298,94 +282,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
         "object",
     ),
     ("ent", "PUT", "/api/{org_id}/storage", "201", JSON, "object"),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billing_group/invites",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billing_group/members",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/azure-marketplace/link-subscription",
-        "201",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "302",
-        "text/html",
-        "string",
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/invites",
-        "200",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/unsubscribe",
-        "200",
-        "text/plain",
-        "string",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/invites",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "cloud",
-        "DELETE",
-        "/api/{org_id}/invites/{token}",
-        "200",
-        JSON,
-        "string",
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/external_contract",
-        "200",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "PUT",
-        "/api/{org_id}/enable_org_storage",
-        "200",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "PUT",
-        "/api/{org_id}/extend_trial_period",
-        "200",
-        "text/plain",
-        "string",
-    ),
 ];
 
 /// Multipart uploads (edition, path) and the part each handler cannot work without.
@@ -396,7 +292,6 @@ const MULTIPART_UPLOADS: &[(&str, &str, &str)] = &[
         "/api/{org_id}/datasets/{dataset_id}/items/import",
         "file",
     ),
-    ("ent", "/api/{org_id}/settings/logo", "file"),
 ];
 
 /// Query parameters (edition, method, path, name, required) the handler reads; an MCP tool
@@ -417,50 +312,10 @@ const QUERY_PARAMS: &[(&str, &str, &str, &str, bool)] = &[
         "trace_id",
         true,
     ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "session_id",
-        true,
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "status",
-        true,
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "plan",
-        true,
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/hosted_subscription_url",
-        "plan",
-        true,
-    ),
 ];
 
 /// Handlers that take no body, so a documented one would only mislead a generated client.
 const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/billing_group/invites/{token}/accept",
-    ),
-    (
-        "cloud",
-        "DELETE",
-        "/api/{org_id}/billing_group/invites/{token}/reject",
-    ),
-    ("cloud", "GET", "/api/{org_id}/billing_group/members"),
-    ("cloud", "GET", "/api/{org_id}/billing_group/membership"),
     (
         "all",
         "POST",
@@ -477,28 +332,6 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
         "/api/{org_id}/dashboards/{dashboard_id}/public_links/{link_id}/resume",
     ),
     ("all", "POST", "/api/{org_id}/status_pages/{id}/rotate_slug"),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/org_cleanup_tasks/{target_org_id}/retry",
-    ),
-    ("all", "DELETE", "/api/{org_id}/synthetics/locations/{id}"),
-];
-
-/// Stubs that answer 403 in every build outside cloud, so they document no success response.
-const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
-    ("noncloud", "GET", "/api/invites"),
-    ("noncloud", "DELETE", "/api/invites/{token}"),
-    ("oss", "POST", "/api/{org_id}/settings/logo"),
-    ("oss", "DELETE", "/api/{org_id}/settings/logo"),
-    ("oss", "POST", "/api/{org_id}/settings/logo/text"),
-    ("oss", "DELETE", "/api/{org_id}/settings/logo/text"),
-    ("oss", "GET", "/api/{org_id}/starter_packs/catalog"),
-    (
-        "oss",
-        "POST",
-        "/api/{org_id}/ai/chats/{session_id}/handoff_summary",
-    ),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
@@ -507,70 +340,6 @@ const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/data_usage/{usage_date}",
-        "200",
-        &["price_details"],
-        &["price_details"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "request",
-        &["keys"],
-        &["keys"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "200",
-        &["expires_in", "mode", "urls"],
-        &["expires_in", "mode", "urls"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens",
-        "request",
-        &["name"],
-        &["name"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens/rotate",
-        "request",
-        &["name"],
-        &[],
-    ),
-    (
-        "all",
-        "PATCH",
-        "/api/{org_id}/synthetics/agent-tokens/{name}",
-        "request",
-        &["enabled"],
-        &["enabled"],
-    ),
-    (
-        "all",
-        "PUT",
-        "/api/{org_id}/synthetics/locations/{id}",
-        "request",
-        &["enabled", "label"],
-        &["label"],
-    ),
-    (
-        "ent",
-        "POST",
-        "/api/{org_id}/traces/agent_signals/compare",
-        "request",
-        &["a", "b"],
-        &["a", "b"],
-    ),
     (
         "all",
         "POST",
@@ -595,14 +364,6 @@ const BODY_FIELDS: &[BodyFieldsRow] = &[
         "request",
         &["env", "service", "stacktrace", "version"],
         &["stacktrace"],
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/invites",
-        "request",
-        &["invites", "role"],
-        &["role"],
     ),
 ];
 
@@ -1577,19 +1338,12 @@ fn published_operations_keep_their_contract() {
             .push(route);
     }
     let exempt = reasoned_entries(RATELIMIT_EXEMPT);
-    let forbidden: BTreeSet<String> = ALWAYS_FORBIDDEN
-        .iter()
-        .filter(|(edition, ..)| edition_applies(edition))
-        .map(|(_, method, path)| format!("{method} {path}"))
-        .collect();
     let mut found = BTreeSet::new();
     for published in published_ops(&spec) {
         let route = format!("{} {}", published.method, published.path);
         let is_exempt = exempt.contains(route.as_str());
         for rule in broken_rules(&published, &declared, &routes, is_exempt) {
-            if !(rule == "response" && forbidden.contains(&route)) {
-                found.insert(format!("{rule} {route}"));
-            }
+            found.insert(format!("{rule} {route}"));
         }
     }
     let (_, baseline) = split_baseline();
@@ -1757,7 +1511,7 @@ fn success_responses_match_their_handlers() {
             media["schema"]
         );
     }
-    let floor = build_floor(18, 31, 42);
+    let floor = build_floor(16, 29, 29);
     assert!(
         checked >= floor,
         "only {checked} of {floor} contract rows checked"
@@ -1784,7 +1538,7 @@ fn multipart_uploads_name_their_parts() {
         );
     }
     assert!(
-        checked >= build_floor(1, 3, 3),
+        checked >= build_floor(1, 2, 2),
         "only {checked} uploads checked"
     );
 }
@@ -1812,7 +1566,7 @@ fn query_params_the_handlers_read_are_declared() {
         );
     }
     assert!(
-        checked >= build_floor(2, 3, 7),
+        checked >= build_floor(2, 3, 3),
         "only {checked} params checked"
     );
 }
@@ -1910,31 +1664,8 @@ fn bodyless_handlers_document_no_body() {
         }
     }
     assert!(
-        checked >= build_floor(6, 6, 10),
+        checked >= build_floor(4, 4, 4),
         "only {checked} routes checked"
-    );
-}
-
-#[test]
-fn unsupported_stubs_document_their_403() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let mut checked = 0;
-    for (edition, method, path) in ALWAYS_FORBIDDEN {
-        let Some(op) = row_op(&ops, edition, method, path) else {
-            continue;
-        };
-        checked += 1;
-        let responses = op["responses"].as_object().unwrap();
-        assert!(responses.contains_key("403"), "{method} {path}: no 403");
-        assert!(
-            !responses.keys().any(|status| status.starts_with('2')),
-            "{method} {path}: the stub never succeeds"
-        );
-    }
-    assert!(
-        checked >= build_floor(6, 2, 0),
-        "only {checked} stubs checked"
     );
 }
 
@@ -1979,24 +1710,10 @@ fn bodies_name_the_fields_their_handlers_use() {
         let needed = sorted_names(needed.map(|name| name.as_str().unwrap().to_string()));
         assert_eq!(needed, *required, "{method} {path} {side}: {schema}");
     }
-    let floor = build_floor(9, 11, 13);
+    let floor = build_floor(3, 4, 4);
     assert!(
         checked >= floor,
         "only {checked} of {floor} body rows checked"
-    );
-}
-
-#[cfg(feature = "cloud")]
-#[test]
-fn usage_details_are_null_without_stripe_billing() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let path = "/api/{org_id}/billings/data_usage/{usage_date}";
-    let op = find_op(&ops, "GET", path).unwrap();
-    let schema = &op["responses"]["200"]["content"][JSON]["schema"];
-    assert!(
-        is_nullable(&schema["properties"]["price_details"]),
-        "{schema}"
     );
 }
 
@@ -2009,22 +1726,6 @@ fn fits_form(form: &Value, body: &Value) -> bool {
         .filter_map(Value::as_str)
         .all(|name| keys.contains_key(name))
         && (!closed || keys.keys().all(|name| form["properties"][name].is_object()))
-}
-
-#[cfg(feature = "cloud")]
-#[test]
-fn billing_redirects_publish_location_and_the_html_fallback() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    for path in [
-        "/api/{org_id}/billings/hosted_subscription_url",
-        "/api/{org_id}/billings/checkout_session_detail",
-    ] {
-        let redirect = &find_op(&ops, "GET", path).unwrap()["responses"]["302"];
-        assert!(redirect["headers"]["Location"].is_object(), "{redirect}");
-        let html = &redirect["content"]["text/html"]["schema"];
-        assert_eq!(resolved(&spec, html)["type"], "string", "{redirect}");
-    }
 }
 
 #[test]
@@ -2261,11 +1962,7 @@ fn agent_reads_memory_through_mcp_and_never_writes_it() {
         .iter()
         .filter(|op| op.path.contains("/ai/") && op.path.split('/').any(|s| s == "memory"))
         .collect();
-    assert!(
-        memory.len() >= 20,
-        "only {} memory operations",
-        memory.len()
-    );
+    assert!(memory.len() >= 3, "only {} memory operations", memory.len());
     let in_mcp: BTreeSet<&str> = memory
         .iter()
         .filter_map(|op| op.op["operationId"].as_str())

@@ -29,9 +29,11 @@ use common::meta::organization::{
 use config::utils::time::now_micros;
 use o2_enterprise::enterprise::ai::client::{PolicyGrant, TurnPolicy};
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
+};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::{
     capabilities,
@@ -41,7 +43,7 @@ use super::{
 const OFF_FOR_ORG: &str = "Autobot is turned off for this organization";
 
 /// The settings as an admin reads them; sharing is the effective value, deployment included.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SettingsView {
     pub enabled: bool,
     pub permission_tier: AiPermissionTier,
@@ -74,20 +76,20 @@ impl SettingsView {
 }
 
 /// Whether the stored value is enforced; anything but the default waits on o2-ai's support.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Enforced {
     pub permission_tier: bool,
     pub data_sharing_level: bool,
 }
 
 /// What a member who is not an admin may read: only whether the assistant is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MemberSettingsView {
     pub enabled: bool,
 }
 
 /// `PUT` body; a field left out keeps its stored value.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsUpdate {
     pub enabled: Option<bool>,
@@ -114,26 +116,6 @@ impl Deployment {
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/settings",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetAiSettings",
-    summary = "The organization's assistant settings",
-    description = "Every org member may read whether Autobot is on (`{enabled}`); org \
-                   admins read every setting. `org_sharing` and `public_sharing` are the \
-                   effective values, so a deployment that disables sharing reads `false`. \
-                   `enforced` says whether o2-ai enforces the stored tier and data level; \
-                   until it does, only the defaults are enforced.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Settings (admins) or `{enabled}` (members)", body = SettingsView),
-        (status = 403, description = "Not a member of the organization", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn get_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -143,7 +125,11 @@ pub async fn get_settings(
         return error::permission_denied("Unauthorized Access");
     }
     let settings = org_ai(&org_id).await;
-    if !is_settings_admin(&org_id, &user_id).await {
+    let admin = match is_settings_admin(&org_id, &user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
+    if !admin {
         return Json(MemberSettingsView {
             enabled: settings.enabled,
         })
@@ -152,30 +138,6 @@ pub async fn get_settings(
     Json(view(&org_id, &settings)).into_response()
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/ai/settings",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "UpdateAiSettings",
-    summary = "Change the organization's assistant settings",
-    description = "Org admins and root only. Fields left out keep their value. With \
-                   `enabled: false` Autobot makes no o2-ai call for the org: every new \
-                   turn and every approval through `/confirm` are refused with 400 \
-                   `not_enabled`, and the capability probe reports `gate: \"off_for_org\"`. \
-                   Incident analysis does not read this setting. Sharing cannot be turned \
-                   on where the deployment disables it (400 `invalid_request`). A malformed \
-                   body or an unknown field is 400 `invalid_request`.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = SettingsUpdate, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The saved settings", body = SettingsView),
-        (status = 400, description = "Unknown field, or sharing the deployment disables", body = Object),
-        (status = 403, description = "Not an organization admin", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn put_settings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -186,7 +148,11 @@ pub async fn put_settings(
         Err(response) => return response,
     };
     let user_id = user_email.user_id;
-    if !is_settings_admin(&org_id, &user_id).await {
+    let admin = match is_settings_admin(&org_id, &user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
+    if !admin {
         return error::permission_denied(
             "Only organization administrators can change the Autobot settings",
         );
@@ -323,9 +289,9 @@ fn view(org_id: &str, settings: &OrgAiSettings) -> SettingsView {
 }
 
 /// The real authorizer's decision on the settings `PUT`, and the org-admin rule on top of it.
-async fn is_settings_admin(org_id: &str, user_id: &str) -> bool {
-    capabilities::is_org_admin(org_id, user_id).await
-        && capabilities::may(org_id, user_id, &["ai", "settings"], "PUT").await
+async fn is_settings_admin(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    Ok(capabilities::is_org_admin(org_id, user_id).await
+        && capabilities::try_may(org_id, user_id, &["ai", "settings"], "PUT").await?)
 }
 
 fn validate(update: &SettingsUpdate, deployment: Deployment) -> Result<(), &'static str> {

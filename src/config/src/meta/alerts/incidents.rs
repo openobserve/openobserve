@@ -291,7 +291,10 @@ impl DimensionRelationship {
 pub struct IncidentTopology {
     /// Alert nodes - each unique (service, alert) pair
     pub nodes: Vec<AlertNode>,
-    /// Edges showing temporal and service dependency relationships
+    /// Deprecated: always serialized empty, kept because released nodes need the key to parse;
+    /// legacy edges are still accepted on read.
+    #[schema(deprecated)]
+    #[serde(default, serialize_with = "empty_edges")]
     pub edges: Vec<AlertEdge>,
     /// Related incident IDs (for cross-incident correlation)
     pub related_incident_ids: Vec<String>,
@@ -542,6 +545,10 @@ pub struct IncidentWithAlerts {
     /// Security case only: the latest case of a removed detection whose alerts now come here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_case: Option<OlderCase>,
+    /// Links to other incidents whose trace streams the viewer can read; omitted when the viewer
+    /// may not list incidents, or when their streams or the links cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<super::incident_links::DetailLink>>,
 }
 
 /// Another open security case naming an entity the case read names.
@@ -1154,6 +1161,37 @@ pub enum IncidentEventType {
         announced: Option<Vec<String>>,
     },
 
+    /// An AutoResolve run planned a change for these entities and waits for approval.
+    #[serde(rename = "autoresolve_proposed")]
+    AutoResolveProposed {
+        run_id: String,
+        entities: Vec<JoinedEntity>,
+    },
+
+    /// A run's plan was approved or declined; `reason` is `standing_approval`, `case_closed`,
+    /// `lapsed` or `standing_stopped` when no person decided on this plan.
+    #[serde(rename = "autoresolve_decided")]
+    AutoResolveDecided {
+        run_id: String,
+        approved: bool,
+        by: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+
+    /// A run ended in `verdict`; `skipped` names the allowlist that kept its entities out of a run.
+    #[serde(rename = "autoresolve_ended")]
+    AutoResolveEnded {
+        run_id: String,
+        verdict: String,
+        entities: Vec<JoinedEntity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowlist: Option<String>,
+        /// Whether a change step of the approved option started; unset for a run never approved.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change_started: Option<bool>,
+    },
+
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
     /// During a rolling deploy an old node reads rows written by a newer node. Without
@@ -1215,6 +1253,9 @@ impl IncidentEventType {
         "EntitiesDigestClaimed",
         "EscalatedTo",
         "EscalatedFrom",
+        "autoresolve_proposed",
+        "autoresolve_decided",
+        "autoresolve_ended",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -1381,6 +1422,42 @@ impl IncidentEvent {
         Self::now(IncidentEventType::EscalatedFrom {
             case_id: case_id.into(),
             announced: opened.then(Vec::new),
+        })
+    }
+
+    pub fn autoresolve_proposed(run_id: impl Into<String>, entities: Vec<JoinedEntity>) -> Self {
+        Self::now(IncidentEventType::AutoResolveProposed {
+            run_id: run_id.into(),
+            entities,
+        })
+    }
+
+    pub fn autoresolve_decided(
+        run_id: impl Into<String>,
+        approved: bool,
+        by: impl Into<String>,
+        reason: Option<&str>,
+    ) -> Self {
+        Self::now(IncidentEventType::AutoResolveDecided {
+            run_id: run_id.into(),
+            approved,
+            by: by.into(),
+            reason: reason.map(str::to_string),
+        })
+    }
+
+    pub fn autoresolve_ended(
+        run_id: impl Into<String>,
+        verdict: impl Into<String>,
+        entities: Vec<JoinedEntity>,
+        (allowlist, change_started): (Option<String>, Option<bool>),
+    ) -> Self {
+        Self::now(IncidentEventType::AutoResolveEnded {
+            run_id: run_id.into(),
+            verdict: verdict.into(),
+            entities,
+            allowlist,
+            change_started,
         })
     }
 
@@ -1760,6 +1837,11 @@ pub fn manual_reopen_awaits_firing(events: &[IncidentEvent]) -> bool {
         }
     }
     false
+}
+
+/// Legacy edges index nodes that may since have been rebuilt, so none are written back.
+fn empty_edges<S: serde::Serializer>(_: &[AlertEdge], serializer: S) -> Result<S::Ok, S::Error> {
+    serde::ser::SerializeSeq::end(serializer.serialize_seq(Some(0))?)
 }
 
 fn truncate_utf8(s: &str, max: usize) -> &str {
@@ -2268,6 +2350,23 @@ mod tests {
                 case_id: "c".into(),
                 announced: None,
             },
+            IncidentEventType::AutoResolveProposed {
+                run_id: "r".into(),
+                entities: Vec::new(),
+            },
+            IncidentEventType::AutoResolveDecided {
+                run_id: "r".into(),
+                approved: true,
+                by: "b".into(),
+                reason: None,
+            },
+            IncidentEventType::AutoResolveEnded {
+                run_id: "r".into(),
+                verdict: "worked".into(),
+                entities: Vec::new(),
+                allowlist: None,
+                change_started: None,
+            },
         ];
 
         let mut actual: Vec<String> = variants
@@ -2604,20 +2703,13 @@ mod tests {
             display_name: None,
         };
 
-        let edge = AlertEdge {
-            from_node_index: 0,
-            to_node_index: 1,
-            edge_type: EdgeType::ServiceDependency,
-        };
-
         let topology = IncidentTopology {
             nodes: vec![node1, node2],
-            edges: vec![edge],
+            edges: vec![],
             related_incident_ids: vec!["incident-1".to_string()],
         };
 
         assert_eq!(topology.nodes.len(), 2);
-        assert_eq!(topology.edges.len(), 1);
         assert_eq!(topology.nodes[0].alert_id, "alert_cpu_high");
         assert_eq!(topology.nodes[1].service_name, "database");
         assert_eq!(topology.related_incident_ids.len(), 1);
@@ -3373,6 +3465,14 @@ mod tests {
     }
 
     #[test]
+    fn test_topology_reads_legacy_edges() {
+        let json = r#"{"nodes":[],"related_incident_ids":[],
+            "edges":[{"from_node_index":0,"to_node_index":1,"edge_type":"temporal"}]}"#;
+        let t: IncidentTopology = serde_json::from_str(json).unwrap();
+        assert_eq!(t.edges.len(), 1);
+    }
+
+    #[test]
     fn test_incident_event_factory_ai_analysis_begin() {
         let event = IncidentEvent::ai_analysis_begin();
         assert!(event.timestamp > 0);
@@ -3680,10 +3780,15 @@ mod tests {
                 related_cases,
                 related_more,
                 older_case: None,
+                links: None,
             };
             let json = serde_json::to_value(&detail).unwrap();
             let keys = ["related_cases", "related_more"].map(|k| json.get(k).is_some());
             assert_eq!(keys, [present; 2], "{json}");
+            assert!(
+                json.get("links").is_none(),
+                "links are omitted until filled"
+            );
         }
     }
 }

@@ -93,17 +93,10 @@ impl GenAiAttributes {
     pub const USAGE_INPUT_TOKENS: &'static str = "gen_ai.usage.input_tokens";
     pub const USAGE_OUTPUT_TOKENS: &'static str = "gen_ai.usage.output_tokens";
     pub const USAGE_TOTAL_TOKENS: &'static str = "gen_ai.usage.total_tokens";
-    pub const USAGE_PROMPT_TOKENS: &'static str = "gen_ai.usage.prompt_tokens";
-    pub const USAGE_COMPLETION_TOKENS: &'static str = "gen_ai.usage.completion_tokens";
     pub const USAGE_CACHE_READ_INPUT_TOKENS: &'static str = "gen_ai.usage.cache_read.input_tokens";
     pub const USAGE_CACHE_CREATION_INPUT_TOKENS: &'static str =
         "gen_ai.usage.cache_creation.input_tokens";
-    pub const USAGE_CACHE_READ_TOKENS: &'static str = "gen_ai.usage.cache_read_tokens";
-    pub const USAGE_CACHE_WRITE_TOKENS: &'static str = "gen_ai.usage.cache_write_tokens";
-    pub const USAGE_CACHED_TOKENS: &'static str = "gen_ai.usage.cached_tokens";
-    pub const USAGE_PROMPT_CACHE_HIT_TOKENS: &'static str = "gen_ai.usage.prompt_cache_hit_tokens";
-    pub const USAGE_PROMPT_CACHE_MISS_TOKENS: &'static str =
-        "gen_ai.usage.prompt_cache_miss_tokens";
+    pub const USAGE_REASONING_OUTPUT_TOKENS: &'static str = "gen_ai.usage.reasoning.output_tokens";
     pub const USAGE_COST: &'static str = "gen_ai.usage.cost";
 
     // Gen-AI Conversation
@@ -123,6 +116,10 @@ impl GenAiAttributes {
     pub const AGENT_ID: &'static str = "gen_ai.agent.id";
     pub const AGENT_DESCRIPTION: &'static str = "gen_ai.agent.description";
     pub const AGENT_VERSION: &'static str = "gen_ai.agent.version";
+    /// Resource attributes of the `gen_ai.main_agent` entity: the top-level agent of the
+    /// process. The id identifies the entity; the name only describes it.
+    pub const MAIN_AGENT_NAME: &'static str = "gen_ai.main_agent.name";
+    pub const MAIN_AGENT_ID: &'static str = "gen_ai.main_agent.id";
 }
 
 /// OpenObserve extensions in the `gen_ai.*` namespace.
@@ -154,13 +151,21 @@ impl GenAiExtensions {
     /// How ingest priced the span (`unpriced` / `approximate`); unset for exact prices and
     /// client-reported costs. Flattens to `config::meta::model_pricing::COST_STATUS_COLUMN`.
     pub const USAGE_COST_STATUS: &'static str = "gen_ai.usage.cost_status";
+    /// How the span's usage counts in totals (`call`, `aggregate`, …); stored as
+    /// `gen_ai_span_role`. OO extension.
+    pub const SPAN_ROLE: &'static str = "gen_ai.span.role";
+    /// The top-level agent a span's usage rolls up to; a subagent's spans name their main
+    /// agent here. Stored as `gen_ai_root_agent_name`. OO extension.
+    pub const ROOT_AGENT_NAME: &'static str = "gen_ai.root_agent.name";
+    /// The root agent's stable id: `gen_ai.main_agent.id`, else a flat agent's own id. Stored
+    /// as `gen_ai_root_agent_id`. OO extension.
+    pub const ROOT_AGENT_ID: &'static str = "gen_ai.root_agent.id";
 }
 
 pub struct LLMAttributes;
 
 impl LLMAttributes {
     pub const REQUEST_TYPE: &'static str = "llm.request.type";
-    pub const USAGE_TOTAL_TOKENS: &'static str = "llm.usage.total_tokens";
 }
 
 /// Standard OpenTelemetry Attributes
@@ -204,24 +209,6 @@ impl VercelAiSdkAttributes {
     pub const SETTINGS_MAX_RETRIES: &'static str = "ai.settings.maxRetries";
     pub const SETTINGS_MODE: &'static str = "ai.settings.mode";
 
-    // AI Usage
-    /// Embedding token count (`ai.embed` / `ai.embedMany`)
-    pub const USAGE_TOKENS: &'static str = "ai.usage.tokens";
-    /// ai@4 names
-    pub const USAGE_PROMPT_TOKENS: &'static str = "ai.usage.promptTokens";
-    pub const USAGE_COMPLETION_TOKENS: &'static str = "ai.usage.completionTokens";
-    /// ai@5+ names; `inputTokens` is the provider's input count (ai@6+: total incl. cache)
-    pub const USAGE_INPUT_TOKENS: &'static str = "ai.usage.inputTokens";
-    pub const USAGE_OUTPUT_TOKENS: &'static str = "ai.usage.outputTokens";
-    pub const USAGE_TOTAL_TOKENS: &'static str = "ai.usage.totalTokens";
-    /// ai@5 cache-read count (subset of, or added to, `inputTokens` depending on provider)
-    pub const USAGE_CACHED_INPUT_TOKENS: &'static str = "ai.usage.cachedInputTokens";
-    /// ai@6+ breakdown of `inputTokens` (which includes both)
-    pub const USAGE_INPUT_CACHE_READ_TOKENS: &'static str =
-        "ai.usage.inputTokenDetails.cacheReadTokens";
-    pub const USAGE_INPUT_CACHE_WRITE_TOKENS: &'static str =
-        "ai.usage.inputTokenDetails.cacheWriteTokens";
-
     // AI Operation (`ai.generateText`, `ai.generateText.doGenerate`, …)
     pub const OPERATION_ID: &'static str = "ai.operationId";
     // AI Response model (provider call spans)
@@ -239,13 +226,6 @@ impl OpenInferenceAttributes {
     pub const SPAN_KIND: &'static str = "openinference.span.kind";
     pub const LLM_MODEL_NAME: &'static str = "llm.model_name";
     pub const LLM_RESPONSE_MODEL: &'static str = "llm.response.model";
-    pub const LLM_TOKEN_COUNT_PROMPT: &'static str = "llm.token_count.prompt";
-    pub const LLM_TOKEN_COUNT_COMPLETION: &'static str = "llm.token_count.completion";
-    /// Cache-read / cache-write prompt tokens; included in `llm.token_count.prompt`
-    pub const LLM_TOKEN_COUNT_PROMPT_CACHE_READ: &'static str =
-        "llm.token_count.prompt_details.cache_read";
-    pub const LLM_TOKEN_COUNT_PROMPT_CACHE_WRITE: &'static str =
-        "llm.token_count.prompt_details.cache_write";
     pub const LLM_INVOCATION_PARAMETERS: &'static str = "llm.invocation_parameters";
     // Tool name on a TOOL-kind span (Arize/Phoenix, OpenAI Agents, Google ADK).
     pub const TOOL_NAME: &'static str = "tool.name";
@@ -474,7 +454,6 @@ mod tests {
         assert_eq!(VercelAiSdkAttributes::MODEL_ID, "ai.model.id");
         assert_eq!(VercelAiSdkAttributes::MODEL_PROVIDER, "ai.model.provider");
         assert_eq!(VercelAiSdkAttributes::RESPONSE_TEXT, "ai.response.text");
-        assert_eq!(VercelAiSdkAttributes::USAGE_TOKENS, "ai.usage.tokens");
         assert_eq!(
             VercelAiSdkAttributes::TELEMETRY_METADATA_USER_ID,
             "ai.telemetry.metadata.userId"
@@ -488,14 +467,6 @@ mod tests {
             "openinference.span.kind"
         );
         assert_eq!(OpenInferenceAttributes::LLM_MODEL_NAME, "llm.model_name");
-        assert_eq!(
-            OpenInferenceAttributes::LLM_TOKEN_COUNT_PROMPT,
-            "llm.token_count.prompt"
-        );
-        assert_eq!(
-            OpenInferenceAttributes::LLM_TOKEN_COUNT_COMPLETION,
-            "llm.token_count.completion"
-        );
     }
 
     #[test]
@@ -529,7 +500,6 @@ mod tests {
     #[test]
     fn test_llm_attributes_constants() {
         assert_eq!(LLMAttributes::REQUEST_TYPE, "llm.request.type");
-        assert_eq!(LLMAttributes::USAGE_TOTAL_TOKENS, "llm.usage.total_tokens");
     }
 
     #[test]

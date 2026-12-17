@@ -191,10 +191,11 @@
                       size="icon-md"
                       icon-left="refresh"
                       :loading="refreshingProviders"
-                      :title="t('aiObservability.experiments.form.providerRefresh')"
                       data-test="ai-experiment-form-provider-refresh-btn"
                       @click="refreshProviders"
-                    />
+                    >
+                      <OTooltip :content="t('aiObservability.experiments.form.providerRefresh')" />
+                    </OButton>
                   </div>
 
                   <div
@@ -624,6 +625,7 @@ import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
@@ -749,6 +751,9 @@ const form = useOForm<ExperimentForm>({
     temperature: queryParam("temperature"),
     systemPrompt: queryParam("systemPrompt"),
     userPrompt: queryParam("userPrompt"),
+    promptId: queryParam("prompt"),
+    promptSelectionMode: queryParam("prompt") ? "version" : undefined,
+    promptVersion: queryParam("prompt_version"),
   }),
   schema,
   onSubmit,
@@ -1401,6 +1406,8 @@ onMounted(async () => {
   await Promise.all([loadRemoteTasks(), loadPrompts()]);
   providers.value = chatProviders(providers.value);
   if (cloning.value && !(await loadCloneSource())) return;
+  // A prompt handed over in the URL is a default, so no field change resolves it.
+  if (!cloning.value && promptId.value) await resolvePromptSelection();
   const preselected = providers.value.find((p) => p.isDefault ?? p.is_default);
   if (preselected && !providerId.value) form.setFieldValue("providerId", preselected.id);
   if (previewReady.value) runPreview();

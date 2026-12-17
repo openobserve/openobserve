@@ -2,7 +2,7 @@
 // Copyright 2026 OpenObserve Inc.
 
 import type { DateRangeCalendarProps, DateRangeCalendarEmits } from "./ODateRangeCalendar.types";
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, nextTick, ref, shallowRef, useId, watch, type Ref } from "vue";
 import {
   RangeCalendarRoot,
   RangeCalendarGrid,
@@ -18,10 +18,13 @@ import {
   RangeCalendarPrev,
 } from "reka-ui";
 import type { DateRange, DateValue } from "reka-ui";
-import { parseDate } from "@internationalized/date";
+import { CalendarDate, getLocalTimeZone, parseDate, today } from "@internationalized/date";
+import { useI18nTyped } from "@/types/i18n";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 
 const props = defineProps<DateRangeCalendarProps>();
 const emit = defineEmits<DateRangeCalendarEmits>();
+const { t } = useI18nTyped();
 
 function tryParseDate(s: string) {
   try {
@@ -84,6 +87,119 @@ const calendarMaxDate = computed(() =>
   props.maxDate ? tryParseDate(toIso(props.maxDate)) : undefined,
 );
 
+// The visible month is owned here so the month/year picker can move it; reka
+// keeps it in step when the range changes from outside.
+const visibleDate = shallowRef<DateValue>(internalStart.value ?? today(getLocalTimeZone()));
+const pickerOpen = ref(false);
+const pickerId = useId();
+const pickerYear = ref(0);
+const headingButton = ref<HTMLButtonElement | null>(null);
+const monthButtons = ref<HTMLButtonElement[]>([]);
+const NAV_BUTTON_CLASS =
+  "rounded-default ring-offset-surface-base text-datepicker-icon hover:bg-datepicker-nav-hover-bg focus-visible:ring-datepicker-focus-ring flex size-7 items-center justify-center ring-offset-1 transition-[color,background-color,border-color,box-shadow] duration-150 outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-40 data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40";
+const MONTH_BUTTON_CLASS =
+  "rounded-default ring-offset-surface-base text-datepicker-day-text hover:bg-datepicker-day-hover-bg focus-visible:ring-datepicker-focus-ring data-[selected]:bg-datepicker-day-selected-bg data-[selected]:text-datepicker-day-selected-text data-[today]:border-datepicker-day-today-border flex h-full cursor-pointer items-center justify-center text-sm ring-offset-1 transition-[color,background-color,border-color,box-shadow] duration-150 outline-none focus-visible:ring-2 data-[today]:border disabled:pointer-events-none disabled:cursor-not-allowed disabled:text-datepicker-day-disabled-text";
+const MONTHS = Array.from({ length: 12 }, (_, i) => i);
+const focusedMonth = ref(0);
+
+const isPrevYearDisabled = computed(
+  () => !!calendarMinDate.value && calendarMinDate.value.year >= pickerYear.value,
+);
+const isNextYearDisabled = computed(
+  () => !!calendarMaxDate.value && calendarMaxDate.value.year <= pickerYear.value,
+);
+
+function isMonthDisabled(month: number): boolean {
+  const first = new CalendarDate(pickerYear.value, month + 1, 1);
+  const min = calendarMinDate.value;
+  const max = calendarMaxDate.value;
+  const last = first.add({ months: 1 }).subtract({ days: 1 });
+  return (!!min && last.compare(min) < 0) || (!!max && first.compare(max) > 0);
+}
+
+function isCurrentMonth(month: number): boolean {
+  const now = today(getLocalTimeZone());
+  return now.year === pickerYear.value && now.month === month + 1;
+}
+
+function monthLabel(month: number, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { month: "short" }).format(
+    new Date(pickerYear.value, month, 1),
+  );
+}
+
+function firstEnabledMonth(): number {
+  return MONTHS.find((m) => !isMonthDisabled(m)) ?? 0;
+}
+
+// The one Tab stop of the grid; falls back when the remembered month is disabled in this year.
+const tabStopMonth = computed(() =>
+  isMonthDisabled(focusedMonth.value) ? firstEnabledMonth() : focusedMonth.value,
+);
+
+function focusMonth(month: number) {
+  focusedMonth.value = month;
+  nextTick(() => monthButtons.value.find((b) => b.dataset.month === String(month))?.focus());
+}
+
+function moveMonth(from: number, step: number) {
+  for (let i = from + step; i >= 0 && i < 12; i += step) {
+    if (!isMonthDisabled(i)) {
+      focusMonth(i);
+      return;
+    }
+  }
+}
+
+function handleMonthKeydown(e: KeyboardEvent) {
+  const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 };
+  if (e.key === "Home") moveMonth(-1, 1);
+  else if (e.key === "End") moveMonth(12, -1);
+  else if (e.key in steps) moveMonth(tabStopMonth.value, steps[e.key]);
+  else return;
+  e.preventDefault();
+}
+
+function togglePicker(date: DateValue) {
+  if (pickerOpen.value) {
+    closePicker();
+    return;
+  }
+  pickerYear.value = date.year;
+  pickerOpen.value = true;
+  focusMonth(isMonthDisabled(date.month - 1) ? firstEnabledMonth() : date.month - 1);
+}
+
+function closePicker() {
+  pickerOpen.value = false;
+  nextTick(() => headingButton.value?.focus());
+}
+
+function stepYear(delta: number) {
+  pickerYear.value += delta;
+  nextTick(() => {
+    const atEdge = delta < 0 ? isPrevYearDisabled.value : isNextYearDisabled.value;
+    if (atEdge) focusMonth(tabStopMonth.value);
+  });
+}
+
+function pickMonth(month: number) {
+  visibleDate.value = visibleDate.value.set({ year: pickerYear.value, month: month + 1, day: 1 });
+  closePicker();
+}
+
+function handleEscape(e: KeyboardEvent) {
+  if (!pickerOpen.value) return;
+  // Reka's own Esc listener on this element would drop a half-picked start day.
+  e.stopImmediatePropagation();
+  closePicker();
+}
+
+// A typed range or preset can move the visible month while the grid is open.
+watch(visibleDate, (d) => {
+  if (pickerOpen.value) pickerYear.value = d.year;
+});
+
 // "Awaiting second click" — start is picked but end isn't. While in this
 // state, cells get a dashed-outline preview based on hover position.
 const isAwaitingEndClick = computed(() => !!internalStart.value && !internalEnd.value);
@@ -134,6 +250,7 @@ function handleRangeChange(value: DateRange | undefined) {
 
 <template>
   <RangeCalendarRoot
+    v-model:placeholder="visibleDate"
     :model-value="calendarRange"
     :min-value="calendarMinDate"
     :max-value="calendarMaxDate"
@@ -142,13 +259,22 @@ function handleRangeChange(value: DateRange | undefined) {
     :class="['o-range-cal', isAwaitingEndClick ? 'o-range-cal--awaiting' : 'o-range-cal--complete']"
     data-test="daterangecalendar-root"
     @update:model-value="handleRangeChange"
+    @keydown.esc="handleEscape"
   >
-    <template #default="{ weekDays, grid }">
+    <template #default="{ weekDays, grid, date, locale }">
       <RangeCalendarHeader class="mb-3 flex items-center justify-between">
-        <RangeCalendarPrev
-          class="rounded-default ring-offset-surface-base text-datepicker-icon hover:bg-datepicker-nav-hover-bg focus-visible:ring-datepicker-focus-ring flex size-7 items-center justify-center ring-offset-1 transition-[color,background-color,border-color,box-shadow] duration-150 outline-none focus-visible:ring-2 data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40"
-          data-test="daterangecalendar-prev"
+        <button
+          v-if="pickerOpen"
+          type="button"
+          :class="NAV_BUTTON_CLASS"
+          :disabled="disabled || isPrevYearDisabled"
+          :aria-label="t('components.dateTimeRange.previousYear')"
+          data-test="daterangecalendar-year-prev"
+          @click="stepYear(-1)"
         >
+          <OIcon name="chevron-left" size="sm" />
+        </button>
+        <RangeCalendarPrev v-else :class="NAV_BUTTON_CLASS" data-test="daterangecalendar-prev">
           <svg
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 16 16"
@@ -163,14 +289,36 @@ function handleRangeChange(value: DateRange | undefined) {
             />
           </svg>
         </RangeCalendarPrev>
-        <RangeCalendarHeading
-          class="text-datepicker-heading-text text-sm font-medium"
+        <button
+          ref="headingButton"
+          type="button"
+          :disabled="disabled"
+          :aria-expanded="pickerOpen"
+          :aria-controls="pickerOpen ? pickerId : undefined"
+          class="rounded-default text-datepicker-heading-text hover:bg-datepicker-nav-hover-bg focus-visible:ring-datepicker-focus-ring aria-expanded:bg-datepicker-nav-hover-bg flex cursor-pointer items-center gap-1 px-2 py-1 text-sm font-medium transition-[color,background-color,box-shadow] duration-150 outline-none focus-visible:ring-2 disabled:cursor-not-allowed"
           data-test="daterangecalendar-heading"
-        />
-        <RangeCalendarNext
-          class="rounded-default ring-offset-surface-base text-datepicker-icon hover:bg-datepicker-nav-hover-bg focus-visible:ring-datepicker-focus-ring flex size-7 items-center justify-center ring-offset-1 transition-[color,background-color,border-color,box-shadow] duration-150 outline-none focus-visible:ring-2 data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40"
-          data-test="daterangecalendar-next"
+          @click="togglePicker(date)"
         >
+          <span v-if="pickerOpen" data-test="daterangecalendar-year-label">{{ pickerYear }}</span>
+          <RangeCalendarHeading v-else as="span" />
+          <OIcon
+            name="expand-more"
+            size="xs"
+            :class="['size-3.5 transition-transform duration-150', pickerOpen && 'rotate-180']"
+          />
+        </button>
+        <button
+          v-if="pickerOpen"
+          type="button"
+          :class="NAV_BUTTON_CLASS"
+          :disabled="disabled || isNextYearDisabled"
+          :aria-label="t('components.dateTimeRange.nextYear')"
+          data-test="daterangecalendar-year-next"
+          @click="stepYear(1)"
+        >
+          <OIcon name="chevron-right" size="sm" />
+        </button>
+        <RangeCalendarNext v-else :class="NAV_BUTTON_CLASS" data-test="daterangecalendar-next">
           <svg
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 16 16"
@@ -187,7 +335,35 @@ function handleRangeChange(value: DateRange | undefined) {
         </RangeCalendarNext>
       </RangeCalendarHeader>
 
-      <RangeCalendarGrid v-for="month in grid" :key="month.value.toString()">
+      <div
+        v-if="pickerOpen"
+        class="grid h-60 w-62 grid-cols-3 grid-rows-4 gap-2"
+        :id="pickerId"
+        role="group"
+        :aria-label="String(pickerYear)"
+        data-test="daterangecalendar-month-picker"
+      >
+        <button
+          v-for="m in MONTHS"
+          :key="m"
+          ref="monthButtons"
+          type="button"
+          :class="MONTH_BUTTON_CLASS"
+          :disabled="disabled || isMonthDisabled(m)"
+          :data-selected="date.year === pickerYear && date.month === m + 1 ? '' : undefined"
+          :aria-current="date.year === pickerYear && date.month === m + 1 ? 'true' : undefined"
+          :tabindex="m === tabStopMonth ? 0 : -1"
+          :data-month="m"
+          :data-today="isCurrentMonth(m) ? '' : undefined"
+          :data-test="`daterangecalendar-month-${m}`"
+          @click="pickMonth(m)"
+          @keydown="handleMonthKeydown"
+        >
+          {{ monthLabel(m, locale) }}
+        </button>
+      </div>
+
+      <RangeCalendarGrid v-for="month in pickerOpen ? [] : grid" :key="month.value.toString()">
         <RangeCalendarGridHead>
           <RangeCalendarGridRow class="mb-1 flex gap-1">
             <RangeCalendarHeadCell

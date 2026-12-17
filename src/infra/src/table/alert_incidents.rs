@@ -606,6 +606,24 @@ pub async fn get_rw(
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
+/// Reads the incident under a row lock, except on SQLite, which serializes writers; a status
+/// change waits for the caller's transaction.
+pub async fn locked(
+    txn: &sea_orm::DatabaseTransaction,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<alert_incidents::Model>, errors::Error> {
+    let mut query =
+        alert_incidents::Entity::find_by_id(id).filter(alert_incidents::Column::OrgId.eq(org_id));
+    if txn.get_database_backend() != sea_orm::DatabaseBackend::Sqlite {
+        query = query.lock(LockType::Update);
+    }
+    query
+        .one(txn)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
 /// Create a new incident
 pub async fn create(
     org_id: &str,
@@ -949,6 +967,7 @@ pub async fn discard_unlinked(org_id: &str, id: &str) -> Result<bool, errors::Er
         .exec(&txn)
         .await
         .map_err(db_err)?;
+    super::alert_incident_links::delete_for_incident_with(&txn, org_id, &row.id).await?;
     alert_incidents::Entity::delete_by_id(row.id)
         .exec(&txn)
         .await
@@ -992,20 +1011,23 @@ pub async fn open_cases_holding(
     org_id: &str,
     alert_ids: &[String],
 ) -> Result<Vec<alert_incidents::Model>, errors::Error> {
+    open_cases_holding_with(get_orm_client_ro().await, org_id, alert_ids, None, None).await
+}
+
+/// With `written_since_us`, only cases one of the alerts fired into at or after it, by when the
+/// firing was written; with `newest`, at most that many, the newest `last_alert_at` first.
+pub async fn open_cases_holding_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    alert_ids: &[String],
+    written_since_us: Option<i64>,
+    newest: Option<u64>,
+) -> Result<Vec<alert_incidents::Model>, errors::Error> {
     if alert_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let holding = alert_incident_alerts::Entity::find()
-        .select_only()
-        .column(alert_incident_alerts::Column::IncidentId)
-        .filter(alert_incident_alerts::Column::AlertId.is_in(alert_ids.iter().map(String::as_str)))
-        .into_query();
-    alert_incidents::Entity::find()
-        .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .filter(alert_incidents::Column::SecurityCase.eq(true))
-        .filter(alert_incidents::Column::Status.ne("resolved"))
-        .filter(alert_incidents::Column::Id.in_subquery(holding))
-        .all(get_orm_client_ro().await)
+    open_cases_holding_query(org_id, alert_ids, written_since_us, newest)
+        .all(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
@@ -3386,6 +3408,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     super::security_entity_evaluations::delete_by_org(org_id).await?;
+    super::alert_incident_links::delete_by_org(org_id).await?;
     super::incident_membership::delete_by_org(org_id).await
 }
 
@@ -3643,6 +3666,46 @@ fn open_security_cases_query(org_id: &str) -> sea_orm::Select<alert_incidents::E
         )
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::SecurityCase.eq(true))
+}
+
+/// [open_cases_holding_with]'s read; `newest` walks the unresolved `last_alert_at` index from its
+/// newest end and stops at the limit, so it never sorts every open case first.
+fn open_cases_holding_query(
+    org_id: &str,
+    alert_ids: &[String],
+    written_since_us: Option<i64>,
+    newest: Option<u64>,
+) -> sea_orm::Select<alert_incidents::Entity> {
+    let holding = alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(alert_incident_alerts::Column::IncidentId)
+        .filter(alert_incident_alerts::Column::AlertId.is_in(alert_ids.iter().map(String::as_str)))
+        .apply_if(written_since_us, |q, since| {
+            q.filter(alert_incident_alerts::Column::CreatedAt.gte(since))
+        });
+    let open = alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::SecurityCase.eq(true));
+    let Some(n) = newest else {
+        return open
+            .filter(alert_incidents::Column::Status.ne("resolved"))
+            .filter(alert_incidents::Column::Id.in_subquery(holding.into_query()));
+    };
+    // Per case, a primary-key probe of its firings, so the walk stops after `n` cases.
+    let held = holding.filter(
+        Expr::col((
+            alert_incident_alerts::Entity,
+            alert_incident_alerts::Column::IncidentId,
+        ))
+        .equals((alert_incidents::Entity, alert_incidents::Column::Id)),
+    );
+    // Inlined, not bound: PostgreSQL's generic plan cannot match a bind to the partial index.
+    open.filter(
+        Expr::col(alert_incidents::Column::Status).ne(SimpleExpr::Constant("resolved".into())),
+    )
+    .filter(Expr::exists(held.into_query()))
+    .order_by_desc(alert_incidents::Column::LastAlertAt)
+    .limit(n)
 }
 
 /// The filters `scope` adds to [stale_incidents_query]; the resolving write tests them again.
@@ -4165,6 +4228,7 @@ mod tests {
         for stmt in [
             schema.create_table_from_entity(alert_incidents::Entity),
             schema.create_table_from_entity(crate::table::entity::incident_events::Entity),
+            schema.create_table_from_entity(crate::table::entity::alert_incident_links::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -4729,9 +4793,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_topology_serialization() {
-        // Test that update_topology properly serializes typed IncidentTopology
-        use config::meta::alerts::incidents::{AlertEdge, AlertNode, EdgeType};
+    async fn test_stored_topology_keeps_the_edges_key_older_readers_require() {
+        use config::meta::alerts::incidents::AlertNode;
 
         let node1 = AlertNode {
             alert_id: "alert_cpu_high".to_string(),
@@ -4753,26 +4816,27 @@ mod tests {
             display_name: None,
         };
 
-        let edge = AlertEdge {
+        let legacy_edge = config::meta::alerts::incidents::AlertEdge {
             from_node_index: 0,
             to_node_index: 1,
-            edge_type: EdgeType::ServiceDependency,
+            edge_type: config::meta::alerts::incidents::EdgeType::Temporal,
         };
-
         let topology = config::meta::alerts::incidents::IncidentTopology {
             nodes: vec![node1, node2],
-            edges: vec![edge],
+            edges: vec![legacy_edge],
             related_incident_ids: vec![],
         };
 
-        // Serialize to JSON
-        let json = serde_json::to_value(&topology).unwrap();
-
-        // Verify structure
+        let json = topology_for_storage(&topology).unwrap();
         assert_eq!(json["nodes"][0]["alert_id"], "alert_cpu_high");
         assert_eq!(json["nodes"][1]["service_name"], "database");
-        assert_eq!(json["edges"][0]["from_node_index"], 0);
-        assert_eq!(json["edges"][0]["edge_type"], "service_dependency");
+        // Released nodes require `edges`; legacy indices may point at rebuilt nodes, so it is
+        // empty.
+        let linked = with_link(None, RELATED_IDS_KEY, "inc-1");
+        assert_eq!(
+            (&json["edges"], &linked["edges"]),
+            (&serde_json::json!([]), &serde_json::json!([]))
+        );
     }
 
     #[tokio::test]
@@ -4789,13 +4853,6 @@ mod tests {
                     "last_fired_at": 2000
                 }
             ],
-            "edges": [
-                {
-                    "from_node_index": 0,
-                    "to_node_index": 1,
-                    "edge_type": "temporal"
-                }
-            ],
             "related_incident_ids": [],
             "suggested_root_cause": "# Root Cause\n\na pre-run report the struct does not own"
         });
@@ -4805,7 +4862,7 @@ mod tests {
             serde_json::from_value(json).unwrap();
 
         assert_eq!(topology.nodes.len(), 1);
-        assert_eq!(topology.edges.len(), 1);
+        assert!(topology.edges.is_empty());
         assert_eq!(topology.nodes[0].alert_id, "alert_1");
         assert_eq!(topology.nodes[0].alert_count, 2);
     }
@@ -4815,7 +4872,6 @@ mod tests {
         // Test minimal topology structure
         let json = serde_json::json!({
             "nodes": [],
-            "edges": [],
             "related_incident_ids": []
         });
 

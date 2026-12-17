@@ -10,7 +10,7 @@ export class QueueWorkbenchPage {
         this.page = page;
 
         this.pageRoot = page.locator('[data-test="ai-queue-workbench-page"]');
-        this.empty = page.locator('[data-test="ai-queue-workbench-empty"]');
+        this.emptyQueue = page.locator('[data-test="ai-queue-workbench-empty-queue"]');
     }
 
     navItem(i) {
@@ -52,7 +52,7 @@ export class QueueWorkbenchPage {
         await expect(this.navItem(i)).toHaveCount(0);
     }
 
-    async expectEmptyVisible() {
-        await expect(this.empty).toBeVisible();
+    async expectEmptyQueueVisible() {
+        await expect(this.emptyQueue).toBeVisible();
     }
 }

@@ -47,10 +47,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <section class="grid grid-cols-2 gap-2.5 px-5 max-[68.75rem]:grid-cols-1">
-      <div
+      <OCard
         v-for="chart in charts"
         :key="chart.id"
-        class="rounded-default bg-surface-base border-border-default flex flex-col gap-1 border px-3.5 pt-2.5 pb-2"
+        variant="outlined"
+        class="flex flex-col gap-1 px-3.5 pt-2.5 pb-2"
         :data-test="`eval-job-workload-${chart.id}`"
       >
         <div class="flex flex-wrap items-baseline gap-x-2">
@@ -80,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="h-44 min-h-0">
           <ChartRenderer :data="{ options: chart.options }" />
         </div>
-      </div>
+      </OCard>
     </section>
 
     <section class="flex flex-col gap-2 px-5" data-test="eval-job-workload-alerts">
@@ -111,12 +112,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OCard from "@/lib/core/Card/OCard.vue";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import { chartColor } from "@/utils/chartTheme";
 import { CHART_THRESHOLD_COLOR } from "@/utils/dashboard/colorPalette";
@@ -173,7 +175,8 @@ defineEmits<{ (e: "view-failures"): void }>();
 const { t } = useI18nTyped();
 const router = useRouter();
 const store = useStore();
-const { executeQueryOnce } = useLLMStreamQuery();
+const { executeQueryOnce, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+onBeforeUnmount(cancelAll);
 
 const ERROR_RATE_ALERT_PCT = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;

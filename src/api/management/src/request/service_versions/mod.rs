@@ -33,7 +33,7 @@ use crate::{
     common::meta::http::HttpResponse,
     request::service_versions::schema::{
         CompareResponse, DeployList, ServiceCatalog, ServiceVersionList, VerdictList,
-        VersionCompareRequest, VersionDeleted,
+        VersionCompareRequest,
     },
 };
 
@@ -249,29 +249,6 @@ pub async fn verdicts(
     }
 }
 
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/service_versions/{version_key}",
-    context_path = "/api",
-    tag = "Service Versions",
-    operation_id = "DeleteServiceVersion",
-    summary = "Delete a service version",
-    description = "Removes a version from the registry in every region; it is listed again only if it is seen after the delete.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("version_key" = String, Path, description = "Version key"),
-    ),
-    responses(
-        (status = 200, description = "Version deleted", content_type = "application/json", body = VersionDeleted),
-        (status = 403, description = "Forbidden"),
-        (status = 503, description = "Registry unavailable"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete(
     Path((org, key)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,

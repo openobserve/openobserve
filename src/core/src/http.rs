@@ -23,6 +23,7 @@ use infra::errors;
 
 use crate::{
     alerts::alert::AlertError,
+    authz::unavailable::{self, unavailable_response},
     common::meta::http::{ERROR_HEADER, HttpResponse as MetaHttpResponse},
     dashboards::{DashboardError, reports::ReportError},
     pipeline::db::PipelineError,
@@ -36,6 +37,9 @@ use crate::{
 pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>) -> Response {
     // the status code mapping lives on `infra::errors::Error` so that other
     // consumers (e.g. audit logging) stay consistent with the HTTP responses
+    if let Some(outage) = unavailable::search_unavailable(err) {
+        return unavailable::authz_unavailable_response(outage);
+    }
     let status =
         StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     match err {
@@ -119,6 +123,12 @@ impl From<AlertError> for Response {
             | AlertError::AlertSourceOfSlos { .. }
             | AlertError::AlertReferencedByComposites { .. }
             | AlertError::AlertSourceEditBreaksSlos { .. } => MetaHttpResponse::conflict(value),
+            AlertError::RealtimeAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::BAD_REQUEST, &value)
+            }
+            AlertError::IncidentAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::CONFLICT, &value)
+            }
             AlertError::EditConflict => {
                 let mut body = MetaHttpResponse::error(StatusCode::CONFLICT, &value);
                 body.error_detail = Some(crate::alerts::alert::EDIT_CONFLICT_DETAIL.to_string());
@@ -157,8 +167,21 @@ impl From<AlertError> for Response {
             AlertError::PermissionDenied | AlertError::UserNotFound => {
                 MetaHttpResponse::forbidden("Unauthorized access")
             }
+            AlertError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, *err)
+            }
         }
     }
+}
+
+/// An alert refusal a client tells apart by `reason`, beside the usual code and message.
+fn reasoned(status: StatusCode, refusal: &AlertError) -> Response {
+    let body = serde_json::json!({
+        "code": status.as_u16(),
+        "message": refusal.to_string(),
+        "reason": refusal.reason(),
+    });
+    (status, Json(body)).into_response()
 }
 
 pub fn destination_error_response(value: DestinationError) -> Response {
@@ -231,6 +254,9 @@ impl From<DashboardError> for Response {
             DashboardError::ListPermittedDashboardsError(err) => MetaHttpResponse::forbidden(err),
             DashboardError::UserNotFound => MetaHttpResponse::unauthorized("User not found"),
             DashboardError::PermissionDenied => MetaHttpResponse::forbidden("Permission denied"),
+            DashboardError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, err)
+            }
             DashboardError::PanelUnsupportedVersion => MetaHttpResponse::bad_request(
                 "Panel operations are only supported for v8 dashboards",
             ),
@@ -380,5 +406,63 @@ mod tests {
         let resp = map_error_to_http_response(&err, None);
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert!(resp.headers().get(ERROR_HEADER).is_none());
+    }
+
+    #[tokio::test]
+    async fn an_alert_edit_refused_for_its_autoresolves_names_a_reason() {
+        let names = || "Restart pods, Roll back".to_string();
+        let cases = [
+            (
+                AlertError::RealtimeAlertStartsAutoResolves { names: names() },
+                StatusCode::BAD_REQUEST,
+                "realtime_alert",
+            ),
+            (
+                AlertError::IncidentAlertStartsAutoResolves { names: names() },
+                StatusCode::CONFLICT,
+                "second_automatic",
+            ),
+        ];
+        for (refusal, status, reason) in cases {
+            let message = refusal.to_string();
+            let resp = Response::from(refusal);
+            assert_eq!(resp.status(), status, "{reason}");
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
+            let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+            assert_eq!(body["reason"], reason);
+            assert_eq!(body["message"], message.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_authz_outage_answers_the_shared_unavailable_response() {
+        let err =
+            errors::Error::ErrorCode(errors::ErrorCodes::AuthzUnavailable("timeout".to_string()));
+        let resp = map_error_to_http_response(&err, Some("trace-1".to_string()));
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[axum::http::header::RETRY_AFTER], "3");
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["code"], 503);
+    }
+
+    #[test]
+    fn an_alert_or_dashboard_outage_is_a_503_and_a_deny_stays_a_403() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let resp: Response = AlertError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let resp: Response = AlertError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let resp: Response = DashboardError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let resp: Response = DashboardError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

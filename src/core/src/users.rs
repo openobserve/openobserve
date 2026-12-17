@@ -55,7 +55,8 @@ use crate::{
             service_account::ServiceAccountCreateResponse,
             user::{
                 EXISTING_SSO_ACCOUNT_ADDED, ExistingSsoAccountAdded, UpdateUser, UserList,
-                UserOrgRole, UserRequest, UserResponse, UserUpdateMode,
+                UserOrgRole, UserRequest, UserResponse, UserRoleRequest, UserUpdateMode,
+                builtin_role,
             },
         },
     },
@@ -70,6 +71,8 @@ const NEW_SERVICE_ACCOUNT_DOMAIN: &str = "@sa.internal";
 const SYSTEM_IDENTITY_DOMAIN: &str = "openobserve.internal";
 const MCP_CUT_OFF_REFUSED: &str =
     "The user was not removed because their MCP access could not be revoked. Try again";
+pub const ROOT_ROLE_REFUSED: &str = "Root user role cannot be updated";
+pub const SRE_AGENT_ROLE_REFUSED: &str = "SRE Agent role cannot be assigned via API";
 
 /// The account kind a removal endpoint acts on; any other membership answers as not found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +136,15 @@ fn existing_sso_account_added() -> Response {
         message: EXISTING_SSO_ACCOUNT_ADDED.to_string(),
         existing_sso_account: true,
     })
+}
+
+/// The refusal for a parsed base role the API never assigns.
+fn base_role_refusal(base_role: &UserRole, is_email_root: bool) -> Option<&'static str> {
+    match base_role {
+        UserRole::Root if !is_email_root => Some(ROOT_ROLE_REFUSED),
+        UserRole::SreAgent => Some(SRE_AGENT_ROLE_REFUSED),
+        _ => None,
+    }
 }
 
 fn redact_token(token: &str) -> String {
@@ -347,6 +359,18 @@ pub async fn create_new_user(mut db_user: DBUser, id: Option<String>) -> Result<
     Ok(())
 }
 
+/// Refuses Root or SreAgent, named or applied as the default role for an unknown name. Root's own
+/// record skips the Root check: the OSS build re-sends its Root role on every update.
+pub fn api_role_refusal(role: &UserRoleRequest, is_email_root: bool) -> Option<&'static str> {
+    [
+        builtin_role(&role.role),
+        Some(UserOrgRole::from(role).base_role),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|base_role| base_role_refusal(&base_role, is_email_root))
+}
+
 pub async fn update_user(
     org_id: &str,
     email: &str,
@@ -378,16 +402,12 @@ pub async fn update_user(
         return Ok(MetaHttpResponse::bad_request("Root user cannot be updated"));
     }
 
-    // Nobody can update role to root user role
-    if !is_email_root
-        && user
-            .role
-            .as_ref()
-            .is_some_and(|role_req| role_req.role.eq(&UserRole::Root.to_string()))
+    if let Some(msg) = user
+        .role
+        .as_ref()
+        .and_then(|role| api_role_refusal(role, is_email_root))
     {
-        return Ok(MetaHttpResponse::bad_request(
-            "Root user role cannot be updated",
-        ));
+        return Ok(MetaHttpResponse::bad_request(msg));
     }
 
     let existing_user = if is_email_root {
@@ -819,6 +839,9 @@ pub async fn add_user_to_org(
 ) -> Result<Response, Error> {
     if !is_valid_email(email) {
         return Ok(MetaHttpResponse::bad_request("Invalid email"));
+    }
+    if let Some(msg) = base_role_refusal(&role.base_role, false) {
+        return Ok(MetaHttpResponse::bad_request(msg));
     }
     let email = email.trim();
     let existing_user = db::user::get_user_record(email).await;
@@ -1285,7 +1308,7 @@ pub async fn remove_user_from_org_with(
         return Ok(not_found());
     };
 
-    if is_root_user(user.email.as_str()) || initiating_user.email == email_id {
+    if is_root_user(user.email.as_str()) || initiating_user.email.eq_ignore_ascii_case(email_id) {
         return Ok(MetaHttpResponse::forbidden("Not Allowed"));
     }
     // Resolved now: the users row may be gone by the time shares are revoked.
@@ -1393,6 +1416,7 @@ pub async fn delete_user(email_id: &str) -> Result<Response, Error> {
     let deleted = db::user::delete(email_id).await;
     if deleted.is_ok() {
         delete_ai_chats(&orgs, email_id, user_id.as_deref()).await;
+        end_mobile_sessions(email_id).await;
     }
     match deleted.and_then(|d| d.notified) {
         Ok(_) => {
@@ -1874,6 +1898,16 @@ async fn delete_cloud_invites(org_id: &str, email_id: &str) -> Option<Response> 
     ))
 }
 
+/// Ends the person's app sessions in every region. [weak: idle expiry ends what a failure left]
+async fn end_mobile_sessions(email_id: &str) {
+    let now = config::utils::time::now_micros();
+    if let Err(e) = infra::table::mobile_sessions::revoke_all_for_user(email_id, now).await {
+        log::error!("error ending the app sessions of {email_id}: {e}");
+    }
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::oncall::replicate::mobile_session_revoked(email_id, None).await;
+}
+
 /// Deletes the user's chats in `orgs` by their stable id, once the user row is gone.
 #[cfg(feature = "enterprise")]
 async fn delete_ai_chats(orgs: &[String], email_id: &str, user_id: Option<&str>) {
@@ -2058,6 +2092,8 @@ mod tests {
         let _ = infra::table::org_users::clear().await;
         let _ = infra::table::users::clear().await;
         let _ = infra::table::organizations::clear().await;
+        // A test that looked "dummy" up cached its row, which the clear above does not drop.
+        infra::table::organizations::invalidate_cache(None).await;
         let _ = infra_db::create_table().await;
         let _ = infra_table::create_user_tables().await;
         // Create organization - this should succeed now that we hold the lock
@@ -2595,6 +2631,28 @@ mod tests {
         true
     }
 
+    /// Meta store and users-test lock without clearing tables; boots the cipher key if unset.
+    async fn own_rows_only() -> Option<tokio::sync::MutexGuard<'static, ()>> {
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return None;
+        }
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        if infra::table::cipher::master_key().is_err() {
+            infra::table::cipher::boot(None).await.expect("cipher");
+        }
+        let guard = TEST_SETUP_LOCK
+            .get_or_init(|| async { Mutex::new(()) })
+            .await
+            .lock()
+            .await;
+        organization::check_and_create_org_without_ofga("dummy")
+            .await
+            .expect("dummy organization");
+        Some(guard)
+    }
+
     #[tokio::test]
     async fn a_failed_memory_delete_rolls_back_the_removal_and_a_retry_finishes_it() {
         if !meta_store_with_memory().await {
@@ -2653,6 +2711,86 @@ mod tests {
         let resp = delete_user(&email).await.unwrap();
         assert_eq!(resp.status(), http::StatusCode::OK);
         assert!(!user_memory_exists("dummy", &user_id).await);
+    }
+
+    /// A2b-R12: deleting a person ends every app session of theirs, on every install.
+    #[tokio::test]
+    async fn deleting_a_user_ends_their_app_sessions() {
+        use config::meta::oncall::pairing::{MobileSession, SessionDevice, hash_secret};
+
+        let Some(_guard) = own_rows_only().await else {
+            return;
+        };
+        let email = format!("app-sessions-{}@example.com", config::ider::uuid());
+        create_user_with_history(&email).await;
+        let now = config::utils::time::now_micros();
+        for install in ["i_1", "i_2"] {
+            let device = SessionDevice {
+                install_id: install.into(),
+                device_name: "Pixel 8".into(),
+                platform: 2,
+                device_public_key: "k".into(),
+            };
+            let token = format!("o2m.{email}.{install}");
+            let session = MobileSession::issue(
+                &config::ider::ksuid(),
+                &email,
+                &device,
+                &token,
+                &format!("o2mr.{email}.{install}"),
+                now,
+            );
+            infra_table::mobile_sessions::issue_for_login(&session, now)
+                .await
+                .unwrap();
+        }
+
+        let resp = delete_user(&email).await.unwrap();
+
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        for install in ["i_1", "i_2"] {
+            let hash = hash_secret(&format!("o2m.{email}.{install}"));
+            let session = infra_table::mobile_sessions::get_by_access_hash(&hash)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(session.revoked_at.is_some(), "{install}");
+        }
+    }
+
+    /// A2b-R12 [weak] tag: a failed revoke never fails the delete; idle expiry ends that session.
+    #[tokio::test]
+    async fn a_failed_app_session_revoke_still_deletes_the_user() {
+        use config::meta::oncall::pairing::{MobileSession, SessionDevice, hash_secret};
+        use infra::db::fail_writes_for_test as fail;
+
+        let Some(_guard) = own_rows_only().await else {
+            return;
+        };
+        let email = format!("app-session-fail-{}@example.com", config::ider::uuid()).to_lowercase();
+        create_user_with_history(&email).await;
+        let now = config::utils::time::now_micros();
+        let device = SessionDevice {
+            install_id: "i_1".into(),
+            device_name: "Pixel 8".into(),
+            platform: 2,
+            device_public_key: "k".into(),
+        };
+        let token = format!("o2m.{email}");
+        let refresh = format!("o2mr.{email}");
+        let id = config::ider::ksuid();
+        let session = MobileSession::issue(&id, &email, &device, &token, &refresh, now);
+        infra_table::mobile_sessions::issue_for_login(&session, now)
+            .await
+            .unwrap();
+
+        fail("UPDATE", "mobile_sessions", "user_email", &email, true).await;
+        let resp = delete_user(&email).await.unwrap();
+        fail("UPDATE", "mobile_sessions", "user_email", &email, false).await;
+
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        let stored = infra_table::mobile_sessions::get_by_access_hash(&hash_secret(&token)).await;
+        assert!(stored.unwrap().unwrap().revoked_at.is_none());
     }
 
     #[tokio::test]
@@ -2877,6 +3015,20 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.status(), http::StatusCode::OK, "{email}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_an_admin_with_a_mixed_case_email_cannot_remove_themselves() {
+        let _guard = set_up().await;
+        // A legacy row keeps its capitals while the users route lowercases the path email.
+        let stored = "Self-Remover@Example.com";
+        create_member(stored, &[("dummy", UserRole::Admin)]).await;
+        let resp =
+            remove_user_from_org("dummy", &stored.to_lowercase(), stored, RemovalTarget::User)
+                .await
+                .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::FORBIDDEN);
+        assert_eq!(membership_orgs(stored).await, vec!["dummy".to_string()]);
     }
 
     #[tokio::test]
@@ -3447,9 +3599,9 @@ mod tests {
         let filtered = get_user_roles_by_org_id(roles, Some("org1"));
 
         assert_eq!(filtered.len(), 2);
-        assert!(filtered.contains(&"admin".to_string()));
-        assert!(filtered.contains(&"editor".to_string()));
-        assert!(!filtered.contains(&"viewer".to_string()));
+        assert!(filtered.iter().any(|r| r == "admin"));
+        assert!(filtered.iter().any(|r| r == "editor"));
+        assert!(!filtered.iter().any(|r| r == "viewer"));
     }
 
     #[cfg(feature = "enterprise")]

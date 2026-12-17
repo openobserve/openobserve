@@ -27,31 +27,23 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         // NOTE: one column per alter_table statement — SQLite does not support
         // multiple ALTER operations in a single ALTER TABLE (sea-query panics).
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(Organizations::Table)
-                    .add_column_if_not_exists(
-                        ColumnDef::new(Organizations::Status)
-                            .string_len(16)
-                            .not_null()
-                            .default("active"),
-                    )
-                    .to_owned(),
-            )
-            .await?;
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(Organizations::Table)
-                    .add_column_if_not_exists(
-                        ColumnDef::new(Organizations::DeletedAt)
-                            .big_integer()
-                            .null(),
-                    )
-                    .to_owned(),
-            )
-            .await
+        add_column(
+            manager,
+            ColumnDef::new(Organizations::Status)
+                .string_len(16)
+                .not_null()
+                .default("active")
+                .to_owned(),
+        )
+        .await?;
+        add_column(
+            manager,
+            ColumnDef::new(Organizations::DeletedAt)
+                .big_integer()
+                .null()
+                .to_owned(),
+        )
+        .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
@@ -81,8 +73,27 @@ enum Organizations {
     DeletedAt,
 }
 
+/// SQLite emits a plain ADD COLUMN for add_column_if_not_exists, so guard explicitly.
+async fn add_column(manager: &SchemaManager<'_>, column: ColumnDef) -> Result<(), DbErr> {
+    if manager
+        .has_column("organizations", &column.get_column_name())
+        .await?
+    {
+        return Ok(());
+    }
+    manager
+        .alter_table(
+            Table::alter()
+                .table(Organizations::Table)
+                .add_column(column)
+                .to_owned(),
+        )
+        .await
+}
+
 #[cfg(test)]
 mod tests {
+    use sea_orm::{ConnectionTrait, Database};
     use sea_orm_migration::MigrationName;
 
     use super::*;
@@ -93,5 +104,20 @@ mod tests {
             Migration.name(),
             "m20260623_000002_add_status_and_deleted_at_to_organizations"
         );
+    }
+
+    #[tokio::test]
+    async fn up_reruns_without_adding_a_column_twice() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE organizations (id integer PRIMARY KEY)")
+            .await
+            .unwrap();
+        let manager = SchemaManager::new(&db);
+
+        Migration.up(&manager).await.expect("first run");
+        Migration.up(&manager).await.expect("second run");
+        for column in ["status", "deleted_at"] {
+            assert!(manager.has_column("organizations", column).await.unwrap());
+        }
     }
 }

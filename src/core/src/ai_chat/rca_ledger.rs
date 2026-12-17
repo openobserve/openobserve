@@ -34,9 +34,7 @@ use config::{
     utils::json::{Map, Value},
 };
 use infra::table::{org_ai_toolsets::OrgToolset, rca_runs};
-use o2_enterprise::enterprise::ai::{
-    chat::batcher::DurableEvent, toolsets::push::normalize_tool_name,
-};
+use o2_enterprise::enterprise::ai::{chat::batcher::DurableEvent, toolsets::push::agent_names};
 
 use super::{
     projection::{Folded, obj},
@@ -223,20 +221,24 @@ pub(crate) fn decode_run(events: &[DurableEvent]) -> RunTranscript {
 /// The org's MCP toolsets by the name the agent uses, with their `tool_classes`; a read that
 /// fails knows none.
 pub async fn org_tool_classes(org_id: &str) -> ToolClassMap {
-    let filter = infra::table::org_ai_toolsets::ListFilter {
-        name: None,
-        kind: Some("mcp".to_string()),
-    };
-    let rows = match infra::table::org_ai_toolsets::list(org_id, filter, None).await {
-        Ok(rows) => rows,
+    // Unfiltered: a row of another kind can still number an MCP row's agent name.
+    let all = infra::table::org_ai_toolsets::ListFilter::default();
+    match infra::table::org_ai_toolsets::list(org_id, all, None).await {
+        Ok(rows) => tool_classes(&rows),
         Err(e) => {
             log::warn!("[AI] org={org_id}: reading the toolsets failed: {e}");
-            return ToolClassMap::default();
+            ToolClassMap::default()
         }
-    };
+    }
+}
+
+/// The MCP ones of all the org's `rows` by agent name, with their `tool_classes`.
+pub(crate) fn tool_classes(rows: &[OrgToolset]) -> ToolClassMap {
+    let names = agent_names(rows);
     ToolClassMap::new(
-        rows.into_iter()
-            .map(|row| (normalize_tool_name(&row.name), tool_class_rules(&row))),
+        rows.iter()
+            .filter(|row| row.kind == "mcp")
+            .filter_map(|row| Some((names.get(&row.id)?.clone(), tool_class_rules(row)))),
     )
 }
 

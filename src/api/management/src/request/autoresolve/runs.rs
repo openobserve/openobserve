@@ -32,19 +32,24 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     alerts::rca_live::LIVE_PROBE_INTERVAL,
     autoresolve::{
-        AutoResolveError, MAX_GOAL_CHARS,
+        AutoResolveError, MAX_DECLINE_REASON_CHARS, MAX_GOAL_CHARS, MAX_UNBLOCK_REASON_CHARS,
         approve::{self, ApproveError, ReplanInput},
         corrections,
         live::{self, LiveRun},
-        start_person_run,
+        start_person_run, start_unblock_run, unblockable,
     },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{autoresolve_error, disabled, failed, parse_body, refusal, status_of};
-use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::auth::UserEmail};
+use super::{
+    CallerAlerts, autoresolve_error, db_failed, disabled, failed, parse_body, refusal, status_of,
+};
+use crate::{
+    common::meta::http::HttpResponse as MetaHttpResponse, request::security::tuning,
+    service::auth::UserEmail,
+};
 
 const DEFAULT_PAGE_SIZE: u64 = 25;
 const MAX_PAGE_SIZE: u64 = 100;
@@ -71,6 +76,8 @@ pub struct RunsQuery {
     pub q: Option<String>,
     /// Only the runs of this saved AutoResolve.
     pub autoresolve_id: Option<String>,
+    /// Only the runs this alert started.
+    pub alert_id: Option<String>,
     /// 1-based; 1 when absent.
     pub page: Option<u64>,
     /// 1 to 100; 25 when absent.
@@ -101,6 +108,25 @@ pub struct ApproveBody {
     pub option_id: String,
     /// The plan's `fingerprint`; a changed plan is refused.
     pub plan_fingerprint: String,
+    /// Also approve every later plan of this saved AutoResolve that blocks a new entity the same
+    /// way, until stopped; only for an option whose `keep_blocking` is set.
+    #[serde(default)]
+    pub keep_blocking: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Approved {
+    /// Sent only for `keep_blocking`; false when a Stop at the same time stored no standing
+    /// approval, though the run itself is approved.
+    pub keep_blocking_applied: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UnblockBody {
+    /// One entity value the run blocked.
+    pub value: String,
+    /// Why it is unblocked; required.
+    pub reason: String,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -108,6 +134,9 @@ pub struct DeclineBody {
     /// The plan's `fingerprint`; when given, a changed plan is refused.
     #[serde(default)]
     pub plan_fingerprint: Option<String>,
+    /// Why it is declined, at most 500 characters; it goes on the case's timeline.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -196,11 +225,21 @@ pub async fn get_summary(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn get_incident(Path((org_id, incident_id)): Path<(String, String)>) -> Response {
+pub async fn get_incident(
+    Path((org_id, incident_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match openobserve_core::autoresolve::incident::view(&org_id, &incident_id).await {
+    let reader = CallerAlerts(&user.user_id);
+    let view = openobserve_core::autoresolve::incident::view(
+        &org_id,
+        &incident_id,
+        &user.user_id,
+        &reader,
+    );
+    match view.await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => autoresolve_error("incident", e),
     }
@@ -430,7 +469,8 @@ pub async fn get_run_live_stream(
     ),
     request_body(content = ApproveBody, description = "The option and the plan it belongs to", content_type = "application/json"),
     responses(
-        (status = 204, description = "Approved; the steps start running"),
+        (status = 200, description = "Approved with `keep_blocking`; the steps start running", content_type = "application/json", body = Approved),
+        (status = 204, description = "Approved without `keep_blocking`; the steps start running"),
         (status = 400, description = "The body is not valid", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not approve; `approvers` lists who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
@@ -456,16 +496,93 @@ pub async fn approve_run(
         Ok(body) => body,
         Err(bad) => return bad,
     };
-    decided(
-        approve::approve(
-            &org_id,
-            &run_id,
-            &user.user_id,
-            &body.option_id,
-            &body.plan_fingerprint,
-        )
-        .await,
+    let approved = approve::approve(
+        &org_id,
+        &run_id,
+        &user.user_id,
+        &body.option_id,
+        &body.plan_fingerprint,
+        body.keep_blocking,
     )
+    .await;
+    match approved {
+        Ok(keep_blocking_applied) if body.keep_blocking => Json(Approved {
+            keep_blocking_applied,
+        })
+        .into_response(),
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => approve_error(e),
+    }
+}
+
+/// AutoResolveUnblock
+#[utoipa::path(
+    post,
+    path = "/v2/{org_id}/autoresolve/runs/{run_id}/unblock",
+    context_path = "/api",
+    tag = "AutoResolve",
+    operation_id = "AutoResolveUnblock",
+    summary = "Unblock one entity a run blocked",
+    description = "Puts the value on the org allowlist \"Unblocked by AutoResolve\", so no later run blocks it, then starts a run as the caller that plans removing the block; that run waits for approval like any other.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("run_id" = String, Path, description = "The run that blocked the value"),
+    ),
+    request_body(content = UnblockBody, description = "The value and why it is unblocked", content_type = "application/json"),
+    responses(
+        (status = 201, description = "Allowlisted; the unblock run started", content_type = "application/json", body = StartedRun),
+        (status = 400, description = "The body is not valid, or the allowlist is full", content_type = "application/json", body = Object),
+        (status = 403, description = "The caller may not edit allowlists", content_type = "application/json", body = Object),
+        (status = 404, description = "No such run, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 422, description = "No reason, or the value is not one of the run's entities", content_type = "application/json", body = Object),
+        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
+        (status = 503, description = "The AI turn could not start", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn unblock_run(
+    Path((org_id, run_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+    body: Bytes,
+) -> Response {
+    if let Some(off) = disabled() {
+        return off;
+    }
+    let body: UnblockBody = match parse_body(&body) {
+        Ok(body) => body,
+        Err(bad) => return bad,
+    };
+    let (value, reason) = (body.value.trim(), body.reason.trim());
+    if reason.is_empty() || reason.chars().count() > MAX_UNBLOCK_REASON_CHARS {
+        return refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Say why it is unblocked, in 1 to {MAX_UNBLOCK_REASON_CHARS} characters."),
+        );
+    }
+    // The value goes on the allowlist only once it is known to be one the run blocked.
+    if let Err(e) = unblockable(&org_id, &run_id, value).await {
+        return autoresolve_error("unblock", e);
+    }
+    let added = match tuning::add_unblocked(&org_id, &user.user_id, value).await {
+        Ok(added) => added,
+        Err(refused) => return refused,
+    };
+    let started = start_unblock_run(&org_id, &user.user_id, &run_id, value, reason).await;
+    // An Unblock that did not start changes nothing; a value an earlier Unblock listed stays.
+    if started.is_err() && added {
+        tuning::drop_unblocked(&org_id, value).await;
+    }
+    match started {
+        Ok(run_id) => (StatusCode::CREATED, Json(StartedRun { run_id })).into_response(),
+        Err(AutoResolveError::NoConnections) => {
+            refusal(StatusCode::UNPROCESSABLE_ENTITY, NO_CONNECTIONS_MESSAGE)
+        }
+        Err(e) => autoresolve_error("unblock", e),
+    }
 }
 
 /// AutoResolveDeclineRun
@@ -475,20 +592,21 @@ pub async fn approve_run(
     context_path = "/api",
     tag = "AutoResolve",
     operation_id = "AutoResolveDeclineRun",
-    summary = "Decline a run's plan",
-    description = "Ends a run waiting for approval without running anything. The requester or anyone who may approve on one of its connections can decline.",
+    summary = "Decline a run",
+    description = "Ends a run waiting for approval, or one waiting for its incident analysis, without running anything. The requester or anyone who may approve on one of its connections can decline.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("run_id" = String, Path, description = "Run id"),
     ),
-    request_body(content = DeclineBody, description = "Optionally, the plan being declined", content_type = "application/json"),
+    request_body(content = DeclineBody, description = "Optionally, the plan being declined and why", content_type = "application/json"),
     responses(
         (status = 204, description = "Declined"),
         (status = 400, description = "The body is not valid", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not decide; `approvers` lists who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "The run is not waiting for a decision, or the plan changed", content_type = "application/json", body = Object),
+        (status = 409, description = "The run is not waiting for a decision or for its analysis, or the plan changed", content_type = "application/json", body = Object),
+        (status = 422, description = "The reason is longer than 500 characters", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -512,8 +630,19 @@ pub async fn decline_run(
             Err(bad) => return bad,
         }
     };
+    let reason = body
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    if reason.is_some_and(|r| r.chars().count() > MAX_DECLINE_REASON_CHARS) {
+        return refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Keep the reason within {MAX_DECLINE_REASON_CHARS} characters."),
+        );
+    }
     let fingerprint = body.plan_fingerprint.as_deref();
-    decided(approve::decline(&org_id, &run_id, &user.user_id, fingerprint).await)
+    decided(approve::decline(&org_id, &run_id, &user.user_id, fingerprint, reason).await)
 }
 
 /// AutoResolveReplanRun
@@ -689,6 +818,7 @@ fn run_filter(query: RunsQuery, now_us: i64) -> Result<(RunFilter, u64, u64), Re
         requester: query.requester.filter(|r| !r.trim().is_empty()),
         connection_id: query.connection.filter(|c| !c.trim().is_empty()),
         autoresolve_id: query.autoresolve_id.filter(|a| !a.trim().is_empty()),
+        alert_id: query.alert_id.filter(|a| !a.trim().is_empty()),
         from_us,
         to_us: query.to_us,
         q: query.q.filter(|q| !q.trim().is_empty()),
@@ -716,7 +846,7 @@ fn decided(result: Result<(), ApproveError>) -> Response {
 pub(super) fn approve_error(e: ApproveError) -> Response {
     let message = e.to_string();
     match e {
-        ApproveError::Db(e) => failed("decision", e),
+        ApproveError::Db(e) => db_failed("decision", &e),
         ApproveError::NoPermission { approvers } | ApproveError::CannotChange { approvers, .. } => {
             let body = json!({ "code": 403, "message": message, "approvers": approvers });
             (StatusCode::FORBIDDEN, Json(body)).into_response()
@@ -779,6 +909,7 @@ mod tests {
             ("not found", ApproveError::NotFound("That correction is not on this AutoResolve.".into()), 404, None),
             ("turn", ApproveError::Turn("The AI turn could not start.".into()), 503, None),
             ("db", ApproveError::Db(anyhow::anyhow!("relation autoresolve_runs is locked")), 500, Some(super::super::FAILED_MESSAGE)),
+            ("authz outage", ApproveError::Db(anyhow::Error::new(openobserve_core::authz::unavailable::AuthzUnavailable::from(openobserve_core::authz::unavailable::UnavailableReason::Timeout))), 503, Some("Permission service unavailable, try again")),
         ];
         for (label, error, status, message) in cases {
             let want_message = message.map_or_else(|| error.to_string(), str::to_string);

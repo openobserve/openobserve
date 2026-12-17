@@ -39,32 +39,40 @@ describe("dedupeHoverEdges", () => {
 });
 
 describe("hoverLinks", () => {
-  it("writes the same links the node hover always wrote", () => {
+  it("writes dashed links next to the hovered node and faded ones elsewhere, at the edge width", () => {
     expect(hoverLinks(dedupeHoverEdges(edges), "b")).toEqual([
       {
         source: "a",
         target: "b",
         tooltip: { show: false },
-        lineStyle: { width: 4, type: "dashed", opacity: 1 },
+        lineStyle: { width: 2, type: "dashed", opacity: 1 },
       },
       {
         source: null,
         target: "a",
         tooltip: { show: false },
-        lineStyle: { width: 4, type: "solid", opacity: 0.15 },
+        lineStyle: { width: 2, type: "solid", opacity: 0.15 },
       },
       {
         source: "b",
         target: "c",
         tooltip: { show: false },
-        lineStyle: { width: 4, type: "dashed", opacity: 1 },
+        lineStyle: { width: 2, type: "dashed", opacity: 1 },
       },
     ]);
     expect(hoverLinks([edges[0]], null)[0].lineStyle).toEqual({
-      width: 4,
+      width: 2,
       type: "solid",
       opacity: 0.6,
     });
+  });
+
+  it("keeps each edge's own opacity at rest, and fades or lifts it the same on hover", () => {
+    const quiet = (edge: { to: string }) => (edge.to === "c" ? 0.25 : 0.6);
+    const atRest = hoverLinks(dedupeHoverEdges(edges), null, quiet);
+    expect(atRest.map((l) => l.lineStyle.opacity)).toEqual([0.6, 0.6, 0.25]);
+    const hovered = hoverLinks(dedupeHoverEdges(edges), "a", quiet);
+    expect(hovered.map((l) => l.lineStyle.opacity)).toEqual([1, 1, 0.15]);
   });
 });
 

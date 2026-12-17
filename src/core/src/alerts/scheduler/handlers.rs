@@ -455,44 +455,46 @@ fn closes_single_row_cycle(query: &config::meta::alerts::QueryCondition) -> bool
     !query.multi_alert_enabled()
 }
 
-/// The cycle a single-row clear closes, and whether that close resolves a delivered episode. [pure]
+/// The cycle a single-row clear closes, and whether that close resolves a delivered episode.
+/// A run that returned rows still fires even when it matched no level, so it closes nothing. [pure]
 fn single_row_close(
     prev: Option<&config::meta::alerts::state::AlertState>,
+    fired: bool,
     level: Option<config::meta::alerts::level::AlertLevel>,
     keep_firing_for_secs: i64,
     now: i64,
 ) -> Option<(config::meta::alerts::recovery::FiringCycleClose, bool)> {
+    if fired {
+        return None;
+    }
     let close =
         config::meta::alerts::recovery::single_row_clear(prev, level, keep_firing_for_secs, now)?;
     Some((close, prev.is_some_and(|p| p.episode_id.is_some())))
 }
 
-/// Ends the single-row firing cycle a clear run closes; true when it resolved a delivered episode.
+/// Ends the single-row firing cycle a clear run closes: the cycle's start, and whether the close
+/// resolved a delivered episode.
 async fn close_single_row_cycle(
     alert: &config::meta::alerts::alert::Alert,
+    fired: bool,
     level: Option<config::meta::alerts::level::AlertLevel>,
     now: i64,
-) -> bool {
+) -> Option<(i64, bool)> {
     use config::meta::alerts::state::ROLLUP_GROUP_KEY;
 
     if !closes_single_row_cycle(&alert.query_condition) {
-        return false;
+        return None;
     }
-    let Some(alert_id) = alert.id.as_ref().map(|id| id.to_string()) else {
-        return false;
-    };
+    let alert_id = alert.id.as_ref()?.to_string();
     let prev = match infra::table::alert_states::get(&alert_id, ROLLUP_GROUP_KEY).await {
         Ok(prev) => prev,
         Err(e) => {
             log::warn!("[SCHEDULER] could not read alert state for {alert_id}: {e}");
-            return false;
+            return None;
         }
     };
-    let Some((close, ends_episode)) =
-        single_row_close(prev.as_ref(), level, alert.keep_firing_for, now)
-    else {
-        return false;
-    };
+    let (close, ends_episode) =
+        single_row_close(prev.as_ref(), fired, level, alert.keep_firing_for, now)?;
     crate::alerts::lifecycle::on_cleared(
         &alert.org_id,
         &alert_id,
@@ -502,7 +504,7 @@ async fn close_single_row_cycle(
         crate::alerts::lifecycle::ClearKind::Recovered,
     )
     .await;
-    ends_episode
+    Some((close.firing_started_at, ends_episode))
 }
 
 /// Every state row this alert currently tracks, keyed by `group_key` — the
@@ -3319,6 +3321,7 @@ pub(crate) async fn correlate_muted_incident(
 }
 
 /// A repeat still correlates, or a continuous firing lets its incident go stale and auto-resolve.
+/// Returns the cases it touched: a withheld firing still brings new entities to them.
 #[cfg(feature = "enterprise")]
 async fn correlate_repeated_incident(
     trace_id: &str,
@@ -3328,16 +3331,16 @@ async fn correlate_repeated_incident(
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     actual_value: Option<f64>,
     history_before: Option<i64>,
-) {
+) -> Vec<crate::alerts::incidents::CaseOutcome> {
     let Some(first_row) = rows.first() else {
-        return;
+        return Vec::new();
     };
     let incidents_enabled = crate::alerts::incidents::incidents_enabled();
     if !correlates_repeated_firing(alert.creates_incident, incidents_enabled) {
-        return;
+        return Vec::new();
     }
     // Correlation itself stays silent on a repeat and only notifies a new or escalated incident.
-    if let Err(e) = crate::alerts::incidents::correlate_alert_to_incident(
+    match crate::alerts::incidents::correlate_alert_to_incident(
         alert,
         first_row,
         rows,
@@ -3349,16 +3352,20 @@ async fn correlate_repeated_incident(
     )
     .await
     {
-        log::error!(
-            "[SCHEDULER trace_id {trace_id}] repeat incident correlation failed for {}/{}: {e}",
-            alert.org_id,
-            alert.name
-        );
+        Ok(correlated) => correlated.map(|c| c.cases).unwrap_or_default(),
+        Err(e) => {
+            log::error!(
+                "[SCHEDULER trace_id {trace_id}] repeat incident correlation failed for {}/{}: {e}",
+                alert.org_id,
+                alert.name
+            );
+            Vec::new()
+        }
     }
 }
 
 /// Whether a matched single-series run is still inside its pending period.
-fn holds_pending(
+pub(crate) fn holds_pending(
     alert: &config::meta::alerts::alert::Alert,
     last: Option<&config::meta::alerts::state::AlertState>,
     rows: Option<&[config::utils::json::Map<String, config::utils::json::Value>]>,
@@ -3474,7 +3481,7 @@ async fn single_row_ack(
 }
 
 /// D6: only a delivered firing opens the silence, so the run after a downtime delivers.
-fn starts_silence_window(
+pub(crate) fn starts_silence_window(
     condition_matched: bool,
     suppressed_by_downtime: bool,
     silence_minutes: i64,
@@ -3507,7 +3514,7 @@ fn records_delivery_state(alert_level_delivery: bool, delivery: &DeliveryDecisio
 }
 
 /// Whether a single-row firing at `level` repeats what its open recovery episode already sent.
-fn single_row_repeats(
+pub(crate) fn single_row_repeats(
     alert: &config::meta::alerts::alert::Alert,
     level: Option<config::meta::alerts::level::AlertLevel>,
     rollup: Option<&config::meta::alerts::state::AlertState>,
@@ -4160,8 +4167,14 @@ async fn handle_alert_triggers(
     );
 
     // The clear hook runs before anything reads downtimes for this clear (§6.3).
-    if matched_level.is_none() && close_single_row_cycle(&alert, eval_level, now).await {
-        trigger_data.clear_delivery();
+    if matched_level.is_none()
+        && let Some((firing_started_at, ends_episode)) =
+            close_single_row_cycle(&alert, trigger_results.data.is_some(), eval_level, now).await
+    {
+        trigger_data_stream.cleared_firing_started_at = Some(firing_started_at);
+        if ends_episode {
+            trigger_data.clear_delivery();
+        }
     }
 
     // Every clear run: on-call pages BEFORE the send, so an undelivered page leaves it open.
@@ -4448,7 +4461,7 @@ async fn handle_alert_triggers(
             && o2_enterprise::enterprise::security::detection::attaches_withheld_firing(&delivery)))
         && let Some(rows) = trigger_results.data.as_deref()
     {
-        correlate_repeated_incident(
+        let cases = correlate_repeated_incident(
             &scheduler_trace_id,
             &alert,
             rows,
@@ -4458,6 +4471,8 @@ async fn handle_alert_triggers(
             siem_history_before,
         )
         .await;
+        // These decisions never deliver, so the branch below cannot dispatch this firing again.
+        crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &cases);
     }
 
     // What this evaluation DELIVERED, not what it decided to: the episode opens on a landed send.
@@ -4495,6 +4510,8 @@ async fn handle_alert_triggers(
         // AutoResolve waits for correlation: a firing that opens an incident links its run to it.
         #[cfg(feature = "enterprise")]
         let mut fired_into = crate::autoresolve::triggers::FiredInto::NoIncident;
+        #[cfg(feature = "enterprise")]
+        let mut siem_cases = Vec::new();
         #[cfg(feature = "enterprise")]
         let unmuted_rows = unmuted_group_rows(&alert, &folder_id, &data, now).await;
         #[cfg(feature = "enterprise")]
@@ -4537,6 +4554,7 @@ async fn handle_alert_triggers(
                         }
                         _ => crate::autoresolve::triggers::FiredInto::Joined,
                     };
+                    siem_cases = correlated.cases;
                     trigger_data_stream.delivery_attempted = Some(correlated.notify_attempted);
                     (true, correlated.notify_error)
                 }
@@ -4562,7 +4580,9 @@ async fn handle_alert_triggers(
         };
 
         #[cfg(feature = "enterprise")]
-        crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
+        if !crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &siem_cases) {
+            crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
+        }
 
         #[cfg(not(feature = "enterprise"))]
         let incident_handled_notification = false;
@@ -10165,7 +10185,7 @@ mod tests {
 
         let delivered = firing(true);
         let (_, ends_episode) =
-            single_row_close(Some(&delivered), Some(AlertLevel::Ok), 0, 5 * MINUTE).unwrap();
+            single_row_close(Some(&delivered), false, Some(AlertLevel::Ok), 0, 5 * MINUTE).unwrap();
         assert!(ends_episode, "the clear resolves the delivered episode");
         data.clear_delivery();
         let refire = delivery_decision(
@@ -10178,12 +10198,77 @@ mod tests {
         assert!(refire.should_deliver(), "got {refire:?}");
 
         let undelivered = firing(false);
-        let (_, ends_episode) =
-            single_row_close(Some(&undelivered), Some(AlertLevel::Ok), 0, 5 * MINUTE).unwrap();
+        let (_, ends_episode) = single_row_close(
+            Some(&undelivered),
+            false,
+            Some(AlertLevel::Ok),
+            0,
+            5 * MINUTE,
+        )
+        .unwrap();
         assert!(!ends_episode, "nothing was resolved, so the silence holds");
 
-        let held = single_row_close(Some(&delivered), Some(AlertLevel::Ok), 600, 5 * MINUTE);
+        let held = single_row_close(
+            Some(&delivered),
+            false,
+            Some(AlertLevel::Ok),
+            600,
+            5 * MINUTE,
+        );
         assert_eq!(held, None, "a keep_firing_for hold has not resolved yet");
+    }
+
+    /// The trigger row's `cleared_firing_started_at` comes from this close and nothing else.
+    #[test]
+    fn only_the_run_that_clears_a_firing_cycle_names_the_cycles_start() {
+        use config::meta::alerts::{
+            level::AlertLevel,
+            recovery::{EpisodeInput, apply_episode},
+            state::apply_outcome,
+        };
+
+        const MINUTE: i64 = 60_000_000;
+        let mut firing = apply_outcome(
+            "alert_1",
+            "",
+            None,
+            RunOutcome::Firing,
+            Some(AlertLevel::Critical),
+            2 * MINUTE,
+        )
+        .state
+        .unwrap();
+        let delivered = EpisodeInput {
+            delivered: true,
+            ..EpisodeInput::undelivered(0)
+        };
+        apply_episode(&mut firing, true, &delivered, 2 * MINUTE, || "ep_1".into());
+        let mut cleared = firing.clone();
+        cleared.firing_started_at = None;
+        let start = |prev: Option<_>, fired: bool, keep_firing_for: i64| {
+            single_row_close(
+                prev,
+                fired,
+                Some(AlertLevel::Ok),
+                keep_firing_for,
+                5 * MINUTE,
+            )
+            .map(|(close, _)| close.firing_started_at)
+        };
+        assert_eq!(start(Some(&firing), false, 0), firing.firing_started_at);
+        assert!(firing.firing_started_at.is_some());
+        assert_eq!(
+            start(Some(&firing), true, 0),
+            None,
+            "rows but no matched level is still firing"
+        );
+        assert_eq!(
+            start(Some(&firing), false, 600),
+            None,
+            "held by keep_firing_for"
+        );
+        assert_eq!(start(Some(&cleared), false, 0), None, "no cycle was open");
+        assert_eq!(start(None, false, 0), None, "never fired");
     }
 
     #[cfg(feature = "enterprise")]
@@ -10284,6 +10369,50 @@ mod tests {
         assert!(correlates_repeated_firing(true, true));
         assert!(!correlates_repeated_firing(false, true));
         assert!(!correlates_repeated_firing(true, false));
+    }
+
+    /// The cases drive the SIEM follow-up runs, so a repeat's new entity must come back.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_repeat_hands_back_the_entity_it_brought_to_its_case() {
+        const HOUR: i64 = 3_600_000_000;
+        let _db = crate::alerts::rca_runs::tests::db().await;
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+            None, None,
+        ));
+        alert.org_id = format!("repeat_case_{}", now_micros());
+        alert.name = "kerberoasting".to_string();
+        alert.creates_incident = true;
+        alert.context_attributes = Some(
+            [
+                ("siem", "true"),
+                ("sigma_title", "Kerberoasting"),
+                ("sigma_level", "high"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into(),
+        );
+        let mut joined = Vec::new();
+        for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
+            let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
+            let rows = [row.as_object().unwrap().clone()];
+            let cases = correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
+            joined.extend(cases.into_iter().map(|c| {
+                (
+                    c.outcome.incident_id().to_string(),
+                    c.entity.map(|e| e.value),
+                )
+            }));
+        }
+        let case = joined[0].0.clone();
+        assert_eq!(
+            joined,
+            [
+                (case.clone(), Some("198.51.100.7".to_string())),
+                (case, Some("198.51.100.9".to_string())),
+            ]
+        );
     }
 
     #[cfg(feature = "enterprise")]

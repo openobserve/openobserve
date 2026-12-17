@@ -650,6 +650,7 @@ export const BADGE_GROUPS = {
     mode: "dot",
     shape: "pill",
     values: {
+      waitinganalysis: { variant: "blue-soft", labelKey: "autoresolve.state.waitingAnalysis" },
       investigating: { variant: "blue-soft", labelKey: "autoresolve.state.investigating" },
       waitingapproval: { variant: "warning-soft", labelKey: "autoresolve.state.waitingApproval" },
       proceeding: { variant: "blue-soft", labelKey: "autoresolve.state.proceeding" },
@@ -664,6 +665,61 @@ export const BADGE_GROUPS = {
       stepfailed: { variant: "error-soft", labelKey: "autoresolve.state.stepFailed" },
       outcomeunknown: { variant: "warning-soft", labelKey: "autoresolve.state.outcomeUnknown" },
       failed: { variant: "error-soft", labelKey: "autoresolve.state.failed" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // A security case's one header chip; failures red, a wait amber, work neutral.
+  caseState: {
+    mode: "icon",
+    shape: "pill",
+    values: {
+      analyzing: {
+        variant: "default-soft",
+        icon: "progress-activity",
+        labelKey: "siem.cases.response.analyzing",
+      },
+      analysisfailed: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.analysisFailed",
+      },
+      needsapproval: {
+        variant: "warning-soft",
+        icon: "hourglass-empty",
+        labelKey: "siem.cases.response.needsApproval",
+      },
+      responserunning: {
+        variant: "default-soft",
+        icon: "sync",
+        labelKey: "siem.cases.response.responseRunning",
+      },
+      responsefailed: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.responseFailed",
+      },
+      responseunavailable: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.responseUnavailable",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // A firing's case response in the alert drawer; a wait amber, work neutral, a failed read red.
+  caseResponse: {
+    mode: "icon",
+    shape: "pill",
+    values: {
+      waiting: { variant: "warning-soft", icon: "hourglass-empty" },
+      running: { variant: "default-soft", icon: "sync" },
+      unavailable: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.alerts.response.unavailable",
+      },
     },
     fallback: { variant: "default-soft" },
   },
@@ -686,17 +742,6 @@ export const BADGE_GROUPS = {
       wrongfix: { variant: "default-soft", labelKey: "autoresolve.correction.kind.wrongFix" },
       outofscope: { variant: "default-soft", labelKey: "autoresolve.correction.kind.outOfScope" },
       notfixed: { variant: "default-soft", labelKey: "autoresolve.correction.kind.notFixed" },
-    },
-    fallback: { variant: "default-soft" },
-  },
-
-  autoresolveTriggerState: {
-    mode: "dot",
-    shape: "pill",
-    values: {
-      on: { variant: "success-soft", labelKey: "autoresolve.saved.triggerState.on" },
-      off: { variant: "default-soft", labelKey: "autoresolve.saved.triggerState.off" },
-      paused: { variant: "warning-soft", labelKey: "autoresolve.saved.triggerState.paused" },
     },
     fallback: { variant: "default-soft" },
   },

@@ -42,6 +42,10 @@ use openobserve_core::{
         AuthExtractor, SESSION_AUTH_MARKER, get_hash, get_user_details,
         is_license_path_without_org, org_from_path, routed_path, try_get_hash,
     },
+    authz::{
+        try_check_permissions,
+        unavailable::{self, AuthzUnavailable},
+    },
     session::NATIVE_SESSION_PREFIX,
     users,
 };
@@ -101,6 +105,8 @@ pub enum AuthError {
     RoleRefused {
         user_email: String,
         message: String,
+        /// The app session an `o2m.` token resolved to; taken from the token, before its proof.
+        mobile: Option<super::mobile::MobileCaller>,
     },
     NotFound(String),
     /// Refused by the failed-login lockout rather than by the credential itself. Only the seconds
@@ -113,6 +119,21 @@ pub enum AuthError {
     Unavailable(String),
     /// A valid MCP OAuth token for an org whose admin turned MCP off.
     McpDisabled,
+    /// OpenFGA could not answer the route's permission Check; audited as an outage, not a refusal.
+    AuthzUnavailable {
+        user_email: Option<String>,
+        error: AuthzUnavailable,
+    },
+}
+
+impl AuthError {
+    /// Logs and counts the outage, as every 503 site does, before it reaches the client.
+    pub fn authz_unavailable(user_email: Option<String>, err: AuthzUnavailable) -> Self {
+        Self::AuthzUnavailable {
+            user_email,
+            error: unavailable::unavailable(unavailable::SITE_ROUTE_AUTH, err),
+        }
+    }
 }
 
 impl std::fmt::Display for AuthError {
@@ -128,6 +149,7 @@ impl std::fmt::Display for AuthError {
             }
             AuthError::Unavailable(msg) => write!(f, "Unavailable: {}", msg),
             AuthError::McpDisabled => write!(f, "Forbidden: mcp_disabled"),
+            AuthError::AuthzUnavailable { error, .. } => write!(f, "Unavailable: {error}"),
         }
     }
 }
@@ -180,6 +202,9 @@ impl IntoResponse for AuthError {
                 })),
             )
                 .into_response(),
+            AuthError::AuthzUnavailable { error, .. } => {
+                unavailable::authz_unavailable_response(error)
+            }
         }
     }
 }
@@ -202,6 +227,8 @@ pub struct AuthValidationResult {
     pub delegation: Option<super::delegation::DelegatedCaller>,
     /// Set only for an MCP OAuth access token that passed the grant check.
     pub mcp: Option<openobserve_core::mcp_oauth::McpCaller>,
+    /// Set only for an admitted `o2m.` token; `auth_middleware` checks its proof (A2b-R2).
+    pub mobile: Option<super::mobile::MobileAuth>,
 }
 
 /// What a password comparison decided, once the lockout policy has had its say.
@@ -277,8 +304,8 @@ pub async fn validator(
     }
 }
 
-/// A native session is a password sign-in the server remembers, so it runs every check the
-/// password ran except the password itself.
+/// A native session is a password sign-in the server remembers, so it runs the password checks
+/// without the password; unlike Basic auth, it refuses root while native login is off.
 pub async fn validate_native_session(
     user_id: &str,
     path: &str,
@@ -340,35 +367,43 @@ async fn authorize_validated(
                 token_name: None,
                 mcp: None,
                 delegation: None,
+                mobile: None,
             });
         }
 
-        if auth_info.bypass_check
-            || check_permissions(
+        let answer = if auth_info.bypass_check {
+            Ok(true)
+        } else {
+            try_check_permissions(
                 &res.user_email,
                 auth_info.clone(),
                 res.user_role.clone().unwrap_or(get_default_user_role()),
                 !res.is_internal_user,
             )
             .await
-        {
-            let token_name = password
-                .trim()
-                .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
-                .then_some(res.user_name);
-            Ok(AuthValidationResult {
-                user_email: res.user_email,
-                user_role: res.user_role,
-                is_internal_user: res.is_internal_user,
-                token_name,
-                mcp: None,
-                delegation: None,
-            })
-        } else {
-            Err(AuthError::RoleRefused {
+        };
+        match answer {
+            Ok(true) => {
+                let token_name = password
+                    .trim()
+                    .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
+                    .then_some(res.user_name);
+                Ok(AuthValidationResult {
+                    user_email: res.user_email,
+                    user_role: res.user_role,
+                    is_internal_user: res.is_internal_user,
+                    token_name,
+                    mcp: None,
+                    delegation: None,
+                    mobile: None,
+                })
+            }
+            Ok(false) => Err(AuthError::RoleRefused {
                 user_email: res.user_email,
                 message: "Unauthorized Access".to_string(),
-            })
+                mobile: None,
+            }),
+            Err(err) => Err(AuthError::authz_unavailable(Some(res.user_email), err)),
         }
     } else {
         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -866,7 +901,7 @@ pub async fn validate_credentials(
 
     // Enforce native login restrictions only for password-based authentication
     // (Token authentication has already been checked above)
-    if native_login_refused(user_id, &user) {
+    if native_login_refused(user_id, &user) && !is_root_user(user_id) {
         return Ok(TokenValidationResponse {
             is_valid: false,
             user_email: "".to_string(),
@@ -1017,6 +1052,7 @@ fn user_route_response(
         Err(AuthError::RoleRefused {
             user_email: user.email,
             message: "Not allowed".to_string(),
+            mobile: None,
         })
     }
 }
@@ -1146,6 +1182,7 @@ pub async fn validate_credentials_ext(
         Err(AuthError::RoleRefused {
             user_email: user.email,
             message: "Not allowed".to_string(),
+            mobile: None,
         })
     }
 }
@@ -1392,6 +1429,7 @@ pub async fn validator_aws(req_data: &RequestData) -> Result<AuthValidationResul
                                 token_name: None,
                                 mcp: None,
                                 delegation: None,
+                                mobile: None,
                             })
                         } else {
                             Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1446,6 +1484,7 @@ pub async fn validator_gcp(req_data: &RequestData) -> Result<AuthValidationResul
                             token_name: None,
                             mcp: None,
                             delegation: None,
+                            mobile: None,
                         })
                     } else {
                         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1530,6 +1569,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         token_name: None,
                         mcp: None,
                         delegation: None,
+                        mobile: None,
                     })
                 } else {
                     Ok(AuthValidationResult {
@@ -1539,6 +1579,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         token_name: None,
                         mcp: None,
                         delegation: None,
+                        mobile: None,
                     })
                 }
             }
@@ -1625,6 +1666,19 @@ async fn oo_validator_internal(
             return super::delegation::validate_mcp(req_data, auth_info, token, path_prefix).await;
         }
         let result = super::delegation::validate_delegated(
+            token,
+            req_data.uri.path(),
+            path_prefix,
+            &req_data.method,
+        )
+        .await?;
+        super::delegation::authorize(result, auth_info).await
+    } else if let Some(token) = auth_str
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|token| token.starts_with(config::meta::oncall::pairing::ACCESS_PREFIX))
+    {
+        let result = super::mobile::validate_mobile(
             token,
             req_data.uri.path(),
             path_prefix,
@@ -3835,6 +3889,21 @@ CN5lTowpVXP2OIiiNTGa75Fj
     }
 
     #[test]
+    fn a_route_check_outage_answers_the_authz_503_not_a_refusal() {
+        use openobserve_core::authz::unavailable::UnavailableReason;
+
+        let error = AuthError::authz_unavailable(None, UnavailableReason::Timeout.into());
+        assert_eq!(
+            error.to_string(),
+            "Unavailable: permission service unavailable: Timeout"
+        );
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
+        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+    }
+
+    #[test]
     fn test_get_user_details() {
         // Test valid credentials
         let valid_creds = "username:password".as_bytes().to_vec();
@@ -4113,6 +4182,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
             token_name: None,
             delegation: None,
             mcp: None,
+            mobile: None,
         };
         let (mcp, rest, person) = ("mcp_endpoint/mcp", "mcp_endpoint/streams", UserRole::Admin);
         for (path, on, (allow, sso), role, refused) in [
@@ -4174,7 +4244,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
         let auth = AuthExtractor::bypass(format!("Bearer {token}"), String::new());
         let endpoint = mcp_request("/mcp_endpoint/mcp", Method::POST, None, &token);
-        let allow = |_, _, _, _| async { true };
+        let allow = |_, _, _, _| async { Ok::<_, AuthzUnavailable>(true) };
         let caller = validate_mcp_with(&keys, &endpoint, &auth, &token, "", allow)
             .await
             .unwrap();
@@ -4183,7 +4253,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
         let asked = std::sync::atomic::AtomicUsize::new(0);
         let count = |_, _, _, _| {
             asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            async { true }
+            async { Ok::<_, AuthzUnavailable>(true) }
         };
         let post = AuthExtractor {
             auth: format!("Bearer {token}"),
@@ -4245,7 +4315,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
             let asked = &asked;
             move |_email: String, _auth, role: UserRole, _external| {
                 asked.lock().unwrap().push(role);
-                async move { allow }
+                async move { Ok::<_, AuthzUnavailable>(allow) }
             }
         };
         let now = Utc::now().timestamp();
@@ -4415,6 +4485,25 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
     }
 
+    /// A2b-R2: without `enterprise` an `o2m.` bearer stays 401, even on an allow-listed route.
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn an_o2m_bearer_token_is_refused_without_enterprise() {
+        let req_data = RequestData {
+            route: None,
+            uri: "/api/default/oncall/my/devices".parse::<Uri>().unwrap(),
+            method: Method::GET,
+            headers: HeaderMap::new(),
+        };
+        let token = "Bearer o2m.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let auth_info = AuthExtractor::bypass(token.to_string(), String::new());
+        match oo_validator(&req_data, &auth_info).await {
+            Err(AuthError::Unauthorized(_)) => {}
+            Err(other) => panic!("expected 401, got {other}"),
+            Ok(_) => panic!("a mobile token opened an org route"),
+        }
+    }
+
     /// The source pins what may reveal a locked license; files outside this list are not read.
     #[test]
     fn test_role_refused_sites_are_pinned_with_no_auth_error_after_their_role_check() {
@@ -4530,24 +4619,62 @@ CN5lTowpVXP2OIiiNTGa75Fj
             ),
             ("service account", marked("ns-sa", sa_email), false),
         ];
+        let auth_info = |auth: String| AuthExtractor {
+            auth,
+            method: "GET".to_string(),
+            o2_type: String::new(),
+            org_id: org_id.to_string(),
+            bypass_check: true,
+            parent_id: String::new(),
+            use_all_org: false,
+            use_self_context: false,
+            use_self_parent: false,
+            feature: None,
+        };
         for (name, auth, allowed) in cases {
-            let auth_info = AuthExtractor {
-                auth,
-                method: "GET".to_string(),
-                o2_type: String::new(),
-                org_id: org_id.to_string(),
-                bypass_check: true,
-                parent_id: String::new(),
-                use_all_org: false,
-                use_self_context: false,
-                use_self_parent: false,
-                feature: None,
-            };
-            let result = oo_validator(&req_data, &auth_info).await;
+            let result = oo_validator(&req_data, &auth_info(auth)).await;
             assert_eq!(result.is_ok(), allowed, "{name}");
             if let Ok(result) = result {
                 assert_eq!(result.user_email, member, "{name}");
             }
+        }
+
+        // nextest gives each test its own process, so the switch is off for this test alone.
+        #[cfg(feature = "enterprise")]
+        {
+            unsafe { std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", "false") };
+            o2_dex::config::refresh_config().unwrap();
+            let basic = format!(
+                "Basic {}",
+                base64::encode(&format!("{member}:Complexpass#123"))
+            );
+            let session = marked("ns-member", member);
+            let member_password = oo_validator(&req_data, &auth_info(basic.clone())).await;
+            assert!(
+                member_password.is_err(),
+                "native login off: member password"
+            );
+            ORG_USERS.insert(
+                format!("{DEFAULT_ORG}/{member}"),
+                infra::table::org_users::OrgUserRecord {
+                    role: UserRole::Root,
+                    token: "native-member-token".to_string(),
+                    rum_token: None,
+                    org_id: DEFAULT_ORG.to_string(),
+                    email: member.to_string(),
+                    created_at: 0,
+                    allow_static_token: true,
+                },
+            );
+            for (name, auth, allowed) in [
+                ("root password", basic, true),
+                ("root session", session, false),
+            ] {
+                let result = oo_validator(&req_data, &auth_info(auth)).await;
+                assert_eq!(result.is_ok(), allowed, "native login off: {name}");
+            }
+            unsafe { std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", "true") };
+            o2_dex::config::refresh_config().unwrap();
         }
     }
 }

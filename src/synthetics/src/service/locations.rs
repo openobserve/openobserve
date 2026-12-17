@@ -341,7 +341,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct UpdateLocationRequest {
     pub label: String,
     /// Omitted keeps the stored value; an explicit `false` disables.
@@ -513,7 +513,7 @@ pub async fn create_location(
 
 /// A registered agent as shown on the location detail page (read-only —
 /// agents self-register; there is nothing to edit).
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct LocationAgentInfo {
     pub id: String,
     pub name: String,
@@ -527,7 +527,7 @@ pub struct LocationAgentInfo {
 }
 
 /// One synthetic assigned to the location, for the detail page's checks table.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct LocationCheckSummary {
     pub id: String,
     pub name: String,
@@ -540,7 +540,7 @@ pub struct LocationCheckSummary {
 
 /// `GET /{org}/synthetics/locations/{id}` — the location entry (same stats as
 /// the list) plus its agents and assigned checks.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct LocationDetail {
     #[serde(flatten)]
     pub location: LocationEntry,

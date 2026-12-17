@@ -73,7 +73,7 @@ pub(crate) fn fingerprint_pred(fingerprint: &str) -> String {
 /// what separates one point from the next.
 pub(crate) fn build_backfill_sql(stream_name: &str, fingerprint: &str) -> String {
     format!(
-        "SELECT\n    COUNT(*) AS calls,\n    COUNT(*) FILTER (WHERE span_status = 'ERROR') AS errors,\n    SUM(end_time - start_time) AS total_time_ns,\n    CAST(approx_median(end_time - start_time) AS BIGINT) AS p50_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,\n    MAX(end_time - start_time) AS max_ns,\n    COUNT(DISTINCT trace_id) AS traces\nFROM \"{}\"\nWHERE o2_db_fingerprint = '{}'",
+        "SELECT\n    COUNT(*) AS calls,\n    COUNT(*) FILTER (WHERE span_status = 'ERROR') AS errors,\n    SUM(end_time - start_time) AS total_time_ns,\n    CAST(approx_median(end_time - start_time) AS BIGINT) AS p50_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,\n    MAX(end_time - start_time) AS max_ns,\n    approx_distinct(trace_id) AS traces\nFROM \"{}\"\nWHERE o2_db_fingerprint = '{}'",
         escape_ident(stream_name),
         escape_sq(fingerprint)
     )
@@ -214,16 +214,19 @@ pub(crate) async fn read_query_history_response(
     // The no-param branches stay with `involved_streams`, which FILTERS rather
     // than rejects (a fan-out over whatever streams hold data is not an explicit
     // ask); this early return is only for the explicit one.
-    if let Some(stream) = q.stream.as_deref().filter(|s| !s.is_empty())
-        && !can_read_stream(
+    if let Some(stream) = q.stream.as_deref().filter(|s| !s.is_empty()) {
+        match can_read_stream(
             org_id,
             user_id,
             stream,
             required_stream_for(DbmVantage::Client),
         )
         .await
-    {
-        return unauthorized_response();
+        {
+            Ok(true) => {}
+            Ok(false) => return unauthorized_response(),
+            Err(outage) => return outage,
+        }
     }
     // Carried into every search this handler runs — see `run_stats_search`.
     // The search-layer spelling of the caller: the `run_*_search` helpers

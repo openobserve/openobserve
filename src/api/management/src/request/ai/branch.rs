@@ -29,7 +29,6 @@ use infra::table::{
 use openobserve_core::ai_chat::admission::{normalize_uuid, resolve_owner};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
 
 use super::{
     chats::{
@@ -49,7 +48,7 @@ const TURN_NOT_FINISHED: &str = "turn_not_finished";
 const MAX_VERSION_DEPTH: usize = 64;
 
 /// `POST` body: the answer to branch at.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct BranchRequest {
     /// The answer's turn: the original turn of its versions, or one of them.
     pub turn_id: String,
@@ -61,16 +60,15 @@ pub struct BranchRequest {
     pub session_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BranchResponse {
     pub session_id: String,
     pub title: String,
-    #[schema(inline)]
     pub branched_from: BranchSource,
 }
 
 /// The chat and answer a branch starts from, with the chat's title at branch time.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchSource {
     pub session_id: String,
     pub turn_id: String,
@@ -85,36 +83,6 @@ pub(super) enum CutError {
     NotFinished,
 }
 
-/// BranchAiChat
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/branch",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "BranchAiChat",
-    summary = "Start a new AI conversation from one answer of yours",
-    description = "Creates a new conversation owned by the caller whose first turn carries the \
-                   source conversation up to and including the answer of `turn_id` (at \
-                   `version`, else its newest version; earlier answers at their newest) as \
-                   context, the way a continued shared conversation does. The source stays as \
-                   it is.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Source chat session ID"),
-    ),
-    request_body(content = inline(BranchRequest), content_type = "application/json"),
-    responses(
-        (status = 201, description = "The new conversation", body = inline(BranchResponse)),
-        (status = 400, description = "Invalid body or unknown version", body = Object),
-        (status = 403, description = "Not allowed to start conversations", body = Object),
-        (status = 404, description = "Unknown conversation or turn", body = Object),
-        (status = 409, description = "The answer is still being generated (`error_code: turn_not_finished`)", body = Object),
-        (status = 415, description = "The body is not JSON", body = Object),
-        (status = 503, description = "History temporarily unreadable", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn branch(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,

@@ -270,8 +270,8 @@ function normalizeItem(d: any): LlmDatasetItem {
 }
 
 const llmDatasetsService = {
-  async list(orgId: string): Promise<LlmDataset[]> {
-    const res = await http().get(base(orgId));
+  async list(orgId: string, signal?: AbortSignal): Promise<LlmDataset[]> {
+    const res = await http().get(base(orgId), { signal });
     const rows = Array.isArray(res.data) ? res.data : (res.data?.list ?? []);
     return rows.map(normalize);
   },

@@ -29,7 +29,6 @@ use o2_enterprise::enterprise::ai::client::{
 use openobserve_core::ai_chat::admission::{normalize_uuid, resolve_owner};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
 
 use super::{
     chats::{admit_error_response, imported_title, imported_turn},
@@ -47,7 +46,7 @@ const CHAT_AGENTS: [&str; 3] = [
 ];
 
 /// `POST` body: the chat the door opens, with the turns it already showed.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct SeededChatRequest {
     /// The id the client gave the chat (a UUID).
     pub session_id: String,
@@ -60,45 +59,16 @@ pub struct SeededChatRequest {
     #[serde(default)]
     pub origin: String,
     /// One to four stored turns, in the shape a chat read returns them.
-    #[schema(value_type = Vec<Object>)]
     pub turns: Vec<Value>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SeededChatResponse {
     pub session_id: String,
     pub title: String,
     pub agent_type: String,
 }
 
-/// CreateSeededAiChat
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/seeded",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "CreateSeededAiChat",
-    summary = "Start an AI conversation from turns the app already showed",
-    description = "Creates a conversation owned by the caller, under the id the client chose, \
-                   that starts from `turns` (an answer an entry point such as Logs already \
-                   showed). The turns are read back first in the conversation and given to the \
-                   assistant as context on the first message. The title and agent are kept. \
-                   Posting the same id again returns the stored conversation unchanged.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = inline(SeededChatRequest), content_type = "application/json"),
-    responses(
-        (status = 201, description = "The new conversation", body = inline(SeededChatResponse)),
-        (status = 200, description = "The caller already has this conversation", body = inline(SeededChatResponse)),
-        (status = 400, description = "Invalid body", body = Object),
-        (status = 403, description = "Not allowed to start conversations", body = Object),
-        (status = 404, description = "The id belongs to another conversation", body = Object),
-        (status = 413, description = "The turns are too large", body = Object),
-        (status = 415, description = "The body is not JSON", body = Object),
-        (status = 503, description = "History temporarily unreadable", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn create_seeded(Path(org_id): Path<String>, in_req: axum::extract::Request) -> Response {
     let user_email = match guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
         Ok(email) => email,

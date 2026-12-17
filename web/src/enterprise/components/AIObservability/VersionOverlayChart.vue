@@ -117,6 +117,8 @@ export interface OverlayPoint {
 
 export type OverlayMode = "sinceRollout" | "sameWallClock";
 
+const plain = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
 /** Numeric [x, y] points, since the SQL panel's categorical conversion would distort unequal gaps. */
 export function buildOverlayOptions(
   seriesA: OverlayPoint[],
@@ -124,19 +126,21 @@ export function buildOverlayOptions(
   labelA: string,
   labelB: string,
   xAxisLabel: string,
+  formatY: (value: number) => string = plain,
+  wholeNumbers = false,
 ): EChartsOption {
   const text = chartTextColor();
   return {
     animation: false,
     backgroundColor: "transparent",
     color: [chartColor("--color-accent"), chartColor("--color-chart-series-6")],
-    grid: { left: 55, right: 20, top: 20, bottom: 80, containLabel: true },
-    legend: { bottom: 0, textStyle: { color: text } },
+    grid: { left: 55, right: 20, top: 16, bottom: 36, containLabel: true },
+    // The page's version line above the chart already names each colour.
+    legend: { show: false },
     tooltip: {
       trigger: "axis",
       confine: true,
-      valueFormatter: (value) =>
-        Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+      valueFormatter: (value) => formatY(Number(value)),
     },
     xAxis: {
       type: "value",
@@ -151,7 +155,8 @@ export function buildOverlayOptions(
     },
     yAxis: {
       type: "value",
-      axisLabel: { color: text },
+      ...(wholeNumbers ? { minInterval: 1 } : {}),
+      axisLabel: { color: text, formatter: (value: number) => formatY(value) },
       splitLine: { lineStyle: { color: chartGridLine() } },
     },
     series: [
@@ -160,8 +165,9 @@ export function buildOverlayOptions(
     ].map(({ name, points }) => ({
       name,
       type: "line" as const,
-      showSymbol: false,
-      smooth: true,
+      // Few buckets: show each one, and never curve between them, as a curve invents values.
+      showSymbol: points.length <= 30,
+      smooth: false,
       connectNulls: true,
       lineStyle: { width: 2 },
       data: [...points].sort((a, b) => a.x - b.x).map(({ x, y }) => [x, y]),
@@ -223,6 +229,8 @@ const props = withDefaults(
     serviceVersions?: boolean;
     serviceMetric?: "requests" | "error_rate" | "p95" | "p99";
     formatY?: (value: number) => string;
+    /** Counts: ticks land on whole numbers only. */
+    wholeNumbers?: boolean;
     marker?: { x: number; label: string; color?: string; dot?: boolean };
     /** Wall-clock span the x axis covers at least, so each window keeps its place. */
     range?: { min: number; max: number };
@@ -289,6 +297,8 @@ const chartData = computed(() => {
       props.versionA || t("aiObservability.overlayChart.seriesA"),
       props.versionB || t("aiObservability.overlayChart.seriesB"),
       xAxisLabel.value,
+      props.formatY,
+      props.wholeNumbers,
     ),
     extras: { panelId: "version-overlay-chart", isTimeSeries: false },
   };

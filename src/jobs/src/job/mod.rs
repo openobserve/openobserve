@@ -58,6 +58,8 @@ mod flatten_compactor;
 #[cfg(feature = "enterprise")]
 mod fleet_inventory;
 #[cfg(feature = "enterprise")]
+mod incident_links;
+#[cfg(feature = "enterprise")]
 mod incidents;
 mod leader;
 #[cfg(feature = "enterprise")]
@@ -171,14 +173,18 @@ impl StreamDataCleanup for CompactionStreamDataCleanup {
     }
 }
 
+/// Runs one sre-readonly role patch over every org once; its own `flag_key` records it done.
 #[cfg(feature = "enterprise")]
-async fn patch_sre_readonly_alerts_incidents() {
+async fn patch_sre_readonly<F, Fut>(flag_key: &str, patch: F)
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
     use bytes::Bytes;
 
     const MIGRATION_ORG: &str = "_migration";
-    const FLAG_KEY: &str = "sre_readonly_afolder_incidents_v2";
 
-    if openobserve_core::kv::get(MIGRATION_ORG, FLAG_KEY)
+    if openobserve_core::kv::get(MIGRATION_ORG, flag_key)
         .await
         .is_ok()
     {
@@ -195,26 +201,23 @@ async fn patch_sre_readonly_alerts_incidents() {
         .unwrap_or(true);
 
     if !is_leader {
-        log::debug!("patch_sre_readonly_alerts_incidents: not the lowest-id node, skipping");
+        log::debug!("sre-readonly patch {flag_key}: not the lowest-id node, skipping");
         return;
     }
 
     let orgs = match db::organization::list(None).await {
         Ok(orgs) => orgs,
         Err(e) => {
-            log::error!("Failed to list orgs for sre-readonly alerts/incidents patch: {e}");
+            log::error!("Failed to list orgs for sre-readonly patch {flag_key}: {e}");
             return;
         }
     };
 
     let mut failed = false;
     for org in orgs {
-        if let Err(e) =
-            o2_openfga::authorizer::roles::patch_sre_readonly_role_alerts_incidents(&org.identifier)
-                .await
-        {
+        if let Err(e) = patch(org.identifier.clone()).await {
             log::warn!(
-                "Failed to patch sre-readonly alerts/incidents for org '{}': {e}",
+                "Failed sre-readonly patch {flag_key} for org '{}': {e}",
                 org.identifier
             );
             failed = true;
@@ -222,16 +225,16 @@ async fn patch_sre_readonly_alerts_incidents() {
     }
 
     if failed {
-        log::warn!("sre-readonly alerts/incidents patch had failures — will retry on next startup");
+        log::warn!("sre-readonly patch {flag_key} had failures — will retry on next startup");
         return;
     }
 
     if let Err(e) =
-        openobserve_core::kv::set(MIGRATION_ORG, FLAG_KEY, Bytes::from_static(b"done")).await
+        openobserve_core::kv::set(MIGRATION_ORG, flag_key, Bytes::from_static(b"done")).await
     {
-        log::error!("Failed to set sre_readonly_afolder_incidents migration flag: {e}");
+        log::error!("Failed to set {flag_key} migration flag: {e}");
     } else {
-        log::info!("sre-readonly alerts/incidents patch complete");
+        log::info!("sre-readonly patch {flag_key} complete");
     }
 }
 
@@ -727,7 +730,15 @@ pub async fn init() -> Result<(), anyhow::Error> {
         // One-time OpenFGA migrations — dist_lock ensures only one node runs each
         // migration even in multi-node deployments. KV flag prevents re-runs.
         backfill_sys_rca_agent_openfga_tuples().await;
-        patch_sre_readonly_alerts_incidents().await;
+        use o2_openfga::authorizer::roles;
+        patch_sre_readonly("sre_readonly_afolder_incidents_v2", |org| async move {
+            roles::patch_sre_readonly_role_alerts_incidents(&org).await
+        })
+        .await;
+        patch_sre_readonly("sre_readonly_autobot_reads_v1", |org| async move {
+            roles::patch_sre_readonly_role_autobot(&org).await
+        })
+        .await;
     }
 
     tokio::task::spawn(promql_self_consume::run());
@@ -787,6 +798,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // A router can run the domain listener, so the certificate store loads before the return below.
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::status_pages::cert_store::spawn_tasks();
+
+    // Any node, routers included, may create a default policy, which rings the app if push is on.
+    #[cfg(feature = "enterprise")]
+    infra::table::oncall_policies::set_push_gate(o2_enterprise::enterprise::oncall::push::push_on);
 
     // Any node may cache a session it validated, routers included since they serve MCP, so every
     // node must hear the revocations.
@@ -1114,6 +1129,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     tokio::task::spawn(ai_factory::run());
     #[cfg(feature = "enterprise")]
     tokio::task::spawn(incidents::run());
+    #[cfg(feature = "enterprise")]
+    tokio::task::spawn(incident_links::run());
     // Register enterprise callbacks before durable consumers and scheduler startup.
     // HTTP/background work can land on querier, ingester, or scheduler nodes,
     // so callbacks must be available everywhere before consumers start.
@@ -1228,7 +1245,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         .with_track_total_hits(true);
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
                         count_req,
@@ -1238,14 +1255,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
                         return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
-                            total: count_response.total,
+                            total: count_response.total_hits(),
                             is_partial: count_response.is_partial,
                             function_error: count_response.function_error,
                             ..Default::default()
                         });
                     }
 
-                    let total = count_response.total;
+                    let total = count_response.total_hits();
                     if total == 0 {
                         return Ok(Default::default());
                     }
@@ -1265,7 +1282,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     let size = (if over_limit { max_rows } else { total + 1 }) as i64;
                     let data_req = Request::new(sql, start_time, end_time).with_size(size);
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
                         data_req,
@@ -1303,17 +1320,23 @@ pub async fn init() -> Result<(), anyhow::Error> {
                             req.with_regions(vec!["local".to_string()], vec!["local".to_string()]);
                     }
                     let input = SearchInput::internal(
-                        &config::ider::generate_trace_id(),
+                        config::ider::generate_trace_id(),
                         &request.org_id,
                         stream_type,
                         req,
                     );
+                    let track_total_hits = request.track_total_hits;
                     search_service::search(input)
                     .await
                     .map(|response| {
+                        let total = if track_total_hits {
+                            response.total_hits()
+                        } else {
+                            response.total
+                        };
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {
                             hits: response.hits,
-                            total: response.total,
+                            total,
                             is_partial: response.is_partial,
                             function_error: response.function_error,
                         }

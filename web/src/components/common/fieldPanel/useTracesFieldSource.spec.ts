@@ -6,6 +6,7 @@ import { defineComponent, h, nextTick, reactive } from "vue";
 import { createStore } from "vuex";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { b64DecodeUnicode } from "@/utils/zincutils";
+import appStore from "@/stores";
 
 const awsConfig = vi.hoisted(() => ({ isEnterprise: "false", isCloud: "false" }));
 vi.mock("@/aws-exports", () => ({ default: awsConfig }));
@@ -131,6 +132,7 @@ import DurationPercentilesBody from "./DurationPercentilesBody.vue";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import { applyFilterTerm } from "@/utils/traces/filterUtils";
 import { MISSING_VALUE_KEY } from "./valueFilterExpression";
+import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 import type { FieldPanelCapabilities, PanelField } from "./fieldPanel.types";
 
 const SCHEMA = [
@@ -184,6 +186,7 @@ interface SearchObj {
       hasParentColumn: boolean;
       sqlFieldFilter: { field: string; values: string[]; exclude: boolean } | null;
       sqlFieldConditions: Record<string, { text: string; values: string[]; exclude: boolean }>;
+      refusedSqlPicks: number;
     };
   };
 }
@@ -219,6 +222,7 @@ const makeSearchObj = (): SearchObj =>
         hasParentColumn: false,
         sqlFieldFilter: null,
         sqlFieldConditions: {},
+        refusedSqlPicks: 0,
       },
     },
   });
@@ -727,13 +731,28 @@ describe("useTracesFieldSource", () => {
   });
 
   describe("pre-checked values", () => {
-    it("ignores the + placeholder f='' and keeps a real null (M3)", () => {
+    it("reads f='' and a lone IS NULL as exact picks, not the blank row (M3)", () => {
       harness = mountSource();
       harness.searchObj.data.editorValue = "zebra='' and k8s_ns IS NULL";
-      expect(harness.source.activeIncludeValues.value).toEqual({ k8s_ns: [MISSING_VALUE_KEY] });
+      expect(harness.source.activeIncludeValues.value).toEqual({
+        zebra: [EMPTY_TEXT_KEY],
+        k8s_ns: [NULL_CELL_KEY],
+      });
       expect(harness.source.activeExcludeValues.value).toEqual({});
       expect(applyFilterTerm(buildTracesValueFilter("zebra", ["a"], []), "zebra=''")).toBe(
         "zebra='a'",
+      );
+    });
+
+    it("keeps a cell's exact picks when the field list rewrites the field", () => {
+      expect(buildTracesValueFilter("level", [EMPTY_TEXT_KEY, "info"], [])).toBe(
+        "(level='' or level='info')",
+      );
+      expect(buildTracesValueFilter("level", [NULL_CELL_KEY, "info"], [])).toBe(
+        "(level is null or level='info')",
+      );
+      expect(buildTracesValueFilter("level", [NULL_CELL_KEY, MISSING_VALUE_KEY], [])).toBe(
+        "(level is null or level = '')",
       );
     });
 
@@ -741,7 +760,7 @@ describe("useTracesFieldSource", () => {
       harness = mountSource();
       harness.searchObj.data.editorValue =
         "((zebra='a' or zebra is null) and (zebra!='c' or zebra is null))";
-      expect(harness.source.activeIncludeValues.value).toEqual({ zebra: ["a", MISSING_VALUE_KEY] });
+      expect(harness.source.activeIncludeValues.value).toEqual({ zebra: ["a", NULL_CELL_KEY] });
       expect(harness.source.activeExcludeValues.value).toEqual({ zebra: ["c"] });
     });
 
@@ -751,12 +770,12 @@ describe("useTracesFieldSource", () => {
         "(service_name = 'a' OR service_name = 'b') AND zebra != 'z' AND k8s_pod <> 'p' AND k8s_ns IS NULL AND body IS NOT NULL";
       expect(harness.source.activeIncludeValues.value).toEqual({
         service_name: ["a", "b"],
-        k8s_ns: [MISSING_VALUE_KEY],
+        k8s_ns: [NULL_CELL_KEY],
       });
       expect(harness.source.activeExcludeValues.value).toEqual({
         zebra: ["z"],
         k8s_pod: ["p"],
-        body: [MISSING_VALUE_KEY],
+        body: [NULL_CELL_KEY],
       });
     });
 
@@ -867,6 +886,24 @@ describe("useTracesFieldSource", () => {
       expect(harness.searchObj.data.stream.addToFilter).toBe("(zebra='a' and zebra!='b')");
     });
 
+    it("quotes a field name that is an SQL word or not a plain name", () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        harness = mountSource();
+        harness.source.addValueFilters("order", ["o2"], []);
+        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"='o2'`);
+        harness.source.addValueFilters("9abc", [MISSING_VALUE_KEY], ["c"]);
+        expect(harness.searchObj.data.stream.addToFilter).toBe(
+          `(("9abc" is null or "9abc" = '') and ("9abc"!='c' or "9abc" is null))`,
+        );
+        harness.source.addFilter("order=''");
+        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"=''`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
+    });
+
     it("asks the page to drop a field's conditions when every value is unchecked", () => {
       harness = mountSource();
       harness.source.removeFieldFilter("zebra");
@@ -940,6 +977,36 @@ describe("useTracesFieldSource", () => {
         exclude: true,
       });
       expect(harness.searchObj.data.stream.addToFilter).toBe("");
+    });
+
+    it("says the counts cover the whole stream when the values request cannot apply the filter", () => {
+      const caption = () =>
+        harness.source.valuesCaption?.(fieldByName(harness.source, "service_name"));
+      const spans = "Counts are spans with this value, in the current range";
+      const whole = "Counts ignore your filters and cover the whole stream in the current range";
+      sqlSource(`SELECT * FROM "default" WHERE k8s_ns = '1'`);
+      expect(caption()?.text).toBe(spans);
+      for (const sql of [
+        `SELECT a.trace_id FROM "default" a JOIN "default" b ON a.trace_id = b.trace_id`,
+        `WITH s AS (SELECT * FROM "default") SELECT * FROM s`,
+        `SELECT * FROM (SELECT * FROM "default" WHERE k8s_ns = '1') t WHERE service_name = 'a'`,
+        `SELECT * FROM "default" WHERE trace_id IN (SELECT trace_id FROM "default" WHERE k8s_ns = '1')`,
+      ]) {
+        harness.searchObj.data.editorValue = sql;
+        expect(caption()?.text, sql).toBe(whole);
+      }
+      harness.searchObj.meta.sqlMode = false;
+      harness.searchObj.data.editorValue = `trace_id IN (SELECT trace_id FROM "default")`;
+      expect(caption()?.text).toBe(whole);
+      harness.searchObj.data.editorValue = "k8s_ns = '1'";
+      expect(caption()?.text).toBe(spans);
+    });
+
+    it("tells the panel each time the search bar refuses a tick", () => {
+      sqlSource(`SELECT * FROM "default" a JOIN "default" b ON a.trace_id = b.trace_id`);
+      expect(harness.source.refusedPicks?.value).toBe(0);
+      harness.searchObj.data.stream.refusedSqlPicks += 1;
+      expect(harness.source.refusedPicks?.value).toBe(1);
     });
 
     it("ticks values only from the conditions the panel wrote into the SQL", () => {

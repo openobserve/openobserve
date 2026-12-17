@@ -3,17 +3,25 @@
        mb-* here stacked on top of that and left an oversized hole beneath the
        filter (worst in the Span Selector drawer, gap-5 + mb-4). -->
   <div>
-    <div class="mb-2 flex flex-col gap-0.5">
+    <div class="mb-2 flex items-center gap-1">
       <span
         class="text-compact text-input-label-text leading-tight font-medium"
         data-test="job-condition-builder-title"
         >{{ t(`onlineEvals.job.${purpose}.title`) }}</span
       >
       <span
-        class="text-input-help-text text-xs leading-none"
+        tabindex="0"
+        role="img"
+        class="text-text-secondary inline-flex items-center"
+        :aria-label="t(`onlineEvals.job.${purpose}.hint.${targetScope}`)"
         data-test="job-condition-builder-hint"
-        >{{ t(`onlineEvals.job.${purpose}.hint.${targetScope}`) }}</span
       >
+        <OIcon name="info-outline" size="sm" />
+        <OTooltip
+          :content="t(`onlineEvals.job.${purpose}.hint.${targetScope}`)"
+          max-width="20rem"
+        />
+      </span>
     </div>
     <FilterBuilder
       profile="eval"
@@ -28,6 +36,8 @@
 
 <script setup lang="ts">
 import { computed, inject } from "vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import FilterBuilder from "@/components/filterBar/FilterBuilder.vue";

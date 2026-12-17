@@ -20,7 +20,6 @@ import { createI18n } from "vue-i18n";
 import store from "@/test/unit/helpers/store";
 import enLocale from "@/locales/languages/en-US.json";
 import { BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
-import { getEmptyBreakdownFilter } from "@/utils/logs/breakdownFilter";
 
 // Create i18n instance. Uses the real `search` messages rather than a stub —
 // these tests pin the exact rendered en-US wording.
@@ -279,6 +278,32 @@ describe("useHistogram Composable", () => {
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "7.4M" });
     });
 
+    it("carries the exact total beside the compact label once it is rounded", () => {
+      mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.total = 3000;
+
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
+        total: "3.0K",
+        totalExact: "3,000",
+      });
+    });
+
+    it("keeps the exact total's lower-bound suffix", () => {
+      mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.total = 1234567;
+      mockState.searchObj.meta.showHistogram = false;
+      mockState.searchObj.communicationMethod = "streaming";
+
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
+        total: "1.2M+",
+        totalExact: "1,234,567+",
+      });
+    });
+
+    it("has no exact total when the label is already exact", () => {
+      expect(wrapper.vm.getHistogramTitleParts()?.totalExact).toBeUndefined();
+    });
+
     it("leaves a live-mode total open when only a full first page is known", () => {
       mockState.searchObj.meta.refreshInterval = 5;
       mockState.searchObj.data.queryResults.aggs = undefined as any;
@@ -515,7 +540,7 @@ describe("useHistogram Composable", () => {
       expect(mockState.searchObj.data.queryResults.total).toBe(7);
     });
 
-    it("sums a NULL row and an empty string row in one bucket and filters both on drilldown", () => {
+    it("sums a NULL row and an empty string row in one bucket", () => {
       setAggs([
         { zo_sql_key: ts1, zo_sql_num: 11 },
         { zo_sql_key: ts1, zo_sql_breakdown: "", zo_sql_num: 40 },
@@ -526,12 +551,6 @@ describe("useHistogram Composable", () => {
       const series = histogram.breakdownSeries as unknown as Map<string, number[]>;
 
       expect(series.get(BREAKDOWN_EMPTY_VALUE)).toEqual([51]);
-      expect(getEmptyBreakdownFilter(histogram.breakdownField, "include", (f) => f)).toBe(
-        `(${histogram.breakdownField} is null OR ${histogram.breakdownField} = '')`,
-      );
-      expect(getEmptyBreakdownFilter(histogram.breakdownField, "exclude", (f) => f)).toBe(
-        `(${histogram.breakdownField} is not null AND ${histogram.breakdownField} != '')`,
-      );
     });
 
     it("sums multiple aggs rows for the same (timestamp, category)", () => {

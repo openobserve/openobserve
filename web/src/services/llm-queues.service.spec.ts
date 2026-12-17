@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGet, mockPost } = vi.hoisted(() => ({
+const { mockGet, mockPost, mockPut, mockDelete } = vi.hoisted(() => ({
   mockGet: vi.fn(),
   mockPost: vi.fn(),
+  mockPut: vi.fn(),
+  mockDelete: vi.fn(),
 }));
 
 vi.mock("@/services/http", () => ({
   default: () => ({
     get: mockGet,
     post: mockPost,
+    put: mockPut,
+    delete: mockDelete,
   }),
 }));
 
@@ -20,6 +24,8 @@ import llmQueuesService from "./llm-queues.service";
 beforeEach(() => {
   mockGet.mockReset();
   mockPost.mockReset();
+  mockPut.mockReset();
+  mockDelete.mockReset();
   vi.mocked(analytics.track).mockClear();
 });
 
@@ -328,5 +334,71 @@ describe("llmQueuesService Score Config version contracts", () => {
       targetDatasetId: null,
       scoreConfigRowIds: ["row-v1"],
     });
+  });
+});
+
+describe("llmQueuesService edit and delete contracts", () => {
+  const current = [
+    {
+      rowId: "row-pinned",
+      scoreConfigId: "config-gone",
+      name: "tone",
+      version: 3,
+      dataType: "categorical" as const,
+    },
+  ];
+
+  it("updates a queue against its current bindings, keeping a pinned version the catalog no longer lists", async () => {
+    mockPut.mockResolvedValue({ data: { id: "queue-1", name: "Renamed", scoreConfigs: [] } });
+
+    await llmQueuesService.update(
+      "acme",
+      "queue-1",
+      {
+        name: "Renamed",
+        description: "",
+        scoreConfigs: [{ scoreConfigId: "config-gone", version: 3 }],
+      },
+      current,
+    );
+
+    expect(mockPut).toHaveBeenCalledWith("/api/acme/annotation_queues/queue-1", {
+      name: "Renamed",
+      description: "",
+      targetDatasetId: null,
+      expectedScoreConfigRowIds: ["row-pinned"],
+      scoreConfigRowIds: ["row-pinned"],
+    });
+  });
+
+  it("refuses an update naming a version it cannot resolve", async () => {
+    await expect(
+      llmQueuesService.update(
+        "acme",
+        "queue-1",
+        { name: "Q", scoreConfigs: [{ scoreConfigId: "config-gone", version: 4 }] },
+        current,
+      ),
+    ).rejects.toThrow();
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  it("deletes a queue", async () => {
+    mockDelete.mockResolvedValue({ data: {} });
+
+    await llmQueuesService.remove("acme", "queue-1");
+
+    expect(mockDelete).toHaveBeenCalledWith("/api/acme/annotation_queues/queue-1");
+  });
+
+  it("removes items through the clear endpoint, which lets the same target be queued again", async () => {
+    mockDelete.mockResolvedValue({ data: { clearedCount: 2 } });
+
+    const cleared = await llmQueuesService.removeItems("acme", "queue-1", ["item-1", "item-2"]);
+
+    expect(mockDelete).toHaveBeenCalledWith("/api/acme/annotation_queues/queue-1/items", {
+      data: { itemIds: ["item-1", "item-2"] },
+    });
+    expect(cleared).toBe(2);
   });
 });

@@ -209,7 +209,18 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 194: create org_secrets and org_secret_backends, the secret store tables.
 // 195: add org_secret_backends.external_id for mapped AWS backends.
 // 196: one enabled user realtime pipeline per source stream, as a unique index.
-pub const DB_SCHEMA_VERSION: u64 = 196;
+// 197: create alert_incident_links for incident links.
+// 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
+// and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
+// 199: create oncall_push_devices.
+// 200: create mobile_pairing_codes.
+// 201: create mobile_sessions.
+// 202: index mobile_sessions.prev_refresh_hash uniquely.
+// 203: create push_relay_registration, this cluster's sign-up at the push relay.
+// 204: add oncall_response_events.devices, each device's answer to a push delivery.
+// 205: add mobile_sessions.expiry_reminded_for, the expiry already emailed a reminder.
+// 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
+pub const DB_SCHEMA_VERSION: u64 = 206;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2302,12 +2313,6 @@ pub struct Search {
         help = "Enable single node optimize(used for debug, not document)"
     )]
     pub feature_single_node_optimize_enabled: bool,
-    #[env_config(
-        name = "ZO_FEATURE_PARTIAL_REDUCE_ENABLED",
-        default = true,
-        help = "Enable partial reduce aggregation to reduce data transfer to the leader"
-    )]
-    pub feature_partial_reduce_enabled: bool,
 
     #[env_config(name = "ZO_FEATURE_JOIN_MATCH_ONE_ENABLED", default = false)]
     pub feature_join_match_one_enabled: bool,
@@ -2351,18 +2356,6 @@ pub struct Search {
     pub feature_query_exclude_all: bool,
     #[env_config(name = "ZO_AGGREGATION_TOPK_ENABLED", default = true)]
     pub aggregation_topk_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_ENABLED",
-        default = true,
-        help = "Use the heap implementation for eligible aggregate TopK plans"
-    )]
-    pub aggregation_topk_heap_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_MAX_LIMIT",
-        default = 500,
-        help = "Maximum aggregate TopK limit that uses the heap implementation"
-    )]
-    pub aggregation_topk_heap_max_limit: u64,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -2885,6 +2878,18 @@ pub struct Common {
         help = "Interval in seconds for syncing built-in model pricing from GitHub. Default: 6 hours (21600)."
     )]
     pub model_pricing_sync_interval_secs: u64,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_URL",
+        default = "https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/",
+        help = "Base URL of the published Alert Library (manifest.json and the alert files). Point it at an internal mirror of the same files on an air-gapped install."
+    )]
+    pub alert_library_url: String,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_SYNC_INTERVAL_SECS",
+        default = 21600,
+        help = "How often each node re-checks the Alert Library manifest ETag. Default: 6 hours (21600)."
+    )]
+    pub alert_library_sync_interval_secs: u64,
     #[env_config(name = "ZO_FAKE_ES_VERSION", default = "")]
     pub fake_es_version: String,
     #[env_config(
@@ -3516,7 +3521,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_INDEX_ALL_MAX_VALUE_LENGTH",
         default = 0,
-        help = "Maximum length of a value in the index all feature."
+        help = "Maximum string length in bytes for _all_values (0 = unlimited). Longer strings are omitted entirely, even from full-text fields, so match_all may miss them."
     )]
     pub index_all_max_value_length: usize,
     #[env_config(
@@ -3665,6 +3670,12 @@ pub struct Limit {
         help = "Never run the workflow HTTP worker on this node"
     )]
     pub workflow_hook_worker_disabled: bool,
+    #[env_config(
+        name = "O2_AUTORESOLVE_SIEM_FOLLOWUP_ENABLED",
+        default = true,
+        help = "Give every entity a SIEM firing brings to an open security case to a run of each AutoResolve the detection triggers. false starts runs only for firings that open a case."
+    )]
+    pub autoresolve_siem_followup_enabled: bool,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -3848,8 +3859,6 @@ pub struct DiskCache {
     // queries read them directly from object storage. default 0 means no limit
     #[env_config(name = "ZO_DISK_CACHE_MAX_AGE_DAYS", default = 0)]
     pub max_age_days: i64,
-    #[env_config(name = "ZO_DISK_CACHE_MULTI_DIR", default = "")] // dir1,dir2,dir3...
-    pub multi_dir: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -5166,12 +5175,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.disk_cache.gc_size *= 1024 * 1024;
     }
 
-    if cfg.disk_cache.multi_dir.contains('/') {
-        return Err(anyhow::anyhow!(
-            "ZO_DISK_CACHE_MULTI_DIR only supports a single directory level, can not contains / "
-        ));
-    }
-
     if cfg.disk_cache.bucket_num == 0 {
         // because we validate cpu_num before this
         // we can be sure here that value is sane.
@@ -5196,14 +5199,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
             cfg.disk_cache.bucket_num = (threads as f64 * 1.5) as usize;
         }
     }
-    cfg.disk_cache.bucket_num = max(
-        cfg.disk_cache.bucket_num,
-        cfg.disk_cache
-            .multi_dir
-            .split(',')
-            .filter(|s| !s.trim().is_empty())
-            .count(),
-    );
     cfg.disk_cache.max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.result_max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.aggregation_max_size /= cfg.disk_cache.bucket_num;

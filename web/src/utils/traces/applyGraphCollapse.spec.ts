@@ -215,3 +215,59 @@ describe("applyGraphCollapse — collapse", () => {
     expect(out.nodes).toHaveLength(10);
   });
 });
+
+describe("applyGraphCollapse — no traffic", () => {
+  const foldedNoTraffic = (...quiet: boolean[]) => {
+    const deps = quiet.map((_, i) => N(`d${i}`, "database"));
+    const edges = quiet.map((q, i) => ({
+      from: "a",
+      to: `d${i}`,
+      total_requests: q ? 0 : 5,
+      failed_requests: 0,
+      ...(q ? { no_traffic: true } : {}),
+    }));
+    const out = applyGraphCollapse({ nodes: [N("a"), ...deps], edges }, st({ mode: "collapsed" }));
+    return !!out.edges.find((e) => e.to === "__group_database__a")?.no_traffic;
+  };
+
+  it("has no traffic only when no edge folded into it carried any", () => {
+    expect(foldedNoTraffic(true, true)).toBe(true);
+    expect(foldedNoTraffic(true, false)).toBe(false);
+    expect(foldedNoTraffic(false, true)).toBe(false);
+  });
+
+  it("marks a boundary quiet only when every member it holds is quiet", () => {
+    const boundaryNoTraffic = (...quiet: boolean[]) => {
+      const deps = quiet.map((q, i) => ({
+        ...N(`d${i}`, "database"),
+        ...(q ? { no_traffic: true } : {}),
+      }));
+      const edges = deps.map((d) => ({
+        from: "a",
+        to: d.id,
+        total_requests: 0,
+        failed_requests: 0,
+      }));
+      const out = applyGraphCollapse(
+        { nodes: [N("a"), ...deps], edges },
+        st({ mode: "collapsed" }),
+      );
+      return !!out.nodes.find((n) => n.id === "__group_database__a")?.no_traffic;
+    };
+    expect(boundaryNoTraffic(true, true)).toBe(true);
+    expect(boundaryNoTraffic(true, false)).toBe(false);
+  });
+});
+
+describe("applyGraphCollapse — boundary members", () => {
+  it("lists the members a boundary actually holds after filtering", () => {
+    const out = applyGraphCollapse(
+      {
+        nodes: [N("a"), N("d2", "database")],
+        edges: [{ from: "a", to: "d2", total_requests: 1, failed_requests: 0 }],
+      },
+      st({ mode: "collapsed" }),
+    );
+    expect(out.nodes.find((n) => n.is_group)?.member_ids).toEqual(["d2"]);
+  });
+});

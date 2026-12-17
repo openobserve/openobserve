@@ -35,21 +35,18 @@ use axum::{
     response::IntoResponse,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::IntoParams;
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Paging query of rows 12 and 20.
-#[derive(Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct CursorQuery {
     /// Slack's `next_cursor` from the previous page.
     pub cursor: Option<String>,
 }
 
 /// Row 20 query.
-#[derive(Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct ChannelsQuery {
     /// Name filter.
     pub q: Option<String>,
@@ -58,8 +55,7 @@ pub struct ChannelsQuery {
 }
 
 /// Row 5 query.
-#[derive(Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct ManifestQuery {
     /// `socket` or `http`.
     pub mode: Option<String>,
@@ -118,6 +114,9 @@ fn caller(org_id: &str, user_id: &str) -> o2_enterprise::enterprise::slack::auth
 
 #[cfg(feature = "enterprise")]
 fn slack_error(e: o2_enterprise::enterprise::slack::error::SlackApiError) -> Response {
+    if let Some(err) = e.authz_outage {
+        return openobserve_core::authz::unavailable::authz_unavailable_response(err.into());
+    }
     error_with_detail(e.status, &e.message, e.error_detail, e.hint)
 }
 
@@ -247,6 +246,21 @@ mod tests {
                 "{content_type:?} {raw}"
             );
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_authz_outage_answers_503_with_the_retry_headers_and_a_refusal_stays_403() {
+        use o2_enterprise::enterprise::slack::error::SlackApiError;
+        use o2_openfga::authorizer::decision::Unavailable;
+
+        let outage = slack_error(SlackApiError::authz_unavailable(Unavailable::Timeout));
+        assert_eq!(outage.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(outage.headers()[axum::http::header::RETRY_AFTER], "3");
+        assert_eq!(outage.headers()["x-o2-authz"], "unavailable");
+        let refused = slack_error(SlackApiError::new(403, "Unauthorized Access"));
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(refused.headers().get("x-o2-authz").is_none());
     }
 
     #[cfg(feature = "enterprise")]

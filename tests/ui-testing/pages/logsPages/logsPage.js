@@ -332,6 +332,7 @@ export class LogsPage {
         // the hidden one and fail Playwright's visibility actionability check.
         this.fieldListSearchInput = '[data-test="logs-build-query-page"] [data-test="o-field-list-search-field"]';
         this.fieldListSearchInputWrapper = '[data-test="logs-build-query-page"] [data-test="o-field-list-search"]';
+        this.buildFieldRow = (name) => `[data-test="logs-build-query-page"] [data-test="o-field-list-row-${name}"]`;
         // Builder filter conditions — each a chip of the shared filter builder, data-test="dashboard-filter-builder-chip-{field}"
         this.filterConditionLabelItems = '[data-test^="dashboard-filter-builder-chip-"]:has([data-test$="-field"])';
 
@@ -456,6 +457,10 @@ export class LogsPage {
         this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
+        this.drillDownStripClear = '[data-test="logs-drilldown-strip-clear"]';
+        this.drillDownStripCanvas = 'canvas';
+        this.drillDownChipsRow = '[data-test="logs-drilldown-chips"]';
+        this.drillDownRailSeparator = '[data-test="logs-drilldown"] .field-list-separator';
         this.drillDownPresetButton = '[data-test="logs-drilldown-preset"]';
         this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
         this.drillDownCardFor = (field) => `[data-test="logs-drilldown-card"][data-field="${field}"]`;
@@ -3907,6 +3912,32 @@ export class LogsPage {
         }, orgId);
     }
 
+    async getPersistedStreamType(orgId = getOrgIdentifier()) {
+        return await this.page.evaluate((id) => localStorage.getItem(`oo_logs_stream_type_${id}`), orgId);
+    }
+
+    /** Serves the GET logs stream list with only the named streams, stamped with the given doc_time_max because real stats land only after the WAL flush. */
+    async mockLogsStreamList(docTimeMaxByName) {
+        await this.page.route(/\/api\/[^/]+\/streams(\?|$)/, async (route) => {
+            const request = route.request();
+            if (request.method() !== 'GET' || !request.url().includes('type=logs')) return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => null);
+            if (!body || !Array.isArray(body.list)) return route.fulfill({ response });
+            body.list = body.list
+                .filter((entry) => docTimeMaxByName[entry.name])
+                .map((entry) => ({
+                    ...entry,
+                    stats: {
+                        ...(entry.stats || {}),
+                        doc_time_min: docTimeMaxByName[entry.name] - 2e6,
+                        doc_time_max: docTimeMaxByName[entry.name],
+                    },
+                }));
+            return route.fulfill({ response, json: body });
+        });
+    }
+
     async expectSelectStreamPrompt() {
         await expect(this.page.locator(this.noStreamHero)).toBeVisible({ timeout: 20000 });
         await expect(this.page.locator(this.selectStreamCard)).toBeVisible();
@@ -4328,6 +4359,14 @@ export class LogsPage {
         await tab.click();
         testLogger.info('Clicked Correlated Metrics tab');
         await this.page.waitForTimeout(1000);
+    }
+
+    getCorrelatedTracesView() {
+        return this.page.locator('.telemetry-correlation-traces').first();
+    }
+
+    getCorrelationNoTracesState() {
+        return this.page.locator('[data-test^="correlation-no-traces-state"]');
     }
 
     /**
@@ -6323,6 +6362,8 @@ export class LogsPage {
         } else {
             testLogger.info('Quick Mode is already OFF');
             await this.page.keyboard.press('Escape').catch(() => {});
+            // The closed menu hands focus back to its trigger a timer tick after it unmounts; a menu opened before that loses focus and closes.
+            await expect(this.page.locator(this.utilitiesMenuButton)).toBeFocused();
         }
 
         // Check if there's a direct include button (newer UI)
@@ -7902,6 +7943,75 @@ export class LogsPage {
         testLogger.info(`Brushed Drill down strip ${startRatio}–${endRatio}`);
     }
 
+    /** Widths, in px, of the Drill down strip's plot box and of the canvas drawn in it. */
+    async getDrillDownStripWidths() {
+        const plot = this.page.locator(this.drillDownStripPlot);
+        const plotBox = await plot.boundingBox();
+        const canvasBox = await plot.locator(this.drillDownStripCanvas).first().boundingBox();
+        return { plot: Math.round(plotBox?.width ?? 0), canvas: Math.round(canvasBox?.width ?? 0) };
+    }
+
+    /** Whether the histogram canvas is as wide as its strip, within `tolerance` px. */
+    async isDrillDownCanvasFittingStrip(tolerance = 2) {
+        const { plot, canvas } = await this.getDrillDownStripWidths();
+        return Math.abs(plot - canvas) <= tolerance;
+    }
+
+    async expectDrillDownCanvasFitsStrip(message, timeout = 15000) {
+        await expect.poll(() => this.isDrillDownCanvasFittingStrip(), { message, timeout }).toBe(true);
+    }
+
+    async expectDrillDownChipsVisible() {
+        await expect(this.page.locator(this.drillDownSelectedChip), 'the brushed selection is kept').toBeVisible();
+        await expect(this.page.locator(this.drillDownBaselineChip)).toBeVisible();
+    }
+
+    async expectDrillDownStripClearVisible() {
+        await expect(this.page.locator(this.drillDownSelectedChip).locator(this.drillDownStripClear)).toBeVisible();
+    }
+
+    /** Drags the field rail's edge right until the rail's own width limit stops it. */
+    async widenDrillDownRailToMax() {
+        const box = await this.page.locator(this.drillDownRailSeparator).boundingBox();
+        expect(box, 'Precondition: the Drill down field rail edge is shown').toBeTruthy();
+        // Released low and inside the window, so the mouse-up never lands on the histogram strip.
+        const y = box.y + box.height * 0.8;
+        const viewportWidth = this.page.viewportSize()?.width ?? 1280;
+        await this.page.mouse.move(box.x + box.width / 2, y);
+        await this.page.mouse.down();
+        await this.page.mouse.move(viewportWidth - 40, y, { steps: 20 });
+        await this.page.mouse.up();
+    }
+
+    /** Width of the toolbar that holds the chips row, which wraps below 45rem. */
+    async getDrillDownToolbarWidth() {
+        return await this.page.locator(this.drillDownChipsRow).evaluate(
+            (row) => Math.round(row.parentElement.getBoundingClientRect().width),
+        );
+    }
+
+    /** Cut parts of the Selected and Baseline chips: overflowing content, a child past the edge, or clipped text. */
+    async getDrillDownCutChipParts() {
+        return await this.page.locator(`${this.drillDownSelectedChip}, ${this.drillDownBaselineChip}`).evaluateAll((chips) => {
+            const cut = [];
+            for (const chip of chips) {
+                const name = chip.getAttribute('data-test');
+                const box = chip.getBoundingClientRect();
+                if (chip.scrollWidth > chip.clientWidth + 1) cut.push(`${name}: content ${chip.scrollWidth}px in ${chip.clientWidth}px`);
+                for (const child of chip.children) {
+                    const r = child.getBoundingClientRect();
+                    if (r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1))
+                        cut.push(`${name}: "${child.textContent.trim() || child.getAttribute('data-test')}" past the chip edge`);
+                }
+                for (const el of chip.querySelectorAll('*')) {
+                    if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
+                        cut.push(`${name}: "${el.textContent.trim()}" truncated`);
+                }
+            }
+            return cut;
+        });
+    }
+
     /**
      * Check if Drill down has field charts rendered
      * @returns {Promise<boolean>}
@@ -9283,6 +9393,22 @@ export class LogsPage {
         );
     }
 
+    /** Captured histogram frames that carry search_response_metadata, whole (getHistogramMetadata returns only their results). */
+    async getHistogramMetadataFrames() {
+        return (await this.getHistogramFrames()).filter((frame) => frame?.results);
+    }
+
+    /** Total of the drawn histogram bars and whether the histogram is still loading, read from searchObj. */
+    async getHistogramBarState() {
+        return await this._mutateSearchObj((searchObj) => ({
+            bars: (searchObj.data.queryResults.aggs || []).reduce(
+                (sum, bucket) => sum + Number(bucket.zo_sql_num || 0),
+                0,
+            ),
+            loading: !!searchObj.loadingHistogram,
+        }));
+    }
+
     async clickVrlToggleButton() {
         await this.toggleQueryModeEditor();
         testLogger.info('Opened the VRL/function editor');
@@ -10581,6 +10707,14 @@ export class LogsPage {
         ).toBeVisible({ timeout: 20000 });
     }
 
+    /** A named row in the Build tab field list is visible (e.g. a custom-query alias once extraction finishes). */
+    async expectBuildFieldRowVisible(name, timeout = 15000) {
+        await expect(
+            this.page.locator(this.buildFieldRow(name)).first()
+        ).toBeVisible({ timeout });
+        testLogger.info(`Build field row visible: ${name}`);
+    }
+
     async openBuildStreamDropdown() {
         const dropdown = this.page.locator(this.buildStreamDropdown);
         await dropdown.waitFor({ state: 'visible', timeout: 20000 });
@@ -10704,6 +10838,10 @@ export class LogsPage {
         ]);
         const result = await anyVisible;
         testLogger.info(`Visualize tab content visible: ${result}`);
+    }
+
+    getVisualizeToggle() {
+        return this.page.locator(this.visualizeToggle);
     }
 
     /**
@@ -13666,16 +13804,16 @@ export class LogsPage {
         return id;
     }
 
-    async setStreamMaxQueryRangeViaApi(streamName, hours) {
+    async setStreamMaxQueryRangeViaApi(streamName, hours, streamType = 'logs') {
         const orgId = getOrgIdentifier() || 'default';
         const base = process.env.INGESTION_URL.replace(/\/$/, '');
-        const res = await this.page.request.put(`${base}/api/${orgId}/streams/${streamName}/settings?type=logs`, {
+        const res = await this.page.request.put(`${base}/api/${orgId}/streams/${streamName}/settings?type=${streamType}`, {
             headers: getAuthHeaders(),
             data: { max_query_range: hours },
         });
         expect(res.ok(), `set max_query_range=${hours} on ${streamName} -> ${res.status()}`).toBe(true);
         await expect.poll(async () => {
-            const schema = await this.page.request.get(`${base}/api/${orgId}/streams/${streamName}/schema?type=logs`, { headers: getAuthHeaders() });
+            const schema = await this.page.request.get(`${base}/api/${orgId}/streams/${streamName}/schema?type=${streamType}`, { headers: getAuthHeaders() });
             return schema.ok() ? (await schema.json())?.settings?.max_query_range ?? 0 : null;
         }, { timeout: 15000 }).toBe(hours);
     }

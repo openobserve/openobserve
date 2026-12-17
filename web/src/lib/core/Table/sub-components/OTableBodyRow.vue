@@ -154,6 +154,18 @@ const hasExpansionSlot = computed(() => !!slots.expansion);
 // ── Tree mode ────────────────────────────────────────────────────
 const treeCtx = inject(OTableTreeContextKey, null);
 const focusToolbarCtx = inject(OTableFocusToolbarKey, null);
+const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
+const hasLeftGutter = computed(() => (leftGutter?.value ?? 0) > 0);
+
+// A sticky cell paints its own opaque background over the row's, so it repeats every row state.
+const gutterBgClass = computed(() => {
+  if (props.isRowSelected || props.isActive) return "bg-table-row-selected-bg";
+  return [
+    isStriped.value ? "bg-table-row-striped-bg" : "bg-table-cell-bg",
+    "group-hover/row:bg-table-row-hover-bg",
+    props.clickable ? "group-focus-visible/row:bg-table-row-hover-bg" : "",
+  ];
+});
 const treeMeta = computed(() => {
   if (!treeCtx?.value?.enabled) return null;
   return treeCtx.value.getMeta(props.row.original);
@@ -272,7 +284,9 @@ function displayPosition(): number | undefined {
       :class="[
         'w-6 max-w-6 min-w-6 px-0 text-center align-middle',
         bordered ? 'border-table-row-divider border-b' : '',
+        hasLeftGutter ? ['z-1', gutterBgClass] : '',
       ]"
+      :style="hasLeftGutter ? { position: 'sticky', left: '0' } : undefined"
       data-test="o2-table-expand-cell"
     >
       <OTableExpandButton

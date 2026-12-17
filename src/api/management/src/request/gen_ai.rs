@@ -24,7 +24,7 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-use config::meta::gen_ai::{GenAiAgentMappingConfig, HarnessStripRequest, HarnessStripResponse};
+use config::meta::gen_ai::{GenAiAgentMappingConfig, HarnessStripRequest};
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::llm_evaluations::agents;
 #[cfg(feature = "enterprise")]
@@ -35,7 +35,7 @@ pub use o2_enterprise::enterprise::llm_evaluations::agents::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::auth::{check_permissions, try_check_permissions};
 #[cfg(feature = "enterprise")]
 use openobserve_core::authz::{
     StreamAccessChecker,
@@ -79,6 +79,12 @@ pub struct GenAiAgentListItem {
     pub version: Option<String>,
     pub first_seen: Option<i64>,
     pub last_seen: Option<i64>,
+    /// The source stream stores root agents, so this agent's filter can include its subagents.
+    pub tracks_subagents: bool,
+    /// The source stream has `gen_ai_agent_name`; a destination of subagent spans alone may not.
+    pub has_owner_column: bool,
+    /// The source stream has `gen_ai_agent_env`; a destination may lack it, independently.
+    pub has_env_column: bool,
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -135,7 +141,7 @@ pub async fn get_agent_mapping(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -146,9 +152,11 @@ pub async fn get_agent_mapping(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         // Settings editor shows the user's SAVED config (empty when none) — not
@@ -191,7 +199,7 @@ pub async fn save_agent_mapping(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -202,9 +210,11 @@ pub async fn save_agent_mapping(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         let config = match agents::validate_agent_mapping_config(body) {
@@ -232,26 +242,6 @@ pub async fn save_agent_mapping(
 }
 
 /// Hide harness text in messages with the same code the Sessions list uses.
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/gen_ai/harness_strip",
-    context_path = "/api",
-    tag = "GenAI Settings",
-    operation_id = "StripGenAiHarnessText",
-    params(("org_id" = String, Path, description = "Organization ID")),
-    request_body(content = HarnessStripRequest, description = "Harness patterns and the messages to hide them in"),
-    responses(
-        (status = 200, description = "Each message with its harness text hidden", body = HarnessStripResponse),
-        (status = 400, description = "Invalid pattern or too many messages"),
-        (status = 401, description = "Unauthorized"),
-        (status = 403, description = "Forbidden")
-    ),
-    security(("Authorization" = [])),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "GenAI Settings", "operation": "get"}))
-    )
-)]
 pub async fn strip_harness_text(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -260,7 +250,7 @@ pub async fn strip_harness_text(
     // Reading the saved patterns needs settings read access; trying them needs the same.
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -271,9 +261,11 @@ pub async fn strip_harness_text(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
     #[cfg(not(feature = "enterprise"))]
@@ -321,15 +313,25 @@ pub async fn list_scored_agents(
 
         if let (Some(source_stream), Some(source_stream_type)) =
             (&query.source_stream, &query.source_stream_type)
-            && !can_read_stream(
+        {
+            let answer = try_check_permissions(
+                source_stream,
                 &org_id,
                 &user_email.user_id,
-                source_stream,
                 source_stream_type,
+                "GET",
+                None,
+                false,
+                false,
+                true,
             )
-            .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            .await;
+            if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                answer,
+                "Unauthorized Access",
+            ) {
+                return res;
+            }
         }
 
         match load_agent_list(&org_id, &user_email.user_id, &query).await {
@@ -374,7 +376,7 @@ pub async fn clear_agent_registry(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -385,9 +387,11 @@ pub async fn clear_agent_registry(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         if let Err(e) = agents::validate_clear_agent_registry_query(&query) {
@@ -525,13 +529,35 @@ async fn load_agent_list(
     )
     .await?;
     let mut items = Vec::with_capacity(rows.len());
+    // A stream gets the root-agent column on its first ingest after the column was added.
+    let mut stream_columns: HashMap<(String, String), (bool, bool, bool)> = HashMap::new();
 
     for row in rows {
         let permission_key = (row.stream_type.clone(), row.stream_name.clone());
         if permission_cache.get(&permission_key) != Some(&true) {
             continue;
         }
-        if let Some(item) = agent_item_from_registry_row(row) {
+        let (tracked, has_owner, has_env) = match stream_columns.get(&permission_key) {
+            Some(columns) => *columns,
+            None => {
+                let columns = infra::schema::get_cache(
+                    org_id,
+                    &row.stream_name,
+                    config::meta::stream::StreamType::from(row.stream_type.as_str()),
+                )
+                .await
+                .map_or((false, false, false), |schema| {
+                    (
+                        schema.contains_field(config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN),
+                        schema.contains_field("gen_ai_agent_name"),
+                        schema.contains_field("gen_ai_agent_env"),
+                    )
+                });
+                stream_columns.insert(permission_key, columns);
+                columns
+            }
+        };
+        if let Some(item) = agent_item_from_registry_row(row, tracked, has_owner, has_env) {
             items.push(item);
         }
     }
@@ -622,6 +648,9 @@ async fn can_read_stream(
 #[cfg(feature = "enterprise")]
 fn agent_item_from_registry_row(
     row: infra::table::entity::gen_ai_agents::Model,
+    tracks_subagents: bool,
+    has_owner_column: bool,
+    has_env_column: bool,
 ) -> Option<GenAiAgentListItem> {
     let name = row.agent_name.clone().or_else(|| row.agent_id.clone())?;
 
@@ -634,6 +663,9 @@ fn agent_item_from_registry_row(
         version: row.agent_version,
         first_seen: Some(row.first_seen),
         last_seen: Some(row.last_seen),
+        tracks_subagents,
+        has_owner_column,
+        has_env_column,
     })
 }
 
@@ -818,7 +850,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn off_and_shadow_keep_legacy_answers_and_deduplicate_checks() {
+    async fn off_and_shadow_answer_a_legacy_outage_and_deduplicate_checks() {
         let _slot = SHADOW_TESTS.lock().await;
         let user = "gen-ai-legacy@example.com";
         let pairs = stream_pairs(&[
@@ -863,11 +895,10 @@ mod tests {
                     },
                 ),
             )
-            .await
-            .unwrap();
-            assert_eq!(actual, expected, "{mode:?}");
-            assert!(!actual[&("logs".to_string(), "first".to_string())]);
-            assert!(actual[&("logs".to_string(), "second".to_string())]);
+            .await;
+            // The bare legacy map drops `first`; served, that hidden outage must be a 503.
+            assert!(!expected[&("logs".to_string(), "first".to_string())]);
+            assert_eq!(actual, Err(UnavailableReason::Timeout.into()), "{mode:?}");
             assert_eq!(
                 *fallbacks.lock().unwrap(),
                 stream_pairs(&[("foo", "fallback")])
@@ -876,6 +907,19 @@ mod tests {
             if mode == ListMode::Off {
                 assert_eq!(fake.calls(user).types_access, 0);
             }
+            let denied = stream_pairs(&[("logs", "second"), ("logs", "denied")]);
+            let actual = agent_stream_permissions_with(
+                &fake,
+                &CheckerChecks(&fake),
+                ORG,
+                user,
+                &denied,
+                deny_fallback,
+            )
+            .await
+            .unwrap();
+            assert!(actual[&denied[0]], "{mode:?}");
+            assert!(!actual[&denied[1]], "{mode:?}");
         }
     }
 

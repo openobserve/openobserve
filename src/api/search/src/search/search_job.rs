@@ -494,18 +494,16 @@ pub async fn get_job_result(
 
         if let Some(msg) = model.error_message {
             MetaHttpResponse::internal_error(format!("job_id: {job_id} error: {msg}",))
-        } else if model.result_path.is_none() || model.cluster.is_none() {
-            MetaHttpResponse::not_found(format!(
-                "[Job_Id: {job_id}] don't have result_path or cluster"
-            ))
-        } else {
-            let path = model.result_path.unwrap();
-            let cluster = model.cluster.unwrap();
+        } else if let (Some(path), Some(cluster)) = (model.result_path, model.cluster) {
             let response = get_result(&path, &cluster, from, size).await;
             if let Err(e) = response {
                 return MetaHttpResponse::internal_error(e);
             }
             Json(response.unwrap()).into_response()
+        } else {
+            MetaHttpResponse::not_found(format!(
+                "[Job_Id: {job_id}] don't have result_path or cluster"
+            ))
         }
     }
 
@@ -769,13 +767,22 @@ async fn check_unredacted_access(job: &JobModel, org_id: &str, user_id: &str) ->
     let stream_type = StreamType::from(job.stream_type.as_str());
     let allowed = match json::from_str::<Request>(&job.payload) {
         Ok(req) => {
-            search_service::raw_streams::may_read_unredacted(
+            match search_service::raw_streams::try_may_read_unredacted(
                 org_id,
                 stream_type,
                 &req.query.sql,
                 user_id,
             )
             .await
+            {
+                Ok(allowed) => allowed,
+                Err(e) => {
+                    return Some(openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        e.into(),
+                    ));
+                }
+            }
         }
         Err(_) => false,
     };

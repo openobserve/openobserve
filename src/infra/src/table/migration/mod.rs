@@ -330,6 +330,16 @@ mod m20261231_000008_drop_old_secret_store;
 mod m20261231_000009_create_org_secrets;
 mod m20261231_000010_add_secret_backend_external_id;
 mod m20261231_000011_unique_realtime_pipeline_source;
+mod m20261231_000012_create_alert_incident_links;
+mod m20261231_000013_autoresolve_alert_links;
+mod m20261231_000014_create_oncall_push_devices;
+mod m20261231_000015_create_mobile_pairing_codes;
+mod m20261231_000016_create_mobile_sessions;
+mod m20261231_000017_add_mobile_sessions_prev_refresh_index;
+mod m20261231_000018_create_push_relay_registration;
+mod m20261231_000019_add_devices_to_oncall_response_events;
+mod m20261231_000020_add_expiry_reminded_for_to_mobile_sessions;
+mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -752,6 +762,12 @@ pub(crate) fn autoresolve_run_declined_by_migration_for_test()
     m20261231_000004_add_autoresolve_run_declined_by::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_alert_links_migration_for_test()
+-> m20261231_000013_autoresolve_alert_links::Migration {
+    m20261231_000013_autoresolve_alert_links::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -1119,6 +1135,16 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000009_create_org_secrets::Migration),
             Box::new(m20261231_000010_add_secret_backend_external_id::Migration),
             Box::new(m20261231_000011_unique_realtime_pipeline_source::Migration),
+            Box::new(m20261231_000012_create_alert_incident_links::Migration),
+            Box::new(m20261231_000013_autoresolve_alert_links::Migration),
+            Box::new(m20261231_000014_create_oncall_push_devices::Migration),
+            Box::new(m20261231_000015_create_mobile_pairing_codes::Migration),
+            Box::new(m20261231_000016_create_mobile_sessions::Migration),
+            Box::new(m20261231_000017_add_mobile_sessions_prev_refresh_index::Migration),
+            Box::new(m20261231_000018_create_push_relay_registration::Migration),
+            Box::new(m20261231_000019_add_devices_to_oncall_response_events::Migration),
+            Box::new(m20261231_000020_add_expiry_reminded_for_to_mobile_sessions::Migration),
+            Box::new(m20261231_000021_add_relay_min_protocol_to_push_relay_registration::Migration),
         ]
     }
 }
@@ -1301,6 +1327,28 @@ mod tests {
         (194, "m20261231_000009_create_org_secrets"),
         (195, "m20261231_000010_add_secret_backend_external_id"),
         (196, "m20261231_000011_unique_realtime_pipeline_source"),
+        (197, "m20261231_000012_create_alert_incident_links"),
+        (198, "m20261231_000013_autoresolve_alert_links"),
+        (199, "m20261231_000014_create_oncall_push_devices"),
+        (200, "m20261231_000015_create_mobile_pairing_codes"),
+        (201, "m20261231_000016_create_mobile_sessions"),
+        (
+            202,
+            "m20261231_000017_add_mobile_sessions_prev_refresh_index",
+        ),
+        (203, "m20261231_000018_create_push_relay_registration"),
+        (
+            204,
+            "m20261231_000019_add_devices_to_oncall_response_events",
+        ),
+        (
+            205,
+            "m20261231_000020_add_expiry_reminded_for_to_mobile_sessions",
+        ),
+        (
+            206,
+            "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
+        ),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1576,6 +1624,14 @@ mod tests {
                 "m20261228_000001_add_autoresolve_run_incident",
             ),
             (
+                "m20261226_000001_create_autoresolve_corrections",
+                "m20261231_000013_autoresolve_alert_links",
+            ),
+            (
+                "m20261228_000001_add_autoresolve_run_incident",
+                "m20261231_000013_autoresolve_alert_links",
+            ),
+            (
                 "m20261225_000013_create_paid_overage_attribution",
                 "m20261231_000001_fold_ai_assistant_tables",
             ),
@@ -1718,6 +1774,18 @@ mod tests {
             (
                 "m20260730_000002_create_incident_integrations",
                 "m20261226_000001_add_oncall_team_to_incident_integrations",
+            ),
+            (
+                "m20261214_000001_templates_columns_to_text",
+                "m20261231_000019_add_devices_to_oncall_response_events",
+            ),
+            (
+                "m20261231_000016_create_mobile_sessions",
+                "m20261231_000020_add_expiry_reminded_for_to_mobile_sessions",
+            ),
+            (
+                "m20261231_000018_create_push_relay_registration",
+                "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
             ),
         ] {
             assert!(

@@ -28,7 +28,7 @@ use config::{
     utils::sql::quote_like_pattern,
 };
 use o2_enterprise::enterprise::security::sigma::{
-    self, ApplicableRule, CatalogRule, MitreCoverage,
+    self, ApplicableRule, CatalogRule,
     attack::{MatrixDetection, matrix_detection},
     catalog::{self, SourceLogsource},
     compile::{CompiledSigma, UnseenField},
@@ -36,13 +36,18 @@ use o2_enterprise::enterprise::security::sigma::{
     types::SigmaRule,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{alerts::alert::get_by_id, auth::UserEmail};
+use openobserve_core::{
+    alerts::alert::get_by_id,
+    auth::UserEmail,
+    authz::unavailable::{
+        AuthzUnavailable, authz_unavailable_response, require_permission, search_unavailable,
+    },
+};
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use utoipa::{IntoParams, ToSchema};
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Pasted rules are hand-written YAML; anything larger is not a rule.
@@ -51,13 +56,13 @@ const MAX_RULE_YAML: usize = 256 * 1024;
 /// Evidence rows shown per fired group.
 const EVIDENCE_ROWS: i64 = 50;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SigmaCatalogError {
     pub message: String,
     pub yaml: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SigmaCatalogResponse {
     /// Single-event rules, then correlations.
     pub rules: Vec<CatalogRule>,
@@ -65,7 +70,7 @@ pub struct SigmaCatalogResponse {
     pub errors: Vec<SigmaCatalogError>,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct SigmaCompileRequest {
     /// A pasted rule or correlation file; takes precedence over `rule_id`.
     #[serde(default)]
@@ -90,7 +95,7 @@ pub struct SigmaCompileRequest {
 }
 
 /// The OCSF class guard a rule runs under on an OCSF-native stream.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcsfBridge {
     pub class_uid: u32,
@@ -98,7 +103,7 @@ pub struct OcsfBridge {
     pub product: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SigmaCompileResponse {
     /// The rule that was compiled.
@@ -121,7 +126,7 @@ pub struct SigmaCompileResponse {
     pub unseen_fields: Vec<UnseenField>,
 }
 
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Deserialize)]
 pub struct EvidenceParams {
     /// The firing's trigger-row timestamp, in microseconds.
     pub firing_time: i64,
@@ -131,16 +136,15 @@ pub struct EvidenceParams {
 }
 
 /// One group a firing fired on and the events behind it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct EvidenceGroup {
     #[serde(flatten)]
     pub group: FiredGroup,
     pub sql: String,
-    #[schema(value_type = Vec<Object>)]
     pub rows: Vec<Value>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct DetectionEvidence {
     pub stream: String,
     pub correlation: bool,
@@ -152,36 +156,15 @@ pub struct DetectionEvidence {
     pub error: Option<String>,
 }
 
-/// GetSigmaCatalog
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sigma/catalog",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetSigmaCatalog",
-    summary = "The shipped Sigma detection catalog",
-    description = "Every built-in Sigma rule and correlation with its metadata, YAML and the source types it applies to",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SigmaCatalogResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_catalog(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("The detection catalog needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "The detection catalog needs the Security permission",
+    ) {
+        return res;
     }
     let errors = catalog::catalog_errors()
         .iter()
@@ -200,40 +183,16 @@ pub async fn get_catalog(
     })
 }
 
-/// CompileSigmaRule
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sigma/compile",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "CompileSigmaRule",
-    summary = "Compile a Sigma rule for a stream",
-    description = "Compiles a catalog or pasted Sigma rule against a stream's columns into the SQL predicate (and, for a correlation, the grouped query) a detection runs, or the reason it cannot run; with no rule, compiles every catalog rule for the source. Read-only",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = SigmaCompileRequest, description = "Rule, source type and stream", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SigmaCompileResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-        (status = 404, description = "Rule not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn compile(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
     body: Result<Json<SigmaCompileRequest>, JsonRejection>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Compiling detections needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Compiling detections needs the Security permission",
+    ) {
+        return res;
     }
     let Json(req) = match body {
         Ok(body) => body,
@@ -282,76 +241,31 @@ pub async fn compile(
     }
 }
 
-/// GetMitreCoverage
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/mitre/coverage",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetMitreCoverage",
-    summary = "ATT&CK coverage of the catalog and the org's detections",
-    description = "The ATT&CK Enterprise matrix with the shipped Sigma rules (correlations included) and the org's SIEM detections placed on it, and the coverage summary; firing counts are not included",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MitreCoverage),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_mitre_coverage(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("ATT&CK coverage needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "ATT&CK coverage needs the Security permission",
+    ) {
+        return res;
     }
     let detections = siem_detections(&org_id).await;
     MetaHttpResponse::json(sigma::coverage(&detections, &[]))
 }
 
-/// GetDetectionEvidence
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/detections/{alert_id}/evidence",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetDetectionEvidence",
-    summary = "The events behind one detection firing",
-    description = "For each group a SIEM detection firing fired on, the query and rows that made it fire: for a correlation the group's own events (each counted value once), for a single-event rule the matches inside the firing's own event range",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "The detection's alert id"),
-        EvidenceParams,
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = DetectionEvidence),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-        (status = 404, description = "Detection not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_detection_evidence(
     Path((org_id, alert_id)): Path<(String, String)>,
     Query(params): Query<EvidenceParams>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Detection evidence needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        "Detection evidence needs the Security permission",
+    ) {
+        return res;
     }
     let Ok(id) = alert_id.parse() else {
         return MetaHttpResponse::not_found(format!("No detection {alert_id}"));
@@ -401,13 +315,16 @@ pub async fn get_detection_evidence(
         correlation: rule.correlation.is_some(),
         ..Default::default()
     };
-    let stored = stored_groups(&org_id, &user_id, &alert_id, params.firing_time).await;
+    let stored = match stored_groups(&org_id, &user_id, &alert_id, params.firing_time).await {
+        Ok(stored) => stored,
+        Err(outage) => return authz_unavailable_response(outage),
+    };
     evidence.stored = stored.is_some();
     let groups = match stored {
         Some(groups) => groups,
         None => match &compiled.correlation {
             Some(correlation) if correlation.runnable => {
-                let rows = search_rows(
+                let rows = match try_search_rows(
                     &org_id,
                     &user_id,
                     &stream,
@@ -417,7 +334,10 @@ pub async fn get_detection_evidence(
                     sigma::correlation::MAX_FIRED_GROUPS as i64,
                 )
                 .await
-                .unwrap_or_default();
+                {
+                    Ok(rows) => rows.unwrap_or_default(),
+                    Err(outage) => return authz_unavailable_response(outage),
+                };
                 let rows: Vec<Map<String, Value>> = rows
                     .into_iter()
                     .filter_map(|r| r.as_object().cloned())
@@ -448,7 +368,7 @@ pub async fn get_detection_evidence(
         }
     };
     for (group, sql) in groups.into_iter().zip(queries) {
-        let rows = search_rows(
+        let rows = match try_search_rows(
             &org_id,
             &user_id,
             &stream,
@@ -458,7 +378,10 @@ pub async fn get_detection_evidence(
             EVIDENCE_ROWS,
         )
         .await
-        .unwrap_or_default();
+        {
+            Ok(rows) => rows.unwrap_or_default(),
+            Err(outage) => return authz_unavailable_response(outage),
+        };
         evidence.groups.push(EvidenceGroup { group, sql, rows });
     }
     MetaHttpResponse::json(evidence)
@@ -514,16 +437,18 @@ async fn stored_groups(
     user_id: &str,
     alert_id: &str,
     firing_time: i64,
-) -> Option<Vec<FiredGroup>> {
-    let schema = infra::schema::get(org_id, TRIGGERS_STREAM, StreamType::Logs)
-        .await
-        .ok()?;
-    schema.field_with_name("siem_groups").ok()?;
+) -> Result<Option<Vec<FiredGroup>>, AuthzUnavailable> {
+    let Ok(schema) = infra::schema::get(org_id, TRIGGERS_STREAM, StreamType::Logs).await else {
+        return Ok(None);
+    };
+    if schema.field_with_name("siem_groups").is_err() {
+        return Ok(None);
+    }
     let pattern = quote_like_pattern("%", alert_id, "%");
     let sql = format!(
         "SELECT siem_groups FROM \"{TRIGGERS_STREAM}\" WHERE key LIKE {pattern} AND siem_groups IS NOT NULL AND siem_groups <> ''"
     );
-    let rows = search_rows(
+    let rows = try_search_rows(
         org_id,
         user_id,
         TRIGGERS_STREAM,
@@ -532,9 +457,10 @@ async fn stored_groups(
         firing_time + 1,
         1,
     )
-    .await?;
-    let text = rows.first()?.get("siem_groups")?.as_str()?.to_string();
-    serde_json::from_str(&text).ok()
+    .await?
+    .unwrap_or_default();
+    let text = rows.first().and_then(|r| r.get("siem_groups")?.as_str());
+    Ok(text.and_then(|text| serde_json::from_str(text).ok()))
 }
 
 /// Runs `sql` over the stream with the caller's permissions; `None` when it cannot be read.
@@ -547,12 +473,41 @@ pub(super) async fn search_rows(
     end_time: i64,
     size: i64,
 ) -> Option<Vec<Value>> {
-    search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
+    try_search_rows(org_id, user_id, stream, sql, start_time, end_time, size)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// [`search_rows`], except a permission-service outage is an error rather than no rows.
+async fn try_search_rows(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    sql: String,
+    start_time: i64,
+    end_time: i64,
+    size: i64,
+) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+    if search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).is_err()
+    {
+        return Ok(None);
+    }
     let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    search_service::search(input).await.ok().map(|res| res.hits)
+    rows_or_outage(search_service::search(input).await.map(|res| res.hits))
+}
+
+/// No rows for a failed search, except an outage, which must not read as an empty answer.
+fn rows_or_outage(
+    result: Result<Vec<Value>, infra::errors::Error>,
+) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+    match result {
+        Ok(rows) => Ok(Some(rows)),
+        Err(e) => search_unavailable(&e).map_or(Ok(None), Err),
+    }
 }
 
 /// The org's SIEM detections, as the matrix reads them, from the alert cache.
@@ -835,6 +790,16 @@ mod tests {
         let mut no_source = request(None, None);
         no_source.source_type = None;
         assert!(respond(&no_source, None, "s", &[], None).is_err());
+    }
+
+    #[test]
+    fn test_evidence_keeps_an_outage_and_reads_other_failures_as_no_rows() {
+        use infra::errors::{Error, ErrorCodes};
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".into()));
+        assert!(rows_or_outage(Err(outage)).is_err());
+        let other = Error::Message("boom".into());
+        assert_eq!(rows_or_outage(Err(other)), Ok(None));
+        assert_eq!(rows_or_outage(Ok(vec![])), Ok(Some(vec![])));
     }
 
     #[test]

@@ -89,6 +89,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("autoresolve_run_connections", DB),
     table("autoresolve_runs", DB),
     table("autoresolve_steps", DB),
+    table("autoresolve_triggers", DB),
     table("autoresolve", DB),
     table("advisor_configs", DB),
     table("advisor_ignores", DB),
@@ -103,6 +104,7 @@ pub const COVERAGE: &[Coverage] = &[
     ),
     table("alert_eval_intervals", DB),
     table("alert_incident_alerts", DB),
+    table("alert_incident_links", DB),
     table("alert_incidents", DB),
     table("alert_pair_verdicts", DB),
     table("security_entity_evaluations", DB),
@@ -159,12 +161,14 @@ pub const COVERAGE: &[Coverage] = &[
     table("llm_prompt_webhook_deliveries", DB),
     table("llm_prompts", DB),
     table("llm_remote_tasks", DB),
+    table("mobile_pairing_codes", DB),
     table("model_pricing", DB),
     table("oncall_chat_messages", DB),
     table("oncall_delivery_reads", DB),
     table("oncall_overrides", DB),
     table("oncall_ownership_rules", DB),
     table("oncall_policies", DB),
+    table("oncall_push_devices", DB),
     table("oncall_response_events", DB),
     table("oncall_response_reports", DB),
     table("oncall_responses", DB),
@@ -558,8 +562,10 @@ mod tests {
         "users",
     ];
     /// Entity tables that hold no org data at all.
-    const GLOBAL_TABLES: [&str; 9] = [
+    const GLOBAL_TABLES: [&str; 11] = [
+        "mobile_sessions",
         "oncall_phone_verifications",
+        "push_relay_registration",
         "sessions",
         "slack_installations",
         "slack_link_requests",

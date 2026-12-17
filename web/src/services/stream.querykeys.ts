@@ -32,6 +32,8 @@ export const streamKeys = {
   pagesAll: (org: string) => orgKey(org, "streams", "page"),
   page: (org: string, type: string, params: StreamPageParams) =>
     orgKey(org, "streams", "page", type || "all", params),
+  /** Field name to the streams holding it, built from one schema-bearing list read. */
+  fieldIndex: (org: string, type: string) => orgKey(org, "streams", "fieldIndex", type),
   /** One entry per stream, not per caller — the list queries deliberately fetch with `schema: false`. */
   schema: (org: string, type: string, streamName: string) =>
     orgKey(org, "streams", "schema", type || "all", streamName),

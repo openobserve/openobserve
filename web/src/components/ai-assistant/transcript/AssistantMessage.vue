@@ -515,8 +515,7 @@ import {
   footerOf,
   rebuildMarkdownTarget,
   buildNavigationRoute,
-  approvalOutcomeOf,
-  approvalTotal,
+  navigationObjectKey,
   parseAttachmentBlocks,
   promptRange,
   windowsOf,
@@ -540,6 +539,8 @@ import { sqlStatements } from "@/utils/assistant/explorerRoutes";
 import { formatElapsed, formatOrgRange, formatOrgTime } from "@/utils/formatters";
 
 import { decisionsAfterProposal } from "@/components/ai-assistant/approvals/approvalText";
+import { approvalOpenKeys } from "@/components/ai-assistant/approvals/approvalOpens";
+import { assistantApprovalsHostKey } from "@/components/ai-assistant/approvals/approvals.types";
 import { narrationLine, narrationOf } from "@/composables/assistant/pure";
 
 import AssistantAttachmentBlock from "./AssistantAttachmentBlock.vue";
@@ -573,6 +574,8 @@ type Rendered =
       source: "navigation" | "tool" | "markdown";
       copyText: string | null;
       redacted?: boolean;
+      /** The `type:id` the link opens, read from its action. */
+      object?: string;
     }
   | { kind: "registered"; key: string; component: Component; block: ContentBlock };
 type LinkItem = Extract<Rendered, { kind: "link" }>;
@@ -590,6 +593,7 @@ const { t } = useI18nTyped();
 const router = useRouter();
 
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
+const approvals = props.readonly ? null : inject(assistantApprovalsHostKey, null);
 // The full page lists the steps in its walkthrough pane; side and floating keep the line (D5).
 const inPane = !props.readonly && !!inject(assistantWalkthroughKey, null);
 
@@ -787,12 +791,14 @@ const rendered = computed<Rendered[]>(() => {
   });
   toolLinksOf(props.message).forEach((action, index) => {
     const link = buildNavigationRoute(action, org.value);
+    const object = navigationObjectKey(action);
     pushLink(out, links, {
       kind: "link",
       key: `${props.turnId}:tool${index}`,
       link,
       source: "tool",
       copyText: null,
+      ...(object && { object }),
     });
   });
   return withoutApprovedLinks(withoutCardedLinks(withoutRepeatedQueries(out)));
@@ -818,38 +824,33 @@ function withoutRepeatedQueries(items: Rendered[]): Rendered[] {
   });
 }
 
-// The objects an approved write in this turn already offers Open for, as `type:id`.
-const approvedOpens = computed(() => {
-  const keys = new Set<string>();
+// The approval result's Open sits in the approval's turn and the link in the turn it resumed, so both read the chat.
+const approvedKeys = computed(() => {
   const sid = props.turn?.sid;
-  if (props.readonly || !sid) return keys;
-  const session = evidence?.session(sid);
-  for (const block of blocks.value) {
-    const card = block.approval;
-    if (!card || card.kind === "delete") continue;
-    const resolved = blocks.value.find((other) => other.resolved?.id === card.id)?.resolved;
-    const result = approvalOutcomeOf(session, card.id).result;
-    // Only this browser's own whole success shows an Open; another tab's or a partial one does not.
-    const own = result
-      ? result.status === "done"
-      : !!resolved?.recorded && resolved.approved && resolved.outcome !== "partial";
-    // A batch's result opens only the list, so its objects keep their own links.
-    if (!own || approvalTotal(card) > 1) continue;
-    const done = (result?.items ?? resolved?.items ?? []).filter((item) => item.status === "done");
-    if (done.length === 1 && done[0].id) keys.add(`${done[0].type.toLowerCase()}:${done[0].id}`);
-  }
-  return keys;
+  const session = approvals && sid ? evidence?.session(sid) : null;
+  return session ? approvalOpenKeys(session, router) : "";
 });
+const approvedOpens = computed(() => new Set(approvedKeys.value.split("\n").filter(Boolean)));
 
-// A link to an object the approval result already opens would be a second Open for it.
+// A link to an object, or to the list, the approval result already opens would be a second Open for it.
 function withoutApprovedLinks(items: Rendered[]): Rendered[] {
   if (!approvedOpens.value.size) return items;
-  return items.filter(
-    (item) =>
-      item.kind !== "link" ||
-      !item.link?.id ||
-      !approvedOpens.value.has(`${item.link.kind}:${item.link.id}`),
-  );
+  return items.filter((item) => item.kind !== "link" || !opensApproved(item));
+}
+
+function opensApproved(item: LinkItem): boolean {
+  const link = item.link;
+  if (!link) return false;
+  const object =
+    item.object ??
+    (link.id
+      ? navigationObjectKey({ resource_type: link.kind, target: { [`${link.kind}_id`]: link.id } })
+      : null);
+  if (object) return approvedOpens.value.has(object);
+  // Only a link to the whole list repeats Check list; a folder or filter narrows it to another view.
+  const narrowed =
+    Object.keys(link.route.params ?? {}).length + Object.keys(link.route.query ?? {}).length;
+  return !link.id && !narrowed && approvedOpens.value.has(`list:${link.route.name}`);
 }
 
 // A navigation link to a query the answer also shows as a card would be a second Open for the same query.
@@ -908,14 +909,13 @@ function renderBlock(block: ContentBlock, index: number, links: LinkSeen): Rende
       { kind: "link", key, link: null, source: "navigation", copyText: null, redacted: true },
     ];
   if (block.type === "link" && block.link) {
-    const link = buildNavigationRoute(
-      {
-        resource_type: block.link.resourceType,
-        action: block.link.action,
-        target: block.link.target,
-      },
-      org.value,
-    );
+    const action = {
+      resource_type: block.link.resourceType,
+      action: block.link.action,
+      target: block.link.target,
+    };
+    const link = buildNavigationRoute(action, org.value);
+    const object = navigationObjectKey(action);
     const query = block.link.target.query;
     const out: Rendered[] = [];
     pushLink(out, links, {
@@ -924,6 +924,7 @@ function renderBlock(block: ContentBlock, index: number, links: LinkSeen): Rende
       link,
       source: "navigation",
       copyText: typeof query === "string" ? query : null,
+      ...(object && { object }),
     });
     return out;
   }
