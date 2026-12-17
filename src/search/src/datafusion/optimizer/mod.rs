@@ -117,7 +117,7 @@ pub fn generate_optimizer_rules(
         if sql.limit > 0 {
             Some(sql.limit as usize)
         } else {
-            // Additional 5 rows to check if there is data more than the specified default limit
+            // The engine always sizes a search; this bounds a plan built without it.
             Some(cfg.limit.query_default_limit as usize + 5)
         }
     } else {

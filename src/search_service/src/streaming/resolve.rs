@@ -96,7 +96,7 @@ impl ChunkFinish {
 }
 
 /// Resolves the SQL, filling in the search type, size and histogram interval, and returns it
-/// with a folded search's row cap.
+/// with the row cap the engine cuts the result to.
 async fn resolve_sql(
     input: &mut SearchInput,
 ) -> Result<(Sql, Option<usize>), infra::errors::Error> {
@@ -116,33 +116,52 @@ async fn resolve_sql(
     }
 
     let default_limit = get_config().limit.query_default_limit;
-    let folded = input.mode == SearchMode::FoldedPartitions;
-    let whole_window = input.mode == SearchMode::WholeWindow;
-    // A folded search with no SQL LIMIT keeps the default limit, unless the caller asked for no
-    // cap.
-    let row_cap =
-        (folded && sql.limit <= 0 && sql.limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
-            .then_some(default_limit as usize);
-    match sql.limit {
-        n if n > 0 => req.query.size = n,
-        _ if folded => {
-            if let Some(cap) = row_cap {
-                req.query.size = cap as i64 + 1;
-            }
-        }
-        // A whole window keeps 0, so the engine still marks rows past the default limit capped.
-        0 if !whole_window => req.query.size = default_limit,
-        _ => {}
+    let (size, row_cap) = size_and_cap(input.mode, sql.limit, default_limit);
+    if let Some(size) = size {
+        req.query.size = size;
     }
-
     Ok((sql, row_cap))
+}
+
+/// The request size and row cap for a search whose SQL resolved to `limit` rows; `None` keeps
+/// the size. Without a SQL LIMIT it fetches one row past the default, so the cut can be reported.
+fn size_and_cap(mode: SearchMode, limit: i64, default_limit: i64) -> (Option<i64>, Option<usize>) {
+    if limit > 0 {
+        return (Some(limit), None);
+    }
+    if limit <= QUERY_WITH_NO_LIMIT || default_limit <= 0 {
+        return (None, None);
+    }
+    // A page of a partitioned search is the default limit; the next page reads on.
+    if mode == SearchMode::Partitions && limit == 0 {
+        return (Some(default_limit), None);
+    }
+    (Some(default_limit + 1), Some(default_limit as usize))
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
+    use config::{QUERY_WITH_NO_LIMIT, meta::search::Response};
 
-    use super::ChunkFinish;
+    use super::{ChunkFinish, size_and_cap};
+    use crate::input::SearchMode;
+
+    #[test]
+    fn size_and_cap_caps_every_unlimited_result_but_a_page() {
+        use SearchMode::*;
+        for mode in [Partitions, WholeWindow, FoldedPartitions] {
+            assert_eq!(size_and_cap(mode, 50, 100), (Some(50), None));
+            assert_eq!(size_and_cap(mode, QUERY_WITH_NO_LIMIT, 100), (None, None));
+            assert_eq!(size_and_cap(mode, 0, 0), (None, None));
+            assert_eq!(size_and_cap(mode, -1, 100), (Some(101), Some(100)));
+        }
+        assert_eq!(size_and_cap(Partitions, 0, 100), (Some(100), None));
+        assert_eq!(size_and_cap(WholeWindow, 0, 100), (Some(101), Some(100)));
+        assert_eq!(
+            size_and_cap(FoldedPartitions, 0, 100),
+            (Some(101), Some(100))
+        );
+    }
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {

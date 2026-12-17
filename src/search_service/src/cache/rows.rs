@@ -125,8 +125,8 @@ impl RowsCacheKey {
             planned,
             digest.as_deref(),
             is_descending,
-            // The context parses the SQL with no request size, so a limit here is the SQL's own.
-            sql.limit.max(0),
+            // The engine's `limit` carries the request size when the SQL has no LIMIT.
+            sql.limit_clause.unwrap_or(0),
         )?;
 
         let (start, end) = sql.time_range;

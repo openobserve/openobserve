@@ -122,16 +122,24 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn only_an_explicit_sql_limit_sets_the_limit() {
-        let plain = ctx_for(r#"SELECT * FROM "default""#, None).await;
-        assert_eq!(plain.sql.limit, 0);
-        let limited = ctx_for(r#"SELECT * FROM "default" LIMIT 1000"#, None).await;
-        assert_eq!(limited.sql.limit, 1000);
+    async fn only_an_explicit_sql_limit_is_the_sql_limit() {
+        let plain = ctx_sized(r#"SELECT * FROM "default""#, None, 100).await;
+        assert_eq!((plain.sql.limit, plain.sql.limit_clause), (100, None));
+        let limited = ctx_sized(r#"SELECT * FROM "default" LIMIT 1000"#, None, 100).await;
+        assert_eq!(
+            (limited.sql.limit, limited.sql.limit_clause),
+            (1000, Some(1000))
+        );
     }
 
     // ── streaming aggregation cache admission ─────────────────────────────────
 
     async fn ctx_for(sql: &str, timezone: Option<&str>) -> PartitionSqlContext {
+        ctx_sized(sql, timezone, 0).await
+    }
+
+    /// The context of `sql` resolved, as the engine resolves it, with the request's `size`.
+    async fn ctx_sized(sql: &str, timezone: Option<&str>, size: i64) -> PartitionSqlContext {
         let schema = Schema::new(vec![
             Field::new("_timestamp", DataType::Int64, false),
             Field::new("service", DataType::Utf8, true),
@@ -162,6 +170,7 @@ mod tests {
             start_time: req.query.start_time,
             end_time: req.query.end_time,
             timezone: req.query.timezone.clone(),
+            size: size as i32,
             ..Default::default()
         };
         let sql = Sql::new(&query, "ranked_hist_test", StreamType::Logs, None)

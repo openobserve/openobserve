@@ -16,15 +16,15 @@
 use std::time::Instant;
 
 use config::{
-    meta::search::{CAPPED_RESULTS_MSG, Response},
+    meta::search::Response,
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{arrow::record_batches_to_json_rows, json},
 };
 use infra::errors::{Error, ErrorCodes, Result};
 
-use crate::{cluster::SearchResult, sql::Sql, utils::is_default_query_limit_exceeded};
+use crate::{cluster::SearchResult, sql::Sql};
 
-/// Shapes a leader result into a response, cutting it to the default limit when the SQL has none.
+/// Shapes a leader result into a response; the engine cuts it to the default limit.
 pub(super) fn build(
     trace_id: &str,
     result: SearchResult,
@@ -34,7 +34,7 @@ pub(super) fn build(
     let SearchResult {
         batches,
         mut scan_stats,
-        mut partial_err,
+        partial_err,
         work_group,
     } = result;
     scan_stats.format_to_mb();
@@ -42,15 +42,8 @@ pub(super) fn build(
     let mut res = Response::new(sql.offset, sql.limit);
 
     let batches = batches.iter().collect::<Vec<_>>();
-    let mut rows = record_batches_to_json_rows(&batches)
+    let rows = record_batches_to_json_rows(&batches)
         .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-    if is_default_query_limit_exceeded(rows.len(), sql) {
-        rows.truncate(config::get_config().limit.query_default_limit as usize);
-        if !partial_err.is_empty() {
-            partial_err.push('\n');
-        }
-        partial_err.push_str(CAPPED_RESULTS_MSG);
-    }
     // The engine runs the request's VRL on each chunk, after the sort and before the page cut.
     for row in rows.into_iter().filter(|v| !v.is_empty()) {
         res.add_hit(json::Value::Object(row));
