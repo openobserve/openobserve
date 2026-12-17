@@ -160,7 +160,7 @@ test.describe('Profiles states and edges', () => {
       'profiles-view-sandwich-item',
       'profiles-view-compare-item',
     ]);
-    await pm.profilesPage.pressEscape();
+    await pm.profilesPage.closeMobileViewMenu();
     expect(await pm.profilesPage.hasHorizontalPageScroll()).toBe(false);
     await pm.profilesPage.rowMenuAction('top', 0, 'details');
     await pm.profilesPage.expectDetails({ name: 'db_query', self: '6 s · 50.00%' });

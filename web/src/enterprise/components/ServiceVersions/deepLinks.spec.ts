@@ -87,6 +87,22 @@ describe("evidence mark", () => {
     expect(params(url).has("t")).toBe(false);
   });
 });
+
+// Callers pass these to router.push, whose base already adds /web.
+describe("router paths", () => {
+  const path = (url: string | undefined) => new URL(url!, "http://localhost").pathname;
+  it("starts every link at the app route, not at the /web base", () => {
+    expect(path(traceEvidence("org", "checkout", arm, "env:prod", endpoint))).toBe("/traces");
+    expect(path(serviceErrors("org", "checkout", arm, "env:prod", "s"))).toBe("/traces");
+    expect(
+      path(rumEvidence("org", "checkout", arm, { error_type: "TypeError", error_message: "m" })),
+    ).toBe("/rum/sessions");
+    expect(path(rumPageSessions("org", "checkout", arm, "/docs/:id"))).toBe("/rum/sessions");
+    expect(
+      path(errorDetails("org", { error_message: "m", sample_error_id: "e1", sample_ts: 1 })),
+    ).toBe("/rum/errors/view/e1");
+  });
+});
 describe("where predicate", () => {
   it("adds an escaped o2_service_where to trace and service error links", () => {
     const where = "k8s:c1/o'shop";
