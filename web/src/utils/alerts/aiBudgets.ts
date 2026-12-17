@@ -61,13 +61,16 @@ export const WARN_RATIO = 0.8;
 /** GROUP BY columns stay unaliased: a SQL multi-alert requires each projected under its own name. */
 export function budgetSql(b: BudgetDef): string {
   const col = BUDGET_COLUMNS[b.scope];
-  const tail = `GROUP BY ${col} ORDER BY spent DESC`;
+  const tail = `GROUP BY ${col} ORDER BY spent DESC, ${col}`;
   const cost = `${traceUsageSum("gen_ai_usage_cost")} AS cost`;
   const spans = `"${b.stream}"`;
+  // A span with neither a cost nor the key adds only NULL or 0 to every column, so skipping it changes no value.
+  const costOr = (keep: string) => `WHERE (gen_ai_usage_cost IS NOT NULL OR ${keep})`;
   if (isEach(b.scope)) {
     return (
       `SELECT ${col}, SUM(cost) AS spent FROM (` +
-      `SELECT trace_id, MAX(${col}) AS ${col}, ${cost} FROM ${spans} GROUP BY trace_id) ` +
+      `SELECT trace_id, MAX(${col}) AS ${col}, ${cost} FROM ${spans} ` +
+      `${costOr(`${col} IS NOT NULL`)} GROUP BY trace_id) ` +
       `WHERE ${col} IS NOT NULL AND ${col} != '' ${tail}`
     );
   }
@@ -77,11 +80,11 @@ export function budgetSql(b: BudgetDef): string {
     return `SELECT ${col}, ${llmCallUsageSum("gen_ai_usage_cost")} AS spent FROM "${b.stream}" WHERE ${match} ${tail}`;
   }
   // Whole traces count, so a sub-agent's budget sees traces whose root names another agent.
+  // A span without a trace id belongs to no trace, so it never counts toward one.
   return (
     `SELECT ${col}, SUM(cost) AS spent FROM (` +
     `SELECT trace_id, MAX(CASE WHEN ${match} THEN ${col} END) AS ${col}, ${cost} ` +
-    `FROM ${spans} WHERE trace_id IN (SELECT trace_id FROM "${b.stream}" WHERE ${match}) ` +
-    `GROUP BY trace_id) WHERE ${match} ${tail}`
+    `FROM ${spans} ${costOr(match)} AND trace_id IS NOT NULL GROUP BY trace_id) WHERE ${match} ${tail}`
   );
 }
 

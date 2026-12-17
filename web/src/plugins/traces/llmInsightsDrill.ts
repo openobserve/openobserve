@@ -65,6 +65,16 @@ export interface TraceListSelection {
 }
 
 export const TRACE_LIST_LIMIT = 50;
+/** Candidates fetched at most; past them the list falls back to its single query. */
+const TRACE_CANDIDATE_LIMIT = 1000;
+/** Candidates read per first request: a few spare for traces the full HAVING drops. */
+const TRACE_BATCH = 60;
+
+/** A trace that may be listed, and an upper bound of its `ts`. */
+export interface TraceCandidate {
+  trace_id: string;
+  lts: number;
+}
 
 export function traceRowTimeFormat(sel: TraceListSelection | null, timezone: string): string {
   if (!sel) return "HH:mm:ss";
@@ -72,8 +82,113 @@ export function traceRowTimeFormat(sel: TraceListSelection | null, timezone: str
   return day(sel.startTime) === day(sel.endTime) ? "HH:mm:ss" : "MMM d HH:mm:ss";
 }
 
-/** An errored series needs one span that is both: a failed LLM call is not a failed tool. */
-export function traceListSql(stream: string, sel: TraceListSelection, scope: string): string {
+/** An errored series needs one span that is both: a failed LLM call is not a failed tool. With `traceIds`, only those traces. */
+export function traceListSql(
+  stream: string,
+  sel: TraceListSelection,
+  scope: string,
+  traceIds?: readonly string[],
+): string {
+  const { having } = traceListFilter(sel);
+  const where = traceIds
+    ? whereScope(scope, `trace_id IN (${traceIds.map(sqlLiteral).join(", ")})`)
+    : scope
+      ? `WHERE ${scope}`
+      : "";
+  return [
+    "SELECT trace_id, MIN(_timestamp) AS ts, MAX(end_time) - MIN(start_time) AS duration_ns,",
+    "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC)",
+    "FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') AS input,",
+    `MAX(gen_ai_response_model) AS model, ${traceUsageSum("gen_ai_usage_cost")} AS cost,`,
+    `${TRACE_ERROR_SPANS_SQL} AS error_spans`,
+    `FROM ${quoteStream(stream)}`,
+    where,
+    "GROUP BY trace_id",
+    having.length ? `HAVING ${having.join(" AND ")}` : "",
+    `ORDER BY ts DESC, trace_id LIMIT ${TRACE_LIST_LIMIT}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The traces the list can hold, latest first, each with `lts` >= its `ts`; null when the selection has no span to bound them by. */
+export function traceCandidatesSql(
+  stream: string,
+  sel: TraceListSelection,
+  scope: string,
+): string | null {
+  const { candidates } = traceListFilter(sel);
+  if (!candidates) return null;
+  return [
+    `SELECT trace_id, MIN(_timestamp) AS lts FROM ${quoteStream(stream)}`,
+    whereScope(scope, `(${candidates.where})`),
+    "GROUP BY trace_id",
+    candidates.having.length ? `HAVING ${candidates.having.join(" AND ")}` : "",
+    `ORDER BY lts DESC, trace_id LIMIT ${TRACE_CANDIDATE_LIMIT}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The list's rows: candidates then their reads, or the single query when there are none or they cannot settle the list. */
+export async function loadTraceList(
+  stream: string,
+  sel: TraceListSelection,
+  scope: string,
+  run: (sql: string, rejectIncomplete: boolean) => Promise<any[]>,
+): Promise<any[]> {
+  const candidatesSql = traceCandidatesSql(stream, sel, scope);
+  if (!candidatesSql) return run(traceListSql(stream, sel, scope), false);
+  // Every step runs strict: a partial answer merged with others would pass for the whole list.
+  const candidates: TraceCandidate[] = await run(candidatesSql, true);
+  const rows = await topTraceRows(candidates, candidates.length < TRACE_CANDIDATE_LIMIT, (ids) =>
+    run(traceListSql(stream, sel, scope, ids), true),
+  );
+  return rows ?? run(traceListSql(stream, sel, scope), true);
+}
+
+/** A runner that starts no search once its load is superseded; the rejection stops the load before its next step. */
+export function whileCurrent(
+  current: () => boolean,
+  run: (sql: string, rejectIncomplete: boolean) => Promise<any[]>,
+): (sql: string, rejectIncomplete: boolean) => Promise<any[]> {
+  return (sql, rejectIncomplete) =>
+    current()
+      ? run(sql, rejectIncomplete)
+      : Promise.reject(new Error("Superseded trace list load"));
+}
+
+/** The exact list from reads of the latest-`lts` candidates: an unread trace ranks only if its `lts` ranks above the last row.
+ * Null when the candidates ran out before that was settled. */
+export async function topTraceRows<R extends { trace_id: string; ts: number }>(
+  candidates: readonly TraceCandidate[],
+  complete: boolean,
+  read: (traceIds: string[]) => Promise<R[]>,
+): Promise<R[] | null> {
+  if (candidates.some((c) => typeof c.trace_id !== "string")) return null;
+  const rank = (r: R) => ({ ts: Number(r.ts), id: r.trace_id });
+  const unread = candidates.map((c) => ({ ts: Number(c.lts), id: c.trace_id })).sort(byRank);
+  let rows: R[] = [];
+  let next = unread.splice(0, TRACE_BATCH);
+  while (next.length) {
+    const got = await read(next.map((c) => c.id));
+    rows = [...rows, ...got].sort((a, b) => byRank(rank(a), rank(b))).slice(0, TRACE_LIST_LIMIT);
+    const last = rows.length < TRACE_LIST_LIMIT ? null : rank(rows[rows.length - 1]);
+    next = last
+      ? unread.splice(0, unread.filter((c) => byRank(c, last) < 0).length)
+      : unread.splice(0, TRACE_BATCH);
+  }
+  if (complete) return rows;
+  // Unlisted candidates have `lts` at most the lowest listed one, so they rank only if it reaches the last row.
+  const floor = Math.min(...candidates.map((c) => Number(c.lts)));
+  return rows.length === TRACE_LIST_LIMIT && floor < Number(rows[rows.length - 1].ts) ? rows : null;
+}
+
+/** The HAVING of {@link traceListSql}, and a span predicate every trace it keeps holds (null when it implies none). */
+function traceListFilter(sel: TraceListSelection): {
+  having: string[];
+  candidates: { where: string; having: string[] } | null;
+} {
   const having: string[] = [];
   const series =
     sel.seriesSql && sel.seriesValue !== undefined
@@ -86,19 +201,25 @@ export function traceListSql(stream: string, sel: TraceListSelection, scope: str
   } else if (sel.errored !== undefined) {
     having.push(`${TRACE_ERRORED_SQL} = ${sel.errored ? 1 : 0}`);
   }
+  // Read over the series' spans alone, these clauses give the same answer as over the whole trace.
+  const onSpans = series ? [...having] : [];
   if (sel.agentOnly) having.push(`${agentFallbackUsage("gen_ai_usage_cost")} > 0`);
-  return [
-    "SELECT trace_id, MIN(_timestamp) AS ts, MAX(end_time) - MIN(start_time) AS duration_ns,",
-    "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC)",
-    "FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') AS input,",
-    `MAX(gen_ai_response_model) AS model, ${traceUsageSum("gen_ai_usage_cost")} AS cost,`,
-    `${TRACE_ERROR_SPANS_SQL} AS error_spans`,
-    `FROM ${quoteStream(stream)}`,
-    scope ? `WHERE ${scope}` : "",
-    "GROUP BY trace_id",
-    having.length ? `HAVING ${having.join(" AND ")}` : "",
-    `ORDER BY ts DESC LIMIT ${TRACE_LIST_LIMIT}`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  return { having, candidates: series ? { where: series, having: onSpans } : null };
+}
+
+function whereScope(scope: string, clause: string): string {
+  return `WHERE ${[scope && `(${scope})`, clause].filter(Boolean).join(" AND ")}`;
+}
+
+/** Code point order, as the engine sorts strings; JS `<` compares UTF-16 units. */
+function compareIds(a: string, b: string): number {
+  const x = Array.from(a, (c) => c.codePointAt(0) ?? 0);
+  const y = Array.from(b, (c) => c.codePointAt(0) ?? 0);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
+}
+
+/** The list's order: latest `ts` first, then trace id. */
+function byRank(a: { ts: number; id: string }, b: { ts: number; id: string }): number {
+  return b.ts - a.ts || compareIds(a.id, b.id);
 }
