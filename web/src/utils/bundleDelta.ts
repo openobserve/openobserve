@@ -18,6 +18,8 @@ export const MAX_GROWTH_BYTES = 2_000;
 export const OVERRIDE_LABEL = "entry-size-ok";
 export const LABEL_ALLOWANCE_BYTES = 50_000;
 export const EXTERNAL_CONTENT_DIR = "src/assets/ai-datasource-content/";
+// Separate from OVERRIDE_LABEL, so accepting lazy growth does not also raise the entry limit.
+export const LAZY_OVERRIDE_LABEL = "lazy-size-ok";
 // Lazy chunks: only a large net growth fails, so code moved between chunks or a renamed chunk never does.
 export const LAZY_MAX_GROWTH_BYTES = 102_400;
 export const LAZY_CHUNK_WARN_BYTES = 51_200;
@@ -62,7 +64,7 @@ export interface RawChunk {
 export interface RawReport {
   dsContentSha: string;
   chunks: Record<string, RawChunk>;
-  // Output file → stable key, for every chunk and CSS file outside the entry.
+  // Output file → stable key, for every chunk and CSS file outside the entry; bundle-delta.mjs adds script assets.
   lazy?: Record<string, string>;
 }
 
@@ -123,12 +125,22 @@ export interface LazyVerdict {
 }
 
 const chunkName = (file: string) =>
-  file.replace(/^.*\//, "").replace(/[.-][\w-]{8}\.(?:js|css)$/, "");
+  file.replace(/^.*\//, "").replace(/[.-][\w-]{8}\.(?:m?js|css)$/, "");
+
+// Vite emits `?url` scripts and web workers as assets, not chunks, so the plugin cannot list them: key them by name.
+export function withScriptAssets(
+  keys: Record<string, string>,
+  files: string[],
+): Record<string, string> {
+  const out = { ...keys };
+  for (const f of files) if (/\.m?js$/.test(f)) out[f] ??= `asset:${chunkName(f)}`;
+  return out;
+}
 
 const isLocale = (key: string) =>
   key.startsWith(LOCALE_CHUNK_PREFIX) && !key.startsWith(SOURCE_LOCALE_KEY);
 
-// `lazyGzip` is gzip per output file; files the plugin did not list (workers, public files) are not chunks.
+// `lazyGzip` is gzip per output file; files without a key (Monaco workers, public files) are not counted.
 export function buildLazy(
   keys: Record<string, string>,
   lazyGzip: Record<string, number>,
@@ -289,7 +301,7 @@ export function diffLazy(
   head: EntryReport,
   labels: string[],
 ): LazyVerdict {
-  const overrideApplied = labels.includes(OVERRIDE_LABEL);
+  const overrideApplied = labels.includes(LAZY_OVERRIDE_LABEL);
   const b = base?.lazy ?? null;
   const h = head.lazy ?? null;
   const skip = (note: string): LazyVerdict => ({
@@ -595,8 +607,8 @@ export function renderLazyMarkdown(v: LazyVerdict): string {
 
 export function lazyAdvice(v: LazyVerdict): string {
   if (v.overrideApplied)
-    return `The \`${OVERRIDE_LABEL}\` label is set, so this growth is accepted.`;
-  return `Lazy chunks grew ${signed(v.charged)} B gzip (limit ${signed(LAZY_MAX_GROWTH_BYTES)} B). Load heavy packages only where they are used (dynamic \`import()\`), or add the \`${OVERRIDE_LABEL}\` label, state the reason in the PR body, then re-run the failed job.`;
+    return `The \`${LAZY_OVERRIDE_LABEL}\` label is set, so this growth is accepted.`;
+  return `Lazy chunks grew ${signed(v.charged)} B gzip (limit ${signed(LAZY_MAX_GROWTH_BYTES)} B). Load heavy packages only where they are used (dynamic \`import()\`), or add the \`${LAZY_OVERRIDE_LABEL}\` label, state the reason in the PR body, then re-run the failed job.`;
 }
 
 export function annotation(v: Verdict): string {

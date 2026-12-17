@@ -27,11 +27,13 @@ import {
   LABEL_ALLOWANCE_BYTES,
   LAZY_CHUNK_WARN_BYTES,
   LAZY_MAX_GROWTH_BYTES,
+  LAZY_OVERRIDE_LABEL,
   MAX_GROWTH_BYTES,
   OVERRIDE_LABEL,
   renderLazyMarkdown,
   renderMarkdown,
   type EntryReport,
+  withScriptAssets,
 } from "./bundleDelta";
 
 type Mods = Record<string, { b: number; p?: string[]; v?: string[]; c?: string }>;
@@ -411,14 +413,42 @@ describe("lazy chunks", () => {
     const v = diffLazy(lazyBase, over, []);
     expect(v.status).toBe("fail");
     expect(renderLazyMarkdown(v)).toContain("❌ over the growth limit");
-    expect(renderLazyMarkdown(v)).toContain(`add the \`${OVERRIDE_LABEL}\` label`);
+    expect(renderLazyMarkdown(v)).toContain(`add the \`${LAZY_OVERRIDE_LABEL}\` label`);
   });
 
-  it("lets the override label skip the lazy failure", () => {
+  it("lets the lazy label skip the lazy failure", () => {
     const over = withLazy({ ...lazyBase.lazy!.chunks, "src/views/Heavy.vue": 300_000 });
-    const v = diffLazy(lazyBase, over, [OVERRIDE_LABEL]);
+    const v = diffLazy(lazyBase, over, [LAZY_OVERRIDE_LABEL]);
     expect(v).toMatchObject({ status: "pass", overrideApplied: true });
     expect(renderLazyMarkdown(v)).toContain("label is set");
+  });
+
+  it("keeps the two labels apart: neither one loosens the other check", () => {
+    const both = report(base.modules, {
+      total: base.total + MAX_GROWTH_BYTES + 1,
+      lazy: lazy({ ...lazyBase.lazy!.chunks, "src/views/Heavy.vue": 300_000 }),
+    });
+    const statuses = (labels: string[]) => {
+      const v = diffReports(lazyBase, both, labels);
+      return [v.status, v.lazy.status];
+    };
+    expect(statuses([OVERRIDE_LABEL])).toEqual(["pass", "fail"]);
+    expect(statuses([LAZY_OVERRIDE_LABEL])).toEqual(["fail", "pass"]);
+  });
+
+  it("counts script assets (`?url` libraries, web workers) under a name without the hash", () => {
+    const keys = withScriptAssets({ "assets/A.AbC12xyz.js": "src/A.vue" }, [
+      "assets/A.AbC12xyz.js",
+      "assets/echarts.min-DHt4Zf1a.js",
+      "assets/markdown.worker-DoIHUQjO.mjs",
+      "assets/logo.AbC12xyz.svg",
+      "assets/vendor",
+    ]);
+    expect(keys).toEqual({
+      "assets/A.AbC12xyz.js": "src/A.vue",
+      "assets/echarts.min-DHt4Zf1a.js": "asset:echarts.min",
+      "assets/markdown.worker-DoIHUQjO.mjs": "asset:markdown.worker",
+    });
   });
 
   it("does not fail a renamed or split chunk with the same total", () => {

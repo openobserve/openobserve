@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 import { entryAssets } from "../src/utils/bundleBudget.ts";
-import { annotation, buildReport, diffReports, lazyAdvice, renderLazyMarkdown, renderMarkdown, REPORT_VERSION } from "../src/utils/bundleDelta.ts";
+import { annotation, buildReport, diffReports, lazyAdvice, renderLazyMarkdown, renderMarkdown, REPORT_VERSION, withScriptAssets } from "../src/utils/bundleDelta.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -18,6 +18,8 @@ function report(distDir, outFile) {
   const modulesFile = join(__dirname, "..", ".bundle-report/entry-modules.json");
   if (!existsSync(modulesFile)) throw new Error("no entry-modules.json: build with ENTRY_REPORT=true");
   const raw = read(modulesFile);
+  // Entry files get a key here too, but the filter below drops them.
+  if (raw.lazy) raw.lazy = withScriptAssets(raw.lazy, readdirSync(join(distDir, "assets"), { recursive: true }).map((f) => `assets/${f}`));
   const lazyFiles = Object.keys(raw.lazy ?? {}).filter((f) => !(f in gzip) && existsSync(join(distDir, f)));
   const lazyGzip = Object.fromEntries(lazyFiles.map((f) => [f, gzipSync(readFileSync(join(distDir, f))).length]));
   const out = buildReport(raw, gzip, lazyGzip);
