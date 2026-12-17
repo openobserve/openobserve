@@ -6775,6 +6775,7 @@
     "uploadFile": "上傳檔案",
     "fromUrl": "從 URL",
     "addFunction": "新增函式",
+    "editFunction": "編輯函式",
     "import": {
       "title": "匯入函式",
       "outputMessages": "輸出訊息",

@@ -6775,6 +6775,7 @@
     "uploadFile": "Bestand uploaden",
     "fromUrl": "Van URL",
     "addFunction": "Functie toevoegen",
+    "editFunction": "Functie bewerken",
     "import": {
       "title": "Functie importeren",
       "outputMessages": "Uitvoerberichten",

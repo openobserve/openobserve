@@ -6775,6 +6775,7 @@
     "uploadFile": "Datei hochladen",
     "fromUrl": "Von URL",
     "addFunction": "Funktion hinzufügen",
+    "editFunction": "Funktion bearbeiten",
     "import": {
       "title": "Funktion importieren",
       "outputMessages": "Ausgabemeldungen",

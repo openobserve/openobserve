@@ -6775,6 +6775,7 @@
     "uploadFile": "Dosya Yükle",
     "fromUrl": "URL'den",
     "addFunction": "Fonksiyon Ekle",
+    "editFunction": "Fonksiyonu Düzenle",
     "import": {
       "title": "Fonksiyonu İçe Aktar",
       "outputMessages": "Çıktı Mesajları",

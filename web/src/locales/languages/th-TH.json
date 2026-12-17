@@ -6775,6 +6775,7 @@
     "uploadFile": "Upload File",
     "fromUrl": "From URL",
     "addFunction": "Add Function",
+    "editFunction": "แก้ไขฟังก์ชัน",
     "import": {
       "title": "Import Function",
       "outputMessages": "Output Messages",
