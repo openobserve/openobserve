@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Component } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -49,6 +50,7 @@ import autoresolve, {
 import aiToolsets from "@/services/ai_toolsets";
 import alerts from "@/services/alerts";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import SecurityDetectionAutoResolve from "@/components/security/SecurityDetectionAutoResolve.vue";
 import AlertAutoResolveDrawer from "./AlertAutoResolveDrawer.vue";
 
 const service = vi.mocked(autoresolve);
@@ -81,6 +83,7 @@ let saved: AutoResolveSaved[] = [];
 const mountDrawer = async (
   alert: { id: string; name: string; creates_incident?: boolean } = ALERT,
   summary: Partial<AutoResolveSummary> = {},
+  component: Component = AlertAutoResolveDrawer,
 ) => {
   service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(summary)));
   service.listRuns.mockResolvedValue(axiosReply({ runs: [], total: 0 }));
@@ -90,8 +93,8 @@ const mountDrawer = async (
   vi.mocked(aiToolsets.list).mockResolvedValue(
     axiosReply({ toolsets: [CLUSTER, { id: "c2", name: "github" }], can_create: false }),
   );
-  wrapper = mount(AlertAutoResolveDrawer, {
-    props: { open: true, alert },
+  wrapper = mount(component, {
+    props: { open: true, alert, canAct: true },
     attachTo: document.body,
     global: {
       plugins: [i18n, store, router],
@@ -430,7 +433,16 @@ describe("AlertAutoResolveDrawer", () => {
     back.unmount();
   });
 
-  it("a failed swap's Retry ends when a fresh read shows its AutoResolve attached", async () => {
+  it.each([
+    [
+      "its pick attached: it ends",
+      false,
+      [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }],
+      false,
+    ],
+    ["another on an alert that opens incidents: it ends", true, [RESTART], false],
+    ["another on an alert that opens none: it stays", false, [RESTART], true],
+  ])("a failed swap's Retry, on a fresh read with %s", async (_case, incidents, now, stays) => {
     attached = [RESTART];
     saved = [RESTART, SCALE];
     service.removeSavedTrigger.mockImplementation(async () => {
@@ -440,17 +452,28 @@ describe("AlertAutoResolveDrawer", () => {
     service.addSavedTrigger.mockRejectedValue(
       autoresolveRefusal(403, "You cannot update this alert."),
     );
-    const w = await mountDrawer();
+    const w = await mountDrawer({ ...ALERT, creates_incident: incidents });
     await w.find(row("s1")).find(inRow("swap")).trigger("click");
     await w.find(picker("option-s-scale")).trigger("click");
     await w.find(picker("attach")).trigger("click");
     await flushPromises();
     expect(w.find(block("not-attached")).exists()).toBe(true);
 
-    attached = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-new" })] }];
+    attached = now;
     await queryClient.invalidateQueries();
     await flushPromises();
-    expect(w.find(block("not-attached")).exists()).toBe(false);
+    expect(w.find(block("not-attached")).exists()).toBe(stays);
+  });
+
+  it("the Response tab of a detection runs one AutoResolve, with runs on its cases", async () => {
+    attached = [RESTART];
+    const w = await mountDrawer(
+      { ...ALERT, creates_incident: true },
+      {},
+      SecurityDetectionAutoResolve,
+    );
+    expect(w.find('[data-test="alert-autoresolve-add-use-saved"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-detection-autoresolve-runs"]').exists()).toBe(true);
   });
 
   it("a swap whose remove is refused changes nothing and stays in the picker", async () => {

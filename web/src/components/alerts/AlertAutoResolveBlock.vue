@@ -167,11 +167,15 @@ const loadError = computed<I18nText>(() => {
 });
 
 const { locked, attached: endRetry } = useAlertAutoResolveLock(() => props.alert.id);
-// Another session may attach the failed swap's pick; a fresh read then shows it here.
+// Another session may fill the failed swap's place; only a fresh read, not a stale row, says so.
 watch(
-  () => rows.value.some((saved) => saved.id === props.notAttached?.saved.id),
-  (landed) => landed && endRetry(),
-  { immediate: true },
+  () => attached.data.value,
+  (now = []) => {
+    const pick = props.notAttached?.saved.id;
+    if (pick && (props.alert.creates_incident ? now.length : now.some((s) => s.id === pick))) {
+      endRetry();
+    }
+  },
 );
 
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
