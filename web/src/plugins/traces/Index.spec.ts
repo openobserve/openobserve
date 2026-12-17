@@ -1392,6 +1392,94 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(written.query.type).toBeUndefined();
     });
 
+    it("runs a repeated evidence filter, not SQL stored from an earlier visit", async () => {
+      mockSearchObj.meta.liveMode = false;
+      const filter = "span_status = 'ERROR'";
+      const current = ref({
+        query: { stream: "default", tab: "spans", query: btoa(filter) } as Record<string, string>,
+        name: "traces",
+        path: "/traces",
+      });
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      // The user wrote SQL since, then came back to the filter, so the SQL waits off screen.
+      mockSearchObj.meta.sqlMode = false;
+      mockSearchObj.data.editorValue = filter;
+      const stored = 'SELECT * FROM "default" WHERE duration > 99';
+      mockSqlTexts().sqlTexts.sql = stored;
+      try {
+        current.value = {
+          ...current.value,
+          query: { ...current.value.query, type: "service_versions", t: "3" },
+        };
+        await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+        await flushPromises();
+        expect(mockSearchObj.meta.sqlMode).toBe(false);
+        expect(mockSearchObj.data.editorValue).toBe(filter);
+        expect(mockSqlTexts().sqlTexts.sql).not.toBe(stored);
+      } finally {
+        mockSqlTexts().sqlTexts.sql = "";
+      }
+    });
+
+    it("moves the mounted date picker to the evidence range", async () => {
+      mockSearchObj.meta.liveMode = false;
+      const current = ref({
+        query: { stream: "default", tab: "spans" } as Record<string, string>,
+        name: "traces",
+        path: "/traces",
+      });
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      const picker = { setAbsoluteTime: vi.fn(), setRelativeTime: vi.fn(), setDateType: vi.fn() };
+      (wrapper.vm as any).searchBarRef = { dateTimeRef: picker };
+      current.value = {
+        ...current.value,
+        query: {
+          ...current.value.query,
+          from: "5",
+          to: "9",
+          query: btoa("span_status = 'ERROR'"),
+          type: "service_versions",
+          t: "4",
+        },
+      };
+      await vi.waitFor(() => expect(picker.setAbsoluteTime).toHaveBeenCalledWith(5, 9));
+      expect(picker.setDateType).toHaveBeenCalledWith("absolute");
+    });
+
     it("runs a Service Versions link on first mount once and replaces its entry", async () => {
       mockSearchObj.meta.liveMode = false;
       routerCurrentRouteSpy.mockReturnValue(

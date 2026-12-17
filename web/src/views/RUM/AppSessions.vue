@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
               <SyntaxGuide />
               <DateTime
+                :key="datePickerKey"
                 auto-apply
                 menu-align="end"
                 :default-type="sessionState.data.datetime.valueType"
@@ -816,6 +817,8 @@ function urlFilterSignature(query: LocationQuery | Record<string, unknown>): str
 
 const isEvidenceLink = (query: LocationQuery) => query.type === "service_versions";
 
+const datePickerKey = ref(0);
+
 // The list's next URL write replaces the entry instead of adding one.
 let replaceNextUrlWrite = false;
 function runReplacingUrl() {
@@ -837,6 +840,8 @@ function applyEvidenceLink() {
   deviceSegment.value = "all";
   restoreUrlQueryParams();
   syncDateTimeFromSession();
+  // A mounted picker reads its dates only on mount, so a new key remounts it with the link's range.
+  datePickerKey.value++;
   runReplacingUrl();
 }
 
@@ -1947,6 +1952,10 @@ function updateUrlQueryParams() {
   if (deviceSegment.value !== "all") query["device"] = deviceSegment.value;
 
   query["org_identifier"] = store.state.selectedOrganization.identifier;
+  // The replaced entry stays marked, so Back to it from another page re-applies its filter.
+  if (replaceNextUrlWrite && isEvidenceLink(router.currentRoute.value.query)) {
+    query["type"] = "service_versions";
+  }
   lastAppliedUrlFilter = urlFilterSignature(query);
   if (replaceNextUrlWrite) router.replace({ query });
   else router.push({ query });

@@ -1684,6 +1684,7 @@ describe("AppSessions.vue", () => {
 
 describe("AppSessions.vue — re-applies a changed URL filter on activation (D-47, AC-35, AC-39)", () => {
   const show = ref(true);
+  let pickerMounts = 0;
 
   const mountKept = async () => {
     const router = createRouter({
@@ -1724,7 +1725,12 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
         stubs: {
           OSplitter: { template: "<div><slot name='before' /><slot name='after' /></div>" },
           OTable: { template: "<div />" },
-          DateTime: { template: "<div />" },
+          DateTime: {
+            template: "<div />",
+            mounted: () => {
+              pickerMounts++;
+            },
+          },
           SyntaxGuide: { template: "<div />" },
           QueryEditor: { template: "<div />" },
           StreamFieldPanel: { template: "<div />" },
@@ -1801,6 +1807,46 @@ describe("AppSessions.vue — re-applies a changed URL filter on activation (D-4
     expect(push).not.toHaveBeenCalled();
     expect(replace).toHaveBeenCalled();
     expect(router.currentRoute.value.query.t).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("keeps the evidence mark on the replaced entry, so Back to it from another page re-applies it", async () => {
+    const { wrapper, router } = await mountKept();
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: evidence("300", "400", "version='a'", "1") });
+    show.value = true;
+    await flushPromises();
+    const entryA = { ...router.currentRoute.value.query };
+    expect(entryA.type).toBe("service_versions");
+    expect(entryA.t).toBeUndefined();
+    // Evidence B over the cached list, then history returns to A's replaced entry from another page.
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: evidence("500", "600", "version='b'", "2") });
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='b'");
+    show.value = false;
+    await flushPromises();
+    await router.push({ name: "serviceCatalog", query: { org_identifier: "o" } });
+    await router.push({ name: "Sessions", query: entryA });
+    show.value = true;
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='a'");
+    expect(mockSessionState.data.datetime).toMatchObject({ startTime: 300, endTime: 400 });
+    wrapper.unmount();
+  });
+
+  it("remounts the date picker so it shows the evidence range", async () => {
+    const { wrapper, router } = await mountKept();
+    const before = pickerMounts;
+    await router.push({ name: "Sessions", query: evidence("700", "800", "version='p'", "5") });
+    await flushPromises();
+    expect(mockSessionState.data.editorValue).toBe("version='p'");
+    expect(pickerMounts).toBeGreaterThan(before);
     wrapper.unmount();
   });
 

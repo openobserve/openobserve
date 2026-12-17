@@ -2324,6 +2324,8 @@ async function applyEvidenceLink() {
     drillDownActive.value = false;
   }
   restoreUrlQueryParams();
+  // A mounted picker reads its dates only on mount, so it takes the link's range here.
+  await syncSavedViewDateTime(searchObj.data.datetime);
   replaceNextUrlWrite = true;
   try {
     await loadPageData({ forceRun: true });
@@ -2658,8 +2660,11 @@ function restoreUrlQueryParams({ keepDraft = true } = {}) {
       keepDraft && !fromAssistant() && sql && text === searchObj.data.appliedEditorValue;
     const shown = draftOverRun ? String(searchObj.data.editorValue ?? "") : text;
     // The page's own URL keeps the SQL text it set aside; any other text is new intent.
+    // Evidence is always new intent, so stored SQL must not come back over its filter.
     const own =
-      (text === searchObj.data.editorValue || draftOverRun) && sql === !!searchObj.meta.sqlMode;
+      !fromEvidence() &&
+      (text === searchObj.data.editorValue || draftOverRun) &&
+      sql === !!searchObj.meta.sqlMode;
     normalizeTracesView(
       view,
       own ? { kind: "move", sql: sql ? shown : undefined } : { kind: "open", text, sqlMode: sql },
