@@ -105,6 +105,12 @@ pub fn map_to_gen_ai_operation_name(
             "completion" => return "text_completion",
             "generate" => return "generate_content",
             "embedding" => return "embeddings",
+            // LiteLLM's otel callback names the operation by its `call_type`; Semantic Kernel
+            // writes `text_completions`.
+            "acompletion" | "responses" | "aresponses" | "anthropic_messages" => return "chat",
+            "atext_completion" | "text_completions" => return "text_completion",
+            "aembedding" => return "embeddings",
+            "agenerate_content" => return "generate_content",
             _ => {}
         }
     }
@@ -742,6 +748,30 @@ mod tests {
         for key in ["tool_name", "agent_name", "input_value"] {
             let attrs = make_attributes(vec![(key, "x")]);
             assert!(!is_llm_trace(&attrs, None, "GET /"), "{key}");
+        }
+    }
+
+    #[test]
+    fn test_explicit_call_type_spellings_map_to_their_call() {
+        for (operation, expected) in [
+            ("acompletion", "chat"),
+            ("aresponses", "chat"),
+            ("anthropic_messages", "chat"),
+            ("atext_completion", "text_completion"),
+            ("text_completions", "text_completion"),
+            ("aembedding", "embeddings"),
+            ("agenerate_content", "generate_content"),
+        ] {
+            let attrs = make_attributes(vec![
+                ("gen_ai.operation.name", operation),
+                ("llm.request.type", operation),
+                ("gen_ai.request.model", "gpt-4o"),
+            ]);
+            assert_eq!(
+                map_to_gen_ai_operation_name(&attrs, &HashMap::new(), None),
+                expected,
+                "{operation}"
+            );
         }
     }
 

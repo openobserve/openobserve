@@ -207,7 +207,8 @@ static OPENLLMETRY: Profile = Profile {
     emitter: Emitter::OpenLlmetry,
     usage: &[SEMCONV_USAGE],
     input_cache: InputCache::Included,
-    cost: &[],
+    // LiteLLM's otel callback also writes `llm.request.type`, so its `gen_ai.cost.*` lands here.
+    cost: SEMCONV_COST,
     model_keys: &[],
     provider_keys: &[],
     session_keys: &[],

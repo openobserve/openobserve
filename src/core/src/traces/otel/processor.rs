@@ -3530,23 +3530,23 @@ mod tests {
                 ("gen_ai.usage.input_tokens", json::json!(1000)),
                 ("gen_ai.usage.output_tokens", json::json!(100)),
                 ("gen_ai.usage.cache_read.input_tokens", json::json!(700)),
-                ("gen_ai.usage.cache_creation.input_tokens", json::json!(100)),
+                ("gen_ai.usage.cache_write.input_tokens", json::json!(100)),
             ];
             let spec_only = claude_code("claude_code.llm_request", &pairs);
             assert_eq!(role(&spec_only), Some("call"));
             assert_cache_split(&spec_only, 1000);
             assert_close(cost(&spec_only), cache_cost(200.0));
 
-            // With both sets the bare counts, Claude Code's own, are the ones read.
+            // v2.1.331+ sends both sets; the bare counts, Claude Code's own, give the same split.
             pairs.extend([
-                ("input_tokens", json::json!("50")),
+                ("input_tokens", json::json!("200")),
                 ("output_tokens", json::json!("100")),
                 ("cache_read_tokens", json::json!("700")),
                 ("cache_creation_tokens", json::json!("100")),
             ]);
             let both = claude_code("claude_code.llm_request", &pairs);
-            assert_cache_split(&both, 850);
-            assert_close(cost(&both), cache_cost(50.0));
+            assert_cache_split(&both, 1000);
+            assert_close(cost(&both), cache_cost(200.0));
         }
 
         #[test]
@@ -4926,12 +4926,13 @@ mod tests {
                     ]),
                     0.00031,
                 ),
-                // litellm integrations/opentelemetry.py:2486-2496.
+                // litellm integrations/opentelemetry.py:2732-2757, 2938-2949: a proxy call.
                 (
                     "litellm",
                     "litellm_request",
                     with(&[
-                        ("gen_ai.operation.name", json::json!("chat")),
+                        ("gen_ai.operation.name", json::json!("acompletion")),
+                        ("llm.request.type", json::json!("acompletion")),
                         ("gen_ai.cost.total_cost", json::json!(0.00027)),
                         ("gen_ai.cost.input_cost", json::json!(0.00007)),
                         ("gen_ai.cost.output_cost", json::json!(0.0002)),
