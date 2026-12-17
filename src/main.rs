@@ -233,9 +233,11 @@ async fn run() -> Result<(), anyhow::Error> {
             #[cfg(feature = "enterprise")]
             {
                 let ai = &o2_enterprise::enterprise::common::config::get_config().ai;
-                let passthrough = &ai.passthrough_headers;
-                if let Some(warning) =
-                    o2_enterprise::enterprise::common::config::Ai::passthrough_warning(passthrough)
+                if ai.enabled
+                    && let Some(warning) =
+                        o2_enterprise::enterprise::common::config::Ai::passthrough_warning(
+                            &ai.passthrough_headers,
+                        )
                 {
                     log::warn!("[AI] {warning}");
                 }
