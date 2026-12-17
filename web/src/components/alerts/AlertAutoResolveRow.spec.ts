@@ -215,9 +215,11 @@ describe("AlertAutoResolveRow", () => {
     expect(w.find(`${sel("switch")} button`).attributes("aria-checked")).toBe("true");
   });
 
-  it("Remove asks with the shared dialog, then removes this alert's link", async () => {
-    service.removeSavedTrigger.mockResolvedValue(axiosReply(autoresolveSaved()));
+  it("Remove asks with the shared dialog, then removes this alert's link, holding the alert's other switches", async () => {
+    let removed: (view: unknown) => void = () => {};
+    service.removeSavedTrigger.mockImplementation(() => new Promise((ok) => (removed = ok)));
     const w = await mountRow({ saved: autoresolveSaved({ triggers: [HERE, ELSEWHERE] }) });
+    const other = await mountRow({ saved: autoresolveSaved({ id: "s2", triggers: [HERE] }) });
     const dialog = '[data-test="autoresolve-remove-link-dialog"]';
     expect(w.find(dialog).exists()).toBe(false);
 
@@ -231,6 +233,11 @@ describe("AlertAutoResolveRow", () => {
     await w.find(`${dialog} [data-test="overlay-primary"]`).trigger("click");
     await flushPromises();
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
+    expect(other.find(`${sel("switch")} button`).attributes("disabled")).toBeDefined();
+    removed(axiosReply(autoresolveSaved()));
+    await flushPromises();
+    expect(other.find(`${sel("switch")} button`).attributes("disabled")).toBeUndefined();
+    w.unmount();
   });
 
   it("Edit asks the parent to open the edit mode", async () => {

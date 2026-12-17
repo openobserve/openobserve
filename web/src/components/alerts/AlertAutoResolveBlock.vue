@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </section>
 
     <section
-      v-if="canAct && !(single && (rows.length || notAttached))"
+      v-if="canAct && !(single && (runner || notAttached))"
       :class="[
         'flex flex-col gap-3',
         rows.length || notAttached ? 'border-border-subtle border-t pt-4' : '',
@@ -121,9 +121,10 @@ import {
 } from "@/services/autoresolve";
 import { autoresolveSavedListQuery } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import type {
-  AlertAutoResolveNotAttached,
-  AlertAutoResolveTarget,
+import {
+  incidentRunner,
+  type AlertAutoResolveNotAttached,
+  type AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
 
 const props = withDefaults(
@@ -160,6 +161,8 @@ const attached = useQuery(() =>
   }),
 );
 const rows = computed(() => attached.data.value ?? []);
+// The server counts only enabled links toward the one AutoResolve; a paused one leaves room.
+const runner = computed(() => incidentRunner(rows.value, props.alert));
 const loadError = computed<I18nText>(() => {
   const error = attached.error.value;
   const message = autoresolveForbiddenMessage(error) ?? autoresolveErrorMessage(error);
@@ -172,7 +175,10 @@ watch(
   () => attached.data.value,
   (now = []) => {
     const pick = props.notAttached?.saved.id;
-    if (pick && (props.alert.creates_incident ? now.length : now.some((s) => s.id === pick))) {
+    const landed = props.alert.creates_incident
+      ? incidentRunner(now, props.alert)
+      : now.some((s) => s.id === pick);
+    if (pick && landed) {
       endRetry();
     }
   },
@@ -185,5 +191,7 @@ defineExpose({
   add: () => addBox.value?.add(),
   canAdd: computed(() => addBox.value?.canAdd ?? false),
   adding: computed(() => addBox.value?.adding ?? false),
+  /** The text box for another AutoResolve is shown. */
+  offersAdd: computed(() => !!addBox.value),
 });
 </script>

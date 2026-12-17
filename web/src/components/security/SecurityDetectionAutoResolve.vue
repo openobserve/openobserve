@@ -26,6 +26,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 
     <template v-else-if="attached.data.value?.length || notAttached">
       <AlertAutoResolveBlock
+        ref="block"
         :alert="alert"
         :can-act="canAct"
         nested
@@ -36,7 +37,20 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
         @swap="openPicker"
         @edit="openEdit"
         @retry="retry"
+        @use-saved="openPicker(null)"
       />
+      <div v-if="block?.offersAdd && !blocked" class="flex justify-end">
+        <OButton
+          variant="primary"
+          size="sm-action"
+          :disabled="!block.canAdd"
+          :loading="block.adding"
+          data-test="security-detection-autoresolve-add"
+          @click="block.add()"
+        >
+          {{ t("common.add") }}
+        </OButton>
+      </div>
       <p
         v-if="!canAct"
         class="text-text-secondary m-0 flex items-center gap-1.5 text-xs"
@@ -239,6 +253,7 @@ const {
   retry,
 } = useAlertAutoResolveAttach(() => props.alert);
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
+const block = ref<InstanceType<typeof AlertAutoResolveBlock> | null>(null);
 
 // The drawer steps between detections without remounting the tab; a failed attach stays with its own.
 watch(

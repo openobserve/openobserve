@@ -442,6 +442,12 @@ describe("AlertAutoResolveDrawer", () => {
     ],
     ["another on an alert that opens incidents: it ends", true, [RESTART], false],
     ["another on an alert that opens none: it stays", false, [RESTART], true],
+    [
+      "only a paused one on an alert that opens incidents: it stays",
+      true,
+      [{ ...RESTART, triggers: [{ ...HERE, enabled: false }] }],
+      true,
+    ],
   ])("a failed swap's Retry, on a fresh read with %s", async (_case, incidents, now, stays) => {
     attached = [RESTART];
     saved = [RESTART, SCALE];
@@ -465,14 +471,22 @@ describe("AlertAutoResolveDrawer", () => {
     expect(w.find(block("not-attached")).exists()).toBe(stays);
   });
 
-  it("the Response tab of a detection runs one AutoResolve, with runs on its cases", async () => {
-    attached = [RESTART];
+  it.each([
+    ["an enabled AutoResolve runs only it", true],
+    ["only a paused AutoResolve can add another", false],
+  ])("the Response tab of a detection with %s, with runs on its cases", async (_case, enabled) => {
+    // Another alert id: the earlier rows leave a failed swap on this one.
+    attached = [{ ...RESTART, triggers: [{ ...HERE, alert_id: "d-1", enabled }, P99] }];
     const w = await mountDrawer(
-      { ...ALERT, creates_incident: true },
+      { id: "d-1", name: "Brute force", creates_incident: true },
       {},
       SecurityDetectionAutoResolve,
     );
-    expect(w.find('[data-test="alert-autoresolve-add-use-saved"]').exists()).toBe(false);
+    const useSaved = w.findAll('[data-test="alert-autoresolve-add-use-saved"]');
+    expect(useSaved).toHaveLength(enabled ? 0 : 1);
+    expect(w.find('[data-test="security-detection-autoresolve-add"]').exists()).toBe(!enabled);
+    await Promise.all(useSaved.map((link) => link.trigger("click")));
+    expect(w.find('[data-test="alert-autoresolve-picker"]').exists()).toBe(!enabled);
     expect(w.find('[data-test="security-detection-autoresolve-runs"]').exists()).toBe(true);
   });
 

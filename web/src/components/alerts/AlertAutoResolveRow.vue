@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="link"
           :model-value="pending ?? link.enabled"
           :aria-label="t('alerts.autoresolve.row.switch', { name: raw(saved.name) })"
-          :disabled="busy || !canAct"
+          :disabled="busy || locked || !canAct"
           off-tone="neutral"
           data-test="alert-autoresolve-row-switch"
           @update:model-value="(value) => onSwitch(value === true)"
@@ -313,10 +313,10 @@ const onSwitch = (enabled: boolean) => {
   if (!link.value) return;
   refusal.value = null;
   pending.value = enabled;
-  setEnabled.mutate(
-    { id: props.saved.id, triggerId: link.value.id, enabled },
-    { onError: refuse, onSettled: () => (pending.value = null) },
-  );
+  const triggerId = link.value.id;
+  void hold(() => setEnabled.mutateAsync({ id: props.saved.id, triggerId, enabled }))
+    .catch(refuse)
+    .finally(() => (pending.value = null));
 };
 
 const confirmRemove = ref(false);
