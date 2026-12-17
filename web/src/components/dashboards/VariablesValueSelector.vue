@@ -1184,7 +1184,12 @@ export default defineComponent({
         props.selectedTimeDate?.end_time?.getTime?.(),
       ],
       ([start, end], [prevStart, prevEnd]) => {
-        if (!start || !end || !prevStart || !prevEnd) return;
+        if (!start || !end) return;
+        // The first valid range starts the loads checkAndLoadPendingVariables held back.
+        if (!prevStart || !prevEnd) {
+          checkAndLoadPendingVariables();
+          return;
+        }
         if (start === prevStart && end === prevEnd) return;
         reloadQueryVariablesForTimeRange();
       },
@@ -2293,6 +2298,13 @@ export default defineComponent({
     // Load variables that are marked as pending by the manager
     checkAndLoadPendingVariables = () => {
       if (!useManager) return;
+      // Loading now would skip and clear the pending flag; the range watcher loads it once the range is valid.
+      if (
+        isInvalidDate(props.selectedTimeDate?.start_time) ||
+        isInvalidDate(props.selectedTimeDate?.end_time)
+      ) {
+        return;
+      }
 
       variablesData.values.forEach((variable: any, index: number) => {
         // Only load query_values type that are marked as pending and not currently loading
