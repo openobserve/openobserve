@@ -225,7 +225,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
@@ -234,6 +234,7 @@ import OInput from "@/lib/forms/Input/OInput.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import {
   useAlertAutoResolveLock,
+  useAlertAutoResolveMutation,
   type AlertAutoResolveHeld,
 } from "@/components/alerts/useAlertAutoResolveAttach";
 import AutoResolveConnectionPicker from "@/components/autoresolve/AutoResolveConnectionPicker.vue";
@@ -400,10 +401,10 @@ const onNameKeydown = (event: KeyboardEvent) => {
   }
 };
 
-const create = useMutation(() => createAutoResolveSavedMutation(orgId.value));
-const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
-const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
-const discard = useMutation(() => deleteAutoResolveSavedMutation(orgId.value));
+const create = useAlertAutoResolveMutation(createAutoResolveSavedMutation);
+const remove = useAlertAutoResolveMutation(removeAutoResolveSavedTriggerMutation);
+const attach = useAlertAutoResolveMutation(addAutoResolveSavedTriggerMutation);
+const discard = useAlertAutoResolveMutation(deleteAutoResolveSavedMutation);
 const busy = computed(
   () =>
     create.isPending.value ||
@@ -448,14 +449,17 @@ const nameIsTaken = () => {
 const thisAlert = () => ({ alert_id: props.alert.id, kind: "alert" as const });
 
 /** Saves what is typed, linked to the alert when `linked`; a refusal is shown and gives null. */
-const save = async (linked: boolean) => {
+const save = async (linked: boolean, org: string) => {
   try {
     return await create.mutateAsync({
-      name: name.value,
-      goal: goal.value.trim(),
-      connection_ids: [...connectionIds.value],
-      triggers: linked ? [thisAlert()] : [],
-      from_run_id: null,
+      org,
+      v: {
+        name: name.value,
+        goal: goal.value.trim(),
+        connection_ids: [...connectionIds.value],
+        triggers: linked ? [thisAlert()] : [],
+        from_run_id: null,
+      },
     });
   } catch (err) {
     // Only a link to an alert that opens incidents adds a second 409; any other one is the name.
@@ -479,14 +483,15 @@ const add = async () => {
   nameError.value = null;
   if (nameIsTaken()) return;
   await hold(async (held) => {
-    const view = await save(true);
+    const view = await save(true, held.org);
     if (!view) return;
     held.attached();
     added(view);
   });
 };
 
-const undoSave = (id: string) => discard.mutateAsync(id).catch(() => undefined);
+const undoSave = (id: string, org: string) =>
+  discard.mutateAsync({ org, v: id }).catch(() => undefined);
 
 const swapInstead = async (held: AlertAutoResolveHeld) => {
   const alertId = props.alert.id;
@@ -499,20 +504,19 @@ const swapInstead = async (held: AlertAutoResolveHeld) => {
   if (nameIsTaken()) return;
   // The server refuses a second AutoResolve on this alert, so the new one is saved unattached
   // first: a refused save removes nothing.
-  const view = await save(false);
+  const view = await save(false, held.org);
   if (!view) return;
   try {
-    await remove.mutateAsync({ id: old.id, triggerId: link.id });
+    await remove.mutateAsync({ org: held.org, v: { id: old.id, triggerId: link.id } });
   } catch (err) {
     refusal.value = savedRefusal(err, t);
-    await undoSave(view.id);
+    await undoSave(view.id, held.org);
     return;
   }
   try {
     const linked = await attach.mutateAsync({
-      id: view.id,
-      alertId,
-      kind: "alert",
+      org: held.org,
+      v: { id: view.id, alertId, kind: "alert" },
     });
     held.attached();
     added(linked);
@@ -520,10 +524,10 @@ const swapInstead = async (held: AlertAutoResolveHeld) => {
     const why = savedRefusal(err, t);
     refusal.value = why;
     // The old link is already gone: put it back so the alert keeps an AutoResolve.
-    const back = { id: old.id, alertId, kind: "alert" as const };
+    const back = { org: held.org, v: { id: old.id, alertId, kind: "alert" as const } };
     const restored = await held.putBack(() => attach.mutateAsync(back), view, why);
     // Kept when the old one did not come back, so the Retry has the new one to attach.
-    if (restored) await undoSave(view.id);
+    if (restored) await undoSave(view.id, held.org);
   }
 };
 

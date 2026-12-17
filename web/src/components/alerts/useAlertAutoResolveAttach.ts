@@ -14,7 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { computed, ref, shallowReactive } from "vue";
-import { useMutation } from "@tanstack/vue-query";
+import {
+  MutationObserver,
+  useQueryClient,
+  type MutationObserverOptions,
+} from "@tanstack/vue-query";
 import { useOrgId } from "@/composables/query/useOrgId";
 import type { AutoResolveSaved } from "@/services/autoresolve";
 import {
@@ -48,6 +52,8 @@ export type AlertAutoResolveHeld = {
     pick: AutoResolveSaved,
     refusal: I18nText,
   ) => Promise<AutoResolveSaved | null>;
+  /** The org the write began in, where each of its calls goes. */
+  org: string;
 };
 
 /**
@@ -122,8 +128,8 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
     return t("alerts.autoresolve.drawer.forAlert", { alert: raw(alert().name) });
   });
 
-  const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
-  const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
+  const attach = useAlertAutoResolveMutation(addAutoResolveSavedTriggerMutation);
+  const remove = useAlertAutoResolveMutation(removeAutoResolveSavedTriggerMutation);
 
   const write = (step: (held: AlertAutoResolveHeld) => Promise<void>) =>
     lock.hold(async (held) => {
@@ -150,20 +156,20 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
     const oldLink = old ? linkForAlert(old, alertId) : null;
     if (old && oldLink) {
       try {
-        await remove.mutateAsync({ id: old.id, triggerId: oldLink.id });
+        await remove.mutateAsync({ org: held.org, v: { id: old.id, triggerId: oldLink.id } });
       } catch (err) {
         if (here()) pickRefusal.value = savedRefusal(err, t);
         return;
       }
     }
     try {
-      await attach.mutateAsync({ id: pick.id, alertId, kind: "alert" });
+      await attach.mutateAsync({ org: held.org, v: { id: pick.id, alertId, kind: "alert" } });
       held.attached();
     } catch (err) {
       const refusal = savedRefusal(err, t);
       if (old && oldLink) {
         // The old link is already gone: put it back so the alert keeps an AutoResolve.
-        const back = { id: old.id, alertId, kind: "alert" as const };
+        const back = { org: held.org, v: { id: old.id, alertId, kind: "alert" as const } };
         const restored = await held.putBack(() => attach.mutateAsync(back), pick, refusal);
         if (!restored) {
           if (here()) toList();
@@ -186,7 +192,10 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
       const failed = RECOVERIES.get(key);
       if (!failed) return;
       try {
-        await attach.mutateAsync({ id: failed.saved.id, alertId, kind: "alert" });
+        await attach.mutateAsync({
+          org: held.org,
+          v: { id: failed.saved.id, alertId, kind: "alert" },
+        });
         held.attached();
       } catch (err) {
         RECOVERIES.set(key, { saved: failed.saved, refusal: savedRefusal(err, t) });
@@ -226,6 +235,7 @@ export function useAlertAutoResolveLock(alertId: () => string) {
   // Released when the write settles, even after its component unmounts, so no lock is left behind.
   const hold = async (write: (held: AlertAutoResolveHeld) => Promise<unknown>) => {
     const heldKey = key();
+    const org = orgId.value;
     if (LOCKS.has(heldKey)) return;
     LOCKS.add(heldKey);
     // Any attach that lands for the alert, on any path, ends its failed swap's Retry.
@@ -237,10 +247,30 @@ export function useAlertAutoResolveLock(alertId: () => string) {
       return restored;
     };
     try {
-      await write({ attached, putBack });
+      await write({ attached, putBack, org });
     } finally {
       LOCKS.delete(heldKey);
     }
   };
   return { locked, hold, attached };
+}
+
+/** Each call runs and refreshes in the org it names, not the org shown when it settles. */
+export function useAlertAutoResolveMutation<R, V>(
+  make: (org: string) => MutationObserverOptions<R, Error, V>,
+) {
+  const client = useQueryClient();
+  const pending = ref(0);
+  const mutateAsync = async ({ org, v }: { org: string; v: V }) => {
+    const observer = new MutationObserver(client, make(org));
+    pending.value += 1;
+    try {
+      return await observer.mutate(v);
+    } finally {
+      // Detached, so the settled mutation leaves the cache.
+      observer.reset();
+      pending.value -= 1;
+    }
+  };
+  return { mutateAsync, isPending: computed(() => pending.value > 0) };
 }

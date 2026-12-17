@@ -599,15 +599,16 @@ describe("AlertAutoResolveDrawer", () => {
       },
     ],
   ])(
-    "Swap instead from %s whose add and put-back are both refused leaves the pick as not attached, with Retry",
+    "Swap instead from %s whose add and put-back are both refused, across an org switch, leaves the pick as not attached, with Retry",
     async (_from, pick, swapInstead) => {
       attached = [RESTART];
       saved = [RESTART, SCALE];
       service.createSaved.mockResolvedValue(axiosReply(NEW));
-      service.removeSavedTrigger.mockImplementation(async () => {
-        attached = [];
-        return axiosReply({ ...RESTART, triggers: [P99] });
-      });
+      let removed: () => void = () => {};
+      service.removeSavedTrigger.mockImplementation(
+        () =>
+          new Promise((ok) => (removed = () => ok(axiosReply({ ...RESTART, triggers: [P99] })))),
+      );
       service.addSavedTrigger
         .mockRejectedValueOnce(
           autoresolveRefusal(403, "You need permission to make changes through the Cluster MCP."),
@@ -617,7 +618,16 @@ describe("AlertAutoResolveDrawer", () => {
 
       await swapInstead(w);
       await flushPromises();
+      const org = store.state.selectedOrganization;
+      store.commit("setSelectedOrganization", { ...org, identifier: "other" });
+      await flushPromises();
+      attached = [];
+      removed();
+      await flushPromises();
+      store.commit("setSelectedOrganization", org);
+      await flushPromises();
 
+      expect(service.addSavedTrigger.mock.calls.map(([to]) => to)).toEqual(["default", "default"]);
       expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
       expect(w.find(block("not-attached")).text()).toContain(pick.name);
       expect(w.find(block("not-attached-refusal")).text()).toBe(
