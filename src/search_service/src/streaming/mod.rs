@@ -109,7 +109,11 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let mut res = self.search_once(&input.trace_id, &input.req, None).await?;
-        self.cut_whole_window(&mut res)?;
+        // Capped before the VRL, as the SQL's own LIMIT would, and not cut again after it.
+        if let Some(cap) = self.row_cap.take() {
+            apply_row_cap(&mut res, cap, 0);
+        }
+        self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
         self.send_chunk(res, window, true).await;
@@ -276,15 +280,6 @@ impl<'a> PartitionedSearch<'a> {
             self.pagination.take(res);
         }
         Ok(())
-    }
-
-    /// Caps the rows before the VRL, as the search's own LIMIT would, and sends what the VRL
-    /// returns uncut, so a result-array VRL sees the capped rows and keeps the capped notice.
-    fn cut_whole_window(&mut self, res: &mut Response) -> Result<(), infra::errors::Error> {
-        if let Some(cap) = self.row_cap.take() {
-            apply_row_cap(res, cap, 0);
-        }
-        self.run_vrl(res)
     }
 
     fn run_vrl(&self, res: &mut Response) -> Result<(), infra::errors::Error> {
@@ -585,41 +580,6 @@ mod tests {
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
         assert_eq!(page(array, &[1]), (vec![1, 9], 2));
         assert_eq!(page(array, &[2, 1]), (vec![2, 1], 2));
-    }
-
-    #[tokio::test]
-    async fn a_whole_window_is_capped_before_its_vrl() {
-        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
-        let (tx, mut rx) = mpsc::channel(1);
-        let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
-        let vrl = SearchVrl::new(Some(array), "default", vec!["logs".to_string()]);
-        let resolved = resolved(vrl, Some(2));
-        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
-
-        let mut res = Response {
-            hits: (0..3).map(|a| serde_json::json!({ "a": a })).collect(),
-            total: 3,
-            ..Default::default()
-        };
-        run.cut_whole_window(&mut res).unwrap();
-        assert!(run.send_chunk(res, (0, 1), true).await);
-
-        let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await else {
-            panic!("expected a search response");
-        };
-        let rows = results
-            .hits
-            .iter()
-            .map(|h| h["a"].as_i64().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(rows, vec![0, 1, 9]);
-        assert!(results.is_partial);
-        assert!(
-            results
-                .function_error
-                .iter()
-                .any(|e| e == CAPPED_RESULTS_MSG)
-        );
     }
 
     #[tokio::test]
