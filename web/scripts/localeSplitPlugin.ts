@@ -2,7 +2,10 @@
 // and every other key loads in a per-section chunk that each module naming it imports, so the text
 // arrives with the code that shows it. en-US.json stays the one source file.
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { posix } from "node:path";
+
+// Vite writes every path with "/", also on Windows, where the default join writes backslashes and no path would match.
+const { dirname, join } = posix;
 
 type Messages = Record<string, unknown>;
 
@@ -77,7 +80,7 @@ export function eagerSourceFiles(
   const files = new Set(
     (readdirSync(srcDir, { recursive: true }) as string[])
       .filter((f) => /\.(ts|tsx|js|jsx|vue|json)$/.test(f))
-      .map((f) => join(srcDir, f))
+      .map((f) => join(srcDir, f.replaceAll("\\", "/")))
       .filter((f) => !isTestFile(f)),
   );
   const resolveSpec = (spec: string, from: string): string[] => {
@@ -87,7 +90,7 @@ export function eagerSourceFiles(
     else if (bare.startsWith("@enterprise/")) bases = [join(srcDir, "enterprise", bare.slice(12))];
     else if (bare.startsWith("@zo/"))
       bases = [join(srcDir, bare.slice(4)), join(srcDir, "enterprise", bare.slice(4))];
-    else if (bare.startsWith(".")) bases = [resolve(dirname(from), bare)];
+    else if (bare.startsWith(".")) bases = [join(dirname(from), bare)];
     return bases.flatMap(
       (base) => EXTENSIONS.map((ext) => base + ext).find((p) => files.has(p)) ?? [],
     );

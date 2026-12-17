@@ -240,6 +240,42 @@ describe("en-US text split at build time", () => {
       },
     );
 
+    it("splits the text on Windows, where the system writes paths with backslashes", async () => {
+      const root = mkdtempSync(join(tmpdir(), "locale-split-windows-"));
+      mkdirSync(join(root, "src/locales/languages"), { recursive: true });
+      mkdirSync(join(root, "src/layouts"));
+      const enFile = `${root}/src/locales/languages/en-US.json`;
+      writeFileSync(enFile, JSON.stringify({ a: { x: "X", z: "Z" } }));
+      writeFileSync(join(root, "src/main.ts"), 'import "./layouts/Menu.vue";');
+      writeFileSync(join(root, "src/layouts/Menu.vue"), 't("a.x")');
+      vi.resetModules();
+      vi.doMock("node:path", async (original) => {
+        const { win32, posix } = await original<typeof import("node:path")>();
+        return { ...win32, win32, posix, default: win32 };
+      });
+      vi.doMock("node:fs", async (original) => {
+        const fs = await original<typeof import("node:fs")>();
+        const readdirSync = (dir: string, options: object) =>
+          (fs.readdirSync(dir, options) as unknown as string[]).map((f) => f.replaceAll("/", "\\"));
+        return { ...fs, readdirSync, default: { ...fs, readdirSync } };
+      });
+      try {
+        const windows = await import("../../scripts/localeSplitPlugin");
+        const [load, attach] = windows.localeSplitPlugin({ inject: true }) as any[];
+        load.configResolved({ root });
+        attach.configResolved({ root });
+        const text = load.load.call({ addWatchFile: vi.fn() }, `${enFile}?split`);
+        expect(JSON.parse(text)).toEqual({ a: { x: "X" } });
+        expect(attach.transform('t("a.z")', `${root}/src/Page.vue`).code).toContain(
+          section("a").slice(1),
+        );
+      } finally {
+        vi.doUnmock("node:path");
+        vi.doUnmock("node:fs");
+        vi.resetModules();
+      }
+    });
+
     it("leaves alone a module that names no key, a style, a raw import, a library and a translation file", () => {
       const { attach, file } = build();
       const code = 't("a.x");';
