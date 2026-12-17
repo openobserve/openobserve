@@ -47,15 +47,20 @@ describe("securityInvestigate service", () => {
         failure: { kind: "outcome", column: "outcome" },
         actionColumn: null,
         messageColumn: null,
-        dstIpColumn: null,
-        urlColumn: null,
+        dstIpColumns: [],
+        urlColumns: [],
         volume: { docNum: 10, timeMinUs: 1, timeMaxUs: 2 },
       },
     ]);
   });
 
   it("sends the destination-IP and URL columns a plan carries", async () => {
-    const flows = { ...plan, stream: "flows", dstIpColumn: "dst_ip", urlColumn: "path" };
+    const flows = {
+      ...plan,
+      stream: "flows",
+      dstIpColumns: ["dest_ip", "dst_ip"],
+      urlColumns: ["path"],
+    };
     await securityInvestigate.searchEvents("acme", {
       startTime: 1,
       endTime: 2,
@@ -68,7 +73,10 @@ describe("securityInvestigate service", () => {
     });
     await securityInvestigate.entities("acme", { startTime: 1, endTime: 2, plans: [flows] });
     for (const [, body] of client.post.mock.calls) {
-      expect(body.plans[0]).toMatchObject({ dstIpColumn: "dst_ip", urlColumn: "path" });
+      expect(body.plans[0]).toMatchObject({
+        dstIpColumns: ["dest_ip", "dst_ip"],
+        urlColumns: ["path"],
+      });
     }
   });
 

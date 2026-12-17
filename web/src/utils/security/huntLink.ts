@@ -20,6 +20,7 @@ export const HUNT_COLUMNS = [
   "action",
   "outcome",
   "message",
+  "url",
 ] as const;
 export type HuntColumn = (typeof HUNT_COLUMNS)[number];
 

@@ -49,25 +49,32 @@ export const DST_IP_FALLBACKS = [
   "dst_endpoint_ip",
   "dstaddr",
   "dst_addr",
-  "dst",
   "dstip",
   "destinationip",
+  "dst",
 ];
 
-/** URL or request-path columns, free text an IP hunt also searches. */
+/** URL or request-path columns, free text an IP hunt also searches; generic names last. */
 export const URL_FALLBACKS = [
   "url",
+  "url_full",
+  "url_original",
+  "http_url",
+  "http_request_url_url_string",
   "uri",
-  "path",
-  "request",
   "request_uri",
   "requesturi",
+  "path",
+  "url_path",
+  "http_request_url_path",
   "cs-uri-stem",
   "cs-uri",
   "c-uri",
-  "http_request_url_url_string",
-  "http_request_url_path",
+  "request",
 ];
+
+/** Most destination-IP or URL columns a plan sends; the server caps it too. */
+export const MAX_EXTRA_COLUMNS = 4;
 
 // Tried when the source maps none; trusted only after sampling shows readable values.
 const OUTCOME_FALLBACKS = ["outcome", "status", "result", "event_outcome", "action_result"];
@@ -99,9 +106,10 @@ export interface StreamPlan {
   /** Columns the cross-source hunt shows as action and message; absent when unmapped. */
   actionColumn?: string | null;
   messageColumn?: string | null;
-  /** Destination IP, which IP hunts search with the source IP. */
-  dstIpColumn?: string | null;
-  urlColumn?: string | null;
+  /** Destination IP spellings in map order; IP hunts search all, rows show the first populated. */
+  dstIpColumns?: string[];
+  /** URL or path columns, beside the message, that IP hunts search. */
+  urlColumns?: string[];
 }
 
 export interface StreamVolume {
@@ -113,6 +121,18 @@ export interface StreamVolume {
 
 /** Above this many estimated rows in the window, a stream defaults to its last hour. */
 export const LARGE_STREAM_ROWS = 50_000_000;
+
+// Every resolved column, deduplicated, in the order given.
+function resolveAll(index: FieldIndex, paths: string[], limit: number): string[] {
+  const out: string[] = [];
+  for (const path of paths) {
+    for (const option of path.split("|")) {
+      const column = index.resolve(option);
+      if (column && !out.includes(column)) out.push(column);
+    }
+  }
+  return out.slice(0, limit);
+}
 
 function resolveFirst(index: FieldIndex, paths: string[] | undefined): string | null {
   for (const path of paths ?? []) {
@@ -155,14 +175,15 @@ export function planStream(
   const display = {
     actionColumn: resolveFirst(index, source?.map?.activity as string[] | undefined),
     messageColumn,
-    dstIpColumn:
-      resolveFirst(index, source?.map?.dstIp as string[] | undefined) ??
-      resolveFirst(index, DST_IP_FALLBACKS),
-    // The message is searched already; a second text column must add one, such as the path.
-    urlColumn: resolveFirst(
+    // Mixed-schema streams fill different spellings per row, so every one is searched.
+    dstIpColumns: resolveAll(
       index,
-      URL_FALLBACKS.filter((name) => index.resolve(name) !== messageColumn),
+      [...((source?.map?.dstIp as string[] | undefined) ?? []), ...DST_IP_FALLBACKS],
+      MAX_EXTRA_COLUMNS,
     ),
+    urlColumns: resolveAll(index, URL_FALLBACKS, MAX_EXTRA_COLUMNS + 1)
+      .filter((column) => column !== messageColumn)
+      .slice(0, MAX_EXTRA_COLUMNS),
   };
   const columns: Partial<Record<EntityKind, string>> = {};
   for (const kind of ENTITY_KINDS) {
