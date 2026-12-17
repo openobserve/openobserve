@@ -236,6 +236,14 @@ pub struct MergeRequest {
     pub reason: Option<String>,
 }
 
+/// A person a case can be assigned to.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct CaseAssignee {
+    pub email: String,
+    pub first_name: String,
+    pub last_name: String,
+}
+
 /// One bulk change, checked once before it runs on every case.
 enum Change {
     Close(CaseVerdict, String),
@@ -492,12 +500,15 @@ pub async fn merge_cases(
     }
     let target_severity = severity.map(|s| s.to_string());
     audit::mark();
-    // Firings, closes and the severity raise commit together; the timeline and acks follow.
-    let closed = match infra::table::alert_incidents::merge_cases(
+    // Firings, entities, closes and the severity raise commit together; the timeline and acks
+    // follow.
+    let mut unlisted = 0;
+    let closed = match infra::table::alert_incidents::merge_cases_absorbing(
         &org_id,
         &target_id,
         &sources,
         target_severity.as_deref(),
+        |into, from| unlisted += cases::absorb_entities(into, from).dropped,
     )
     .await
     {
@@ -530,14 +541,10 @@ pub async fn merge_cases(
         .await;
     }
     openobserve_core::alerts::incidents::retitle_merged_case(&org_id, &target_id).await;
-    let merged: Vec<String> = cases_in.iter().map(|c| c.id.clone()).collect();
     if let Err(e) = openobserve_core::incidents::append_event(
         &org_id,
         &target_id,
-        IncidentEvent::comment(
-            &user_id,
-            format!("Merged cases {} into this case", merged.join(", ")),
-        ),
+        IncidentEvent::comment(&user_id, merge_note(&cases_in, reason, unlisted)),
     )
     .await
     {
@@ -558,6 +565,30 @@ pub async fn merge_cases(
             None => MetaHttpResponse::internal_error(e),
         },
     }
+}
+
+/// The org's people a case can be assigned to, for anyone who may read Security cases; the users
+/// API shows a Security role only the caller.
+pub async fn list_assignees(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(resp) = guard_siem_case(&org_id, &user_email.user_id, "GET", true).await {
+        return resp;
+    }
+    let prefix = format!("{org_id}/");
+    let emails: Vec<String> = common::infra::config::ORG_USERS
+        .iter()
+        .filter(|u| u.key().starts_with(&prefix))
+        .map(|u| u.value().email.clone())
+        .collect();
+    let mut users = Vec::with_capacity(emails.len());
+    for email in emails {
+        if let Some(user) = openobserve_core::users::get_user(Some(&org_id), &email).await {
+            users.push(user);
+        }
+    }
+    MetaHttpResponse::json(assignees(users))
 }
 
 /// Closes a security case with a verdict on its timeline, ending any acknowledgement.
@@ -675,6 +706,47 @@ async fn suppress_similar(
 }
 
 /// Whether a close leaves this case open: P1 and P2 close only when the request says so.
+/// People only, once each and by email: service accounts never own a case.
+fn assignees(users: Vec<config::meta::user::User>) -> Vec<CaseAssignee> {
+    let mut out: Vec<CaseAssignee> = users
+        .into_iter()
+        .filter(|u| !u.role.is_service_account())
+        .filter(|u| !openobserve_core::organization::is_system_service_account(&u.email))
+        .map(|u| CaseAssignee {
+            email: u.email,
+            first_name: u.first_name,
+            last_name: u.last_name,
+        })
+        .collect();
+    out.sort_by(|a, b| a.email.cmp(&b.email));
+    out.dedup_by(|a, b| a.email == b.email);
+    out
+}
+
+/// The kept case's timeline note: each merged case by title and id, the entities its list had no
+/// room for, then the analyst's reason.
+fn merge_note(merged: &[alert_incidents::Model], reason: &str, unlisted: usize) -> String {
+    let named: Vec<String> = merged
+        .iter()
+        .map(|c| match c.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => format!("\"{title}\" ({})", c.id),
+            _ => c.id.clone(),
+        })
+        .collect();
+    let mut note = format!("Merged cases {} into this case", named.join(", "));
+    if unlisted > 0 {
+        note.push_str(&format!(
+            ". {unlisted} of their entities are not listed here: a case lists at most {}",
+            cases::MAX_LISTED_ENTITIES
+        ));
+    }
+    if reason.is_empty() {
+        note
+    } else {
+        format!("{note}. Reason: {reason}")
+    }
+}
+
 fn held_back(change: &Change, case: &alert_incidents::Model, include_high: bool) -> bool {
     matches!(change, Change::Close(..))
         && !include_high
@@ -908,6 +980,75 @@ mod tests {
             historical: false,
             last_detection_at: None,
         }
+    }
+
+    #[test]
+    fn test_assignees_are_the_orgs_people_once_each() {
+        use config::meta::user::{User, UserRole};
+        let user = |email: &str, role: UserRole| User {
+            email: email.to_string(),
+            first_name: "First".to_string(),
+            last_name: String::new(),
+            password: "secret".to_string(),
+            salt: String::new(),
+            token: "token".to_string(),
+            rum_token: None,
+            role,
+            org: "default".to_string(),
+            is_external: false,
+            password_ext: None,
+        };
+        let got = assignees(vec![
+            user("soc.analyst@example.com", UserRole::User),
+            user("bot@example.com", UserRole::ServiceAccount),
+            user("incident.responder@example.com", UserRole::User),
+            user("security.admin@example.com", UserRole::Admin),
+            user("soc.analyst@example.com", UserRole::User),
+        ]);
+        let emails: Vec<&str> = got.iter().map(|a| a.email.as_str()).collect();
+        assert_eq!(
+            emails,
+            [
+                "incident.responder@example.com",
+                "security.admin@example.com",
+                "soc.analyst@example.com"
+            ]
+        );
+        assert_eq!(got[0].first_name, "First");
+        let wire = serde_json::to_value(&got[0]).unwrap();
+        assert_eq!(
+            wire.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["email", "first_name", "last_name"],
+            "no role, token or password leaves the endpoint"
+        );
+    }
+
+    #[test]
+    fn test_a_merge_note_names_the_merged_cases_and_the_reason() {
+        let helpdesk = alert_incidents::Model {
+            id: "3Nb5g1".to_string(),
+            ..case("helpdesk$ added to admins", serde_json::json!({}), None)
+        };
+        let untitled = alert_incidents::Model {
+            id: "3Nb5hk".to_string(),
+            title: Some(" ".to_string()),
+            ..case("", serde_json::json!({}), None)
+        };
+        let merged = [helpdesk, untitled];
+        assert_eq!(
+            merge_note(&merged, "same intrusion on WIN-HR-02", 0),
+            "Merged cases \"helpdesk$ added to admins\" (3Nb5g1), 3Nb5hk into this case. \
+             Reason: same intrusion on WIN-HR-02"
+        );
+        assert_eq!(
+            merge_note(&merged[..1], "", 0),
+            "Merged cases \"helpdesk$ added to admins\" (3Nb5g1) into this case"
+        );
+        assert_eq!(
+            merge_note(&merged[..1], "one chain", 2),
+            "Merged cases \"helpdesk$ added to admins\" (3Nb5g1) into this case. \
+             2 of their entities are not listed here: a case lists at most 25. Reason: one chain"
+        );
     }
 
     #[test]

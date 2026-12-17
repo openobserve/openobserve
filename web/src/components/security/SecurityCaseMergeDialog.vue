@@ -17,6 +17,7 @@ export interface MergeCandidate {
   /** Shown beside the title, so cases with the same title can be told apart. */
   entity?: string;
   priority?: string;
+  status?: string;
   /** Microseconds. */
   createdAt?: number;
   alertCount?: number;
@@ -34,8 +35,21 @@ const emit = defineEmits<{ "update:open": [open: boolean] }>();
 const { t } = useI18nTyped();
 const FORM_ID = "security-case-merge-form";
 const schema = makeCaseMergeSchema(t);
+const PRIORITY_RANK: Record<string, number> = { P1: 1, P2: 2, P3: 3, P4: 4 };
+const rank = (c: MergeCandidate) => PRIORITY_RANK[c.priority?.toUpperCase() ?? ""] ?? 5;
+/** The case kept by default: the most urgent open one, then the oldest; a closed one is refused. */
+const keptByDefault = computed(
+  () =>
+    props.cases
+      .filter((c) => c.status !== "resolved")
+      .sort(
+        (a, b) =>
+          rank(a) - rank(b) ||
+          (a.createdAt ?? Number.MAX_SAFE_INTEGER) - (b.createdAt ?? Number.MAX_SAFE_INTEGER),
+      )[0],
+);
 const defaults = computed<CaseMergeValues>(() => ({
-  target: props.cases[0]?.id ?? "",
+  target: keptByDefault.value?.id ?? "",
   reason: "",
 }));
 const targetOptions = computed(() =>

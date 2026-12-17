@@ -3550,6 +3550,7 @@ fn security_case_routes() -> Router {
         .route("/{org_id}/security/cases/search", get(security::triage::search_cases))
         .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
         .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
+        .route("/{org_id}/security/assignees", get(security::triage::list_assignees))
         // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
         .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
         .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))

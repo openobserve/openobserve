@@ -1262,6 +1262,44 @@ describe("SecurityCases", () => {
     expect(vi.mocked(securityCases.searchCases).mock.calls.length).toBeGreaterThan(listCalls);
   });
 
+  it("reads selected cases no page showed before ranking the kept case", async () => {
+    vi.mocked(securityCases.searchCases).mockImplementation((async (_org: string, params: any) =>
+      okResponse(
+        params.select_all && params.priority
+          ? { incidents: [], total: 0, ids: [], capped: false }
+          : params.select_all
+            ? {
+                incidents: [],
+                total: 3,
+                ids: ["inc-svc-deploy", "inc-carol-mfa", "inc-off-page"],
+                capped: false,
+              }
+            : { incidents: [incident(), okta], total: 3, capped: false },
+      )) as never);
+    vi.mocked(incidentsService.get).mockImplementation(((_org: string, id: string) =>
+      Promise.resolve(
+        okResponse(
+          id === "inc-off-page"
+            ? { ...caseDetail(), id, severity: "P3", status: "open", title: "Off page" }
+            : caseDetail(),
+        ),
+      )) as never);
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    await w.find('[data-test="security-cases-selection-page-action"]').trigger("click");
+    await settle();
+    await w.find('[data-test="security-cases-bulk-merge"]').trigger("click");
+    await settle();
+    expect(incidentsService.get).toHaveBeenCalledWith("default", "inc-off-page");
+    const cases = w.findComponent({ name: "SecurityCaseMergeDialog" }).props("cases") as any[];
+    expect(cases.find((c) => c.id === "inc-off-page")).toMatchObject({
+      priority: "P3",
+      status: "open",
+      title: "Off page",
+    });
+  });
+
   it("offers no row selection to a reader without triage", async () => {
     readOnly();
     const w = await mountView();
@@ -1463,6 +1501,45 @@ describe("SecurityCases", () => {
         .find((s) => s.attributes("data-test") === "security-cases-drawer-assignee")
         ?.props("modelValue"),
     ).toBeNull();
+  });
+
+  it("offers every Security assignee in the drawer's owner picker, by name", async () => {
+    vi.mocked(securityCases.listAssignees).mockResolvedValue(
+      okResponse([
+        { email: "incident.responder@example.com", first_name: "Ira", last_name: "Responder" },
+        { email: "soc.analyst@example.com", first_name: "", last_name: "" },
+      ]) as never,
+    );
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    expect(securityCases.listAssignees).toHaveBeenCalledWith("default");
+    const options = w
+      .findAllComponents({ name: "OSelect" })
+      .find((s) => s.attributes("data-test") === "security-cases-drawer-assignee")
+      ?.props("options") as Array<{ label: string; value: string | null }>;
+    expect(options.map((o) => o.value)).toEqual([
+      null,
+      "incident.responder@example.com",
+      "soc.analyst@example.com",
+    ]);
+    expect(options[1].label).toBe("Ira Responder");
+  });
+
+  it("tells namesakes apart by email in the bulk assign menu", async () => {
+    vi.mocked(securityCases.listAssignees).mockResolvedValue(
+      okResponse([
+        { email: "a@acme.io", first_name: "Sam", last_name: "Lee" },
+        { email: "b@acme.io", first_name: "Sam", last_name: "Lee" },
+      ]) as never,
+    );
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    const menu = w.findComponent({ name: "SecurityCaseBulkBar" }).props("assignees") as any[];
+    expect(menu.map((m) => [String(m.label), m.value])).toEqual([
+      ["Unassigned", ""],
+      ["Sam Lee (a@acme.io)", "a@acme.io"],
+      ["Sam Lee (b@acme.io)", "b@acme.io"],
+    ]);
   });
 
   describe("round 6", () => {

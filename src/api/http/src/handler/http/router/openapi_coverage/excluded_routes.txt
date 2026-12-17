@@ -235,6 +235,7 @@ GET /api/{org_id}/security/access | backend of the Security (SIEM) pages, not a 
 GET /api/{org_id}/security/allowlists | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/assignees | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/audit | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases/bulk | backend of the Security (SIEM) pages, not a public API
