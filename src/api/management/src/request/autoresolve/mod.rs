@@ -133,7 +133,8 @@ fn connection_refusal(context: &str, e: ConnectionRefusal) -> Response {
     let more = match e {
         ConnectionRefusal::Db(e) => return db_failed(context, &e),
         ConnectionRefusal::NotMcp { connection }
-        | ConnectionRefusal::NeedsSignIn { connection } => {
+        | ConnectionRefusal::NeedsSignIn { connection }
+        | ConnectionRefusal::TurnedOff { connection } => {
             json!({ "connection": { "id": connection.id, "name": connection.name } })
         }
         // `connection` keeps naming one MCP, as the API documents it; the message names them all.

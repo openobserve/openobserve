@@ -48,10 +48,16 @@ export const mcpToolsetsQuery = (org: string, permission: ToolsetPermission = "l
         ...(permission === "list" ? {} : { permission }),
       };
       const data = (await aiToolsets.list(org, params)).data;
-      const rows: { id: string; name: string; data?: { auth?: { type?: unknown } } }[] =
-        data?.toolsets ?? [];
-      // AutoResolve's turns get no sign-in token, so the server refuses these MCPs for a run.
-      const usable = rows.filter((ts) => ts.data?.auth?.type !== "oauth_authorization_code");
+      const rows: {
+        id: string;
+        name: string;
+        enabled?: boolean;
+        data?: { auth?: { type?: unknown } };
+      }[] = data?.toolsets ?? [];
+      // AutoResolve's turns get no sign-in token, and a run refuses a turned-off MCP.
+      const usable = rows.filter(
+        (ts) => ts.enabled !== false && ts.data?.auth?.type !== "oauth_authorization_code",
+      );
       return {
         mcps: usable.map((ts) => ({ id: ts.id, name: ts.name })),
         canCreate: data?.can_create !== false,

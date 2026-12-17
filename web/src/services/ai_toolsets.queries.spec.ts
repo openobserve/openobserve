@@ -82,4 +82,21 @@ describe("mcpToolsetsQuery", () => {
       { id: "c", name: "pd" },
     ]);
   });
+
+  it("offers no turned-off MCP", async () => {
+    vi.mocked(aiToolsets.list).mockResolvedValue({
+      data: {
+        toolsets: [
+          { id: "a", name: "k8s", enabled: true },
+          { id: "b", name: "pager", enabled: false },
+          { id: "c", name: "github" },
+        ],
+      },
+    } as never);
+    const got = await (mcpToolsetsQuery("acme").queryFn as () => Promise<{ mcps: unknown[] }>)();
+    expect(got.mcps).toEqual([
+      { id: "a", name: "k8s" },
+      { id: "c", name: "github" },
+    ]);
+  });
 });

@@ -82,11 +82,12 @@ pub enum HealthOutcome<'a> {
     Failing(&'a str),
 }
 
-/// A toolset's name and health; its config is never read, so nothing is decrypted.
+/// A toolset's name, switch and health; its config is never read, so nothing is decrypted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolsetHealth {
     pub id: String,
     pub name: String,
+    pub enabled: bool,
     pub status_state: Option<String>,
     pub last_error: Option<String>,
     pub last_used_at: Option<i64>,
@@ -405,8 +406,8 @@ pub async fn list_names_with<C: ConnectionTrait>(
         .collect()
 }
 
-/// Name and health of the org's toolsets among `ids`, unordered. Unlike [`get_with`] it fetches
-/// no org key, so it is safe on a transaction that holds SQLite's only connection.
+/// Name, switch and health of the org's toolsets among `ids`, unordered. Unlike [`get_with`] it
+/// fetches no org key, so it is safe on a transaction that holds SQLite's only connection.
 pub async fn health_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -416,17 +417,26 @@ pub async fn health_with<C: ConnectionTrait>(
         .select_only()
         .column(Column::Id)
         .column(Column::Name)
+        .column(Column::Enabled)
         .column(Column::StatusState)
         .column(Column::LastError)
         .column(Column::LastUsedAt)
         .filter(Column::Org.eq(org))
         .filter(Column::Id.is_in(ids.iter().map(String::as_str)))
-        .into_tuple::<(String, String, Option<String>, Option<String>, Option<i64>)>()
+        .into_tuple::<(
+            String,
+            String,
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        )>()
         .all(conn)
         .await?;
-    let health = |(id, name, status_state, last_error, last_used_at)| ToolsetHealth {
+    let health = |(id, name, enabled, status_state, last_error, last_used_at)| ToolsetHealth {
         id,
         name,
+        enabled,
         status_state,
         last_error,
         last_used_at,
@@ -1250,6 +1260,7 @@ mod tests {
             .await
             .unwrap();
         record_health_with(&db, "x", "t4", down, 50).await.unwrap();
+        assert!(set_enabled_with(&db, "o", "t2", false, 45).await.unwrap());
 
         let asked = ["t1", "t2", "t4"].map(String::from);
         let mut got = health_with(&db, "o", &asked).await.unwrap();
@@ -1258,6 +1269,7 @@ mod tests {
         let row = |id: &str, name: &str, state: &str, error: Option<&str>, at| ToolsetHealth {
             id: id.into(),
             name: name.into(),
+            enabled: id != "t2",
             status_state: Some(state.into()),
             last_error: error.map(String::from),
             last_used_at: Some(at),

@@ -40,7 +40,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use config::{
     meta::{
         autoresolve::{
-            ApprovalChannel, RunState, StepState, TriggerKind, capitalized, mcp_count, named_mcps,
+            ApprovalChannel, RunState, StepState, TriggerKind, capitalized, mcp_count, named_mcp,
+            named_mcps,
         },
         feature::Feature,
     },
@@ -82,7 +83,7 @@ pub enum AutoResolveError {
     NotEnabled,
     #[error("No MCP is registered for this run.")]
     NoConnections,
-    #[error("This AutoResolve's MCPs were deleted; edit it to choose others.")]
+    #[error("This AutoResolve's MCPs were deleted or turned off; edit it to choose others.")]
     ConnectionsGone,
     #[error(transparent)]
     Connections(ConnectionRefusal),
@@ -141,6 +142,10 @@ pub enum ConnectionRefusal {
     NeedsSignIn {
         connection: AutoResolveConnectionRef,
     },
+    #[error("{} is turned off. Turn it on or choose another MCP.", capitalized(&named_mcp(&connection.name)))]
+    TurnedOff {
+        connection: AutoResolveConnectionRef,
+    },
     #[error("{}", removed_text(connections))]
     Removed {
         connections: Vec<AutoResolveConnectionRef>,
@@ -156,6 +161,7 @@ pub(crate) enum ToolsetFit {
     NotMcp,
     /// An MCP authorized through a browser sign-in; AutoResolve's turns get no such token.
     NeedsSignIn,
+    TurnedOff,
 }
 
 impl ToolsetFit {
@@ -170,6 +176,7 @@ impl ToolsetFit {
         let auth = data.as_ref().and_then(|d| d.pointer("/auth/type"));
         match auth.and_then(Value::as_str) {
             Some("oauth_authorization_code") => Self::NeedsSignIn,
+            _ if !toolset.enabled => Self::TurnedOff,
             _ => Self::Mcp,
         }
     }
@@ -179,6 +186,16 @@ impl ConnectionRefusal {
     /// A name for the refusal that outlives a reworded sentence; `None` for a failed read.
     pub fn reason(&self) -> Option<&'static str> {
         (!matches!(self, Self::Db(_))).then_some("invalid_mcps")
+    }
+
+    /// Why a run cannot use this chosen toolset; `None` for a turned-on MCP.
+    pub(crate) fn unusable(connection: AutoResolveConnectionRef, fit: ToolsetFit) -> Option<Self> {
+        match fit {
+            ToolsetFit::Mcp => None,
+            ToolsetFit::NotMcp => Some(Self::NotMcp { connection }),
+            ToolsetFit::NeedsSignIn => Some(Self::NeedsSignIn { connection }),
+            ToolsetFit::TurnedOff => Some(Self::TurnedOff { connection }),
+        }
     }
 }
 
@@ -567,12 +584,11 @@ pub(crate) async fn validate_connections(
             (connection, fit)
         })
         .collect();
-    if let Some((connection, fit)) = chosen.iter().find(|(_, fit)| *fit != ToolsetFit::Mcp) {
-        let connection = connection.clone();
-        return Err(match fit {
-            ToolsetFit::NeedsSignIn => ConnectionRefusal::NeedsSignIn { connection },
-            _ => ConnectionRefusal::NotMcp { connection },
-        });
+    let mut unusable = chosen
+        .iter()
+        .filter_map(|(c, fit)| ConnectionRefusal::unusable(c.clone(), *fit));
+    if let Some(refusal) = unusable.next() {
+        return Err(refusal);
     }
     Ok(chosen.into_iter().map(|(c, _)| c).collect())
 }
@@ -822,8 +838,8 @@ mod tests {
         }
     }
 
-    /// `c1` "code-host" and `c2` "k8s" are MCP connections, `c3` "runner" a skill toolset; counts
-    /// the lookups made.
+    /// `c1` "code-host" and `c2` "k8s" are MCP connections, `c3` "runner" a skill toolset and `c4`
+    /// "pager" a turned-off MCP; counts the lookups made.
     #[derive(Default)]
     struct Toolsets(AtomicUsize);
 
@@ -847,6 +863,7 @@ mod tests {
                 "c1" => Some(("code-host".into(), ToolsetFit::Mcp)),
                 "c2" => Some(("k8s".into(), ToolsetFit::Mcp)),
                 "c3" => Some(("runner".into(), ToolsetFit::NotMcp)),
+                "c4" => Some(("pager".into(), ToolsetFit::TurnedOff)),
                 _ => None,
             })
         }
@@ -869,12 +886,14 @@ mod tests {
         );
         let unknown = Err("A chosen MCP no longer exists. Choose your MCPs again.");
         #[rustfmt::skip]
-        let cases: [Case; 11] = [
+        let cases: [Case; 13] = [
             ("none", ids(&[" "]), None, Err("Choose at least one MCP.")),
             ("over the cap", over_cap, None, Err("Choose at most 20 MCPs.")),
             ("100k distinct ids", huge, None, Err("Choose at most 20 MCPs.")),
             ("an unknown id, before a skill one", ids(&["c3", "gone", "c1"]), None, unknown),
             ("a skill toolset", ids(&["c1", "c3"]), None, Err("runner is not an MCP. Choose an MCP.")),
+            ("a turned-off MCP", ids(&["c1", "c4"]), None, Err("The pager MCP is turned off. Turn it on or choose another MCP.")),
+            ("the first unusable one is named", ids(&["c4", "c3"]), None, Err("The pager MCP is turned off. Turn it on or choose another MCP.")),
             ("one removed since the save", ids(&["c1", "gone1"]), None, Err("The postgres MCP was removed. Take it out of this AutoResolve or add it again.")),
             ("two removed since the save", ids(&["gone1", "c1", "gone2"]), None, Err("The postgres and redis MCPs were removed. Take them out of this AutoResolve or add them again.")),
             ("duplicates collapse in order", ids(&["c2", " c1 ", "c2"]), None, Ok(&["k8s", "code-host"])),
