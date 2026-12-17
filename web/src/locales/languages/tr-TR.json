@@ -20532,7 +20532,7 @@
       "cancel": "İptal",
       "changeStreamMessage": "Bu ayrıca İzler/Spanlar sekmesindeki akışı güncelleyecek ve mevcut sorguyu sıfırlayacak.",
       "errorGettingFunctions": "Fonksiyonlar alınırken hata oluştu",
-      "errorPullingIndex": "Seçilen kuruluş için indeks çekilirken hata oluştu{message}",
+      "errorPullingIndex": "Seçilen kuruluş için dizin alınırken hata: {message}",
       "linkQueryUnreadable": "Bu bağlantıdaki sorgu okunamadı",
       "errorGettingStreams": "Akışlar alınırken hata oluştu",
       "errorLoadingStreams": "Akışlar yüklenirken hata oluştu",
