@@ -489,8 +489,9 @@ const add = async () => {
 const undoSave = (id: string) => discard.mutateAsync(id).catch(() => undefined);
 
 const swapInstead = async (held: AlertAutoResolveHeld) => {
+  const alertId = props.alert.id;
   const old = runner.value;
-  const link = old ? linkForAlert(old, props.alert.id) : null;
+  const link = old ? linkForAlert(old, alertId) : null;
   if (!old || !link || !ready.value || busy.value) return;
   keepName();
   refusal.value = null;
@@ -510,7 +511,7 @@ const swapInstead = async (held: AlertAutoResolveHeld) => {
   try {
     const linked = await attach.mutateAsync({
       id: view.id,
-      alertId: props.alert.id,
+      alertId,
       kind: "alert",
     });
     held.attached();
@@ -519,7 +520,7 @@ const swapInstead = async (held: AlertAutoResolveHeld) => {
     const why = savedRefusal(err, t);
     refusal.value = why;
     // The old link is already gone: put it back so the alert keeps an AutoResolve.
-    const back = { id: old.id, alertId: props.alert.id, kind: "alert" as const };
+    const back = { id: old.id, alertId, kind: "alert" as const };
     const restored = await held.putBack(() => attach.mutateAsync(back), view, why);
     // Kept when the old one did not come back, so the Retry has the new one to attach.
     if (restored) await undoSave(view.id);

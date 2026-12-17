@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -166,7 +166,13 @@ const loadError = computed<I18nText>(() => {
   return message ? raw(message) : t("alerts.autoresolve.block.loadFailed");
 });
 
-const { locked } = useAlertAutoResolveLock(() => props.alert.id);
+const { locked, attached: endRetry } = useAlertAutoResolveLock(() => props.alert.id);
+// Another session may attach the failed swap's pick; a fresh read then shows it here.
+watch(
+  () => rows.value.some((saved) => saved.id === props.notAttached?.saved.id),
+  (landed) => landed && endRetry(),
+  { immediate: true },
+);
 
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
 

@@ -144,13 +144,15 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
     held: AlertAutoResolveHeld,
   ) => {
     const alertId = alert().id;
+    // Another alert may be open by the time a write settles; its picker is not this write's.
+    const here = () => alert().id === alertId;
     pickRefusal.value = null;
     const oldLink = old ? linkForAlert(old, alertId) : null;
     if (old && oldLink) {
       try {
         await remove.mutateAsync({ id: old.id, triggerId: oldLink.id });
       } catch (err) {
-        pickRefusal.value = savedRefusal(err, t);
+        if (here()) pickRefusal.value = savedRefusal(err, t);
         return;
       }
     }
@@ -164,17 +166,17 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
         const back = { id: old.id, alertId, kind: "alert" as const };
         const restored = await held.putBack(() => attach.mutateAsync(back), pick, refusal);
         if (!restored) {
-          toList();
+          if (here()) toList();
           return;
         }
         // The link came back under a new id, which the next swap has to remove.
-        if (swapping.value) swapping.value = restored;
+        if (swapping.value && here()) swapping.value = restored;
       }
       // Nothing changed for the alert, so the picker says why.
-      pickRefusal.value = refusal;
+      if (here()) pickRefusal.value = refusal;
       return;
     }
-    toList();
+    if (here()) toList();
   };
 
   const retry = () => {
@@ -219,6 +221,8 @@ export function useAlertAutoResolveLock(alertId: () => string) {
   const orgId = useOrgId();
   const key = () => `${orgId.value}/${alertId()}`;
   const locked = computed(() => LOCKS.has(key()));
+  /** Ends the alert's failed-swap Retry, as an attach that lands does. */
+  const attached = () => RECOVERIES.delete(key());
   // Released when the write settles, even after its component unmounts, so no lock is left behind.
   const hold = async (write: (held: AlertAutoResolveHeld) => Promise<unknown>) => {
     const heldKey = key();
@@ -238,5 +242,5 @@ export function useAlertAutoResolveLock(alertId: () => string) {
       LOCKS.delete(heldKey);
     }
   };
-  return { locked, hold };
+  return { locked, hold, attached };
 }

@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import type { AutoResolveSaved } from "@/services/autoresolve";
-import { gt } from "@/types/i18n";
+import type { TranslateFn } from "@/types/i18n";
 import { savedByAlert } from "@/utils/autoresolve/alertAutoResolve";
 import {
   confirmDetectionDelete,
@@ -27,6 +27,10 @@ const HIDDEN = autoresolveSaved({
 });
 const BY_ALERT = savedByAlert([SQL, OKTA, HIDDEN]);
 const savedFor = (alertId: string) => BY_ALERT.get(alertId) ?? [];
+// Gives the key and its params, so the cases check what is said and not its wording.
+const keyT = ((key: string, named?: unknown) =>
+  typeof named === "object" ? `${key} ${JSON.stringify(named)}` : key) as unknown as TranslateFn;
+const KEY = "alerts.autoresolve.detection";
 
 // A list row: `id`, not `alert_id`, and the folder name as text with its id beside it.
 const detection = (id: string) => ({
@@ -59,32 +63,28 @@ describe("detectionDeleteWarning", () => {
     [
       "one with an AutoResolve",
       ["d-sql"],
-      [
-        "1 AutoResolve starts from this detection: Block SQL sources. It stays saved and keeps its other alerts. Nothing starts it from this detection again.",
-      ],
+      [`${KEY}.deleteWarning {"count":1,"names":"Block SQL sources"}`],
     ],
     [
       "a selection where two of three start one",
       ["d-sql", "d-dns", "d-okta"],
       [
-        "SQL: 1 AutoResolve starts from this detection: Block SQL sources.",
-        "OKTA: 1 AutoResolve starts from this detection: Lock sprayed accounts.",
-        "They stay saved and keep their other alerts. Nothing starts them from these detections again.",
+        `${KEY}.bulkDeleteLine {"detection":"SQL","count":1,"names":"Block SQL sources"}`,
+        `${KEY}.bulkDeleteLine {"detection":"OKTA","count":1,"names":"Lock sprayed accounts"}`,
+        `${KEY}.bulkDeleteTail`,
       ],
     ],
   ])("deleting %s warns once per detection that starts one", (_case, ids, warning) => {
     const titles: Record<string, string> = { "d-sql": "SQL", "d-dns": "DNS", "d-okta": "OKTA" };
     const detections = ids.map((alertId) => ({ alertId, title: titles[alertId] }));
 
-    expect(detectionDeleteWarning(detections, savedFor, gt)).toEqual(warning);
+    expect(detectionDeleteWarning(detections, savedFor, keyT)).toEqual(warning);
   });
 });
 
 describe("confirmDetectionDelete", () => {
-  const SQL_WARNING =
-    "1 AutoResolve starts from this detection: Block SQL sources. It stays saved and keeps its other alerts. Nothing starts it from this detection again.";
-  const UNKNOWN =
-    "Could not check which AutoResolves start from this detection. Any that do stop starting from it.";
+  const SQL_WARNING = `${KEY}.deleteWarning {"count":1,"names":"Block SQL sources"}`;
+  const UNKNOWN = `${KEY}.deleteUnknown {"count":1}`;
   type Read = { isError: boolean; data?: AutoResolveSaved[]; error?: unknown };
   const list = (...saved: AutoResolveSaved[]): Read => ({ isError: false, data: saved });
   const failed = (status: number): Read => ({ isError: true, error: { response: { status } } });
@@ -149,7 +149,7 @@ describe("confirmDetectionDelete", () => {
       [{ alertId: "d-sql", title: "SQL" }],
       { enabled, reload },
       ask,
-      gt,
+      keyT,
     );
 
     expect(ok).toBe(result);
