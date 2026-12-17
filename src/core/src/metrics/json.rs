@@ -213,7 +213,7 @@ async fn buffer_record(
         if schema == Schema::empty() {
             let metadata = family_metadata(&stream_name, metric_type);
             schema = schema.with_metadata(metadata);
-            crate::ingestion::merge_new_stream_schema(
+            ::schema::merge_new_stream_schema(
                 org_id,
                 &stream_name,
                 StreamType::Metrics,
@@ -410,7 +410,7 @@ async fn create_stream_schema(
     let mut schema_reader = BufReader::new(record_str.as_bytes());
     let inferred_schema = infer_json_schema(&mut schema_reader, None, StreamType::Metrics).unwrap();
     schema = inferred_schema.with_metadata(family_metadata(stream_name, metric_type));
-    crate::ingestion::merge_new_stream_schema(
+    ::schema::merge_new_stream_schema(
         org_id,
         stream_name,
         StreamType::Metrics,

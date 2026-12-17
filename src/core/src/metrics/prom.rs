@@ -230,7 +230,7 @@ pub async fn remote_write(
             json::to_string(&metadata).unwrap(),
         );
         log::info!("Metadata for stream {org_id}/metrics/{metric_name} needs to be updated");
-        if let Err(e) = crate::ingestion::update_stream_metadata(
+        if let Err(e) = ::schema::update_stream_metadata(
             org_id,
             &metric_name,
             StreamType::Metrics,
