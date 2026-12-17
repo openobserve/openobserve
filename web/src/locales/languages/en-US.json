@@ -21037,7 +21037,6 @@
       "saveFirst": "Save the toolset, then open it again to connect.",
       "saveChangesFirst": "Save your changes before connecting.",
       "popupBlocked": "Your browser blocked the authorization window. Allow popups for this site and try again.",
-      "popupClosed": "The authorization window was closed before the connection finished.",
       "startFailed": "The connection could not be started. Check the authorize URL, client ID and secret, then try again.",
       "authorizationDenied": "Access was not granted. Choose Connect to try again.",
       "exchangeFailed": "The authorization could not be completed. Please try again.",

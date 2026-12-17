@@ -15,7 +15,13 @@
 
 export const TOOLSET_OAUTH_MESSAGE_TYPE = "o2-toolset-oauth" as const;
 
-/** What the callback page tells its opener; `code` and `state` are empty when the vendor sent `error`. */
+/**
+ * The callback hands its result over this same-origin channel, not `window.opener`: a vendor page with
+ * `Cross-Origin-Opener-Policy: same-origin` in the redirect chain cuts the popup off from its opener.
+ */
+export const TOOLSET_OAUTH_CHANNEL = "o2-toolset-oauth";
+
+/** What the callback page tells the tab that opened it; `code` is empty when the vendor sent `error`. */
 export interface ToolsetOAuthCallbackMessage {
   type: typeof TOOLSET_OAUTH_MESSAGE_TYPE;
   code: string;
@@ -29,11 +35,8 @@ export const isToolsetOAuthCallbackMessage = (
   if (!value || typeof value !== "object") return false;
   const message = value as Record<string, unknown>;
   if (message.type !== TOOLSET_OAUTH_MESSAGE_TYPE) return false;
+  // Every message, an error too, names its state: it is how the opener tells its own from other tabs'.
+  if (typeof message.state !== "string" || message.state.length === 0) return false;
   if (typeof message.error === "string" && message.error.length > 0) return true;
-  return (
-    typeof message.code === "string" &&
-    message.code.length > 0 &&
-    typeof message.state === "string" &&
-    message.state.length > 0
-  );
+  return typeof message.code === "string" && message.code.length > 0;
 };

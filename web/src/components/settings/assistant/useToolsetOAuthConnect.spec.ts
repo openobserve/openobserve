@@ -34,6 +34,25 @@ vi.mock("@/services/ai_toolsets", () => ({
 const STORED = "https://idp.example/oauth/authorize";
 const callback = { type: "o2-toolset-oauth", code: "temporary-code", state: "signed" };
 
+/** Same-origin channels in one jsdom window: delivers to every other open instance of the name. */
+class FakeBroadcastChannel {
+  static open: FakeBroadcastChannel[] = [];
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  closed = false;
+  constructor(readonly name: string) {
+    FakeBroadcastChannel.open.push(this);
+  }
+  postMessage(data: unknown) {
+    for (const other of FakeBroadcastChannel.open)
+      if (other !== this && other.name === this.name && !other.closed)
+        other.onmessage?.(new MessageEvent("message", { data }));
+  }
+  close() {
+    this.closed = true;
+    FakeBroadcastChannel.open = FakeBroadcastChannel.open.filter((c) => c !== this);
+  }
+}
+
 const makePopup = (): Window =>
   ({
     closed: false,
@@ -51,8 +70,12 @@ const mountHost = () =>
     global: { plugins: [i18n] },
   });
 
-const post = (data: unknown, source: unknown = popup, origin = window.location.origin) =>
-  window.dispatchEvent(new MessageEvent("message", { origin, source: source as Window, data }));
+/** What the callback page does: post on the same-origin channel, then close its end. */
+const post = (data: unknown) => {
+  const sender = new FakeBroadcastChannel("o2-toolset-oauth");
+  sender.postMessage(data);
+  sender.close();
+};
 
 const lastToast = () => vi.mocked(toast).mock.calls.at(-1)?.[0];
 
@@ -62,7 +85,11 @@ const openPopup = async () => {
   await flushPromises();
 };
 
+const realBroadcastChannel = globalThis.BroadcastChannel;
+
 beforeEach(() => {
+  FakeBroadcastChannel.open = [];
+  vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
   popup = makePopup();
   vi.spyOn(window, "open").mockReturnValue(popup);
   vi.mocked(aiToolsets.oauthStart).mockResolvedValue({
@@ -80,6 +107,8 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
+  vi.useRealTimers();
+  vi.stubGlobal("BroadcastChannel", realBroadcastChannel);
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -139,11 +168,12 @@ describe("useToolsetOAuthConnect", () => {
     expect(options.onConnected).toHaveBeenCalled();
   });
 
-  it("closes the popup and exchanges nothing when the form unmounts mid-flow", async () => {
+  it("closes the popup and the channel, and exchanges nothing, when the form unmounts mid-flow", async () => {
     await openPopup();
     wrapper?.unmount();
     wrapper = null;
     expect(popup.close).toHaveBeenCalled();
+    expect(FakeBroadcastChannel.open).toEqual([]);
     post(callback);
     await flushPromises();
     expect(aiToolsets.oauthExchange).not.toHaveBeenCalled();
@@ -159,11 +189,16 @@ describe("useToolsetOAuthConnect", () => {
   });
 
   it.each([
-    ["another window", () => post(callback, makePopup())],
-    ["another origin", () => post(callback, popup, "https://evil.example")],
-    ["a different message", () => post({ type: "openobserve:slack-oauth", code: "c", state: "s" })],
+    ["another state", () => post({ ...callback, state: "signed-by-another-tab" })],
+    ["a state prefix", () => post({ ...callback, state: "sign" })],
+    ["an error without the state", () => post({ ...callback, code: "", state: "", error: "x" })],
+    ["an error with another state", () => post({ ...callback, code: "", state: "o", error: "x" })],
+    [
+      "a different message",
+      () => post({ type: "openobserve:slack-oauth", code: "c", state: "signed" }),
+    ],
     ["an empty callback", () => post({ type: "o2-toolset-oauth", code: "", state: "" })],
-  ])("ignores a message from %s", async (_name, send) => {
+  ])("ignores a message with %s", async (_name, send) => {
     await openPopup();
     send();
     await flushPromises();
@@ -172,10 +207,88 @@ describe("useToolsetOAuthConnect", () => {
 
   it("toasts a denial without exchanging", async () => {
     await openPopup();
-    post({ type: "o2-toolset-oauth", code: "", state: "", error: "access_denied" });
+    post({ type: "o2-toolset-oauth", code: "", state: "signed", error: "access_denied" });
     await flushPromises();
     expect(aiToolsets.oauthExchange).not.toHaveBeenCalled();
     expect(lastToast()).toMatchObject({ variant: "error" });
+  });
+
+  it("refuses an authorize URL without a state", async () => {
+    vi.mocked(aiToolsets.oauthStart).mockResolvedValue({
+      data: { authorize_url: STORED },
+    } as never);
+    await openPopup();
+    expect(popup.close).toHaveBeenCalled();
+    expect(popup.location.href).toBe("about:blank");
+    expect(lastToast()).toMatchObject({ variant: "error" });
+    expect(FakeBroadcastChannel.open).toEqual([]);
+  });
+
+  it("exchanges once when the callback arrives twice", async () => {
+    await openPopup();
+    post(callback);
+    post(callback);
+    await flushPromises();
+    expect(aiToolsets.oauthExchange).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps listening after a cut-off popup reports closed, and frees Connect", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    await openPopup();
+    // A COOP page in the redirect chain makes the popup look closed while the user signs in.
+    (popup as { closed: boolean }).closed = true;
+    vi.advanceTimersByTime(5_000);
+    expect(wrapper?.vm.connecting).toBe(false);
+    expect(toast).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(5 * 60_000);
+    post(callback);
+    await flushPromises();
+    expect(aiToolsets.oauthExchange).toHaveBeenCalledTimes(1);
+    expect(aiToolsets.oauthExchange).toHaveBeenCalledWith("org-a", "ts_1", {
+      code: "temporary-code",
+      state: "signed",
+    });
+    expect(lastToast()).toMatchObject({ variant: "success" });
+  });
+
+  it("stops listening once the state has expired", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    await openPopup();
+    (popup as { closed: boolean }).closed = true;
+    vi.advanceTimersByTime(10 * 60_000 + 1);
+    expect(FakeBroadcastChannel.open).toEqual([]);
+    post(callback);
+    await flushPromises();
+    expect(aiToolsets.oauthExchange).not.toHaveBeenCalled();
+  });
+
+  it("takes only the retry's state after Connect is chosen again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    await openPopup();
+    (popup as { closed: boolean }).closed = true;
+    vi.advanceTimersByTime(5_000);
+
+    popup = makePopup();
+    vi.mocked(window.open).mockReturnValue(popup);
+    vi.mocked(aiToolsets.oauthStart).mockResolvedValue({
+      data: { authorize_url: `${STORED}?client_id=app&state=signed-2` },
+    } as never);
+    await wrapper?.vm.open();
+    await flushPromises();
+    expect(FakeBroadcastChannel.open).toHaveLength(1);
+
+    post(callback);
+    await flushPromises();
+    expect(aiToolsets.oauthExchange).not.toHaveBeenCalled();
+
+    post({ ...callback, state: "signed-2" });
+    await flushPromises();
+    expect(aiToolsets.oauthExchange).toHaveBeenCalledTimes(1);
+    expect(aiToolsets.oauthExchange).toHaveBeenCalledWith("org-a", "ts_1", {
+      code: "temporary-code",
+      state: "signed-2",
+    });
   });
 
   it("toasts a failed exchange and does not reload", async () => {

@@ -13,11 +13,32 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import i18n from "@/locales";
 import AiToolsetOAuthCallback from "./AiToolsetOAuthCallback.vue";
+
+/** Same-origin channels in one jsdom window: delivers to every other open instance of the name. */
+class FakeBroadcastChannel {
+  static open: FakeBroadcastChannel[] = [];
+  static posted: unknown[] = [];
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  closed = false;
+  constructor(readonly name: string) {
+    FakeBroadcastChannel.open.push(this);
+  }
+  postMessage(data: unknown) {
+    FakeBroadcastChannel.posted.push(data);
+    for (const other of FakeBroadcastChannel.open)
+      if (other !== this && other.name === this.name && !other.closed)
+        other.onmessage?.(new MessageEvent("message", { data }));
+  }
+  close() {
+    this.closed = true;
+    FakeBroadcastChannel.open = FakeBroadcastChannel.open.filter((c) => c !== this);
+  }
+}
 
 const mountCallback = async (query: Record<string, string>) => {
   const router = createRouter({
@@ -29,14 +50,26 @@ const mountCallback = async (query: Record<string, string>) => {
   return mount(AiToolsetOAuthCallback, { global: { plugins: [i18n, router] } });
 };
 
+const realBroadcastChannel = globalThis.BroadcastChannel;
+
+beforeEach(() => {
+  FakeBroadcastChannel.open = [];
+  FakeBroadcastChannel.posted = [];
+  vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+  // A COOP page in the vendor's redirect chain leaves the popup without an opener.
+  Object.defineProperty(window, "opener", { configurable: true, value: null });
+});
+
 afterEach(() => {
+  vi.stubGlobal("BroadcastChannel", realBroadcastChannel);
   vi.restoreAllMocks();
 });
 
 describe("AiToolsetOAuthCallback", () => {
-  it("posts the code and state only to its same-origin opener, then closes", async () => {
-    const opener = { postMessage: vi.fn() };
-    Object.defineProperty(window, "opener", { configurable: true, value: opener });
+  it("hands the code and state over the channel without an opener, then closes", async () => {
+    const listener = new FakeBroadcastChannel("o2-toolset-oauth");
+    const received = vi.fn();
+    listener.onmessage = (event) => received(event.data);
     const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
     const replaceState = vi.spyOn(window.history, "replaceState");
 
@@ -44,42 +77,46 @@ describe("AiToolsetOAuthCallback", () => {
     await flushPromises();
 
     expect(replaceState).toHaveBeenCalledWith({}, document.title, window.location.pathname);
-    expect(opener.postMessage).toHaveBeenCalledTimes(1);
-    expect(opener.postMessage).toHaveBeenCalledWith(
-      { type: "o2-toolset-oauth", code: "temporary-code", state: "signed-state" },
-      window.location.origin,
-    );
+    expect(received).toHaveBeenCalledTimes(1);
+    expect(received).toHaveBeenCalledWith({
+      type: "o2-toolset-oauth",
+      code: "temporary-code",
+      state: "signed-state",
+    });
+    expect(FakeBroadcastChannel.open).toEqual([listener]);
     expect(close).toHaveBeenCalled();
+    expect(wrapper.find('[data-test="ai-toolset-oauth-callback-error"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain("temporary-code");
     expect(wrapper.text()).not.toContain("signed-state");
   });
 
-  it("reports the vendor's error without forwarding other details", async () => {
-    const opener = { postMessage: vi.fn() };
-    Object.defineProperty(window, "opener", { configurable: true, value: opener });
-    vi.spyOn(window, "close").mockImplementation(() => undefined);
+  it("reports the vendor's error with its state, without forwarding other details", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
 
-    await mountCallback({ error: "access_denied", error_description: "private detail" });
+    await mountCallback({
+      error: "access_denied",
+      error_description: "private detail",
+      state: "signed-state",
+    });
     await flushPromises();
 
-    expect(opener.postMessage).toHaveBeenCalledWith(
-      { type: "o2-toolset-oauth", code: "", state: "", error: "access_denied" },
-      window.location.origin,
-    );
+    expect(FakeBroadcastChannel.posted).toEqual([
+      { type: "o2-toolset-oauth", code: "", state: "signed-state", error: "access_denied" },
+    ]);
+    expect(close).toHaveBeenCalled();
   });
 
-  it("shows an error and posts nothing without an opener or without a code and state", async () => {
-    Object.defineProperty(window, "opener", { configurable: true, value: null });
-    const noOpener = await mountCallback({ code: "temporary-code", state: "s" });
+  it.each([
+    ["a code without a state", { code: "temporary-code" }],
+    ["an error without a state", { error: "access_denied" }],
+    ["a state without a code or error", { state: "signed-state" }],
+  ])("shows an error and posts nothing for %s", async (_name, query) => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    const wrapper = await mountCallback(query);
     await flushPromises();
-    expect(noOpener.find('[data-test="ai-toolset-oauth-callback-error"]').exists()).toBe(true);
-    expect(noOpener.text()).not.toContain("temporary-code");
-
-    const opener = { postMessage: vi.fn() };
-    Object.defineProperty(window, "opener", { configurable: true, value: opener });
-    const noState = await mountCallback({ code: "temporary-code" });
-    await flushPromises();
-    expect(noState.find('[data-test="ai-toolset-oauth-callback-error"]').exists()).toBe(true);
-    expect(opener.postMessage).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-test="ai-toolset-oauth-callback-error"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("temporary-code");
+    expect(FakeBroadcastChannel.posted).toEqual([]);
+    expect(close).not.toHaveBeenCalled();
   });
 });

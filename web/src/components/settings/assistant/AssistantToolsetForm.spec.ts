@@ -1111,6 +1111,19 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
     const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { href: "" } };
     vi.spyOn(window, "open").mockReturnValue(popup as never);
+    // The callback page answers on a same-origin channel; this stands in for its far end.
+    const channels: { name: string; onmessage: ((event: MessageEvent) => void) | null }[] = [];
+    const realChannel = globalThis.BroadcastChannel;
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        constructor(readonly name: string) {
+          channels.push(this);
+        }
+        close() {}
+      },
+    );
     vi.mocked(aiToolsets.oauthStart).mockResolvedValue({
       data: { authorize_url: `${AUTHORIZE}?state=signed` },
     } as never);
@@ -1123,14 +1136,14 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     expect(aiToolsets.oauthStart).toHaveBeenCalledWith("acme", "ts_1");
     expect(popup.location.href).toBe(`${AUTHORIZE}?state=signed`);
 
-    window.dispatchEvent(
+    expect(channels.map((c) => c.name)).toEqual(["o2-toolset-oauth"]);
+    channels[0].onmessage?.(
       new MessageEvent("message", {
-        origin: window.location.origin,
-        source: popup as never,
         data: { type: "o2-toolset-oauth", code: "temporary-code", state: "signed" },
       }),
     );
     await settle();
+    vi.stubGlobal("BroadcastChannel", realChannel);
     expect(aiToolsets.oauthExchange).toHaveBeenCalledWith("acme", "ts_1", {
       code: "temporary-code",
       state: "signed",

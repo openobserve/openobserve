@@ -13,16 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { onBeforeUnmount, onMounted, readonly, ref, shallowRef } from "vue";
+import { onBeforeUnmount, readonly, ref, shallowRef } from "vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import aiToolsets from "@/services/ai_toolsets";
 import { useI18nTyped } from "@/types/i18n";
-import { isToolsetOAuthCallbackMessage } from "@/utils/toolsetOAuth";
+import { TOOLSET_OAUTH_CHANNEL, isToolsetOAuthCallbackMessage } from "@/utils/toolsetOAuth";
 
 export const TOOLSET_OAUTH_POPUP_NAME = "openobserve-toolset-oauth";
 const POPUP_FEATURES = "popup,width=720,height=760,resizable=yes,scrollbars=yes";
 const POPUP_WATCH_INTERVAL_MS = 500;
 const POPUP_CLOSE_GRACE_MS = 1_000;
+// The server's OAuth state lasts 10 minutes; a code for it can arrive until then.
+const STATE_LIFETIME_MS = 10 * 60_000;
 
 /** The vendor's own page only: HTTPS, on the origin of the toolset's stored `authorize_url`. */
 export function isAuthorizeUrl(
@@ -67,8 +69,11 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
   const oauthWindow = shallowRef<Window | null>(null);
   let popupWatcher: number | undefined;
   let popupCloseGraceTimer: number | undefined;
-  // Fixed when the popup opens, so the exchange goes where the code was requested.
-  let target: { org: string; id: string } | null = null;
+  let stateExpiryTimer: number | undefined;
+  let channel: BroadcastChannel | null = null;
+  // Fixed when the popup opens, so the exchange goes where the code was requested. `state` is the
+  // one in the authorize URL; only a callback naming it is taken, as other tabs share the channel.
+  let target: { org: string; id: string; state: string } | null = null;
 
   const stopPopupWatcher = (): void => {
     if (popupWatcher !== undefined) {
@@ -83,22 +88,28 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
       window.clearTimeout(popupCloseGraceTimer);
       popupCloseGraceTimer = undefined;
     }
+    if (stateExpiryTimer !== undefined) {
+      window.clearTimeout(stateExpiryTimer);
+      stateExpiryTimer = undefined;
+    }
+    channel?.close();
+    channel = null;
+    target = null;
     if (close && oauthWindow.value && !oauthWindow.value.closed) oauthWindow.value.close();
     oauthWindow.value = null;
     connecting.value = false;
   };
 
   const handleOAuthMessage = async (event: MessageEvent<unknown>): Promise<void> => {
+    const callback = event.data;
     if (
-      event.origin !== window.location.origin ||
-      event.source !== oauthWindow.value ||
-      !isToolsetOAuthCallbackMessage(event.data) ||
-      !target
+      !isToolsetOAuthCallbackMessage(callback) ||
+      !target?.state ||
+      callback.state !== target.state
     ) {
       return;
     }
 
-    const callback = event.data;
     const { org, id } = target;
     release(true);
     if (callback.error) {
@@ -125,6 +136,8 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
     }
   };
 
+  // A popup cut off by a COOP page reports `closed` while the user may still be signing in, so a
+  // closed popup only frees Connect; the channel keeps listening until the state expires.
   const watchPopup = (popup: Window): void => {
     stopPopupWatcher();
     popupWatcher = window.setInterval(() => {
@@ -136,7 +149,6 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
         if (oauthWindow.value !== popup) return;
         oauthWindow.value = null;
         connecting.value = false;
-        toast({ variant: "warning", message: t("aiToolset.oauth.popupClosed") });
       }, POPUP_CLOSE_GRACE_MS);
     }, POPUP_WATCH_INTERVAL_MS);
   };
@@ -151,19 +163,36 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
       return;
     }
 
+    // A retry replaces a connect still waiting on a popup reported closed; its state is dropped.
+    release(false);
     connecting.value = true;
     oauthWindow.value = popup;
-    target = { org: options.org, id };
+    const pending = { org: options.org, id, state: "" };
+    target = pending;
+    channel = new BroadcastChannel(TOOLSET_OAUTH_CHANNEL);
+    channel.onmessage = handleOAuthMessage;
+    stateExpiryTimer = window.setTimeout(() => {
+      if (target === pending) release(false);
+    }, STATE_LIFETIME_MS);
     watchPopup(popup);
     try {
       const url = (await aiToolsets.oauthStart(options.org, id)).data?.authorize_url ?? "";
-      if (oauthWindow.value !== popup || popup.closed) return;
+      if (oauthWindow.value !== popup) return;
+      // Still on this origin, so `closed` is real: the user closed it before it left.
+      if (popup.closed) {
+        release(false);
+        return;
+      }
       // The popup shares this origin until it leaves, so a javascript: URL would run as OpenObserve.
       if (!isAuthorizeUrl(url, options.storedAuthorizeUrl(), options.sharedApp?.()))
         throw new Error("not the toolset's authorize URL origin");
+      const state = new URL(url).searchParams.get("state");
+      if (!state) throw new Error("the authorize URL has no state");
+      pending.state = state;
       popup.location.href = url;
       popup.focus();
     } catch (err) {
+      if (target !== pending) return;
       release(true);
       if (forbidden(err) && options.onForbidden) {
         options.onForbidden();
@@ -178,12 +207,7 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
     }
   };
 
-  onMounted(() => {
-    window.addEventListener("message", handleOAuthMessage);
-  });
-
   onBeforeUnmount(() => {
-    window.removeEventListener("message", handleOAuthMessage);
     release(true);
   });
 

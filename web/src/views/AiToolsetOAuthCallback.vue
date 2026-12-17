@@ -7,7 +7,11 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { useI18nTyped } from "@/types/i18n";
-import { TOOLSET_OAUTH_MESSAGE_TYPE, type ToolsetOAuthCallbackMessage } from "@/utils/toolsetOAuth";
+import {
+  TOOLSET_OAUTH_CHANNEL,
+  TOOLSET_OAUTH_MESSAGE_TYPE,
+  type ToolsetOAuthCallbackMessage,
+} from "@/utils/toolsetOAuth";
 
 const route = useRoute();
 const { t } = useI18nTyped();
@@ -25,16 +29,21 @@ onMounted(() => {
   // The code is single-use but still secret until the opener redeems it, so it leaves the URL.
   window.history.replaceState({}, document.title, window.location.pathname);
 
-  const opener = window.opener;
-  if (!opener || (!error && (!code || !state))) {
+  // The vendor returns state with an error too; without it no opener can match the result.
+  if (!state || (!error && !code) || typeof BroadcastChannel === "undefined") {
     failed.value = true;
     return;
   }
 
+  // window.opener may be null here (a COOP page in the redirect chain), so the result goes over a
+  // same-origin channel; the opener takes it only if the state is the one it started with.
   const message: ToolsetOAuthCallbackMessage = error
-    ? { type: TOOLSET_OAUTH_MESSAGE_TYPE, code: "", state: "", error }
+    ? { type: TOOLSET_OAUTH_MESSAGE_TYPE, code: "", state, error }
     : { type: TOOLSET_OAUTH_MESSAGE_TYPE, code, state };
-  opener.postMessage(message, window.location.origin);
+  const channel = new BroadcastChannel(TOOLSET_OAUTH_CHANNEL);
+  channel.postMessage(message);
+  channel.close();
+  // A cut-off opener can't close this window, so it closes itself.
   window.close();
 });
 </script>
