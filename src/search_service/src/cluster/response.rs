@@ -44,7 +44,10 @@ pub(super) fn build(
         .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
     if is_default_query_limit_exceeded(rows.len(), sql) {
         rows.truncate(config::get_config().limit.query_default_limit as usize);
-        add_partial_error(&mut partial_err, CAPPED_RESULTS_MSG);
+        if !partial_err.is_empty() {
+            partial_err.push('\n');
+        }
+        partial_err.push_str(CAPPED_RESULTS_MSG);
     }
     // The engine runs the request's VRL on each chunk, after the sort and before the page cut.
     for row in rows.into_iter().filter(|v| !v.is_empty()) {
@@ -91,11 +94,4 @@ pub(super) fn build(
         res.took,
     );
     Ok(res)
-}
-
-fn add_partial_error(partial_err: &mut String, msg: &str) {
-    if !partial_err.is_empty() {
-        partial_err.push('\n');
-    }
-    partial_err.push_str(msg);
 }
