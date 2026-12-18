@@ -1431,7 +1431,7 @@ const dropStaleSelection = () => {
     filters.delete(id);
     dropped = true;
   }
-  if (dropped) searchResultRef.value?.metricsDashboardRef?.clearOriginalTimeRange();
+  if (dropped) searchResultRef.value?.metricsDashboardRef?.clearOriginalTimeRange?.();
 };
 
 async function lookupTraceWindow(
@@ -2909,7 +2909,7 @@ watch(
 // Clears all filters including brush selections
 const onFiltersReset = () => {
   // SearchBar already cleared the map; a later baseline-only Drill down must use the current range.
-  searchResultRef.value?.metricsDashboardRef?.clearOriginalTimeRange();
+  searchResultRef.value?.metricsDashboardRef?.clearOriginalTimeRange?.();
 };
 
 const sqlEditorEmpty = computed(
@@ -2955,10 +2955,11 @@ const onRemoveTracesFilter = () => {
 };
 
 const onJumpToTracesStreamData = (fromUs: number, toUs: number) => {
-  searchBarRef.value?.dateTimeRef?.setAbsoluteTime(fromUs, toUs);
   searchObj.data.datetime.startTime = fromUs;
   searchObj.data.datetime.endTime = toUs;
   searchObj.data.datetime.type = "absolute";
+  // Muted, because the picker would echo the window back in whole seconds, marked as the user's own change.
+  void syncSavedViewDateTime({ ...searchObj.data.datetime });
   runQueryFn();
 };
 
@@ -2966,11 +2967,11 @@ const onJumpToTracesStreamData = (fromUs: number, toUs: number) => {
 // the datetime + picker sync above, but does not run the traces query — each
 // panel reloads itself from its own watch on the shared datetime.
 const onJumpToPanelStreamData = (fromUs: number, toUs: number) => {
-  searchBarRef.value?.dateTimeRef?.setAbsoluteTime(fromUs, toUs);
   searchObj.data.datetime.startTime = fromUs;
   searchObj.data.datetime.endTime = toUs;
   searchObj.data.datetime.type = "absolute";
   searchObj.data.datetime.relativeTimePeriod = null;
+  void syncSavedViewDateTime({ ...searchObj.data.datetime });
 };
 
 const onSelectTracesStream = () => {
