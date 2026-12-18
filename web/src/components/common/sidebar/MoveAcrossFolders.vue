@@ -158,8 +158,6 @@ export default defineComponent({
           return "report_ids";
         case "synthetics":
           return "synthetic_ids";
-        case "workflows":
-          return "workflow_ids";
         case "downtimes":
           return "downtime_ids";
         default:

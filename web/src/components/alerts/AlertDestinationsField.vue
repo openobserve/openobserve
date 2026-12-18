@@ -15,16 +15,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <!--
-  The complete "Destination" form field — side label + tooltip, the combined
-  destinations/workflows picker, and the inline error — shared by the generic
-  alert form (AlertSettings, twice) and the SLO alert form so the field cannot
-  drift between them.
+  The complete "Destination" form field — side label + tooltip, the destinations
+  picker, and the inline error — shared by the generic alert form (AlertSettings,
+  twice) and the SLO alert form so the field cannot drift between them.
 
   Ownership split: the PARENT owns the destinations list (options + reload on
   `refresh`) because every parent already fetches it for its own reasons; this
-  field owns everything parent-agnostic — the workflows list and its
-  enterprise/config gate, and the "create" routings, which are plain
-  navigation identical from anywhere.
+  field owns the "create destination" routing, plain navigation identical from anywhere.
 -->
 <template>
   <component :is="settingRow ? OSettingRow : 'div'" v-bind="rootProps">
@@ -41,16 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex min-w-0 flex-col max-md:w-full">
       <AlertTargetsSelect
         :destinations="destinations"
-        :workflows="workflows"
         :destination-options="destinationOptions"
-        :workflow-options="workflowOptions"
-        :workflows-enabled="workflowsEnabled"
-        :workflows-locked="workflowsLocked"
-        :workflows-license-locked="workflowsLicenseLocked"
-        :workflows-lock-message="
-          workflowsLicenseLocked ? workflowsLicenseReason : workflowsAccess.message
-        "
-        :locked-workflow-names="lockedTargetNames"
         :placeholder="placeholder"
         :error="!!error"
         :wrap="wrap"
@@ -58,10 +46,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :suggested="suggestedDestinations"
         :data-test-prefix="dataTestPrefix"
         @update:destinations="emit('update:destinations', $event)"
-        @update:workflows="emit('update:workflows', $event)"
-        @refresh="refreshTargets"
+        @refresh="emit('refresh')"
         @create-destination="routeToCreateDestination"
-        @create-workflow="routeToCreateWorkflow"
       />
       <div
         v-if="error || showStatus"
@@ -79,7 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ error }}
         </div>
-        <!-- Always rendered when asked for, so picking or clearing a target only
+        <!-- Always rendered when asked for, so picking or clearing a destination only
              swaps the text and nothing below moves. Styled as a field hint. -->
         <p
           v-else-if="showStatus"
@@ -109,7 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 
@@ -118,8 +104,6 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import AlertTargetsSelect from "@/components/alerts/AlertTargetsSelect.vue";
-import { workflowsQuery } from "@/services/workflows.queries";
-import { queryClient } from "@/composables/query/queryClient";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import type { DestinationDescription } from "@/utils/alerts/destinationDescription";
@@ -129,7 +113,6 @@ type RawOption = string | { label: I18nText; value: string };
 const props = withDefaults(
   defineProps<{
     destinations: string[];
-    workflows: string[];
     destinationOptions: RawOption[];
     /** Validation message; presence tints the select and renders the row. */
     error?: string;
@@ -147,12 +130,6 @@ const props = withDefaults(
     tooltip?: string;
     /** The alert's on-call team, set on the Advanced tab; only the status line reads it. */
     oncallTeam?: string | null;
-    /** Display names by id, from the alert response, of targets the license keeps us from listing. */
-    lockedTargetNames?: Record<string, string>;
-    /** False for alert families with no workflow routing (e.g. synthetics
-     *  checks): the Workflows group and its fetch are skipped even on
-     *  enterprise, so the picker cannot offer options that would not save. */
-    supportsWorkflows?: boolean;
     /** Let the controls wrap inside a column narrower than the row (opt-in). */
     wrap?: boolean;
     /** Render as an OSettingRow, for forms built from setting rows (opt-in). */
@@ -165,7 +142,6 @@ const props = withDefaults(
     dataTestPrefix?: string;
   }>(),
   {
-    supportsWorkflows: true,
     notifiesNobody: false,
     showStatus: false,
     wrap: false,
@@ -176,8 +152,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:destinations", value: string[]): void;
-  (e: "update:workflows", value: string[]): void;
-  /** The user asked for fresh lists; the parent reloads destinations. */
+  /** The user asked for a fresh list; the parent reloads destinations. */
   (e: "refresh"): void;
 }>();
 
@@ -198,44 +173,11 @@ const rootProps = computed(() =>
     : { class: "flex items-start max-md:flex-col max-md:gap-1" },
 );
 
-// Edition entitlement and the backend /config runtime flag are separate
-// gates — same split MainLayout's nav-rail Workflows entry uses: an edition
-// that doesn't unlock workflows stays visible but LOCKED (upgrading fixes
-// it); a deployment that simply hasn't turned the runtime flag on stays
-// HIDDEN (upgrading wouldn't change that).
-const workflowsAccess = useLockedAffordance("workflows");
-const { locked: workflowsLicenseDenied, lockedReason: workflowsLicenseReason } =
-  useLicenseLock("workflows");
-const workflowsRuntimeEnabled = computed(() => store.state.zoConfig?.workflows_enabled === true);
-const workflowsEnabled = computed(
-  () =>
-    props.supportsWorkflows &&
-    workflowsAccess.value.allowed &&
-    !workflowsLicenseDenied.value &&
-    workflowsRuntimeEnabled.value,
-);
-// Shown (disabled) instead of hidden outright when the family supports
-// workflows but this edition doesn't unlock them; a build without them shows nothing.
-const workflowsLicenseLocked = computed(
-  () => props.supportsWorkflows && workflowsAccess.value.visible && workflowsLicenseDenied.value,
-);
-const workflowsLocked = computed(
-  () =>
-    props.supportsWorkflows &&
-    workflowsAccess.value.visible &&
-    (!workflowsAccess.value.allowed || workflowsLicenseDenied.value),
-);
-
 const { locked: oncallLicenseLocked, lockedReason: oncallLicenseReason } = useLicenseLock("oncall");
 const oncallAccess = useLockedAffordance("oncall");
 const hasOncallTeam = computed(() => !!props.oncallTeam?.trim());
 const statusLocks = computed(() =>
   [
-    {
-      feature: "workflows",
-      kept: workflowsLicenseLocked.value && props.workflows.length > 0,
-      reason: workflowsLicenseReason.value,
-    },
     {
       feature: "oncall",
       kept: oncallLicenseLocked.value && oncallAccess.value.visible && hasOncallTeam.value,
@@ -243,30 +185,6 @@ const statusLocks = computed(() =>
     },
   ].filter((lock) => lock.kept),
 );
-
-const workflowOptions = ref<{ label: I18nText; value: string }[]>([]);
-const fetchWorkflows = async (force = false) => {
-  if (!workflowsEnabled.value) return;
-  try {
-    const options = workflowsQuery(store.state.selectedOrganization.identifier);
-    // A workflow created in the new tab never expires this tab's cache, so refresh must force.
-    if (force) {
-      await queryClient.invalidateQueries({
-        queryKey: options.queryKey,
-        exact: true,
-        refetchType: "none",
-      });
-    }
-    const list = await queryClient.fetchQuery(options);
-    // Drafts aren't runnable/published, so they can't be linked to an alert —
-    // only offer non-draft (published) workflows.
-    workflowOptions.value = list
-      .filter((wf: any) => !wf.is_draft)
-      .map((wf: any) => ({ label: raw(wf.name), value: wf.id }));
-  } catch {
-    workflowOptions.value = [];
-  }
-};
 
 // One name reads better than "1 destination"; more than one is a count.
 const noTargetNote = (): I18nText =>
@@ -288,17 +206,6 @@ const statusText = computed<I18nText | null>(() => {
       ),
     );
   }
-  const workflows = workflowsEnabled.value ? props.workflows : [];
-  const workflowName =
-    workflows.length === 1
-      ? workflowOptions.value.find((option) => option.value === workflows[0])?.label
-      : undefined;
-  if (workflowName) parts.push(workflowName);
-  else if (workflows.length > 0) {
-    parts.push(
-      t("alert_dependencies.countWorkflow", { count: workflows.length }, workflows.length),
-    );
-  }
   // A target the picker does not show. `/config` says false while it is locked or switched off.
   if (parts.length === 0 && hasOncallTeam.value && store.state.zoConfig?.oncall_enabled === true) {
     parts.push(t("alerts.alertSettings.oncallTeamTarget"));
@@ -310,28 +217,12 @@ const statusText = computed<I18nText | null>(() => {
   return t("alerts.alertSettings.sendsToStatus", { targets });
 });
 
-onMounted(() => fetchWorkflows());
-
-// The combined field's single refresh reloads both lists.
-const refreshTargets = () => {
-  emit("refresh");
-  fetchWorkflows(true);
-};
-
 // New tab, not navigation: leaving the form here would discard the alert
 // being authored.
 const routeToCreateDestination = () => {
   const url = router.resolve({
     name: "alertDestinations",
     query: { action: "add", org_identifier: store.state.selectedOrganization.identifier },
-  }).href;
-  window.open(url, "_blank");
-};
-
-const routeToCreateWorkflow = () => {
-  const url = router.resolve({
-    name: "createWorkflow",
-    query: { trigger: "alert_fired", org_identifier: store.state.selectedOrganization.identifier },
   }).href;
   window.open(url, "_blank");
 };

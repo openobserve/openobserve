@@ -1216,7 +1216,7 @@ describe("Profiles page", () => {
     expect(wrapper.find('[data-test="profiles-partial-result"]').text()).toContain("90.00%");
   });
 
-  it("marks the page as beta in the title line, as Workflows does", async () => {
+  it("marks the page as beta in the title line", async () => {
     const wrapper = mountPage();
     await settle();
 

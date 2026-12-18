@@ -835,7 +835,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :warningDestinations="formData.warning_destinations"
                   :formattedDestinations="getFormattedDestinations"
                   :destinationObjects="destinations"
-                  :workflows="formData.workflows"
                   :destinationRequired="destinationRequired"
                   @update:trigger="updateTriggerCondition"
                   @update:aggregation="updateAggregation"
@@ -845,7 +844,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @update:recoveryDestinations="updateRecoveryDestinations"
                   @update:warningDestinations="updateWarningDestinations"
                   @refresh:destinations="refreshDestinations"
-                  @update:workflows="updateWorkflows"
                 />
                 <div
                   v-show="!isAnomalyMode"

@@ -19,15 +19,13 @@ import type { I18nText, TranslateFn } from "@/types/i18n";
 /** Where an alert sends; an absent or null list and a blank on-call team count as none. */
 export interface DeliveryTargets {
   destinations?: readonly string[] | null;
-  workflows?: readonly string[] | null;
   oncall_team?: string | null;
 }
 
-/** Whether an alert names a destination, or (enterprise) a workflow or on-call team, to notify. */
+/** Whether an alert names a destination, or (enterprise) an on-call team, to notify. */
 export const hasDeliveryTarget = (alert: DeliveryTargets): boolean =>
   (alert.destinations?.length ?? 0) > 0 ||
-  ((config.isEnterprise === "true" || config.isCloud === "true") &&
-    ((alert.workflows?.length ?? 0) > 0 || !!alert.oncall_team?.trim()));
+  ((config.isEnterprise === "true" || config.isCloud === "true") && !!alert.oncall_team?.trim());
 
 /** The org config fields that decide whether an incident pages anyone. */
 export interface IncidentReachConfig {

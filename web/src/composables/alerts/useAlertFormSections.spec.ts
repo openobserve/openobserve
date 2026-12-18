@@ -19,7 +19,6 @@ const scheduled = (over: Record<string, unknown> = {}) => ({
   stream_name: "",
   is_real_time: "false",
   destinations: [],
-  workflows: [],
   query_condition: { type: "custom", aggregation: null },
   trigger_condition: { operator: ">=", threshold: 3, frequency: 10, frequency_type: "minutes" },
   ...over,
@@ -126,11 +125,10 @@ describe("useAlertFormSections", () => {
     expect(setup(form, {}, { anomaly: off }).defaults.value.targets).toBeNull();
   });
 
-  it("lists three targets by name and counts the rest, workflows included", () => {
+  it("lists three targets by name and counts the rest", () => {
     const { defaults } = setup(
       scheduled({
-        destinations: ["O2K8SAlerts", "StandardAlert", "oncall-mail", "unknown-hook"],
-        workflows: ["triage"],
+        destinations: ["O2K8SAlerts", "StandardAlert", "oncall-mail", "unknown-hook", "triage"],
       }),
     );
     expect(defaults.value.targets).toBe(

@@ -38,8 +38,8 @@ const build = (isEnterprise: string, isCloud: string) => {
 describe("hasDeliveryTarget", () => {
   it.each([
     ["nothing", {}],
-    ["empty lists", { destinations: [], workflows: [] }],
-    ["null lists", { destinations: null, workflows: null }],
+    ["an empty list", { destinations: [] }],
+    ["a null list", { destinations: null }],
     ["a blank on-call team", { oncall_team: "  " }],
   ])("is false for %s", (_case, alert) => {
     build("true", "false");
@@ -51,11 +51,9 @@ describe("hasDeliveryTarget", () => {
     expect(hasDeliveryTarget({ destinations: ["slack"] })).toBe(true);
   });
 
-  // Like the backend: only enterprise and cloud builds run workflows or page on-call teams.
-  it.each([
-    ["a workflow", { workflows: ["wf-1"] }],
-    ["an on-call team", { oncall_team: "sre" }],
-  ])("counts %s only in enterprise and cloud builds", (_case, alert) => {
+  // Like the backend: only enterprise and cloud builds page on-call teams.
+  it("counts an on-call team only in enterprise and cloud builds", () => {
+    const alert = { oncall_team: "sre" };
     build("false", "false");
     expect(hasDeliveryTarget(alert)).toBe(false);
     build("true", "false");
