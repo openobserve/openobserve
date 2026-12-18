@@ -821,6 +821,7 @@ fn send_code(
     };
     let lifetime = lifetime_text(conf.common.sso_link_lifetime_minutes);
     let (at, user_agent) = (request.created_at, user_agent.to_string());
+    let site = openobserve_core::sso_mail::site_of(&conf.common.web_url);
     tokio::spawn(async move {
         let sent = deliver && {
             let org = match &org_id {
@@ -838,6 +839,7 @@ fn send_code(
                 lifetime: &lifetime,
                 at,
                 user_agent: &user_agent,
+                site: &site,
                 purpose,
             };
             let sent = openobserve_core::sso_mail::send_code(&mail).await;
